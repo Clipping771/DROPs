@@ -426,15 +426,35 @@ const Panels = (() => {
     top.append(brWrap, ta, row);
     box.appendChild(top);
 
+    const resolveConflict = async (rel, choice) => {
+      const r = await api.readFile(S.project, rel).catch(() => null);
+      if (!r?.content) { toast(`Could not read ${rel}`); return; }
+      const re = /<<<<<<<[^\r\n]*\r?\n([\s\S]*?)=======\r?\n([\s\S]*?)>>>>>>>[^\r\n]*(?:\r?\n)?/g;
+      if (!re.test(r.content)) { toast('No conflict markers found'); return; }
+      const resolved = r.content.replace(re, (_m, ours, theirs) => choice === 'ours' ? ours : choice === 'theirs' ? theirs : ours + theirs);
+      await api.writeFile(S.project, rel, resolved);
+      await api.gitStage?.(S.project, rel);
+      Editor.reloadFile(rel);
+      refreshGit();
+      toast(`Resolved ${baseName(rel)} (${choice})`);
+    };
     const makeFileRow = (f, isStaged) => {
       const r = h('div', 'row');
-      const stKey = ['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified';
-      const letter = { modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M';
+      const isConflict = f.status === 'conflicted' || f.status === 'unmerged' || f.unmerged;
+      const stKey = isConflict ? 'deleted' : (['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified');
+      const letter = isConflict ? '!' : ({ modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M');
       r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span><span class="st-letter st-${stKey}">${letter}</span>`;
-      $('.t', r).textContent = f.path; r.title = f.path + ' — click to view diff';
-      r.onclick = () => Editor.openGitDiff(f.path);
+      $('.t', r).textContent = f.path; r.title = f.path + (isConflict ? ' — merge conflict' : ' — click to view diff');
+      r.onclick = () => isConflict ? Editor.openFile(f.path) : Editor.openGitDiff(f.path);
       const acts = $('.scm-file-acts', r);
-      if (isStaged) {
+      if (isConflict) {
+        for (const c of ['ours', 'theirs', 'both']) {
+          const b = h('button', '', c[0].toUpperCase());
+          b.type = 'button'; b.title = `Accept ${c}`;
+          b.onclick = (e) => { e.stopPropagation(); resolveConflict(f.path, c); };
+          acts.appendChild(b);
+        }
+      } else if (isStaged) {
         const un = h('button'); un.type = 'button'; un.title = 'Unstage file'; un.innerHTML = icon('undo', 'xs');
         un.onclick = async (e) => { e.stopPropagation(); const res = await api.gitUnstage?.(S.project, f.path); if (res?.error) toast(res.error); refreshGit(); };
         acts.appendChild(un);

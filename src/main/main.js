@@ -994,6 +994,22 @@ handle('editor:inlineAi', async ({ rel, code, selection, instruction, model }) =
     throw new Error(providers.friendlyError(e, useModel).message);
   }
 });
+handle('editor:complete', async ({ rel, prefix, suffix, model } = {}) => {
+  let useModel;
+  try { useModel = await resolveUtilityModel(model); } catch { return ''; }
+  if (!useModel) return '';
+  try {
+    const raw = await providers.complete({
+      model: useModel,
+      system: 'You are an inline code completion engine (FIM). Output ONLY the exact code continuation at <CURSOR>. No markdown fences, no commentary, max 4 lines.',
+      prompt: `File: ${rel || 'untitled'}\n\n${String(prefix || '').slice(-1500)}<CURSOR>${String(suffix || '').slice(0, 500)}`,
+      deps,
+    });
+    return String(raw || '').replace(/^```[\w-]*\r?\n?/, '').replace(/\r?\n?```$/, '');
+  } catch {
+    return '';
+  }
+});
 
 // Interactive Terminal Tabs (persistent host shells per project via node-pty + pipe fallback)
 const { PtyTerminalManager } = require('./pty-terminal');

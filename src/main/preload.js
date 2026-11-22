@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('drops', {
   browserStream: invoke('browser:stream'),
   onBrowserStream: on('browser:stream'),
   editorInlineAi: invoke('editor:inlineAi'),
+  editorComplete: invoke('editor:complete'),
   termStart: invoke('term:start'),
   termList: invoke('term:list'),
   termCreate: invoke('term:create'),

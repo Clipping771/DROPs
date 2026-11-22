@@ -8,6 +8,8 @@ const Editor = (() => {
   let diffSideBySide = null; // null = auto by width, true/false = user override
   let minimapOn = false;
   let wordWrapOn = false;
+  let ghostOn = true;
+  let ghostRegistered = false;
   let aiSeq = 0;
 
   const projSlug = () => String(S.project || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-48);
@@ -45,6 +47,27 @@ const Editor = (() => {
             'editor.lineHighlightBackground': '#0f172a08',
           },
         });
+        if (!ghostRegistered && typeof monaco.languages?.registerInlineCompletionsProvider === 'function') {
+          ghostRegistered = true;
+          monaco.languages.registerInlineCompletionsProvider('*', {
+            provideInlineCompletions: async (model, position, _ctx, token) => {
+              if (!ghostOn || !api.editorComplete) return { items: [] };
+              await new Promise((r) => setTimeout(r, 450));
+              if (token?.isCancellationRequested) return { items: [] };
+              const full = model.getValue();
+              const off = model.getOffsetAt(position);
+              const text = await api.editorComplete({
+                rel: active?.rel || '',
+                prefix: full.slice(Math.max(0, off - 1500), off),
+                suffix: full.slice(off, off + 500),
+                model: currentOpts?.().model,
+              }).catch(() => '');
+              if (!text || token?.isCancellationRequested) return { items: [] };
+              return { items: [{ insertText: text, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] };
+            },
+            freeInlineCompletions: () => {},
+          });
+        }
         resolve(monaco);
       }, reject);
     });
@@ -145,10 +168,13 @@ const Editor = (() => {
     const mapBtn = h('button', 'btn sm ghost' + (minimapOn ? ' on' : ''), 'Map');
     mapBtn.type = 'button'; mapBtn.title = 'Toggle minimap';
     mapBtn.onclick = () => { minimapOn = !minimapOn; editor?.updateOptions({ minimap: { enabled: minimapOn } }); renderBar(); };
+    const ghostBtn = h('button', 'btn sm ghost' + (ghostOn ? ' on' : ''), 'Ghost');
+    ghostBtn.type = 'button'; ghostBtn.title = 'Toggle inline Tab autocomplete';
+    ghostBtn.onclick = () => { ghostOn = !ghostOn; renderBar(); toast(`Inline autocomplete ${ghostOn ? 'on' : 'off'}`); };
     const copyP = h('button', 'btn sm ghost'); copyP.innerHTML = icon('copy', 'xs'); copyP.title = 'Copy relative path';
     copyP.onclick = () => { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); };
     const ext = h('button', 'btn sm ghost'); ext.innerHTML = icon('external', 'xs'); ext.title = 'Open in default app'; ext.onclick = () => api.openPath(S.project, t.rel);
-    acts.append(wrapBtn, mapBtn, copyP, ext);
+    acts.append(wrapBtn, mapBtn, ghostBtn, copyP, ext);
     updateCursorPos();
   }
 
