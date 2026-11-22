@@ -1308,9 +1308,28 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       <div class="term-in-row"><span class="mono muted">$</span><input class="input sm term-in mono" placeholder="Run shell command in project folder (Enter to run, ↑/↓ history)…" /></div>
     `;
     const tabBar = $('#termTabsBar', termCard);
+    let dragTermId = null;
     for (const t of termTabs.values()) {
       const tb = h('div', 'term-tab' + (t.id === activeTermId ? ' on' : ''));
       tb.dataset.tid = t.id;
+      tb.draggable = true;
+      tb.ondragstart = (e) => { dragTermId = t.id; e.dataTransfer?.setData('text/plain', t.id); };
+      tb.ondragover = (e) => { if (dragTermId && dragTermId !== t.id) { e.preventDefault(); tb.classList.add('drag-over'); } };
+      tb.ondragleave = () => tb.classList.remove('drag-over');
+      tb.ondrop = (e) => {
+        e.preventDefault(); tb.classList.remove('drag-over');
+        if (!dragTermId || dragTermId === t.id) return;
+        const entries = [...termTabs.entries()];
+        const from = entries.findIndex(([k]) => k === dragTermId), to = entries.findIndex(([k]) => k === t.id);
+        if (from >= 0 && to >= 0) {
+          const [moved] = entries.splice(from, 1);
+          entries.splice(to, 0, moved);
+          termTabs.clear();
+          for (const [k, v] of entries) termTabs.set(k, v);
+          renderTerminal();
+        }
+        dragTermId = null;
+      };
       const lbl = h('span', '', t.title);
       tb.appendChild(lbl);
       if (termTabs.size > 1) {
@@ -2081,6 +2100,7 @@ function applyAppearance(s = {}) {
   d.chatSize = s.chatSize || 'default';
   d.chatWidth = s.chatWidth || 'default';
   d.density = s.density || 'default';
+  d.accent = s.accent || 'ocean';
 }
 const sendWithCtrl = () => S.settings?.sendKey === 'ctrl-enter';
 function applySendKey() {
