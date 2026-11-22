@@ -7,9 +7,29 @@ const path = require('path');
 const { detectHostShell, scrubEnv, createStreamRedactor, redact, stripAnsi, killTree, killPosixTree } = require('./shell');
 
 let _ptyMod = undefined;
+function ensureMacSpawnHelperExecutable() {
+  if (process.platform !== 'darwin') return;
+  const fs = require('fs');
+  try {
+    const pkgDir = path.dirname(require.resolve('node-pty/package.json'));
+    const candidates = [
+      path.join(pkgDir, 'build', 'Release', 'spawn-helper'),
+      path.join(pkgDir, 'prebuilds', `darwin-${process.arch}`, 'spawn-helper'),
+      path.join(pkgDir, 'prebuilds', 'darwin-arm64', 'spawn-helper'),
+      path.join(pkgDir, 'prebuilds', 'darwin-x64', 'spawn-helper'),
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        const mode = fs.statSync(p).mode;
+        if ((mode & 0o111) === 0) fs.chmodSync(p, 0o755);
+      }
+    }
+  } catch { /* best effort */ }
+}
 function loadNodePty() {
   if (_ptyMod !== undefined) return _ptyMod;
   try {
+    ensureMacSpawnHelperExecutable();
     _ptyMod = require('node-pty');
   } catch {
     _ptyMod = null;
