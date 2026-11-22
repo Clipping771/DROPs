@@ -145,6 +145,16 @@ test('codegraph.semanticSearch ranks matching symbols and paths by relevance', (
     const hits = cg.semanticSearch(dir, 'jwt token verification');
     assert.ok(hits.length >= 1);
     assert.equal(hits[0].rel, 'src/authToken.js');
+    assert.equal(typeof hits[0].inDeg, 'number');
+
+    // Hybrid centrality boost: core module imported by others outranks peripheral mention
+    fs.writeFileSync(path.join(dir, 'src', 'core.js'), 'export function dispatchTask() { return 1; }\n');
+    fs.writeFileSync(path.join(dir, 'src', 'a.js'), "import { dispatchTask } from './core.js'; export const a = dispatchTask;\n");
+    fs.writeFileSync(path.join(dir, 'src', 'b.js'), "import { dispatchTask } from './core.js'; export const b = dispatchTask;\n");
+    cg.invalidateGraph(dir);
+    const hubHits = cg.semanticSearch(dir, 'dispatchTask');
+    assert.equal(hubHits[0].rel, 'src/core.js');
+    assert.ok(hubHits[0].inDeg >= 2);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

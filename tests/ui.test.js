@@ -516,6 +516,12 @@ test('global Search & Replace sidebar view and tab accessibility attributes work
   await win.waitForSelector('#searchResults .search-match', { timeout: 5000 });
   assert.match(await win.textContent('#searchStatus'), /matches in 2 files/);
 
+  // Hybrid semantic search toggle
+  await win.click('#searchSemantic');
+  await win.waitForFunction(() => /semantic result/i.test(document.querySelector('#searchStatus')?.textContent || ''), null, { timeout: 5000 });
+  await win.click('#searchSemantic');
+  await win.waitForSelector('#searchResults .search-match', { timeout: 5000 });
+
   await win.fill('#searchReplace', 'verifyAuth');
   await win.click('#searchReplaceAllBtn');
   await win.waitForFunction(() => /No matches found/.test(document.querySelector('#searchStatus')?.textContent || ''), null, { timeout: 5000 });

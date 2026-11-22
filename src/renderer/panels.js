@@ -42,6 +42,7 @@ const Panels = (() => {
     };
     $('#searchCase')?.addEventListener('click', () => { toggleBtn($('#searchCase')); if ($('#searchQuery')?.value) runProjectSearch(); });
     $('#searchRegex')?.addEventListener('click', () => { toggleBtn($('#searchRegex')); if ($('#searchQuery')?.value) runProjectSearch(); });
+    $('#searchSemantic')?.addEventListener('click', () => { toggleBtn($('#searchSemantic')); if ($('#searchQuery')?.value) runProjectSearch(); });
     $('#searchRunBtn')?.addEventListener('click', runProjectSearch);
     $('#searchReplaceAllBtn')?.addEventListener('click', replaceInProject);
     $('#searchQuery')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runProjectSearch(); } });
@@ -53,6 +54,29 @@ const Panels = (() => {
     if (!S.project) { status.textContent = 'Open a project first.'; box.innerHTML = ''; return; }
     const query = $('#searchQuery')?.value || '';
     if (!query) { status.textContent = ''; box.innerHTML = ''; return; }
+    if ($('#searchSemantic')?.classList.contains('on') && typeof api.semanticSearch === 'function') {
+      status.textContent = 'Semantic searching…';
+      const hits = await api.semanticSearch(S.project, query, 25).catch(() => []);
+      box.innerHTML = '';
+      const list = Array.isArray(hits) ? hits : [];
+      status.textContent = list.length ? `${list.length} semantic result${list.length === 1 ? '' : 's'}` : 'No semantic matches found.';
+      for (const hit of list) {
+        const grp = h('div', 'search-file-grp');
+        const hdr = h('button', 'search-file-hdr');
+        hdr.type = 'button';
+        const meta = [hit.syms?.length ? hit.syms.slice(0, 3).join(', ') : '', hit.inDeg ? `${hit.inDeg} refs` : ''].filter(Boolean).join(' · ');
+        hdr.innerHTML = `<span class="sf-name">${esc(hit.rel)}</span><span class="sf-cnt">${esc(String(hit.score))}</span>`;
+        hdr.onclick = () => Editor.openFile(hit.rel, 1);
+        grp.appendChild(hdr);
+        if (meta) {
+          const sub = h('div', 'search-hit-line');
+          sub.innerHTML = `<span class="sh-txt">${esc(meta)}</span>`;
+          grp.appendChild(sub);
+        }
+        box.appendChild(grp);
+      }
+      return;
+    }
     status.textContent = 'Searching…';
     const r = await api.searchText(S.project, {
       query,
@@ -570,6 +594,12 @@ const Panels = (() => {
       const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
       const lines = out.split(/\r?\n/).filter(Boolean);
       const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
+      const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
+        ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
+        : [];
+      for (const item of (Array.isArray(lspItems) ? lspItems : [])) {
+        diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
+      }
       const badge = $('#problemsBadge');
       if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
       summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');

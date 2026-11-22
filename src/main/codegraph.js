@@ -677,7 +677,13 @@ function semanticSearch(root, query, limit = 15) {
       const idf = Math.log(1 + (N - (df.get(t) || 0) + 0.5) / ((df.get(t) || 0) + 0.5));
       score += idf * ((f * 2.2) / (f + 1.2 * (0.5 + 0.5 * (d.len / 400))));
     }
-    return { rel: d.rel, score: Math.round(score * 1000) / 1000, syms: d.syms };
+    // Hybrid AST symbol exact/substring boost + import-graph centrality boost
+    const symLower = d.syms.map((s) => s.toLowerCase());
+    if (symLower.some((s) => qTerms.includes(s))) score += 1.5;
+    else if (symLower.some((s) => qTerms.some((t) => s.includes(t)))) score += 0.6;
+    const inDeg = g.importedBy.get(d.rel)?.size || 0;
+    if (inDeg > 0) score += Math.min(1.0, Math.log1p(inDeg) * 0.25);
+    return { rel: d.rel, score: Math.round(score * 1000) / 1000, syms: d.syms, inDeg };
   });
   return scored.sort((a, b) => b.score - a.score || (a.rel < b.rel ? -1 : 1)).slice(0, limit);
 }

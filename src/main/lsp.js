@@ -324,4 +324,39 @@ async function closeAll(root) {
   await Promise.allSettled(allClients.map((c) => c.close()));
 }
 
-module.exports = { LspClient, SERVERS, serverForFile, queryLsp, closeAll, MAX_OPENED_DOCS, MAX_LSP_ROOTS, _poolsSize: () => pools.size };
+async function getFileDiagnostics(root, file) {
+  try {
+    const absRoot = path.resolve(root);
+    if (!file) return [];
+    const abs = require('./tools').resolveInRoot(absRoot, file);
+    if (!fs.existsSync(abs)) return [];
+    const spec = serverForFile(abs);
+    if (!spec) return [];
+    const byServer = pools.get(absRoot);
+    let client = byServer?.get(spec.id);
+    if (!client) {
+      if (!byServer) pools.set(absRoot, new Map());
+      client = new LspClient(absRoot, spec);
+      pools.get(absRoot).set(spec.id, client);
+    }
+    const raw = await Promise.race([
+      client.query({ action: 'diagnostics', absPath: abs, languageId: spec.languageId, line: 1, character: 1 }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+    ]);
+    if (!Array.isArray(raw)) return [];
+    const rel = path.relative(absRoot, abs).replace(/\\/g, '/');
+    const sev = { 1: 'error', 2: 'warning', 3: 'info', 4: 'hint' };
+    return raw.slice(0, 30).map((d) => ({
+      file: rel,
+      line: (d.range?.start?.line ?? 0) + 1,
+      col: (d.range?.start?.character ?? 0) + 1,
+      severity: sev[d.severity] || 'info',
+      message: String(d.message || ''),
+      source: spec.id,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+module.exports = { LspClient, SERVERS, serverForFile, queryLsp, getFileDiagnostics, closeAll, MAX_OPENED_DOCS, MAX_LSP_ROOTS, _poolsSize: () => pools.size };
