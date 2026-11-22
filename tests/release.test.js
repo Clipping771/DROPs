@@ -57,7 +57,9 @@ test('update: picks the Windows installer from this project\'s release only, wit
     { name: 'DROPs-2.3.0-win.zip', browser_download_url: base + 'DROPs-2.3.0-win.zip', size: 9 },
     { name: 'DROPs Setup 2.3.0.exe', browser_download_url: base + 'DROPs.Setup.2.3.0.exe', size: 1234, digest: 'sha256:' + 'ab'.repeat(32) },
   ];
-  assert.deepEqual(pickInstaller(assets, '2.3.0'), { name: 'DROPs Setup 2.3.0.exe', url: base + 'DROPs.Setup.2.3.0.exe', size: 1234, sha256: 'ab'.repeat(32) });
+  assert.deepEqual(pickInstaller(assets, '2.3.0', 'win32'), { name: 'DROPs Setup 2.3.0.exe', url: base + 'DROPs.Setup.2.3.0.exe', size: 1234, sha256: 'ab'.repeat(32) });
+  assert.deepEqual(pickInstaller([{ name: 'DROPs-2.4.0.dmg', browser_download_url: base + 'DROPs-2.4.0.dmg', size: 555, digest: 'sha256:' + 'cd'.repeat(32) }], '2.4.0', 'darwin'), { name: 'DROPs-2.4.0.dmg', url: base + 'DROPs-2.4.0.dmg', size: 555, sha256: 'cd'.repeat(32) });
+  assert.deepEqual(pickInstaller([{ name: 'DROPs-2.4.0.AppImage', browser_download_url: base + 'DROPs-2.4.0.AppImage', size: 777, digest: 'sha256:' + 'ef'.repeat(32) }], '2.4.0', 'linux'), { name: 'DROPs-2.4.0.AppImage', url: base + 'DROPs-2.4.0.AppImage', size: 777, sha256: 'ef'.repeat(32) });
   assert.equal(pickInstaller([{ name: 'DROPs Setup 2.3.0.exe', browser_download_url: 'https://evil.example/DROPs Setup 2.3.0.exe', size: 1 }], '2.3.0'), null);
   assert.equal(pickInstaller(undefined, '2.3.0'), null);
 });

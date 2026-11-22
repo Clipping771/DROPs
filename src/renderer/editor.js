@@ -6,6 +6,8 @@ const Editor = (() => {
   let active = null;
   let theme = document.documentElement.dataset.theme || 'dark';
   let diffSideBySide = null; // null = auto by width, true/false = user override
+  let minimapOn = false;
+  let wordWrapOn = false;
   let aiSeq = 0;
 
   const projSlug = () => String(S.project || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-48);
@@ -55,7 +57,8 @@ const Editor = (() => {
     fontLigatures: false,
     fontSize: 13,
     lineHeight: 20,
-    minimap: { enabled: false },
+    minimap: { enabled: minimapOn },
+    wordWrap: wordWrapOn ? 'on' : 'off',
     scrollBeyondLastLine: false,
     renderLineHighlight: 'line',
     smoothScrolling: true,
@@ -136,10 +139,16 @@ const Editor = (() => {
       const open = h('button', 'btn sm ghost'); open.innerHTML = icon('fileCode', 'xs') + 'Open file'; open.onclick = () => openFile(t.rel);
       acts.append(sbs, open);
     }
+    const wrapBtn = h('button', 'btn sm ghost' + (wordWrapOn ? ' on' : ''), 'Wrap');
+    wrapBtn.type = 'button'; wrapBtn.title = 'Toggle word wrap';
+    wrapBtn.onclick = () => { wordWrapOn = !wordWrapOn; editor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); diffEditor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); renderBar(); };
+    const mapBtn = h('button', 'btn sm ghost' + (minimapOn ? ' on' : ''), 'Map');
+    mapBtn.type = 'button'; mapBtn.title = 'Toggle minimap';
+    mapBtn.onclick = () => { minimapOn = !minimapOn; editor?.updateOptions({ minimap: { enabled: minimapOn } }); renderBar(); };
     const copyP = h('button', 'btn sm ghost'); copyP.innerHTML = icon('copy', 'xs'); copyP.title = 'Copy relative path';
     copyP.onclick = () => { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); };
     const ext = h('button', 'btn sm ghost'); ext.innerHTML = icon('external', 'xs'); ext.title = 'Open in default app'; ext.onclick = () => api.openPath(S.project, t.rel);
-    acts.append(copyP, ext);
+    acts.append(wrapBtn, mapBtn, copyP, ext);
     updateCursorPos();
   }
 
