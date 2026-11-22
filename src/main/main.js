@@ -310,7 +310,7 @@ function gracefulShutdown() {
   if (shutdownPromise) return shutdownPromise;
   quitting = true;
   try { require('./logger').info('app', 'Graceful shutdown initiated'); } catch { /* ignore */ }
-  try { termMgr.stop(); } catch { /* ignore */ }
+  try { stopAllTerminals(); } catch { /* ignore */ }
   store.flushIndex?.();
   taskManager.flush?.();
   const tasks = [
@@ -721,6 +721,10 @@ handle('codegraph:map', (root, touched) => {
   try { return require('./codegraph').graphMap(projectRoot(root), Array.isArray(touched) ? touched.slice(0, 200).map(String) : []); }
   catch { return { totalFiles: 0, nodes: [], edges: [], blastRadius: [] }; }
 });
+handle('codegraph:typeCheck', (root) => {
+  try { return require('./codegraph').typeCheck(projectRoot(root)); }
+  catch (e) { return `Type check failed: ${e.message}`; }
+});
 
 // ---------- custom slash commands ----------
 // Markdown files in <project>/.drops/commands/ (or the older .h2o/commands/) and in the user's DROPs data folder (commands/) become
@@ -991,25 +995,71 @@ handle('editor:inlineAi', async ({ rel, code, selection, instruction, model }) =
   }
 });
 
-// Interactive Terminal Tab (persistent host shell per project via node-pty + pipe fallback)
+// Interactive Terminal Tabs (persistent host shells per project via node-pty + pipe fallback)
 const { PtyTerminalManager } = require('./pty-terminal');
-const termMgr = new PtyTerminalManager({
-  onData: (text) => {
-    if (text && win && !win.isDestroyed()) win.webContents.send('term:data', text);
-  },
+const termSessions = new Map();
+let termSeq = 0;
+let activeTermId = 't1';
+function getOrCreateTerm(id = activeTermId) {
+  const key = String(id || 't1');
+  if (termSessions.has(key)) return termSessions.get(key);
+  const idx = ++termSeq;
+  const entry = {
+    id: key,
+    title: `Shell ${idx}`,
+    mgr: new PtyTerminalManager({
+      onData: (text) => {
+        if (text && win && !win.isDestroyed()) win.webContents.send('term:data', { id: key, text });
+      },
+    }),
+  };
+  termSessions.set(key, entry);
+  return entry;
+}
+function stopAllTerminals() {
+  for (const entry of termSessions.values()) {
+    try { entry.mgr.stop(); } catch { /* ignore */ }
+  }
+}
+getOrCreateTerm('t1');
+
+handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
+handle('term:create', (root, opts = {}) => {
+  const id = `t${++termSeq}`;
+  const entry = getOrCreateTerm(id);
+  activeTermId = id;
+  if (opts?.start !== false && (root || currentProject)) {
+    const dir = projectRoot(root || currentProject);
+    const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+    return { id, title: entry.title, ...res };
+  }
+  return { id, title: entry.title, ...entry.mgr.status() };
+});
+handle('term:close', (id) => {
+  const key = String(id || activeTermId);
+  const entry = termSessions.get(key);
+  if (entry) {
+    try { entry.mgr.stop(); } catch { /* ignore */ }
+    if (termSessions.size > 1) termSessions.delete(key);
+  }
+  if (!termSessions.has(activeTermId)) activeTermId = termSessions.keys().next().value;
+  return [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() }));
 });
 handle('term:start', (root, opts = {}) => {
+  const id = opts?.id || activeTermId;
+  activeTermId = id;
   const dir = projectRoot(root || currentProject);
-  const res = termMgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
-  try { require('./logger').info('terminal', `Started terminal (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
-  return res;
+  const entry = getOrCreateTerm(id);
+  const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+  try { require('./logger').info('terminal', `Started terminal ${id} (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
+  return { id, title: entry.title, ...res };
 });
-handle('term:input', (line) => termMgr.inputLine(line));
-handle('term:write', (raw) => termMgr.write(raw));
-handle('term:resize', (cols, rows) => termMgr.resize(cols, rows));
-handle('term:interrupt', () => termMgr.interrupt());
-handle('term:status', () => termMgr.status());
-handle('term:stop', () => termMgr.stop());
+handle('term:input', (line, id) => getOrCreateTerm(id || activeTermId).mgr.inputLine(line));
+handle('term:write', (raw, id) => getOrCreateTerm(id || activeTermId).mgr.write(raw));
+handle('term:resize', (cols, rows, id) => getOrCreateTerm(id || activeTermId).mgr.resize(cols, rows));
+handle('term:interrupt', (id) => getOrCreateTerm(id || activeTermId).mgr.interrupt());
+handle('term:status', (id) => { const e = getOrCreateTerm(id || activeTermId); return { id: e.id, title: e.title, ...e.mgr.status() }; });
+handle('term:stop', (id) => getOrCreateTerm(id || activeTermId).mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
