@@ -97,6 +97,23 @@ function renderMd(el, text, final) {
     try { if (lang && hljs.getLanguage(lang)) hljs.highlightElement(c); else hljs.highlightElement(c); } catch { /* ignore */ }
     const head = h('div', 'code-head');
     head.append(h('span', '', lang || 'code'));
+    if (/^(html|svg)$/i.test(lang)) {
+      const pv = h('button', 'btn ghost sm', 'Preview');
+      pv.onclick = () => {
+        const bg = h('div', 'modal-bg');
+        const mod = h('div', 'modal'); mod.style.width = 'min(820px, 92vw)';
+        const mh = h('div', 'modal-head'); mh.innerHTML = `<span>${esc(lang.toUpperCase())} Artifact Preview</span>`;
+        const cl = h('button', 'icon-btn'); cl.innerHTML = icon('x'); cl.onclick = () => bg.remove();
+        mh.appendChild(cl);
+        const fr = h('iframe');
+        fr.setAttribute('sandbox', '');
+        fr.style.cssText = 'width:100%;height:420px;border:0;background:#fff;border-radius:0 0 12px 12px';
+        fr.srcdoc = /^svg$/i.test(lang) ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${c.textContent}</body></html>` : c.textContent;
+        mod.append(mh, fr); bg.appendChild(mod); document.body.appendChild(bg);
+        bg.onclick = (e) => { if (e.target === bg) bg.remove(); };
+      };
+      head.append(pv);
+    }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
     b.onclick = () => { navigator.clipboard.writeText(c.textContent); b.innerHTML = icon('check', 'xs') + 'Copied'; setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200); };
     head.append(b);

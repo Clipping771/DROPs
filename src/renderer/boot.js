@@ -272,6 +272,33 @@ async function init() {
   $('#fileInput').onchange = (e) => { [...e.target.files].forEach(addAttachedFile); e.target.value = ''; };
 
   $('#sendBtn').onclick = send;
+  (() => {
+    const mic = $('#micBtn');
+    if (!mic) return;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { mic.hidden = true; return; }
+    let rec = null;
+    mic.onclick = () => {
+      if (rec) { try { rec.stop(); } catch { /* ignore */ } rec = null; mic.classList.remove('on'); return; }
+      try {
+        rec = new SR();
+        rec.continuous = false;
+        rec.interimResults = false;
+        rec.onresult = (ev) => {
+          const txt = [...ev.results].map((r) => r[0]?.transcript || '').join(' ').trim();
+          if (txt) { const inp = $('#input'); inp.value = (inp.value ? inp.value + ' ' : '') + txt; inp.dispatchEvent(new Event('input')); updateComposer(); }
+        };
+        rec.onerror = () => { toast('Voice recognition unavailable in this environment'); mic.classList.remove('on'); rec = null; };
+        rec.onend = () => { mic.classList.remove('on'); rec = null; };
+        mic.classList.add('on');
+        rec.start();
+      } catch {
+        toast('Voice recognition unavailable');
+        mic.classList.remove('on');
+        rec = null;
+      }
+    };
+  })();
   $('#stopBtn').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
   $('#newSessionBtn').onclick = newSession;
   $('#newWorktreeBtn').onclick = newWorktreeSession;
