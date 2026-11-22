@@ -56,7 +56,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: ${{ matrix.dist_cmd }}
+        run: ${{ matrix.dist_cmd }} -- --publish never
       - name: Smoke-test packaged binary
         shell: bash
         run: |

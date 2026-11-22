@@ -1,4 +1,4 @@
-// Renders the DROPs app icon (256x256 PNG) with Electron. Run: npx electron scripts/make-icon.js
+// Renders the DROPs app icon (512x512 PNG) with Electron. Run: npx electron scripts/make-icon.js
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -14,11 +14,11 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
 </svg>`;
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 256, height: 256, show: false, frame: false, transparent: true, useContentSize: true, webPreferences: { offscreen: true } });
+  const win = new BrowserWindow({ width: 512, height: 512, show: false, frame: false, transparent: true, useContentSize: true, webPreferences: { offscreen: true } });
   win.webContents.setZoomFactor(1);
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<html><body style="margin:0;background:transparent">${svg.replace('<svg ', '<svg width="256" height="256" ')}</body></html>`));
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<html><body style="margin:0;background:transparent">${svg.replace('<svg ', '<svg width="512" height="512" ')}</body></html>`));
   await new Promise((r) => setTimeout(r, 400));
-  const img = (await win.webContents.capturePage()).resize({ width: 256, height: 256 });
+  const img = (await win.webContents.capturePage()).resize({ width: 512, height: 512 });
   const out = path.join(__dirname, '..', 'src', 'assets');
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'icon.png'), img.toPNG());
