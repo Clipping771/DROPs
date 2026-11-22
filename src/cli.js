@@ -188,8 +188,15 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   } finally {
     if (timer) clearTimeout(timer);
     signal?.removeEventListener?.('abort', onAbort);
-    agent.dispose();
-    await mcp?.closeAll();
+    await Promise.race([
+      Promise.allSettled([
+        agent.dispose(),
+        mcp?.closeAll(),
+        require('./main/shell').destroyAllSandboxes(),
+        require('./main/store').flushIndex(),
+      ]),
+      new Promise((r) => { const t = setTimeout(r, 3000); t.unref?.(); }),
+    ]);
   }
   if (timedOut && !result.errors.some((e) => /timeout/i.test(e))) result.errors.push('timeout');
   const last = [...data.messages].reverse().find((m) => m.role === 'assistant');
@@ -215,8 +222,12 @@ async function main() {
     else if (kind === 'error') process.stderr.write(`${c('31', 'error:')} ${s}\n`);
   };
   const onEvent = o.jsonl ? (ev) => process.stdout.write(JSON.stringify(ev) + '\n') : null;
+  const sigController = new AbortController();
+  const onSig = () => sigController.abort();
+  process.on('SIGINT', onSig);
+  process.on('SIGTERM', onSig);
   try {
-    const r = await runHeadless(o, { print, onEvent });
+    const r = await runHeadless(o, { print, onEvent, signal: sigController.signal });
     if (o.save) fs.writeFileSync(o.save, JSON.stringify(r.session, null, 2));
     if (o.jsonl) {
       onEvent({ type: 'done', ok: r.ok, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, stoppedByLimit: r.stoppedByLimit, ts: Date.now() });
@@ -232,6 +243,9 @@ async function main() {
   } catch (e) {
     console.error(c('31', 'error: ') + e.message);
     process.exit(1);
+  } finally {
+    process.off('SIGINT', onSig);
+    process.off('SIGTERM', onSig);
   }
 }
 

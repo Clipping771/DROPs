@@ -81,15 +81,31 @@ class Scheduler {
     try {
       const now = (this.deps.now || Date.now)();
       const list = this.deps.list() || [];
-      let changed = false;
+      /** @type {Map<string, { prevNextRun: number, lastRun: number, nextRun: number | null, lastError: string | null }>} */
+      const updates = new Map();
       for (const s of list) {
         if (s.enabled === false || !s.nextRun || s.nextRun > now) continue;
-        s.lastRun = now; s.nextRun = nextRun(s, now + 1000);
-        if (!s.nextRun) s.enabled = false;
-        changed = true;
+        const prevNext = s.nextRun;
+        const nextAt = nextRun(s, now + 1000);
+        s.lastRun = now; s.nextRun = nextAt;
+        if (!nextAt) s.enabled = false;
         try { await this.deps.run(s); s.lastError = null; } catch (e) { s.lastError = String(e.message || e).slice(0, 200); }
+        updates.set(s.id, { prevNextRun: prevNext, lastRun: now, nextRun: nextAt, lastError: s.lastError ?? null });
       }
-      if (changed) this.deps.save(list);
+      if (updates.size) {
+        // Re-read the live list before saving so concurrent edits, additions, or deletions made while
+        // `deps.run(s)` awaited are never clobbered.
+        const fresh = this.deps.list() || [];
+        for (const item of fresh) {
+          const u = updates.get(item.id);
+          if (!u) continue;
+          item.lastRun = u.lastRun;
+          if (item.nextRun === u.prevNextRun || item.nextRun <= u.lastRun) item.nextRun = u.nextRun;
+          if (!u.nextRun) item.enabled = false;
+          item.lastError = u.lastError;
+        }
+        this.deps.save(fresh);
+      }
     } finally { this.busy = false; }
   }
 }

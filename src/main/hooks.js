@@ -74,8 +74,7 @@ function matches(h, toolName) {
 function runCommand(h, payload, { cwd, signal }) {
   return new Promise((resolve) => {
     let out = '', err = '', done = false;
-    const env = { ...process.env, DROPS_EVENT: payload.event, DROPS_PROJECT_DIR: cwd || '' };
-    for (const k of Object.keys(env)) if (/_API_KEY$/.test(k)) delete env[k]; // hooks never see the model keys
+    const env = require('./shell').scrubEnv({ DROPS_EVENT: payload.event, DROPS_PROJECT_DIR: cwd || '' });
     let p;
     try { p = spawn(h.command, { cwd: cwd || process.cwd(), env, shell: true, windowsHide: true }); } catch (e) { resolve({ code: -1, stdout: '', stderr: e.message }); return; }
     const finish = (r) => { if (done) return; done = true; clearTimeout(t); signal?.removeEventListener?.('abort', onAbort); resolve(r); };
@@ -97,6 +96,9 @@ function runCommand(h, payload, { cwd, signal }) {
  */
 async function runHooks(list, event, payload, { cwd, signal, toolName } = {}) {
   const res = { blocked: false, reason: '', context: [], notes: [] };
+  const redactText = (s) => {
+    try { return require('./shell').redact(String(s || '')).text; } catch { return String(s || ''); }
+  };
   for (const h of list.filter((x) => x.event === event && matches(x, toolName))) {
     const r = await runCommand(h, { event, ...payload }, { cwd, signal });
     const stdout = String(r.stdout || '').trim(), stderr = String(r.stderr || '').trim();
@@ -104,13 +106,13 @@ async function runHooks(list, event, payload, { cwd, signal, toolName } = {}) {
     if (stdout.startsWith('{')) { try { json = JSON.parse(stdout); } catch { /* plain text */ } }
     if (r.code === 2 || json?.decision === 'block') {
       res.blocked = true;
-      res.reason = (json?.reason || stderr || stdout || `blocked by hook: ${h.command}`).slice(0, 4000);
+      res.reason = redactText(json?.reason || stderr || stdout || `blocked by hook: ${h.command}`).slice(0, 4000);
       break;
     }
-    if (r.timedOut) res.notes.push(`Hook "${h.command}" timed out after ${h.timeout}s.`);
-    else if (r.code !== 0) res.notes.push(`Hook "${h.command}" exited ${r.code}${stderr ? `: ${stderr.slice(0, 300)}` : ''}`);
+    if (r.timedOut) res.notes.push(redactText(`Hook "${h.command}" timed out after ${h.timeout}s.`));
+    else if (r.code !== 0) res.notes.push(redactText(`Hook "${h.command}" exited ${r.code}${stderr ? `: ${stderr.slice(0, 300)}` : ''}`));
     const ctx = json ? (json.additionalContext || json.context || '') : stdout;
-    if (ctx) res.context.push(String(ctx).slice(0, 8000));
+    if (ctx) res.context.push(redactText(ctx).slice(0, 8000));
   }
   return res;
 }

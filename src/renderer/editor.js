@@ -75,6 +75,7 @@ const Editor = (() => {
     aiSeq++;
     $('#edInlineAi')?.remove();
     $('#edAiReview')?.remove();
+    $('#edHunkBar')?.remove();
     $('#editorPane').hidden = true;
     $('#body').classList.remove('has-editor');
   }
@@ -87,6 +88,7 @@ const Editor = (() => {
       $('.t', el).textContent = baseName(t.rel);
       el.title = t.rel + (t.kind === 'diff' ? ` — ${t.label}` : '');
       el.onclick = (e) => { if (!e.target.closest('.x')) activate(t); };
+      clickable(el, `Tab ${baseName(t.rel)}`);
       $('.x', el).onclick = (e) => { e.stopPropagation(); close(t); };
       bar.appendChild(el);
     }
@@ -171,18 +173,174 @@ const Editor = (() => {
       if (editor) editor.getContainerDomNode().style.display = 'none';
       if (!diffEditor) {
         const div = h('div'); div.style.cssText = 'position:absolute;inset:0'; host.appendChild(div);
-        diffEditor = monaco.editor.createDiffEditor(div, { ...opts(), readOnly: true, originalEditable: false, renderSideBySide: effectiveSideBySide(), hideUnchangedRegions: { enabled: true }, renderOverviewRuler: false });
+        diffEditor = monaco.editor.createDiffEditor(div, { ...opts(), readOnly: false, originalEditable: false, renderSideBySide: effectiveSideBySide(), hideUnchangedRegions: { enabled: true }, renderOverviewRuler: false });
+        const modEd = diffEditor.getModifiedEditor?.();
+        modEd?.addCommand?.(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActiveDiff());
       }
       diffEditor.getContainerDomNode().style.display = '';
       diffEditor.updateOptions({ renderSideBySide: effectiveSideBySide() });
       diffEditor.setModel({ original: t.original, modified: t.modified });
+      renderHunkBar(t);
     }
+  }
+
+  function computeTabHunks(t) {
+    if (!t || t.kind !== 'diff' || typeof window.DiffHunks?.computeHunks !== 'function') return [];
+    const orig = t.original?.getValue?.() ?? '';
+    const mod = t.modified?.getValue?.() ?? '';
+    return window.DiffHunks.computeHunks(orig, mod);
+  }
+
+  function revealHunkInDiff(hunk) {
+    if (!hunk || !diffEditor) return;
+    try {
+      const modEd = diffEditor.getModifiedEditor?.();
+      const line = Math.max(1, Number(hunk.modStart) || 1);
+      modEd?.revealLineInCenter?.(line);
+      modEd?.setPosition?.({ lineNumber: line, column: 1 });
+    } catch { /* ignore */ }
+  }
+
+  async function applyHunk(action, indexOverride = undefined) {
+    const t = active;
+    if (!t || t.kind !== 'diff' || !window.DiffHunks) return { error: 'No active diff tab' };
+    const hunks = computeTabHunks(t);
+    if (!hunks.length && (action === 'accept' || action === 'reject')) {
+      return { ok: true, remainingHunks: 0 };
+    }
+    const idx = indexOverride !== undefined
+      ? indexOverride
+      : Math.max(0, Math.min(hunks.length - 1, Number(t.hunkIdx) || 0));
+
+    const origText = t.original.getValue();
+    const modText = t.modified.getValue();
+
+    try {
+      let res;
+      if (S.project && !t.inMemoryOnly && typeof api.diffApplyHunk === 'function') {
+        res = await api.diffApplyHunk(S.project, {
+          rel: t.rel,
+          originalText: origText,
+          expectedModifiedText: modText,
+          hunkIndex: idx,
+          action,
+        });
+        if (res?.error) {
+          toast(`${baseName(t.rel)}: ${res.error}`);
+          return res;
+        }
+      } else {
+        if (action === 'accept' || action === 'reject') {
+          res = { ok: true, action, ...window.DiffHunks.applyHunkDecision(origText, modText, idx, action) };
+          res.remainingHunks = res.hunks.length;
+        } else if (action === 'reject-all') {
+          res = { ok: true, action, originalText: origText, modifiedText: origText, hunks: [], remainingHunks: 0 };
+        } else if (action === 'accept-all') {
+          res = { ok: true, action, originalText: modText, modifiedText: modText, hunks: [], remainingHunks: 0 };
+        }
+      }
+
+      if (res?.ok) {
+        t._suppressHunkRefresh = true;
+        try {
+          if (typeof res.originalText === 'string' && res.originalText !== t.original.getValue()) {
+            t.original.setValue(res.originalText);
+          }
+          if (typeof res.modifiedText === 'string' && res.modifiedText !== t.modified.getValue()) {
+            t.modified.setValue(res.modifiedText);
+          }
+        } finally {
+          t._suppressHunkRefresh = false;
+        }
+        const nextHunks = computeTabHunks(t);
+        t.hunkIdx = Math.max(0, Math.min(idx, Math.max(0, nextHunks.length - 1)));
+        renderHunkBar(t);
+        if (nextHunks[t.hunkIdx]) revealHunkInDiff(nextHunks[t.hunkIdx]);
+        // Keep any open file tab for the same path in sync when a hunk is rejected
+        if (action === 'reject' || action === 'reject-all') {
+          for (const ft of tabs) {
+            if (ft.kind === 'file' && ft.rel === t.rel && !ft.dirty && typeof res.modifiedText === 'string') {
+              ft.model.setValue(res.modifiedText);
+              ft.saved = ft.model.getAlternativeVersionId();
+            }
+          }
+          Panels.refreshGitSoon?.();
+        }
+      }
+      return res;
+    } catch (e) {
+      const msg = (e.message || String(e)).replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
+      toast(`${baseName(t.rel)}: ${msg}`);
+      return { error: msg };
+    }
+  }
+
+  async function saveActiveDiff() {
+    const t = active;
+    if (!t || t.kind !== 'diff' || !S.project) return;
+    try {
+      await api.writeFile(S.project, t.rel, t.modified.getValue());
+      renderHunkBar(t);
+      toast(`Saved ${baseName(t.rel)}`);
+      Panels.refreshGitSoon?.();
+    } catch (e) {
+      toast(`Could not save ${baseName(t.rel)}: ${(e.message || e).replace(/^Error invoking remote method[^:]*: (Error: )?/, '')}`);
+    }
+  }
+
+  function renderHunkBar(t) {
+    $('#edHunkBar')?.remove();
+    if (!t || t.kind !== 'diff' || !window.DiffHunks) return;
+    const hunks = computeTabHunks(t);
+    t.hunkIdx = Math.max(0, Math.min(Number(t.hunkIdx) || 0, Math.max(0, hunks.length - 1)));
+    const cur = hunks[t.hunkIdx] || null;
+
+    const bar = h('div', 'ed-hunk-bar');
+    bar.id = 'edHunkBar';
+    if (!hunks.length) {
+      bar.innerHTML = `<span class="ehb-status muted">All hunks reviewed — no differences remaining</span>`;
+    } else {
+      bar.innerHTML = `
+        <span class="ehb-status mono">Hunk <b>${t.hunkIdx + 1}</b> of <b>${hunks.length}</b> <span class="ehb-meta">(<span class="add-n">+${cur.added}</span> <span class="del-n">−${cur.removed}</span> · Ln ${cur.modStart})</span></span>
+        <div class="ehb-nav">
+          <button type="button" class="btn sm ghost ehb-prev" title="Previous hunk">↑ Prev</button>
+          <button type="button" class="btn sm ghost ehb-next" title="Next hunk">↓ Next</button>
+        </div>
+        <div class="grow"></div>
+        <div class="ehb-acts">
+          <button type="button" class="btn sm ghost ehb-reject" title="Revert this hunk to baseline">Reject Hunk</button>
+          <button type="button" class="btn sm primary ehb-accept" title="Accept this hunk into baseline">Accept Hunk</button>
+          <button type="button" class="btn sm ghost ehb-reject-all" title="Revert all remaining hunks in file">Reject All</button>
+          <button type="button" class="btn sm ghost ehb-accept-all" title="Accept all remaining hunks in file">Accept All</button>
+        </div>
+      `;
+      const prevBtn = $('.ehb-prev', bar);
+      const nextBtn = $('.ehb-next', bar);
+      prevBtn.disabled = hunks.length <= 1;
+      nextBtn.disabled = hunks.length <= 1;
+      prevBtn.onclick = () => {
+        t.hunkIdx = (t.hunkIdx - 1 + hunks.length) % hunks.length;
+        renderHunkBar(t);
+        revealHunkInDiff(hunks[t.hunkIdx]);
+      };
+      nextBtn.onclick = () => {
+        t.hunkIdx = (t.hunkIdx + 1) % hunks.length;
+        renderHunkBar(t);
+        revealHunkInDiff(hunks[t.hunkIdx]);
+      };
+      $('.ehb-accept', bar).onclick = () => applyHunk('accept', t.hunkIdx);
+      $('.ehb-reject', bar).onclick = () => applyHunk('reject', t.hunkIdx);
+      $('.ehb-accept-all', bar).onclick = () => applyHunk('accept-all');
+      $('.ehb-reject-all', bar).onclick = () => applyHunk('reject-all');
+    }
+    $('#editorPane').insertBefore(bar, $('#edHost'));
   }
 
   function activate(t) {
     aiSeq++;
     $('#edInlineAi')?.remove();
     $('#edAiReview')?.remove();
+    $('#edHunkBar')?.remove();
     if (active?.kind === 'file' && editor) active.viewState = editor.saveViewState();
     active = t;
     renderTabs(); renderBar();
@@ -244,14 +402,25 @@ const Editor = (() => {
     if (line && editor) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); updateCursorPos(); }
   }
 
-  async function openDiff(rel, original, modified, label) {
+  async function openDiff(rel, original, modified, label, opts = {}) {
     await show();
     const key = `${label}:${rel}`;
     let t = tabs.find((x) => x.kind === 'diff' && x.key === key);
     const lang = monaco.languages.getLanguages().find((l) => (l.extensions || []).some((e) => rel.toLowerCase().endsWith(e)))?.id;
-    if (t) { t.original.setValue(original); t.modified.setValue(modified); }
-    else {
-      t = { kind: 'diff', key, rel, label, original: monaco.editor.createModel(original, lang), modified: monaco.editor.createModel(modified, lang) };
+    if (t) {
+      t.inMemoryOnly = !!opts.inMemoryOnly;
+      t.hunkIdx = 0;
+      t._suppressHunkRefresh = true;
+      t.original.setValue(original);
+      t.modified.setValue(modified);
+      t._suppressHunkRefresh = false;
+    } else {
+      const origModel = monaco.editor.createModel(original, lang);
+      const modModel = monaco.editor.createModel(modified, lang);
+      t = { kind: 'diff', key, rel, label, original: origModel, modified: modModel, hunkIdx: 0, inMemoryOnly: !!opts.inMemoryOnly };
+      modModel.onDidChangeContent(() => {
+        if (!t._suppressHunkRefresh && active === t) renderHunkBar(t);
+      });
       tabs.push(t);
     }
     activate(t);
@@ -314,7 +483,7 @@ const Editor = (() => {
     $('#edAiReview')?.remove();
     const rev = h('div', 'ed-ai-review');
     rev.id = 'edAiReview';
-    rev.innerHTML = `<span class="grow">Inline AI edit applied <span class="mono">(<span class="add-n">+${deltaInfo.added}</span> <span class="del-n">−${deltaInfo.removed}</span> lines)</span></span><button type="button" class="btn sm ghost ed-ai-reject">Reject (Esc)</button><button type="button" class="btn sm primary ed-ai-accept">Accept</button>`;
+    rev.innerHTML = `<span class="grow">Inline AI edit applied <span class="mono">(<span class="add-n">+${Number(deltaInfo.added) || 0}</span> <span class="del-n">−${Number(deltaInfo.removed) || 0}</span> lines)</span></span><button type="button" class="btn sm ghost ed-ai-reject">Reject (Esc)</button><button type="button" class="btn sm primary ed-ai-accept">Accept</button>`;
     const targetTab = active;
     const finish = (keep) => {
       document.removeEventListener('keydown', onKey, true);
@@ -398,5 +567,18 @@ const Editor = (() => {
   }
 
   $('#edClose').onclick = () => hide();
-  return { openFile, openSessionDiff, openGitDiff, reloadFile, reloadAll, setTheme, hide, closeAll, isOpen: () => !$('#editorPane').hidden };
+  const getDiffState = () => {
+    if (!active || active.kind !== 'diff') return null;
+    const hunks = computeTabHunks(active);
+    return {
+      rel: active.rel,
+      label: active.label,
+      hunkIdx: active.hunkIdx || 0,
+      hunkCount: hunks.length,
+      hunks,
+      original: active.original?.getValue?.() ?? '',
+      modified: active.modified?.getValue?.() ?? '',
+    };
+  };
+  return { openFile, openDiff, openSessionDiff, openGitDiff, applyHunk, getDiffState, reloadFile, reloadAll, setTheme, hide, closeAll, isOpen: () => !$('#editorPane').hidden };
 })();

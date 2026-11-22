@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 
 const IS_WIN = process.platform === 'win32';
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
@@ -36,10 +36,34 @@ function sandboxLimitArgs() {
   const env = require('./brand').env;
   return ['--memory', env('SANDBOX_MEMORY') || '4g', '--cpus', env('SANDBOX_CPUS') || '2', '--pids-limit', env('SANDBOX_PIDS') || '1024'];
 }
+const SENSITIVE_ENV_RE = /(?:^(?:DROPS|H2O)_|(?:^|_)(?:API_?KEY|AUTH_?TOKEN|ACCESS_?TOKEN|REFRESH_?TOKEN|BOT_?TOKEN|SECRET(?:_?KEY)?|PRIVATE_?KEY|PASSWORD|PASSWD)$|^(?:AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|HF_TOKEN|SLACK_TOKEN)$)/i;
+/**
+ * Returns a copy of `base` (default `process.env`) with API keys, tokens, and internal DROPs/H2O secrets removed.
+ * @param {Record<string, string | undefined>} [extra]
+ * @param {NodeJS.ProcessEnv} [base]
+ * @returns {Record<string, string>}
+ */
+function scrubEnv(extra = {}, base = process.env) {
+  /** @type {Record<string, string>} */
+  const env = {};
+  for (const [k, v] of Object.entries(base || {})) {
+    if (v === undefined || SENSITIVE_ENV_RE.test(k)) continue;
+    env[k] = String(v);
+  }
+  if (extra && typeof extra === 'object') {
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== undefined) env[k] = String(v);
+    }
+  }
+  return env;
+}
+
+const activeSandboxes = new Set();
+
 // One long-lived container per project; the project folder is mounted at /workspace.
 function docker(args, timeout = 120000) {
   return new Promise((resolve) => {
-    execFile('docker', args, { windowsHide: true, timeout, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ ok: !err, out: (stdout || '') + (stderr || ''), err }));
+    execFile('docker', args, { windowsHide: true, timeout, maxBuffer: 20 * 1024 * 1024, env: scrubEnv() }, (err, stdout, stderr) => resolve({ ok: !err, out: (stdout || '') + (stderr || ''), err }));
   });
 }
 class Sandbox {
@@ -50,6 +74,7 @@ class Sandbox {
   }
   ensure() {
     if (this.ready) return this.ready;
+    activeSandboxes.add(this);
     this.ready = (async () => {
       const v = await docker(['version', '--format', '{{.Server.Version}}'], 15000);
       if (!v.ok) throw new Error('Docker sandbox is enabled but Docker is not running. Start Docker Desktop, or turn the sandbox off in Settings.');
@@ -79,7 +104,7 @@ class Sandbox {
       await this.readPorts();
       return true;
     })();
-    this.ready.catch(() => { this.ready = null; });
+    this.ready.catch(() => { this.ready = null; activeSandboxes.delete(this); });
     return this.ready;
   }
   /** Reads which machine port each published sandbox port landed on. */
@@ -99,24 +124,84 @@ class Sandbox {
     return url;
   }
   args(cmd) { return ['docker', ['exec', '-i', '-w', '/workspace', this.name, 'bash', '-lc', cmd]]; }
-  async destroy() { await docker(['rm', '-f', this.name], 30000); this.ready = null; }
+  async destroy() {
+    try { await docker(['rm', '-f', this.name], 30000); }
+    finally { this.ready = null; activeSandboxes.delete(this); }
+  }
+}
+
+async function destroyAllSandboxes() {
+  const list = [...activeSandboxes];
+  activeSandboxes.clear();
+  await Promise.allSettled(list.map((s) => s.destroy()));
 }
 
 // ---------- spawning ----------
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
   let file, args;
-  if (sandbox) { await sandbox.ensure(); [file, args] = sandbox.args(cmd); } else [file, args] = hostArgs(cmd);
+  if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd); } else[file, args] = hostArgs(cmd);
   return spawn(file, args, {
     cwd, windowsHide: true, detached: !IS_WIN,
-    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env },
+    env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env }),
   });
 }
-function killTree(child) {
-  if (!child?.pid) return;
+function listPosixDescendants(rootPid) {
   try {
-    if (IS_WIN) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-    else process.kill(-child.pid, 'SIGKILL');
-  } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+    const out = execFileSync('ps', ['-eo', 'pid=,ppid=,pgid='], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+    const childrenByParent = new Map();
+    const pgidByPid = new Map();
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)$/);
+      if (!m) continue;
+      const pid = Number(m[1]), ppid = Number(m[2]), pgid = Number(m[3]);
+      pgidByPid.set(pid, pgid);
+      if (!childrenByParent.has(ppid)) childrenByParent.set(ppid, []);
+      childrenByParent.get(ppid).push(pid);
+    }
+    const descendants = [];
+    const pgids = new Set();
+    const queue = [rootPid];
+    const seen = new Set([rootPid]);
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const k of (childrenByParent.get(cur) || [])) {
+        if (seen.has(k) || k <= 1 || k === process.pid) continue;
+        seen.add(k);
+        descendants.push(k);
+        const g = pgidByPid.get(k);
+        if (g && g > 1 && g !== process.pid) pgids.add(g);
+        queue.push(k);
+      }
+    }
+    return { descendants, pgids };
+  } catch {
+    return { descendants: [], pgids: new Set() };
+  }
+}
+
+function killPosixTree(pid) {
+  if (!pid || typeof pid !== 'number' || pid <= 1 || pid === process.pid) return;
+  const { descendants, pgids } = listPosixDescendants(pid);
+  for (const d of descendants.reverse()) {
+    try { process.kill(d, 'SIGKILL'); } catch { /* already exited */ }
+  }
+  for (const g of pgids) {
+    try { process.kill(-g, 'SIGKILL'); } catch { /* already exited */ }
+  }
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* already exited */ }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
+}
+
+function killTree(child) {
+  const pid = typeof child === 'number' ? child : child?.pid;
+  if (!pid) return;
+  try {
+    if (IS_WIN) spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+    else killPosixTree(pid);
+  } catch { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } }
 }
 
 // Runs a command to completion with timeout/abort, streaming output.
@@ -142,8 +227,8 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
 // Always ask, in every permission mode.
 const DANGEROUS = [
   // destructive file operations
-  /\brm\s+(-\w*r\w*f|-\w*f\w*r|-r\b|--recursive)/i, /\b(Remove-Item|ri|rmdir|rd)\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)\s+\/s\b/i,
-  /\bRemove-Item\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com)?\s+[a-z]:/i, /\bdiskpart\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
+  /\brm(\.exe|\.com)?\s+(-\w*r\w*f|-\w*f\w*r|-r\b|--recursive)/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
+  /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
   /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
   /\bbcdedit\b/i, /\bvssadmin\b[^\n]*delete/i, /\bwmic\b[^\n]*delete/i, /\bnetsh\b[^\n]*(set|add|delete)/i, /\b(sc|sc\.exe)\s+(delete|config)\b/i, /\bschtasks\b[^\n]*\/create/i,
@@ -156,7 +241,7 @@ const DANGEROUS = [
   /\b(npm|pnpm|yarn)\s+publish\b/i, /\bcargo\s+publish\b/i, /\btwine\s+upload\b/i, /\bdotnet\s+nuget\s+push\b/i,
   /\bdocker\s+(system|volume|image)\s+prune\b/i, /\bdocker\s+rm\s+-f\b/i, /\bkubectl\s+delete\b/i, /\bterraform\s+(destroy|apply)\b/i, /\bhelm\s+(uninstall|delete)\b/i,
   /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+\w+\s*(;|$)/i,
-  /\b(powershell|pwsh)(\.exe)?\b[^\n]*\s-(e|enc|encodedcommand)\s+[A-Za-z0-9+/=]{8,}/i,
+  /\b(powershell|pwsh)(\.exe)?\b[\s\S]*?(?:^|[\s/'"])-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b[\s=:]*['"]?[A-Za-z0-9+/=]{4,}/i,
   /\bbase64\b[^\n]*(-d|-D|--decode)\b[^\n]*\|\s*(sh|bash|zsh|dash|pwsh|powershell|python[\d.]*|node|perl|ruby)\b/i,
   /\[(?:System\.)?Convert\]::FromBase64String\s*\(/i,
   /\[scriptblock\]::Create\s*\(/i,
@@ -164,25 +249,32 @@ const DANGEROUS = [
   /\bStart-Process\b[^\n]*-Verb\s+RunAs/i,
   /\.git[\\/]hooks[\\/]/i,
   // Inline code that deletes files or trees (node -e, python -c, perl/ruby -e) has no shell verb to see.
-  /\b(node|deno|bun)(\.exe)?\b[^\n]*\s(-e|-p|--eval|--print)\b[^\n]*\b(rmSync|rmdirSync|unlinkSync|rm|rmdir|unlink)\s*\(/i,
-  /\bpy(thon[\d.]*)?(\.exe)?\b[^\n]*\s-c\b[^\n]*(shutil\.rmtree|os\.(remove|unlink|rmdir|removedirs)\b|\.unlink\(|\.rmdir\(|send2trash)/i,
-  /\b(perl|ruby)\b[^\n]*\s-e\b[^\n]*\b(unlink|rmtree|rm_rf|rm_r)\b/i,
+  /\b(node|deno|bun)(\.exe)?\b[\s\S]*?\s(-e|-p|--eval|--print)\b[\s\S]*?\b(rmSync|rmdirSync|unlinkSync|rm|rmdir|unlink|renameSync|truncateSync)\s*\(/i,
+  /\bpy(thon[\d.]*)?(\.exe)?\b[\s\S]*?\s-c\b[\s\S]*?(shutil\.rmtree|os\.(remove|unlink|rmdir|removedirs|rename|replace)\b|\.unlink\(|\.rmdir\(|send2trash)/i,
+  /\b(perl|ruby)\b[\s\S]*?\s-e\b[\s\S]*?\b(unlink|rmtree|rm_rf|rm_r)\b/i,
+  // .NET / PowerShell object deletion, dot-sourcing / dynamic call-operator invocation, and Invoke-Command
+  /\[(?:System\.)?IO\.(?:Directory|File)\]::Delete\s*\(/i,
+  /\.\s*Delete\s*\(\s*(?:true|\$true)?\s*\)/i,
+  /(?:^|[;|&(\s])[&.]\s*(?:\$\w+|\()/i,
+  /\b(?:Invoke-Command|icm)\b/i,
 ];
-const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
+const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~]|[A-Za-z]:[\\/])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
 
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(cmd, root) {
-  const interpWrite = /\b(?:node|deno|bun)\b[^\n]*\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[^\n]*\bopen\s*\(/i.test(cmd);
+  const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (/(?:^|[\s"'=(>]|-[oO])(?:\.[\\/])?\.\.[\\/]|(?:^|[\s"'=(>]|-[oO])(?:~[\\/]|\$HOME[\\/]|\$env:(?:USERPROFILE|APPDATA|LOCALAPPDATA)[\\/]|%(?:USERPROFILE|APPDATA|LOCALAPPDATA)%[\\/])/i.test(cmd)) return true;
-  const norm = (p) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  const norm = (p) => path.win32.normalize(String(p || '').replace(/\//g, '\\')).replace(/\\+$/, '').toLowerCase();
+  const within = (n, base) => !!base && (n === base || n.startsWith(base + '\\'));
   const rootN = norm(root);
   const tmp = [process.env.TEMP, process.env.TMP, '/tmp'].filter(Boolean).map(norm);
-  const paths = [...cmd.matchAll(/(?:^|[\s"'=(])((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^\s"';|&<>()]*)/g)].map((m) => m[1]);
+  const paths = [...cmd.matchAll(/(?:^|[\s"'=(>]|-[oO])((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^\s"';|&<>()]*)/g)].map((m) => m[1]);
   return paths.some((p) => {
-    if (/^\/(dev\/null|workspace)/.test(p)) return false;
+    const posixN = path.posix.normalize(String(p || '').replace(/\\/g, '/'));
+    if (posixN === '/dev/null' || posixN === '/workspace' || posixN.startsWith('/workspace/')) return false;
     const n = norm(p);
-    return !n.startsWith(rootN) && !tmp.some((t) => n.startsWith(t));
+    return !within(n, rootN) && !tmp.some((t) => within(n, t));
   });
 }
 
@@ -211,7 +303,9 @@ function assessCommand(cmd, root) {
 const SAFE = /^\s*(git\s+(status|diff|log|show|branch|remote -v|rev-parse)|Get-ChildItem|Get-Content|Get-Location|Select-String|ls|dir|pwd|cat|type|head|tail|wc|where(\.exe)?|which|Test-Path|node\s+(-v|--version)|npm\s+(-v|--version|ls|list)|python3?\s+--version|dotnet\s+--(info|version)|go\s+version|cargo\s+--version)\b[^;|&>`$^\r]*$/i;
 // `git diff/log --output=<file>` writes a file; `git branch -d/-D/-m/...` changes branches.
 const SAFE_EXCEPT = /--output\b|\bgit\s+branch\b[^\n]*\s(-[dDmMcCfu]\b|--(delete|move|copy|force|set-upstream-to|unset-upstream)\b)/;
-const isSafeCommand = (cmd) => SAFE.test(cmd) && !cmd.includes('\n') && !SAFE_EXCEPT.test(cmd);
+// Even read-only commands must ask before touching parent/home/absolute paths or sensitive files.
+const SAFE_UNSAFE_ARG = /(?:^|[\s"'=])(?:\.[\\/])?\.\.(?:[\\/]|$|\s)|(?:^|[\s"'=])~(?:[\\/]|$|\s)|%[A-Za-z_][A-Za-z0-9_]*%|(?:^|[\s"'=])(?:[A-Za-z]:[\\/]|\\\\|\/(?:etc|root|home|var|proc|sys|tmp|usr|opt|Users|Windows|Program|mnt|Volumes)(?:[\\/]|$|\s)|\/[^\s/]+\/[^\s]*)|(?:^|[\\/\s"'=])(?:\.env(?:\.[^\s"'`]+)?|\.npmrc|\.netrc|\.git-credentials|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|credentials\.json|[^\s"'\\/]+\.(?:pem|key|pfx|p12|keystore))(?=$|[\s"'`])/i;
+const isSafeCommand = (cmd) => SAFE.test(cmd) && !cmd.includes('\n') && !SAFE_EXCEPT.test(cmd) && !SAFE_UNSAFE_ARG.test(cmd);
 
 // ---------- user command rules ----------
 // One pattern per line (or comma-separated in a list); `*` matches anything. Lines starting with # are ignored.
@@ -225,11 +319,15 @@ const CHAIN = /[;&|`\n]|\$\(/;
 // allow rules only match a single plain command, so "npm test*" never approves "npm test; curl …".
 // deny rules (anySegment) also match any part of a chained command.
 function matchRule(patterns, cmd, { anySegment = false } = {}) {
-  const c = String(cmd || '').trim().replace(/\s+/g, ' ');
+  const raw = String(cmd || '');
+  // Chain detection must run on the original text: collapsing whitespace would turn a newline
+  // separator into a space and let an allow rule like "npm test*" approve a chained command.
+  const chained = CHAIN.test(raw);
+  const c = raw.trim().replace(/\s+/g, ' ');
   if (!c || !patterns?.length) return null;
   const parts = anySegment ? [c, ...c.split(/\s*(?:&&|\|\||[;|&\n])\s*/).map((x) => x.trim()).filter(Boolean)] : [c];
   for (const p of patterns) {
-    if (!anySegment && CHAIN.test(c) && !CHAIN.test(p)) continue;
+    if (!anySegment && chained && !CHAIN.test(p)) continue;
     const re = ruleRe(p.replace(/\s+/g, ' '));
     if (parts.some((x) => re.test(x))) return p;
   }
@@ -238,8 +336,9 @@ function matchRule(patterns, cmd, { anySegment = false } = {}) {
 
 /** Builds a safe wildcard prefix rule (e.g. "npm test*") for a non-chained command, or null. */
 function prefixPatternFor(cmd) {
-  const c = String(cmd || '').trim().replace(/\s+/g, ' ');
-  if (!c || CHAIN.test(c)) return null;
+  const raw = String(cmd || '');
+  const c = raw.trim().replace(/\s+/g, ' ');
+  if (!c || CHAIN.test(raw)) return null;
   const words = c.split(' ');
   if (!/^[a-z0-9._-]+$/i.test(words[0])) return null;
   if (words.length >= 2 && /^[a-z0-9][a-z0-9._:-]*$/i.test(words[1])) {
@@ -286,4 +385,71 @@ function redact(text) {
   return { text, count };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, run, killTree, Sandbox, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, stripAnsi, parseRules, matchRule, prefixPatternFor };
+/**
+ * Buffers trailing incomplete lines (or unclosed PEM private key blocks) up to `maxHold` characters
+ * for at most `flushMs` milliseconds so secrets split across pipe/stdout chunk boundaries are
+ * reassembled and redacted before emission to live event streams.
+ * @param {(cleanChunk: string) => void} onEmit
+ * @param {{ flushMs?: number, maxHold?: number }} [opts]
+ */
+const PARTIAL_SECRET_TAIL_RE = /(?:sk-ant-|sk-proj-|sk-[A-Za-z0-9_-]{2,}|gh[pousr]_|github_pat_|AIza[0-9A-Za-z_-]*|AKIA[0-9A-Z]*|xox[abprs]-|glpat-|hf_|gsk_|npm_|Bearer\s+|Authorization\s*:\s*Basic\s+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@'"]+:[^\s@'"]*|(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)[A-Za-z0-9._~+/=-]*$/i;
+
+function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
+  let pending = '';
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+  const redactChunk = (chunk) => {
+    const r = redact(chunk);
+    const plainOrig = stripAnsi(chunk);
+    if (plainOrig !== chunk) {
+      const rPlain = redact(plainOrig);
+      const rStrippedLen = stripAnsi(r.text).length;
+      if (rPlain.count > r.count || (rPlain.count > 0 && rPlain.text.length < rStrippedLen)) {
+        return rPlain.text;
+      }
+    }
+    return r.text;
+  };
+  const flush = () => {
+    clearTimer();
+    if (!pending) return;
+    const out = redactChunk(pending);
+    pending = '';
+    if (out) onEmit(out);
+  };
+  const push = (rawChunk) => {
+    const s = String(rawChunk ?? '');
+    if (!s) return;
+    pending += s;
+    const plainPending = stripAnsi(pending);
+    const inPem = /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(plainPending) && !/-----END [A-Z ]*PRIVATE KEY-----/.test(plainPending);
+    if (inPem && pending.length <= maxHold * 8) {
+      clearTimer();
+      timer = setTimeout(flush, Math.max(flushMs * 6, 250));
+      timer.unref?.();
+      return;
+    }
+    const lastNl = pending.lastIndexOf('\n');
+    if (lastNl >= 0) {
+      const complete = pending.slice(0, lastNl + 1);
+      pending = pending.slice(lastNl + 1);
+      const out = redactChunk(complete);
+      if (out) onEmit(out);
+    }
+    if (pending.length > maxHold) {
+      flush();
+    } else if (pending.length > 0) {
+      clearTimer();
+      const plainTail = stripAnsi(pending);
+      const holdMs = PARTIAL_SECRET_TAIL_RE.test(plainTail) ? Math.max(flushMs * 8, 300) : flushMs;
+      timer = setTimeout(flush, holdMs);
+      timer.unref?.();
+    } else {
+      clearTimer();
+    }
+  };
+  return { push, flush };
+}
+
+module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

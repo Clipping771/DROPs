@@ -4,6 +4,49 @@ const api = window.drops;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// Makes a row built from a <div> reachable and operable by keyboard: it behaves like a button, so
+// Enter and Space activate it and screen readers announce it. Used for the session list and file tree.
+const clickable = (el, label) => {
+  el.setAttribute('role', 'button');
+  if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+  if (label && !el.getAttribute('aria-label')) el.setAttribute('aria-label', label);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+  });
+  return el;
+};
+// Keeps Tab inside an open dialog (role="dialog" aria-modal="true") and remembers where focus was, so it
+// can be put back when the dialog closes. Returns a restore function.
+const trapFocus = (root, restore) => {
+  const prev = restore || document.activeElement;
+  const sel = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const onKey = (e) => {
+    if (e.key !== 'Tab') return;
+    const items = [...root.querySelectorAll(sel)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  root.addEventListener('keydown', onKey, true);
+  const first = root.querySelector(sel);
+  if (first && !root.contains(document.activeElement)) first.focus();
+  return () => {
+    root.removeEventListener('keydown', onKey, true);
+    if (prev && prev.focus) { try { prev.focus(); } catch { /* detached */ } }
+  };
+};
+// Associates each control in a dialog with its visible caption when it has no accessible name yet.
+const labelControls = (root) => {
+  for (const item of root.querySelectorAll('.set-item')) {
+    const label = item.querySelector('.set-label');
+    const ctrl = item.querySelector('input, select, textarea, button');
+    if (!label || !ctrl || ctrl.getAttribute('aria-label') || ctrl.getAttribute('aria-labelledby')) continue;
+    const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text) ctrl.setAttribute('aria-label', text);
+  }
+  return root;
+};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0));
 const fmtCost = (c) => '$' + (c || 0).toFixed(c && c < 1 ? 3 : 2);
@@ -27,15 +70,21 @@ marked.use({ gfm: true, breaks: false });
 DOMPurify.addHook('uponSanitizeElement', (node, data) => {
   if (data.tagName !== 'img') return;
   const src = node.getAttribute('src') || '';
-  if (/^data:image\//i.test(src)) return;
+  if (/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(src)) return;
   const a = document.createElement('a');
   a.textContent = `[image: ${node.getAttribute('alt') || src.replace(/^https?:\/\//i, '').slice(0, 60)}]`;
-  if (/^https?:\/\//i.test(src)) a.setAttribute('href', src);
+  if (/^https?:\/\//i.test(src)) {
+    a.setAttribute('href', src);
+    a.setAttribute('rel', 'noopener noreferrer');
+  }
   node.replaceWith(a);
 });
 function renderMd(el, text, final) {
   el.innerHTML = DOMPurify.sanitize(marked.parse(text || ''));
-  el.querySelectorAll('a').forEach((a) => a.setAttribute('target', '_blank'));
+  el.querySelectorAll('a').forEach((a) => {
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+  });
   el.querySelectorAll('table').forEach((tbl) => {
     if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
     const wrap = h('div', 'md-table-wrap');
@@ -179,9 +228,9 @@ function collectSessionSignals(v) {
   const curWork = v.busy ? String(v.workLabel || '') : '';
   const curStage = !v.busy ? (failed ? 'error' : 'done')
     : /browser|verify|qa/i.test(curWork) ? 'verify'
-    : /run|command|test|process/i.test(curWork) ? 'run'
-    : /write|edit/i.test(curWork) ? 'code'
-    : 'plan';
+      : /run|command|test|process/i.test(curWork) ? 'run'
+        : /write|edit/i.test(curWork) ? 'code'
+          : 'plan';
   return { chKeys, hasPlan, hasCode, hasRun, hasVerify, failed, curStage };
 }
 
@@ -611,7 +660,7 @@ function toolCard(v, id, name, parent) {
     setDiff: (diff) => {
       body.querySelector('.diff')?.remove();
       body.prepend(renderDiff(diff));
-      meta.innerHTML = `${diff.isNew ? '<span>new</span>' : ''}<span class="a">+${diff.added}</span><span class="d">−${diff.removed}</span>`;
+      meta.innerHTML = `${diff.isNew ? '<span>new</span>' : ''}<span class="a">+${Number(diff.added) || 0}</span><span class="d">−${Number(diff.removed) || 0}</span>`;
       file = diff.path;
       Object.assign(el.dataset, { path: diff.path || '', isNew: diff.isNew ? '1' : '', added: String(diff.added || 0), removed: String(diff.removed || 0) });
       if (file && !acts.querySelector('[data-file-act]') && S.project) {
@@ -623,7 +672,12 @@ function toolCard(v, id, name, parent) {
     setSources: (list) => {
       body.querySelector('.sources')?.remove();
       const s = h('div', 'sources');
-      for (const r of list) { const a = h('a', '', r.title || r.url); a.href = r.url; a.target = '_blank'; a.title = r.url; s.appendChild(a); }
+      for (const r of list) {
+        let safeHref = '';
+        try { const u = new URL(String(r?.url || '')); if (u.protocol === 'http:' || u.protocol === 'https:') safeHref = u.href; } catch { /* ignore */ }
+        if (safeHref) { const a = h('a', '', r.title || safeHref); a.href = safeHref; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = safeHref; s.appendChild(a); }
+        else { s.appendChild(h('span', '', String(r?.title || r?.url || ''))); }
+      }
       body.appendChild(s);
     },
     addStep: (line) => {
@@ -644,7 +698,7 @@ function renderDiff(diff) {
     d.appendChild(h('div', 'hh', hk.header));
     for (const l of hk.lines) {
       const row = h('div', 'ln' + (l.t === '+' ? ' a' : l.t === '-' ? ' d' : ''));
-      row.innerHTML = `<span class="no">${l.o ?? ''}</span><span class="no">${l.n ?? ''}</span><span class="sg">${l.t === ' ' ? '' : l.t === '-' ? '−' : '+'}</span><span>${esc(l.s)}</span>`;
+      row.innerHTML = `<span class="no">${esc(l.o ?? '')}</span><span class="no">${esc(l.n ?? '')}</span><span class="sg">${l.t === ' ' ? '' : l.t === '-' ? '−' : '+'}</span><span>${esc(l.s)}</span>`;
       d.appendChild(row);
     }
   }
@@ -1339,7 +1393,7 @@ function renderBrowserPane(v, fresh) {
       if (now - moveAt < 180) return;
       moveAt = now;
       const r = img.getBoundingClientRect();
-      if (r.width && r.height) api.browserInteract?.(box._bp.key, 'move', { xRatio: (e.clientX - r.left) / r.width, yRatio: (e.clientY - r.top) / r.height }).catch(() => {});
+      if (r.width && r.height) api.browserInteract?.(box._bp.key, 'move', { xRatio: (e.clientX - r.left) / r.width, yRatio: (e.clientY - r.top) / r.height }).catch(() => { });
     };
     let wheelTimer = null, wheelDelta = 0;
     img.onwheel = (e) => {
@@ -1371,7 +1425,7 @@ function renderBrowserPane(v, fresh) {
           api.browserStream?.(box._bp.key, 'resize', { width: w, height: h }).then((r) => {
             const cv = currentView();
             if (r?.frame && cv && !box.hidden) { cv.browserFrame = { ...r.frame, step: cv.browserFrame?.step || 'live' }; updateBrowserFrameUi(cv.browserFrame, cv); }
-          }).catch(() => {});
+          }).catch(() => { });
         }, 220);
       }).observe(stage);
     }
@@ -1421,7 +1475,8 @@ async function openSplitPicker() {
   m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
   m.innerHTML = `<div class="modal-head"><h2>Show beside this session</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div>`;
   const list = h('div', 'split-list');
-  const close = () => { document.removeEventListener('keydown', onEsc, true); o.remove(); };
+  let release = () => { };
+  const close = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
   const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener('keydown', onEsc, true);
   $('.modal-close', m).onclick = close;
@@ -1437,6 +1492,7 @@ async function openSplitPicker() {
   m.appendChild(list);
   o.appendChild(m); o.onclick = (e) => { if (e.target === o) close(); };
   document.body.appendChild(o);
+  release = trapFocus(m);
   list.querySelector('button')?.focus();
 }
 
@@ -2055,8 +2111,9 @@ function promptText(title, placeholder, initialValue = '', okLabel = 'Create') {
     m.innerHTML = `<div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div><div class="modal-body" style="padding-top:14px"><input class="input" style="width:100%"></div>`;
     const f = h('div', 'modal-foot'); const no = h('button', 'btn', 'Cancel'); const yes = h('button', 'btn primary', okLabel);
     f.append(no, yes); m.appendChild(f); o.appendChild(m); document.body.appendChild(o);
-    const inp = $('input', m); inp.placeholder = placeholder || ''; inp.value = initialValue || ''; if (initialValue) inp.select(); inp.focus();
-    const done = (r) => { document.removeEventListener('keydown', onEsc, true); o.remove(); res(r); };
+    const release = trapFocus(m);
+    const inp = $('input', m); inp.placeholder = placeholder || ''; inp.value = initialValue || ''; inp.setAttribute('aria-label', title); if (initialValue) inp.select(); inp.focus();
+    const done = (r) => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); res(r); };
     const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
     document.addEventListener('keydown', onEsc, true);
     no.onclick = () => done(null); $('.modal-close', m).onclick = () => done(null);
@@ -2107,7 +2164,8 @@ async function lessonsBox() {
   paint(await api.lessonsList());
   const f = h('div', 'modal-foot'); const close = h('button', 'btn primary', 'Done'); f.appendChild(close); m.appendChild(f);
   o.appendChild(m); document.body.appendChild(o);
-  const done = () => { document.removeEventListener('keydown', onEsc, true); o.remove(); };
+  const release = trapFocus(m);
+  const done = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
   const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
   document.addEventListener('keydown', onEsc, true);
   close.onclick = done; $('.modal-close', m).onclick = done; o.onclick = (e) => { if (e.target === o) done(); };
@@ -2122,7 +2180,8 @@ function confirmBox(title, text, okLabel = 'Continue') {
     m.innerHTML = `<div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div><div class="modal-body" style="padding-top:14px;color:var(--text-2);white-space:pre-line">${esc(text)}</div>`;
     const f = h('div', 'modal-foot'); const no = h('button', 'btn', 'Cancel'); const yes = h('button', 'btn primary', okLabel);
     f.append(no, yes); m.appendChild(f); o.appendChild(m); document.body.appendChild(o);
-    const done = (r) => { document.removeEventListener('keydown', onEsc, true); o.remove(); res(r); };
+    const release = trapFocus(m);
+    const done = (r) => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); res(r); };
     const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
     document.addEventListener('keydown', onEsc, true);
     no.onclick = () => done(false); $('.modal-close', m).onclick = () => done(false);

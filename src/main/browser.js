@@ -3,11 +3,16 @@
 // installed, else Edge or Chrome); nothing is downloaded. Headless. One page per project, reused across
 // calls so a login or a filled form carries over between steps, closed after 10 idle minutes.
 const fs = require('fs');
-let pw = null;
-try { pw = require('playwright-core'); } catch { /* optional dependency */ }
+// playwright-core is large (~0.8 s to load); require it on first use so app start-up stays fast.
+let pw = null, _pwTried = false;
+function pwLoad() {
+  if (!_pwTried) { _pwTried = true; try { pw = require('playwright-core'); } catch { pw = null; } }
+  return pw;
+}
 
 const IDLE_MS = 10 * 60_000;
 const ACTION_TIMEOUT = 10_000;
+const MAX_BROWSER_EVENTS = 200;
 const isErrorUrl = (url) => /^chrome-error:|^about:blank$/i.test(String(url || '').trim());
 
 // ---- which addresses the browser may reach ----
@@ -18,30 +23,109 @@ const net = require('net');
 const dns = require('dns').promises;
 const hostVerdict = new Map(); // hostname -> { at, ok }
 function isLoopbackHost(host) {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1') return true;
-  return net.isIP(h) === 4 && h.startsWith('127.');
+  const h = String(host || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (!h) return false;
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+  if (net.isIP(h) === 4) return h.startsWith('127.');
+  if (net.isIP(h) === 6) {
+    const mappedDec = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mappedDec) return mappedDec[1].startsWith('127.');
+    const mappedHex = h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) return ((parseInt(mappedHex[1], 16) >> 8) & 0xff) === 127;
+  }
+  return false;
 }
 async function hostAllowed(host) {
   if (isLoopbackHost(host)) return true;
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  const h = String(host || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   const hit = hostVerdict.get(h);
   if (hit && Date.now() - hit.at < 60_000) return hit.ok;
   const { isPrivateAddress } = require('./tools');
   let ok;
+  let cache = true;
   try {
     const addrs = net.isIP(h) ? [{ address: h }] : await dns.lookup(h, { all: true, verbatim: true });
     ok = addrs.length > 0 && !addrs.some((a) => isPrivateAddress(a.address));
-  } catch { ok = true; } // a name that does not resolve fails on its own
-  hostVerdict.set(h, { at: Date.now(), ok });
-  if (hostVerdict.size > 500) hostVerdict.clear();
+  } catch {
+    // Fail closed: a name whose address we cannot determine must not be opened (it could resolve to a
+    // private address). A transient DNS error is not cached, so a retry after the blip still works.
+    ok = false;
+    cache = false;
+  }
+  if (cache) {
+    const now = Date.now();
+    hostVerdict.delete(h);
+    hostVerdict.set(h, { at: now, ok });
+    if (hostVerdict.size > 500) {
+      for (const [k, v] of hostVerdict) if (now - v.at >= 60_000) hostVerdict.delete(k);
+      while (hostVerdict.size > 500) hostVerdict.delete(hostVerdict.keys().next().value);
+    }
+  }
   return ok;
 }
-async function guardRequest(route) {
+async function isRequestAllowed(targetHost, pageUrl = '', { isExplicitNavigation = false, frameUrl = '', redirectedFromPublic = false } = {}) {
+  const h = String(targetHost || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (!h) return false;
+  if (isLoopbackHost(h)) {
+    if (redirectedFromPublic) return false;
+    if (frameUrl && !/^about:blank$/i.test(frameUrl)) {
+      try {
+        const fh = new URL(frameUrl).hostname;
+        if (!fh || !isLoopbackHost(fh)) return false;
+      } catch {
+        return false;
+      }
+    }
+    if (isExplicitNavigation) return true;
+    if (pageUrl) {
+      try {
+        const pageHost = new URL(pageUrl).hostname;
+        if (pageHost && isLoopbackHost(pageHost)) return true;
+      } catch { /* ignore */ }
+    }
+    return false;
+  }
+  return hostAllowed(h);
+}
+
+async function guardRequest(route, session = null) {
   let u;
   try { u = new URL(route.request().url()); } catch { return route.continue(); }
   if (!/^(https?|wss?):$/.test(u.protocol)) return route.continue(); // data:, blob: and the like
-  if (await hostAllowed(u.hostname)) return route.continue();
+  const req = route.request();
+  const isNav = typeof req.isNavigationRequest === 'function' ? req.isNavigationRequest() : req.resourceType() === 'document';
+  const frame = typeof req.frame === 'function' ? req.frame() : null;
+  const isMainFrame = !frame || (typeof frame.parentFrame === 'function' ? frame.parentFrame() === null : true);
+  const isMainNav = isNav && isMainFrame;
+
+  // Walk redirect chain: if any earlier hop came from a non-loopback host, block redirects to loopback.
+  let redirectedFromPublic = false;
+  if (typeof req.redirectedFrom === 'function') {
+    let prev = req.redirectedFrom();
+    while (prev) {
+      try {
+        const ph = new URL(prev.url()).hostname;
+        if (!isLoopbackHost(ph)) { redirectedFromPublic = true; break; }
+      } catch { redirectedFromPublic = true; break; }
+      prev = typeof prev.redirectedFrom === 'function' ? prev.redirectedFrom() : null;
+    }
+  }
+
+  // If a main-frame navigation targets a non-loopback host, revoke explicit loopback navigation permission
+  // immediately so a subsequent redirect cannot bounce back into localhost.
+  if (isMainNav && session && !isLoopbackHost(u.hostname)) {
+    session._explicitLoopbackNav = false;
+  }
+
+  const committedPageUrl = session?.page && !session.page.isClosed() ? session.page.url() : '';
+  const pageUrl = session?._activeMainFrameUrl || committedPageUrl;
+  const frameUrl = !isMainFrame && frame && typeof frame.url === 'function' ? frame.url() : '';
+  const explicitLoopback = !!(isMainNav && session?._explicitLoopbackNav && isLoopbackHost(u.hostname) && !redirectedFromPublic);
+
+  if (await isRequestAllowed(u.hostname, pageUrl, { isExplicitNavigation: explicitLoopback, frameUrl, redirectedFromPublic })) {
+    if (isMainNav && session) session._activeMainFrameUrl = u.href;
+    return route.continue();
+  }
   return route.abort('addressunreachable');
 }
 const sessions = new Map();
@@ -55,13 +139,13 @@ function setColorScheme(mode) {
   }
 }
 
-const available = () => !!pw;
+const available = () => !!pwLoad();
 
 async function launch() {
   const tries = [{}, { channel: 'msedge' }, { channel: 'chrome' }];
   let last;
   for (const t of tries) {
-    try { return await pw.chromium.launch({ headless: true, ...t }); } catch (e) { last = e; }
+    try { return await pwLoad().chromium.launch({ headless: true, ...t }); } catch (e) { last = e; }
   }
   throw new Error(`No browser could be started (${String(last?.message || last).split('\n')[0]}). Install Chrome or Edge, or run \`npx playwright install chromium\`.`);
 }
@@ -92,10 +176,21 @@ class BrowserSession {
     }
     if (!this.browser || !this.browser.isConnected()) this.browser = await launch();
     const context = await this.browser.newContext({ viewport: viewport || { width: 1280, height: 840 }, colorScheme });
-    await context.route('**/*', guardRequest);
+    await context.route('**/*', (route) => guardRequest(route, this));
     this.page = await context.newPage();
     this.attach(this.page);
     return this.page;
+  }
+
+  async gotoExplicit(page, url, opts = { waitUntil: 'domcontentloaded', timeout: 30000 }) {
+    let targetIsLoopback = false;
+    try { targetIsLoopback = isLoopbackHost(new URL(url).hostname); } catch { targetIsLoopback = false; }
+    this._explicitLoopbackNav = targetIsLoopback;
+    try {
+      return await page.goto(url, opts);
+    } finally {
+      this._explicitLoopbackNav = false;
+    }
   }
 
   /**
@@ -104,7 +199,7 @@ class BrowserSession {
    * LOCALAPPDATA stay real: Electron does not start with a replaced home folder.
    */
   async launchApp(dir, { timeout = 60_000 } = {}) {
-    if (!pw?._electron) throw new Error('Desktop app testing is not available (playwright-core with Electron support is missing).');
+    if (!pwLoad()?._electron) throw new Error('Desktop app testing is not available (playwright-core with Electron support is missing).');
     const path = require('path'), os = require('os');
     let exe;
     try { exe = require(require.resolve('electron', { paths: [dir] })); } catch { throw new Error(`No Electron in ${dir}: run npm install there first (the app needs the "electron" package).`); }
@@ -113,24 +208,36 @@ class BrowserSession {
     sessions.set(this.key, this);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-app-'));
     fs.mkdirSync(path.join(tmp, 'appdata'));
-    const env = { ...process.env, APPDATA: path.join(tmp, 'appdata') };
-    for (const k of Object.keys(env)) if (/_API_KEY$|^(DROPS|H2O)_/.test(k)) delete env[k]; // the app under test gets no keys
+    const env = require('./shell').scrubEnv({ APPDATA: path.join(tmp, 'appdata') });
+    delete env.ELECTRON_RUN_AS_NODE; // launch as Electron even when invoked from an Electron-hosted terminal
     this.appTmp = tmp;
-    this.app = await pw._electron.launch({ executablePath: exe, args: [dir], cwd: dir, env, timeout });
-    this.app.process()?.stdout?.on('data', (d) => { const t = String(d).trim(); if (/error|exception/i.test(t)) this.events.push(`app output: ${t.slice(0, 300)}`); });
-    this.page = await this.app.firstWindow({ timeout });
+    const launchOpts = { executablePath: exe, args: [dir], cwd: dir, env, timeout };
+    try {
+      this.app = await pwLoad()._electron.launch(launchOpts);
+      this.app.process()?.stdout?.on('data', (d) => { const t = String(d).trim(); if (/error|exception/i.test(t)) this.pushEvent(`app output: ${t.slice(0, 300)}`); });
+      this.page = await this.app.firstWindow({ timeout });
+    } catch (e) {
+      if (this.app) { try { await this.app.close(); } catch { /* ignore */ } this.app = null; }
+      this.page = null;
+      throw e;
+    }
     this.attach(this.page);
     await this.page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
     this.touch();
     return this.page;
   }
 
+  pushEvent(msg) {
+    this.events.push(msg);
+    while (this.events.length > MAX_BROWSER_EVENTS) this.events.shift();
+  }
+
   /** Listens to a page's console, errors, requests and dialogs (browser pages and app windows alike). */
   attach(page) {
     this.page = page;
     this.page.setDefaultTimeout(ACTION_TIMEOUT);
-    this.page.on('console', (m) => { if (m.type() === 'error') this.events.push(`console error: ${m.text().slice(0, 300)}`); });
-    this.page.on('pageerror', (e) => this.events.push(`page error: ${String(e.message || e).slice(0, 300)}`));
+    this.page.on('console', (m) => { if (m.type() === 'error') this.pushEvent(`console error: ${m.text().slice(0, 300)}`); });
+    this.page.on('pageerror', (e) => this.pushEvent(`page error: ${String(e.message || e).slice(0, 300)}`));
     this.page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) this.inflight.add(q); });
     this.page.on('requestfinished', (q) => this.inflight.delete(q));
     this.page.on('response', (r) => {
@@ -140,19 +247,19 @@ class BrowserSession {
         try { const u = new URL(r.url()); this.api.push(`${r.request().method()} ${u.pathname}${u.search.length > 1 && u.search.length < 60 ? u.search : ''} → ${r.status()}`); } catch { /* ignore */ }
         if (this.api.length > 30) this.api.shift();
       }
-      if (r.status() >= 400 && ['document', 'fetch', 'xhr'].includes(t)) this.events.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().slice(0, 200)}`);
+      if (r.status() >= 400 && ['document', 'fetch', 'xhr'].includes(t)) this.pushEvent(`HTTP ${r.status()} ${r.request().method()} ${r.url().slice(0, 200)}`);
       // The page's own code or styles missing: buttons and forms will not work. Usual cause: the app
       // was rebuilt while the old server kept running.
-      else if (r.status() >= 400 && ['script', 'stylesheet'].includes(t)) this.events.push(`HTTP ${r.status()} for the page's ${t === 'script' ? 'JavaScript' : 'CSS'} ${r.url().slice(0, 160)}: the page's code did not load, so its buttons and forms will not work. If you rebuilt the app, stop the running server and start it again.`);
+      else if (r.status() >= 400 && ['script', 'stylesheet'].includes(t)) this.pushEvent(`HTTP ${r.status()} for the page's ${t === 'script' ? 'JavaScript' : 'CSS'} ${r.url().slice(0, 160)}: the page's code did not load, so its buttons and forms will not work. If you rebuilt the app, stop the running server and start it again.`);
     });
     this.page.on('requestfailed', (q) => {
       this.inflight.delete(q);
       // A request the browser itself cancelled (a navigation replacing a prefetch, as Next.js does
       // with its ?_rsc= requests) is normal, not a broken app.
       if (/ERR_ABORTED|NS_BINDING_ABORTED|cancelled/i.test(q.failure()?.errorText || '')) return;
-      if (['document', 'fetch', 'xhr', 'script'].includes(q.resourceType())) this.events.push(`request failed: ${q.method()} ${q.url().slice(0, 160)} (${q.failure()?.errorText || 'error'})`);
+      if (['document', 'fetch', 'xhr', 'script'].includes(q.resourceType())) this.pushEvent(`request failed: ${q.method()} ${q.url().slice(0, 160)} (${q.failure()?.errorText || 'error'})`);
     });
-    this.page.on('dialog', (d) => { this.events.push(`dialog (${d.type()}): ${d.message().slice(0, 200)} → accepted`); d.accept().catch(() => {}); });
+    this.page.on('dialog', (d) => { this.pushEvent(`dialog (${d.type()}): ${d.message().slice(0, 200)} → accepted`); d.accept().catch(() => {}); });
     this.page.on('load', () => { this.page?.title().then((t) => { this._lastTitle = t || ''; }).catch(() => {}); });
     return this.page;
   }
@@ -227,6 +334,7 @@ class BrowserSession {
     const b = this.browser, app = this.app, tmp = this.appTmp;
     this.browser = null; this.page = null; this.app = null; this.appTmp = null;
     sessions.delete(this.key);
+    try { require('./tools').clearBrowserHost?.(this.key); } catch { /* ignore */ }
     await b?.close().catch(() => {});
     if (app) {
       // Never leave a window behind: close it, and end the process if it does not quit.
@@ -322,7 +430,7 @@ async function snapshot(page, s, { full = false } = {}) {
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
 async function act(key, input, { mapUrl = (u) => u, signal } = {}) {
-  if (!pw) throw new Error('The browser is not available (playwright-core is not installed).');
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
   return s.withLock(() => actInner(s, input, { mapUrl, signal }));
 }
@@ -382,7 +490,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal } = {}) {
         if (!/^https?:\/\//i.test(url)) throw new Error('Only http(s) addresses can be opened.');
         if (!(await hostAllowed(new URL(url).hostname))) throw new Error(`${new URL(url).hostname} is on a private network. The browser opens this computer (localhost) and the public internet only.`);
         emitCursor(true, 'Opening ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 38), 0.52, 0.44);
-        const r = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => { throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}. Is the app running (start_process) and listening on that port?`); });
+        const r = await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => { throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}. Is the app running (start_process) and listening on that port?`); });
         s.lastStatus = r?.status() ?? null;
         s._lastTitle = await page.title().catch(() => '');
         await settle();
@@ -500,7 +608,7 @@ async function streamControl(key, cmd, opts = {}) {
 
 /** Interactive controls for the user's Live Browser Pane (shares the same Playwright session). */
 async function interact(key, action, payload = {}) {
-  if (!pw) throw new Error('The browser is not available (playwright-core is not installed).');
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
   if (action === 'stop') {
     if (s.page && !s.page.isClosed()) await s.page.evaluate(() => window.stop()).catch(() => {});
@@ -522,7 +630,7 @@ async function interact(key, action, payload = {}) {
       try { u = new URL(url); } catch { throw new Error(`Invalid URL: ${raw}`); }
       if (!/^https?:$/.test(u.protocol)) throw new Error('Only http:// and https:// URLs are allowed.');
       if (!(await hostAllowed(u.hostname))) throw new Error(`${u.hostname} is on a private network.`);
-      await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await s.gotoExplicit(page, u.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
     } else if (action === 'back') {
       await page.goBack({ waitUntil: 'domcontentloaded', timeout: 10000 }).catch(() => {});
@@ -560,7 +668,7 @@ async function interact(key, action, payload = {}) {
 
 /** Loads or reloads a local preview URL inside the live browser session and captures a fresh frame. */
 async function previewSync(key, url, { reload = false } = {}) {
-  if (!pw || !url) return null;
+  if (!pwLoad() || !url) return null;
   const s = sessionFor(key);
   return s.withLock(async () => {
     const page = await s.ensure();
@@ -568,7 +676,7 @@ async function previewSync(key, url, { reload = false } = {}) {
     if (reload && curUrl === url) {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
     } else {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
     }
     if (streamHandler && !s.app && !s.streaming) await s.startStream().catch(() => {});
     await page.waitForTimeout(140).catch(() => {});
@@ -576,4 +684,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, setStreamHandler, setColorScheme, streamControl, previewSync };
+module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setColorScheme, streamControl, previewSync };

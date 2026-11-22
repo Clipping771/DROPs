@@ -352,7 +352,31 @@ function realish(p, seen = new Set()) {
   }
 }
 function resolveInRoot(root, p) {
-  const target = path.resolve(root, p || '.');
+  const raw = p == null ? '.' : String(p);
+  if (raw.includes('\0')) throw new Error(`Path "${p}" contains a null byte.`);
+  const escapesVirtualRoot = (s) => {
+    if (process.platform !== 'win32' && (/^[A-Za-z]:[\\/]/.test(s) || /^(\\\\|\/\/)/.test(s))) {
+      return true;
+    }
+    if (s.startsWith('/')) return false;
+    const posixNorm = s.replace(/\\/g, '/');
+    const resolvedPosix = path.posix.resolve('/__drops_root__', posixNorm);
+    return resolvedPosix !== '/__drops_root__' && !resolvedPosix.startsWith('/__drops_root__/');
+  };
+  if (escapesVirtualRoot(raw)) {
+    throw new Error(`Path "${p}" is outside the project root (${root}).`);
+  }
+  if (/(%2e|%2f|%5c)/i.test(raw)) {
+    try {
+      const decoded = decodeURIComponent(raw);
+      if (escapesVirtualRoot(decoded)) {
+        throw new Error(`Path "${p}" is outside the project root (${root}).`);
+      }
+    } catch (e) {
+      if (e && String(e.message).includes('outside the project root')) throw e;
+    }
+  }
+  const target = path.resolve(root, raw || '.');
   if (!isInside(root, target)) throw new Error(`Path "${p}" is outside the project root (${root}).`);
   // A symlink or junction inside the project must not lead outside it.
   if (!isInside(realish(path.resolve(root)), realish(target))) {
@@ -360,20 +384,40 @@ function resolveInRoot(root, p) {
   }
   return target;
 }
+/** True when `target` stays inside `root` even after resolving links (the boolean form of resolveInRoot). */
+function isInsideRealRoot(root, target) {
+  try { resolveInRoot(root, target); return true; } catch { return false; }
+}
 // ---- network: fetch_url may only reach public addresses (no localhost, LAN or cloud metadata) ----
 const BLOCKED_NETS = new net.BlockList();
 for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
   ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) BLOCKED_NETS.addSubnet(a, n, 'ipv4');
-for (const [a, n] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) BLOCKED_NETS.addSubnet(a, n, 'ipv6');
+for (const [a, n] of [['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:2::', 48], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) BLOCKED_NETS.addSubnet(a, n, 'ipv6');
+const V4_MAPPED_NET = new net.BlockList();
+V4_MAPPED_NET.addSubnet('::ffff:0:0', 96, 'ipv6');
+function expandIpv6Groups(ip) {
+  const [head, tail] = ip.split('::');
+  const h = head ? head.split(':').filter(Boolean) : [];
+  const t = tail !== undefined ? (tail ? tail.split(':').filter(Boolean) : []) : null;
+  const groups = t === null ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return groups.length === 8 ? groups.map((g) => parseInt(g, 16)) : null;
+}
 function isPrivateAddress(ip) {
-  const v = net.isIP(ip);
+  const raw = String(ip || '');
+  const clean = raw.includes(':') ? raw.replace(/%.*$/, '') : raw;
+  const v = net.isIP(clean);
   if (!v) return true;
   if (v === 6) {
-    const mapped = ip.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    const mapped = clean.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isPrivateAddress(mapped[1]);
-    return BLOCKED_NETS.check(ip, 'ipv6');
+    if (V4_MAPPED_NET.check(clean, 'ipv6')) {
+      const g = expandIpv6Groups(clean);
+      if (!g) return true;
+      return isPrivateAddress(`${(g[6] >> 8) & 0xff}.${g[6] & 0xff}.${(g[7] >> 8) & 0xff}.${g[7] & 0xff}`);
+    }
+    return BLOCKED_NETS.check(clean, 'ipv6');
   }
-  return BLOCKED_NETS.check(ip, 'ipv4');
+  return BLOCKED_NETS.check(clean, 'ipv4');
 }
 async function assertPublicUrl(url) {
   const u = new URL(url);
@@ -390,6 +434,7 @@ async function assertPublicUrl(url) {
 // rebinding) cannot slip through. Returns what callers use of a fetch() Response: status, headers.get, text.
 const MAX_BODY = 20 * 1024 * 1024;
 function guardedLookup(hostname, options, cb) {
+  if (typeof options === 'function') { cb = options; options = {}; }
   dns.lookup(hostname, { all: true, verbatim: true }).then((addrs) => {
     if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) {
       return cb(new Error(`fetch_url blocked: ${hostname} points to a local or private network address.`));
@@ -588,15 +633,61 @@ async function markWritten(ctx, abs) {
   try { ctx.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
   try { require('./codegraph').invalidateGraph(ctx.root); } catch { /* ignore */ }
 }
-async function atomicWrite(abs, content) {
-  const tmp = `${abs}.drops-${process.pid}-${Date.now().toString(36)}.tmp`;
-  try {
-    await fsp.writeFile(tmp, content, 'utf8');
-    await fsp.rename(tmp, abs);
-  } catch {
-    try { await fsp.rm(tmp, { force: true }); } catch { /* ignore */ }
-    await fsp.writeFile(abs, content, 'utf8');
+const MAX_FS_WRITE_BYTES = 10 * 1024 * 1024;
+async function atomicWrite(abs, content, root) {
+  // Re-check right before writing: the link/symlink check in resolveInRoot ran when the tool was
+  // prepared, and the write happens later (after the user approves). A link swapped in between must
+  // not let this write land outside the project.
+  if (root) resolveInRoot(root, abs);
+  const existing = await fsp.lstat(abs).catch(() => null);
+  if (existing?.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite symbolic link: ${abs}`);
   }
+  const rand = require('crypto').randomBytes(4).toString('hex');
+  const tmp = `${abs}.drops-${process.pid}-${Date.now().toString(36)}-${rand}.tmp`;
+  try {
+    await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' });
+    let lastErr;
+    for (let i = 0; i < 4; i++) {
+      if (root) resolveInRoot(root, abs);
+      const cur = await fsp.lstat(abs).catch(() => null);
+      if (cur?.isSymbolicLink()) {
+        throw new Error(`Refusing to overwrite symbolic link: ${abs}`);
+      }
+      try {
+        await fsp.rename(tmp, abs);
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') break;
+        await new Promise((r) => setTimeout(r, 15 * (i + 1)));
+      }
+    }
+    throw lastErr;
+  } catch (e) {
+    try { await fsp.rm(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+}
+async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) {
+  const abs = resolveInRoot(root, rel);
+  const str = String(content ?? '');
+  if (str.length > maxBytes) {
+    const bytes = Buffer.byteLength(str, 'utf8');
+    throw new Error(`Refusing to write ${rel}: content size (${bytes} bytes) exceeds limit of ${maxBytes} bytes.`);
+  }
+  const bytes = Buffer.byteLength(str, 'utf8');
+  if (bytes > maxBytes) {
+    throw new Error(`Refusing to write ${rel}: content size (${bytes} bytes) exceeds limit of ${maxBytes} bytes.`);
+  }
+  const st = await fsp.lstat(abs).catch(() => null);
+  if (st?.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite symbolic link: ${rel}`);
+  }
+  await fsp.mkdir(path.dirname(abs), { recursive: true });
+  resolveInRoot(root, rel);
+  await atomicWrite(abs, str, root);
+  return true;
 }
 // Credentials, and files that make code run by themselves (git and Husky hooks, DROPs/Claude hooks and
 // settings, VS Code tasks, CI workflows): an edit always asks, in every mode.
@@ -608,7 +699,7 @@ function runCheck(cmd, args, env, timeoutMs = 15000) {
   return new Promise((resolve) => {
     let out = '';
     let child;
-    try { child = spawn(cmd, args, { windowsHide: true, env: { ...process.env, ...env } }); } catch { return resolve(null); }
+    try { child = spawn(cmd, args, { windowsHide: true, env: shell.scrubEnv(env) }); } catch { return resolve(null); }
     const t = setTimeout(() => { try { child.kill(); } catch { /* */ } resolve(null); }, timeoutMs);
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -682,25 +773,50 @@ function htmlToText(html) {
 }
 
 // The site each project's browser page is on, for per-site approval of later clicks.
+const MAX_BROWSER_HOSTS = 64;
 const browserHosts = new Map();
+function setBrowserHost(key, host) {
+  browserHosts.delete(key);
+  browserHosts.set(key, host);
+  while (browserHosts.size > MAX_BROWSER_HOSTS) browserHosts.delete(browserHosts.keys().next().value);
+}
+function clearBrowserHost(key) { if (key) browserHosts.delete(key); }
 
 // --- background processes (dev servers, watchers) ---
+const MAX_EXITED_PROCS = 30;
+const EXITED_OUTPUT_MAX = 100_000;
 class ProcessManager {
   constructor(root, onEvent) { this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; }
+  _pruneExited() {
+    const exited = [];
+    for (const [id, p] of this.procs) if (!p.running) exited.push(id);
+    while (exited.length > MAX_EXITED_PROCS) this.procs.delete(exited.shift());
+  }
   async start(command, name, opts = {}) {
+    this._pruneExited();
     const id = `p${++this.n}`;
     const child = await shell.spawnShell(command, { cwd: this.root, sandbox: this.sandbox, env: { BROWSER: 'none' } });
-    const p = { id, name: name || command.slice(0, 40), command, output: '', running: true, code: null, child, started: Date.now(), onExit: null, interactive: !!opts.interactive };
-    const add = (d) => {
-      const s = stripAnsi(d.toString('utf8'));
-      p.output += s;
+    const p = { id, name: name || command.slice(0, 40), command, output: '', running: true, code: null, child, started: Date.now(), onExit: null, interactive: !!opts.interactive, redactor: null };
+    const redactor = shell.createStreamRedactor((cleanChunk) => {
+      const tailLen = Math.min(p.output.length, 512);
+      const combined = shell.redact(p.output.slice(p.output.length - tailLen) + cleanChunk).text;
+      p.output = p.output.slice(0, p.output.length - tailLen) + combined;
       if (p.output.length > 1_000_000) p.output = p.output.slice(-500_000);
-      this.onEvent({ id, chunk: s });
-    };
+      this.onEvent({ id, chunk: cleanChunk });
+    });
+    p.redactor = redactor;
+    const add = (d) => redactor.push(stripAnsi(d.toString('utf8')));
     child.stdout.on('data', add);
     child.stderr.on('data', add);
     if (!opts.interactive) child.stdin.end();
-    const exit = (code) => { if (!p.running) return; p.running = false; p.code = code; this.onEvent({ id, exited: true, code }); p.onExit?.(); };
+    const exit = (code) => {
+      if (!p.running) return;
+      redactor.flush();
+      p.running = false; p.code = code;
+      if (p.output.length > EXITED_OUTPUT_MAX) p.output = p.output.slice(-EXITED_OUTPUT_MAX);
+      this._pruneExited();
+      this.onEvent({ id, exited: true, code }); p.onExit?.();
+    };
     child.on('close', (code) => exit(code ?? -1));
     child.on('error', (e) => { add(String(e)); exit(-1); });
     this.procs.set(id, p);
@@ -884,7 +1000,7 @@ async function prepare(ctx, name, input) {
         run: async () => {
           await ctx.snapshot(abs);
           await fsp.mkdir(path.dirname(abs), { recursive: true });
-          await atomicWrite(abs, content);
+          await atomicWrite(abs, content, ctx.root);
           await markWritten(ctx, abs);
           ctx.onChange(rel, preview);
           const diag = await diagnose(abs, content, ctx.root);
@@ -907,7 +1023,7 @@ async function prepare(ctx, name, input) {
           const now = await fsp.readFile(abs, 'utf8');
           if (now !== orig) throw new Error(`${rel} changed on disk while waiting for approval. Re-read it and try again.`);
           await ctx.snapshot(abs);
-          await atomicWrite(abs, content);
+          await atomicWrite(abs, content, ctx.root);
           await markWritten(ctx, abs);
           ctx.onChange(rel, preview);
           const diag = await diagnose(abs, content, ctx.root);
@@ -953,7 +1069,7 @@ async function prepare(ctx, name, input) {
               ctx.onChange(p.rel, p.preview);
             } else {
               await fsp.mkdir(path.dirname(p.abs), { recursive: true });
-              await atomicWrite(p.abs, p.content);
+              await atomicWrite(p.abs, p.content, ctx.root);
               await markWritten(ctx, p.abs);
               ctx.onChange(p.rel, p.preview);
               const d = await diagnose(p.abs, p.content, ctx.root);
@@ -1016,7 +1132,7 @@ async function prepare(ctx, name, input) {
           const now = await fsp.readFile(abs, 'utf8');
           if (now !== orig) throw new Error(`${rel} changed on disk while waiting for approval. Re-read it and try again.`);
           await ctx.snapshot(abs);
-          await atomicWrite(abs, content);
+          await atomicWrite(abs, content, ctx.root);
           await markWritten(ctx, abs);
           ctx.onChange(rel, preview);
           return `Notebook ${rel} updated (${action}, ${nb.cells.length} cells, +${preview.added} -${preview.removed}).`;
@@ -1043,7 +1159,7 @@ async function prepare(ctx, name, input) {
       const preview = makeDiff(mem, orig, content);
       return {
         kind: 'edit', summary: input.note.slice(0, 80), preview, abs,
-        run: async () => { await ctx.snapshot(abs); await atomicWrite(abs, content); await markWritten(ctx, abs); ctx.onChange(mem, preview); return `Saved to ${mem}${decision ? ' (decisions)' : ''}.`; },
+        run: async () => { await ctx.snapshot(abs); await atomicWrite(abs, content, ctx.root); await markWritten(ctx, abs); ctx.onChange(mem, preview); return `Saved to ${mem}${decision ? ' (decisions)' : ''}.`; },
       };
     }
     case 'start_process': {
@@ -1077,10 +1193,19 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: `${input.id}: ${String(input.input).slice(0, 60)}`,
         run: async () => {
+          const pBefore = ctx.procs.get(input.id);
+          const prevLen = (pBefore?.output || '').length;
           const text = input.newline === false ? String(input.input) : `${input.input}\n`;
           ctx.procs.sendInput(input.id, text);
           await new Promise((r) => setTimeout(r, 250));
-          const p = ctx.procs.get(input.id);
+          let p = ctx.procs.get(input.id);
+          p?.redactor?.flush?.();
+          const deadline = Date.now() + 950;
+          while (p && p.running && (p.output || '').length <= prevLen && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 50));
+            p = ctx.procs.get(input.id);
+            p?.redactor?.flush?.();
+          }
           const tail = stripAnsi((p?.output || '').slice(-3000)).trim();
           return `Sent input to ${input.id}.${tail ? `\nRecent output:\n${tail}` : ''}`;
         },
@@ -1135,7 +1260,7 @@ async function prepare(ctx, name, input) {
           for (const e of edits) {
             const abs = resolveInRoot(root, e.file);
             await ctx.snapshot(abs);
-            await atomicWrite(abs, e.content);
+            await atomicWrite(abs, e.content, ctx.root);
             await markWritten(ctx, abs);
             ctx.onChange(e.file, makeDiff(e.file, e.orig, e.content));
           }
@@ -1149,7 +1274,7 @@ async function prepare(ctx, name, input) {
         run: async () => {
           const { execFileSync } = require('child_process');
           const runGit = (args) => {
-            try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true }).trim(); } catch (e) { return String(e.stderr || e.message || '').trim(); }
+            try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true, env: shell.scrubEnv() }).trim(); } catch (e) { return String(e.stderr || e.message || '').trim(); }
           };
           const st = runGit(['status', '--short', '--branch']);
           const log = runGit(['log', '-n', '5', '--oneline']);
@@ -1166,7 +1291,7 @@ async function prepare(ctx, name, input) {
           if (input.staged) args.push('--cached');
           if (input.stat) args.push('--stat');
           if (input.path) args.push('--', relOf(root, resolveInRoot(root, input.path)));
-          const out = execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15_000, windowsHide: true }).trim();
+          const out = execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15_000, windowsHide: true, env: shell.scrubEnv() }).trim();
           return trunc(out || '(no diff)');
         },
       };
@@ -1184,7 +1309,8 @@ async function prepare(ctx, name, input) {
         run: async () => {
           const sandbox = ctx.procs?.sandbox;
           const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal });
-          if (input.action === 'open') browserHosts.set(root, host);
+          if (input.action === 'open') setBrowserHost(root, host);
+          else if (input.action === 'close') clearBrowserHost(root);
           return { text: r.text, uiIssue: r.issue || null, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
       };
@@ -1282,4 +1408,4 @@ function applyPatchHunks(orig, hunks, rel) {
   return fileLines.join('\n') + (orig.endsWith('\n') || !orig.length ? '\n' : '');
 }
 
-module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isPrivateAddress, assertPublicUrl, keylessSearch, parseDuckResults, IGNORE, stripAnsi };
+module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, keylessSearch, parseDuckResults, IGNORE, stripAnsi, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };

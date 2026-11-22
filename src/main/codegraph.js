@@ -11,9 +11,16 @@ const SRC_EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'
 const IGNORE = ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.h2o/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**', '**/*.min.js'];
 const MAX_FILES = 5000;
 const CACHE_TTL_MS = 15_000;
-const graphCache = new Map(); // normalized root -> { at, graph }
+const MAX_GRAPH_CACHE = 8;
+const graphCache = new Map(); // normalized root -> { at, graph } (bounded LRU)
 const norm = (p) => p.replace(/\\/g, '/');
 const read = (abs) => { try { return fs.readFileSync(abs, 'utf8'); } catch { return ''; } };
+
+function pruneGraphCache(now = Date.now()) {
+  for (const [k, v] of graphCache) {
+    if (now - v.at >= CACHE_TTL_MS) graphCache.delete(k);
+  }
+}
 
 function diskIndexFile(root) {
   try {
@@ -27,12 +34,7 @@ function loadDiskIndex(file) {
 }
 function saveDiskIndex(file, data) {
   if (!file) return;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
-    fs.renameSync(tmp, file);
-  } catch { /* ignore cache write errors */ }
+  try { require('./store').writeJson(file, data); } catch { /* ignore cache write errors */ }
 }
 
 function invalidateGraph(root) {
@@ -84,8 +86,14 @@ function resolveImport(spec, fromFile, files, root) {
 /** Builds the graph: files, imports (file -> files) and importedBy (file -> files). */
 function buildGraph(root, { cache = false } = {}) {
   const key = norm(path.resolve(root)).toLowerCase();
+  const now = Date.now();
+  pruneGraphCache(now);
   const hit = cache && graphCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.graph;
+  if (hit && now - hit.at < CACHE_TTL_MS) {
+    graphCache.delete(key);
+    graphCache.set(key, hit);
+    return hit.graph;
+  }
   const entries = fg.sync(SRC_EXT.map((e) => `**/*${e}`), { cwd: root, ignore: IGNORE, onlyFiles: true, stats: true, suppressErrors: true, deep: 14 }).slice(0, MAX_FILES);
   const list = entries.map((e) => norm(e.path));
   const files = new Set(list);
@@ -153,7 +161,9 @@ function buildGraph(root, { cache = false } = {}) {
     },
   });
   const graph = { root, files, imports, importedBy, text: lazyText, indexMeta, truncated: list.length >= MAX_FILES };
+  graphCache.delete(key);
   graphCache.set(key, { at: Date.now(), graph });
+  while (graphCache.size > MAX_GRAPH_CACHE) graphCache.delete(graphCache.keys().next().value);
   return graph;
 }
 
@@ -212,7 +222,17 @@ function createTsService(g, ts, tsFiles) {
           }
         }
       } catch { /* fall back to defaults */ }
-      return { allowJs: true, checkJs: false, jsx: ts.JsxEmit.ReactJSX, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ESNext };
+      // No tsconfig: resolve imports the way real projects do (extensionless "./lib", "@/x", "~/x" and bare
+      // packages). NodeNext rejected "./lib" for lacking an extension, which turned every imported type into
+      // `any` and silently hid new type errors from the cross-file guard. Bundler is the modern default; NodeJs
+      // covers older TypeScript versions that have no "bundler" mode. The paths below mirror resolveImport(),
+      // so "@/lib/auth" and "~/lib/auth" resolve to lib/auth.ts (or src/lib/auth.ts) here too.
+      const mr = ts.ModuleResolutionKind.Bundler ?? ts.ModuleResolutionKind.NodeJs;
+      const moduleKind = ts.ModuleKind?.ESNext ?? ts.ModuleKind.CommonJS;
+      const aliases = { '@/*': ['*', 'src/*'], '~/*': ['*', 'src/*'] };
+      return mr === ts.ModuleResolutionKind.Bundler
+        ? { allowJs: true, checkJs: false, jsx: ts.JsxEmit.ReactJSX, moduleResolution: mr, module: moduleKind, target: ts.ScriptTarget.ESNext, baseUrl: g.root, paths: aliases }
+        : { allowJs: true, checkJs: false, jsx: ts.JsxEmit.ReactJSX, moduleResolution: mr, target: ts.ScriptTarget.ESNext, baseUrl: g.root, paths: aliases };
     },
     getDefaultLibFileName: (opts) => {
       try { return ts.getDefaultLibFilePath(opts); } catch { return ''; }
@@ -325,17 +345,20 @@ function typeCheck(root, targetFiles = null) {
     return diags.length ? `TypeScript diagnostics (${diags.length}):\n${diags.join('\n')}` : `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
   }
 
-  // Fallback for ESM-only TS 7.x or external tsc binary.
+  // Fallback for ESM-only TS 7.x or external tsc binary (preferring app.asar.unpacked when packaged).
+  const ownTsc = path.join(__dirname, '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
+  const unpackedTsc = ownTsc.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
   const tsc = [
     path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
-    path.join(__dirname, '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'),
+    unpackedTsc,
+    ownTsc,
   ].find((p) => fs.existsSync(p));
   if (!tsc) return 'TypeScript compiler is not installed in this environment.';
   const { execFileSync } = require('child_process');
   const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
   const args = [tsc, '--noEmit', '--pretty', 'false', ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
   try {
-    execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) });
     return `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
   } catch (e) {
     const out = String(e.stdout || '') + String(e.stderr || '');
@@ -613,4 +636,4 @@ function graphMap(root, touched = [], limit = 28) {
   return { totalFiles: allFiles.size, truncated: !!g.truncated, nodes, edges, blastRadius };
 }
 
-module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, planRenameSymbol, searchCode, graphMap };
+module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, planRenameSymbol, searchCode, graphMap, _graphCacheSize: () => graphCache.size };

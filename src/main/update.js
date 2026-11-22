@@ -61,10 +61,42 @@ function pickInstaller(assets, version) {
   return { name: a.name, url: a.browser_download_url, size: Number(a.size) || 0, sha256 };
 }
 
-/** GET over https only, following GitHub's redirects to its download servers. */
+const ALLOWED_DOWNLOAD_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+function isAllowedDownloadUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'https:' && ALLOWED_DOWNLOAD_HOSTS.has(u.hostname.toLowerCase());
+  } catch { return false; }
+}
+
+/** Verifies the Authenticode digital signature of a Windows binary using PowerShell. */
+function verifyAuthenticode(filePath) {
+  if (process.platform !== 'win32') return Promise.reject(new Error('Authenticode verification is only supported on Windows.'));
+  return new Promise((resolve, reject) => {
+    const { execFile } = require('child_process');
+    const ps = "$ErrorActionPreference='Stop'; $sig = Get-AuthenticodeSignature -LiteralPath $env:DROPS_VERIFY_FILE; if (!$sig -or $sig.Status -ne 'Valid') { $msg = if ($sig) { \"$($sig.StatusMessage) ($($sig.Status))\" } else { 'No signature' }; Write-Error $msg; exit 1 }";
+    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], {
+      windowsHide: true,
+      timeout: 15_000,
+      env: require('./shell').scrubEnv({ DROPS_VERIFY_FILE: filePath }),
+    }, (err, _stdout, stderr) => {
+      if (err) return reject(new Error(`Installer signature verification failed: ${(stderr || err.message || '').trim()}`));
+      resolve(true);
+    });
+  });
+}
+
+/** GET over https only from allowlisted GitHub release hosts, following GitHub's redirects. */
 function getStream(url, redirects = 5, timeout = 30_000) {
   return new Promise((resolve, reject) => {
     if (!/^https:\/\//.test(url)) return reject(new Error('Refusing a download that is not https.'));
+    if (!isAllowedDownloadUrl(url)) return reject(new Error('Refusing a download outside GitHub release hosts.'));
     const req = https.get(url, { headers: { 'User-Agent': 'DROPs-update', Accept: 'application/octet-stream' }, timeout }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume();
@@ -79,10 +111,10 @@ function getStream(url, redirects = 5, timeout = 30_000) {
 }
 
 /**
- * Downloads the installer to `dest`, checking the size and (when GitHub lists it) the SHA-256 digest.
- * Only files from this project's GitHub releases are accepted. `get` can be replaced in tests.
+ * Downloads the installer to `dest`, requiring size (if declared), mandatory SHA-256 checksum,
+ * and optional Authenticode verification before placing the file at `dest`.
  */
-async function downloadInstaller(installer, dest, { onProgress = () => {}, get = getStream } = {}) {
+async function downloadInstaller(installer, dest, { onProgress = () => {}, get = getStream, requireSignature = false, verifySignature = verifyAuthenticode } = {}) {
   if (!installer || !String(installer.url || '').startsWith(ASSET_PREFIX)) throw new Error('This update has no installer from the DROPs releases page.');
   const res = await get(installer.url);
   const total = installer.size || Number(res.headers?.['content-length']) || 0;
@@ -105,10 +137,15 @@ async function downloadInstaller(installer, dest, { onProgress = () => {}, get =
     });
     if (installer.size && got !== installer.size) throw new Error(`The download is incomplete (${got} of ${installer.size} bytes).`);
     const digest = hash.digest('hex');
-    if (installer.sha256 && digest !== installer.sha256) throw new Error('The downloaded file does not match the release (checksum differs). Nothing was installed.');
+    if (!installer.sha256 || !/^[a-f0-9]{64}$/i.test(installer.sha256)) {
+      throw new Error('The release did not provide a SHA-256 checksum. Nothing was installed.');
+    }
+    if (digest !== installer.sha256.toLowerCase()) throw new Error('The downloaded file does not match the release (checksum differs). Nothing was installed.');
+    if (requireSignature) await verifySignature(tmp);
     fs.renameSync(tmp, dest);
-    return { path: dest, sha256: digest, verified: !!installer.sha256 };
+    try { require('./store').restrictFilePermissions?.(dest, { isDir: false, force: true }); } catch { /* best effort */ }
+    return { path: dest, sha256: digest, verified: true, signed: !!requireSignature };
   } catch (e) { out.destroy(); fs.rmSync(tmp, { force: true }); throw e; }
 }
 
-module.exports = { compare, check, REPO, pickInstaller, downloadInstaller };
+module.exports = { compare, check, REPO, pickInstaller, downloadInstaller, getStream, isAllowedDownloadUrl, verifyAuthenticode };

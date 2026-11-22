@@ -42,3 +42,23 @@ test('lessons: an automatic lesson stays out of the prompt until the mistake rep
   assert.doesNotMatch(lessons.promptSection(), /type-checker/);
   try { fs.unlinkSync(f); } catch { /* ignore */ }
 });
+
+test('keys: without an OS key store, a saved key is encrypted (not plain base64) and still round-trips', () => {
+  // The test environment has no Electron safeStorage, so this exercises the local-key fallback path.
+  const store = require('../src/main/store');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-keytest-'));
+  const prev = process.env.APPDATA;
+  process.env.APPDATA = tmp; // dir() reads this on every call, so the store now uses the throwaway folder
+  const secret = 'sk-ant-localtest-' + 'Z'.repeat(20);
+  try {
+    store.setSettings({ apiKey: secret });
+    const file = path.join(tmp, 'DROPs', 'settings.json');
+    const written = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(written, new RegExp(secret), 'the key is never written in the clear');
+    assert.match(written, /"apiKeyEnc":"(enc:|loc:|raw:)/, 'stored with a known prefix');
+    assert.equal(store.getApiKey(), secret, 'a saved key reads back unchanged');
+  } finally {
+    process.env.APPDATA = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

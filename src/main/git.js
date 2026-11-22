@@ -5,7 +5,7 @@ const path = require('path');
 
 function git(root, args, { maxBuffer = 20 * 1024 * 1024, input } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: 'utf8' }, (err, stdout, stderr) => {
+    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
@@ -142,23 +142,62 @@ async function log(root, n = 20) {
 async function init(root) { await git(root, ['init']); return status(root); }
 
 // ---------- worktrees: run several agents in parallel, each on its own branch ----------
+const crypto = require('crypto');
+const worktreeLocks = new Map(); // normalized key -> Promise tail
+async function withWorktreeLock(key, fn) {
+  const k = process.platform === 'win32' ? path.resolve(String(key || 'default')).toLowerCase() : path.resolve(String(key || 'default'));
+  const prev = worktreeLocks.get(k) || Promise.resolve();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const next = prev.then(() => gate, () => gate);
+  worktreeLocks.set(k, next);
+  try {
+    await prev.catch(() => {});
+    return await fn();
+  } finally {
+    release();
+    if (worktreeLocks.get(k) === next) worktreeLocks.delete(k);
+  }
+}
+
 async function repoRoot(dir) { return (await git(dir, ['rev-parse', '--show-toplevel'])).trim().replace(/\//g, path.sep); }
 async function currentBranch(dir) { return (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim(); }
 
-// Creates <repo>/../.drops-worktrees/<repo>/<slug> on a new branch drops/<slug>, based on the current branch.
-async function worktreeAdd(projectDir, label) {
+// Creates <repo>/../.drops-worktrees/<repo>/<slug> on a new branch drops/<slug>, based on the current branch or startRef.
+async function worktreeAdd(projectDir, label, startRef = 'HEAD') {
   const top = await repoRoot(projectDir);
-  const head = (await git(top, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => '')).trim();
+  const head = (await git(top, ['rev-parse', '--verify', '-q', startRef || 'HEAD']).catch(() => '')).trim();
   if (!head) throw new Error('The repository has no commits yet. Commit once before creating a worktree.');
   const base = await currentBranch(top);
   const slug = (label || 'task').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'task';
-  const id = `${slug}-${Date.now().toString(36).slice(-4)}`;
+  const id = `${slug}-${Date.now().toString(36).slice(-4)}-${crypto.randomBytes(2).toString('hex')}`;
   const dir = path.join(path.dirname(top), '.drops-worktrees', path.basename(top), id);
   const branch = `drops/${id}`;
-  await git(top, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+  await git(top, ['worktree', 'add', '-b', branch, dir, startRef || 'HEAD']);
   // Same relative sub-folder as the original project, if it was inside the repo.
   const rel = path.relative(top, projectDir);
   return { dir: rel && !rel.startsWith('..') ? path.join(dir, rel) : dir, worktree: dir, branch, base, repo: top };
+}
+
+/** Creates an isolated child worktree & branch from an existing worktree, copying any uncommitted changes. */
+async function worktreeFork(wt, label = 'fork') {
+  if (!wt || !wt.repo || !wt.worktree) throw new Error('Source session has no valid worktree.');
+  const forked = await worktreeAdd(wt.dir || wt.worktree, label, wt.branch || 'HEAD');
+  if (wt.base) forked.base = wt.base;
+  // Replicate uncommitted modified/untracked files from source worktree (excluding .git).
+  const st = await status(wt.worktree);
+  for (const f of st.files || []) {
+    const rel = f.path;
+    const srcAbs = path.resolve(wt.worktree, rel);
+    const dstAbs = path.resolve(forked.worktree, rel);
+    if (f.status === 'deleted') {
+      fs.rmSync(dstAbs, { force: true });
+    } else if (fs.existsSync(srcAbs)) {
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+      fs.copyFileSync(srcAbs, dstAbs);
+    }
+  }
+  return forked;
 }
 
 // Commits pending work on the worktree branch, then merges it into the base branch of the main checkout.
@@ -189,7 +228,7 @@ async function worktreeRemove(wt, deleteBranch = true) {
 const os = require('os');
 function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding, timeout, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding, timeout, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
@@ -235,4 +274,4 @@ async function restoreFromSnapshot(root, tree, rel) {
   return 'restored';
 }
 
-module.exports = { snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, commit, stage, unstage, discard, branches, checkout, log, init, worktreeAdd, worktreeMerge, worktreeRemove, repoRoot };
+module.exports = { snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, commit, stage, unstage, discard, branches, checkout, log, init, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };

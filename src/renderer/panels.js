@@ -37,8 +37,17 @@ const Panels = (() => {
   }
 
   let searchTimer = null, searchSeq = 0, searchHits = new Map();
+  // A list that failed to load says so instead of looking empty: an empty message and a failure are
+  // different things, and the user needs to know which one they are looking at.
+  function showListError(what) {
+    if (what === 'sessions') {
+      const list = $('#sessionList');
+      if (list) { list.innerHTML = ''; list.appendChild(h('div', 'empty', 'Could not load sessions. Check the app logs, then reopen this view.')); return; }
+    }
+    toast(`Could not load ${what}. Try again.`);
+  }
   async function renderSessions(refetch = true) {
-    if (refetch) S.sessions = await api.listSessions();
+    if (refetch) { try { S.sessions = await api.listSessions(); } catch { showListError('sessions'); return; } }
     const search = $('#sessionSearch');
     if (search && !search.dataset.bound) {
       search.dataset.bound = '1';
@@ -87,6 +96,7 @@ const Panels = (() => {
       $('.ph-count', head).textContent = items.length ? String(items.length) : '';
       head.title = p;
       head.onclick = () => { if (p === S.project) return; if (open.has(p)) open.delete(p); else open.add(p); saveOpen(); renderSessions(false); };
+      clickable(head, `Project ${baseName(p || 'No project')}`);
       $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
       list.appendChild(head);
       if (!isOpen) continue;
@@ -103,6 +113,7 @@ const Panels = (() => {
         it.title = snippet ? `${s.title}\n${snippet}` : s.title;
         applyStatus(it, S.views.get(s.id), s);
         it.onclick = () => openSession(s.id);
+        clickable(it, s.title);
         const [pin, ren, del] = $$('.acts button', it);
         pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
         ren.onclick = async (e) => {
@@ -204,6 +215,7 @@ const Panels = (() => {
       row.append(meta, acts);
       row.title = rel;
       row.onclick = () => Editor.openFile(rel);
+      clickable(row, `Open ${baseName(rel)}`);
       t.appendChild(row);
     }
     refreshTreeMarks();
@@ -228,6 +240,7 @@ const Panels = (() => {
           kids.hidden = !row.classList.contains('open');
           if (!kids.hidden && !kids.dataset.loaded) { kids.dataset.loaded = '1'; await fillDir(kids, it.rel, depth + 1); refreshTreeMarks(); }
         };
+        clickable(row, `${it.name} folder`);
       } else {
         const acts = h('span', 'acts');
         const m = h('button'); m.innerHTML = icon('at', 'xs'); m.title = 'Mention in chat';
@@ -235,6 +248,7 @@ const Panels = (() => {
         acts.appendChild(m); row.appendChild(acts);
         row.title = it.rel;
         row.onclick = () => Editor.openFile(it.rel);
+        clickable(row, `Open ${it.name}`);
       }
     }
   }
@@ -254,7 +268,7 @@ const Panels = (() => {
   function refreshGitSoon() { clearTimeout(gitTimer); gitTimer = setTimeout(refreshGit, 700); }
   async function refreshGit() {
     if (!S.project) { S.git = null; renderScm(); renderStatus(); return; }
-    S.git = await api.gitStatus(S.project);
+    S.git = await api.gitStatus(S.project).catch(() => S.git);
     renderScm(); renderStatus();
   }
   async function renderScm() {
@@ -276,7 +290,8 @@ const Panels = (() => {
     const br = h('button', 'scm-branch');
     br.type = 'button';
     br.title = 'Switch or create git branch';
-    br.innerHTML = `${icon('branch', 'sm')}<b>${esc(g.branch)}</b><span class="meta">${g.ahead ? `↑${g.ahead} ` : ''}${g.behind ? `↓${g.behind}` : ''}</span>${icon('chevronDown', 'xs')}`;
+    const ahead = Number(g.ahead) || 0, behind = Number(g.behind) || 0;
+    br.innerHTML = `${icon('branch', 'sm')}<b>${esc(g.branch)}</b><span class="meta">${ahead ? `↑${ahead} ` : ''}${behind ? `↓${behind}` : ''}</span>${icon('chevronDown', 'xs')}`;
     br.onclick = async (e) => {
       e.stopPropagation();
       const existing = $('.scm-branch-pop', brWrap);
@@ -336,8 +351,9 @@ const Panels = (() => {
 
     const makeFileRow = (f, isStaged) => {
       const r = h('div', 'row');
-      const letter = { modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[f.status] || 'M';
-      r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span><span class="st-letter st-${f.status}">${letter}</span>`;
+      const stKey = ['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified';
+      const letter = { modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M';
+      r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span><span class="st-letter st-${stKey}">${letter}</span>`;
       $('.t', r).textContent = f.path; r.title = f.path + ' — click to view diff';
       r.onclick = () => Editor.openGitDiff(f.path);
       const acts = $('.scm-file-acts', r);
@@ -514,7 +530,7 @@ const Panels = (() => {
       const bg = section('Background tasks');
       for (const p of live) {
         const r = h('div', 'glance-row bg-row');
-        r.innerHTML = `${icon('terminal', 'sm')}<span class="gl"></span><span class="gv bg-time mono" data-start="${p.startedAt || ''}"></span><button class="icon-btn bg-stop" title="Stop this process">${icon('square', 'xs')}</button>`;
+        r.innerHTML = `${icon('terminal', 'sm')}<span class="gl"></span><span class="gv bg-time mono" data-start="${Number(p.startedAt) || ''}"></span><button class="icon-btn bg-stop" title="Stop this process">${icon('square', 'xs')}</button>`;
         $('.gl', r).textContent = p.name || p.command || p.id; r.title = p.command || '';
         $('.gl', r).onclick = () => switchTab('terminal');
         $('.bg-stop', r).onclick = async () => { await api.procStop(v.id, p.id); toast(`Stopped ${p.name || p.id}`); };
@@ -539,7 +555,8 @@ const Panels = (() => {
       const bar = h('div', 'meter'); const fill = h('div'); fill.style.width = `${(ok / reqs.length) * 100}%`; bar.appendChild(fill); wrap.appendChild(bar);
       const rows = h('div', 'glance-rows req-rows');
       for (const r of reqs) {
-        const row = h('div', 'req-row ' + r.status);
+        const rSt = ['verified', 'stale', 'failed', 'pending'].includes(r.status) ? r.status : 'pending';
+        const row = h('div', 'req-row ' + rSt);
         row.innerHTML = `<span class="rq-dot"></span><span class="rq-id mono"></span><span class="rq-t"></span>`;
         $('.rq-id', row).textContent = r.id; $('.rq-t', row).textContent = r.text;
         const state = r.status === 'verified' ? 'Verified on the current code' : r.status === 'stale' ? 'Verified before a later change; waiting for a re-check' : r.evidence?.passed ? 'Own check passed (QA check still needed)' : 'Check failed';
@@ -554,16 +571,17 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     // Outputs: the files this session changed, with proportional visual diff bars.
     if (keys.length) {
       let A = 0, D = 0;
-      for (const k of keys) { A += ch[k].added; D += ch[k].removed; }
+      for (const k of keys) { A += Number(ch[k].added) || 0; D += Number(ch[k].removed) || 0; }
       const t = h('div', 'glance-title out-title');
       t.innerHTML = `<span>Outputs</span><span class="mono"><span class="add-n">+${A}</span> <span class="del-n">−${D}</span></span>`;
       wrap.appendChild(t);
       const rows = h('div', 'glance-rows');
       for (const k of keys.slice(-6).reverse()) {
-        const tot = Math.max(1, ch[k].added + ch[k].removed);
-        const aPct = Math.round((ch[k].added / tot) * 100);
+        const addN = Number(ch[k].added) || 0, remN = Number(ch[k].removed) || 0;
+        const tot = Math.max(1, addN + remN);
+        const aPct = Math.round((addN / tot) * 100);
         const r = h('button', 'glance-row link out-row');
-        r.innerHTML = `${icon('fileCode', 'sm')}<span class="gl mono"></span><span class="ov-diff-bar" aria-hidden="true"><i class="ov-d-a" style="width:${aPct}%"></i><i class="ov-d-d" style="width:${100 - aPct}%"></i></span><span class="gv mono"><span class="add-n">+${ch[k].added}</span> <span class="del-n">−${ch[k].removed}</span></span>`;
+        r.innerHTML = `${icon('fileCode', 'sm')}<span class="gl mono"></span><span class="ov-diff-bar" aria-hidden="true"><i class="ov-d-a" style="width:${aPct}%"></i><i class="ov-d-d" style="width:${100 - aPct}%"></i></span><span class="gv mono"><span class="add-n">+${addN}</span> <span class="del-n">−${remN}</span></span>`;
         $('.gl', r).textContent = baseName(k); r.title = k;
         r.onclick = () => Editor.openSessionDiff(k);
         rows.appendChild(r);
@@ -582,9 +600,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     sec.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Environment</span></div>`;
     const list = h('div', 'ov-spec');
     const addRow = (state, label, value, onclick) => {
+      const safeState = ['ok', 'warn', 'muted', 'bad'].includes(state) ? state : 'muted';
       const b = h('button', 'ov-spec-row');
       b.type = 'button';
-      b.innerHTML = `<span class="ov-sk"></span><span class="ov-sv ${state} mono"></span>`;
+      b.innerHTML = `<span class="ov-sk"></span><span class="ov-sv ${safeState} mono"></span>`;
       $('.ov-sk', b).textContent = label;
       $('.ov-sv', b).textContent = value;
       b.onclick = onclick;
@@ -709,11 +728,12 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       wrap.appendChild(head);
       for (const t of pastTasks) {
         // One quiet row per finished task: a mark, the title, how long it took.
-        const card = h('div', `task-row ${t.status}`);
+        const st = ['completed', 'failed', 'cancelled', 'running', 'queued', 'pending'].includes(t.status) ? t.status : 'failed';
+        const card = h('div', `task-row ${st}`);
         const dur = t.completed_at && t.started_at ? Math.round((t.completed_at - t.started_at) / 1000) : 0;
         const time = !dur ? '' : dur < 60 ? `${dur}s` : `${Math.round(dur / 60)}m`;
-        const mark = t.status === 'completed' ? taskMark('completed') : `<span class="tr-x" aria-hidden="true">${icon(t.status === 'failed' ? 'alert' : 'x', 'xs')}</span>`;
-        card.innerHTML = `<span class="tr-mark">${mark}</span><div class="tr-main"><div class="task-title"></div>${t.error_info ? '<div class="task-error"></div>' : ''}</div><span class="task-time">${t.status === 'completed' ? '' : t.status + (time ? ' · ' : '')}${time}</span>`;
+        const mark = st === 'completed' ? taskMark('completed') : `<span class="tr-x" aria-hidden="true">${icon(st === 'failed' ? 'alert' : 'x', 'xs')}</span>`;
+        card.innerHTML = `<span class="tr-mark">${mark}</span><div class="tr-main"><div class="task-title"></div>${t.error_info ? '<div class="task-error"></div>' : ''}</div><span class="task-time">${st === 'completed' ? '' : esc(t.status) + (time ? ' · ' : '')}${esc(time)}</span>`;
         card.title = t.status;
         $('.task-title', card).textContent = t.title || t.prompt?.slice(0, 60);
         if (t.error_info) $('.task-error', card).textContent = t.error_info;
@@ -826,7 +846,13 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const head = h('div', 'todo-head'); head.innerHTML = `<span>Task plan</span><span>${done}/${todos.length}</span>`;
     const pr = h('div', 'progress'); const bar = h('div'); bar.style.width = `${(done / todos.length) * 100}%`; pr.appendChild(bar);
     box.append(head, pr);
-    for (const t of todos) { const r = h('div', 'todo ' + t.status); r.innerHTML = `<span class="box">${window.taskMark ? window.taskMark(t.status) : ''}</span>`; r.appendChild(h('span', 't', t.content)); box.appendChild(r); }
+    for (const t of todos) {
+      const tSt = ['completed', 'in_progress', 'pending'].includes(t.status) ? t.status : 'pending';
+      const r = h('div', 'todo ' + tSt);
+      r.innerHTML = `<span class="box">${window.taskMark ? window.taskMark(tSt) : ''}</span>`;
+      r.appendChild(h('span', 't', t.content));
+      box.appendChild(r);
+    }
   }
   function renderChanges() {
     if (!$('#planBody').hidden) renderPlan();
@@ -841,7 +867,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       card.innerHTML = `<div>${icon('merge', 'sm')} <b></b></div><small>Isolated worktree based on <code></code>. Merge it back when you're happy, or discard it.</small>`;
       $('b', card).textContent = wt.branch; $('code', card).textContent = wt.base;
       const row = h('div', 'btn-row');
-      const merge = h('button', 'btn primary sm'); merge.innerHTML = icon('merge', 'xs') + `Merge into ${wt.base}`;
+      const merge = h('button', 'btn primary sm'); merge.innerHTML = icon('merge', 'xs') + `Merge into ${esc(wt.base)}`;
       merge.onclick = async () => {
         if (!(await confirmBox(`Merge ${wt.branch}?`, `All changes in this worktree are committed and merged into ${wt.base} in your main checkout.`, 'Merge'))) return;
         const r = await api.worktreeMerge(v.id); toast(r.error || r.message);
@@ -857,7 +883,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
     if (!keys.length) { box.appendChild(h('div', 'empty', 'Files the agent changes in this session appear here. Review each change or revert a file with one click.')); return; }
     let A = 0, D = 0;
-    for (const k of keys) { A += ch[k].added; D += ch[k].removed; }
+    for (const k of keys) { A += Number(ch[k].added) || 0; D += Number(ch[k].removed) || 0; }
     const head = h('div', 'changes-head');
     head.innerHTML = `<span class="ov-sec-t">${keys.length} file${keys.length > 1 ? 's' : ''} · <span class="mono"><span class="add-n">+${A}</span> <span class="del-n">−${D}</span></span></span><span class="changes-acts"><button type="button" class="btn ghost sm ch-review" title="Ask DROPs to review changes">${icon('eye', 'xs')}Review</button>${keys.length > 1 ? `<button type="button" class="btn ghost sm ch-revert-all" title="Revert all session file changes">${icon('undo', 'xs')}Revert all</button>` : ''}</span>`;
     $('.ch-review', head).onclick = () => sendText('/review');
@@ -875,9 +901,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     for (const k of keys) {
       const c = ch[k];
       const r = h('div', 'row');
-      r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono" style="font-size:12px"></span><span class="meta mono"><span class="add-n">+${c.added}</span> <span class="del-n">−${c.removed}</span></span><span class="acts"><button type="button" title="Review diff">${icon('diff', 'xs')}</button><button type="button" title="Revert this file to before the session">${icon('undo', 'xs')}</button></span>`;
+      r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono" style="font-size:12px"></span><span class="meta mono"><span class="add-n">+${Number(c.added) || 0}</span> <span class="del-n">−${Number(c.removed) || 0}</span></span><span class="acts"><button type="button" title="Review diff">${icon('diff', 'xs')}</button><button type="button" title="Revert this file to before the session">${icon('undo', 'xs')}</button></span>`;
       $('.t', r).textContent = k; r.title = k;
       r.onclick = () => Editor.openSessionDiff(k);
+      clickable(r, `Review changes to ${k}`);
       const [rev, undo] = $$('.acts button', r);
       rev.onclick = (e) => { e.stopPropagation(); Editor.openSessionDiff(k); };
       undo.onclick = async (e) => {
@@ -966,16 +993,63 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const pre = document.querySelector(`.proc[data-id="${ev.id}"] pre`);
     if (pre) { const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40; pre.textContent = p.out.slice(-20000); if (stick) pre.scrollTop = pre.scrollHeight; }
   }
-  let termLog = '', termRunning = false, termShellLabel = 'Shell', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
+  let termLog = '', termRunning = false, termShellLabel = 'Shell', termBackend = '', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
+  let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermStarting = null;
+
+  function xtermTheme(mode = S.theme || 'dark') {
+    return mode === 'light'
+      ? {
+          background: '#f8fafc',
+          foreground: '#0f172a',
+          cursor: '#0b57d0',
+          cursorAccent: '#ffffff',
+          selectionBackground: 'rgba(11, 87, 208, 0.18)',
+        }
+      : {
+          background: '#0b0c0f',
+          foreground: '#e2e8f0',
+          cursor: '#58a6ff',
+          cursorAccent: '#0b0c0f',
+          selectionBackground: 'rgba(88, 166, 255, 0.24)',
+        };
+  }
+
+  function syncTermTheme(mode = S.theme || 'dark') {
+    if (xtermInst) {
+      try { xtermInst.options.theme = xtermTheme(mode); } catch { /* ignore */ }
+    }
+  }
+
+  function fitXtermSoon() {
+    if (!xtermInst || !xtermFit) return;
+    requestAnimationFrame(() => {
+      try {
+        const host = $('#termXtermHost');
+        if (!host || !host.offsetParent) return;
+        xtermFit.fit();
+        if (termRunning && xtermInst.cols && xtermInst.rows) {
+          api.termResize?.(xtermInst.cols, xtermInst.rows).catch(() => {});
+        }
+      } catch { /* ignore fit when hidden */ }
+    });
+  }
+
   function ensureTermHook() {
     if (termHooked) return;
     termHooked = true;
     api.onTermData?.((chunk) => {
-      termLog += chunk;
+      const str = String(chunk || '');
+      termLog += str;
       if (termLog.length > 100000) termLog = termLog.slice(-80000);
-      if (/\[terminal exited:/.test(chunk)) { termRunning = false; syncTermHeadUi(); }
+      if (/\[terminal exited:/.test(str)) { termRunning = false; syncTermHeadUi(); }
+      if (xtermInst) {
+        try { xtermInst.write(str); } catch { /* ignore */ }
+      }
       const pre = $('#termLiveOut');
-      if (pre) { pre.textContent = termLog.slice(-20000); pre.scrollTop = pre.scrollHeight; }
+      if (pre) {
+        pre.textContent = termLog.slice(-20000);
+        pre.scrollTop = pre.scrollHeight;
+      }
     });
   }
   function syncTermHeadUi() {
@@ -985,7 +1059,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const startBtn = $('.term-start', card);
     if (startBtn) startBtn.textContent = termRunning ? 'Stop' : 'Start shell';
     const meta = $('.term-meta', card);
-    if (meta) meta.textContent = `${termShellLabel}${S.project ? ' · ' + baseName(S.project) : ''}`;
+    if (meta) meta.textContent = `${termShellLabel}${termBackend ? ` (${termBackend})` : ''}${S.project ? ' · ' + baseName(S.project) : ''}`;
   }
   function renderBgProcs() {
     let listBox = $('#bgProcList');
@@ -998,7 +1072,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     for (const p of procs.slice().reverse()) {
       const d = h('div', 'proc'); d.dataset.id = p.id;
       const head = h('div', 'proc-head');
-      head.innerHTML = `<span class="state ${p.running ? 'on' : ''}"></span><b class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><span class="meta muted mono">${p.running ? 'running' : `exit ${p.code}`}</span>`;
+      head.innerHTML = `<span class="state ${p.running ? 'on' : ''}"></span><b class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><span class="meta muted mono">${p.running ? 'running' : `exit ${esc(String(p.code ?? ''))}`}</span>`;
       $('b', head).textContent = `${p.id} · ${p.name}`; head.title = p.command;
       const cp = h('button', 'btn ghost sm'); cp.type = 'button'; cp.innerHTML = icon('copy', 'xs'); cp.title = 'Copy process output';
       cp.onclick = () => { navigator.clipboard.writeText(p.out || ''); toast('Copied process output'); };
@@ -1017,7 +1091,17 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       termRunning = false;
       termCwd = '';
     }
+    if (xtermResizeObs) {
+      try { xtermResizeObs.disconnect(); } catch { /* ignore */ }
+      xtermResizeObs = null;
+    }
+    if (xtermInst) {
+      try { xtermInst.dispose(); } catch { /* ignore */ }
+      xtermInst = null;
+      xtermFit = null;
+    }
     const box = $('#termBody'); box.innerHTML = '';
+    const hasXtermLib = typeof window.Terminal === 'function';
     const termCard = h('div', 'term-card');
     termCard.id = 'termLiveCard';
     termCard.innerHTML = `
@@ -1030,12 +1114,83 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         <button type="button" class="btn ghost sm term-clear">Clear</button>
         <button type="button" class="btn sm term-start">${termRunning ? 'Stop' : 'Start shell'}</button>
       </div>
-      <pre class="term-live" id="termLiveOut"></pre>
+      <div class="term-xterm-host" id="termXtermHost" ${hasXtermLib ? '' : 'hidden'}></div>
+      <pre class="term-live" id="termLiveOut" ${hasXtermLib ? 'hidden' : ''}></pre>
       <div class="term-in-row"><span class="mono muted">$</span><input class="input sm term-in mono" placeholder="Run shell command in project folder (Enter to run, ↑/↓ history)…" /></div>
     `;
+    const xtermHost = $('#termXtermHost', termCard);
     const preLive = $('.term-live', termCard);
-    preLive.textContent = termLog.slice(-20000) || `Interactive project shell (${S.project ? baseName(S.project) : 'no project open'}).\nType any command below and press Enter.`;
-    $('.term-clear', termCard).onclick = () => { termLog = ''; preLive.textContent = ''; };
+    const defaultBanner = `Interactive project shell (${S.project ? baseName(S.project) : 'no project open'}).\r\nClick inside the terminal or type a command below and press Enter.`;
+    preLive.textContent = termLog.slice(-20000) || defaultBanner;
+
+    const startShell = async () => {
+      if (!S.project) { toast('Open a project folder first'); return false; }
+      if (xtermStarting) return xtermStarting;
+      xtermStarting = (async () => {
+        try {
+          const cols = xtermInst?.cols || 100;
+          const rows = xtermInst?.rows || 28;
+          const r = await api.termStart?.(S.project, { cols, rows });
+          termRunning = !!r?.running;
+          if (r?.label) termShellLabel = r.label;
+          if (r?.backend) termBackend = r.backend;
+          if (r?.cwd) termCwd = r.cwd;
+          syncTermHeadUi();
+          fitXtermSoon();
+          return termRunning;
+        } finally {
+          xtermStarting = null;
+        }
+      })();
+      return xtermStarting;
+    };
+
+    if (hasXtermLib && xtermHost) {
+      try {
+        const TermCtor = window.Terminal;
+        const FitCtor = window.FitAddon?.FitAddon || window.FitAddon;
+        xtermInst = new TermCtor({
+          cursorBlink: true,
+          fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, monospace",
+          fontSize: 12,
+          lineHeight: 1.35,
+          scrollback: 3000,
+          convertEol: true,
+          theme: xtermTheme(S.theme || 'dark'),
+        });
+        if (typeof FitCtor === 'function') {
+          xtermFit = new FitCtor();
+          xtermInst.loadAddon(xtermFit);
+        }
+        xtermInst.open(xtermHost);
+        xtermInst.write(termLog ? termLog.slice(-40000) : defaultBanner + '\r\n');
+        xtermInst.onData(async (data) => {
+          if (!termRunning) {
+            try {
+              if (!(await startShell())) return;
+            } catch (e) {
+              toast(e.message || 'Could not start shell');
+              return;
+            }
+          }
+          api.termWrite?.(data).catch(() => {});
+        });
+        if (typeof ResizeObserver !== 'undefined') {
+          xtermResizeObs = new ResizeObserver(() => fitXtermSoon());
+          xtermResizeObs.observe(xtermHost);
+        }
+        fitXtermSoon();
+      } catch {
+        xtermHost.hidden = true;
+        preLive.hidden = false;
+      }
+    }
+
+    $('.term-clear', termCard).onclick = () => {
+      termLog = '';
+      preLive.textContent = '';
+      try { xtermInst?.clear(); xtermInst?.reset(); } catch { /* ignore */ }
+    };
     $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(termLog || ''); toast('Copied terminal output'); };
     $('.term-int', termCard).onclick = async () => {
       if (!termRunning) return;
@@ -1044,23 +1199,21 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       preLive.textContent = termLog.slice(-20000);
       preLive.scrollTop = preLive.scrollHeight;
     };
-    const startShell = async () => {
-      if (!S.project) { toast('Open a project folder first'); return false; }
-      const r = await api.termStart?.(S.project);
-      termRunning = !!r?.running;
-      if (r?.label) termShellLabel = r.label;
-      if (r?.cwd) termCwd = r.cwd;
-      syncTermHeadUi();
-      return termRunning;
-    };
     $('.term-start', termCard).onclick = async () => {
       if (termRunning) { await api.termStop?.(); termRunning = false; syncTermHeadUi(); return; }
-      try { if (await startShell()) $('.term-in', termCard)?.focus(); } catch (e) { toast(e.message || 'Could not start shell'); }
+      try {
+        if (await startShell()) {
+          if (xtermInst) xtermInst.focus();
+          else $('.term-in', termCard)?.focus();
+        }
+      } catch (e) { toast(e.message || 'Could not start shell'); }
     };
     const inp = $('.term-in', termCard);
     inp.onkeydown = async (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'l') {
-        e.preventDefault(); termLog = ''; preLive.textContent = ''; return;
+        e.preventDefault();
+        $('.term-clear', termCard)?.click();
+        return;
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'c' && !inp.value) {
         e.preventDefault(); $('.term-int', termCard)?.click(); return;
@@ -1079,9 +1232,13 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         if (!cmd.trim()) return;
         termHistory.push(cmd); termHistIdx = -1; inp.value = '';
         if (!termRunning) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
-        termLog += `${termLog && !termLog.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
-        preLive.textContent = termLog.slice(-20000);
-        preLive.scrollTop = preLive.scrollHeight;
+        if (termBackend !== 'pty') {
+          const echoLine = `${termLog && !termLog.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
+          termLog += echoLine;
+          preLive.textContent = termLog.slice(-20000);
+          preLive.scrollTop = preLive.scrollHeight;
+          try { xtermInst?.write(echoLine); } catch { /* ignore */ }
+        }
         await api.termInput?.(cmd);
       }
     };
@@ -1256,7 +1413,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const list = h('div', 'map-blast');
       for (const b of res.blastRadius.slice(0, 12)) {
         const r = h('button', 'row map-b-row');
-        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta">depth ${b.depth}</span>`;
+        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta">depth ${Number(b.depth) || 0}</span>`;
         $('.t', r).textContent = b.id; r.title = `Open ${b.id}`;
         r.onclick = () => Editor.openFile(b.id);
         list.appendChild(r);
@@ -1267,7 +1424,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const list = h('div', 'map-blast');
       for (const n of res.nodes.slice(0, 8)) {
         const r = h('button', 'row map-b-row');
-        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta mono">${n.inDeg} in · ${n.outDeg} out</span>`;
+        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta mono">${Number(n.inDeg) || 0} in · ${Number(n.outDeg) || 0} out</span>`;
         $('.t', r).textContent = n.id; r.title = n.syms?.length ? `Symbols: ${n.syms.join(', ')}` : n.id;
         r.onclick = () => Editor.openFile(n.id);
         list.appendChild(r);
@@ -1591,7 +1748,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const foot = h('div', 'pal-foot');
     foot.innerHTML = '<span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Run</span><span><kbd>Esc</kbd> Close</span>';
     p.append(head, list, foot); o.appendChild(p); document.body.appendChild(o);
-    const close = () => o.remove();
+    const release = trapFocus(p);
+    const close = () => { release(); o.remove(); };
     o.onclick = (e) => { if (e.target === o) close(); };
     const commands = [
       ['New session', 'Ctrl N', () => newSession(), 'plus'],
@@ -1613,6 +1771,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       ['Switch to Plan mode', '', () => { setMode('plan'); persistOpts(); }, 'list'],
       ['Switch to Full auto mode', '', () => { setMode('yolo'); persistOpts(); }, 'zap'],
       ['Check for updates', '', () => checkForUpdatesNow(), 'download'],
+      ['Export diagnostics bundle…', '', async () => { const r = await api.diagnosticsExport?.(); if (r?.path) toast(`Exported diagnostics to ${baseName(r.path)}`); }, 'download'],
+      ['Open logs folder', '', () => api.diagnosticsOpenLogs?.(), 'file'],
       ['Open crash reports folder', '', () => api.crashOpenFolder(), 'alert'],
       ['Split view: show another session beside this one', 'Ctrl \\', () => (S.split ? setSplit(null) : openSplitPicker()), 'panelRight'],
       ['Toggle sidebar', 'Ctrl B', () => toggleSide(), 'panelLeft'],
@@ -1676,7 +1836,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette };
+  return { showSide, toggleSide, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
 
 // ---------- theme ----------
@@ -1685,6 +1845,7 @@ function applyThemeAttr(t) {
   document.documentElement.dataset.theme = t;
   $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
   Editor.setTheme(t);
+  Panels.syncTermTheme?.(t);
   Panels.renderStatus();
 }
 async function setTheme(mode) { const t = await api.setTheme(mode); S.settings.theme = mode; applyThemeAttr(t); }

@@ -4491,3 +4491,43 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .water-drop .drop-body, .water-drop .drop-ripple { animation: none; }
 }
+
+/* A person who asks for less motion gets it everywhere: stop every looping animation that the
+   per-component rules above did not cover (spinners, pulses, blinking cursors). Transitions stay,
+   so hover and focus feedback still works. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* ============ Stage 3: xterm.js Real Terminal & Interactive Diff Hunk Review Bar ============ */
+.term-xterm-host {
+  flex: 1;
+  min-height: 160px;
+  padding: 6px 8px;
+  background: var(--code-bg);
+  overflow: hidden;
+  position: relative;
+}
+.term-xterm-host[hidden] { display: none !important; }
+.term-xterm-host .xterm { height: 100%; width: 100%; }
+.term-xterm-host .xterm-viewport { overflow-y: auto !important; }
+
+.ed-hunk-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--panel-2);
+  font-size: 12px;
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+.ed-hunk-bar .ehb-status b { color: var(--text); font-weight: 600; }
+.ed-hunk-bar .ehb-meta { color: var(--muted); }
+.ed-hunk-bar .ehb-nav,
+.ed-hunk-bar .ehb-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

@@ -44,7 +44,7 @@ const SUMMARY_PREFIX = '[Context summary of the earlier conversation — older m
 const IN_TURN_KEEP = 6;
 const IN_TURN_MIN_MESSAGES = 16;
 
-const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF } = require('./agent-defs');
+const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF } = require('./agent-defs');
 
 // Every request resends the whole history, so only the newest few images a tool read stay in it;
 // older ones become a short note (the agent can read the file again if it needs to).
@@ -60,6 +60,20 @@ function dropOldToolImages(messages, keep) {
 }
 
 const LANGUAGE_NAMES = { bn: 'Bengali (বাংলা)', hi: 'Hindi', ur: 'Urdu', ar: 'Arabic', es: 'Spanish', fr: 'French', de: 'German', pt: 'Portuguese', zh: 'Chinese', ja: 'Japanese', id: 'Indonesian' };
+
+// Sessions that are still alive, so a disposed one closes the project's shared preview server and live
+// browser only when no other session in the same project still uses them.
+const liveSessions = new Set();
+const projectStillLive = (projectDir) => [...liveSessions].some((s) => s !== null && s.data?.projectDir === projectDir);
+
+// Shared file locks keyed per project directory so concurrent sessions in the same workspace serialize
+// mutations to identical files while still cleaning up empty entries on completion.
+const projectFileLocks = new Map(); // normalizedProjectDir -> { map: Map<string, Promise>, refs: number }
+function normalizeLockRoot(projectDir) {
+  if (!projectDir) return '';
+  const r = path.resolve(String(projectDir));
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
 
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
@@ -77,14 +91,17 @@ class AgentSession {
     this.alwaysAllow = new Set();
     this.sessionAllowPrefixes = [];
     this.readFiles = new Map();
+    this._executedToolIds = new Set();
     this.state = { compat: false };
     this.steerQueue = [];
     this.saveTimer = null;
-    this.fileLocks = new Map();
+    this._localFileLocks = new Map();
     this.swarmBoard = [];
     this._previewTimer = null;
     this._previewSeq = 0;
     this._devServerUrl = null;
+    this.disposed = false;
+    liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
   }
 
@@ -111,10 +128,25 @@ class AgentSession {
     return [];
   }
 
-  /** Serializes concurrent mutations targeting the same file(s); unrelated files proceed in parallel. */
+  get fileLocks() {
+    const dirKey = normalizeLockRoot(this.data?.projectDir);
+    return (dirKey && projectFileLocks.get(dirKey)?.map) || this._localFileLocks;
+  }
+
+  /** Serializes concurrent mutations targeting the same file(s) across all sessions in the project. */
   async withFileLocks(keys, signal, fn) {
     if (!keys.length) return fn();
     const uniq = [...new Set(keys)].sort();
+    const dirKey = normalizeLockRoot(this.data?.projectDir);
+    let entry;
+    if (dirKey) {
+      entry = projectFileLocks.get(dirKey);
+      if (!entry) { entry = { map: new Map(), refs: 0 }; projectFileLocks.set(dirKey, entry); }
+    } else {
+      entry = { map: this._localFileLocks, refs: 0 };
+    }
+    entry.refs++;
+    const locks = entry.map;
     const wait = (p) => (!signal ? p : new Promise((resolve, reject) => {
       if (signal.aborted) return reject(new Error('aborted'));
       const onAbort = () => reject(new Error('aborted'));
@@ -126,23 +158,30 @@ class AgentSession {
     }));
     const releases = [];
     const acquire = async (k) => {
-      while (this.fileLocks.has(k)) await wait(this.fileLocks.get(k));
+      while (locks.has(k) || (k !== '*' && locks.has('*'))) {
+        if (k !== '*' && locks.has('*')) await wait(locks.get('*'));
+        else await wait(locks.get(k));
+      }
       let release;
       const p = new Promise((r) => { release = r; });
-      this.fileLocks.set(k, p);
-      releases.push(() => { if (this.fileLocks.get(k) === p) this.fileLocks.delete(k); release(); });
+      locks.set(k, p);
+      releases.push(() => { if (locks.get(k) === p) locks.delete(k); release(); });
     };
     try {
       if (uniq.includes('*')) {
-        while (this.fileLocks.size > 0) await wait(Promise.all([...this.fileLocks.values()]));
+        while (locks.size > 0) await wait(Promise.all([...locks.values()]));
         await acquire('*');
       } else {
-        while (this.fileLocks.has('*')) await wait(this.fileLocks.get('*'));
+        while (locks.has('*')) await wait(locks.get('*'));
         for (const k of uniq) await acquire(k);
       }
       return await fn();
     } finally {
       for (const rel of releases.reverse()) rel();
+      entry.refs--;
+      if (dirKey && entry.refs === 0 && locks.size === 0 && projectFileLocks.get(dirKey) === entry) {
+        projectFileLocks.delete(dirKey);
+      }
     }
   }
 
@@ -324,7 +363,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   }
 
   toolDefs(model) {
-    const defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, FIND_BREAK_DEF, AUDIT_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    const defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
     if (this.data.messages.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_use' && b.name === 'powershell'))) {
       defs.push({ ...tools.definitions(new Set(['shell']))[0], name: 'powershell' });
@@ -386,14 +425,14 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // Context mentions: @git, @diff, @errors/@problems, @terminal, @codebase, @folder:<dir>, @url:<http(s)://...>
     if (/(?:^|\s)@git(?=\s|$|[.,!?])/i.test(text)) {
       try {
-        const st = require('child_process').execFileSync('git', ['status', '--short', '--branch'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true }).trim();
-        const lg = require('child_process').execFileSync('git', ['log', '-n', '5', '--oneline'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true }).trim();
+        const st = require('child_process').execFileSync('git', ['status', '--short', '--branch'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, env: shell.scrubEnv() }).trim();
+        const lg = require('child_process').execFileSync('git', ['log', '-n', '5', '--oneline'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, env: shell.scrubEnv() }).trim();
         addBlock('mentioned_git', `Status:\n${st || '(clean)'}\n\nRecent commits:\n${lg || '(none)'}`);
       } catch { /* not a git repo */ }
     }
     if (/(?:^|\s)@diff(?=\s|$|[.,!?])/i.test(text)) {
       try {
-        const diff = require('child_process').execFileSync('git', ['diff'], { cwd: root, encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+        const diff = require('child_process').execFileSync('git', ['diff'], { cwd: root, encoding: 'utf8', timeout: 10000, windowsHide: true, env: shell.scrubEnv() }).trim();
         addBlock('mentioned_diff', diff || '(no uncommitted diff)');
       } catch { /* not a git repo */ }
     }
@@ -472,9 +511,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   async send(text, opts, images = [], extra = {}) {
     if (this.busy) throw new Error('Agent is busy');
     this.busy = true;
+    this._finishedTurn = false;
     this.abort = extra.signal ? { signal: extra.signal, abort: () => extra.abortController?.abort() } : new AbortController();
     const signal = extra.signal || this.abort.signal;
-    this._currentTaskId = extra.taskId || null;
+    try {
+      this._currentTaskId = extra.taskId || null;
     const onProgress = extra.onProgress || (() => {});
     const s = this.settings();
     Object.assign(this.data, { model: opts.model, effort: opts.effort, mode: opts.mode });
@@ -818,10 +859,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       if (this.deps.recordModelOutcome) this.deps.recordModelOutcome(outcome);
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
-    this.finish(opts);
+      this.finish(opts);
+    } catch (err) {
+      if (!signal?.aborted) {
+        try { this.sealTranscript(`${STOPPED_BY_ERROR} ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); } catch { /* ignore */ }
+        try { this.emit('error', { message: err?.message || String(err) }); } catch { /* ignore */ }
+      }
+      throw err;
+    } finally {
+      if (!this._finishedTurn) {
+        this._finishedTurn = true;
+        try { this.finish(opts); } catch {
+          this.busy = false;
+          this.abort = null;
+          this.emit('status', { busy: false });
+        }
+      }
+    }
   }
 
   finish(opts) {
+    this._finishedTurn = true;
     // An app the agent launched never outlives the request (no windows left behind).
     require('./browser').closeKey(this.appKey()).catch(() => {});
     if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
@@ -916,7 +974,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   // ---------- tools ----------
   async runTools(uses, ctx, opts, run) {
     const results = new Array(uses.length);
-    const exec = async (u, i) => { results[i] = await this.runOne(u, ctx, opts, run); };
+    const seenToolIds = new Set();
+    const exec = async (u, i) => {
+      if (u.id && (seenToolIds.has(u.id) || this._executedToolIds.has(u.id))) {
+        results[i] = {
+          type: 'tool_result',
+          tool_use_id: u.id,
+          is_error: true,
+          content: `Skipped duplicate tool call id "${u.id}" (already executed in this session).`,
+        };
+        return;
+      }
+      if (u.id) {
+        seenToolIds.add(u.id);
+        this._executedToolIds.add(u.id);
+        if (this._executedToolIds.size > 2048) {
+          const oldest = this._executedToolIds.keys().next().value;
+          if (oldest) this._executedToolIds.delete(oldest);
+        }
+      }
+      results[i] = await this.runOne(u, ctx, opts, run);
+    };
     const DEDUP_READS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'fetch_url', 'code_search', 'impact', 'find_references', 'type_check']);
     const seenReads = new Map();
     const taskLimit = providers.providerOf(opts.model) === 'ollama' ? 1 : 3;
@@ -1536,9 +1614,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 
   /** Schedules a debounced live browser preview update when HTML, CSS, or frontend assets are edited. */
   scheduleLivePreview(rel) {
-    if (process.env.DROPS_NO_AUTO_PREVIEW || !this.data.projectDir) return;
+    if (process.env.DROPS_NO_AUTO_PREVIEW || !this.data.projectDir || this.disposed) return;
     Promise.resolve().then(async () => {
       let pv = await preview.onFileChanged(this.data.projectDir, rel);
+      if (this.disposed) return; // closed while the server was starting: dispose() already cleaned up
       if (!pv && this._devServerUrl && /\.(jsx|tsx|vue|svelte|css|scss|html?)$/i.test(rel)) {
         pv = { state: 'reload', file: rel, url: this._devServerUrl, pages: [], activeHtml: null };
       }
@@ -1551,7 +1630,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       clearTimeout(this._previewTimer);
       const seq = ++this._previewSeq;
       this._previewTimer = setTimeout(async () => {
-        if (seq !== this._previewSeq) return;
+        if (seq !== this._previewSeq || this.disposed) return;
         try {
           const browser = require('./browser');
           const f = await browser.previewSync(this.data.projectDir, pv.url, { reload: pv.state === 'reload' });
@@ -1599,11 +1678,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const options = (Array.isArray(u.input.options) ? u.input.options : []).map(String).filter(Boolean).slice(0, 6);
     meta.summary = question; meta.status = 'waiting';
     this.emit('tool-start', { id: u.id, name: 'ask_user', input: u.input, summary: question });
-    const r = await new Promise((resolve) => {
-      const reqId = `${u.id}:ask`;
-      this.pending.set(reqId, resolve);
-      this.emit('question', { reqId, toolId: u.id, question, options, multiSelect: !!u.input.multi_select });
-    });
+    const signal = this.abort?.signal;
+    const r = signal?.aborted
+      ? { decision: 'deny', feedback: 'Cancelled.' }
+      : await new Promise((resolve) => {
+          const reqId = `${u.id}:ask`;
+          let settled = false;
+          const done = (res) => {
+            if (settled) return;
+            settled = true;
+            this.pending.delete(reqId);
+            signal?.removeEventListener('abort', onAbort);
+            resolve(res);
+          };
+          const onAbort = () => {
+            this.emit('permission-expired', { reqId, toolId: u.id });
+            done({ decision: 'deny', feedback: 'Cancelled.' });
+          };
+          signal?.addEventListener('abort', onAbort, { once: true });
+          this.pending.set(reqId, done);
+          this.emit('question', { reqId, toolId: u.id, question, options, multiSelect: !!u.input.multi_select });
+        });
     const answer = r.decision === 'answer' ? String(r.feedback || '').trim() : '';
     const content = answer ? `The user answered: ${answer}` : 'The user did not answer. Make a reasonable assumption, state it clearly in your report, and continue.';
     meta.status = 'done'; meta.output = answer ? `Answer: ${answer}` : 'No answer';
@@ -1713,7 +1808,13 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   async runEditHook(relPath, signal) {
     const tpl = String(this.settings().afterEditCommand || '').trim();
     if (!tpl || !relPath) return '';
-    const cmd = tpl.replace(/\{file\}/g, `"${String(relPath).replace(/"/g, '')}"`);
+    const abs = tools.resolveInRoot(this.data.projectDir, String(relPath));
+    const safeRel = path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
+    if (/[\r\n\0]/.test(safeRel)) throw new Error('Invalid file path for edit hook.');
+    const quoted = shell.IS_WIN && !this.procs.sandbox
+      ? `'${safeRel.replace(/'/g, "''")}'`
+      : `'${safeRel.replace(/'/g, "'\\''")}'`;
+    const cmd = tpl.replace(/\{file\}/g, quoted);
     const r = await shell.run(cmd, { cwd: this.data.projectDir, sandbox: this.procs.sandbox, signal, timeoutMs: 60000 });
     const out = shell.redact(shell.stripAnsi(r.output || '')).text.trim().slice(-1500);
     return `\n[after-edit hook] \`${cmd}\` exited ${r.killed ? `(${r.killed})` : r.code}${out ? `:\n${out}` : ''}\n(The hook may have changed the file: read it again before the next edit.)`;
@@ -1855,12 +1956,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 
   // ---------- permissions ----------
   askPermission(u, prep, dangerous, reason) {
+    const signal = this.abort?.signal;
+    if (signal?.aborted) return Promise.resolve({ decision: 'deny', feedback: 'Cancelled.' });
     return new Promise((resolve) => {
       const reqId = `${u.id}:perm`;
       // A scheduled run often happens with nobody at the computer: a question nobody answers is declined
       // after a while (the agent is told why and works around it) instead of holding the task forever.
       let timer = null;
-      const done = (r) => { clearTimeout(timer); resolve(r); };
+      let settled = false;
+      const done = (r) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(r);
+      };
+      const onAbort = () => {
+        this.emit('permission-expired', { reqId, toolId: u.id });
+        done({ decision: 'deny', feedback: 'Cancelled.' });
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, done);
       if (this.data.scheduleId) {
         const mins = Number(this.settings().scheduleAnswerMinutes) || 30;
@@ -1918,12 +2034,23 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     this.pending.delete(reqId);
     r({ decision, feedback });
   }
+  drainPending(feedback = 'Cancelled.') {
+    if (!this.pending.size) return 0;
+    const entries = [...this.pending.entries()];
+    this.pending.clear();
+    for (const [reqId, resolve] of entries) {
+      this.emit('permission-expired', { reqId });
+      resolve({ decision: 'deny', feedback });
+    }
+    return entries.length;
+  }
   // Steering not yet delivered is handed back to the user by finish(), never silently dropped.
   stop() {
     clearTimeout(this._previewTimer);
     this._previewTimer = null;
     this._previewSeq++;
     this.abort?.abort();
+    this.drainPending('Cancelled by user.');
   }
 
   // ---------- compaction ----------
@@ -2067,12 +2194,28 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   }
 
   dispose() {
+    if (this.disposed) return Promise.resolve(); // idempotent: a second call must not close another session's shared preview
+    this.disposed = true;
+    liveSessions.delete(this);
     this.stop();
+    try { this.save(true); } catch { /* ignore */ }
     this.procs.stopAll();
     this.desktop?.close();
     this.desktop = null;
-    try { require('./lsp').closeAll(this.data.projectDir).catch(() => {}); } catch { /* ignore */ }
+    const cleanup = [];
+    // The language servers, live-preview HTTP server, sandbox, and live browser belong to the project,
+    // so they are closed only when no other session in that project is still open.
+    if (this.data.projectDir && !projectStillLive(this.data.projectDir)) {
+      try { cleanup.push(require('./lsp').closeAll(this.data.projectDir)); } catch { /* ignore */ }
+      try { cleanup.push(require('./preview').closeProject(this.data.projectDir)); } catch { /* ignore */ }
+      try { cleanup.push(require('./browser').closeKey(this.data.projectDir)); } catch { /* ignore */ }
+      if (this.procs.sandbox) {
+        try { cleanup.push(this.procs.sandbox.destroy()); } catch { /* ignore */ }
+        this.procs.sandbox = null;
+      }
+    }
+    return Promise.allSettled(cleanup);
   }
 }
 
-module.exports = { unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX };
+module.exports = { unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX, _projectFileLocksSize: () => projectFileLocks.size };
