@@ -775,7 +775,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             }
             // Completion audit: an independent reviewer call judges whether the whole task is done,
             // from the task, the project's files and the final answer — not from the agent's wording.
-            if (!msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 2 && !signal.aborted
+            if (!msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
               && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo'))) {
               run.audits = (run.audits || 0) + 1;
               const verdict = await this.auditCompletion(text, replyText, opts.model, signal);
