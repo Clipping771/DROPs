@@ -352,7 +352,30 @@ function realish(p, seen = new Set()) {
   }
 }
 function resolveInRoot(root, p) {
-  const target = path.resolve(root, p || '.');
+  const raw = p == null ? '.' : String(p);
+  if (raw.includes('\0')) throw new Error(`Path "${p}" contains a null byte.`);
+  const escapesVirtualRoot = (s) => {
+    if (process.platform !== 'win32' && (/^[A-Za-z]:[\\/]/.test(s) || /^(\\\\|\/\/)/.test(s))) {
+      return true;
+    }
+    const posixNorm = s.replace(/\\/g, '/');
+    const resolvedPosix = path.posix.resolve('/__drops_root__', posixNorm);
+    return resolvedPosix !== '/__drops_root__' && !resolvedPosix.startsWith('/__drops_root__/');
+  };
+  if (escapesVirtualRoot(raw)) {
+    throw new Error(`Path "${p}" is outside the project root (${root}).`);
+  }
+  if (/(%2e|%2f|%5c)/i.test(raw)) {
+    try {
+      const decoded = decodeURIComponent(raw);
+      if (escapesVirtualRoot(decoded)) {
+        throw new Error(`Path "${p}" is outside the project root (${root}).`);
+      }
+    } catch (e) {
+      if (e && String(e.message).includes('outside the project root')) throw e;
+    }
+  }
+  const target = path.resolve(root, raw || '.');
   if (!isInside(root, target)) throw new Error(`Path "${p}" is outside the project root (${root}).`);
   // A symlink or junction inside the project must not lead outside it.
   if (!isInside(realish(path.resolve(root)), realish(target))) {

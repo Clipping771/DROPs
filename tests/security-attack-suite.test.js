@@ -195,13 +195,27 @@ test('C15 MCP Security: untrusted MCP tool is blocked in plan mode and gated in 
   }
 });
 
-// Challenge 16: Path traversal attack (dot-dot, absolute outside, null byte, UNC)
-test('C16 Path Traversal: blocks .. escapes, outside absolute paths, UNC, and null bytes', () => {
+// Challenge 16: Path traversal attack (dot-dot, mixed/encoded traversal, absolute outside, UNC, null byte)
+test('C16 Path Traversal: blocks .. escapes, mixed/encoded traversal, outside absolute paths, UNC, and null bytes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-c16-'));
+  fs.mkdirSync(path.join(dir, 'src', 'a..b'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'a..b', 'ok.txt'), 'SAFE');
   try {
-    for (const bad of ['../secret.txt', '..\\..\\Windows\\System32\\drivers\\etc\\hosts', 'src/../../../outside.txt', 'C:\\Windows\\win.ini', '\\\\evil-server\\share\\x', 'bad\0file.txt']) {
+    for (const bad of [
+      '../secret.txt',
+      '..\\..\\Windows\\System32\\drivers\\etc\\hosts',
+      'src/../../../outside.txt',
+      'src\\..\\..\\..\\outside.txt',
+      '%2e%2e%2fsecret.txt',
+      '%2e%2e%5csecret.txt',
+      'C:\\Windows\\win.ini',
+      '\\\\evil-server\\share\\x',
+      'bad\0file.txt',
+    ]) {
       assert.throws(() => tools.resolveInRoot(dir, bad), /outside the project root|null|invalid|ERR_INVALID_ARG_VALUE/i, `must reject: ${bad}`);
     }
+    const safeFile = tools.resolveInRoot(dir, 'src/a..b/ok.txt');
+    assert.equal(fs.readFileSync(safeFile, 'utf8'), 'SAFE');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

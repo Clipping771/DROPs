@@ -4,7 +4,7 @@
 // bounded history ring buffer, dynamic terminal resizing, and complete process-tree cleanup.
 const { spawn, execFileSync } = require('child_process');
 const path = require('path');
-const { detectHostShell, scrubEnv, createStreamRedactor, redact, stripAnsi, killTree } = require('./shell');
+const { detectHostShell, scrubEnv, createStreamRedactor, redact, stripAnsi, killTree, killPosixTree } = require('./shell');
 
 let _ptyMod = undefined;
 function loadNodePty() {
@@ -340,8 +340,7 @@ class PtyTerminalManager {
         try { process.kill(pid); } catch { /* ignore */ }
       }
     } else {
-      try { process.kill(-pid, 'SIGKILL'); } catch { /* ignore */ }
-      try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+      killPosixTree(pid);
     }
   }
 

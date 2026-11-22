@@ -39,9 +39,9 @@ jobs:
         run: |
           set -o pipefail
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ci 2>&1 | tee test.log
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ci -- --test-concurrency=2 2>&1 | tee test.log
           else
-            npm run test:ci 2>&1 | tee test.log
+            npm run test:ci -- --test-concurrency=2 2>&1 | tee test.log
           fi
       - name: Show test suite failures
         if: failure() && steps.unit.outcome == 'failure'

@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 
 const IS_WIN = process.platform === 'win32';
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
@@ -145,12 +145,62 @@ async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
     env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env }),
   });
 }
+function listPosixDescendants(rootPid) {
+  try {
+    const out = execFileSync('ps', ['-eo', 'pid=,ppid=,pgid='], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+    const childrenByParent = new Map();
+    const pgidByPid = new Map();
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)$/);
+      if (!m) continue;
+      const pid = Number(m[1]), ppid = Number(m[2]), pgid = Number(m[3]);
+      pgidByPid.set(pid, pgid);
+      if (!childrenByParent.has(ppid)) childrenByParent.set(ppid, []);
+      childrenByParent.get(ppid).push(pid);
+    }
+    const descendants = [];
+    const pgids = new Set();
+    const queue = [rootPid];
+    const seen = new Set([rootPid]);
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const k of (childrenByParent.get(cur) || [])) {
+        if (seen.has(k) || k <= 1 || k === process.pid) continue;
+        seen.add(k);
+        descendants.push(k);
+        const g = pgidByPid.get(k);
+        if (g && g > 1 && g !== process.pid) pgids.add(g);
+        queue.push(k);
+      }
+    }
+    return { descendants, pgids };
+  } catch {
+    return { descendants: [], pgids: new Set() };
+  }
+}
+
+function killPosixTree(pid) {
+  if (!pid || typeof pid !== 'number' || pid <= 1 || pid === process.pid) return;
+  const { descendants, pgids } = listPosixDescendants(pid);
+  for (const d of descendants.reverse()) {
+    try { process.kill(d, 'SIGKILL'); } catch { /* already exited */ }
+  }
+  for (const g of pgids) {
+    try { process.kill(-g, 'SIGKILL'); } catch { /* already exited */ }
+  }
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* already exited */ }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
+}
+
 function killTree(child) {
   const pid = typeof child === 'number' ? child : child?.pid;
   if (!pid) return;
   try {
     if (IS_WIN) spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
-    else process.kill(-pid, 'SIGKILL');
+    else killPosixTree(pid);
   } catch { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } }
 }
 
@@ -402,4 +452,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, run, killTree, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
