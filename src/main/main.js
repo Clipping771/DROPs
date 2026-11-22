@@ -636,6 +636,86 @@ handle('fs:search', async (root, q) => {
   const score = (f) => { const l = f.toLowerCase(); const b = l.split('/').pop(); return (b.startsWith(needle) ? 0 : b.includes(needle) ? 1 : 2) * 1000 + f.length; };
   return files.filter((f) => f.toLowerCase().includes(needle)).sort((a, b) => score(a) - score(b)).slice(0, 40);
 });
+handle('fs:searchText', async (root, opts = {}) => {
+  const dir = projectRoot(root);
+  const query = String(opts?.query || '');
+  if (!query) return { matches: [], truncated: false, fileCount: 0 };
+  const isRegex = !!opts?.isRegex;
+  const caseSensitive = !!opts?.caseSensitive;
+  const maxMatches = Math.min(300, Math.max(1, Number(opts?.maxMatches) || 200));
+  let re;
+  try {
+    const flags = caseSensitive ? 'g' : 'gi';
+    re = isRegex ? new RegExp(query, flags) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  } catch (e) {
+    return { error: `Invalid search pattern: ${e.message}`, matches: [] };
+  }
+  const files = await require('fast-glob')('**/*', { cwd: dir, ignore: IGNORE, onlyFiles: true, suppressErrors: true, deep: 12 });
+  const matches = [];
+  let fileCount = 0;
+  let truncated = false;
+  for (const rel of files) {
+    if (matches.length >= maxMatches) { truncated = true; break; }
+    let abs;
+    try { abs = resolveInRoot(dir, rel); } catch { continue; }
+    let st;
+    try { st = await fs.promises.stat(abs); } catch { continue; }
+    if (!st.isFile() || st.size > 1024 * 1024) continue;
+    let buf;
+    try { buf = await fs.promises.readFile(abs); } catch { continue; }
+    if (buf.subarray(0, 8000).includes(0)) continue;
+    const lines = buf.toString('utf8').split(/\r?\n/);
+    let fileHadMatch = false;
+    for (let i = 0; i < lines.length; i++) {
+      re.lastIndex = 0;
+      if (re.test(lines[i])) {
+        if (!fileHadMatch) { fileHadMatch = true; fileCount++; }
+        matches.push({ rel, line: i + 1, text: lines[i].slice(0, 240) });
+        if (matches.length >= maxMatches) { truncated = true; break; }
+      }
+    }
+  }
+  return { matches, truncated, fileCount };
+});
+handle('fs:replaceText', async (root, opts = {}) => {
+  const dir = projectRoot(root);
+  const query = String(opts?.query || '');
+  const replacement = String(opts?.replacement ?? '');
+  if (!query) return { error: 'Search query is empty.' };
+  const isRegex = !!opts?.isRegex;
+  const caseSensitive = !!opts?.caseSensitive;
+  const targetFiles = Array.isArray(opts?.files) ? opts.files.map(String) : [];
+  if (!targetFiles.length) return { error: 'No files selected for replacement.' };
+  let re;
+  try {
+    const flags = caseSensitive ? 'g' : 'gi';
+    re = isRegex ? new RegExp(query, flags) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  } catch (e) {
+    return { error: `Invalid search pattern: ${e.message}` };
+  }
+  const { safeWriteFile } = require('./tools');
+  let replacedFiles = 0;
+  let totalReplacements = 0;
+  for (const rel of targetFiles.slice(0, 200)) {
+    const abs = resolveInRoot(dir, rel);
+    const st = await fs.promises.stat(abs);
+    if (!st.isFile() || st.size > 1024 * 1024) continue;
+    const buf = await fs.promises.readFile(abs);
+    if (buf.subarray(0, 8000).includes(0)) continue;
+    const orig = buf.toString('utf8');
+    let count = 0;
+    const next = orig.replace(re, (...args) => {
+      count++;
+      return isRegex ? args[0].replace(new RegExp(re.source, re.flags.replace('g', '')), replacement) : replacement;
+    });
+    if (count > 0 && next !== orig) {
+      await safeWriteFile(dir, rel, next);
+      replacedFiles++;
+      totalReplacements += count;
+    }
+  }
+  return { ok: true, replacedFiles, totalReplacements };
+});
 // The code map in the right panel: touched files, their neighbours and what a change could break.
 handle('codegraph:map', (root, touched) => {
   try { return require('./codegraph').graphMap(projectRoot(root), Array.isArray(touched) ? touched.slice(0, 200).map(String) : []); }

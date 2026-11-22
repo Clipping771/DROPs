@@ -267,9 +267,9 @@ async function init() {
   const comp = $('#composer');
   comp.addEventListener('dragover', (e) => { e.preventDefault(); comp.classList.add('drag'); });
   comp.addEventListener('dragleave', () => comp.classList.remove('drag'));
-  comp.addEventListener('drop', (e) => { e.preventDefault(); comp.classList.remove('drag'); [...e.dataTransfer.files].forEach(addImageFile); });
+  comp.addEventListener('drop', (e) => { e.preventDefault(); comp.classList.remove('drag'); [...e.dataTransfer.files].forEach(addAttachedFile); });
   $('#attachBtn').onclick = () => $('#fileInput').click();
-  $('#fileInput').onchange = (e) => { [...e.target.files].forEach(addImageFile); e.target.value = ''; };
+  $('#fileInput').onchange = (e) => { [...e.target.files].forEach(addAttachedFile); e.target.value = ''; };
 
   $('#sendBtn').onclick = send;
   $('#stopBtn').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
@@ -283,6 +283,7 @@ async function init() {
   $('#inspToggle').classList.add('on');
   $('#railSettings').onclick = () => Panels.openSettings();
   $('#refreshTree').onclick = () => Panels.loadTree();
+  Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
   $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
   // Right-panel tabs: an icon each, and the name only on the open tab (all six fit any panel width).

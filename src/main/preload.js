@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('drops', {
   openPath: invoke('fs:openPath'),
   reveal: invoke('fs:reveal'),
   searchFiles: invoke('fs:search'),
+  searchText: invoke('fs:searchText'),
+  replaceText: invoke('fs:replaceText'),
   codeMap: invoke('codegraph:map'),
   listSessions: invoke('session:list'),
   searchSessions: invoke('session:search'),

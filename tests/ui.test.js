@@ -502,6 +502,27 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await win.click('.rail button[data-view="sessions"]');
 });
 
+test('global Search & Replace sidebar view and tab accessibility attributes work end-to-end', async () => {
+  assert.equal(await win.getAttribute('#inspTabs', 'role'), 'tablist');
+  await win.click('#inspTabs button[data-tab="tasks"]');
+  assert.equal(await win.getAttribute('#inspTabs button[data-tab="tasks"]', 'aria-selected'), 'true');
+  assert.equal(await win.getAttribute('#inspTabs button[data-tab="plan"]', 'aria-selected'), 'false');
+
+  await win.click('.rail button[data-view="search"]');
+  assert.equal(await win.getAttribute('.rail button[data-view="search"]', 'aria-pressed'), 'true');
+  await win.waitForSelector('#searchQuery', { state: 'visible' });
+  await win.fill('#searchQuery', 'checkAuth');
+  await win.click('#searchRunBtn');
+  await win.waitForSelector('#searchResults .search-match', { timeout: 5000 });
+  assert.match(await win.textContent('#searchStatus'), /matches in 2 files/);
+
+  await win.fill('#searchReplace', 'verifyAuth');
+  await win.click('#searchReplaceAllBtn');
+  await win.waitForFunction(() => /No matches found/.test(document.querySelector('#searchStatus')?.textContent || ''), null, { timeout: 5000 });
+  assert.match(fs.readFileSync(path.join(tmp, 'proj-v24', 'src', 'auth.js'), 'utf8'), /verifyAuth/);
+  await win.click('.rail button[data-view="sessions"]');
+});
+
 test('the user data stays in the test folder, and the page logged no errors', async () => {
   assert.ok(!fs.existsSync(path.join(os.homedir(), '.drops', 'ui-test-marker')));
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));

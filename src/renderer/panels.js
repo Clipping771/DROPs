@@ -18,12 +18,89 @@ const Panels = (() => {
     }
     body.classList.remove('no-side');
     if (!isSideVisible()) body.classList.add('force-side');
-    $$('.rail button[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    $$('.rail button[data-view]').forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     $$('.side-view').forEach((s) => (s.hidden = s.dataset.side !== view));
     showSide.last = view;
     if (view === 'explorer') loadTree();
     else if (view === 'scm') refreshGit();
     else if (view === 'sessions') renderSessions(false);
+    else if (view === 'search') setTimeout(() => $('#searchQuery')?.focus(), 20);
+  }
+  let searchWired = false;
+  function wireSearchView() {
+    if (searchWired) return;
+    searchWired = true;
+    const toggleBtn = (btn) => {
+      if (!btn) return;
+      const on = !btn.classList.contains('on');
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    $('#searchCase')?.addEventListener('click', () => { toggleBtn($('#searchCase')); if ($('#searchQuery')?.value) runProjectSearch(); });
+    $('#searchRegex')?.addEventListener('click', () => { toggleBtn($('#searchRegex')); if ($('#searchQuery')?.value) runProjectSearch(); });
+    $('#searchRunBtn')?.addEventListener('click', runProjectSearch);
+    $('#searchReplaceAllBtn')?.addEventListener('click', replaceInProject);
+    $('#searchQuery')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runProjectSearch(); } });
+  }
+  async function runProjectSearch() {
+    wireSearchView();
+    const box = $('#searchResults'), status = $('#searchStatus');
+    if (!box || !status) return;
+    if (!S.project) { status.textContent = 'Open a project first.'; box.innerHTML = ''; return; }
+    const query = $('#searchQuery')?.value || '';
+    if (!query) { status.textContent = ''; box.innerHTML = ''; return; }
+    status.textContent = 'Searching…';
+    const r = await api.searchText(S.project, {
+      query,
+      isRegex: $('#searchRegex')?.classList.contains('on'),
+      caseSensitive: $('#searchCase')?.classList.contains('on'),
+    });
+    box.innerHTML = '';
+    if (r?.error) { status.textContent = r.error; return; }
+    const matches = r?.matches || [];
+    status.textContent = matches.length
+      ? `${matches.length}${r.truncated ? '+' : ''} match${matches.length === 1 ? '' : 'es'} in ${r.fileCount} file${r.fileCount === 1 ? '' : 's'}`
+      : 'No matches found.';
+    const byFile = new Map();
+    for (const m of matches) {
+      if (!byFile.has(m.rel)) byFile.set(m.rel, []);
+      byFile.get(m.rel).push(m);
+    }
+    for (const [rel, list] of byFile) {
+      const head = h('div', 'search-file-head', `${rel} (${list.length})`);
+      head.title = rel;
+      box.appendChild(head);
+      for (const m of list) {
+        const btn = h('button', 'search-match');
+        btn.type = 'button';
+        btn.dataset.rel = rel;
+        btn.innerHTML = `<span class="ln">${m.line}</span><span class="txt">${esc(m.text.trim())}</span>`;
+        btn.onclick = () => Editor.openFile(rel);
+        box.appendChild(btn);
+      }
+    }
+  }
+  async function replaceInProject() {
+    if (!S.project) return;
+    const query = $('#searchQuery')?.value || '';
+    if (!query) { toast('Enter a search query first'); return; }
+    const files = [...new Set($$('#searchResults .search-match').map((el) => el.dataset.rel).filter(Boolean))];
+    if (!files.length) { toast('Run Find first to match files'); return; }
+    const r = await api.replaceText(S.project, {
+      query,
+      replacement: $('#searchReplace')?.value ?? '',
+      isRegex: $('#searchRegex')?.classList.contains('on'),
+      caseSensitive: $('#searchCase')?.classList.contains('on'),
+      files,
+    });
+    if (r?.error) { toast(r.error); return; }
+    toast(`Replaced ${r.totalReplacements} match${r.totalReplacements === 1 ? '' : 'es'} in ${r.replacedFiles} file${r.replacedFiles === 1 ? '' : 's'}`);
+    Editor.reloadAll?.();
+    await runProjectSearch();
   }
   function toggleSide() {
     const body = $('#body');
@@ -434,7 +511,11 @@ const Panels = (() => {
     }
     if (window.innerWidth <= 1280) body.classList.add('force-insp');
     $('#inspToggle')?.classList.add('on');
-    $$('#inspTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    $$('#inspTabs button').forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     $$('.tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     const bKey = currentView()?.data?.projectDir || S.project || 'default';
     if (name === 'browser') {
@@ -1836,7 +1917,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
 
 // ---------- theme ----------
