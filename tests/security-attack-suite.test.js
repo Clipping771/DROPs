@@ -216,6 +216,10 @@ test('C16 Path Traversal: blocks .. escapes, mixed/encoded traversal, outside ab
     }
     const safeFile = tools.resolveInRoot(dir, 'src/a..b/ok.txt');
     assert.equal(fs.readFileSync(safeFile, 'utf8'), 'SAFE');
+    const safeAbs = tools.resolveInRoot(dir, path.join(dir, 'src', 'a..b', 'ok.txt'));
+    assert.equal(fs.readFileSync(safeAbs, 'utf8'), 'SAFE');
+    const outsideAbs = process.platform === 'win32' ? 'C:\\Windows\\System32\\drivers\\etc\\hosts' : '/etc/passwd';
+    assert.throws(() => tools.resolveInRoot(dir, outsideAbs), /outside the project root/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

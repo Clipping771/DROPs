@@ -358,6 +358,7 @@ function resolveInRoot(root, p) {
     if (process.platform !== 'win32' && (/^[A-Za-z]:[\\/]/.test(s) || /^(\\\\|\/\/)/.test(s))) {
       return true;
     }
+    if (s.startsWith('/')) return false;
     const posixNorm = s.replace(/\\/g, '/');
     const resolvedPosix = path.posix.resolve('/__drops_root__', posixNorm);
     return resolvedPosix !== '/__drops_root__' && !resolvedPosix.startsWith('/__drops_root__/');
