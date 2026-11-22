@@ -82,3 +82,186 @@ test('update: the installer download is checked (size, checksum, origin) before 
   await assert.rejects(downloadInstaller({ name: 'c.exe', url, size: body.length + 5 }, path.join(dir, 'c.exe'), { get }), /incomplete/);
   await assert.rejects(downloadInstaller({ name: 'd.exe', url: 'https://evil.example/x.exe', size: 1 }, path.join(dir, 'd.exe'), { get }), /releases page/);
 });
+
+test('packaging: package.json and package-lock.json are synced and asarUnpack covers native/unpacked assets', () => {
+  const root = path.resolve(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assert.equal(pkg.version, lock.version);
+  assert.equal(lock.packages?.['']?.version, pkg.version);
+
+  const unpack = pkg.build?.asarUnpack || [];
+  assert.ok(unpack.includes('node_modules/node-pty/**/*'), 'node-pty must be unpacked');
+  assert.ok(unpack.includes('node_modules/typescript/**/*'), 'typescript must be unpacked');
+  assert.ok(unpack.includes('src/main/desktop-helper.cs'), 'desktop-helper.cs must be unpacked');
+  assert.equal(pkg.build?.afterSign, 'scripts/notarize.js');
+  assert.equal(pkg.build?.win?.verifyUpdateCodeSignature, true);
+  assert.equal(pkg.build?.win?.signtoolOptions?.sign, 'scripts/win-sign.js');
+  assert.deepEqual(pkg.build?.win?.signtoolOptions?.signingHashAlgorithms, ['sha256']);
+  assert.equal(pkg.build?.mac?.hardenedRuntime, true);
+  assert.equal(pkg.build?.mac?.entitlements, 'build/entitlements.mac.plist');
+});
+
+test('signing & notarization: entitlements.mac.plist, notarize.js, and win-sign.js handle credentials safely', async () => {
+  const root = path.resolve(__dirname, '..');
+  const plist = fs.readFileSync(path.join(root, 'build', 'entitlements.mac.plist'), 'utf8');
+  for (const key of [
+    'com.apple.security.cs.allow-jit',
+    'com.apple.security.cs.allow-unsigned-executable-memory',
+    'com.apple.security.cs.disable-library-validation',
+    'com.apple.security.network.client',
+    'com.apple.security.network.server',
+  ]) {
+    assert.ok(plist.includes(`<key>${key}</key>`), `plist missing ${key}`);
+  }
+
+  const notarize = require('../scripts/notarize');
+  assert.deepEqual(await notarize({ electronPlatformName: 'win32' }, { env: {}, platform: 'darwin' }), { skipped: true, reason: 'not-darwin' });
+  assert.deepEqual(await notarize({ electronPlatformName: 'darwin' }, { env: {}, platform: 'darwin' }), { skipped: true, reason: 'missing-credentials' });
+
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-notarize-'));
+  const appBundle = path.join(tmpOut, 'DROPs.app');
+  fs.mkdirSync(appBundle, { recursive: true });
+  const calls = [];
+  const res = await notarize(
+    { electronPlatformName: 'darwin', appOutDir: tmpOut, packager: { appInfo: { productFilename: 'DROPs' } } },
+    {
+      platform: 'darwin',
+      env: { APPLE_ID: 'dev@example.com', APPLE_APP_SPECIFIC_PASSWORD: 'secret', APPLE_TEAM_ID: 'TEAM123' },
+      execFileAsync: async (cmd, args) => { calls.push([cmd, ...args]); return { stdout: '', stderr: '' }; },
+    }
+  );
+  assert.equal(res.skipped, false);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0][0], 'ditto');
+  assert.equal(calls[1][0], 'xcrun');
+  assert.equal(calls[1][1], 'notarytool');
+  assert.equal(calls[2][0], 'xcrun');
+  assert.equal(calls[2][1], 'stapler');
+  fs.rmSync(tmpOut, { recursive: true, force: true });
+
+  const winSign = require('../scripts/win-sign');
+  assert.deepEqual(await winSign({ path: 'x.exe' }, { env: {}, platform: 'win32' }), { skipped: true, reason: 'missing-credentials' });
+  const validThumb = 'A'.repeat(40);
+  const thumb = winSign.buildSigntoolArgs({ path: 'C:\\app\\DROPs.exe', hash: 'sha256' }, { WINDOWS_SIGNTOOL_THUMBPRINT: validThumb });
+  assert.equal(thumb.tool, 'signtool.exe');
+  assert.ok(thumb.args.includes('/fd') && thumb.args.includes('sha256'));
+  assert.ok(thumb.args.includes('/tr') && thumb.args.includes(winSign.DEFAULT_TIMESTAMP_URL));
+  assert.ok(thumb.args.includes('/sha1') && thumb.args.includes(validThumb));
+
+  assert.throws(() => winSign.buildSigntoolArgs({ path: 'C:\\app\\DROPs.exe' }, { WINDOWS_SIGNTOOL_THUMBPRINT: 'bad-thumb' }), /Invalid WINDOWS_SIGNTOOL_THUMBPRINT/);
+  assert.throws(() => winSign.buildSigntoolArgs({ path: 'C:\\app\\DROPs.exe' }, { AZURE_KEY_VAULT_URI: 'http://insecure.local' }), /https:\/\//);
+
+  const akv = winSign.buildSigntoolArgs({ path: 'C:\\app\\DROPs.exe' }, { AZURE_KEY_VAULT_URI: 'https://vault.vault.azure.net', AZURE_KEY_VAULT_CERT_NAME: 'drops-cert' });
+  assert.equal(akv.tool, 'AzureSignTool');
+  assert.ok(akv.args.includes('-kvu') && akv.args.includes('https://vault.vault.azure.net'));
+
+  // PFX file path, base64 PFX decoding + cleanup, malformed PFX rejection, and mandatory Authenticode verification.
+  const tmpSign = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-winsign-'));
+  const targetExe = path.join(tmpSign, 'DROPs.exe');
+  fs.writeFileSync(targetExe, 'MZ');
+  const fakePfxBytes = Buffer.concat([Buffer.from([0x30, 0x82, 0x01, 0x00]), Buffer.alloc(64, 0xaa)]);
+  const fakePfxFile = path.join(tmpSign, 'cert.pfx');
+  fs.writeFileSync(fakePfxFile, fakePfxBytes);
+
+  let usedPfx = null;
+  let verifiedTarget = null;
+  const signedFromFile = await winSign(
+    { path: targetExe, hash: 'sha256' },
+    {
+      platform: 'win32',
+      env: { WIN_CSC_LINK: fakePfxFile, WIN_CSC_KEY_PASSWORD: 'pw' },
+      execFileAsync: async (_cmd, args) => { usedPfx = args[args.indexOf('/f') + 1]; return { stdout: '', stderr: '' }; },
+      verifyAuthenticode: async (p) => { verifiedTarget = p; return true; },
+    }
+  );
+  assert.equal(signedFromFile.verified, true);
+  assert.equal(usedPfx, fakePfxFile);
+  assert.equal(verifiedTarget, targetExe);
+
+  let tempPfxDuringSign = null;
+  const signedFromB64 = await winSign(
+    { path: targetExe, hash: 'sha256' },
+    {
+      platform: 'win32',
+      tempRoot: tmpSign,
+      env: { CSC_LINK: fakePfxBytes.toString('base64') },
+      execFileAsync: async (_cmd, args) => {
+        tempPfxDuringSign = args[args.indexOf('/f') + 1];
+        assert.ok(fs.existsSync(tempPfxDuringSign), 'decoded temp PFX must exist during signtool');
+        return { stdout: '', stderr: '' };
+      },
+      verifyAuthenticode: async () => true,
+    }
+  );
+  assert.equal(signedFromB64.verified, true);
+  assert.ok(!fs.existsSync(tempPfxDuringSign), 'temp PFX must be cleaned up after signing');
+
+  await assert.rejects(
+    winSign({ path: targetExe }, { platform: 'win32', env: { WIN_CSC_LINK: path.join(tmpSign, 'missing.pfx') }, execFileAsync: async () => ({}), verifyAuthenticode: async () => true }),
+    /not found/
+  );
+  await assert.rejects(
+    winSign({ path: targetExe }, { platform: 'win32', env: { CSC_LINK: 'not-valid-base64!!!' }, execFileAsync: async () => ({}), verifyAuthenticode: async () => true }),
+    /Malformed base64/
+  );
+  await assert.rejects(
+    winSign({ path: targetExe }, { platform: 'win32', env: { CSC_LINK: Buffer.alloc(64, 0x41).toString('base64') }, execFileAsync: async () => ({}), verifyAuthenticode: async () => true }),
+    /not a valid DER-encoded PFX/
+  );
+  await assert.rejects(
+    winSign(
+      { path: targetExe },
+      {
+        platform: 'win32',
+        env: { WIN_CSC_LINK: fakePfxFile },
+        execFileAsync: async () => ({ stdout: '', stderr: '' }),
+        verifyAuthenticode: async () => { throw new Error('Signature status Invalid'); },
+      }
+    ),
+    /Signature status Invalid/
+  );
+  fs.rmSync(tmpSign, { recursive: true, force: true });
+});
+
+test('release workflow & smoke-packaged: release.yml is valid and smoke-packaged config check passes', () => {
+  const root = path.resolve(__dirname, '..');
+  const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.match(wf, /tags:\s*\n\s*-\s*'v\*\.\*\.\*'/);
+  assert.match(wf, /contents:\s*read/);
+  assert.match(wf, /contents:\s*write/);
+  assert.match(wf, /windows-latest/);
+  assert.match(wf, /macos-latest/);
+  assert.match(wf, /ubuntu-latest/);
+  assert.match(wf, /smoke-packaged\.js\s+--require-dist/);
+  assert.match(wf, /SHA256SUMS\.txt/);
+
+  const smoke = require('../scripts/smoke-packaged');
+  const cfg = smoke.verifyPackagingConfig(root);
+  assert.equal(cfg.ok, true, cfg.errors.join('; '));
+});
+
+test('CI test accounting: test:ci + test:desktop cover 100% of npm test (33 + 1 = 34) with zero duplicates or omissions', () => {
+  const root = path.resolve(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const extractTests = (cmd) => String(cmd || '').match(/tests\/[a-z0-9-]+\.test\.js/gi) || [];
+
+  const allTests = extractTests(pkg.scripts?.test);
+  const ciTests = extractTests(pkg.scripts?.['test:ci']);
+  const desktopTests = extractTests(pkg.scripts?.['test:desktop']);
+
+  assert.equal(allTests.length, 34, 'npm test must keep all 34 test files');
+  assert.equal(new Set(allTests).size, allTests.length, 'npm test must have zero duplicate entries');
+  assert.equal(ciTests.length, 33, 'test:ci must cover the 33 environment-independent test files');
+  assert.equal(new Set(ciTests).size, ciTests.length, 'test:ci must have zero duplicate entries');
+  assert.deepEqual(desktopTests, ['tests/desktop.test.js'], 'test:desktop must run tests/desktop.test.js');
+  assert.ok(!ciTests.includes('tests/desktop.test.js'), 'test:ci and test:desktop must not overlap');
+  assert.deepEqual([...ciTests, ...desktopTests].sort(), [...allTests].sort(), 'test:ci + test:desktop must equal npm test exactly');
+
+  const ciWf = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ciWf, /npm run test:ci/);
+  assert.match(ciWf, /desktop-windows:/);
+  assert.match(ciWf, /npm run test:desktop/);
+  assert.match(ciWf, /OpenInputDesktop/);
+  assert.match(ciWf, /GetForegroundWindow/);
+});

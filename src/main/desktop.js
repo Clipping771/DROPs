@@ -29,6 +29,7 @@ const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'viva
 // Clicking these asks the user first, even in full auto.
 const DANGER_RE = /\b(delete|remove|erase|wipe|trash|discard|send|submit|pay|purchase|buy|order|checkout|check out|confirm|transfer|withdraw|uninstall|format|reset|sign out|log ?out|publish|post|share|overwrite|replace all|empty)\b/i;
 const MAX_INPUTS = 120;
+const TAKEOVER_PX = 25;
 
 const norm = (p) => String(p || '').toLowerCase().replace(/\.exe$/, '').trim();
 const isBrowser = (p) => BROWSERS.has(norm(p));
@@ -55,6 +56,66 @@ const REFS = 'System.Drawing,System.Windows.Forms,UIAutomationClient,UIAutomatio
 
 class Helper {
   constructor() { this.proc = null; this.seq = 0; this.wait = new Map(); this.buf = ''; this.ready = null; }
+  static prepareArtifacts(src = fs.readFileSync(CS, 'utf8'), helperDir = path.join(require('./brand').appDataDir(), 'desktop-helper')) {
+    fs.mkdirSync(helperDir, { recursive: true, mode: 0o700 });
+    const restrict = (p, isDir = false) => {
+      try { require('./store').restrictFilePermissions?.(p, { isDir }); } catch { /* best effort */ }
+    };
+    restrict(helperDir, true);
+    const srcSha256 = crypto.createHash('sha256').update(src, 'utf8').digest('hex').toLowerCase();
+    const tag = srcSha256.slice(0, 24);
+    const dll = path.join(helperDir, `drops-desk-${tag}.dll`);
+    const shaFile = `${dll}.sha256`;
+    const cs = path.join(helperDir, `drops-desk-${tag}-${process.pid}.cs`);
+    let dllValid = false;
+    let dllSha256 = '';
+    if (fs.existsSync(dll)) {
+      try {
+        const expected = fs.existsSync(shaFile) ? fs.readFileSync(shaFile, 'utf8').trim().toLowerCase() : '';
+        const actual = crypto.createHash('sha256').update(fs.readFileSync(dll)).digest('hex').toLowerCase();
+        if (expected && /^[a-f0-9]{64}$/.test(expected) && actual === expected) {
+          dllValid = true;
+          dllSha256 = actual;
+          restrict(dll, false);
+          restrict(shaFile, false);
+        }
+      } catch {
+        dllValid = false;
+      }
+      if (!dllValid) {
+        try { fs.rmSync(dll, { force: true }); } catch { /* ignore */ }
+        try { fs.rmSync(shaFile, { force: true }); } catch { /* ignore */ }
+      }
+    }
+    if (!dllValid) {
+      fs.writeFileSync(cs, src, { encoding: 'utf8', mode: 0o600 });
+      restrict(cs, false);
+    }
+    return { helperDir, tag, dll, shaFile, cs, dllValid, srcSha256, dllSha256 };
+  }
+  static buildPowerShellScript({ dll, shaFile, cs, dllValid, srcSha256, dllSha256 }) {
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const hashOf = (p) => `[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes(${q(p)}))).Replace('-','').ToLower()`;
+    const compileBranch = [
+      `if (Test-Path -LiteralPath ${q(dll)}) { Remove-Item -LiteralPath ${q(dll)} -Force -ErrorAction SilentlyContinue }`,
+      `if (!(Test-Path -LiteralPath ${q(cs)}) -or (${hashOf(cs)} -ne ${q(srcSha256)})) { throw 'Desktop helper C# source integrity check failed.' }`,
+      `Add-Type -Path ${q(cs)} -ReferencedAssemblies ${REFS} -OutputAssembly ${q(dll)}`,
+      `[IO.File]::WriteAllText(${q(shaFile)}, ${hashOf(dll)})`,
+      `Remove-Item -LiteralPath ${q(cs)} -Force -ErrorAction SilentlyContinue`,
+      `Add-Type -Path ${q(dll)}`,
+    ].join('; ');
+    const loadOrCompile = dllValid && dllSha256
+      ? `if ((Test-Path -LiteralPath ${q(dll)}) -and (${hashOf(dll)} -eq ${q(dllSha256)})) { Add-Type -Path ${q(dll)} } else { throw 'Desktop helper DLL integrity check failed at load time.' }`
+      : compileBranch;
+    return [
+      "$ErrorActionPreference='Stop'",
+      '[Console]::InputEncoding=New-Object Text.UTF8Encoding $false; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false',
+      loadOrCompile,
+      '[DropsDesk]::Init()',
+      "[Console]::Out.WriteLine('{\"ready\":true}'); [Console]::Out.Flush()",
+      'while ($true) { $l=[Console]::In.ReadLine(); if ($null -eq $l) { break }; [Console]::Out.WriteLine([DropsDesk]::Run($l)); [Console]::Out.Flush() }',
+    ].join('\n');
+  }
   start() {
     if (this.ready) return this.ready;
     if (process.platform !== 'win32') {
@@ -64,27 +125,26 @@ class Helper {
       this.ready = Promise.resolve();
       return this.ready;
     }
-    const src = fs.readFileSync(CS, 'utf8');
-    const tag = crypto.createHash('sha1').update(src).digest('hex').slice(0, 12);
-    const dll = path.join(os.tmpdir(), `drops-desk-${tag}.dll`);
-    const cs = path.join(os.tmpdir(), `drops-desk-${tag}.cs`);
-    if (!fs.existsSync(dll)) fs.writeFileSync(cs, src);
-    const q = (s) => `'${s.replace(/'/g, "''")}'`;
-    const script = [
-      "$ErrorActionPreference='Stop'",
-      '[Console]::InputEncoding=New-Object Text.UTF8Encoding $false; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false',
-      `if (Test-Path ${q(dll)}) { Add-Type -Path ${q(dll)} } else { Add-Type -Path ${q(cs)} -ReferencedAssemblies ${REFS} -OutputAssembly ${q(dll)}; Add-Type -Path ${q(dll)} }`,
-      '[DropsDesk]::Init()',
-      "[Console]::Out.WriteLine('{\"ready\":true}'); [Console]::Out.Flush()",
-      'while ($true) { $l=[Console]::In.ReadLine(); if ($null -eq $l) { break }; [Console]::Out.WriteLine([DropsDesk]::Run($l)); [Console]::Out.Flush() }',
-    ].join('\n');
+    const artifacts = Helper.prepareArtifacts();
+    const { dll, shaFile, cs } = artifacts;
+    const script = Helper.buildPowerShellScript(artifacts);
     const enc = Buffer.from(script, 'utf16le').toString('base64');
-    this.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true, env: require('./shell').scrubEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     let err = '';
-    this.proc.stderr.on('data', (d) => { err += d; });
+    this.proc.stderr.on('data', (d) => { if (err.length < 8192) err += String(d).slice(0, 8192 - err.length); });
     this.ready = new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('The desktop helper did not start in time.')), 60_000);
-      this.onReady = () => { clearTimeout(t); resolve(); };
+      const t = setTimeout(() => { this.stop(); reject(new Error('The desktop helper did not start in time.')); }, 60_000);
+      this.onReady = () => {
+        clearTimeout(t);
+        try { if (fs.existsSync(cs)) fs.rmSync(cs, { force: true }); } catch { /* ignore */ }
+        try {
+          if (fs.existsSync(dll) && !fs.existsSync(shaFile)) {
+            const h = crypto.createHash('sha256').update(fs.readFileSync(dll)).digest('hex').toLowerCase();
+            fs.writeFileSync(shaFile, h, { encoding: 'utf8', mode: 0o600 });
+          }
+        } catch { /* ignore */ }
+        resolve();
+      };
       this.proc.on('exit', (code) => {
         clearTimeout(t);
         const e = new Error(`The desktop helper stopped (${code}). ${err.trim().split('\n').slice(0, 3).join(' ')}`.trim());
@@ -204,13 +264,16 @@ class Stop extends Error {}
  * resume(reason) — each returns true or false. `onFrame({data,title,step})` feeds the live pane.
  */
 class Desktop {
-  constructor({ gate, onFrame, ownPids = [process.pid], helper } = {}) {
+  constructor({ gate, onFrame, ownPids = [process.pid], helper, debug = false } = {}) {
     this.gate = gate; this.onFrame = onFrame || (() => {});
     this.ownPids = new Set(ownPids); this.h = helper || new Helper();
-    this.allowed = new Set(); this.target = null; this.lastShot = null; this.lastCursor = null; this.inputs = 0;
+    this.allowed = new Set(); this.target = null; this.lastShot = null;
+    this.lastCursor = null; this.lastAutoCursor = null; this.lastInputMeta = null; this.lastCursorDiag = null;
+    this.inputs = 0; this.debug = !!debug;
   }
   close() { this.h.stop(); }
-  resetRequest() { this.inputs = 0; }
+  clearCursorState() { this.lastCursor = null; this.lastAutoCursor = null; this.lastInputMeta = null; }
+  resetRequest() { this.inputs = 0; this.clearCursorState(); }
 
   refuseReason(win) {
     if (!win) return 'There is no such window.';
@@ -226,6 +289,7 @@ class Desktop {
     if (this.allowed.has(p)) return;
     const note = isBrowser(p) ? 'This is your real web browser, with your sign-ins. For web pages the browser tool is safer.' : '';
     if (!(await this.gate.approveApp(win.process, note))) throw new Stop(`The user did not allow DROPs to control ${win.process}.`);
+    this.clearCursorState();
     this.allowed.add(p);
   }
   async windows() { return (await this.h.call('windows')).windows; }
@@ -249,25 +313,81 @@ class Desktop {
     }
     this.target = info; return info;
   }
+  /** Brings the target window to the front, verifies foreground ownership, and returns fresh window info. */
+  async ensureForeground() {
+    const w = await this.needTarget();
+    const f = await this.h.call('focus', { hwnd: w.hwnd });
+    const fg = (await this.h.call('state', { consumeEsc: false })).foreground;
+    if (!fg || (fg.hwnd !== w.hwnd && fg.pid !== w.pid)) throw new Stop(`Could not bring ${w.process} to the front (${fg ? 'another window is in front' : 'no window in front'}), so nothing was typed or clicked.`);
+    const fresh = f.window || (await this.needTarget());
+    this.target = fresh;
+    return fresh;
+  }
   /** Before real mouse or keyboard input: stop if the user took over, and bring the app to the front. */
   async beforeInput() {
-    const st = await this.h.call('state');
-    if (st.esc) { this.lastCursor = null; if (!(await this.gate.resume('You pressed Esc.'))) throw new Stop('Stopped: the user pressed Esc.'); }
-    else if (this.lastCursor && Math.hypot(st.cursor[0] - this.lastCursor[0], st.cursor[1] - this.lastCursor[1]) > 25) {
-      this.lastCursor = null;
-      if (!(await this.gate.resume('You moved the mouse.'))) throw new Stop('Stopped: the user moved the mouse and took over.');
+    const st = await this.h.call('state', { consumeEsc: true });
+    const prevCursor = this.lastCursor ? [...this.lastCursor] : null;
+    const currCursor = Array.isArray(st?.cursor) && st.cursor.length >= 2 ? [st.cursor[0], st.cursor[1]] : null;
+    const delta = prevCursor && currCursor ? Math.round(Math.hypot(currCursor[0] - prevCursor[0], currCursor[1] - prevCursor[1]) * 100) / 100 : 0;
+    const triggered = !!(prevCursor && currCursor && delta > TAKEOVER_PX);
+    const diag = {
+      prevCursor,
+      currCursor,
+      delta,
+      threshold: TAKEOVER_PX,
+      lastAutoCursor: this.lastAutoCursor ? [...this.lastAutoCursor] : null,
+      lastAutoActual: this.lastInputMeta?.actualCursor ? [...this.lastInputMeta.actualCursor] : null,
+      lastOp: this.lastInputMeta?.op || null,
+      elapsedMs: this.lastInputMeta?.at ? Date.now() - this.lastInputMeta.at : null,
+      prevInputTick: this.lastInputMeta?.inputTick ?? null,
+      currInputTick: st?.inputTick ?? null,
+      origin: !prevCursor ? 'none' : delta === 0 ? 'automation-synced' : (st?.inputTick != null && this.lastInputMeta?.inputTick != null && st.inputTick !== this.lastInputMeta.inputTick) ? 'external-input' : 'external-cursor-shift',
+      triggered,
+    };
+    this.lastCursorDiag = diag;
+    if (this.debug || process.env.DROPS_DESKTOP_DEBUG === '1') {
+      console.error(`[desktop:cursor] ${JSON.stringify(diag)}`);
+    }
+    if (st.esc) {
+      this.clearCursorState();
+      if (!(await this.gate.resume('You pressed Esc.'))) throw new Stop('Stopped: the user pressed Esc.');
+    } else if (triggered) {
+      this.clearCursorState();
+      if (!(await this.gate.resume('You moved the mouse.'))) {
+        const err = new Stop('Stopped: the user moved the mouse and took over.');
+        err.cursorDiag = diag;
+        throw err;
+      }
     }
     if (++this.inputs > MAX_INPUTS) {
       if (!(await this.gate.approveAction(`DROPs has used the mouse and keyboard ${MAX_INPUTS} times in this request. Go on?`))) throw new Stop('Stopped after many steps; the user did not allow more.');
       this.inputs = 0;
+      this.clearCursorState();
     }
-    const w = await this.needTarget();
-    const f = await this.h.call('focus', { hwnd: w.hwnd });
-    const fg = (await this.h.call('state')).foreground;
-    if (!fg || (fg.hwnd !== w.hwnd && fg.pid !== w.pid)) throw new Stop(`Could not bring ${w.process} to the front (${fg ? 'another window is in front' : 'no window in front'}), so nothing was typed or clicked.`);
-    return f.window || w;
+    return this.ensureForeground();
   }
-  async afterInput() { const st = await this.h.call('state').catch(() => null); if (st) this.lastCursor = st.cursor; }
+  async afterInput(res = null, { op = null, targetCursor = null } = {}) {
+    let cursor = Array.isArray(res?.cursor) && res.cursor.length >= 2 ? res.cursor : null;
+    let st = null;
+    if (!cursor) {
+      st = await this.h.call('state', { consumeEsc: false }).catch(() => null);
+      if (Array.isArray(st?.cursor) && st.cursor.length >= 2) cursor = st.cursor;
+    }
+    if (cursor) {
+      const actual = [cursor[0], cursor[1]];
+      this.lastCursor = actual;
+      if (targetCursor) this.lastAutoCursor = [targetCursor[0], targetCursor[1]];
+      this.lastInputMeta = {
+        op,
+        targetCursor: targetCursor ? [...targetCursor] : null,
+        actualCursor: actual,
+        inputTick: res?.inputTick ?? st?.inputTick ?? null,
+        at: Date.now(),
+      };
+    } else {
+      this.clearCursorState();
+    }
+  }
   async hash() { try { const w = await this.needTarget(); return (await this.h.call('shot', { hwnd: w.hwnd, max: 320 })).hash; } catch { return null; } }
   async frame(step) {
     try {
@@ -280,7 +400,10 @@ class Desktop {
     const name = `${el?.name || ''}`;
     if (name && DANGER_RE.test(name)) {
       if (!(await this.gate.approveAction(`${what} "${name}" in ${this.target?.process}. This may delete, send, buy or confirm something.`))) throw new Stop(`The user did not allow clicking "${name}".`);
+      this.clearCursorState();
+      return true;
     }
+    return false;
   }
   pickWindow(ws, { app, title }) {
     const a = norm(app), t = String(title || '').toLowerCase();
@@ -295,7 +418,7 @@ class Desktop {
     if (a === 'focus') {
       const w = this.pickWindow(await this.windows(), input);
       if (!w) throw new Stop(`No open window matches ${input.app || ''} ${input.title || ''}. Use action "windows" to see them, or "open".`);
-      await this.approve(w); this.target = w; this.lastShot = null;
+      await this.approve(w); this.target = w; this.lastShot = null; this.clearCursorState();
       await this.h.call('focus', { hwnd: w.hwnd }).catch(() => {});
       await this.frame('focus');
       return { text: `Now using ${w.process}: "${w.title}". Next: read (the window's controls) or screenshot.` };
@@ -309,7 +432,9 @@ class Desktop {
     }
     if (a === 'screenshot') {
       const s = await this.h.call('shot', { hwnd: w.hwnd, max: 1280 });
-      this.lastShot = { hwnd: w.hwnd, scale: s.scale, rect: w.rect, width: s.width, height: s.height };
+      const rect = s.rect || w.rect;
+      this.lastShot = { hwnd: w.hwnd, scale: s.scale, rect, width: s.width, height: s.height };
+      if (s.rect) this.target = { ...w, rect: s.rect };
       await this.frame('screenshot');
       return { text: `Screenshot of ${w.process}: "${w.title}" (${s.width}×${s.height}). Coordinates for click/scroll/drag are pixels in this image.`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: s.data } }] };
     }
@@ -338,7 +463,9 @@ class Desktop {
     if (!found) throw new Stop(`${app} was started but no window showed up. Use action "windows" to look.`);
     const why = this.refuseReason(found); if (why) throw new Stop(why);
     this.allowed.add(base); this.allowed.add(norm(found.process));
-    this.target = found; this.lastShot = null;
+    this.target = found; this.lastShot = null; this.clearCursorState();
+    const f = await this.h.call('focus', { hwnd: found.hwnd }).catch(() => null);
+    if (f?.window) this.target = f.window;
     await this.frame('open');
     return { text: `Opened ${found.process}: "${found.title}". Next: read (its controls, exact names) or screenshot.` };
   }
@@ -376,22 +503,30 @@ class Desktop {
       label = `${el.type} "${el.name}"`;
       if (button === 'left' && count === 1) how = (await this.h.call('invoke', { n })).how;
       if (!how || how === 'none') {
-        if (!el.rect) throw new Stop(`${label} has no place on screen to click.`);
-        await this.beforeInput();
-        const sx = Math.round((el.rect[0] + el.rect[2]) / 2), sy = Math.round((el.rect[1] + el.rect[3]) / 2);
-        await this.checkPoint(w, sx, sy);
-        await this.h.call('click', { x: sx, y: sy, button, count }); await this.afterInput(); how = 'mouse';
+        const fresh = await this.beforeInput();
+        const freshEl = (await this.h.call('element', { n }).catch(() => null))?.element || el;
+        this.ownEl(fresh, freshEl);
+        if (!freshEl.rect) throw new Stop(`${label} has no place on screen to click.`);
+        const sx = Math.round((freshEl.rect[0] + freshEl.rect[2]) / 2), sy = Math.round((freshEl.rect[1] + freshEl.rect[3]) / 2);
+        await this.checkPoint(fresh, sx, sy);
+        const res = await this.h.call('click', { x: sx, y: sy, button, count });
+        await this.afterInput(res, { op: 'click', targetCursor: [sx, sy] }); how = 'mouse';
       }
     } else {
       const x = +input.x, y = +input.y;
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Stop('Give element, target, or x and y.');
-      const fresh = await this.needTarget();
-      const [sx, sy] = this.toScreen(fresh, x, y);
-      const el = await this.checkPoint(fresh, sx, sy);
-      await this.checkDanger(el, 'Click');
+      let fresh = await this.beforeInput();
+      let [sx, sy] = this.toScreen(fresh, x, y);
+      let el = await this.checkPoint(fresh, sx, sy);
+      const prompted = await this.checkDanger(el, 'Click');
+      if (prompted) {
+        fresh = await this.ensureForeground();
+        [sx, sy] = this.toScreen(fresh, x, y);
+        el = await this.checkPoint(fresh, sx, sy);
+      }
       label = el?.name ? `${el.type} "${el.name}"` : `(${x}, ${y})`;
-      await this.beforeInput();
-      await this.h.call('click', { x: sx, y: sy, button, count }); await this.afterInput(); how = 'mouse';
+      const res = await this.h.call('click', { x: sx, y: sy, button, count });
+      await this.afterInput(res, { op: 'click', targetCursor: [sx, sy] }); how = 'mouse';
     }
     return this.after(`${count === 2 ? 'Double-clicked' : button === 'right' ? 'Right-clicked' : 'Clicked'} ${label}${how === 'mouse' ? '' : ` (${how}, without moving the mouse)`}`, before);
   }
@@ -414,7 +549,8 @@ class Desktop {
     const f = (await this.h.call('focused')).element;
     if (f?.password) throw new Stop('The focused field is a password field: DROPs never types passwords. Ask the user to type it.');
     if (f && f.pid && f.pid !== w.pid) throw new Stop('The keyboard focus is in another program: nothing was typed.');
-    await this.h.call('type', { text }, 120_000); await this.afterInput();
+    const res = await this.h.call('type', { text }, 120_000);
+    await this.afterInput(res, { op: 'type' });
     return this.after(`Typed ${text.length} characters${f?.name ? ` into ${f.type} "${f.name}"` : ''}`, before);
   }
 
@@ -422,22 +558,26 @@ class Desktop {
     const keys = String(input.keys || input.key || '').trim();
     if (!keys) throw new Stop('Say which keys, e.g. "ctrl+s" or "enter".');
     const why = blockedKeys(keys); if (why) throw new Stop(`Not allowed: ${why}.`);
-    if (/shift\+(del|delete)/i.test(keys) && !(await this.gate.approveAction(`Press ${keys} in ${w.process} (permanent delete)`))) throw new Stop('The user did not allow it.');
+    if (/shift\+(del|delete)/i.test(keys)) {
+      if (!(await this.gate.approveAction(`Press ${keys} in ${w.process} (permanent delete)`))) throw new Stop('The user did not allow it.');
+      this.clearCursorState();
+    }
     const before = await this.hash();
     await this.beforeInput();
-    await this.h.call('keys', { keys }); await this.afterInput();
+    const res = await this.h.call('keys', { keys });
+    await this.afterInput(res, { op: 'key' });
     return this.after(`Pressed ${keys}`, before);
   }
 
   async pointer(w, input, a) {
-    const fresh = await this.needTarget();
+    const before = await this.hash();
+    const fresh = await this.beforeInput();
     const [sx, sy] = this.toScreen(fresh, +input.x, +input.y);
     await this.checkPoint(fresh, sx, sy);
     let extra = {};
     if (a === 'drag') { const [ex, ey] = this.toScreen(fresh, +input.x2, +input.y2); await this.checkPoint(fresh, ex, ey); extra = { x2: ex, y2: ey }; }
-    const before = await this.hash();
-    await this.beforeInput();
-    await this.h.call(a, { x: sx, y: sy, amount: Math.max(-20, Math.min(20, Math.round(+input.amount || 3))), ...extra }); await this.afterInput();
+    const res = await this.h.call(a, { x: sx, y: sy, amount: Math.max(-20, Math.min(20, Math.round(+input.amount || 3))), ...extra });
+    await this.afterInput(res, { op: a, targetCursor: a === 'drag' ? [extra.x2, extra.y2] : [sx, sy] });
     return this.after(a === 'drag' ? 'Dragged' : `Scrolled ${input.amount || 3}`, before);
   }
 
@@ -446,7 +586,7 @@ class Desktop {
     let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
     const now = await this.hash();
     await this.frame(did);
-    const st = await this.h.call('state').catch(() => null);
+    const st = await this.h.call('state', { consumeEsc: false }).catch(() => null);
     const fg = st?.foreground;
     const changed = before && now ? (before === now ? 'Nothing in the window changed.' : 'The window changed.') : '';
     let away = '';
@@ -455,4 +595,4 @@ class Desktop {
   }
 }
 
-module.exports = { Desktop, Helper, Stop, BLOCKED, DANGER_RE, sensitiveText, blockedKeys, norm };
+module.exports = { Desktop, Helper, Stop, BLOCKED, DANGER_RE, TAKEOVER_PX, sensitiveText, blockedKeys, norm };

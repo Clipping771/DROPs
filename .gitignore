@@ -7,6 +7,9 @@ coverage/
 .env
 .env.*
 *.key
+*.pfx
+*.p12
+*.pem
 
 # Local tool settings
 .claude/

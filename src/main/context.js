@@ -40,7 +40,7 @@ function projectProfile(root) {
   if (exists(path.join(root, 'Dockerfile'))) lines.push('- Has a Dockerfile');
   let git = '';
   try {
-    git = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    git = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: require('./shell').scrubEnv() }).trim();
     lines.push(`- Git repository, branch \`${git}\``);
   } catch { lines.push('- Not a git repository (DROPs checkpoints still protect your files)'); }
   return { text: lines.join('\n'), verify: [...new Set(verify)], branch: git };

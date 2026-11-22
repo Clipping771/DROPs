@@ -97,3 +97,28 @@ test('serves HTML & CSS with no-store headers, blocks path traversal, tracks mul
 
   await preview.closeAll();
 });
+
+test('does not serve a file outside the project through an in-project junction or symlink', async () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-preview-outside-'));
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'TOPSECRET-OUTSIDE-ROOT');
+  const link = path.join(proj, 'leak');
+  try {
+    fs.symlinkSync(outside, link, 'junction');
+  } catch {
+    return; // creating a junction/symlink is not permitted here (e.g. no privilege)
+  }
+  try {
+    const p = await preview.onFileChanged(proj, 'news/index.html');
+    assert.equal(p.state, 'ready');
+    const leak = await httpRaw(p.url, '/leak/secret.txt');
+    assert.equal(leak.status, 403, 'a link that escapes the project root must be refused');
+    assert.doesNotMatch(leak.body, /TOPSECRET/);
+    // A real in-project file still serves.
+    const ok = await httpRaw(p.url, '/news/index.html');
+    assert.equal(ok.status, 200);
+  } finally {
+    try { fs.rmSync(link, { recursive: true, force: true }); } catch { /* ignore */ }
+    fs.rmSync(outside, { recursive: true, force: true });
+    await preview.closeAll();
+  }
+});

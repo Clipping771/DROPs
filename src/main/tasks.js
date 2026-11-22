@@ -10,7 +10,9 @@ const crypto = require('crypto');
 const brand = require('./brand');
 
 const TASKS_DIR = () => path.join(brand.appDataDir(), 'tasks');
-const INDEX_FILE = () => path.join(TASKS_DIR(), 'index.json');
+const MAX_TASK_CACHE = 500;
+const MAX_EVENT_LOG_TASKS = 100;
+const fileStamp = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
 
 const STATUS = {
   PENDING: 'pending',
@@ -23,6 +25,25 @@ const STATUS = {
   CANCELLED: 'cancelled',
 };
 
+function summaryOf(task) {
+  return {
+    task_id: task.task_id,
+    session_id: task.session_id,
+    conversation_id: task.conversation_id,
+    workspace_id: task.workspace_id,
+    agent_id: task.agent_id,
+    parent_task_id: task.parent_task_id,
+    title: task.title,
+    status: task.status,
+    created_at: task.created_at,
+    started_at: task.started_at,
+    completed_at: task.completed_at,
+    error_info: task.error_info,
+    progress: task.progress,
+    idempotency_key: task.idempotency_key,
+  };
+}
+
 class TaskManager {
   constructor(deps = {}) {
     this.deps = deps; // { getAgent, sendEvent, store }
@@ -31,21 +52,144 @@ class TaskManager {
     this.subscribers = new Map(); // taskId -> Set(fn)
     this.eventLogs = new Map(); // taskId -> [{ seq, timestamp, type, payload }]
     this.seqCounters = new Map(); // taskId -> int
+    this._dir = null;
+    this._indexFile = null;
+    this._loaded = false;
+    this._indexById = new Map(); // taskId -> summary (authoritative in-memory index, uncapped)
+    this._idempotencyByKey = new Map(); // idempotency_key -> taskId
+    this._taskCache = new Map(); // taskId -> full task object (bounded LRU)
+    this._indexDirty = false;
+    this._indexTimer = null;
+    this._flushGen = 0;
     this.ensureDirs();
     this.recoverStaleTasks();
     this.pruneOrphans();
   }
 
-  /** The index keeps the newest 200 tasks; the files of tasks it no longer lists (older than a day) are
-   *  removed, so the tasks folder does not grow forever. The app never shows them anyway. */
+  _resetIndexForDir(nextDir) {
+    if (this._dir === nextDir && this._loaded) return;
+    if (this._indexTimer) { clearTimeout(this._indexTimer); this._indexTimer = null; }
+    this._dir = nextDir;
+    this._indexFile = path.join(nextDir, 'index.json');
+    this._indexById.clear();
+    this._idempotencyByKey.clear();
+    this._taskCache.clear();
+    this._indexDirty = false;
+    this._loaded = false;
+  }
+
+  _ensureLoaded() {
+    const dir = TASKS_DIR();
+    this._resetIndexForDir(dir);
+    if (this._loaded) return;
+    this._loaded = true;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const idxFile = this._indexFile;
+      if (!fs.existsSync(idxFile) && !fs.existsSync(`${idxFile}.bak`)) {
+        require('./store').writeJson(idxFile, { tasks: [] });
+      }
+      let idxMtime = 0;
+      try { idxMtime = fs.statSync(idxFile).mtimeMs; } catch { /* ignore */ }
+      const raw = fs.existsSync(idxFile) || fs.existsSync(`${idxFile}.bak`)
+        ? require('./store').readJsonWithBackup(idxFile, { tasks: [] })
+        : { tasks: [] };
+      for (const entry of Array.isArray(raw?.tasks) ? raw.tasks : []) {
+        if (!entry || typeof entry.task_id !== 'string') continue;
+        this._indexById.set(entry.task_id, entry);
+        if (entry.idempotency_key) this._idempotencyByKey.set(entry.idempotency_key, entry.task_id);
+      }
+      // Reconcile any valid task_<id>.json missing from index.json or newer on disk than index.json.
+      let reconciled = false;
+      for (const f of fs.readdirSync(dir)) {
+        if (!/^task_[\w-]+\.json$/.test(f)) continue;
+        const id = f.slice(0, -5);
+        const fullPath = path.join(dir, f);
+        let st;
+        try { st = fs.statSync(fullPath); } catch { continue; }
+        if (this._indexById.has(id) && st.mtimeMs <= idxMtime) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+          if (!parsed || typeof parsed.task_id !== 'string' || typeof parsed.status !== 'string' || parsed.task_id !== id) continue;
+          const sum = summaryOf(parsed);
+          this._indexById.set(id, sum);
+          if (sum.idempotency_key) this._idempotencyByKey.set(sum.idempotency_key, id);
+          reconciled = true;
+        } catch { /* ignore unreadable/corrupt orphan */ }
+      }
+      if (reconciled) {
+        this._indexDirty = true;
+        this.flush();
+      }
+    } catch (e) {
+      console.error('TaskManager: failed to load index:', e.message);
+    }
+  }
+
+  _sortedSummaries() {
+    return [...this._indexById.values()].sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  }
+
+  _cacheTask(task, stamp = null, size = 0) {
+    if (!task?.task_id) return;
+    this._taskCache.delete(task.task_id);
+    this._taskCache.set(task.task_id, { task, stamp, size });
+    while (this._taskCache.size > MAX_TASK_CACHE) {
+      const oldest = this._taskCache.keys().next().value;
+      if (oldest === undefined) break;
+      this._taskCache.delete(oldest);
+    }
+  }
+
+  _scheduleIndexFlush() {
+    if (this._indexTimer) return;
+    const gen = this._flushGen;
+    const targetFile = this._indexFile;
+    this._indexTimer = setTimeout(() => {
+      this._indexTimer = null;
+      if (!this._indexDirty || gen !== this._flushGen || this._indexFile !== targetFile) return;
+      const payload = JSON.stringify({ tasks: this._sortedSummaries() });
+      const tmp = `${targetFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      this._indexDirty = false;
+      fs.promises.mkdir(path.dirname(targetFile), { recursive: true })
+        .then(() => fs.promises.writeFile(tmp, payload, 'utf8'))
+        .then(() => {
+          if (gen !== this._flushGen || this._indexFile !== targetFile) {
+            return fs.promises.rm(tmp, { force: true }).catch(() => { });
+          }
+          return fs.promises.rename(tmp, targetFile);
+        })
+        .catch(() => {
+          this._indexDirty = true;
+          fs.promises.rm(tmp, { force: true }).catch(() => { });
+        });
+    }, 50);
+    this._indexTimer.unref?.();
+  }
+
+  flush() {
+    if (this._indexTimer) { clearTimeout(this._indexTimer); this._indexTimer = null; }
+    this._flushGen++;
+    if (!this._loaded || !this._indexFile) return;
+    if (!this._indexDirty && fs.existsSync(this._indexFile)) return;
+    try {
+      require('./store').writeJson(this._indexFile, { tasks: this._sortedSummaries() }, { backup: true });
+      this._indexDirty = false;
+    } catch (e) {
+      console.error('TaskManager: flush failed:', e.message);
+    }
+  }
+
+  /** Removes orphaned task files (files not in the index and older than maxAgeMs). */
   pruneOrphans(maxAgeMs = 24 * 3600_000) {
     try {
-      const listed = new Set(this.readIndex().tasks.map((t) => `${t.task_id}.json`));
+      this._ensureLoaded();
+      const listed = new Set([...this._indexById.keys()].map((id) => `${id}.json`));
       const cutoff = Date.now() - maxAgeMs;
       let removed = 0;
-      for (const f of fs.readdirSync(TASKS_DIR())) {
+      for (const f of fs.readdirSync(this._dir)) {
         if (!/^task_[\w-]+\.json$/.test(f) || listed.has(f)) continue;
-        const full = path.join(TASKS_DIR(), f);
+        const full = path.join(this._dir, f);
         try { if (fs.statSync(full).mtimeMs < cutoff) { fs.rmSync(full); removed++; } } catch { /* in use */ }
       }
       return removed;
@@ -54,10 +198,7 @@ class TaskManager {
 
   ensureDirs() {
     try {
-      fs.mkdirSync(TASKS_DIR(), { recursive: true });
-      if (!fs.existsSync(INDEX_FILE())) {
-        fs.writeFileSync(INDEX_FILE(), JSON.stringify({ tasks: [] }, null, 2), 'utf8');
-      }
+      this._ensureLoaded();
     } catch (e) {
       console.error('TaskManager: failed to ensure dirs:', e.message);
     }
@@ -68,84 +209,100 @@ class TaskManager {
   // session's queue, in order, and waits for the user to run or cancel it (nothing starts by itself).
   recoverStaleTasks() {
     try {
-      const index = this.readIndex();
+      this._ensureLoaded();
+      const entries = this._sortedSummaries();
       let changed = false;
-      const waiting = index.tasks.filter((e) => e.status === STATUS.QUEUED).sort((a, b) => a.created_at - b.created_at);
+      const waiting = entries.filter((e) => e.status === STATUS.QUEUED).sort((a, b) => a.created_at - b.created_at);
       for (const entry of waiting) {
         if (!this.queues.has(entry.session_id)) this.queues.set(entry.session_id, []);
-        this.queues.get(entry.session_id).push(entry.task_id);
-        entry.restored = true;
-        changed = true;
-        const f = path.join(TASKS_DIR(), `${entry.task_id}.json`);
-        try { const full = JSON.parse(fs.readFileSync(f, 'utf8')); full.restored = true; fs.writeFileSync(f, JSON.stringify(full, null, 2), 'utf8'); } catch {}
+        const q = this.queues.get(entry.session_id);
+        if (!q.includes(entry.task_id)) q.push(entry.task_id);
+        if (!entry.restored) {
+          entry.restored = true;
+          changed = true;
+        }
+        const f = path.join(this._dir, `${entry.task_id}.json`);
+        try {
+          const full = JSON.parse(fs.readFileSync(f, 'utf8'));
+          if (!full.restored) {
+            full.restored = true;
+            require('./store').writeJson(f, full);
+            this._cacheTask(full, fileStamp(f));
+          }
+        } catch { }
       }
-      for (const entry of index.tasks) {
+      for (const entry of entries) {
         if (entry.status === STATUS.RUNNING) {
           entry.status = STATUS.FAILED;
           entry.error_info = 'Worker process terminated unexpectedly (app restart or crash)';
           entry.completed_at = Date.now();
           changed = true;
           // Also update individual task file if it exists
-          const f = path.join(TASKS_DIR(), `${entry.task_id}.json`);
+          const f = path.join(this._dir, `${entry.task_id}.json`);
           if (fs.existsSync(f)) {
             try {
               const full = JSON.parse(fs.readFileSync(f, 'utf8'));
               full.status = STATUS.FAILED;
               full.error_info = entry.error_info;
               full.completed_at = entry.completed_at;
-              fs.writeFileSync(f, JSON.stringify(full, null, 2), 'utf8');
-            } catch {}
+              require('./store').writeJson(f, full);
+              this._cacheTask(full, fileStamp(f));
+            } catch { }
           }
         }
       }
-      if (changed) this.writeIndex(index);
+      if (changed) {
+        this._indexDirty = true;
+        this.flush();
+      }
     } catch (e) {
       console.error('TaskManager: stale recovery error:', e.message);
     }
   }
 
   readIndex() {
-    try {
-      if (fs.existsSync(INDEX_FILE())) {
-        return JSON.parse(fs.readFileSync(INDEX_FILE(), 'utf8'));
-      }
-    } catch {}
-    return { tasks: [] };
+    this._ensureLoaded();
+    return { tasks: this._sortedSummaries() };
   }
 
   writeIndex(index) {
     try {
-      fs.writeFileSync(INDEX_FILE(), JSON.stringify(index, null, 2), 'utf8');
+      this._ensureLoaded();
+      this._indexById.clear();
+      this._idempotencyByKey.clear();
+      for (const entry of Array.isArray(index?.tasks) ? index.tasks : []) {
+        if (!entry || typeof entry.task_id !== 'string') continue;
+        this._indexById.set(entry.task_id, entry);
+        if (entry.idempotency_key) this._idempotencyByKey.set(entry.idempotency_key, entry.task_id);
+      }
+      this._indexDirty = true;
+      this.flush();
     } catch (e) {
       console.error('TaskManager: writeIndex failed:', e.message);
     }
   }
 
-  saveTask(task) {
+  saveTask(task, { isNew = false } = {}) {
     try {
-      fs.writeFileSync(path.join(TASKS_DIR(), `${task.task_id}.json`), JSON.stringify(task, null, 2), 'utf8');
-      const index = this.readIndex();
-      const existingIdx = index.tasks.findIndex((t) => t.task_id === task.task_id);
-      const summary = {
-        task_id: task.task_id,
-        session_id: task.session_id,
-        conversation_id: task.conversation_id,
-        workspace_id: task.workspace_id,
-        agent_id: task.agent_id,
-        parent_task_id: task.parent_task_id,
-        title: task.title,
-        status: task.status,
-        created_at: task.created_at,
-        started_at: task.started_at,
-        completed_at: task.completed_at,
-        error_info: task.error_info,
-        progress: task.progress,
-        idempotency_key: task.idempotency_key,
-      };
-      if (existingIdx >= 0) index.tasks[existingIdx] = summary;
-      else index.tasks.unshift(summary);
-      if (index.tasks.length > 200) index.tasks = index.tasks.slice(0, 200);
-      this.writeIndex(index);
+      this._ensureLoaded();
+      const f = path.join(this._dir, `${task.task_id}.json`);
+      if (isNew || (!this._taskCache.has(task.task_id) && !fs.existsSync(f))) {
+        const raw = JSON.stringify(task);
+        fs.writeFileSync(f, raw, 'utf8');
+        if (isNew) {
+          this._cacheTask(task, null, Buffer.byteLength(raw, 'utf8'));
+        } else {
+          this._cacheTask(task, fileStamp(f), Buffer.byteLength(raw, 'utf8'));
+        }
+      } else {
+        require('./store').writeJson(f, task);
+        this._cacheTask(task, fileStamp(f));
+      }
+      const summary = summaryOf(task);
+      this._indexById.set(task.task_id, summary);
+      if (task.idempotency_key) this._idempotencyByKey.set(task.idempotency_key, task.task_id);
+      this._indexDirty = true;
+      this._scheduleIndexFlush();
     } catch (e) {
       console.error('TaskManager: saveTask failed:', e.message);
     }
@@ -154,20 +311,36 @@ class TaskManager {
   getTask(taskId) {
     const active = this.activeTasks.get(taskId);
     if (active) return active.task;
+    this._ensureLoaded();
+    const f = path.join(this._dir, `${taskId}.json`);
+    const cached = this._taskCache.get(taskId);
+    if (cached) {
+      const stamp = fileStamp(f);
+      if (stamp && (stamp === cached.stamp || (cached.stamp === null && cached.size > 0 && stamp.endsWith(`:${cached.size}`)))) {
+        this._cacheTask(cached.task, stamp, cached.size);
+        return cached.task;
+      }
+      this._taskCache.delete(taskId);
+    }
     try {
-      const f = path.join(TASKS_DIR(), `${taskId}.json`);
-      if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
-    } catch {}
+      if (fs.existsSync(f)) {
+        const parsed = JSON.parse(fs.readFileSync(f, 'utf8'));
+        this._cacheTask(parsed, fileStamp(f));
+        return parsed;
+      }
+    } catch { }
     return null;
   }
 
   listTasks(filter = {}) {
-    const index = this.readIndex();
-    return index.tasks.filter((t) => {
-      if (filter.session_id && t.session_id !== filter.session_id) return false;
-      if (filter.status && t.status !== filter.status) return false;
-      return true;
-    });
+    this._ensureLoaded();
+    const out = [];
+    for (const t of this._sortedSummaries()) {
+      if (filter.session_id && t.session_id !== filter.session_id) continue;
+      if (filter.status && t.status !== filter.status) continue;
+      out.push(t);
+    }
+    return out;
   }
 
   // Create an independent task
@@ -182,10 +355,15 @@ class TaskManager {
     opts = {},
     idempotency_key = null,
   }) {
-    // Idempotency check: avoid duplicate execution
+    this._ensureLoaded();
+    // Idempotency check: O(1) lookup, avoid duplicate execution
     if (idempotency_key) {
-      const existing = this.listTasks().find((t) => t.idempotency_key === idempotency_key && t.status !== STATUS.FAILED && t.status !== STATUS.CANCELLED);
-      if (existing) return this.getTask(existing.task_id);
+      const existingId = this._idempotencyByKey.get(idempotency_key);
+      const existing = existingId ? this._indexById.get(existingId) : null;
+      if (existing && existing.status !== STATUS.FAILED && existing.status !== STATUS.CANCELLED) {
+        const full = this.getTask(existing.task_id);
+        if (full) return full;
+      }
     }
 
     const taskId = 'task_' + crypto.randomUUID();
@@ -211,7 +389,7 @@ class TaskManager {
       idempotency_key,
     };
 
-    this.saveTask(task);
+    this.saveTask(task, { isNew: true });
     return task;
   }
 
@@ -357,13 +535,14 @@ class TaskManager {
   // Drain the next queued task for a session. Messages restored after a restart wait for the user.
   drainQueue(sessionId) {
     const queue = this.queues.get(sessionId);
-    if (!queue || !queue.length) return;
+    if (!queue || !queue.length) { this.queues.delete(sessionId); return; }
 
     if (this.isSessionRunning(sessionId)) return;
 
     const nextTask = this.getTask(queue[0]);
     if (nextTask?.restored) return;
     queue.shift();
+    if (!queue.length) this.queues.delete(sessionId);
     if (nextTask && nextTask.status === STATUS.QUEUED) {
       this.startTask(nextTask);
     }
@@ -384,6 +563,7 @@ class TaskManager {
       const task = this.getTask(taskId);
       if (!task) return { error: 'Task not found' };
       q.splice(idx, 1);
+      if (!q.length) this.queues.delete(sid);
       delete task.restored;
       const agent = this.deps.getAgent?.(sid);
       if (this.isSessionRunning(sid) && agent?.busy) {
@@ -412,11 +592,12 @@ class TaskManager {
       active.task.error_info = 'Explicitly cancelled by user';
       this.saveTask(active.task);
 
-      // Kill any shell processes owned specifically by this task
+      // Kill any shell processes and release any pending prompts owned specifically by this task
       const agent = this.deps.getAgent?.(active.task.session_id);
+      agent?.drainPending?.('Cancelled by user.');
       if (agent?.procs) {
         for (const pid of active.processIds) {
-          try { agent.procs.stop(pid); } catch {}
+          try { agent.procs.stop(pid); } catch { }
         }
       }
 
@@ -430,6 +611,7 @@ class TaskManager {
       const idx = q.indexOf(taskId);
       if (idx >= 0) {
         q.splice(idx, 1);
+        if (!q.length) this.queues.delete(sid);
         const task = this.getTask(taskId);
         if (task) {
           task.status = STATUS.CANCELLED;
@@ -448,24 +630,30 @@ class TaskManager {
 
   /** Removes finished (completed/failed/cancelled) tasks from the index and disk, optionally scoped to one session. */
   clearFinishedTasks(sessionId = null) {
+    this._ensureLoaded();
     const done = new Set([STATUS.COMPLETED, STATUS.FAILED, STATUS.CANCELLED]);
-    const index = this.readIndex();
     const removedIds = new Set();
-    index.tasks = (index.tasks || []).filter((t) => {
+    for (const [id, t] of this._indexById) {
       if (done.has(t.status) && (!sessionId || t.session_id === sessionId)) {
-        removedIds.add(t.task_id);
-        return false;
+        removedIds.add(id);
       }
-      return true;
-    });
+    }
     if (!removedIds.size) return 0;
-    this.writeIndex(index);
     for (const id of removedIds) {
+      const entry = this._indexById.get(id);
+      if (entry?.idempotency_key && this._idempotencyByKey.get(entry.idempotency_key) === id) {
+        this._idempotencyByKey.delete(entry.idempotency_key);
+      }
+      this._indexById.delete(id);
+      this._taskCache.delete(id);
       this.activeTasks.delete(id);
       this.eventLogs.delete(id);
       this.seqCounters.delete(id);
-      try { fs.unlinkSync(path.join(TASKS_DIR(), `${id}.json`)); } catch { /* ignore */ }
+      this.subscribers.delete(id);
+      try { fs.unlinkSync(path.join(this._dir, `${id}.json`)); } catch { /* ignore */ }
     }
+    this._indexDirty = true;
+    this.flush();
     return removedIds.size;
   }
 
@@ -486,6 +674,7 @@ class TaskManager {
     const idx = queue.indexOf(taskId);
     if (idx >= 0) {
       queue.splice(idx, 1);
+      if (!queue.length) this.queues.delete(sessionId);
       const task = this.getTask(taskId);
       if (task) {
         task.status = STATUS.CANCELLED;
@@ -498,11 +687,47 @@ class TaskManager {
     return false;
   }
 
+  _pruneEventLogs() {
+    if (this.eventLogs.size <= MAX_EVENT_LOG_TASKS) return;
+    for (const id of [...this.eventLogs.keys()]) {
+      if (this.eventLogs.size <= MAX_EVENT_LOG_TASKS) break;
+      if (this.activeTasks.has(id)) continue;
+      this.eventLogs.delete(id);
+      this.seqCounters.delete(id);
+      const subs = this.subscribers.get(id);
+      if (!subs || !subs.size) this.subscribers.delete(id);
+    }
+  }
+
+  cleanupSession(sessionId) {
+    if (!sessionId) return;
+    for (const [id, active] of [...this.activeTasks.entries()]) {
+      if (active.task.session_id === sessionId) this.cancelTask(id);
+    }
+    const q = [...(this.queues.get(sessionId) || [])];
+    for (const id of q) this.cancelTask(id);
+    this.queues.delete(sessionId);
+    this.clearFinishedTasks(sessionId);
+    for (const id of [...this.eventLogs.keys()]) {
+      if (this.activeTasks.has(id)) continue;
+      const t = this._indexById.get(id) || this._taskCache.get(id)?.task;
+      if (!t || t.session_id === sessionId) {
+        this.eventLogs.delete(id);
+        this.seqCounters.delete(id);
+        this.subscribers.delete(id);
+      }
+    }
+  }
+
   // Event stream management with sequence numbers for reconnect & replay
   emitTaskEvent(taskId, type, payload = {}) {
     const seq = (this.seqCounters.get(taskId) || 0) + 1;
     this.seqCounters.set(taskId, seq);
 
+    if (!this.eventLogs.has(taskId)) {
+      this.eventLogs.set(taskId, []);
+      this._pruneEventLogs();
+    }
     const event = {
       task_id: taskId,
       seq,
@@ -511,7 +736,6 @@ class TaskManager {
       payload,
     };
 
-    if (!this.eventLogs.has(taskId)) this.eventLogs.set(taskId, []);
     const log = this.eventLogs.get(taskId);
     log.push(event);
     if (log.length > 500) log.shift();
@@ -519,7 +743,7 @@ class TaskManager {
     const subs = this.subscribers.get(taskId);
     if (subs) {
       for (const fn of subs) {
-        try { fn(event); } catch {}
+        try { fn(event); } catch { }
       }
     }
 
@@ -537,20 +761,23 @@ class TaskManager {
     const log = this.eventLogs.get(taskId) || [];
     for (const ev of log) {
       if (ev.seq > fromSeq) {
-        try { fn(ev); } catch {}
+        try { fn(ev); } catch { }
       }
     }
 
     return () => {
       const subs = this.subscribers.get(taskId);
-      if (subs) subs.delete(fn);
+      if (subs) {
+        subs.delete(fn);
+        if (!subs.size) this.subscribers.delete(taskId);
+      }
     };
   }
 
   notifySession(sessionId, type, payload) {
     try {
       this.deps.sendEvent?.(sessionId, type, payload);
-    } catch {}
+    } catch { }
   }
 }
 

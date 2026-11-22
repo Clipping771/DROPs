@@ -154,7 +154,7 @@ function postNoTimeout(url, payload, signal) {
   });
 }
 
-async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort }) {
+async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, firstTokenTimeoutMs, streamStallMs }) {
   const baseUrl = fixUrl(rawUrl);
   const actualCtx = effectiveCtx(model, numCtx);
   const think = mapEffortToThink(model, effort);
@@ -164,65 +164,115 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
     ...(think !== undefined ? { think } : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
   };
-  let r;
-  try { r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), signal); } catch (e) {
-    if (signal?.aborted) throw e;
-    throw Object.assign(new Error(`Cannot reach Ollama at ${baseUrl}. Start Ollama (or check the URL in Settings).`), { status: 0 });
-  }
-  if (!r.ok) {
-    let t = await r.text();
-    if (r.status === 400 && think !== undefined && /think/i.test(t)) {
-      delete body.think;
-      r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), signal);
-      if (!r.ok) t = await r.text();
+
+  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || 90_000);
+  const stallMs = Math.max(50, Number(streamStallMs) || 60_000);
+  const reqCtrl = new AbortController();
+  const onParentAbort = () => reqCtrl.abort();
+  if (signal?.aborted) reqCtrl.abort();
+  else signal?.addEventListener?.('abort', onParentAbort, { once: true });
+
+  let stalled = false;
+  let phase = 'first-token';
+  let stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, firstMs);
+  const bumpStall = () => {
+    phase = 'inter-chunk';
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs);
+  };
+  const stallError = () => {
+    const ms = phase === 'first-token' ? firstMs : stallMs;
+    const sec = Math.max(1, Math.round(ms / 1000));
+    return Object.assign(
+      new Error(`Ollama timed out (${phase === 'first-token' ? `no response for ${sec}s` : `stream stalled for ${sec}s`}).`),
+      { status: 408, code: 'ESTREAMSTALL', stalled: true, phase },
+    );
+  };
+
+  let emitted = false;
+  const rawEmit = emit;
+  emit = (t, p) => {
+    if (/delta|block-start/.test(t)) emitted = true;
+    rawEmit?.(t, p);
+  };
+
+  try {
+    let r;
+    try { r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), reqCtrl.signal); } catch (e) {
+      if (stalled && !signal?.aborted) throw stallError();
+      if (signal?.aborted) throw e;
+      throw Object.assign(new Error(`Cannot reach Ollama at ${baseUrl}. Start Ollama (or check the URL in Settings).`), { status: 0 });
     }
     if (!r.ok) {
-      throw Object.assign(new Error(`Ollama error ${r.status}: ${t.slice(0, 300)}${/does not support tools/i.test(t) ? ' — pick a model with tool support (e.g. qwen3, llama3.1, mistral-nemo).' : ''}`), { status: r.status });
+      let t = await r.text();
+      if (r.status === 400 && think !== undefined && /think/i.test(t)) {
+        delete body.think;
+        bumpStall();
+        r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), reqCtrl.signal);
+        if (!r.ok) t = await r.text();
+      }
+      if (!r.ok) {
+        throw Object.assign(new Error(`Ollama error ${r.status}: ${t.slice(0, 300)}${/does not support tools/i.test(t) ? ' — pick a model with tool support (e.g. qwen3, llama3.1, mistral-nemo).' : ''}`), { status: r.status });
+      }
     }
-  }
-  const content = [];
-  let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null;
-  const decoder = new TextDecoder();
-  let buf = '';
-  for await (const chunk of r.body) {
-    buf += decoder.decode(chunk, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
-      const ev = JSON.parse(line);
-      if (ev.error) throw new Error(`Ollama: ${ev.error}`);
-      const msg = ev.message || {};
-      if (msg.thinking) {
-        if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
-        content[thinkIdx].thinking += msg.thinking; emit('thinking-delta', { index: thinkIdx, text: msg.thinking });
-      }
-      if (msg.content) {
-        if (thinkIdx >= 0 && textIdx < 0) emit('block-stop', { index: thinkIdx });
-        if (textIdx < 0) { content.push({ type: 'text', text: '' }); textIdx = content.length - 1; emit('block-start', { index: textIdx, blockType: 'text' }); }
-        content[textIdx].text += msg.content; emit('text-delta', { index: textIdx, text: msg.content });
-      }
-      for (const tc of msg.tool_calls || []) {
-        let args = tc.function?.arguments ?? {};
-        if (typeof args === 'string') {
-          try { args = parseToolJson(args); }
-          catch { throw new Error(`Malformed tool call JSON from ${model}`); }
+    const content = [];
+    let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null;
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      for await (const chunk of r.body) {
+        bumpStall();
+        buf += decoder.decode(chunk, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const ev = JSON.parse(line);
+          if (ev.error) throw new Error(`Ollama: ${ev.error}`);
+          const msg = ev.message || {};
+          if (msg.thinking) {
+            if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
+            content[thinkIdx].thinking += msg.thinking; emit('thinking-delta', { index: thinkIdx, text: msg.thinking });
+          }
+          if (msg.content) {
+            if (thinkIdx >= 0 && textIdx < 0) emit('block-stop', { index: thinkIdx });
+            if (textIdx < 0) { content.push({ type: 'text', text: '' }); textIdx = content.length - 1; emit('block-start', { index: textIdx, blockType: 'text' }); }
+            content[textIdx].text += msg.content; emit('text-delta', { index: textIdx, text: msg.content });
+          }
+          for (const tc of msg.tool_calls || []) {
+            let args = tc.function?.arguments ?? {};
+            if (typeof args === 'string') {
+              try { args = parseToolJson(args); }
+              catch { throw new Error(`Malformed tool call JSON from ${model}`); }
+            }
+            const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: tc.function?.name, input: args };
+            content.push(block);
+            const index = content.length - 1;
+            emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
+            emit('input-delta', { index, partial: JSON.stringify(args) });
+            emit('block-stop', { index });
+          }
+          if (ev.done) { usage = { input_tokens: ev.prompt_eval_count || 0, output_tokens: ev.eval_count || 0 }; doneReason = ev.done_reason; }
         }
-        const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: tc.function?.name, input: args };
-        content.push(block);
-        const index = content.length - 1;
-        emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
-        emit('input-delta', { index, partial: JSON.stringify(args) });
-        emit('block-stop', { index });
       }
-      if (ev.done) { usage = { input_tokens: ev.prompt_eval_count || 0, output_tokens: ev.eval_count || 0 }; doneReason = ev.done_reason; }
+    } catch (e) {
+      if (stalled && !signal?.aborted) {
+        const se = stallError();
+        if (emitted) se.partialStream = true;
+        throw se;
+      }
+      if (emitted && e && typeof e === 'object') e.partialStream = true;
+      throw e;
     }
+    if (textIdx >= 0) emit('block-stop', { index: textIdx });
+    else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
+    const hasTools = content.some((b) => b.type === 'tool_use');
+    return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
+  } finally {
+    clearTimeout(stallTimer);
+    signal?.removeEventListener?.('abort', onParentAbort);
   }
-  if (textIdx >= 0) emit('block-stop', { index: textIdx });
-  else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
-  const hasTools = content.some((b) => b.type === 'tool_use');
-  return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
 }
 
 module.exports = { isOllama, isCloud, listModels, streamTurn, pull, friendly, RECOMMENDED, parseToolJson, effectiveCtx, mapEffortToThink, toMessages };

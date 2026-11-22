@@ -45,6 +45,9 @@ function serverForFile(filePath) {
   return null;
 }
 
+const MAX_OPENED_DOCS = 200;
+const MAX_LSP_ROOTS = 8;
+
 class LspClient {
   constructor(root, spec, spawnOpts = {}) {
     this.root = path.resolve(root);
@@ -128,10 +131,12 @@ class LspClient {
     this.initPromise = (async () => {
       const cmd = this.spawnOpts.cmd || this.spec.cmd;
       const args = this.spawnOpts.args || this.spec.args || [];
+      this._usedShell = process.platform === 'win32' && !this.spawnOpts.cmd;
       this.proc = spawn(cmd, args, {
         cwd: this.root,
-        shell: process.platform === 'win32' && !this.spawnOpts.cmd,
+        shell: this._usedShell,
         windowsHide: true,
+        env: require('./shell').scrubEnv(),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       await new Promise((resolve, reject) => {
@@ -145,6 +150,8 @@ class LspClient {
       this.proc.on('exit', () => {
         for (const p of this.pending.values()) p.reject(new Error('LSP server exited.'));
         this.pending.clear();
+        this.opened.clear();
+        this.diags.clear();
         this.proc = null;
         this.initPromise = null;
       });
@@ -174,9 +181,17 @@ class LspClient {
     const uri = pathToFileURL(absPath).href;
     const text = fs.readFileSync(absPath, 'utf8');
     const prev = this.opened.get(uri) || 0;
+    this.opened.delete(uri);
     if (!prev) {
       this.opened.set(uri, 1);
       this.notify('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text } });
+      while (this.opened.size > MAX_OPENED_DOCS) {
+        const oldestUri = this.opened.keys().next().value;
+        if (oldestUri === undefined) break;
+        this.opened.delete(oldestUri);
+        this.diags.delete(oldestUri);
+        try { this.notify('textDocument/didClose', { textDocument: { uri: oldestUri } }); } catch { /* ignore */ }
+      }
     } else {
       const next = prev + 1;
       this.opened.set(uri, next);
@@ -212,10 +227,18 @@ class LspClient {
   async close() {
     const p = this.proc;
     if (!p) return;
-    const exited = new Promise((r) => p.once('exit', r));
+    const closed = new Promise((r) => p.once('close', r));
     try { await this.request('shutdown', null, 1500); this.notify('exit', null); } catch { /* ignore */ }
-    try { p.kill(); } catch { /* ignore */ }
-    await Promise.race([exited, new Promise((r) => setTimeout(r, 500))]);
+    if (p.exitCode === null && p.signalCode === null) {
+      if (this._usedShell) {
+        try { require('./shell').killTree(p); } catch { try { p.kill(); } catch { /* ignore */ } }
+      } else {
+        try { p.kill(); } catch { /* ignore */ }
+      }
+    }
+    await Promise.race([closed, new Promise((r) => setTimeout(r, 1500))]);
+    this.opened.clear();
+    this.diags.clear();
     this.proc = null;
     this.initPromise = null;
   }
@@ -260,13 +283,21 @@ async function queryLsp(root, { action, file, line = 1, character = 1, spawnOpts
     return `Supported LSP languages: ${Object.keys(SERVERS).join(', ')}.`;
   }
   if (!file) throw new Error('file is required for lsp_query.');
-  const abs = path.resolve(absRoot, file);
-  if (!abs.startsWith(absRoot + path.sep) && abs !== absRoot) throw new Error(`Path escapes project root: ${file}`);
+  const abs = require('./tools').resolveInRoot(absRoot, file);
   if (!fs.existsSync(abs)) throw new Error(`File not found: ${file}`);
   const spec = serverForFile(abs);
   if (!spec && !spawnOpts?.cmd) throw new Error(`No LSP server configured for extension "${path.extname(abs)}".`);
   let byServer = pools.get(absRoot);
-  if (!byServer) { byServer = new Map(); pools.set(absRoot, byServer); }
+  if (!byServer) { byServer = new Map(); }
+  pools.delete(absRoot);
+  pools.set(absRoot, byServer);
+  while (pools.size > MAX_LSP_ROOTS) {
+    const oldestRoot = pools.keys().next().value;
+    if (oldestRoot === undefined || oldestRoot === absRoot) break;
+    const evicted = pools.get(oldestRoot);
+    pools.delete(oldestRoot);
+    if (evicted) for (const c of evicted.values()) c.close().catch(() => {});
+  }
   const key = spawnOpts?.cmd ? `custom:${spawnOpts.cmd}` : spec.id;
   let client = byServer.get(key);
   if (!client) {
@@ -284,12 +315,13 @@ async function closeAll(root) {
   if (root) {
     const m = pools.get(path.resolve(root));
     if (!m) return;
-    await Promise.all([...m.values()].map((c) => c.close()));
+    await Promise.allSettled([...m.values()].map((c) => c.close()));
     pools.delete(path.resolve(root));
     return;
   }
-  for (const m of pools.values()) await Promise.all([...m.values()].map((c) => c.close()));
+  const allClients = [...pools.values()].flatMap((m) => [...m.values()]);
   pools.clear();
+  await Promise.allSettled(allClients.map((c) => c.close()));
 }
 
-module.exports = { LspClient, SERVERS, serverForFile, queryLsp, closeAll };
+module.exports = { LspClient, SERVERS, serverForFile, queryLsp, closeAll, MAX_OPENED_DOCS, MAX_LSP_ROOTS, _poolsSize: () => pools.size };

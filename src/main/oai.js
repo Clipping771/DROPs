@@ -1,8 +1,9 @@
 // @ts-check
 // OpenAI-compatible providers: OpenAI, DeepSeek, Mistral, Groq, xAI, OpenRouter, Together, Fireworks,
 // Cerebras, LM Studio and any custom endpoint. Model ids look like "<provider>:<model>", e.g. "openai:gpt-5".
-const OpenAIPkg = require('openai');
-const OpenAI = OpenAIPkg.default || OpenAIPkg;
+// The OpenAI SDK is large (~0.6 s to load); require it on first use so start-up stays fast.
+let _openaiPkg;
+function openaiSdk() { if (!_openaiPkg) { _openaiPkg = require('openai'); } return _openaiPkg.default || _openaiPkg; }
 const { parseToolJson } = require('./ollama');
 
 const PROVIDERS = {
@@ -35,7 +36,7 @@ function client(pid, settings, getKey) {
   const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
   if (!baseURL) throw Object.assign(new Error('Set the base URL for the custom endpoint in Settings → Providers.'), { needsKey: true });
   if (!apiKey) throw Object.assign(new Error(`No ${PROVIDERS[pid].label} API key. Add it in Settings → Providers.`), { needsKey: true });
-  const OpenAICtor = /** @type {any} */ (OpenAI);
+  const OpenAICtor = /** @type {any} */ (openaiSdk());
   return new OpenAICtor({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0, timeout: 10 * 60 * 1000 });
 }
 
@@ -83,9 +84,14 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function streamOnce({ model, system, messages, tools, effort, signal, emit, settings, getKey, state }) {
+async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, firstTokenTimeoutMs, streamStallMs, _client }) {
   const pid = providerId(model);
-  const c = client(pid, settings, getKey);
+  const c = _client || client(pid, settings, getKey);
+  let emitted = false;
+  const emit = (t, p) => {
+    if (/delta|block-start/.test(t)) emitted = true;
+    rawEmit?.(t, p);
+  };
   /** @type {any} */
   const params = {
     model: bare(model), stream: true, messages: toMessages(system, messages),
@@ -95,18 +101,38 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   if (!compat[pid]?.noUsage) params.stream_options = { include_usage: true };
   if (PROVIDERS[pid].reasoning && /^(o\d|gpt-5)/.test(params.model) && !compat[pid]?.noEffort) params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
 
-  const stallMs = settings.streamStallMs || 45_000;
+  const stallMs = Math.max(50, Number(streamStallMs ?? settings?.streamStallMs) || 45_000);
+  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? settings?.firstTokenTimeoutMs ?? settings?.streamStallMs) || stallMs);
   const reqCtrl = new AbortController();
   const onParentAbort = () => reqCtrl.abort();
-  signal?.addEventListener?.('abort', onParentAbort, { once: true });
+  if (signal?.aborted) reqCtrl.abort();
+  else signal?.addEventListener?.('abort', onParentAbort, { once: true });
   let stalled = false;
-  let stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs);
-  const bumpStall = () => { clearTimeout(stallTimer); stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs); };
+  let phase = 'first-token';
+  let stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, firstMs);
+  const bumpStall = () => {
+    phase = 'inter-chunk';
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs);
+  };
+  const makeStallErr = () => {
+    const ms = phase === 'first-token' ? firstMs : stallMs;
+    const detail = phase === 'first-token'
+      ? `no response for ${Math.max(1, Math.round(ms / 1000))}s`
+      : `stream stalled for ${Math.max(1, Math.round(ms / 1000))}s`;
+    return Object.assign(new Error(`Provider timed out (${detail}).`), {
+      status: 408,
+      code: 'ESTREAMSTALL',
+      stalled: true,
+      phase,
+      ...(emitted ? { partialStream: true } : {}),
+    });
+  };
 
   try {
     let stream;
     try { stream = await c.chat.completions.create(params, { signal: reqCtrl.signal }); } catch (e) {
-      if (stalled) throw new Error(`Provider timed out (no response for ${Math.round(stallMs / 1000)}s).`);
+      if (stalled && !signal?.aborted) throw makeStallErr();
       // Some compatible APIs reject optional fields: retry once without them.
       if (e?.status === 400 && (params.stream_options || params.reasoning_effort) && !signal.aborted) {
         compat[pid] = { noUsage: true, noEffort: true };
@@ -153,7 +179,8 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         }
       }
     } catch (e) {
-      if (stalled) throw new Error(`Provider timed out (no response for ${Math.round(stallMs / 1000)}s).`);
+      if (stalled && !signal?.aborted) throw makeStallErr();
+      if (emitted && e && typeof e === 'object') e.partialStream = true;
       throw e;
     }
     if (textIdx >= 0) emit('block-stop', { index: textIdx }); else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
@@ -193,20 +220,27 @@ const waitFor = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
+  const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
+  const startedAt = Date.now();
   for (let attempt = 0; ; attempt++) {
     let emitted = false;
     const emit = (t, p) => { emitted = true; opts.emit(t, p); };
     try {
       return await once({ ...opts, emit });
     } catch (e) {
+      if (emitted && e && typeof e === 'object') e.partialStream = true;
       const st = e?.status;
-      const retryable = RETRYABLE.has(st) && !emitted && !opts.signal.aborted && attempt < waits.length && !(st === 429 && isDailyCap(e));
+      const elapsed = Date.now() - startedAt;
+      const remaining = budgetMs - elapsed;
+      const retryable = RETRYABLE.has(st) && !emitted && !opts.signal.aborted && attempt < waits.length && remaining > 0 && !(st === 429 && isDailyCap(e));
       if (!retryable) {
         if (st === 429 && isDailyCap(e)) throw Object.assign(new Error(`${PROVIDERS[providerId(opts.model)]?.label || 'Provider'}: daily limit for this model reached. Try again tomorrow, add credits, or pick another model.`), { status: 429 });
         throw e;
       }
-      opts.emit('notice', { message: `${bare(opts.model)}: ${st === 429 ? 'rate limit reached' : 'temporarily unavailable'}; waiting ${waits[attempt]}s before trying again (${attempt + 1}/${waits.length}).` });
-      await waitFor(waits[attempt] * 1000, opts.signal);
+      const waitMs = Math.min(waits[attempt] * 1000, remaining);
+      const waitSec = waitMs === waits[attempt] * 1000 ? waits[attempt] : Math.round(waitMs / 1000);
+      opts.emit('notice', { message: `${bare(opts.model)}: ${st === 429 ? 'rate limit reached' : 'temporarily unavailable'}; waiting ${waitSec}s before trying again (${attempt + 1}/${waits.length}).` });
+      await waitFor(waitMs, opts.signal);
     }
   }
 }
@@ -224,4 +258,4 @@ function friendly(err, model) {
   return null;
 }
 
-module.exports = { PROVIDERS, providerId, isOai, listModels, streamTurn, friendly, endpoint };
+module.exports = { PROVIDERS, providerId, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };

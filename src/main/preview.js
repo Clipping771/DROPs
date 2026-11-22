@@ -46,6 +46,12 @@ function pageList(st) {
   }));
 }
 
+// A junction or symlink inside the project must not lead outside it. The realpath logic lives in
+// tools.js (resolveInRoot) so there is a single implementation; preview must not keep its own copy.
+function insideRealRoot(rootAbs, target) {
+  try { return require('./tools').isInsideRealRoot(rootAbs, target); } catch { return false; }
+}
+
 async function ensureServer(projectDir) {
   const rootAbs = path.resolve(projectDir);
   const existing = servers.get(rootAbs);
@@ -55,58 +61,84 @@ async function ensureServer(projectDir) {
   const state = { root: rootAbs, server: null, port: 0, baseUrl: '', pages: [], activeHtml: null, starting: null };
   state.starting = new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
+      const secHeaders = {
+        'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      };
+      const deny = (code, msg) => {
+        res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', ...secHeaders });
+        res.end(msg);
+      };
+      if (req.method !== 'GET' && req.method !== 'HEAD') { deny(405, 'Method Not Allowed'); return; }
+      const host = String(req.headers.host || '').toLowerCase();
+      const portStr = String(state.port);
+      if (host !== `127.0.0.1:${portStr}` && host !== `localhost:${portStr}` && host !== `[::1]:${portStr}`) {
+        deny(403, 'Forbidden');
+        return;
+      }
+      if (req.headers.origin !== undefined) {
+        let originOk = false;
+        try {
+          const u = new URL(String(req.headers.origin));
+          originOk = (u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
+        } catch { originOk = false; }
+        if (!originOk) { deny(403, 'Forbidden'); return; }
+      }
+
       const rawUrl = String(req.url || '/').split('?')[0];
       let pathname;
       try {
         pathname = decodeURIComponent(rawUrl);
       } catch {
-        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Bad Request');
+        deny(400, 'Bad Request');
         return;
       }
+      if (pathname.includes('\0')) { deny(400, 'Bad Request'); return; }
 
       const relSeg = pathname.replace(/^\/+/, '');
+      const hasDotSegment = (rel, allowSingleDot = false) => rel.split(/[\\/]/).some((s) => s.startsWith('.') && !(allowSingleDot && s === '.'));
+      const isSensitiveRel = (rel, allowSingleDot = false) => {
+        if (!rel) return false;
+        if (hasDotSegment(rel, allowSingleDot)) return true;
+        try { return require('./tools').isSensitiveFile(rel); } catch { return true; }
+      };
+      if (isSensitiveRel(relSeg, true)) { deny(403, 'Forbidden'); return; }
+
       const abs = path.resolve(rootAbs, relSeg);
-      if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Forbidden');
-        return;
-      }
+      if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) { deny(403, 'Forbidden'); return; }
+      // A junction or symlink inside the project must not lead outside it (the string check above
+      // cannot see through links).
+      if (!insideRealRoot(rootAbs, abs)) { deny(403, 'Forbidden'); return; }
 
       let target = abs;
       try {
         const st = await fsp.stat(target);
         if (st.isDirectory()) target = path.join(target, 'index.html');
       } catch {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Not Found');
+        deny(404, 'Not Found');
         return;
       }
 
-      if (target !== rootAbs && !target.startsWith(rootAbs + path.sep)) {
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Forbidden');
+      if ((target !== rootAbs && !target.startsWith(rootAbs + path.sep)) || !insideRealRoot(rootAbs, target)) {
+        deny(403, 'Forbidden');
         return;
       }
+      const targetRel = path.relative(rootAbs, target).replace(/\\/g, '/');
+      if (isSensitiveRel(targetRel)) { deny(403, 'Forbidden'); return; }
 
       try {
         const st = await fsp.stat(target);
-        if (!st.isFile()) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Not Found');
-          return;
-        }
+        if (!st.isFile()) { deny(404, 'Not Found'); return; }
         const ext = path.extname(target).toLowerCase();
         res.writeHead(200, {
           'Content-Type': MIME[ext] || 'application/octet-stream',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
+          ...secHeaders,
         });
+        if (req.method === 'HEAD') { res.end(); return; }
         fs.createReadStream(target).pipe(res);
       } catch {
-        if (!res.headersSent) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Not Found');
-        }
+        if (!res.headersSent) deny(404, 'Not Found');
       }
     });
 
@@ -128,6 +160,7 @@ async function ensureServer(projectDir) {
 function findHtmlInDir(rootAbs, dirRel) {
   const dirAbs = dirRel && dirRel !== '.' ? path.resolve(rootAbs, dirRel) : rootAbs;
   if (dirAbs !== rootAbs && !dirAbs.startsWith(rootAbs + path.sep)) return null;
+  if (!insideRealRoot(rootAbs, dirAbs)) return null;
   let entries;
   try {
     entries = fs.readdirSync(dirAbs, { withFileTypes: true });

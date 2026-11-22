@@ -17,11 +17,11 @@ window.SettingsUI = (() => {
   ];
 
   const setItem = (label, desc, ctrl, cls = '') => `<div class="set-item ${cls}"><div class="set-label">${label}${desc ? `<small>${desc}</small>` : ''}</div><div class="set-ctrl">${ctrl}</div></div>`;
-  const tgl = (id) => `<button type="button" class="toggle" id="${id}" role="switch" aria-checked="false"></button>`;
-  const selectOf = (id, opts) => `<select class="select" id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+  const tgl = (id) => `<button type="button" class="toggle" id="${esc(id)}" role="switch" aria-checked="false"></button>`;
+  const selectOf = (id, opts) => `<select class="select" id="${esc(id)}">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
 
   function makeKeyInputHtml(id, placeholder, canClear) {
-    return `<div class="prov-key-wrap"><input class="input" type="password" id="${id}" autocomplete="off" placeholder="${esc(placeholder)}"><div class="prov-key-acts"><button type="button" class="icon-btn eye-btn" title="Show or hide key">${icon('eye', 'xs')}</button>${canClear ? `<button type="button" class="icon-btn clr-btn" title="Remove saved key">${icon('x', 'xs')}</button>` : ''}</div></div>`;
+    return `<div class="prov-key-wrap"><input class="input" type="password" id="${esc(id)}" autocomplete="off" placeholder="${esc(placeholder)}"><div class="prov-key-acts"><button type="button" class="icon-btn eye-btn" title="Show or hide key">${icon('eye', 'xs')}</button>${canClear ? `<button type="button" class="icon-btn clr-btn" title="Remove saved key">${icon('x', 'xs')}</button>` : ''}</div></div>`;
   }
 
   function wireKeyActions(wrap, onClear) {
@@ -51,7 +51,7 @@ window.SettingsUI = (() => {
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
 
     const o = h('div', 'settings-page');
-    o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', 'Settings');
+    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Settings');
     const m = o;
     m.innerHTML = `
       <nav class="set-nav">
@@ -159,14 +159,14 @@ window.SettingsUI = (() => {
           </div>
         </section>
         <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Available everywhere in DROPs.</p>
-          <div class="set-card"><div class="kbd-list">${SHORTCUTS.map(([d, k]) => `<div>${d}</div><div>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</div>`).join('')}</div></div>
+          <div class="set-card"><div class="kbd-list">${SHORTCUTS.map(([d, k]) => `<div>${esc(d)}</div><div>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</div>`).join('')}</div></div>
         </section>
         <section class="set-sec" data-sp="about"><h2>About</h2>
           <div class="set-card">
             ${setItem('DROPs', 'Autonomous coding engineer for your desktop.', `<span class="muted">Version ${esc(S.info.version || '')}</span>`)}
             ${setItem('Platform', '', `<span class="muted">${esc(S.info.platform || '')}</span>`)}
             ${setItem('Your data', 'Settings, sessions and encrypted keys stay on this computer, in the DROPs folder of your app data.', '')}
-            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, local crash reports, or check for releases.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>')}
+            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>')}
           </div>
         </section>
         <div class="set-empty" id="setEmpty" hidden>No settings match your search.</div>
@@ -174,6 +174,8 @@ window.SettingsUI = (() => {
         <div class="set-foot"><span class="dirty-note" id="setDirty"></span><div class="grow"></div><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="saveSettings">Save changes</button></div>
       </div>`;
     document.body.appendChild(o);
+    const release = trapFocus(o);
+    labelControls(o);
     const scroller = $('.set-scroll', m);
     let offMcp = () => {}, offProg = () => {};
 
@@ -185,6 +187,7 @@ window.SettingsUI = (() => {
     const close = () => {
       document.removeEventListener('keydown', onEsc, true);
       offMcp(); offProg();
+      release();
       o.remove();
       applyThemeAttr(initialThemeAttr);
       applyAppearance(S.settings);
@@ -409,7 +412,7 @@ window.SettingsUI = (() => {
         row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${p.id}`, ph, st.hasKey && !st.fromEnv)}<button type="button" class="btn sm">Test</button><small class="prov-status"></small>`;
         $('b', row).textContent = p.label;
         const sm = $('.prov-name small', row);
-        if (p.keyUrl) { const a = h('a', '', 'Get a key'); a.href = p.keyUrl; a.target = '_blank'; sm.appendChild(a); }
+        if (p.keyUrl && /^https?:\/\//i.test(p.keyUrl)) { const a = h('a', '', 'Get a key'); a.href = p.keyUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; sm.appendChild(a); }
         const inp = $('input', row);
         provInputs[p.id] = inp;
         const status = $('.prov-status', row);
@@ -439,7 +442,7 @@ window.SettingsUI = (() => {
     const dl = $('#ollamaDl', m);
     api.ollamaRecommended().then(({ models, ramGb }) => {
       if (!dl) return;
-      dl.innerHTML = `<div class="section-title">Download a free local model</div><p class="hint-p">This PC has <b>${ramGb} GB</b> RAM. Models run 100% offline — no key, no cost. Cloud models (names ending in "-cloud") need paid Ollama credits.</p>`;
+      dl.innerHTML = `<div class="section-title">Download a free local model</div><p class="hint-p">This PC has <b>${Number(ramGb) || 0} GB</b> RAM. Models run 100% offline — no key, no cost. Cloud models (names ending in "-cloud") need paid Ollama credits.</p>`;
       const list = h('div', 'dl-list');
       for (const r of models) {
         const fits = ramGb >= r.ram;
@@ -475,6 +478,11 @@ window.SettingsUI = (() => {
 
     // About section utility buttons
     $('#aboutLessonsBtn', m).onclick = () => { close(); if (typeof lessonsBox === 'function') lessonsBox(); };
+    $('#aboutLogsBtn', m).onclick = () => api.diagnosticsOpenLogs?.();
+    $('#aboutExportDiagBtn', m).onclick = async () => {
+      const r = await api.diagnosticsExport?.();
+      if (r?.path) toast(`Exported diagnostics bundle`);
+    };
     $('#aboutCrashBtn', m).onclick = () => api.crashOpenFolder();
     $('#aboutUpdateBtn', m).onclick = () => { if (typeof checkForUpdatesNow === 'function') checkForUpdatesNow(); };
 
@@ -522,6 +530,7 @@ window.SettingsUI = (() => {
       updateCtx(); Panels.renderUsage(); Panels.renderStatus();
       document.removeEventListener('keydown', onEsc, true);
       offMcp(); offProg();
+      release();
       o.remove();
       $('#input')?.focus();
       toast('Settings saved');

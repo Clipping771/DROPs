@@ -1,7 +1,9 @@
 // Gemini provider: converts DROPs' canonical (Anthropic-shaped) transcript to
 // Gemini contents, streams a turn, and converts the reply back to canonical blocks.
-const { GoogleGenAI } = require('@google/genai');
 const crypto = require('crypto');
+// The Gemini SDK is required on first use so app start-up does not load it when no Gemini model is used.
+let _genai;
+function GoogleGenAI(opts) { if (!_genai) _genai = require('@google/genai').GoogleGenAI; return new _genai(opts); }
 
 const isGemini = (model) => /^gemini|^gemma/.test(model || '');
 
@@ -94,15 +96,33 @@ const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', onAbort, { once: true });
 });
 
-const dailyExhausted = new Set();
+const DAILY_EXHAUSTED_TTL_MS = 24 * 3600_000;
+const dailyExhausted = new Map(); // model -> expiresAt epoch ms
+function pruneDailyExhausted(now = Date.now()) {
+  for (const [m, exp] of dailyExhausted) {
+    if (!Number.isFinite(exp) || exp <= now) dailyExhausted.delete(m);
+  }
+}
+function isDailyExhausted(model, now = Date.now()) {
+  pruneDailyExhausted(now);
+  return (dailyExhausted.get(model) || 0) > now;
+}
+function markDailyExhausted(model, ttlMs = DAILY_EXHAUSTED_TTL_MS, now = Date.now()) {
+  pruneDailyExhausted(now);
+  dailyExhausted.delete(model);
+  dailyExhausted.set(model, now + ttlMs);
+  while (dailyExhausted.size > 64) dailyExhausted.delete(dailyExhausted.keys().next().value);
+}
 
 // Streams one turn, falling back to another model if the first can't serve it.
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
   let chain = [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
   if (once === streamOnce) {
-    const fresh = chain.filter((m) => !dailyExhausted.has(m));
+    const fresh = chain.filter((m) => !isDailyExhausted(m));
     if (fresh.length) chain = fresh;
   }
+  const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
+  const startedAt = Date.now();
   let lastErr;
   for (let round = 0; round <= waits.length; round++) {
     const missing = new Set();
@@ -113,45 +133,71 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
         res.model = model;
         return res;
       } catch (e) {
-        if (opts.signal.aborted || !(e instanceof Unavailable)) throw e;
+        if (e?.emitted && typeof e === 'object') e.partialStream = true;
+        if (opts.signal.aborted || e?.partialStream || !(e instanceof Unavailable)) throw e;
         lastErr = e;
         if (e.message === 'not available for this key' || e.message === 'daily quota reached') missing.add(model);
         if (i + 1 < chain.length) opts.emit('notice', { message: `${model}: ${e.message} — switching to ${chain[i + 1]}.` });
       }
     }
     chain = chain.filter((m) => !missing.has(m));
-    if (!chain.length || round === waits.length) break;
-    opts.emit('notice', { message: `Every Gemini model is busy or rate-limited; waiting ${waits[round]}s before trying again (${round + 1}/${waits.length}).` });
-    await abortableSleep(waits[round] * 1000, opts.signal);
+    const remaining = budgetMs - (Date.now() - startedAt);
+    if (!chain.length || round === waits.length || remaining <= 0) break;
+    const waitMs = Math.min(waits[round] * 1000, remaining);
+    const waitSec = waitMs === waits[round] * 1000 ? waits[round] : Math.round(waitMs / 1000);
+    opts.emit('notice', { message: `Every Gemini model is busy or rate-limited; waiting ${waitSec}s before trying again (${round + 1}/${waits.length}).` });
+    await abortableSleep(waitMs, opts.signal);
   }
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });
 }
 
-async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit }) {
+async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, firstTokenTimeoutMs, streamStallMs, _client }) {
   // One quick retry, then fall back to another model instead of the SDK's long backoff.
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
+  const ai = _client || new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
+  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
+  const stallMs = Math.max(50, Number(streamStallMs) || FIRST_CHUNK_TIMEOUT);
   // Our own controller: aborts on user stop, or if no data arrives in time.
   const ac = new AbortController();
   const onAbort = () => ac.abort();
-  signal.addEventListener('abort', onAbort, { once: true });
+  if (signal?.aborted) ac.abort();
+  else signal.addEventListener('abort', onAbort, { once: true });
   let timedOut = false;
-  let timer = setTimeout(() => { timedOut = true; ac.abort(); }, FIRST_CHUNK_TIMEOUT);
-  const resetTimer = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ac.abort(); }, FIRST_CHUNK_TIMEOUT); };
+  /** @type {'first-token' | 'inter-chunk'} */
+  let phase = 'first-token';
+  let timer = setTimeout(() => { timedOut = true; ac.abort(); }, firstMs);
+  const resetTimer = () => {
+    phase = 'inter-chunk';
+    clearTimeout(timer);
+    timer = setTimeout(() => { timedOut = true; ac.abort(); }, stallMs);
+  };
   const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); };
   const unavailable = (e) => {
     const st = e?.status ?? e?.code;
     const msg = String(e?.message || '');
-    if (timedOut) return new Unavailable('no response in 60s');
-    if (st === 503 || st === 500 || st === 502 || /"code":\s*50[023]|"status":\s*"UNAVAILABLE"|overloaded|high demand/i.test(msg)) return new Unavailable('overloaded');
+    const wrap = (reason, extra = {}) => {
+      const u = new Unavailable(reason);
+      Object.assign(u, extra);
+      if (e?.emitted) { u.emitted = true; u.partialStream = true; }
+      return u;
+    };
+    if (timedOut && !signal?.aborted) {
+      const ms = phase === 'first-token' ? firstMs : stallMs;
+      const sec = Math.max(1, Math.round(ms / 1000));
+      return wrap(
+        phase === 'first-token' ? `no response in ${sec}s` : `stream stalled for ${sec}s`,
+        { status: 408, code: 'ESTREAMSTALL', stalled: true, phase },
+      );
+    }
+    if (st === 503 || st === 500 || st === 502 || /"code":\s*50[023]|"status":\s*"UNAVAILABLE"|overloaded|high demand/i.test(msg)) return wrap('overloaded');
     if (st === 429 || /"code":\s*429|"status":\s*"RESOURCE_EXHAUSTED"|quota/i.test(msg)) {
       if (/per day limit exceeded|GenerateRequestsPerDay/i.test(msg)) {
-        dailyExhausted.add(model);
-        return new Unavailable('daily quota reached');
+        markDailyExhausted(model);
+        return wrap('daily quota reached');
       }
-      return new Unavailable('quota/rate limit reached');
+      return wrap('quota/rate limit reached');
     }
-    if (st === 404) return new Unavailable('not available for this key');
-    if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(msg)) return new Unavailable('connection dropped');
+    if (st === 404) return wrap('not available for this key');
+    if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(msg)) return wrap('connection dropped');
     return null;
   };
 
@@ -286,4 +332,4 @@ async function webSearch(apiKey, model, query, signal) {
   throw last;
 }
 
-module.exports = { isGemini, listModels, streamTurn, webSearch, FALLBACKS, Unavailable };
+module.exports = { isGemini, listModels, streamTurn, streamOnce, webSearch, FALLBACKS, Unavailable, dailyExhausted, isDailyExhausted, markDailyExhausted };

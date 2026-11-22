@@ -20,10 +20,10 @@ module.exports = [
   },
   {
     // The window's scripts are classic scripts that share top-level names with each other.
-    files: ['src/renderer/**/*.js'],
+    files: ['src/renderer/**/*.js', 'src/shared/**/*.js'],
     languageOptions: {
       sourceType: 'script',
-      globals: { ...globals.browser, marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', require: 'readonly', api: 'readonly' },
+      globals: { ...globals.browser, ...globals.node, marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', api: 'readonly' },
     },
     rules: { 'no-undef': 'off', 'no-unused-vars': 'off', 'no-redeclare': 'off' },
   },

@@ -16,6 +16,141 @@ function projectServers(root) {
   try { return JSON.parse(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8').replace(/^\uFEFF/, '')).mcpServers || {}; } catch { return {}; }
 }
 
+const SENSITIVE_REDIRECT_HEADER = /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)$/i;
+
+function normalizeHeadersObject(rawHeaders) {
+  /** @type {Record<string, string>} */
+  const headers = {};
+  if (!rawHeaders) return headers;
+  if (typeof (/** @type {any} */ (rawHeaders)).forEach === 'function') {
+    /** @type {any} */ (rawHeaders).forEach((v, k) => { headers[k] = String(v); });
+  } else if (Array.isArray(rawHeaders)) {
+    for (const [k, v] of rawHeaders) headers[k] = String(v);
+  } else if (typeof rawHeaders === 'object') {
+    for (const [k, v] of Object.entries(rawHeaders)) if (v !== undefined) headers[k] = String(v);
+  }
+  return headers;
+}
+
+function stripCrossOriginHeaders(headers) {
+  /** @type {Record<string, string>} */
+  const clean = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (SENSITIVE_REDIRECT_HEADER.test(k) || /(?:secret|token|key|auth|password)/i.test(k)) continue;
+    clean[k] = v;
+  }
+  return clean;
+}
+
+function requestWithGuardedLookup(urlStr, init = {}) {
+  const { guardedLookup, isPrivateAddress } = require('./tools');
+  const net = require('node:net');
+  const u = new URL(urlStr);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return Promise.reject(new Error('Only http(s) URLs are supported.'));
+  }
+  const cleanHost = u.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(cleanHost) && isPrivateAddress(cleanHost)) {
+    return Promise.reject(new Error(`fetch_url blocked: ${u.hostname} points to a local or private network address.`));
+  }
+  const lib = u.protocol === 'https:' ? require('node:https') : require('node:http');
+  const method = String(init.method || 'GET').toUpperCase();
+  const headers = normalizeHeadersObject(init.headers);
+  return new Promise((resolve, reject) => {
+    const req = lib.request(u, {
+      method,
+      headers,
+      lookup: guardedLookup,
+      signal: init.signal,
+    }, (res) => {
+      const status = res.statusCode || 200;
+      const resHeaders = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (Array.isArray(v)) {
+          for (const item of v) resHeaders.append(k, item);
+        } else if (v !== undefined) {
+          resHeaders.set(k, String(v));
+        }
+      }
+      const isRedirect = status >= 300 && status < 400;
+      const isNullBody = status === 101 || status === 204 || status === 205 || status === 304 || method === 'HEAD';
+      if (isRedirect || isNullBody) {
+        res.resume();
+        resolve(new Response(null, { status, statusText: res.statusMessage || '', headers: resHeaders }));
+        return;
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          res.on('data', (chunk) => controller.enqueue(new Uint8Array(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))));
+          res.on('end', () => { try { controller.close(); } catch { /* ignore */ } });
+          res.on('error', (err) => { try { controller.error(err); } catch { /* ignore */ } });
+        },
+        cancel() {
+          try { res.destroy(); } catch { /* ignore */ }
+        },
+      });
+      resolve(new Response(stream, { status, statusText: res.statusMessage || '', headers: resHeaders }));
+    });
+    req.on('error', reject);
+    const body = init.body;
+    if (body == null) {
+      req.end();
+    } else if (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array) {
+      req.end(body);
+    } else if (body instanceof ArrayBuffer) {
+      req.end(Buffer.from(body));
+    } else if (typeof (/** @type {any} */ (body)).getReader === 'function') {
+      const reader = /** @type {any} */ (body).getReader();
+      const pump = () => reader.read().then(({ done, value }) => {
+        if (done) { req.end(); return; }
+        req.write(Buffer.from(value));
+        pump();
+      }).catch((err) => req.destroy(err));
+      pump();
+    } else {
+      req.end(String(body));
+    }
+  });
+}
+
+async function ssrfSafeFetch(input, init = {}) {
+  const { assertPublicUrl } = require('./tools');
+  let current = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const initialU = new URL(current);
+  const initialOrigin = initialU.origin;
+  const initialProtocol = initialU.protocol;
+  let curMethod = String(init.method || (typeof input === 'object' && !(input instanceof URL) && input?.method) || 'GET').toUpperCase();
+  let curHeaders = normalizeHeadersObject(init.headers || (typeof input === 'object' && !(input instanceof URL) ? input?.headers : undefined));
+  let curBody = init.body;
+
+  for (let hop = 0; hop <= 5; hop++) {
+    await assertPublicUrl(current);
+    const res = await requestWithGuardedLookup(current, { ...init, method: curMethod, headers: curHeaders, body: curBody });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return res;
+      const nextU = new URL(loc, current);
+      if (initialProtocol === 'https:' && nextU.protocol !== 'https:') {
+        throw new Error('MCP redirect from HTTPS to HTTP is not allowed.');
+      }
+      if (nextU.origin !== initialOrigin) {
+        curHeaders = stripCrossOriginHeaders(curHeaders);
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && curMethod === 'POST')) {
+        curMethod = 'GET';
+        curBody = undefined;
+        for (const k of Object.keys(curHeaders)) {
+          if (/^content-(?:length|type|encoding|language|location)$/i.test(k)) delete curHeaders[k];
+        }
+      }
+      current = nextU.href;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('MCP request exceeded maximum redirects.');
+}
+
 class McpManager {
   constructor() { this.servers = new Map(); }
 
@@ -37,10 +172,12 @@ class McpManager {
       let transport;
       if (cfg.url) {
         const url = new URL(cfg.url);
-        const opts = { requestInit: { headers: cfg.headers || {} } };
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('MCP server URL must use http or https.');
+        await require('./tools').assertPublicUrl(url.href);
+        const opts = { requestInit: { headers: cfg.headers || {} }, fetch: ssrfSafeFetch };
         transport = cfg.transport === 'sse' ? new SSEClientTransport(url, opts) : new StreamableHTTPClientTransport(url, opts);
       } else if (cfg.command) {
-        transport = new StdioClientTransport({ command: cfg.command, args: cfg.args || [], env: { ...process.env, ...(cfg.env || {}) }, cwd: cfg.cwd, stderr: 'pipe' });
+        transport = new StdioClientTransport({ command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd, stderr: 'pipe' });
       } else throw new Error('Server needs "command" (stdio) or "url" (HTTP).');
       await withTimeout(client.connect(transport), 30000, 'connect');
       const tools = [];
@@ -125,8 +262,7 @@ function isProjectTrusted(root, servers) { return !!root && loadTrust()[trustKey
 function trustProject(root, servers) {
   const t = loadTrust();
   t[trustKey(root)] = configHash(servers);
-  fs.mkdirSync(path.dirname(trustFile()), { recursive: true });
-  fs.writeFileSync(trustFile(), JSON.stringify(t, null, 2));
+  require('./store').writeJson(trustFile(), t, { pretty: true });
 }
 /** Status rows for project servers that wait for the user's trust (nothing is started). */
 function untrustedRows(servers) {
@@ -137,4 +273,4 @@ function untrustedRows(servers) {
   }));
 }
 
-module.exports = { McpManager, projectServers, toolName, isProjectTrusted, trustProject, untrustedRows, configHash };
+module.exports = { McpManager, projectServers, toolName, isProjectTrusted, trustProject, untrustedRows, configHash, ssrfSafeFetch };

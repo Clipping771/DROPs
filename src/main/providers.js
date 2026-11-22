@@ -2,10 +2,14 @@
 // One interface over Claude (Anthropic) and Gemini.
 // callModel() streams a turn and returns a canonical, Anthropic-shaped message:
 //   { content: [blocks], raw?, model, stop_reason, stop_details, usage }
-const Anthropic = require('@anthropic-ai/sdk');
 const gemini = require('./gemini');
 const ollama = require('./ollama');
 const oai = require('./oai');
+
+// The Anthropic SDK is large (~0.7 s to load). It is required on first use, so app start-up does not pay
+// for it unless a Claude model is actually called.
+let _anthropic;
+function anthropicSdk() { if (!_anthropic) _anthropic = require('@anthropic-ai/sdk'); return _anthropic; }
 
 const CLAUDE = {
   'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
@@ -172,13 +176,94 @@ function anthropicMessages(messages) {
 function anthropicClient(deps) {
   const key = deps.getApiKey();
   if (!key) throw Object.assign(new Error('No Anthropic API key set. Open Settings and add one, or pick a Gemini model.'), { needsKey: true });
-  const AnthropicCtor = /** @type {any} */ (Anthropic).default || /** @type {any} */ (Anthropic);
-  return new AnthropicCtor({ apiKey: key, maxRetries: 3 });
+  const AnthropicCtor = /** @type {any} */ (anthropicSdk()).default || /** @type {any} */ (anthropicSdk());
+  return new AnthropicCtor({ apiKey: key, maxRetries: 0 });
 }
 
-async function anthropicTurn({ model, system, messages, tools, effort, signal, emit, deps, state, web = true }) {
+const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 60_000;
+const DEFAULT_STREAM_STALL_MS = 45_000;
+const DEFAULT_RETRY_BUDGET_MS = 30_000;
+
+/**
+ * Creates a unified stream-stall watchdog that enforces both a first-token timeout
+ * and an inter-chunk stall timeout, while linking to the caller's AbortSignal.
+ * @param {{ signal?: AbortSignal, firstTokenTimeoutMs?: number, streamStallMs?: number }} [opts]
+ */
+function createStreamWatchdog(opts = {}) {
+  const firstTokenMs = Math.max(50, Number(opts.firstTokenTimeoutMs) || DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+  const stallMs = Math.max(50, Number(opts.streamStallMs) || DEFAULT_STREAM_STALL_MS);
+  const ac = new AbortController();
+  const parent = opts.signal;
+  let stalled = false;
+  /** @type {'first-token' | 'inter-chunk'} */
+  let phase = 'first-token';
+  /** @type {any} */
+  let timer = null;
+
+  const onParentAbort = () => {
+    clearTimeout(timer);
+    ac.abort();
+  };
+  if (parent?.aborted) {
+    ac.abort();
+  } else {
+    parent?.addEventListener?.('abort', onParentAbort, { once: true });
+    timer = setTimeout(() => {
+      stalled = true;
+      ac.abort();
+    }, firstTokenMs);
+  }
+
+  const onChunk = () => {
+    if (stalled || ac.signal.aborted) return;
+    phase = 'inter-chunk';
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      ac.abort();
+    }, stallMs);
+  };
+
+  const toError = (model = '') => {
+    const ms = phase === 'first-token' ? firstTokenMs : stallMs;
+    const sec = Math.max(1, Math.round(ms / 1000));
+    const detail = phase === 'first-token'
+      ? `no first token within ${sec}s`
+      : `stream stalled for ${sec}s`;
+    const prefix = model ? `Provider ${model}` : 'Provider';
+    return Object.assign(new Error(`${prefix} timed out (${detail}).`), {
+      status: 408,
+      code: 'ESTREAMSTALL',
+      stalled: true,
+      phase,
+      partialStream: false,
+    });
+  };
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    parent?.removeEventListener?.('abort', onParentAbort);
+  };
+
+  return {
+    get signal() { return ac.signal; },
+    get stalled() { return stalled && !parent?.aborted; },
+    get phase() { return phase; },
+    onChunk,
+    toError,
+    cleanup,
+  };
+}
+
+async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, firstTokenTimeoutMs, streamStallMs, _client }) {
   const m = CLAUDE[model] || CLAUDE['claude-opus-5-5'];
-  const client = anthropicClient(deps);
+  const client = _client || anthropicClient(deps);
+  const st = deps?.getSettings?.() || {};
+  let emitted = false;
+  const emit = (t, p) => {
+    if (/delta|block-start/.test(t)) emitted = true;
+    rawEmit?.(t, p);
+  };
   for (; ;) {
     const serverWeb = web && m.web && !state.compat;
     // Claude has its own server-side web_search/web_fetch; drop the client-side tool of the same
@@ -198,9 +283,15 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       p.cache_control = { type: 'ephemeral' };
       if (m.fallback) { p.betas = ['server-side-fallback-2026-07-01']; p.fallbacks = 'default'; }
     }
+    const watchdog = createStreamWatchdog({
+      signal,
+      firstTokenTimeoutMs: firstTokenTimeoutMs ?? st.firstTokenTimeoutMs ?? st.streamStallMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+      streamStallMs: streamStallMs ?? st.streamStallMs ?? DEFAULT_STREAM_STALL_MS,
+    });
     try {
-      const stream = client.beta.messages.stream(p, { signal });
+      const stream = client.beta.messages.stream(p, { signal: watchdog.signal });
       for await (const ev of stream) {
+        watchdog.onChunk();
         if (ev.type === 'content_block_start') {
           const b = ev.content_block;
           const payload = { index: ev.index, blockType: b.type, name: b.name, id: b.id };
@@ -217,12 +308,20 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       for (const b of msg.content) if (b.type === 'fallback') emit('notice', { message: `${b.from?.model} declined; continued on ${b.to?.model}.` });
       return { content: msg.content, model, stop_reason: msg.stop_reason, stop_details: msg.stop_details, usage: msg.usage || {} };
     } catch (err) {
-      if (!signal.aborted && err instanceof Anthropic.BadRequestError && !state.compat) {
+      if (watchdog.stalled) {
+        const se = watchdog.toError(model);
+        if (emitted) se.partialStream = true;
+        throw se;
+      }
+      if (emitted && err && typeof err === 'object') err.partialStream = true;
+      if (!signal?.aborted && !emitted && err instanceof anthropicSdk().BadRequestError && !state.compat) {
         state.compat = true;
         emit('notice', { message: 'The API rejected an advanced option; retrying in compatibility mode.' });
         continue;
       }
       throw err;
+    } finally {
+      watchdog.cleanup();
     }
   }
 }
@@ -235,7 +334,8 @@ const exhaustedUntil = new Map();
 function isCapacityError(e) {
   const msg = String(e?.message || e);
   return [0, 402, 408, 429, 500, 502, 503, 504, 529].includes(e?.status)
-    || /quota|rate.?limit|credits?|overloaded|busy|unavailable|cannot reach|ECONNREFUSED|timed? ?out|no response/i.test(msg);
+    || e?.code === 'ESTREAMSTALL'
+    || /quota|rate.?limit|credits?|overloaded|busy|unavailable|cannot reach|ECONNREFUSED|timed? ?out|no response|stream stalled/i.test(msg);
 }
 function cooldownMs(e) {
   return /daily|per.?day|credits?|\b402\b|quota/i.test(String(e?.message || e)) || e?.status === 402 ? 6 * 3600_000 : 2 * 60_000;
@@ -249,21 +349,41 @@ function isTransientError(e) {
   const msg = String(e?.message || e);
   if (/quota|daily|per.?day|credits?|billing|api.?key|unauthori[sz]ed|invalid/i.test(msg) || [400, 401, 402, 403, 404].includes(e?.status)) return false;
   return [408, 429, 500, 502, 503, 504, 529].includes(e?.status)
-    || /overloaded|temporarily|try again|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|terminated|timed? ?out|no response/i.test(msg);
+    || e?.code === 'ESTREAMSTALL'
+    || /overloaded|temporarily|try again|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|terminated|timed? ?out|no response|stream stalled/i.test(msg);
 }
 async function callWithRetry(opts) {
+  const st = opts.deps?.getSettings?.() || {};
+  const delays = Array.isArray(opts.retryDelays) ? opts.retryDelays : RETRY_DELAYS;
+  const budgetMs = Math.max(0, Number(opts.maxRetryBudgetMs ?? st.retryBudgetMs ?? DEFAULT_RETRY_BUDGET_MS));
+  const startedAt = Date.now();
+  const callFn = opts._callOne || callOne;
+
   for (let attempt = 0; ; attempt++) {
     let streamed = false;
-    const emit = (type, p) => { if (/delta|block-start/.test(type)) streamed = true; opts.emit?.(type, p); };
+    const emit = (type, p) => {
+      if (/delta|block-start/.test(type)) streamed = true;
+      opts.emit?.(type, p);
+    };
     try {
-      return await callOne({ ...opts, emit });
+      return await callFn({ ...opts, emit });
     } catch (e) {
-      if (opts.signal?.aborted || streamed || attempt >= RETRY_DELAYS.length || !isTransientError(e)) throw e;
-      const wait = RETRY_DELAYS[attempt];
-      opts.emit?.('notice', { message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${wait / 1000}s…` });
+      if (streamed && e && typeof e === 'object') e.partialStream = true;
+      const elapsed = Date.now() - startedAt;
+      const remainingBudget = budgetMs - elapsed;
+      const rawWait = attempt < delays.length ? delays[attempt] : Infinity;
+      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || remainingBudget <= 0 || rawWait > remainingBudget || !isTransientError(e)) {
+        throw e;
+      }
+      const wait = rawWait;
+      opts.emit?.('notice', { message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
       await new Promise((resolve) => {
-        const t = setTimeout(() => resolve(undefined), wait);
-        opts.signal?.addEventListener?.('abort', () => { clearTimeout(t); resolve(undefined); }, { once: true });
+        const onAbort = () => { clearTimeout(t); resolve(undefined); };
+        const t = setTimeout(() => {
+          opts.signal?.removeEventListener?.('abort', onAbort);
+          resolve(undefined);
+        }, wait);
+        opts.signal?.addEventListener?.('abort', onAbort, { once: true });
       });
       if (opts.signal?.aborted) throw e;
     }
@@ -283,7 +403,8 @@ async function callModel(opts) {
       if (!res.model) res.model = model;
       return res;
     } catch (e) {
-      if (opts.signal?.aborted || !isCapacityError(e) || last) throw e;
+      // Never fall back after partial content or tool_use blocks were already streamed to the caller
+      if (opts.signal?.aborted || e?.partialStream || !isCapacityError(e) || last) throw e;
       lastErr = e;
       exhaustedUntil.set(model, Date.now() + cooldownMs(e));
       opts.emit?.('notice', { message: `${model}: ${String(e.message).split('\n')[0].slice(0, 120)} — falling back to ${chain[i + 1]}.` });
@@ -293,22 +414,37 @@ async function callModel(opts) {
 }
 
 async function callOne(opts) {
+  const st = opts.deps?.getSettings?.() || {};
   if (providerOf(opts.model) === 'oai') {
-    return oai.streamTurn({ ...opts, settings: opts.deps.getSettings(), getKey: (id) => opts.deps.getProviderKey?.(id) });
+    return oai.streamTurn({
+      ...opts,
+      settings: st,
+      getKey: (id) => opts.deps.getProviderKey?.(id),
+      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
+      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
+      maxRetryBudgetMs: opts.maxRetryBudgetMs ?? st.retryBudgetMs,
+    });
   }
   if (providerOf(opts.model) === 'ollama') {
-    const st = opts.deps.getSettings();
     return ollama.streamTurn({
       ...opts,
       baseUrl: (st.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, ''),
       numCtx: ollama.effectiveCtx(opts.model, st.ollamaCtx || 16384),
       effort: opts.effort,
+      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
+      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
     });
   }
   if (providerOf(opts.model) === 'gemini') {
     const apiKey = opts.deps.getGeminiKey();
     if (!apiKey) throw Object.assign(new Error('No Gemini API key set. Open Settings and add one.'), { needsKey: true });
-    return gemini.streamTurn({ ...opts, apiKey });
+    return gemini.streamTurn({
+      ...opts,
+      apiKey,
+      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
+      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
+      maxRetryBudgetMs: opts.maxRetryBudgetMs ?? st.retryBudgetMs,
+    });
   }
   return anthropicTurn(opts);
 }
@@ -329,9 +465,9 @@ function friendlyError(err, model) {
   let msg = err?.message || String(err);
   if (providerOf(model) === 'oai') { const f = oai.friendly(err, model); if (f) return f; }
   if (providerOf(model) === 'ollama') { const f = ollama.friendly(err, model); if (f) return f; }
-  if (err instanceof Anthropic.AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };
-  if (err instanceof Anthropic.RateLimitError) return { message: 'Rate limited by the Anthropic API. Wait a moment and send again.' };
-  if (err instanceof Anthropic.APIConnectionError) return { message: 'Could not reach the Anthropic API. Check your internet connection.' };
+  if (err instanceof anthropicSdk().AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };
+  if (err instanceof anthropicSdk().RateLimitError) return { message: 'Rate limited by the Anthropic API. Wait a moment and send again.' };
+  if (err instanceof anthropicSdk().APIConnectionError) return { message: 'Could not reach the Anthropic API. Check your internet connection.' };
   if (providerOf(model) === 'gemini' && err?.status) {
     if (err.status === 429) return { message: msg };
     if (err.status === 401 || err.status === 403 || /API_KEY|API key/i.test(msg)) return { message: `The Gemini API key was rejected (HTTP ${err.status}: ${msg.slice(0, 200)}). Open Settings to update it.`, needsKey: true };
@@ -340,4 +476,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { TIERS, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

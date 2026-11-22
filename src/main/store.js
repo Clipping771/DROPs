@@ -56,11 +56,90 @@ const DEFAULTS = {
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
-function writeJson(file, data) {
+function readJsonWithBackup(file, fallback) {
+  if (fs.existsSync(file)) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* fall through to backup */ }
+  }
+  const bak = `${file}.bak`;
+  if (fs.existsSync(bak)) {
+    try {
+      const recovered = JSON.parse(fs.readFileSync(bak, 'utf8'));
+      if (recovered && typeof recovered === 'object') {
+        try { writeJson(file, recovered); } catch { /* best-effort restore */ }
+        return recovered;
+      }
+    } catch { /* corrupt backup too */ }
+  }
+  return fallback;
+}
+function writeJson(file, data, { pretty = false, backup = false } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const text = pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+  fs.writeFileSync(tmp, text, 'utf8');
+  if (backup && fs.existsSync(file)) {
+    try {
+      const existing = fs.readFileSync(file, 'utf8');
+      JSON.parse(existing); // never overwrite a good .bak with already-corrupted JSON
+      const bakTmp = `${file}.bak.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(bakTmp, existing, 'utf8');
+      fs.renameSync(bakTmp, `${file}.bak`);
+    } catch { /* ignore */ }
+  }
+  let lastErr;
+  for (let i = 0; i < 4; i++) {
+    try { fs.renameSync(tmp, file); return; }
+    catch (e) {
+      lastErr = e;
+      if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') break;
+      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (i + 1)); } catch { /* ignore */ }
+    }
+  }
+  try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  throw lastErr;
+}
+
+/**
+ * Serializes synchronous read-modify-write cycles on `targetFile` across async callbacks and processes
+ * via exclusive lockfile creation with stale-lock recovery.
+ * @template T
+ * @param {string} targetFile
+ * @param {() => T} fn
+ * @param {{ timeoutMs?: number, staleMs?: number }} [opts]
+ * @returns {T}
+ */
+function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } = {}) {
+  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+  const lockFile = `${targetFile}.lock`;
+  const start = Date.now();
+  const sleep = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* ignore */ } };
+  let acquired = false;
+  while (true) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      try { fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8'); } finally { fs.closeSync(fd); }
+      acquired = true;
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') break;
+      try {
+        const st = fs.statSync(lockFile);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockFile);
+          continue;
+        }
+      } catch { continue; }
+      if (Date.now() - start >= timeoutMs) break;
+      sleep(10 + Math.floor(Math.random() * 15));
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try { fs.unlinkSync(lockFile); } catch { /* ignore */ }
+    }
+  }
 }
 
 // Settings are read many times per agent step: keep the parsed file and re-read it only when it
@@ -71,11 +150,13 @@ function readSettingsFile() {
   let stamp = 'none';
   try { const st = fs.statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* no file yet */ }
   if (!settingsCache || settingsCache.file !== file || settingsCache.stamp !== stamp) {
-    settingsCache = { file, stamp, saved: stamp === 'none' ? {} : readJson(file, {}) };
+    const hasBak = fs.existsSync(`${file}.bak`);
+    const saved = stamp === 'none' && !hasBak ? {} : readJsonWithBackup(file, {});
+    settingsCache = { file, stamp, saved };
   }
   return structuredClone(settingsCache.saved);
 }
-function writeSettingsFile(data) { writeJson(settingsFile(), data); settingsCache = null; }
+function writeSettingsFile(data) { writeJson(settingsFile(), data, { backup: true }); settingsCache = null; }
 
 function getSettingsRaw() {
   const saved = readSettingsFile();
@@ -98,11 +179,12 @@ function getSettings() {
     providers[id] = { enabled, hasKey: stored || env, fromEnv: !stored && env };
   }
   const anyOai = Object.entries(providers).some(([id, p]) => p.enabled && id !== 'lmstudio');
-  // Without an OS key store (e.g. Linux with no keyring) keys are only base64-encoded on disk: say so.
+  // Without an OS key store (e.g. Linux with no keyring) keys are encrypted with a local key file instead
+  // ("loc:"); legacy "raw:" values are plain base64. Either way the UI says the OS key store was not used.
   const stored = [apiKeyEnc, geminiKeyEnc, ...Object.values(providerKeysEnc || {})].filter(Boolean);
   const keyStoreAvailable = safeStorage ? asyncKeyStore !== false : true;
   return {
-    ...pub, keyStoreAvailable, plainKeysSaved: stored.some((k) => String(k).startsWith('raw:')), plainKeyFile: plainKeyFile(), hasAnthropic, hasGemini, providers, hasKey: hasAnthropic || hasGemini || anyOai,
+    ...pub, keyStoreAvailable, plainKeysSaved: stored.some((k) => String(k).startsWith('raw:') || String(k).startsWith('loc:')), plainKeyFile: plainKeyFile(), hasAnthropic, hasGemini, providers, hasKey: hasAnthropic || hasGemini || anyOai,
     keyFromEnv: !apiKeyEnc && !!process.env.ANTHROPIC_API_KEY,
     geminiFromEnv: !geminiKeyEnc && !!geminiEnv(),
   };
@@ -112,15 +194,90 @@ function getSettings() {
 // same ("v10" on Windows), so older saved keys and the headless CLI keep working. The synchronous calls
 // below are only a fallback for code that runs before init.
 let asyncKeyStore = null; // true / false once init has asked the OS key store
+// Without an OS key store (e.g. Linux with no keyring) the OS cannot protect a key. Instead of writing it
+// back to front (base64, trivially reversible), encrypt it with a random 256-bit key kept in a file only
+// the user can read (0600). This is weaker than an OS key store, but far better than plaintext, and it is
+// marked "loc:" so the UI can still warn that the OS key store was not used.
+const restrictedPaths = new Set();
+/**
+ * Applies restrictive owner-only permissions (POSIX 0600/0700; Windows NTFS ACL inheritance removal
+ * granting access only to the current user, SYSTEM, and Administrators).
+ */
+function restrictFilePermissions(targetPath, { isDir = false, force = false } = {}) {
+  if (!targetPath || !fs.existsSync(targetPath)) return false;
+  let st;
+  try { st = fs.statSync(targetPath); } catch { return false; }
+  const mode = isDir ? 0o700 : 0o600;
+  try {
+    fs.chmodSync(targetPath, mode);
+  } catch {
+    if (process.platform !== 'win32') return false;
+  }
+  if (process.platform !== 'win32') return true;
+  const cacheKey = `${isDir ? 'd' : 'f'}:${path.resolve(targetPath).toLowerCase()}:${st.birthtimeMs}:${st.ino}`;
+  if (!force && restrictedPaths.has(cacheKey)) return true;
+  try {
+    let user = '';
+    try { user = os.userInfo().username; } catch { /* fallback below */ }
+    if (!user) user = process.env.USERNAME || '';
+    if (!user) return false;
+    const perm = isDir ? '(OI)(CI)F' : 'F';
+    execFileSync('icacls.exe', [
+      targetPath,
+      '/inheritance:r',
+      '/grant:r',
+      `${user}:${perm}`,
+      `*S-1-5-18:${perm}`,
+      `*S-1-5-32-544:${perm}`,
+    ], { windowsHide: true, stdio: 'ignore', timeout: 8000, env: require('./shell').scrubEnv() });
+    restrictedPaths.add(cacheKey);
+    if (restrictedPaths.size > 256) restrictedPaths.delete(restrictedPaths.keys().next().value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let localKeyCache = null; // { file, key }
+function localEncKey() {
+  const f = path.join(dir(), '.key');
+  if (localKeyCache && localKeyCache.file === f && fs.existsSync(f)) return localKeyCache.key;
+  let key = null;
+  try {
+    if (fs.existsSync(f)) {
+      if (!restrictFilePermissions(f, { isDir: false })) return null;
+      const k = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'base64');
+      if (k.length === 32) { localKeyCache = { file: f, key: k }; return k; }
+    }
+    const k = crypto.randomBytes(32);
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f, k.toString('base64'), { mode: 0o600 });
+    if (!restrictFilePermissions(f, { isDir: false, force: true })) {
+      try { fs.rmSync(f, { force: true }); } catch { /* ignore */ }
+      return null;
+    }
+    key = k;
+  } catch { /* no local key: fall back to base64 below */ }
+  localKeyCache = { file: f, key };
+  return key;
+}
+function encryptLocal(v) {
+  const k = localEncKey();
+  if (!k) return 'raw:' + Buffer.from(v).toString('base64');
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', k, iv);
+  const ct = Buffer.concat([c.update(String(v), 'utf8'), c.final()]);
+  return 'loc:' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
+}
 const encrypt = (v) => (safeStorage && (asyncKeyStore ?? safeStorage.isEncryptionAvailable?.())
   ? 'enc:' + safeStorage.encryptString(v).toString('base64')
-  : 'raw:' + Buffer.from(v).toString('base64'));
+  : encryptLocal(v));
 async function encryptAsync(v) {
   // Not asked at start (nothing was saved yet): ask now, when the user saves a key.
   if (asyncKeyStore === null && safeStorage?.isAsyncEncryptionAvailable) asyncKeyStore = !!(await safeStorage.isAsyncEncryptionAvailable());
   if (safeStorage?.encryptStringAsync && asyncKeyStore) {
     const enc = 'enc:' + (await safeStorage.encryptStringAsync(v)).toString('base64');
-    decrypted.set(enc, v);
+    cacheDecrypted(enc, v);
     return enc;
   }
   return encrypt(v);
@@ -137,30 +294,57 @@ async function init() {
   asyncKeyStore = !!(await safeStorage.isAsyncEncryptionAvailable());
   if (!asyncKeyStore) return;
   const s = getSettingsRaw();
-  let changed = false;
-  const open = async (enc) => {
+  const updates = {};
+  let providerUpdates = null;
+  const open = async (enc, field, provId) => {
     if (!enc || !enc.startsWith('enc:') || decrypted.has(enc)) return enc;
     try {
       const r = await safeStorage.decryptStringAsync(Buffer.from(enc.slice(4), 'base64'));
-      decrypted.set(enc, r.result);
+      cacheDecrypted(enc, r.result);
       // The OS rotated its key: store the value again under the new one.
-      if (r.shouldReEncrypt) { changed = true; return encryptAsync(r.result); }
+      if (r.shouldReEncrypt) {
+        const next = await encryptAsync(r.result);
+        if (provId) {
+          providerUpdates = providerUpdates || {};
+          providerUpdates[provId] = { prev: enc, next };
+        } else {
+          updates[field] = { prev: enc, next };
+        }
+        return next;
+      }
     } catch { /* unreadable here (another account or machine): treated as missing */ }
     return enc;
   };
-  if (s.apiKeyEnc) s.apiKeyEnc = await open(s.apiKeyEnc);
-  if (s.geminiKeyEnc) s.geminiKeyEnc = await open(s.geminiKeyEnc);
-  for (const id of Object.keys(s.providerKeysEnc || {})) s.providerKeysEnc[id] = await open(s.providerKeysEnc[id]);
+  await open(s.apiKeyEnc, 'apiKeyEnc');
+  await open(s.geminiKeyEnc, 'geminiKeyEnc');
+  for (const id of Object.keys(s.providerKeysEnc || {})) await open(s.providerKeysEnc[id], null, id);
   // An OpenRouter key kept in a plain-text file (~/.h2o/openrouter.key, an older way to give the key) is
   // copied into the encrypted store, so the file can be deleted. Settings keeps warning while it exists.
   const legacy = plainKeyFile();
   if (legacy && !(s.providerKeysEnc || {}).openrouter) {
     try {
       const k = fs.readFileSync(legacy, 'utf8').trim();
-      if (k) { s.providerKeysEnc = { ...(s.providerKeysEnc || {}), openrouter: await encryptAsync(k) }; changed = true; }
+      if (k) {
+        const next = await encryptAsync(k);
+        providerUpdates = providerUpdates || {};
+        providerUpdates.openrouter = { prev: undefined, next };
+      }
     } catch { /* unreadable: left alone */ }
   }
-  if (changed) writeSettingsFile(s);
+  if (Object.keys(updates).length || providerUpdates) {
+    const fresh = readSettingsFile();
+    let apply = false;
+    for (const [k, { prev, next }] of Object.entries(updates)) {
+      if (fresh[k] === prev) { fresh[k] = next; apply = true; }
+    }
+    if (providerUpdates) {
+      fresh.providerKeysEnc = { ...(fresh.providerKeysEnc || {}) };
+      for (const [id, { prev, next }] of Object.entries(providerUpdates)) {
+        if (fresh.providerKeysEnc[id] === prev) { fresh.providerKeysEnc[id] = next; apply = true; }
+      }
+    }
+    if (apply) writeSettingsFile(fresh);
+  }
 }
 /** The plain-text OpenRouter key file, when it exists. */
 function plainKeyFile() {
@@ -181,7 +365,7 @@ function getOsCryptKey() {
     if (raw.subarray(0, 5).toString('ascii') !== 'DPAPI') return null;
     const dpapiB64 = raw.subarray(5).toString('base64');
     const ps = `Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String('${dpapiB64}'), $null, 'CurrentUser'))`;
-    const keyB64 = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8' }).trim();
+    const keyB64 = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8', env: require('./shell').scrubEnv() }).trim();
     if (keyB64) cachedOsCryptKey = Buffer.from(keyB64, 'base64');
   } catch { cachedOsCryptKey = null; }
   return cachedOsCryptKey;
@@ -189,16 +373,38 @@ function getOsCryptKey() {
 // A key that can no longer be decrypted (e.g. data copied from another Windows account)
 // is treated as missing, so the app keeps working and asks for it again.
 // Decrypting goes through the OS key store; the same stored value always gives the same key.
+const MAX_DECRYPTED = 64;
 const decrypted = new Map();
+function cacheDecrypted(enc, v) {
+  if (!enc || v == null) return;
+  decrypted.delete(enc);
+  decrypted.set(enc, v);
+  while (decrypted.size > MAX_DECRYPTED) {
+    decrypted.delete(decrypted.keys().next().value);
+  }
+}
+function uncacheDecrypted(enc) { if (enc) decrypted.delete(enc); }
 const decrypt = (enc) => {
-  if (decrypted.has(enc)) return decrypted.get(enc);
+  if (decrypted.has(enc)) {
+    const v = decrypted.get(enc);
+    decrypted.delete(enc);
+    decrypted.set(enc, v);
+    return v;
+  }
   const v = decryptRaw(enc);
-  if (v != null) decrypted.set(enc, v);
+  if (v != null) cacheDecrypted(enc, v);
   return v;
 };
 const decryptRaw = (enc) => {
   try {
     const buf = Buffer.from(enc.slice(4), 'base64');
+    if (enc.startsWith('loc:')) {
+      const k = localEncKey();
+      if (!k) return null;
+      const decipher = crypto.createDecipheriv('aes-256-gcm', k, buf.subarray(0, 12));
+      decipher.setAuthTag(buf.subarray(12, 28));
+      return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
+    }
     if (!enc.startsWith('enc:')) return buf.toString();
     // In the app every saved key was decrypted by init; this is the fallback before init and in the CLI.
     if (safeStorage && !(process.platform === 'win32' && buf.subarray(0, 3).toString('ascii') === 'v10') && safeStorage.isEncryptionAvailable?.()) return safeStorage.decryptString(buf);
@@ -218,10 +424,25 @@ function setSettings(patch, enc = {}) {
   Object.assign(s, rest);
   if (providerKeys) {
     s.providerKeysEnc = { ...(s.providerKeysEnc || {}) };
-    for (const [id, k] of Object.entries(providerKeys)) { if (k) s.providerKeysEnc[id] = enc.providerKeys?.[id] || encrypt(k); else delete s.providerKeysEnc[id]; }
+    for (const [id, k] of Object.entries(providerKeys)) {
+      const prev = s.providerKeysEnc[id];
+      const next = k ? enc.providerKeys?.[id] || encrypt(k) : null;
+      if (prev && prev !== next) uncacheDecrypted(prev);
+      if (next) s.providerKeysEnc[id] = next; else delete s.providerKeysEnc[id];
+    }
   }
-  if (apiKey !== undefined) s.apiKeyEnc = apiKey ? enc.apiKey || encrypt(apiKey) : null;
-  if (geminiKey !== undefined) s.geminiKeyEnc = geminiKey ? enc.geminiKey || encrypt(geminiKey) : null;
+  if (apiKey !== undefined) {
+    const prev = s.apiKeyEnc;
+    const next = apiKey ? enc.apiKey || encrypt(apiKey) : null;
+    if (prev && prev !== next) uncacheDecrypted(prev);
+    s.apiKeyEnc = next;
+  }
+  if (geminiKey !== undefined) {
+    const prev = s.geminiKeyEnc;
+    const next = geminiKey ? enc.geminiKey || encrypt(geminiKey) : null;
+    if (prev && prev !== next) uncacheDecrypted(prev);
+    s.geminiKeyEnc = next;
+  }
   writeSettingsFile(s);
   return getSettings();
 }
@@ -256,7 +477,7 @@ function getProviderKey(id) {
       try {
         const k = fs.readFileSync(keyFile, 'utf8').trim();
         if (k) return k;
-      } catch {}
+      } catch { }
     }
   }
   return null;
@@ -308,9 +529,14 @@ function readIndex() {
   return indexCache;
 }
 let indexTimer = null;
+function flushIndex() {
+  clearTimeout(indexTimer);
+  indexTimer = null;
+  try { if (indexCache) writeJson(indexCache.file, { entries: indexCache.entries }); } catch { /* rebuilt next time */ }
+}
 function writeIndexSoon() {
   clearTimeout(indexTimer);
-  indexTimer = setTimeout(() => { try { if (indexCache) writeJson(indexCache.file, { entries: indexCache.entries }); } catch { /* rebuilt next time */ } }, 300);
+  indexTimer = setTimeout(flushIndex, 300);
   indexTimer.unref?.();
 }
 
@@ -320,15 +546,43 @@ function writeIndexSoon() {
 const blobsDir = () => path.join(sessionsDir(), 'blobs');
 const blobFile = (hash) => path.join(blobsDir(), `${hash.replace(/[^a-f0-9]/g, '')}.txt`);
 const BLOB_MIN = 256; // short contents stay inline
-const blobHashes = new Map(); // content -> hash, for contents already written (bounded)
+const MAX_BLOB_CACHE = 500;
+const MAX_BLOB_CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_CACHED_BLOB_LEN = 256 * 1024;
+const blobHashes = new Map(); // content -> { hash, bytes } (bounded LRU)
+let blobHashesBytes = 0;
+function deleteCachedBlob(key) {
+  const entry = blobHashes.get(key);
+  if (!entry) return;
+  blobHashes.delete(key);
+  blobHashesBytes = Math.max(0, blobHashesBytes - (entry.bytes || 0));
+}
 function putBlob(text) {
-  let hash = blobHashes.get(text);
-  if (hash) return hash;
-  hash = crypto.createHash('sha256').update(text).digest('hex');
+  const hit = blobHashes.get(text);
+  const fKnown = hit ? blobFile(hit.hash) : null;
+  if (hit && fKnown && fs.existsSync(fKnown)) {
+    blobHashes.delete(text);
+    blobHashes.set(text, hit);
+    return hit.hash;
+  }
+  if (hit) deleteCachedBlob(text);
+  const hash = crypto.createHash('sha256').update(text).digest('hex');
   const f = blobFile(hash);
-  if (!fs.existsSync(f)) { fs.mkdirSync(blobsDir(), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, text, 'utf8'); fs.renameSync(tmp, f); }
-  if (blobHashes.size > 2000) blobHashes.clear();
-  blobHashes.set(text, hash);
+  if (!fs.existsSync(f)) {
+    fs.mkdirSync(blobsDir(), { recursive: true });
+    const tmp = `${f}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, text, 'utf8');
+    try { fs.renameSync(tmp, f); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } throw e; }
+  }
+  if (text.length <= MAX_CACHED_BLOB_LEN) {
+    blobHashes.set(text, { hash, bytes: text.length });
+    blobHashesBytes += text.length;
+    while (blobHashes.size > MAX_BLOB_CACHE || blobHashesBytes > MAX_BLOB_CACHE_BYTES) {
+      const oldest = blobHashes.keys().next().value;
+      if (oldest === undefined) break;
+      deleteCachedBlob(oldest);
+    }
+  }
   return hash;
 }
 function getBlob(hash) { try { return fs.readFileSync(blobFile(hash), 'utf8'); } catch { return null; } }
@@ -397,11 +651,15 @@ function gcBlobs() {
     for (const m of raw.matchAll(/"\$blob":"([a-f0-9]{64})"/g)) used.add(m[1]);
   }
   let removed = 0;
+  const deleted = new Set();
   const cutoff = Date.now() - 3600_000; // a blob written in the last hour may belong to a session not saved yet
   for (const n of names) {
     const hash = n.replace(/\.txt$/, '');
     if (used.has(hash) || !/^[a-f0-9]{64}\.txt$/.test(n)) continue;
-    try { if (fs.statSync(path.join(blobsDir(), n)).mtimeMs < cutoff) { fs.rmSync(path.join(blobsDir(), n)); removed++; } } catch { /* in use */ }
+    try { if (fs.statSync(path.join(blobsDir(), n)).mtimeMs < cutoff) { fs.rmSync(path.join(blobsDir(), n)); deleted.add(hash); removed++; } } catch { /* in use */ }
+  }
+  if (deleted.size) {
+    for (const [k, v] of [...blobHashes.entries()]) if (deleted.has(v.hash)) deleteCachedBlob(k);
   }
   return removed;
 }
@@ -473,7 +731,8 @@ async function searchSessions(query) {
 }
 
 function getModelStats() {
-  return readJson(modelStatsFile(), {});
+  const f = modelStatsFile();
+  return fs.existsSync(f) ? readJsonWithBackup(f, {}) : {};
 }
 
 /**
@@ -483,20 +742,23 @@ function getModelStats() {
 function recordModelOutcome({ model, category = '', passed, cost = 0, seconds = 0 } = {}) {
   if (!model || model === 'auto' || model === 'fake') return;
   try {
-    const stats = getModelStats();
-    const bump = (key) => {
-      const cur = stats[key] || { total: 0, passed: 0, totalCost: 0, totalSeconds: 0, updatedAt: 0 };
-      cur.total = (cur.total || 0) + 1;
-      if (passed) cur.passed = (cur.passed || 0) + 1;
-      cur.totalCost = Math.round(((cur.totalCost || 0) + (Number(cost) || 0)) * 1e6) / 1e6;
-      cur.totalSeconds = Math.round((cur.totalSeconds || 0) + (Number(seconds) || 0));
-      cur.updatedAt = Date.now();
-      stats[key] = cur;
-    };
-    bump(model);
-    if (category) bump(`${model}::${category}`);
-    writeJson(modelStatsFile(), stats);
+    const f = modelStatsFile();
+    withFileLockSync(f, () => {
+      const stats = fs.existsSync(f) ? readJsonWithBackup(f, {}) : {};
+      const bump = (key) => {
+        const cur = stats[key] || { total: 0, passed: 0, totalCost: 0, totalSeconds: 0, updatedAt: 0 };
+        cur.total = (cur.total || 0) + 1;
+        if (passed) cur.passed = (cur.passed || 0) + 1;
+        cur.totalCost = Math.round(((cur.totalCost || 0) + (Number(cost) || 0)) * 1e6) / 1e6;
+        cur.totalSeconds = Math.round((cur.totalSeconds || 0) + (Number(seconds) || 0));
+        cur.updatedAt = Date.now();
+        stats[key] = cur;
+      };
+      bump(model);
+      if (category) bump(`${model}::${category}`);
+      writeJson(f, stats, { backup: true });
+    });
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, addRecentProject, newSession, saveSession, loadSession, deleteSession, listSessions, searchSessions, getModelStats, recordModelOutcome };
+module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, addRecentProject, newSession, saveSession, loadSession, deleteSession, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

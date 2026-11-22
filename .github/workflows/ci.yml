@@ -1,3 +1,5 @@
+# Checks every push and pull request: syntax and type checks, lint, environment-independent tests,
+# UI tests, and isolated interactive Windows desktop tests.
 name: DROPs Cross-Platform CI
 
 on:
@@ -6,6 +8,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -13,6 +18,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,5 +26,97 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: npm run check
       - run: npm run lint
-      - run: node --import ./tests/setup.js --test tests/features.test.js tests/guards.test.js tests/security.test.js tests/security-attack-suite.test.js
+      - run: npm run typecheck
+      - run: npm audit --omit=dev --audit-level=high
+      - run: node scripts/smoke-packaged.js --config-only
+      # Environment-independent suite (33 of 34 test files); Linux runners use a virtual X display.
+      - name: Environment-independent test suite (test:ci)
+        id: unit
+        shell: bash
+        run: |
+          set -o pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ci 2>&1 | tee test.log
+          else
+            npm run test:ci 2>&1 | tee test.log
+          fi
+      - name: Show test suite failures
+        if: failure() && steps.unit.outcome == 'failure'
+        shell: bash
+        run: node scripts/ci-annotate.js test.log "Test suite (${{ runner.os }})"
+      # The window itself: composer, sessions, settings, approvals (Electron, driven by Playwright).
+      - name: UI tests
+        id: ui
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ui 2>&1 | tee ui-test.log
+          else
+            npm run test:ui 2>&1 | tee ui-test.log
+          fi
+      - name: Show UI test failures
+        if: failure() && steps.ui.outcome == 'failure'
+        shell: bash
+        run: node scripts/ci-annotate.js ui-test.log "UI test (${{ runner.os }})"
+
+  desktop-windows:
+    name: Interactive Windows Desktop Tests (Environment-Dependent)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Verify unlocked interactive Windows desktop session
+        id: deskcheck
+        shell: pwsh
+        run: |
+          $code = @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class DeskProbe {
+            [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+            [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+          }
+          '@
+          Add-Type -TypeDefinition $code
+          $desk = [DeskProbe]::OpenInputDesktop(0, $false, 0x0001)
+          $fg = [DeskProbe]::GetForegroundWindow()
+          $locked = (Get-Process -Name LockApp -ErrorAction SilentlyContinue | Measure-Object).Count
+          if ($desk -ne [IntPtr]::Zero) { [DeskProbe]::CloseDesktop($desk) | Out-Null }
+          Write-Output "InputDesktop=$desk ForegroundHWND=$fg LockApp=$locked"
+          if ($desk -eq [IntPtr]::Zero -or $fg -eq [IntPtr]::Zero -or $locked -gt 0) {
+            "::error::Interactive Windows desktop unavailable (environment-unavailable): InputDesktop=$desk ForegroundHWND=$fg LockApp=$locked" | Out-Host
+            "### Interactive Windows Desktop Tests: Environment Unavailable" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "- **Status:** Failed (environment-unavailable — no unlocked interactive input desktop / foreground window)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+      - name: Interactive desktop test suite (test:desktop)
+        id: desktop
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:desktop 2>&1 | tee desktop-test.log
+      - name: Report interactive desktop test summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Interactive Windows Desktop Tests (Environment-Dependent)"
+            echo "- **Suite:** \`npm run test:desktop\` (\`tests/desktop.test.js\`)"
+            echo "- **Desktop Check:** ${{ steps.deskcheck.outcome }}"
+            echo "- **Test Outcome:** ${{ steps.desktop.outcome }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Show desktop test failures
+        if: failure() && steps.desktop.outcome == 'failure'
+        shell: bash
+        run: node scripts/ci-annotate.js desktop-test.log "Desktop tests (Windows)"

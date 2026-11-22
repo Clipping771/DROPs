@@ -21,8 +21,13 @@ public static class DropsDesk {
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
   [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
   [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
 
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -38,6 +43,7 @@ public static class DropsDesk {
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
   [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -47,8 +53,41 @@ public static class DropsDesk {
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
   static List<AutomationElement> nodes = new List<AutomationElement>();
   static IntPtr nodesWindow = IntPtr.Zero;
+  static bool escLatched = false;
 
-  public static void Init() { try { SetProcessDPIAware(); } catch { } }
+  static void PollEsc() { if ((GetAsyncKeyState(0x1B) & 1) != 0) escLatched = true; }
+  static uint LastInputTick() {
+    var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+    return GetLastInputInfo(ref lii) ? lii.dwTime : 0u;
+  }
+  static POINT CurrentCursor() { POINT p; GetCursorPos(out p); return p; }
+  static POINT MoveCursor(int x, int y) {
+    SetCursorPos(x, y);
+    POINT p = CurrentCursor();
+    if (Math.Abs(p.X - x) > 2 || Math.Abs(p.Y - y) > 2) {
+      SetCursorPos(x, y);
+      Thread.Sleep(15);
+      p = CurrentCursor();
+    }
+    return p;
+  }
+  static bool SpecHasEsc(string spec) {
+    foreach (var combo in spec.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
+      foreach (var p in combo.Split('+')) {
+        var k = p.Trim().ToLowerInvariant();
+        if (k == "esc" || k == "escape") return true;
+      }
+    }
+    return false;
+  }
+
+  public static void Init() {
+    try {
+      if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();
+    } catch {
+      try { SetProcessDPIAware(); } catch { }
+    }
+  }
 
   /** One request (a JSON line) in, one JSON line out. Never throws. */
   public static string Run(string line) {
@@ -74,17 +113,20 @@ public static class DropsDesk {
       case "windows": r["windows"] = Windows(); break;
       case "info": r["window"] = Info(H(q)); break;
       case "state": {
-        POINT p; GetCursorPos(out p);
+        POINT p = CurrentCursor();
         r["cursor"] = new[] { p.X, p.Y };
-        // Low bit: Esc was pressed since the last call.
-        r["esc"] = (GetAsyncKeyState(0x1B) & 1) != 0;
+        PollEsc();
+        bool consumeEsc = !q.ContainsKey("consumeEsc") || Convert.ToBoolean(q["consumeEsc"]);
+        r["esc"] = escLatched;
+        if (consumeEsc) escLatched = false;
+        r["inputTick"] = LastInputTick();
         var fg = GetForegroundWindow(); r["foreground"] = Info(fg);
         break;
       }
       case "focus": r["focused"] = Focus(H(q)); r["window"] = Info(H(q)); break;
       case "shot": {
-        var h = H(q); int max = I(q, "max", 1280); double scale;
-        var bmp = Capture(h, out scale, max);
+        var h = H(q); int max = I(q, "max", 1280); double scale; RECT rc;
+        var bmp = Capture(h, out scale, out rc, max);
         using (var ms = new MemoryStream()) {
           if (S(q, "format") == "jpeg") {
             var enc = Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.MimeType == "image/jpeg");
@@ -94,6 +136,7 @@ public static class DropsDesk {
           r["data"] = Convert.ToBase64String(ms.ToArray());
         }
         r["width"] = bmp.Width; r["height"] = bmp.Height; r["scale"] = scale;
+        r["rect"] = new[] { rc.L, rc.T, rc.R, rc.B };
         r["hash"] = Hash(bmp); bmp.Dispose();
         break;
       }
@@ -122,26 +165,54 @@ public static class DropsDesk {
       }
       case "click": {
         int x = I(q, "x", 0), y = I(q, "y", 0); string b = S(q, "button") ?? "left"; int n = I(q, "count", 1);
-        SetCursorPos(x, y); Thread.Sleep(40);
+        MoveCursor(x, y); Thread.Sleep(40);
         uint down = b == "right" ? 0x0008u : b == "middle" ? 0x0020u : 0x0002u, up = down << 1;
         for (int i = 0; i < n; i++) { Mouse(down, 0); Mouse(up, 0); Thread.Sleep(60); }
-        r["cursor"] = new[] { x, y };
+        POINT cur = CurrentCursor();
+        r["cursor"] = new[] { cur.X, cur.Y };
+        r["targetCursor"] = new[] { x, y };
+        r["inputTick"] = LastInputTick();
         break;
       }
       case "drag": {
         int x = I(q, "x", 0), y = I(q, "y", 0), x2 = I(q, "x2", 0), y2 = I(q, "y2", 0);
-        SetCursorPos(x, y); Thread.Sleep(40); Mouse(0x0002, 0);
+        MoveCursor(x, y); Thread.Sleep(40); Mouse(0x0002, 0);
         for (int i = 1; i <= 10; i++) { SetCursorPos(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10); Thread.Sleep(25); }
-        Mouse(0x0004, 0); r["cursor"] = new[] { x2, y2 };
+        MoveCursor(x2, y2); Mouse(0x0004, 0);
+        POINT cur = CurrentCursor();
+        r["cursor"] = new[] { cur.X, cur.Y };
+        r["targetCursor"] = new[] { x2, y2 };
+        r["inputTick"] = LastInputTick();
         break;
       }
       case "scroll": {
-        SetCursorPos(I(q, "x", 0), I(q, "y", 0)); Thread.Sleep(30);
-        Mouse(0x0800, (uint)(-I(q, "amount", 3) * 120)); r["cursor"] = new[] { I(q, "x", 0), I(q, "y", 0) };
+        int x = I(q, "x", 0), y = I(q, "y", 0);
+        MoveCursor(x, y); Thread.Sleep(30);
+        Mouse(0x0800, (uint)(-I(q, "amount", 3) * 120));
+        POINT cur = CurrentCursor();
+        r["cursor"] = new[] { cur.X, cur.Y };
+        r["targetCursor"] = new[] { x, y };
+        r["inputTick"] = LastInputTick();
         break;
       }
-      case "type": TypeText(S(q, "text") ?? ""); break;
-      case "keys": Keys(S(q, "keys") ?? ""); GetAsyncKeyState(0x1B); break;
+      case "type": {
+        TypeText(S(q, "text") ?? "");
+        PollEsc();
+        POINT cur = CurrentCursor();
+        r["cursor"] = new[] { cur.X, cur.Y };
+        r["inputTick"] = LastInputTick();
+        break;
+      }
+      case "keys": {
+        string spec = S(q, "keys") ?? "";
+        Keys(spec);
+        if (SpecHasEsc(spec)) { GetAsyncKeyState(0x1B); escLatched = false; }
+        else PollEsc();
+        POINT cur = CurrentCursor();
+        r["cursor"] = new[] { cur.X, cur.Y };
+        r["inputTick"] = LastInputTick();
+        break;
+      }
       case "launch": {
         var psi = new ProcessStartInfo(S(q, "app")) { UseShellExecute = true };
         var a = S(q, "args"); if (!string.IsNullOrEmpty(a)) psi.Arguments = a;
@@ -186,16 +257,38 @@ public static class DropsDesk {
   }
   static bool Focus(IntPtr h) {
     if (IsIconic(h)) { ShowWindow(h, 9); Thread.Sleep(200); }
-    if (GetForegroundWindow() == h) return true;
-    // Windows only lets a program bring a window forward right after input: a lone Alt tap allows it.
-    Key(0x12, false); Key(0x12, true);
-    SetForegroundWindow(h); Thread.Sleep(150);
-    return GetForegroundWindow() == h;
+    if (GetForegroundWindow() == h) { BringWindowToTop(h); Thread.Sleep(30); return true; }
+    uint curTid = GetCurrentThreadId();
+    uint dummy;
+    uint fgTid = 0;
+    IntPtr fg = GetForegroundWindow();
+    if (fg != IntPtr.Zero) fgTid = GetWindowThreadProcessId(fg, out dummy);
+    uint targetTid = GetWindowThreadProcessId(h, out dummy);
+    bool attachedFg = false, attachedTarget = false;
+    try {
+      if (fgTid != 0 && fgTid != curTid) attachedFg = AttachThreadInput(curTid, fgTid, true);
+      if (targetTid != 0 && targetTid != curTid && targetTid != fgTid) attachedTarget = AttachThreadInput(curTid, targetTid, true);
+      BringWindowToTop(h);
+      SetForegroundWindow(h);
+    } finally {
+      if (attachedTarget) AttachThreadInput(curTid, targetTid, false);
+      if (attachedFg) AttachThreadInput(curTid, fgTid, false);
+    }
+    for (int i = 0; i < 10 && GetForegroundWindow() != h; i++) Thread.Sleep(25);
+    if (GetForegroundWindow() != h) {
+      // Windows only lets a program bring a window forward right after input: a lone Alt tap allows it.
+      Key(0x12, false); Key(0x12, true);
+      BringWindowToTop(h);
+      SetForegroundWindow(h);
+      for (int i = 0; i < 12 && GetForegroundWindow() != h; i++) Thread.Sleep(25);
+    }
+    if (GetForegroundWindow() == h) { Thread.Sleep(40); return true; }
+    return false;
   }
 
   // ---------- screenshots of one window ----------
-  static Bitmap Capture(IntPtr h, out double scale, int max) {
-    RECT rc; GetWindowRect(h, out rc); int w = Math.Max(1, rc.R - rc.L), ht = Math.Max(1, rc.B - rc.T);
+  static Bitmap Capture(IntPtr h, out double scale, out RECT rc, int max) {
+    GetWindowRect(h, out rc); int w = Math.Max(1, rc.R - rc.L), ht = Math.Max(1, rc.B - rc.T);
     var full = new Bitmap(w, ht, PixelFormat.Format32bppArgb);
     using (var g = Graphics.FromImage(full)) {
       var dc = g.GetHdc(); bool ok = PrintWindow(h, dc, 2); g.ReleaseHdc(dc);

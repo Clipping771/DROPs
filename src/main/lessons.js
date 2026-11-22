@@ -22,17 +22,15 @@ function file() {
 
 function load() {
   try {
-    const data = JSON.parse(fs.readFileSync(file(), 'utf8'));
-    return Array.isArray(data.lessons) ? data.lessons.filter((l) => l && typeof l.text === 'string') : [];
+    const f = file();
+    if (!fs.existsSync(f)) return [];
+    const data = require('./store').readJsonWithBackup(f, { version: 1, lessons: [] });
+    return Array.isArray(data?.lessons) ? data.lessons.filter((l) => l && typeof l.text === 'string') : [];
   } catch { return []; }
 }
 
 function save(lessons) {
-  const f = file();
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  const tmp = f + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ version: 1, lessons }, null, 2));
-  fs.renameSync(tmp, f);
+  require('./store').writeJson(file(), { version: 1, lessons }, { pretty: true, backup: true });
 }
 
 /** Words that identify a lesson, so near-duplicates merge instead of piling up. */
@@ -58,21 +56,23 @@ const score = (l) => (l.count || 1) * 2 + (l.source === 'agent' ? 1 : 0) + Math.
 function add(text, source = 'agent', context = '') {
   const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
   if (clean.length < 12) throw new Error('A lesson needs a short, specific sentence (what to do or avoid, and when).');
-  const lessons = load();
-  const key = keyOf(clean);
-  const now = Date.now();
-  let hit = lessons.find((l) => similar(keyOf(l.text), key));
-  if (hit) {
-    hit.count = (hit.count || 1) + 1; hit.last = now;
-    // The agent's own wording is usually more specific than an automatic note: prefer it.
-    if (source === 'agent' && hit.source === 'auto') { hit.text = clean; hit.source = 'agent'; }
-  } else {
-    hit = { text: clean, source, context: String(context || '').slice(0, 80), count: 1, first: now, last: now };
-    lessons.push(hit);
-  }
-  lessons.sort((a, b) => score(b) - score(a));
-  save(lessons.slice(0, MAX_LESSONS));
-  return hit;
+  return require('./store').withFileLockSync(file(), () => {
+    const lessons = load();
+    const key = keyOf(clean);
+    const now = Date.now();
+    let hit = lessons.find((l) => similar(keyOf(l.text), key));
+    if (hit) {
+      hit.count = (hit.count || 1) + 1; hit.last = now;
+      // The agent's own wording is usually more specific than an automatic note: prefer it.
+      if (source === 'agent' && hit.source === 'auto') { hit.text = clean; hit.source = 'agent'; }
+    } else {
+      hit = { text: clean, source, context: String(context || '').slice(0, 80), count: 1, first: now, last: now };
+      lessons.push(hit);
+    }
+    lessons.sort((a, b) => score(b) - score(a));
+    save(lessons.slice(0, MAX_LESSONS));
+    return hit;
+  });
 }
 
 /**
@@ -83,10 +83,12 @@ function add(text, source = 'agent', context = '') {
 const isActive = (l) => !l.disabled && (l.source === 'agent' || (l.count || 1) >= 2);
 function list() { return load().sort((a, b) => score(b) - score(a)).map((l) => ({ ...l, active: isActive(l) })); }
 function remove(text) {
-  const lessons = load();
-  const i = lessons.findIndex((l) => l.text === text);
-  if (i >= 0) { lessons.splice(i, 1); save(lessons); }
-  return list();
+  return require('./store').withFileLockSync(file(), () => {
+    const lessons = load();
+    const i = lessons.findIndex((l) => l.text === text);
+    if (i >= 0) { lessons.splice(i, 1); save(lessons); }
+    return list();
+  });
 }
 
 /** The lessons section of the system prompt: active lessons only (empty string when there are none). */

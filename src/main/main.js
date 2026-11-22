@@ -5,9 +5,10 @@ const brand = require('./brand');
 if (process.platform === 'win32') app.setAppUserModelId('dev.drops.agent');
 // Settings, saved keys and sessions: keep using the existing H2O folder after the rename to DROPs.
 app.setPath('userData', brand.appDataDir());
+const isSmokeTest = process.argv.includes('--smoke-test') || brand.env('SMOKE_TEST') === '1';
 // One DROPs at a time: two windows would overwrite each other's settings and sessions. A second start
-// brings the open window to the front instead. (Screenshot and demo runs for tests may run side by side.)
-if (!brand.env('SCREENSHOT') && !brand.env('MULTI_INSTANCE') && !app.requestSingleInstanceLock()) { app.exit(0); }
+// brings the open window to the front instead. (Screenshot, smoke-test and demo runs for tests may run side by side.)
+if (!isSmokeTest && !brand.env('SCREENSHOT') && !brand.env('MULTI_INSTANCE') && !app.requestSingleInstanceLock()) { app.exit(0); }
 app.on('second-instance', () => { if (app.isReady()) showWindow(); });
 // Crash reports stay on this computer (see crash.js).
 const crash = require('./crash');
@@ -100,17 +101,21 @@ const schedule = require('./schedule');
 const scheduleList = () => (store.getSettings().schedules || []).map((s) => ({ ...s, when: schedule.describe(s) }));
 const writeSchedules = (list) => store.setSettings({ schedules: list.map(({ when, ...s }) => s) });
 function saveSchedule(input) {
-  const list = store.getSettings().schedules || [];
-  const old = input.id ? list.find((x) => x.id === input.id) : null;
-  const s = schedule.normalize(input, old || {});
-  writeSchedules(old ? list.map((x) => (x.id === s.id ? s : x)) : [...list, s]);
-  return { ...s, when: schedule.describe(s) };
+  return store.withFileLockSync(path.join(app.getPath('userData'), 'settings.json'), () => {
+    const list = store.getSettings().schedules || [];
+    const old = input.id ? list.find((x) => x.id === input.id) : null;
+    const s = schedule.normalize(input, old || {});
+    writeSchedules(old ? list.map((x) => (x.id === s.id ? s : x)) : [...list, s]);
+    return { ...s, when: schedule.describe(s) };
+  });
 }
 function deleteSchedule(id) {
-  const list = store.getSettings().schedules || [];
-  if (!list.some((x) => x.id === id)) return false;
-  writeSchedules(list.filter((x) => x.id !== id));
-  return true;
+  return store.withFileLockSync(path.join(app.getPath('userData'), 'settings.json'), () => {
+    const list = store.getSettings().schedules || [];
+    if (!list.some((x) => x.id === id)) return false;
+    writeSchedules(list.filter((x) => x.id !== id));
+    return true;
+  });
 }
 /** Starts one scheduled task in a new session of its project. */
 async function runSchedule(s) {
@@ -118,7 +123,7 @@ async function runSchedule(s) {
   const data = store.newSession(s.projectDir, {});
   data.title = `Scheduled: ${s.name}`; data.scheduleId = s.id;
   store.saveSession(data);
-  agents.set(data.id, new AgentSession(data, deps));
+  registerAgent(data.id, new AgentSession(data, deps));
   if (win && !win.isDestroyed()) win.webContents.send('schedule:ran', { id: s.id, sessionId: data.id, name: s.name });
   const st = store.getSettings();
   await taskManager.submitTask({
@@ -136,7 +141,22 @@ const forRenderer = (data, extra = {}) => ({ ...data, ...extra, turns: (data.tur
 // processes, open questions or queued work are never let go.
 const MAX_LOADED = 12;
 // "Always allow" answers last until DROPs closes, also for a session that was let go meanwhile.
+const MAX_RELEASED_ALLOWS = 64;
 const releasedAllows = new Map();
+function saveReleasedAllow(id, allowSet) {
+  if (!allowSet?.size) return;
+  releasedAllows.delete(id);
+  releasedAllows.set(id, allowSet);
+  while (releasedAllows.size > MAX_RELEASED_ALLOWS) {
+    releasedAllows.delete(releasedAllows.keys().next().value);
+  }
+}
+function registerAgent(id, agent) {
+  agents.delete(id);
+  agents.set(id, agent);
+  evictIdleAgents(id);
+  return agent;
+}
 function evictIdleAgents(keepId) {
   if (agents.size <= MAX_LOADED) return;
   for (const [id, a] of agents) {
@@ -144,7 +164,7 @@ function evictIdleAgents(keepId) {
     if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.procs.list().some((p) => p.running)) continue;
     if (taskManager.isSessionRunning(id) || (taskManager.queues.get(id) || []).length) continue;
     if (a.saveTimer) { clearTimeout(a.saveTimer); store.saveSession(a.data); }
-    if (a.alwaysAllow.size) releasedAllows.set(id, a.alwaysAllow);
+    saveReleasedAllow(id, a.alwaysAllow);
     a.dispose();
     agents.delete(id);
   }
@@ -217,7 +237,7 @@ function createWindow() {
   });
   if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
   win.removeMenu();
-  win.once('ready-to-show', () => { if (bounds.maximized) win.maximize(); if (!win.hiddenToTray && !(startHidden && keepInBackground())) win.show(); });
+  win.once('ready-to-show', () => { if (bounds.maximized) win.maximize(); if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) win.show(); });
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
   win.on('close', (e) => {
@@ -231,17 +251,42 @@ function createWindow() {
       notify('DROPs is still running', 'Your scheduled tasks keep running. Open or quit DROPs from its icon in the tray.');
     }
   });
-  if (brand.env('CONSOLE')) {
-    win.webContents.on('console-message', (e) => fs.appendFileSync(brand.env('CONSOLE'), `[${e.level}] ${e.message} (${(e.sourceId || '').split('/').pop()}:${e.lineNumber})\n`));
+  if (!app.isPackaged) {
+    if (brand.env('CONSOLE')) {
+      win.webContents.on('console-message', (e) => fs.appendFileSync(brand.env('CONSOLE'), `[${e.level}] ${e.message} (${(e.sourceId || '').split('/').pop()}:${e.lineNumber})\n`));
+    }
+    if (brand.env('SCREENSHOT')) {
+      win.webContents.once('did-finish-load', () => setTimeout(async () => {
+        if (brand.env('DEMO')) { await win.webContents.executeJavaScript(fs.readFileSync(brand.env('DEMO'), 'utf8')); await new Promise((r) => setTimeout(r, 2500)); }
+        if (brand.env('CONSOLE')) fs.appendFileSync(brand.env('CONSOLE'), `[title] ${win.webContents.getTitle()}\n`);
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(brand.env('SCREENSHOT'), img.toPNG());
+        app.quit();
+      }, 2500));
+    }
   }
-  if (brand.env('SCREENSHOT')) {
-    win.webContents.once('did-finish-load', () => setTimeout(async () => {
-      if (brand.env('DEMO')) { await win.webContents.executeJavaScript(fs.readFileSync(brand.env('DEMO'), 'utf8')); await new Promise((r) => setTimeout(r, 2500)); }
-      if (brand.env('CONSOLE')) fs.appendFileSync(brand.env('CONSOLE'), `[title] ${win.webContents.getTitle()}\n`);
-      const img = await win.webContents.capturePage();
-      fs.writeFileSync(brand.env('SCREENSHOT'), img.toPNG());
-      app.quit();
-    }, 2500));
+  if (isSmokeTest) {
+    const smokeTimer = setTimeout(() => { console.error('DROPS_SMOKE_TIMEOUT'); app.exit(1); }, 20_000);
+    smokeTimer.unref?.();
+    win.webContents.on('render-process-gone', (_e, details) => {
+      clearTimeout(smokeTimer);
+      console.error('DROPS_SMOKE_RENDERER_GONE', details?.reason || '');
+      app.exit(1);
+    });
+    win.webContents.once('did-finish-load', () => {
+      clearTimeout(smokeTimer);
+      try {
+        require('./pty-terminal');
+        require('./logger');
+        const title = win.webContents.getTitle();
+        console.log(`DROPS_SMOKE_OK title=${JSON.stringify(title)}`);
+        quitting = true;
+        app.exit(0);
+      } catch (e) {
+        console.error('DROPS_SMOKE_FAILED', e?.message || e);
+        app.exit(1);
+      }
+    });
   }
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -252,14 +297,41 @@ function createWindow() {
       if (/^https?:/.test(url)) shell.openExternal(url);
     }
   });
-  win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools(); });
+  // DevTools on F12 is a developer aid: keep it in development, but not in a packaged build where it would
+  // let anyone poke at the renderer's internals.
+  win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F12' && !app.isPackaged) win.webContents.toggleDevTools(); });
   if (!themeListener) themeListener = nativeTheme.on('updated', () => { const th = applyTheme(store.getSettings().theme || 'dark'); win?.webContents.send('theme:changed', th); });
 }
 
 // ---------- window position, tray and notifications ----------
-let quitting = false, tray = null, themeListener = null;
+let quitting = false, tray = null, themeListener = null, shutdownPromise = null, shutdownDone = false;
 const startHidden = process.argv.includes('--hidden');
-app.on('before-quit', () => { quitting = true; preview.closeAll().catch(() => {}); });
+function gracefulShutdown() {
+  if (shutdownPromise) return shutdownPromise;
+  quitting = true;
+  try { require('./logger').info('app', 'Graceful shutdown initiated'); } catch { /* ignore */ }
+  try { termMgr.stop(); } catch { /* ignore */ }
+  store.flushIndex?.();
+  taskManager.flush?.();
+  const tasks = [
+    ...[...agents.values()].map((a) => Promise.resolve(a.dispose())),
+    mcp.closeAll(),
+    preview.closeAll(),
+    browser.closeAll(),
+    require('./lsp').closeAll(),
+    require('./shell').destroyAllSandboxes(),
+  ];
+  shutdownPromise = Promise.race([
+    Promise.allSettled(tasks),
+    new Promise((r) => { const t = setTimeout(r, 3000); t.unref?.(); }),
+  ]);
+  return shutdownPromise;
+}
+app.on('before-quit', (e) => {
+  if (shutdownDone) return;
+  e.preventDefault();
+  gracefulShutdown().finally(() => { shutdownDone = true; app.quit(); });
+});
 /** The size and place of the window last time, if it still fits on a connected screen. */
 function savedBounds() {
   const b = store.getSettings().windowBounds;
@@ -322,7 +394,8 @@ async function getGeminiModels(force) {
 }
 
 const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
-  if (win && (e.sender !== win.webContents || (e.senderFrame && e.senderFrame !== win.webContents.mainFrame))) {
+  if (!win || win.isDestroyed()) throw new Error('Window is closed.');
+  if (e.sender !== win.webContents || (e.senderFrame && e.senderFrame !== win.webContents.mainFrame)) {
     throw new Error('Unauthorized IPC sender.');
   }
   const url = e.senderFrame?.url;
@@ -368,7 +441,7 @@ async function startOllama() {
   const exe = findOllamaExe();
   if (!exe) return { ok: false, error: 'Ollama is not installed. Get it from ollama.com, then try again.' };
   const { spawn } = require('child_process');
-  spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true, env: require('./shell').scrubEnv() }).unref();
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 500));
     const list = await getOllamaModels(true);
@@ -398,6 +471,7 @@ handle('app:info', async () => {
 });
 
 // OpenAI-compatible providers: live model lists for every provider that has a key.
+const MAX_OAI_CACHE = 32;
 const oaiCache = new Map(); // pid -> { at, models, error }
 async function oaiModelsFor(pid, s, force) {
   const hit = oaiCache.get(pid);
@@ -405,7 +479,9 @@ async function oaiModelsFor(pid, s, force) {
   let entry;
   try { entry = { at: Date.now(), models: await oai.listModels(pid, s, (id) => store.getProviderKey(id)), error: null }; }
   catch (e) { const f = oai.friendly(e, pid + ':?'); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
+  oaiCache.delete(pid);
   oaiCache.set(pid, entry);
+  while (oaiCache.size > MAX_OAI_CACHE) oaiCache.delete(oaiCache.keys().next().value);
   return entry;
 }
 async function getOaiModels(s) {
@@ -538,8 +614,8 @@ handle('fs:read', async (root, rel) => {
   if (buf.subarray(0, 8000).includes(0)) return { error: 'Binary file.' };
   return { content: buf.toString('utf8') };
 });
-handle('fs:write', async (root, rel, content) => { await fs.promises.writeFile(resolveInRoot(projectRoot(root), rel), String(content), 'utf8'); return true; });
-const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|scr|com|pif|hta|lnk|url|reg|scf)$/i;
+handle('fs:write', async (root, rel, content) => require('./tools').safeWriteFile(projectRoot(root), rel, content));
+const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms)$/i;
 handle('fs:openPath', (root, rel) => {
   const target = resolveInRoot(projectRoot(root), rel || '.');
   if (EXEC_EXT.test(target.replace(/[. ]+$/, ''))) { shell.showItemInFolder(target); return ''; }
@@ -587,6 +663,26 @@ handle('commands:openFolder', async (where) => {
   return shell.openPath(dir);
 });
 
+function sessionsUsingWorktree(wtDir, excludeId = null) {
+  if (!wtDir) return [];
+  const wtKey = pathKey(wtDir);
+  const insideWt = (p) => {
+    if (!p) return false;
+    const pk = pathKey(p);
+    return pk === wtKey || pk.startsWith(wtKey + path.sep);
+  };
+  const ids = new Set();
+  for (const [aid, a] of agents) {
+    if (aid === excludeId) continue;
+    if (insideWt(a.data?.worktree?.worktree) || insideWt(a.data?.projectDir)) ids.add(aid);
+  }
+  for (const s of store.listSessions()) {
+    if (s.id === excludeId) continue;
+    if (insideWt(s.projectDir)) ids.add(s.id);
+  }
+  return [...ids];
+}
+
 // ---------- sessions ----------
 handle('session:list', () => store.listSessions());
 handle('session:search', (q) => store.searchSessions(q));
@@ -594,61 +690,97 @@ handle('session:new', async (projectDir, opts = {}) => {
   try { projectDir = projectRoot(projectDir); } catch (e) { return { error: e.message }; }
   let dir = projectDir, worktree = null;
   if (opts.worktree) {
-    try { worktree = await git.worktreeAdd(projectDir, opts.worktreeLabel || 'task'); dir = worktree.dir; } catch (e) { return { error: e.stderr?.trim() || e.message }; }
+    try { worktree = await git.withWorktreeLock(projectDir, () => git.worktreeAdd(projectDir, opts.worktreeLabel || 'task')); dir = worktree.dir; }
+    catch (e) { return { error: e.stderr?.trim() || e.message }; }
   }
   const data = store.newSession(dir, opts);
   if (worktree) { data.worktree = worktree; data.title = `[${worktree.branch}] New session`; }
   store.saveSession(data);
-  agents.set(data.id, new AgentSession(data, deps));
+  registerAgent(data.id, new AgentSession(data, deps));
   return data;
 });
 handle('worktree:merge', async (id) => {
   const a = getAgent(id);
   if (!a?.data.worktree) return { error: 'This session is not in a worktree.' };
-  if (a.busy) return { error: 'Stop the agent first.' };
-  try { return { ok: true, message: await git.worktreeMerge(a.data.worktree, `DROPs: ${a.data.title}`) }; } catch (e) { return { error: e.stderr?.trim() || e.message }; }
+  const wt = a.data.worktree;
+  for (const [, other] of agents) {
+    if ((other.data?.worktree?.worktree === wt.worktree || other.data?.projectDir === a.data.projectDir) && other.busy) {
+      return { error: 'Stop the agent in this worktree first.' };
+    }
+  }
+  try {
+    return { ok: true, message: await git.withWorktreeLock(wt.repo, () => git.worktreeMerge(wt, `DROPs: ${a.data.title}`)) };
+  } catch (e) { return { error: e.stderr?.trim() || e.message }; }
 });
 handle('worktree:remove', async (id) => {
   const a = getAgent(id);
   if (!a?.data.worktree) return { error: 'This session is not in a worktree.' };
+  if (a.busy) return { error: 'Stop the agent first.' };
+  const wt = a.data.worktree;
+  const peers = sessionsUsingWorktree(wt.worktree, id);
+  if (peers.length) return { error: `Another session (${peers.length}) still uses this worktree. Delete or move it first.` };
   a.dispose();
-  try { await git.worktreeRemove(a.data.worktree); } catch (e) { return { error: e.stderr?.trim() || e.message }; }
-  agents.delete(id); store.deleteSession(id);
+  try { await git.withWorktreeLock(wt.repo, () => git.worktreeRemove(wt)); }
+  catch (e) { return { error: e.stderr?.trim() || e.message }; }
+  agents.delete(id);
+  releasedAllows.delete(id);
+  taskManager.cleanupSession(id);
+  store.deleteSession(id);
   return { ok: true };
 });
 handle('session:import', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Import shared session', filters: [{ name: 'DROPs session', extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return null;
   try {
+    const stat = fs.statSync(r.filePaths[0]);
+    if (stat.size > 25 * 1024 * 1024) return { error: 'Session file exceeds 25 MB limit.' };
     const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
-    if (!j.h2oSession || !Array.isArray(j.messages)) return { error: 'Not a DROPs session file.' };
+    if (!j || !j.h2oSession || !Array.isArray(j.messages)) return { error: 'Not a DROPs session file.' };
     if (!currentProject) return { error: 'Open a project first; the imported session is attached to it.' };
-    const data = store.newSession(currentProject, { model: j.model });
-    Object.assign(data, { title: `[shared] ${j.title}`, archive: j.messages, messages: [], toolMeta: j.toolMeta || {}, todos: j.todos || [], changes: {}, imported: true });
+    const clean = report.validateImportedSession(j);
+    const data = store.newSession(currentProject, { model: clean.model });
+    Object.assign(data, { title: `[shared] ${clean.title}`, archive: clean.messages, messages: [], toolMeta: clean.toolMeta, todos: clean.todos, changes: {}, imported: true });
     store.saveSession(data);
-    agents.set(data.id, new AgentSession(data, deps));
+    registerAgent(data.id, new AgentSession(data, deps));
     return { id: data.id };
   } catch (e) { return { error: e.message }; }
 });
-// Fork: a new session that starts with this conversation so far (same project folder; files are shared).
-handle('session:fork', (id) => {
+// Fork: a new session that starts with this conversation so far (worktrees get their own isolated copy).
+handle('session:fork', async (id) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found' };
   if (a.busy) return { error: 'Wait for the agent to finish, then fork.' };
   const src = JSON.parse(JSON.stringify(a.data));
-  const data = store.newSession(src.projectDir, { model: src.model, effort: src.effort, mode: src.mode });
+  let forkedDir = src.projectDir;
+  let forkedWt = null;
+  if (src.worktree) {
+    try {
+      forkedWt = await git.withWorktreeLock(src.worktree.repo, () => git.worktreeFork(src.worktree, 'fork'));
+      forkedDir = forkedWt.dir;
+    } catch (e) {
+      return { error: e.stderr?.trim() || e.message };
+    }
+  }
+  const data = store.newSession(forkedDir, { model: src.model, effort: src.effort, mode: src.mode });
   Object.assign(data, {
     title: `Fork: ${src.title}`.slice(0, 80), messages: src.messages, archive: src.archive || [], compactions: src.compactions || [],
     toolMeta: src.toolMeta || {}, todos: src.todos || [], requirements: src.requirements, forkedFrom: id,
     turns: (src.turns || []).map((t) => ({ ...t, files: {} })), // the original keeps the file checkpoints
   });
-  if (src.worktree) data.worktree = src.worktree;
+  if (forkedWt) data.worktree = forkedWt;
   store.saveSession(data);
-  agents.set(data.id, new AgentSession(data, deps));
+  registerAgent(data.id, new AgentSession(data, deps));
   return { id: data.id };
 });
 handle('session:load', (id) => { const a = getAgent(id); return a ? forRenderer(a.data, { busy: a.busy, procs: a.procs.list() }) : null; });
-handle('session:delete', (id) => { agents.get(id)?.dispose(); agents.delete(id); store.deleteSession(id); return true; });
+handle('session:delete', (id) => {
+  agents.get(id)?.dispose();
+  agents.delete(id);
+  releasedAllows.delete(id);
+  taskManager.cleanupSession(id);
+  store.deleteSession(id);
+  return true;
+});
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
 handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.save(true); return true; });
 handle('session:setOptions', (id, opts) => {
@@ -660,6 +792,21 @@ handle('session:setOptions', (id, opts) => {
 });
 handle('session:baseline', (id, rel) => getAgent(id)?.baseline(rel) || { found: false });
 handle('session:revert', async (id, rel) => { try { return { ok: await getAgent(id).revertFile(rel) }; } catch (e) { return { error: e.message }; } });
+handle('diff:applyHunk', async (root, payload = {}) => {
+  try {
+    const proj = projectRoot(root || currentProject);
+    return await require('../shared/diff-hunks').applyDiffHunkOnDisk({
+      root: proj,
+      rel: payload.rel,
+      originalText: payload.originalText,
+      expectedModifiedText: payload.expectedModifiedText,
+      hunkIndex: payload.hunkIndex,
+      action: payload.action,
+    });
+  } catch (e) {
+    return { error: e.message, code: e.code || 'EDIFFHUNK' };
+  }
+});
 handle('session:compact', async (id, opts) => {
   const a = getAgent(id);
   try { const ok = await a.compactNow(opts); return ok ? { ok, session: forRenderer(a.data) } : { error: 'Nothing to compact yet.' }; } catch (e) { return { error: e.message }; }
@@ -673,7 +820,7 @@ handle('session:export', async (id, format = 'md') => {
   const r = await dialog.showSaveDialog(win, { title: `Export — ${label}`, defaultPath: `${name}${format === 'json' ? '.drops' : ''}.${ext}`, filters: [{ name: label, extensions: [ext] }] });
   if (r.canceled) return null;
   fs.writeFileSync(r.filePath, fn(a.data));
-  if (format === 'html') shell.openExternal('file:///' + r.filePath.replace(/\\/g, '/'));
+  if (format === 'html') shell.openExternal(require('url').pathToFileURL(r.filePath).href);
   return r.filePath;
 });
 
@@ -719,7 +866,7 @@ handle('agent:rewind', async (id, turnIndex) => {
 });
 handle('proc:list', (id) => getAgent(id)?.procs.list() || []);
 handle('proc:stop', (id, pid) => getAgent(id)?.procs.stop(pid));
-handle('proc:output', (id, pid) => getAgent(id)?.procs.get(pid)?.output.slice(-200000) || '');
+handle('proc:output', (id, pid) => require('./shell').redact(getAgent(id)?.procs.get(pid)?.output.slice(-200000) || '').text);
 browser.setStreamHandler((ev) => {
   if (win && !win.isDestroyed()) win.webContents.send('browser:stream', ev);
 });
@@ -764,50 +911,25 @@ handle('editor:inlineAi', async ({ rel, code, selection, instruction, model }) =
   }
 });
 
-// Interactive Terminal Tab (persistent host shell per project)
-const { detectHostShell, stripAnsi, killTree } = require('./shell');
-let termProc = null, termDir = null;
-handle('term:start', (root) => {
-  const dir = projectRoot(root || currentProject);
-  const sh = detectHostShell();
-  if (termProc && !termProc.killed) {
-    if (termDir && pathKey(termDir) === pathKey(dir)) return { running: true, label: sh.label, cwd: dir };
-    killTree(termProc.pid);
-    termProc = null;
-    termDir = null;
-  }
-  const args = sh.kind === 'powershell' ? ['-NoLogo', '-NoExit', '-Command', '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8'] : ['-i'];
-  termDir = dir;
-  termProc = require('child_process').spawn(sh.file, args, { cwd: dir, windowsHide: true, env: process.env });
-  const sendChunk = (d) => {
-    const text = stripAnsi(String(d || ''));
+// Interactive Terminal Tab (persistent host shell per project via node-pty + pipe fallback)
+const { PtyTerminalManager } = require('./pty-terminal');
+const termMgr = new PtyTerminalManager({
+  onData: (text) => {
     if (text && win && !win.isDestroyed()) win.webContents.send('term:data', text);
-  };
-  termProc.stdout?.on('data', sendChunk);
-  termProc.stderr?.on('data', sendChunk);
-  termProc.on('close', (code) => {
-    termProc = null;
-    termDir = null;
-    if (win && !win.isDestroyed()) win.webContents.send('term:data', `\n[terminal exited: ${code ?? 0}]\n`);
-  });
-  return { running: true, label: sh.label, cwd: dir };
+  },
 });
-handle('term:input', (line) => {
-  if (!termProc || termProc.killed) throw new Error('Terminal is not running.');
-  termProc.stdin?.write(String(line || '') + '\n');
-  return true;
+handle('term:start', (root, opts = {}) => {
+  const dir = projectRoot(root || currentProject);
+  const res = termMgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+  try { require('./logger').info('terminal', `Started terminal (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
+  return res;
 });
-handle('term:interrupt', () => {
-  if (!termProc || termProc.killed) return false;
-  try { termProc.stdin?.write('\x03'); } catch { /* ignore */ }
-  return true;
-});
-handle('term:status', () => ({ running: !!(termProc && !termProc.killed), label: detectHostShell().label, cwd: termDir }));
-handle('term:stop', () => {
-  if (termProc && !termProc.killed) { killTree(termProc.pid); termProc = null; termDir = null; }
-  return true;
-});
-app.on('before-quit', () => { if (termProc && !termProc.killed) killTree(termProc.pid); });
+handle('term:input', (line) => termMgr.inputLine(line));
+handle('term:write', (raw) => termMgr.write(raw));
+handle('term:resize', (cols, rows) => termMgr.resize(cols, rows));
+handle('term:interrupt', () => termMgr.interrupt());
+handle('term:status', () => termMgr.status());
+handle('term:stop', () => termMgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
@@ -848,13 +970,14 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
   if (startHidden && keepInBackground()) ensureTray();
 });
-app.on('window-all-closed', () => { for (const a of agents.values()) a.dispose(); mcp.closeAll().finally(() => app.quit()); });
+app.on('window-all-closed', () => { app.quit(); });
 app.whenReady().then(() => syncMcp().catch(() => {}));
 app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
 
-// ---------- crash reports ----------
+// ---------- crash reports & structured diagnostics ----------
+const logger = require('./logger');
 handle('crash:last', () => {
   // Reports since the user last looked, for the notice at start (the unclean-exit one first).
   const seen = store.getSettings().crashSeenAt || 0;
@@ -866,6 +989,31 @@ handle('crash:last', () => {
 handle('crash:seen', () => { store.setSettings({ crashSeenAt: Date.now() }); return true; });
 handle('crash:openFolder', () => shell.openPath(crash.dir()));
 handle('crash:renderer', (info) => { crash.record('window-error', { message: String(info?.message || '').slice(0, 2000), stack: String(info?.stack || '').slice(0, 8000) }); return true; });
+handle('diagnostics:openLogs', async () => {
+  const dir = logger.dir() || path.join(app.getPath('userData'), 'logs');
+  await fs.promises.mkdir(dir, { recursive: true });
+  return shell.openPath(dir);
+});
+handle('diagnostics:tail', (opts = {}) => logger.readRecent(opts || {}));
+handle('diagnostics:export', async () => {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Export sanitized diagnostics bundle',
+    defaultPath: `drops-diagnostics-${stamp}.json`,
+    filters: [{ name: 'DROPs Diagnostics Bundle', extensions: ['json'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  logger.exportDiagnostics({
+    destPath: r.filePath,
+    settings: store.getSettings(),
+    sessions: store.listSessions(),
+    tasks: taskManager.listTasks(),
+    crashes: crash.list(0),
+    mcpStatus: mcp.status(),
+  });
+  logger.info('diagnostics', 'Exported sanitized diagnostics bundle', { file: path.basename(r.filePath) });
+  return { ok: true, path: r.filePath };
+});
 
 // ---------- update check (reads GitHub releases; installing stays the user's choice) ----------
 const update = require('./update');
@@ -894,13 +1042,16 @@ handle('update:install', async () => {
   const manual = { error: null, url: lastUpdate?.url };
   if (process.platform !== 'win32' || !app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return { ...manual, error: 'This copy of DROPs is updated by downloading the new version from the releases page.' };
   if (!inst) return { ...manual, error: 'This release has no Windows installer to download.' };
+  if (!lastUpdate?.version || update.compare(lastUpdate.version, app.getVersion()) <= 0) return { ...manual, error: 'Refusing to install an update that is not newer than the current version.' };
   if (installing) return { error: 'The update is already downloading.' };
   installing = true;
   try {
     const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'drops-update-'));
-    const dest = path.join(dir, inst.name.replace(/[^\w .()-]/g, '_'));
-    const r = await update.downloadInstaller(inst, dest, { onProgress: (p) => { if (win && !win.isDestroyed()) win.webContents.send('update:progress', p); } });
-    require('child_process').spawn(r.path, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+    store.restrictFilePermissions(dir, { isDir: true, force: true });
+    const safeName = path.basename(String(inst.name || 'DROPs-Setup.exe')).replace(/[^\w .()-]/g, '_').replace(/^\.+/, '_');
+    const dest = path.join(dir, safeName);
+    const r = await update.downloadInstaller(inst, dest, { requireSignature: true, onProgress: (p) => { if (win && !win.isDestroyed()) win.webContents.send('update:progress', p); } });
+    require('child_process').spawn(r.path, [], { detached: true, stdio: 'ignore', windowsHide: false, env: require('./shell').scrubEnv() }).unref();
     quitting = true;
     setTimeout(() => app.quit(), 500);
     return { ok: true, verified: r.verified };
@@ -914,5 +1065,14 @@ handle('schedule:runNow', async (id) => {
   const list = store.getSettings().schedules || [];
   const s = list.find((x) => x.id === id);
   if (!s) return { error: 'No such scheduled task.' };
-  try { await runSchedule(s); s.lastRun = Date.now(); writeSchedules(list); return { ok: true }; } catch (e) { return { error: e.message }; }
+  try {
+    await runSchedule(s);
+    const fresh = store.getSettings().schedules || [];
+    const target = fresh.find((x) => x.id === id);
+    if (target) {
+      target.lastRun = Date.now();
+      writeSchedules(fresh);
+    }
+    return { ok: true };
+  } catch (e) { return { error: e.message }; }
 });

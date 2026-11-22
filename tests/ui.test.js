@@ -46,6 +46,7 @@ before(async () => {
   // the Windows CI runner), and DROPs keeps nothing else there.
   const env = { ...process.env, APPDATA: appdata };
   for (const k of Object.keys(env)) if (/^(DROPS|H2O)_|_API_KEY$/.test(k)) delete env[k]; // no keys: nothing can call a model
+  delete env.ELECTRON_RUN_AS_NODE; // launch as Electron even when invoked from an Electron-hosted terminal
   env.DROPS_USER_DIR = home;
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   win = await app.firstWindow();
