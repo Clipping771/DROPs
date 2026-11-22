@@ -211,7 +211,14 @@ class BrowserSession {
     const env = require('./shell').scrubEnv({ APPDATA: path.join(tmp, 'appdata') });
     delete env.ELECTRON_RUN_AS_NODE; // launch as Electron even when invoked from an Electron-hosted terminal
     this.appTmp = tmp;
-    this.app = await pwLoad()._electron.launch({ executablePath: exe, args: [dir], cwd: dir, env, timeout });
+    const launchOpts = { executablePath: exe, args: [dir], cwd: dir, env, timeout };
+    try {
+      this.app = await pwLoad()._electron.launch(launchOpts);
+    } catch (e) {
+      if (!/Process failed to launch/i.test(String(e?.message || ''))) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+      this.app = await pwLoad()._electron.launch(launchOpts);
+    }
     this.app.process()?.stdout?.on('data', (d) => { const t = String(d).trim(); if (/error|exception/i.test(t)) this.pushEvent(`app output: ${t.slice(0, 300)}`); });
     this.page = await this.app.firstWindow({ timeout });
     this.attach(this.page);

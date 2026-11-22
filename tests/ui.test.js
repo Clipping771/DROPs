@@ -480,7 +480,7 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   assert.equal(await win.isVisible('#sidebar'), false, 'sidebar auto-hides in Studio + browser-stage');
   const baseBrowserW = await win.$eval('#inspector', (el) => el.getBoundingClientRect().width);
   await win.click('#browserBody .bp-wide-btn');
-  await win.waitForFunction(() => document.querySelector('#body')?.classList.contains('browser-wide'));
+  await win.waitForFunction((b) => document.querySelector('#body')?.classList.contains('browser-wide') && document.querySelector('#inspector')?.getBoundingClientRect().width > b + 80, baseBrowserW, { timeout: 5000 });
   const wideBrowserW = await win.$eval('#inspector', (el) => el.getBoundingClientRect().width);
   assert.ok(wideBrowserW > baseBrowserW + 80, `browser expand button widens stage (${wideBrowserW} vs ${baseBrowserW})`);
   await win.click('#browserBody .bp-wide-btn');
