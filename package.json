@@ -2,10 +2,7 @@
   "name": "drops-agent",
   "version": "2.5.0",
   "description": "DROPs - autonomous AI coding agent for Windows",
-  "author": {
-    "name": "DROPs",
-    "email": "noreply@drops.dev"
-  },
+  "author": "DROPs <noreply@drops.dev>",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
@@ -114,7 +111,8 @@
         "deb"
       ],
       "icon": "src/assets/icon.png",
-      "category": "Development"
+      "category": "Development",
+      "maintainer": "DROPs <noreply@drops.dev>"
     }
   },
   "bin": {
