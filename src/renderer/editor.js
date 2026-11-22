@@ -119,18 +119,44 @@ const Editor = (() => {
     $('#body').classList.remove('has-editor');
   }
 
+  const EXT_BADGES = {
+    js: ['JS', 'ext-js'], mjs: ['JS', 'ext-js'], cjs: ['JS', 'ext-js'], jsx: ['JSX', 'ext-js'],
+    ts: ['TS', 'ext-ts'], tsx: ['TSX', 'ext-ts'], py: ['PY', 'ext-py'], go: ['GO', 'ext-go'],
+    rs: ['RS', 'ext-rs'], css: ['CSS', 'ext-css'], scss: ['SCSS', 'ext-css'],
+    html: ['HTML', 'ext-html'], json: ['JSON', 'ext-json'], md: ['MD', 'ext-md'],
+  };
+  const extBadgeHtml = (rel) => {
+    const ext = String(rel || '').split('.').pop().toLowerCase();
+    const spec = EXT_BADGES[ext];
+    return spec ? `<span class="ed-ext ${spec[1]}">${spec[0]}</span>` : '';
+  };
+
+  let dragTabIdx = -1;
   function renderTabs() {
     const bar = $('#edTabs'); bar.innerHTML = '';
-    for (const t of tabs) {
+    tabs.forEach((t, idx) => {
       const el = h('div', 'ed-tab' + (t === active ? ' on' : ''));
-      el.innerHTML = `${t.kind === 'diff' ? '<span class="kind">diff</span>' : ''}<span class="t"></span>${t.dirty ? '<span class="dirty"></span>' : ''}<button type="button" class="x" title="Close">${icon('x', 'xs')}</button>`;
+      el.draggable = true;
+      el.ondragstart = (e) => { dragTabIdx = idx; e.dataTransfer?.setData('text/plain', t.rel); };
+      el.ondragover = (e) => { if (dragTabIdx >= 0 && dragTabIdx !== idx) { e.preventDefault(); el.classList.add('drag-over'); } };
+      el.ondragleave = () => el.classList.remove('drag-over');
+      el.ondrop = (e) => {
+        e.preventDefault(); el.classList.remove('drag-over');
+        if (dragTabIdx >= 0 && dragTabIdx !== idx) {
+          const [moved] = tabs.splice(dragTabIdx, 1);
+          tabs.splice(idx, 0, moved);
+          renderTabs();
+        }
+        dragTabIdx = -1;
+      };
+      el.innerHTML = `${t.kind === 'diff' ? '<span class="kind">diff</span>' : extBadgeHtml(t.rel)}<span class="t"></span>${t.dirty ? '<span class="dirty"></span>' : ''}<button type="button" class="x" title="Close">${icon('x', 'xs')}</button>`;
       $('.t', el).textContent = baseName(t.rel);
       el.title = t.rel + (t.kind === 'diff' ? ` — ${t.label}` : '');
       el.onclick = (e) => { if (!e.target.closest('.x')) activate(t); };
       clickable(el, `Tab ${baseName(t.rel)}`);
       $('.x', el).onclick = (e) => { e.stopPropagation(); close(t); };
       bar.appendChild(el);
-    }
+    });
   }
 
   function updateCursorPos() {
@@ -152,7 +178,23 @@ const Editor = (() => {
 
   function renderBar() {
     const t = active;
-    $('#edPath').textContent = t ? `${t.rel}${t.kind === 'diff' ? `  ·  ${t.label}` : ''}` : '';
+    const pathEl = $('#edPath');
+    pathEl.innerHTML = '';
+    if (t) {
+      const parts = String(t.rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+      parts.forEach((seg, i) => {
+        if (i > 0) pathEl.appendChild(h('span', 'ed-crumb-sep', '›'));
+        const btn = h('button', 'ed-crumb' + (i === parts.length - 1 ? ' last' : ''), seg);
+        btn.type = 'button';
+        btn.title = i < parts.length - 1 ? 'Show in Files sidebar' : `Copy ${t.rel}`;
+        btn.onclick = () => {
+          if (i < parts.length - 1) $('.rail button[data-view="files"]')?.click();
+          else { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); }
+        };
+        pathEl.appendChild(btn);
+      });
+      if (t.kind === 'diff' && t.label) pathEl.appendChild(h('span', 'ed-crumb-sep', `· ${t.label}`));
+    }
     const acts = $('#edActions'); acts.innerHTML = '';
     if (!t) return;
     const pos = h('span', 'ed-pos'); pos.id = 'edPos';
@@ -175,19 +217,26 @@ const Editor = (() => {
       const open = h('button', 'btn sm ghost'); open.innerHTML = icon('fileCode', 'xs') + 'Open file'; open.onclick = () => openFile(t.rel);
       acts.append(sbs, open);
     }
-    const wrapBtn = h('button', 'btn sm ghost' + (wordWrapOn ? ' on' : ''), 'Wrap');
-    wrapBtn.type = 'button'; wrapBtn.title = 'Toggle word wrap';
-    wrapBtn.onclick = () => { wordWrapOn = !wordWrapOn; editor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); diffEditor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); renderBar(); };
-    const mapBtn = h('button', 'btn sm ghost' + (minimapOn ? ' on' : ''), 'Map');
-    mapBtn.type = 'button'; mapBtn.title = 'Toggle minimap';
-    mapBtn.onclick = () => { minimapOn = !minimapOn; editor?.updateOptions({ minimap: { enabled: minimapOn } }); renderBar(); };
-    const ghostBtn = h('button', 'btn sm ghost' + (ghostOn ? ' on' : ''), 'Ghost');
-    ghostBtn.type = 'button'; ghostBtn.title = 'Toggle inline Tab autocomplete';
-    ghostBtn.onclick = () => { ghostOn = !ghostOn; renderBar(); toast(`Inline autocomplete ${ghostOn ? 'on' : 'off'}`); };
-    const copyP = h('button', 'btn sm ghost'); copyP.innerHTML = icon('copy', 'xs'); copyP.title = 'Copy relative path';
-    copyP.onclick = () => { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); };
-    const ext = h('button', 'btn sm ghost'); ext.innerHTML = icon('external', 'xs'); ext.title = 'Open in default app'; ext.onclick = () => api.openPath(S.project, t.rel);
-    acts.append(wrapBtn, mapBtn, ghostBtn, copyP, ext);
+    const moreWrap = h('div', 'ed-more-wrap');
+    const moreBtn = h('button', 'btn sm ghost', '⋯');
+    moreBtn.type = 'button'; moreBtn.id = 'edMoreBtn'; moreBtn.title = 'Editor options (Wrap, Minimap, Autocomplete, Copy)';
+    const menu = h('div', 'ed-more-menu'); menu.hidden = true;
+    const addOpt = (label, onState, fn) => {
+      const b = h('button', 'ed-more-item' + (onState ? ' on' : ''));
+      b.type = 'button';
+      b.innerHTML = `<span>${esc(label)}</span>${onState ? '<span class="ed-check">✓</span>' : ''}`;
+      b.onclick = () => { menu.hidden = true; fn(); };
+      menu.appendChild(b);
+    };
+    addOpt('Word Wrap', wordWrapOn, () => { wordWrapOn = !wordWrapOn; editor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); diffEditor?.updateOptions({ wordWrap: wordWrapOn ? 'on' : 'off' }); renderBar(); });
+    addOpt('Minimap', minimapOn, () => { minimapOn = !minimapOn; editor?.updateOptions({ minimap: { enabled: minimapOn } }); renderBar(); });
+    addOpt('Inline Autocomplete', ghostOn, () => { ghostOn = !ghostOn; renderBar(); toast(`Inline autocomplete ${ghostOn ? 'on' : 'off'}`); });
+    addOpt('Copy relative path', false, () => { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); });
+    addOpt('Open in default app', false, () => api.openPath(S.project, t.rel));
+    moreBtn.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+    document.addEventListener('click', () => { if (!menu.hidden) menu.hidden = true; }, { once: false });
+    moreWrap.append(moreBtn, menu);
+    acts.append(moreWrap);
     updateCursorPos();
   }
 

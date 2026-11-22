@@ -4561,3 +4561,77 @@ kbd {
   align-items: center;
   gap: 4px;
 }
+
+/* ============ v2.6.1 UI/Layout polish ============ */
+[data-accent="emerald"] { --accent: #10b981; --accent-2: #059669; }
+[data-accent="violet"]  { --accent: #8b5cf6; --accent-2: #7c3aed; }
+[data-accent="amber"]   { --accent: #f59e0b; --accent-2: #d97706; }
+
+.ed-tab.drag-over,
+.term-tab.drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.ed-ext {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--muted);
+  letter-spacing: .02em;
+}
+.ed-ext.ext-js  { color: #eab308; }
+.ed-ext.ext-ts  { color: #3b82f6; }
+.ed-ext.ext-py  { color: #10b981; }
+.ed-ext.ext-go  { color: #06b6d4; }
+.ed-ext.ext-rs  { color: #f97316; }
+.ed-ext.ext-css { color: #ec4899; }
+.ed-ext.ext-html{ color: #ef4444; }
+
+.ed-crumb {
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ed-crumb:hover { background: var(--hover); color: var(--text); }
+.ed-crumb.last { color: var(--text-2); font-weight: 500; }
+.ed-crumb-sep { color: var(--muted); opacity: .6; font-size: 11px; margin: 0 1px; }
+
+.ed-more-wrap { position: relative; display: inline-flex; }
+.ed-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ed-more-menu[hidden] { display: none; }
+.ed-more-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.ed-more-item:hover { background: var(--hover); color: var(--text); }
+.ed-more-item.on { color: var(--text); font-weight: 500; }
+.ed-check { color: var(--accent); font-weight: 700; }

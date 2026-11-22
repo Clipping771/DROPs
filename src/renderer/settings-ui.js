@@ -156,6 +156,7 @@ window.SettingsUI = (() => {
             ${setItem('Message text size', 'Size of chat messages and the message box.', selectOf('setChatSize', [['small', 'Small'], ['default', 'Default'], ['large', 'Large']]))}
             ${setItem('Conversation width', 'Wide uses more of large screens.', selectOf('setChatWidth', [['default', 'Standard'], ['wide', 'Wide']]))}
             ${setItem('Density', 'Compact fits more rows in lists and tool output.', selectOf('setDensity', [['default', 'Comfortable'], ['compact', 'Compact']]))}
+            ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
           </div>
         </section>
         <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Available everywhere in DROPs.</p>
@@ -243,8 +244,8 @@ window.SettingsUI = (() => {
     navTo(activeTab);
 
     // Appearance previews live
-    const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value });
-    ['#setChatSize', '#setChatWidth', '#setDensity'].forEach((id) => $(id, m).addEventListener('change', appear));
+    const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value });
+    ['#setChatSize', '#setChatWidth', '#setDensity', '#setAccent'].forEach((id) => $(id, m).addEventListener('change', appear));
 
     const sel = $('#setModel', m);
     fillModelSelect(sel);
@@ -257,7 +258,7 @@ window.SettingsUI = (() => {
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
-    val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default');
+    val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'ocean');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
@@ -510,7 +511,7 @@ window.SettingsUI = (() => {
         mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
-        chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value,
+        chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
       };
       const provKeys = {};
