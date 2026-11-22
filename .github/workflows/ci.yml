@@ -47,6 +47,22 @@ jobs:
         if: failure() && steps.unit.outcome == 'failure'
         shell: bash
         run: node scripts/ci-annotate.js test.log "Test suite (${{ runner.os }})"
+      # Isolated Electron app-tool tests (avoids GPU/process contention with concurrent suites).
+      - name: Electron app tests (test:electron)
+        id: electron
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:electron 2>&1 | tee electron-test.log
+          else
+            npm run test:electron 2>&1 | tee electron-test.log
+          fi
+      - name: Show Electron app test failures
+        if: failure() && steps.electron.outcome == 'failure'
+        shell: bash
+        run: node scripts/ci-annotate.js electron-test.log "Electron app test (${{ runner.os }})"
       # The window itself: composer, sessions, settings, approvals (Electron, driven by Playwright).
       - name: UI tests
         id: ui

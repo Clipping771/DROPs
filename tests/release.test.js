@@ -241,25 +241,29 @@ test('release workflow & smoke-packaged: release.yml is valid and smoke-packaged
   assert.equal(cfg.ok, true, cfg.errors.join('; '));
 });
 
-test('CI test accounting: test:ci + test:desktop cover 100% of npm test (33 + 1 = 34) with zero duplicates or omissions', () => {
+test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of npm test (32 + 1 + 1 = 34) with zero duplicates or omissions', () => {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const extractTests = (cmd) => String(cmd || '').match(/tests\/[a-z0-9-]+\.test\.js/gi) || [];
 
   const allTests = extractTests(pkg.scripts?.test);
   const ciTests = extractTests(pkg.scripts?.['test:ci']);
+  const electronTests = extractTests(pkg.scripts?.['test:electron']);
   const desktopTests = extractTests(pkg.scripts?.['test:desktop']);
 
   assert.equal(allTests.length, 34, 'npm test must keep all 34 test files');
   assert.equal(new Set(allTests).size, allTests.length, 'npm test must have zero duplicate entries');
-  assert.equal(ciTests.length, 33, 'test:ci must cover the 33 environment-independent test files');
+  assert.equal(ciTests.length, 32, 'test:ci must cover the 32 non-Electron, non-desktop test files');
   assert.equal(new Set(ciTests).size, ciTests.length, 'test:ci must have zero duplicate entries');
+  assert.deepEqual(electronTests, ['tests/app.test.js'], 'test:electron must run tests/app.test.js');
   assert.deepEqual(desktopTests, ['tests/desktop.test.js'], 'test:desktop must run tests/desktop.test.js');
+  assert.ok(!ciTests.includes('tests/app.test.js'), 'test:ci and test:electron must not overlap');
   assert.ok(!ciTests.includes('tests/desktop.test.js'), 'test:ci and test:desktop must not overlap');
-  assert.deepEqual([...ciTests, ...desktopTests].sort(), [...allTests].sort(), 'test:ci + test:desktop must equal npm test exactly');
+  assert.deepEqual([...ciTests, ...electronTests, ...desktopTests].sort(), [...allTests].sort(), 'test:ci + test:electron + test:desktop must equal npm test exactly');
 
   const ciWf = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ciWf, /npm run test:ci/);
+  assert.match(ciWf, /npm run test:electron/);
   assert.match(ciWf, /desktop-windows:/);
   assert.match(ciWf, /npm run test:desktop/);
   assert.match(ciWf, /OpenInputDesktop/);

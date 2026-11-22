@@ -214,13 +214,13 @@ class BrowserSession {
     const launchOpts = { executablePath: exe, args: [dir], cwd: dir, env, timeout };
     try {
       this.app = await pwLoad()._electron.launch(launchOpts);
+      this.app.process()?.stdout?.on('data', (d) => { const t = String(d).trim(); if (/error|exception/i.test(t)) this.pushEvent(`app output: ${t.slice(0, 300)}`); });
+      this.page = await this.app.firstWindow({ timeout });
     } catch (e) {
-      if (!/Process failed to launch|ETXTBSY/i.test(String(e?.message || ''))) throw e;
-      await new Promise((r) => setTimeout(r, 500));
-      this.app = await pwLoad()._electron.launch(launchOpts);
+      if (this.app) { try { await this.app.close(); } catch { /* ignore */ } this.app = null; }
+      this.page = null;
+      throw e;
     }
-    this.app.process()?.stdout?.on('data', (d) => { const t = String(d).trim(); if (/error|exception/i.test(t)) this.pushEvent(`app output: ${t.slice(0, 300)}`); });
-    this.page = await this.app.firstWindow({ timeout });
     this.attach(this.page);
     await this.page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
     this.touch();
