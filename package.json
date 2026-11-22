@@ -54,7 +54,6 @@
   "build": {
     "appId": "dev.drops.agent",
     "productName": "DROPs",
-    "electronDist": "node_modules/electron/dist",
     "asarUnpack": [
       "src/assets/icon.ico",
       "src/assets/icon.png",
