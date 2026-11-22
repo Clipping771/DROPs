@@ -725,6 +725,22 @@ handle('codegraph:typeCheck', (root) => {
   try { return require('./codegraph').typeCheck(projectRoot(root)); }
   catch (e) { return `Type check failed: ${e.message}`; }
 });
+handle('codegraph:semanticSearch', (root, query, limit) => {
+  try { return require('./codegraph').semanticSearch(projectRoot(root), String(query || ''), Math.min(50, Math.max(1, Number(limit) || 20))); }
+  catch { return []; }
+});
+handle('lsp:diagnostics', async (root, file) => {
+  try { return await require('./lsp').getFileDiagnostics(projectRoot(root), String(file || '')); }
+  catch { return []; }
+});
+handle('lsp:hover', async (root, file, line, col) => {
+  try { return await require('./lsp').getHoverInfo(projectRoot(root), String(file || ''), Number(line) || 1, Number(col) || 1); }
+  catch { return null; }
+});
+handle('lsp:definition', async (root, file, line, col) => {
+  try { return await require('./lsp').getDefinitionLocation(projectRoot(root), String(file || ''), Number(line) || 1, Number(col) || 1); }
+  catch { return null; }
+});
 
 // ---------- custom slash commands ----------
 // Markdown files in <project>/.drops/commands/ (or the older .h2o/commands/) and in the user's DROPs data folder (commands/) become
