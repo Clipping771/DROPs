@@ -215,7 +215,7 @@ class BrowserSession {
     try {
       this.app = await pwLoad()._electron.launch(launchOpts);
     } catch (e) {
-      if (!/Process failed to launch/i.test(String(e?.message || ''))) throw e;
+      if (!/Process failed to launch|ETXTBSY/i.test(String(e?.message || ''))) throw e;
       await new Promise((r) => setTimeout(r, 500));
       this.app = await pwLoad()._electron.launch(launchOpts);
     }
