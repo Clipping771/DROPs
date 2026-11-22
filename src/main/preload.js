@@ -85,6 +85,8 @@ contextBridge.exposeInMainWorld('drops', {
   worktreeRemove: invoke('worktree:remove'),
   semanticSearch: invoke('codegraph:semanticSearch'),
   lspDiagnostics: invoke('lsp:diagnostics'),
+  lspHover: invoke('lsp:hover'),
+  lspDefinition: invoke('lsp:definition'),
   importSession: invoke('session:import'),
   listCommands: invoke('commands:list'),
   openCommandsFolder: invoke('commands:openFolder'),

@@ -68,6 +68,19 @@ const Editor = (() => {
             freeInlineCompletions: () => {},
           });
         }
+        if (typeof monaco.languages?.registerHoverProvider === 'function' && !monaco._dropsLspHover) {
+          monaco._dropsLspHover = true;
+          for (const lang of ['javascript', 'typescript', 'python', 'go', 'rust']) {
+            monaco.languages.registerHoverProvider(lang, {
+              provideHover: async (_model, position) => {
+                if (!S.project || !active?.rel || !api.lspHover) return null;
+                const text = await api.lspHover(S.project, active.rel, position.lineNumber, position.column).catch(() => null);
+                if (!text) return null;
+                return { contents: [{ value: text }] };
+              },
+            });
+          }
+        }
         resolve(monaco);
       }, reject);
     });
@@ -197,6 +210,13 @@ const Editor = (() => {
         editor = monaco.editor.create(div, { ...opts(), model: null });
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive());
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => openInlineAi());
+        editor.addCommand(monaco.KeyCode.F12, async () => {
+          const pos = editor.getPosition();
+          if (!pos || !S.project || !active?.rel || !api.lspDefinition) return;
+          const loc = await api.lspDefinition(S.project, active.rel, pos.lineNumber, pos.column).catch(() => null);
+          if (loc?.file) openFile(loc.file, loc.line || 1);
+          else toast('No LSP definition found');
+        });
         editor.onDidChangeCursorPosition(() => updateCursorPos());
       }
       editor.getContainerDomNode().style.display = '';

@@ -733,6 +733,14 @@ handle('lsp:diagnostics', async (root, file) => {
   try { return await require('./lsp').getFileDiagnostics(projectRoot(root), String(file || '')); }
   catch { return []; }
 });
+handle('lsp:hover', async (root, file, line, col) => {
+  try { return await require('./lsp').getHoverInfo(projectRoot(root), String(file || ''), Number(line) || 1, Number(col) || 1); }
+  catch { return null; }
+});
+handle('lsp:definition', async (root, file, line, col) => {
+  try { return await require('./lsp').getDefinitionLocation(projectRoot(root), String(file || ''), Number(line) || 1, Number(col) || 1); }
+  catch { return null; }
+});
 
 // ---------- custom slash commands ----------
 // Markdown files in <project>/.drops/commands/ (or the older .h2o/commands/) and in the user's DROPs data folder (commands/) become

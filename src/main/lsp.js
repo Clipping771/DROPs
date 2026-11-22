@@ -324,26 +324,35 @@ async function closeAll(root) {
   await Promise.allSettled(allClients.map((c) => c.close()));
 }
 
+async function withLspClient(root, file, fn) {
+  const absRoot = path.resolve(root);
+  if (!file) return null;
+  const abs = require('./tools').resolveInRoot(absRoot, file);
+  if (!fs.existsSync(abs)) return null;
+  const spec = serverForFile(abs);
+  if (!spec) return null;
+  if (!pools.has(absRoot)) pools.set(absRoot, new Map());
+  const byServer = pools.get(absRoot);
+  let client = byServer.get(spec.id);
+  if (!client) {
+    client = new LspClient(absRoot, spec);
+    byServer.set(spec.id, client);
+  }
+  return await Promise.race([
+    fn({ absRoot, abs, spec, client }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+  ]);
+}
+
 async function getFileDiagnostics(root, file) {
   try {
-    const absRoot = path.resolve(root);
-    if (!file) return [];
-    const abs = require('./tools').resolveInRoot(absRoot, file);
-    if (!fs.existsSync(abs)) return [];
-    const spec = serverForFile(abs);
-    if (!spec) return [];
-    const byServer = pools.get(absRoot);
-    let client = byServer?.get(spec.id);
-    if (!client) {
-      if (!byServer) pools.set(absRoot, new Map());
-      client = new LspClient(absRoot, spec);
-      pools.get(absRoot).set(spec.id, client);
-    }
-    const raw = await Promise.race([
-      client.query({ action: 'diagnostics', absPath: abs, languageId: spec.languageId, line: 1, character: 1 }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
-    ]);
+    const raw = await withLspClient(root, file, ({ abs, spec, client }) =>
+      client.query({ action: 'diagnostics', absPath: abs, languageId: spec.languageId, line: 1, character: 1 })
+    );
     if (!Array.isArray(raw)) return [];
+    const absRoot = path.resolve(root);
+    const abs = require('./tools').resolveInRoot(absRoot, file);
+    const spec = serverForFile(abs);
     const rel = path.relative(absRoot, abs).replace(/\\/g, '/');
     const sev = { 1: 'error', 2: 'warning', 3: 'info', 4: 'hint' };
     return raw.slice(0, 30).map((d) => ({
@@ -352,11 +361,42 @@ async function getFileDiagnostics(root, file) {
       col: (d.range?.start?.character ?? 0) + 1,
       severity: sev[d.severity] || 'info',
       message: String(d.message || ''),
-      source: spec.id,
+      source: spec?.id || 'lsp',
     }));
   } catch {
     return [];
   }
 }
 
-module.exports = { LspClient, SERVERS, serverForFile, queryLsp, getFileDiagnostics, closeAll, MAX_OPENED_DOCS, MAX_LSP_ROOTS, _poolsSize: () => pools.size };
+async function getHoverInfo(root, file, line = 1, character = 1) {
+  try {
+    const res = await withLspClient(root, file, ({ abs, spec, client }) =>
+      client.query({ action: 'hover', absPath: abs, languageId: spec.languageId, line, character })
+    );
+    const text = res ? formatHover(res) : '';
+    return text && text !== 'No hover information.' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+async function getDefinitionLocation(root, file, line = 1, character = 1) {
+  try {
+    return await withLspClient(root, file, ({ absRoot, abs, spec, client }) =>
+      client.query({ action: 'definition', absPath: abs, languageId: spec.languageId, line, character }).then((res) => {
+        const list = Array.isArray(res) ? res : res ? [res] : [];
+        const loc = list[0];
+        if (!loc) return null;
+        const uri = loc.uri || loc.targetUri;
+        const range = loc.range || loc.targetSelectionRange || loc.targetRange;
+        if (!uri?.startsWith('file://')) return null;
+        const rel = path.relative(absRoot, fileURLToPath(uri)).replace(/\\/g, '/');
+        return { file: rel, line: (range?.start?.line ?? 0) + 1, col: (range?.start?.character ?? 0) + 1 };
+      })
+    );
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { LspClient, SERVERS, serverForFile, queryLsp, getFileDiagnostics, getHoverInfo, getDefinitionLocation, closeAll, MAX_OPENED_DOCS, MAX_LSP_ROOTS, _poolsSize: () => pools.size };
