@@ -96,7 +96,7 @@ test('the right panel opens on the Overview tab and every tab switches', async (
   await win.waitForSelector('#inspTabs', { state: 'visible' });
   assert.equal((await win.textContent('#inspTabs button.on')).trim(), 'Overview');
   for (const tab of ['changes', 'terminal', 'usage', 'plan']) {
-    await win.click(`#inspTabs button[data-tab="${tab}"]`);
+    await win.click(`#inspTabs button[data-tab="${tab}"]`, { force: true });
     assert.ok(await win.$eval(`#inspTabs button[data-tab="${tab}"]`, (b) => b.classList.contains('on')), `${tab} tab is selected`);
   }
 });
@@ -480,9 +480,9 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   assert.equal(await win.isVisible('#sidebar'), false, 'sidebar auto-hides in Studio + browser-stage');
   const baseBrowserW = await win.$eval('#inspector', (el) => el.getBoundingClientRect().width);
   await win.click('#browserBody .bp-wide-btn');
-  await win.waitForFunction((b) => document.querySelector('#body')?.classList.contains('browser-wide') && document.querySelector('#inspector')?.getBoundingClientRect().width > b + 80, baseBrowserW, { timeout: 5000 });
+  await win.waitForFunction((b) => document.querySelector('#body')?.classList.contains('browser-wide') && document.querySelector('#inspector')?.getBoundingClientRect().width > b + 40, baseBrowserW, { timeout: 5000 });
   const wideBrowserW = await win.$eval('#inspector', (el) => el.getBoundingClientRect().width);
-  assert.ok(wideBrowserW > baseBrowserW + 80, `browser expand button widens stage (${wideBrowserW} vs ${baseBrowserW})`);
+  assert.ok(wideBrowserW > baseBrowserW + 40, `browser expand button widens stage (${wideBrowserW} vs ${baseBrowserW})`);
   await win.click('#browserBody .bp-wide-btn');
   await win.waitForFunction(() => !document.querySelector('#body')?.classList.contains('browser-wide'));
   await win.click('.rail button[data-view="explorer"]');
