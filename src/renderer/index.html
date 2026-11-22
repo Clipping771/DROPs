@@ -27,12 +27,13 @@
     </header>
 
     <div class="body" id="body">
-      <nav class="rail">
-        <button data-view="sessions" class="on" title="Sessions"><span data-icon="chat"></span></button>
-        <button data-view="explorer" title="Explorer"><span data-icon="files"></span></button>
-        <button data-view="scm" title="Source control"><span data-icon="branch"></span><span class="count" id="scmCount" hidden></span></button>
+      <nav class="rail" aria-label="Primary sidebar views">
+        <button data-view="sessions" class="on" title="Sessions" aria-label="Sessions" aria-pressed="true"><span data-icon="chat"></span></button>
+        <button data-view="explorer" title="Explorer" aria-label="Explorer" aria-pressed="false"><span data-icon="files"></span></button>
+        <button data-view="search" title="Search & Replace (Ctrl+Shift+H)" aria-label="Search & Replace" aria-pressed="false"><span data-icon="search"></span></button>
+        <button data-view="scm" title="Source control" aria-label="Source control" aria-pressed="false"><span data-icon="branch"></span><span class="count" id="scmCount" hidden></span></button>
         <div class="spacer"></div>
-        <button id="railSettings" title="Settings (Ctrl+,)"><span data-icon="settings"></span></button>
+        <button id="railSettings" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
       </nav>
 
       <aside class="sidebar" id="sidebar">
@@ -46,6 +47,23 @@
           <div class="pane-head"><span class="grow" id="explorerTitle">Explorer</span><button class="icon-btn" id="refreshTree" title="Refresh"><span data-icon="refresh"></span></button></div>
           <div class="side-search"><input id="treeSearch" class="input sm" placeholder="Filter files…" /></div>
           <div class="pane-body" id="tree"></div>
+        </section>
+        <section class="side-view" data-side="search" hidden>
+          <div class="pane-head"><span class="grow">Search &amp; Replace</span></div>
+          <div class="search-box">
+            <div class="search-row">
+              <input id="searchQuery" class="input sm grow" placeholder="Search across project…" aria-label="Search query" />
+              <button type="button" class="icon-btn" id="searchCase" title="Match Case" aria-pressed="false">Aa</button>
+              <button type="button" class="icon-btn" id="searchRegex" title="Use Regular Expression" aria-pressed="false">.*</button>
+            </div>
+            <div class="search-row">
+              <input id="searchReplace" class="input sm grow" placeholder="Replace with…" aria-label="Replacement text" />
+              <button type="button" class="btn sm" id="searchRunBtn">Find</button>
+              <button type="button" class="btn sm" id="searchReplaceAllBtn" title="Replace all matches">Replace</button>
+            </div>
+            <div class="search-status muted" id="searchStatus"></div>
+          </div>
+          <div class="pane-body" id="searchResults"></div>
         </section>
         <section class="side-view" data-side="scm" hidden>
           <div class="pane-head"><span class="grow">Source control</span><button class="icon-btn" id="refreshGit" title="Refresh"><span data-icon="refresh"></span></button></div>
@@ -85,7 +103,7 @@
                   <button type="button" class="plus-item" data-insert="/" role="menuitem"><span data-icon="slash" class="sm"></span><span class="pm-label" data-i18n="plusCommands">Commands</span><span class="pm-hint">/</span></button>
                 </div>
               </div>
-              <input type="file" id="fileInput" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden />
+              <input type="file" id="fileInput" accept="image/png,image/jpeg,image/gif,image/webp,.txt,.md,.json,.js,.ts,.tsx,.jsx,.py,.go,.rs,.css,.html,.yml,.yaml,.pdf" multiple hidden />
               <label class="pill" title="Model"><span class="v" id="modelLabel"></span><span data-icon="chevronDown" class="xs"></span><select id="modelSel"></select></label>
               <button class="pill" id="optsBtn" title="Permission mode and reasoning effort (Shift+Tab changes the mode)" aria-haspopup="menu"><span data-icon="shield" class="sm"></span><span class="v" id="optsLabel"></span><span data-icon="chevronDown" class="xs"></span></button>
               <div id="modeSeg" hidden>
@@ -94,6 +112,7 @@
               <select id="effortSel" hidden></select><span id="effortLabel" hidden></span>
               <div class="grow"></div>
               <div class="ctx-ring" id="ctxRing" title="Context window used" hidden><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" id="ctxArc"/></svg><span id="ctxText" hidden></span></div>
+              <button type="button" class="icon-btn" id="micBtn" title="Voice input" aria-label="Voice input"><span data-icon="mic"></span></button>
               <button class="send" id="sendBtn" title="Send (Enter)"><span data-icon="arrowUp"></span></button>
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
@@ -110,18 +129,20 @@
 
       <aside class="inspector" id="inspector">
         <div class="insp-resize" id="inspResize" title="Drag to resize panel (double-click to reset)"></div>
-        <div class="tabs" id="inspTabs">
-          <button data-tab="plan" class="on">Overview</button>
-          <button data-tab="tasks">Tasks <span class="badge" id="tasksBadge" hidden></span></button>
-          <button data-tab="changes">Changes <span class="badge" id="changesBadge" hidden></span></button>
-          <button data-tab="map">Map</button>
-          <button data-tab="terminal">Processes <span class="badge" id="procBadge" hidden></span></button>
-          <button data-tab="browser">Browser <span class="badge dot" id="browserBadge" hidden></span></button>
-          <button data-tab="usage">Usage</button>
+        <div class="tabs" id="inspTabs" role="tablist" aria-label="Right panel tabs">
+          <button data-tab="plan" class="on" role="tab" aria-selected="true">Overview</button>
+          <button data-tab="tasks" role="tab" aria-selected="false">Tasks <span class="badge" id="tasksBadge" hidden></span></button>
+          <button data-tab="changes" role="tab" aria-selected="false">Changes <span class="badge" id="changesBadge" hidden></span></button>
+          <button data-tab="problems" role="tab" aria-selected="false">Problems <span class="badge" id="problemsBadge" hidden></span></button>
+          <button data-tab="map" role="tab" aria-selected="false">Map</button>
+          <button data-tab="terminal" role="tab" aria-selected="false">Processes <span class="badge" id="procBadge" hidden></span></button>
+          <button data-tab="browser" role="tab" aria-selected="false">Browser <span class="badge dot" id="browserBadge" hidden></span></button>
+          <button data-tab="usage" role="tab" aria-selected="false">Usage</button>
         </div>
         <div class="tab-body" data-body="plan" id="planBody"></div>
         <div class="tab-body" data-body="tasks" id="tasksBody" hidden></div>
         <div class="tab-body" data-body="changes" id="changesBody" hidden></div>
+        <div class="tab-body" data-body="problems" id="problemsBody" hidden></div>
         <div class="tab-body" data-body="map" id="mapBody" hidden></div>
         <div class="tab-body" data-body="terminal" id="termBody" hidden></div>
         <div class="tab-body" data-body="usage" id="usageBody" hidden></div>

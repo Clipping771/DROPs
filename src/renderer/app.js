@@ -97,6 +97,23 @@ function renderMd(el, text, final) {
     try { if (lang && hljs.getLanguage(lang)) hljs.highlightElement(c); else hljs.highlightElement(c); } catch { /* ignore */ }
     const head = h('div', 'code-head');
     head.append(h('span', '', lang || 'code'));
+    if (/^(html|svg)$/i.test(lang)) {
+      const pv = h('button', 'btn ghost sm', 'Preview');
+      pv.onclick = () => {
+        const bg = h('div', 'modal-bg');
+        const mod = h('div', 'modal'); mod.style.width = 'min(820px, 92vw)';
+        const mh = h('div', 'modal-head'); mh.innerHTML = `<span>${esc(lang.toUpperCase())} Artifact Preview</span>`;
+        const cl = h('button', 'icon-btn'); cl.innerHTML = icon('x'); cl.onclick = () => bg.remove();
+        mh.appendChild(cl);
+        const fr = h('iframe');
+        fr.setAttribute('sandbox', '');
+        fr.style.cssText = 'width:100%;height:420px;border:0;background:#fff;border-radius:0 0 12px 12px';
+        fr.srcdoc = /^svg$/i.test(lang) ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${c.textContent}</body></html>` : c.textContent;
+        mod.append(mh, fr); bg.appendChild(mod); document.body.appendChild(bg);
+        bg.onclick = (e) => { if (e.target === bg) bg.remove(); };
+      };
+      head.append(pv);
+    }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
     b.onclick = () => { navigator.clipboard.writeText(c.textContent); b.innerHTML = icon('check', 'xs') + 'Copied'; setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200); };
     head.append(b);
@@ -1918,6 +1935,39 @@ function updateCtx() {
 }
 
 // attachments
+async function addAttachedFile(file) {
+  if (!file) return;
+  if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { return addImageFile(file); }
+  const fullPath = String(file.path || '');
+  const proj = String(S.project || '');
+  const norm = (s) => s.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (fullPath && proj) {
+    const nf = norm(fullPath), np = norm(proj);
+    const sameCase = nf.startsWith(np + '/') || (nf.toLowerCase().startsWith(np.toLowerCase() + '/'));
+    if (sameCase) {
+      const rel = nf.slice(np.length + 1);
+      const t = $('#input');
+      if (t) {
+        const prefix = t.value && !/\s$/.test(t.value) ? ' ' : '';
+        t.value = `${t.value}${prefix}@${rel} `;
+        t.dispatchEvent(new Event('input'));
+        updateComposer();
+        toast(`Added @${rel} to context`);
+        return;
+      }
+    }
+  }
+  if (file.size > 512 * 1024) { toast(`${file.name} is larger than 512 KB`); return; }
+  const text = await file.text().catch(() => null);
+  if (text == null || text.includes('\0')) { toast(`Cannot attach binary file ${file.name}`); return; }
+  const t = $('#input');
+  if (t) {
+    const sep = t.value && !/\n$/.test(t.value) ? '\n\n' : '';
+    t.value = `${t.value}${sep}\`\`\`${file.name}\n${text.slice(0, 12000)}\n\`\`\`\n`;
+    t.dispatchEvent(new Event('input'));
+    updateComposer();
+  }
+}
 async function addImageFile(file) {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { toast('Only PNG, JPEG, GIF or WebP images'); return; }
   if (file.size > 5 * 1024 * 1024) { toast('Image is larger than 5 MB'); return; }

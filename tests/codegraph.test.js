@@ -135,3 +135,17 @@ test('graphMap returns touched nodes, edges, blast radius and fallback hubs clea
   assert.ok(idleMap.nodes.length > 0, 'returns hub nodes when no files are touched');
   assert.equal(idleMap.blastRadius.length, 0);
 });
+
+test('codegraph.semanticSearch ranks matching symbols and paths by relevance', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sem-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'authToken.js'), 'export function verifyJwtToken() { return true; }\n');
+    fs.writeFileSync(path.join(dir, 'src', 'math.js'), 'export function addNumbers(a, b) { return a + b; }\n');
+    const hits = cg.semanticSearch(dir, 'jwt token verification');
+    assert.ok(hits.length >= 1);
+    assert.equal(hits[0].rel, 'src/authToken.js');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

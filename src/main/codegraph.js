@@ -636,4 +636,50 @@ function graphMap(root, touched = [], limit = 28) {
   return { totalFiles: allFiles.size, truncated: !!g.truncated, nodes, edges, blastRadius };
 }
 
-module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, planRenameSymbol, searchCode, graphMap, _graphCacheSize: () => graphCache.size };
+/** Identifier-aware semantic / BM25-style ranked search over file paths, symbols, and contents. */
+function semanticSearch(root, query, limit = 15) {
+  const tokenize = (s) => String(s || '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2);
+  const qTerms = [...new Set(tokenize(query))];
+  if (!qTerms.length) return [];
+  const g = buildGraph(root, { cache: true });
+  const docs = [];
+  const df = new Map();
+  for (const rel of g.files) {
+    const syms = (g.indexMeta.get(rel)?.syms || []).map((s) => s.name).join(' ');
+    let body = '';
+    try {
+      const st = fs.statSync(path.join(g.root, rel));
+      if (st.size <= 256 * 1024) body = fs.readFileSync(path.join(g.root, rel), 'utf8');
+    } catch { /* ignore */ }
+    const pathTokens = tokenize(rel);
+    const symTokens = tokenize(syms);
+    const bodyTokens = tokenize(body);
+    const tf = new Map();
+    for (const t of pathTokens) tf.set(t, (tf.get(t) || 0) + 4);
+    for (const t of symTokens) tf.set(t, (tf.get(t) || 0) + 3);
+    for (const t of bodyTokens) tf.set(t, (tf.get(t) || 0) + 1);
+    const seen = new Set();
+    for (const t of qTerms) {
+      if (tf.has(t) && !seen.has(t)) { seen.add(t); df.set(t, (df.get(t) || 0) + 1); }
+    }
+    if (seen.size) docs.push({ rel, tf, len: pathTokens.length + symTokens.length + bodyTokens.length + 1, syms: (g.indexMeta.get(rel)?.syms || []).slice(0, 5).map((s) => s.name) });
+  }
+  const N = Math.max(1, g.files.size);
+  const scored = docs.map((d) => {
+    let score = 0;
+    for (const t of qTerms) {
+      const f = d.tf.get(t) || 0;
+      if (!f) continue;
+      const idf = Math.log(1 + (N - (df.get(t) || 0) + 0.5) / ((df.get(t) || 0) + 0.5));
+      score += idf * ((f * 2.2) / (f + 1.2 * (0.5 + 0.5 * (d.len / 400))));
+    }
+    return { rel: d.rel, score: Math.round(score * 1000) / 1000, syms: d.syms };
+  });
+  return scored.sort((a, b) => b.score - a.score || (a.rel < b.rel ? -1 : 1)).slice(0, limit);
+}
+
+module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

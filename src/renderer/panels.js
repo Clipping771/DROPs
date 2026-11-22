@@ -18,12 +18,89 @@ const Panels = (() => {
     }
     body.classList.remove('no-side');
     if (!isSideVisible()) body.classList.add('force-side');
-    $$('.rail button[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    $$('.rail button[data-view]').forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     $$('.side-view').forEach((s) => (s.hidden = s.dataset.side !== view));
     showSide.last = view;
     if (view === 'explorer') loadTree();
     else if (view === 'scm') refreshGit();
     else if (view === 'sessions') renderSessions(false);
+    else if (view === 'search') setTimeout(() => $('#searchQuery')?.focus(), 20);
+  }
+  let searchWired = false;
+  function wireSearchView() {
+    if (searchWired) return;
+    searchWired = true;
+    const toggleBtn = (btn) => {
+      if (!btn) return;
+      const on = !btn.classList.contains('on');
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    $('#searchCase')?.addEventListener('click', () => { toggleBtn($('#searchCase')); if ($('#searchQuery')?.value) runProjectSearch(); });
+    $('#searchRegex')?.addEventListener('click', () => { toggleBtn($('#searchRegex')); if ($('#searchQuery')?.value) runProjectSearch(); });
+    $('#searchRunBtn')?.addEventListener('click', runProjectSearch);
+    $('#searchReplaceAllBtn')?.addEventListener('click', replaceInProject);
+    $('#searchQuery')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runProjectSearch(); } });
+  }
+  async function runProjectSearch() {
+    wireSearchView();
+    const box = $('#searchResults'), status = $('#searchStatus');
+    if (!box || !status) return;
+    if (!S.project) { status.textContent = 'Open a project first.'; box.innerHTML = ''; return; }
+    const query = $('#searchQuery')?.value || '';
+    if (!query) { status.textContent = ''; box.innerHTML = ''; return; }
+    status.textContent = 'Searching…';
+    const r = await api.searchText(S.project, {
+      query,
+      isRegex: $('#searchRegex')?.classList.contains('on'),
+      caseSensitive: $('#searchCase')?.classList.contains('on'),
+    });
+    box.innerHTML = '';
+    if (r?.error) { status.textContent = r.error; return; }
+    const matches = r?.matches || [];
+    status.textContent = matches.length
+      ? `${matches.length}${r.truncated ? '+' : ''} match${matches.length === 1 ? '' : 'es'} in ${r.fileCount} file${r.fileCount === 1 ? '' : 's'}`
+      : 'No matches found.';
+    const byFile = new Map();
+    for (const m of matches) {
+      if (!byFile.has(m.rel)) byFile.set(m.rel, []);
+      byFile.get(m.rel).push(m);
+    }
+    for (const [rel, list] of byFile) {
+      const head = h('div', 'search-file-head', `${rel} (${list.length})`);
+      head.title = rel;
+      box.appendChild(head);
+      for (const m of list) {
+        const btn = h('button', 'search-match');
+        btn.type = 'button';
+        btn.dataset.rel = rel;
+        btn.innerHTML = `<span class="ln">${m.line}</span><span class="txt">${esc(m.text.trim())}</span>`;
+        btn.onclick = () => Editor.openFile(rel, m.line);
+        box.appendChild(btn);
+      }
+    }
+  }
+  async function replaceInProject() {
+    if (!S.project) return;
+    const query = $('#searchQuery')?.value || '';
+    if (!query) { toast('Enter a search query first'); return; }
+    const files = [...new Set($$('#searchResults .search-match').map((el) => el.dataset.rel).filter(Boolean))];
+    if (!files.length) { toast('Run Find first to match files'); return; }
+    const r = await api.replaceText(S.project, {
+      query,
+      replacement: $('#searchReplace')?.value ?? '',
+      isRegex: $('#searchRegex')?.classList.contains('on'),
+      caseSensitive: $('#searchCase')?.classList.contains('on'),
+      files,
+    });
+    if (r?.error) { toast(r.error); return; }
+    toast(`Replaced ${r.totalReplacements} match${r.totalReplacements === 1 ? '' : 'es'} in ${r.replacedFiles} file${r.replacedFiles === 1 ? '' : 's'}`);
+    Editor.reloadAll?.();
+    await runProjectSearch();
   }
   function toggleSide() {
     const body = $('#body');
@@ -349,15 +426,35 @@ const Panels = (() => {
     top.append(brWrap, ta, row);
     box.appendChild(top);
 
+    const resolveConflict = async (rel, choice) => {
+      const r = await api.readFile(S.project, rel).catch(() => null);
+      if (!r?.content) { toast(`Could not read ${rel}`); return; }
+      const re = /<<<<<<<[^\r\n]*\r?\n([\s\S]*?)=======\r?\n([\s\S]*?)>>>>>>>[^\r\n]*(?:\r?\n)?/g;
+      if (!re.test(r.content)) { toast('No conflict markers found'); return; }
+      const resolved = r.content.replace(re, (_m, ours, theirs) => choice === 'ours' ? ours : choice === 'theirs' ? theirs : ours + theirs);
+      await api.writeFile(S.project, rel, resolved);
+      await api.gitStage?.(S.project, rel);
+      Editor.reloadFile(rel);
+      refreshGit();
+      toast(`Resolved ${baseName(rel)} (${choice})`);
+    };
     const makeFileRow = (f, isStaged) => {
       const r = h('div', 'row');
-      const stKey = ['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified';
-      const letter = { modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M';
+      const isConflict = f.status === 'conflicted' || f.status === 'unmerged' || f.unmerged;
+      const stKey = isConflict ? 'deleted' : (['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified');
+      const letter = isConflict ? '!' : ({ modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M');
       r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span><span class="st-letter st-${stKey}">${letter}</span>`;
-      $('.t', r).textContent = f.path; r.title = f.path + ' — click to view diff';
-      r.onclick = () => Editor.openGitDiff(f.path);
+      $('.t', r).textContent = f.path; r.title = f.path + (isConflict ? ' — merge conflict' : ' — click to view diff');
+      r.onclick = () => isConflict ? Editor.openFile(f.path) : Editor.openGitDiff(f.path);
       const acts = $('.scm-file-acts', r);
-      if (isStaged) {
+      if (isConflict) {
+        for (const c of ['ours', 'theirs', 'both']) {
+          const b = h('button', '', c[0].toUpperCase());
+          b.type = 'button'; b.title = `Accept ${c}`;
+          b.onclick = (e) => { e.stopPropagation(); resolveConflict(f.path, c); };
+          acts.appendChild(b);
+        }
+      } else if (isStaged) {
         const un = h('button'); un.type = 'button'; un.title = 'Unstage file'; un.innerHTML = icon('undo', 'xs');
         un.onclick = async (e) => { e.stopPropagation(); const res = await api.gitUnstage?.(S.project, f.path); if (res?.error) toast(res.error); refreshGit(); };
         acts.appendChild(un);
@@ -434,7 +531,11 @@ const Panels = (() => {
     }
     if (window.innerWidth <= 1280) body.classList.add('force-insp');
     $('#inspToggle')?.classList.add('on');
-    $$('#inspTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    $$('#inspTabs button').forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     $$('.tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     const bKey = currentView()?.data?.projectDir || S.project || 'default';
     if (name === 'browser') {
@@ -449,6 +550,48 @@ const Panels = (() => {
     }
     if (name === 'tasks') renderTasks();
     if (name === 'map') renderMap();
+    if (name === 'problems') renderProblems();
+  }
+  async function renderProblems() {
+    const box = $('#problemsBody');
+    if (!box) return;
+    box.innerHTML = '';
+    const head = h('div', 'prob-head');
+    const summary = h('span', 'muted', S.project ? 'TypeScript / JS diagnostics' : 'Open a project first.');
+    const btn = h('button', 'btn sm', 'Run Check');
+    head.append(summary, btn);
+    box.appendChild(head);
+    const list = h('div', 'prob-list');
+    box.appendChild(list);
+    const run = async () => {
+      if (!S.project) return;
+      summary.textContent = 'Checking project…';
+      list.innerHTML = '';
+      const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
+      const lines = out.split(/\r?\n/).filter(Boolean);
+      const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
+      const badge = $('#problemsBadge');
+      if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
+      summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
+      if (!diags.length) {
+        list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
+        return;
+      }
+      for (const d of diags) {
+        const m1 = d.match(/^(.+?):(\d+)\s+—\s+(.+)$/);
+        const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
+        const file = m1 ? m1[1] : m2 ? m2[1] : '';
+        const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : 1;
+        const msg = m1 ? m1[3] : m2 ? m2[4] : d;
+        const row = h('button', 'prob-row');
+        row.type = 'button';
+        row.innerHTML = `<span class="prob-loc">${esc(file)}:${ln}</span><span class="prob-msg">${esc(msg)}</span>`;
+        if (file) row.onclick = () => Editor.openFile(file, ln);
+        list.appendChild(row);
+      }
+    };
+    btn.onclick = run;
+    if (S.project) await run();
   }
   /** The right panel's overview: live session cockpit, quick workbench actions, and outputs. */
   function overviewPanel() {
@@ -1028,26 +1171,35 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         if (!host || !host.offsetParent) return;
         xtermFit.fit();
         if (termRunning && xtermInst.cols && xtermInst.rows) {
-          api.termResize?.(xtermInst.cols, xtermInst.rows).catch(() => {});
+          api.termResize?.(xtermInst.cols, xtermInst.rows, activeTermId).catch(() => {});
         }
       } catch { /* ignore fit when hidden */ }
     });
   }
 
+  const termTabs = new Map([['t1', { id: 't1', title: 'Shell 1', log: '', running: false, cwd: '', backend: '', label: 'Shell' }]]);
+  let activeTermId = 't1';
+  const curTerm = () => termTabs.get(activeTermId) || termTabs.values().next().value;
+
   function ensureTermHook() {
     if (termHooked) return;
     termHooked = true;
-    api.onTermData?.((chunk) => {
-      const str = String(chunk || '');
-      termLog += str;
-      if (termLog.length > 100000) termLog = termLog.slice(-80000);
-      if (/\[terminal exited:/.test(str)) { termRunning = false; syncTermHeadUi(); }
+    api.onTermData?.((payload) => {
+      const id = typeof payload === 'object' && payload ? String(payload.id || activeTermId) : activeTermId;
+      const str = String(typeof payload === 'object' && payload ? payload.text : (payload || ''));
+      const tab = termTabs.get(id) || curTerm();
+      if (!tab) return;
+      tab.log += str;
+      if (tab.log.length > 100000) tab.log = tab.log.slice(-80000);
+      if (/\[terminal exited:/.test(str)) { tab.running = false; if (tab.id === activeTermId) { termRunning = false; syncTermHeadUi(); } }
+      if (tab.id !== activeTermId) return;
+      termLog = tab.log;
       if (xtermInst) {
         try { xtermInst.write(str); } catch { /* ignore */ }
       }
       const pre = $('#termLiveOut');
       if (pre) {
-        pre.textContent = termLog.slice(-20000);
+        pre.textContent = tab.log.slice(-20000);
         pre.scrollTop = pre.scrollHeight;
       }
     });
@@ -1087,9 +1239,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 
   function renderProcs() {
     ensureTermHook();
+    const tab = curTerm();
+    termLog = tab.log;
+    termRunning = tab.running;
+    termCwd = tab.cwd;
+    termBackend = tab.backend;
+    termShellLabel = tab.label || 'Shell';
     if (termRunning && termCwd && S.project && termCwd.toLowerCase() !== S.project.toLowerCase()) {
-      termRunning = false;
-      termCwd = '';
+      termRunning = tab.running = false;
+      termCwd = tab.cwd = '';
     }
     if (xtermResizeObs) {
       try { xtermResizeObs.disconnect(); } catch { /* ignore */ }
@@ -1105,9 +1263,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const termCard = h('div', 'term-card');
     termCard.id = 'termLiveCard';
     termCard.innerHTML = `
+      <div class="term-tabs" id="termTabsBar"></div>
       <div class="proc-head">
         <span class="state ${termRunning ? 'on' : ''}"></span>
-        <b>Terminal</b>
+        <b>${esc(tab.title)}</b>
         <span class="term-meta grow"></span>
         <button type="button" class="btn ghost sm term-int" title="Send Ctrl+C interrupt">Ctrl+C</button>
         <button type="button" class="btn ghost sm term-copy" title="Copy terminal output">${icon('copy', 'xs')}</button>
@@ -1118,6 +1277,40 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       <pre class="term-live" id="termLiveOut" ${hasXtermLib ? 'hidden' : ''}></pre>
       <div class="term-in-row"><span class="mono muted">$</span><input class="input sm term-in mono" placeholder="Run shell command in project folder (Enter to run, ↑/↓ history)…" /></div>
     `;
+    const tabBar = $('#termTabsBar', termCard);
+    for (const t of termTabs.values()) {
+      const tb = h('div', 'term-tab' + (t.id === activeTermId ? ' on' : ''));
+      tb.dataset.tid = t.id;
+      const lbl = h('span', '', t.title);
+      tb.appendChild(lbl);
+      if (termTabs.size > 1) {
+        const x = h('span', 'tx');
+        x.innerHTML = icon('x', 'xs');
+        x.title = `Close ${t.title}`;
+        x.onclick = async (ev) => {
+          ev.stopPropagation();
+          await api.termClose?.(t.id).catch(() => {});
+          termTabs.delete(t.id);
+          if (activeTermId === t.id) activeTermId = termTabs.keys().next().value;
+          renderProcs();
+        };
+        tb.appendChild(x);
+      }
+      tb.onclick = () => { activeTermId = t.id; renderProcs(); };
+      tabBar.appendChild(tb);
+    }
+    const addTermBtn = h('button', 'btn ghost sm term-add', '+ New');
+    addTermBtn.type = 'button';
+    addTermBtn.title = 'New terminal tab';
+    addTermBtn.onclick = async () => {
+      const r = await api.termCreate?.(S.project || undefined, { start: !!S.project }).catch(() => null);
+      const id = r?.id || `t${Date.now()}`;
+      const title = r?.title || `Shell ${termTabs.size + 1}`;
+      termTabs.set(id, { id, title, log: '', running: !!r?.running, cwd: r?.cwd || '', backend: r?.backend || '', label: r?.label || 'Shell' });
+      activeTermId = id;
+      renderProcs();
+    };
+    tabBar.appendChild(addTermBtn);
     const xtermHost = $('#termXtermHost', termCard);
     const preLive = $('.term-live', termCard);
     const defaultBanner = `Interactive project shell (${S.project ? baseName(S.project) : 'no project open'}).\r\nClick inside the terminal or type a command below and press Enter.`;
@@ -1130,11 +1323,11 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         try {
           const cols = xtermInst?.cols || 100;
           const rows = xtermInst?.rows || 28;
-          const r = await api.termStart?.(S.project, { cols, rows });
-          termRunning = !!r?.running;
-          if (r?.label) termShellLabel = r.label;
-          if (r?.backend) termBackend = r.backend;
-          if (r?.cwd) termCwd = r.cwd;
+          const r = await api.termStart?.(S.project, { cols, rows, id: activeTermId });
+          termRunning = tab.running = !!r?.running;
+          if (r?.label) termShellLabel = tab.label = r.label;
+          if (r?.backend) termBackend = tab.backend = r.backend;
+          if (r?.cwd) termCwd = tab.cwd = r.cwd;
           syncTermHeadUi();
           fitXtermSoon();
           return termRunning;
@@ -1173,7 +1366,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
               return;
             }
           }
-          api.termWrite?.(data).catch(() => {});
+          api.termWrite?.(data, activeTermId).catch(() => {});
         });
         if (typeof ResizeObserver !== 'undefined') {
           xtermResizeObs = new ResizeObserver(() => fitXtermSoon());
@@ -1187,20 +1380,21 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
 
     $('.term-clear', termCard).onclick = () => {
-      termLog = '';
+      termLog = tab.log = '';
       preLive.textContent = '';
       try { xtermInst?.clear(); xtermInst?.reset(); } catch { /* ignore */ }
     };
-    $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(termLog || ''); toast('Copied terminal output'); };
+    $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(tab.log || ''); toast('Copied terminal output'); };
     $('.term-int', termCard).onclick = async () => {
       if (!termRunning) return;
-      await api.termInterrupt?.();
-      termLog += '^C\n';
-      preLive.textContent = termLog.slice(-20000);
+      await api.termInterrupt?.(activeTermId);
+      tab.log += '^C\n';
+      termLog = tab.log;
+      preLive.textContent = tab.log.slice(-20000);
       preLive.scrollTop = preLive.scrollHeight;
     };
     $('.term-start', termCard).onclick = async () => {
-      if (termRunning) { await api.termStop?.(); termRunning = false; syncTermHeadUi(); return; }
+      if (termRunning) { await api.termStop?.(activeTermId); termRunning = tab.running = false; syncTermHeadUi(); return; }
       try {
         if (await startShell()) {
           if (xtermInst) xtermInst.focus();
@@ -1233,13 +1427,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         termHistory.push(cmd); termHistIdx = -1; inp.value = '';
         if (!termRunning) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
         if (termBackend !== 'pty') {
-          const echoLine = `${termLog && !termLog.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
-          termLog += echoLine;
-          preLive.textContent = termLog.slice(-20000);
+          const echoLine = `${tab.log && !tab.log.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
+          tab.log += echoLine;
+          termLog = tab.log;
+          preLive.textContent = tab.log.slice(-20000);
           preLive.scrollTop = preLive.scrollHeight;
           try { xtermInst?.write(echoLine); } catch { /* ignore */ }
         }
-        await api.termInput?.(cmd);
+        await api.termInput?.(cmd, activeTermId);
       }
     };
     box.appendChild(termCard);
@@ -1836,7 +2031,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
 
 // ---------- theme ----------

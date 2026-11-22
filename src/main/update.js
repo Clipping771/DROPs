@@ -51,11 +51,18 @@ async function check(current, { fetchLatest = () => getJson(API) } = {}) {
 const crypto = require('crypto');
 const fs = require('fs');
 const ASSET_PREFIX = `https://github.com/${REPO}/releases/download/`;
-/** The Windows installer of a release ("DROPs Setup 2.3.0.exe"), never the portable build or a zip. */
-function pickInstaller(assets, version) {
-  const list = (Array.isArray(assets) ? assets : []).filter((a) => /setup.*\.exe$/i.test(a?.name || '') && !/portable/i.test(a.name)
-    && String(a.browser_download_url || '').startsWith(ASSET_PREFIX));
-  const a = list.find((x) => x.name.includes(version)) || list[0];
+/** Picks the platform installer from this project's release assets (Windows setup .exe, macOS .dmg, Linux .AppImage/.deb). */
+function pickInstaller(assets, version, platform = process.platform) {
+  const list = (Array.isArray(assets) ? assets : []).filter((a) => String(a?.browser_download_url || '').startsWith(ASSET_PREFIX));
+  let candidates;
+  if (platform === 'darwin') {
+    candidates = list.filter((a) => /\.dmg$/i.test(a?.name || ''));
+  } else if (platform === 'linux') {
+    candidates = list.filter((a) => /\.(AppImage|deb)$/i.test(a?.name || ''));
+  } else {
+    candidates = list.filter((a) => /setup.*\.exe$/i.test(a?.name || '') && !/portable/i.test(a.name));
+  }
+  const a = candidates.find((x) => x.name.includes(version)) || candidates[0];
   if (!a) return null;
   const sha256 = /^sha256:([a-f0-9]{64})$/i.test(a.digest || '') ? a.digest.slice(7).toLowerCase() : null;
   return { name: a.name, url: a.browser_download_url, size: Number(a.size) || 0, sha256 };

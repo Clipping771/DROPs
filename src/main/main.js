@@ -310,7 +310,7 @@ function gracefulShutdown() {
   if (shutdownPromise) return shutdownPromise;
   quitting = true;
   try { require('./logger').info('app', 'Graceful shutdown initiated'); } catch { /* ignore */ }
-  try { termMgr.stop(); } catch { /* ignore */ }
+  try { stopAllTerminals(); } catch { /* ignore */ }
   store.flushIndex?.();
   taskManager.flush?.();
   const tasks = [
@@ -636,10 +636,94 @@ handle('fs:search', async (root, q) => {
   const score = (f) => { const l = f.toLowerCase(); const b = l.split('/').pop(); return (b.startsWith(needle) ? 0 : b.includes(needle) ? 1 : 2) * 1000 + f.length; };
   return files.filter((f) => f.toLowerCase().includes(needle)).sort((a, b) => score(a) - score(b)).slice(0, 40);
 });
+handle('fs:searchText', async (root, opts = {}) => {
+  const dir = projectRoot(root);
+  const query = String(opts?.query || '');
+  if (!query) return { matches: [], truncated: false, fileCount: 0 };
+  const isRegex = !!opts?.isRegex;
+  const caseSensitive = !!opts?.caseSensitive;
+  const maxMatches = Math.min(300, Math.max(1, Number(opts?.maxMatches) || 200));
+  let re;
+  try {
+    const flags = caseSensitive ? 'g' : 'gi';
+    re = isRegex ? new RegExp(query, flags) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  } catch (e) {
+    return { error: `Invalid search pattern: ${e.message}`, matches: [] };
+  }
+  const files = await require('fast-glob')('**/*', { cwd: dir, ignore: IGNORE, onlyFiles: true, suppressErrors: true, deep: 12 });
+  const matches = [];
+  let fileCount = 0;
+  let truncated = false;
+  for (const rel of files) {
+    if (matches.length >= maxMatches) { truncated = true; break; }
+    let abs;
+    try { abs = resolveInRoot(dir, rel); } catch { continue; }
+    let st;
+    try { st = await fs.promises.stat(abs); } catch { continue; }
+    if (!st.isFile() || st.size > 1024 * 1024) continue;
+    let buf;
+    try { buf = await fs.promises.readFile(abs); } catch { continue; }
+    if (buf.subarray(0, 8000).includes(0)) continue;
+    const lines = buf.toString('utf8').split(/\r?\n/);
+    let fileHadMatch = false;
+    for (let i = 0; i < lines.length; i++) {
+      re.lastIndex = 0;
+      if (re.test(lines[i])) {
+        if (!fileHadMatch) { fileHadMatch = true; fileCount++; }
+        matches.push({ rel, line: i + 1, text: lines[i].slice(0, 240) });
+        if (matches.length >= maxMatches) { truncated = true; break; }
+      }
+    }
+  }
+  return { matches, truncated, fileCount };
+});
+handle('fs:replaceText', async (root, opts = {}) => {
+  const dir = projectRoot(root);
+  const query = String(opts?.query || '');
+  const replacement = String(opts?.replacement ?? '');
+  if (!query) return { error: 'Search query is empty.' };
+  const isRegex = !!opts?.isRegex;
+  const caseSensitive = !!opts?.caseSensitive;
+  const targetFiles = Array.isArray(opts?.files) ? opts.files.map(String) : [];
+  if (!targetFiles.length) return { error: 'No files selected for replacement.' };
+  let re;
+  try {
+    const flags = caseSensitive ? 'g' : 'gi';
+    re = isRegex ? new RegExp(query, flags) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  } catch (e) {
+    return { error: `Invalid search pattern: ${e.message}` };
+  }
+  const { safeWriteFile } = require('./tools');
+  let replacedFiles = 0;
+  let totalReplacements = 0;
+  for (const rel of targetFiles.slice(0, 200)) {
+    const abs = resolveInRoot(dir, rel);
+    const st = await fs.promises.stat(abs);
+    if (!st.isFile() || st.size > 1024 * 1024) continue;
+    const buf = await fs.promises.readFile(abs);
+    if (buf.subarray(0, 8000).includes(0)) continue;
+    const orig = buf.toString('utf8');
+    let count = 0;
+    const next = orig.replace(re, (...args) => {
+      count++;
+      return isRegex ? args[0].replace(new RegExp(re.source, re.flags.replace('g', '')), replacement) : replacement;
+    });
+    if (count > 0 && next !== orig) {
+      await safeWriteFile(dir, rel, next);
+      replacedFiles++;
+      totalReplacements += count;
+    }
+  }
+  return { ok: true, replacedFiles, totalReplacements };
+});
 // The code map in the right panel: touched files, their neighbours and what a change could break.
 handle('codegraph:map', (root, touched) => {
   try { return require('./codegraph').graphMap(projectRoot(root), Array.isArray(touched) ? touched.slice(0, 200).map(String) : []); }
   catch { return { totalFiles: 0, nodes: [], edges: [], blastRadius: [] }; }
+});
+handle('codegraph:typeCheck', (root) => {
+  try { return require('./codegraph').typeCheck(projectRoot(root)); }
+  catch (e) { return `Type check failed: ${e.message}`; }
 });
 
 // ---------- custom slash commands ----------
@@ -910,26 +994,88 @@ handle('editor:inlineAi', async ({ rel, code, selection, instruction, model }) =
     throw new Error(providers.friendlyError(e, useModel).message);
   }
 });
+handle('editor:complete', async ({ rel, prefix, suffix, model } = {}) => {
+  let useModel;
+  try { useModel = await resolveUtilityModel(model); } catch { return ''; }
+  if (!useModel) return '';
+  try {
+    const raw = await providers.complete({
+      model: useModel,
+      system: 'You are an inline code completion engine (FIM). Output ONLY the exact code continuation at <CURSOR>. No markdown fences, no commentary, max 4 lines.',
+      prompt: `File: ${rel || 'untitled'}\n\n${String(prefix || '').slice(-1500)}<CURSOR>${String(suffix || '').slice(0, 500)}`,
+      deps,
+    });
+    return String(raw || '').replace(/^```[\w-]*\r?\n?/, '').replace(/\r?\n?```$/, '');
+  } catch {
+    return '';
+  }
+});
 
-// Interactive Terminal Tab (persistent host shell per project via node-pty + pipe fallback)
+// Interactive Terminal Tabs (persistent host shells per project via node-pty + pipe fallback)
 const { PtyTerminalManager } = require('./pty-terminal');
-const termMgr = new PtyTerminalManager({
-  onData: (text) => {
-    if (text && win && !win.isDestroyed()) win.webContents.send('term:data', text);
-  },
+const termSessions = new Map();
+let termSeq = 0;
+let activeTermId = 't1';
+function getOrCreateTerm(id = activeTermId) {
+  const key = String(id || 't1');
+  if (termSessions.has(key)) return termSessions.get(key);
+  const idx = ++termSeq;
+  const entry = {
+    id: key,
+    title: `Shell ${idx}`,
+    mgr: new PtyTerminalManager({
+      onData: (text) => {
+        if (text && win && !win.isDestroyed()) win.webContents.send('term:data', { id: key, text });
+      },
+    }),
+  };
+  termSessions.set(key, entry);
+  return entry;
+}
+function stopAllTerminals() {
+  for (const entry of termSessions.values()) {
+    try { entry.mgr.stop(); } catch { /* ignore */ }
+  }
+}
+getOrCreateTerm('t1');
+
+handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
+handle('term:create', (root, opts = {}) => {
+  const id = `t${++termSeq}`;
+  const entry = getOrCreateTerm(id);
+  activeTermId = id;
+  if (opts?.start !== false && (root || currentProject)) {
+    const dir = projectRoot(root || currentProject);
+    const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+    return { id, title: entry.title, ...res };
+  }
+  return { id, title: entry.title, ...entry.mgr.status() };
+});
+handle('term:close', (id) => {
+  const key = String(id || activeTermId);
+  const entry = termSessions.get(key);
+  if (entry) {
+    try { entry.mgr.stop(); } catch { /* ignore */ }
+    if (termSessions.size > 1) termSessions.delete(key);
+  }
+  if (!termSessions.has(activeTermId)) activeTermId = termSessions.keys().next().value;
+  return [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() }));
 });
 handle('term:start', (root, opts = {}) => {
+  const id = opts?.id || activeTermId;
+  activeTermId = id;
   const dir = projectRoot(root || currentProject);
-  const res = termMgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
-  try { require('./logger').info('terminal', `Started terminal (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
-  return res;
+  const entry = getOrCreateTerm(id);
+  const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+  try { require('./logger').info('terminal', `Started terminal ${id} (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
+  return { id, title: entry.title, ...res };
 });
-handle('term:input', (line) => termMgr.inputLine(line));
-handle('term:write', (raw) => termMgr.write(raw));
-handle('term:resize', (cols, rows) => termMgr.resize(cols, rows));
-handle('term:interrupt', () => termMgr.interrupt());
-handle('term:status', () => termMgr.status());
-handle('term:stop', () => termMgr.stop());
+handle('term:input', (line, id) => getOrCreateTerm(id || activeTermId).mgr.inputLine(line));
+handle('term:write', (raw, id) => getOrCreateTerm(id || activeTermId).mgr.write(raw));
+handle('term:resize', (cols, rows, id) => getOrCreateTerm(id || activeTermId).mgr.resize(cols, rows));
+handle('term:interrupt', (id) => getOrCreateTerm(id || activeTermId).mgr.interrupt());
+handle('term:status', (id) => { const e = getOrCreateTerm(id || activeTermId); return { id: e.id, title: e.title, ...e.mgr.status() }; });
+handle('term:stop', (id) => getOrCreateTerm(id || activeTermId).mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
