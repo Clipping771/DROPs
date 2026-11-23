@@ -191,7 +191,7 @@ function waterOrbSVG(size = 22) {
 }
 // 9-box (3x3) wavy wind-ripple status indicator for the Planning/Running mission bar pill.
 function waveGridSVG(size = 16) {
-  const s = Math.max(12, Math.round(size * 0.82));
+  const s = Math.max(9, Math.round(size * 0.68));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
 function setWorking(v, on, label = 'Working') {

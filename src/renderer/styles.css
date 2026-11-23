@@ -4528,7 +4528,7 @@ kbd {
   display: inline-grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
-  gap: 1.5px;
+  gap: 1.2px;
   flex-shrink: 0;
   vertical-align: middle;
 }
@@ -4536,9 +4536,12 @@ kbd {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 1.5px;
-  background: var(--accent);
+  border-radius: 1px;
+  background: #ffffff;
   animation: windWave 1.25s ease-in-out infinite;
+}
+[data-theme="light"] .wave-grid i {
+  background: #111113;
 }
 .wave-grid i:nth-child(1) { animation-delay: 0ms; }
 .wave-grid i:nth-child(2),
