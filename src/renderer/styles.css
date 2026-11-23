@@ -4828,3 +4828,107 @@ kbd {
   background: var(--active);
   border-color: var(--line-2);
 }
+
+/* ============ v2.6.4 Modern Chat Response, Step Pills & Markdown Polish ============ */
+.msg.user .bubble {
+  background: var(--bg-elev);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  padding: 11px 15px;
+}
+.steps-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px !important;
+  margin: 4px 0 2px !important;
+  border-radius: 9px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--panel) !important;
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.steps-head:hover {
+  background: var(--bg-elev) !important;
+  border-color: var(--line-2) !important;
+  color: var(--text);
+}
+.steps.open .steps-body {
+  margin: 6px 0 8px 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+}
+.thinking {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.notice {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+.working {
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.md {
+  line-height: 1.66;
+}
+.md p {
+  margin: 9px 0;
+}
+.md h1, .md h2, .md h3 {
+  letter-spacing: -0.015em;
+  margin-top: 18px;
+  margin-bottom: 8px;
+}
+.md code {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 0.87em;
+}
+.md pre code {
+  background: none;
+  border: 0;
+  padding: 12px 14px;
+  font-size: 12.5px;
+}
+.md pre {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+.md pre .code-head {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 12px;
+}
+.md blockquote {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 8px 8px 0;
+  padding: 8px 14px;
+  margin: 10px 0;
+}
+.md table {
+  border-collapse: collapse;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.md th {
+  background: var(--panel);
+}
+.md th, .md td {
+  border: 1px solid var(--line);
+  padding: 7px 11px;
+}
