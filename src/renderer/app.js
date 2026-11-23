@@ -286,7 +286,7 @@ function renderMissionBar(v) {
   const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
   const st = h('span', `mb-stage ${stCls}`);
   const lead = v.busy
-    ? waveGridSVG(16)
+    ? ''
     : sig.failed
       ? '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
       : '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.3 4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';

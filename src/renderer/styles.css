@@ -3915,8 +3915,26 @@ kbd {
 }
 .mb-stage.active {
   color: var(--text);
-  background: var(--hover);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 9px;
   font-weight: 500;
+}
+.mb-stage.active .mb-lbl {
+  background: linear-gradient(110deg, var(--muted) 18%, var(--text) 48%, var(--muted) 78%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: mbShimmer 1.6s linear infinite;
+}
+@keyframes mbShimmer {
+  0% { background-position: 110% 0; }
+  100% { background-position: -110% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mb-stage.active .mb-lbl { animation: none; -webkit-text-fill-color: var(--text); }
 }
 .mb-stage.err {
   color: var(--err);
