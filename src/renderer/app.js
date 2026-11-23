@@ -185,8 +185,12 @@ function autoScroll(v, force) {
   updateFloatIsland();
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// 9-box (3x3) wavy wind-ripple status indicator.
+// A single falling water drop that lands in a small ripple (kept for chat working indicator).
 function waterOrbSVG(size = 22) {
+  return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
+}
+// 9-box (3x3) wavy wind-ripple status indicator for the Planning/Running mission bar pill.
+function waveGridSVG(size = 16) {
   const s = Math.max(12, Math.round(size * 0.82));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
@@ -282,7 +286,7 @@ function renderMissionBar(v) {
   const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
   const st = h('span', `mb-stage ${stCls}`);
   const lead = v.busy
-    ? waterOrbSVG(16)
+    ? waveGridSVG(16)
     : sig.failed
       ? '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
       : '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.3 4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';

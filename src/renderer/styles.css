@@ -810,6 +810,8 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 }
 .thinking.is-live .think-title { color: var(--text); font-weight: 500; }
 .thinking .think-meta { margin-left: auto; font: 11.5px var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+.thinking:not(.is-live) .water-drop .drop-body { animation: none; opacity: 1; }
+.thinking:not(.is-live) .water-drop .drop-ripple { animation: none; opacity: 0; }
 .thinking:not(.is-live) .wave-grid i { animation: none; opacity: 0.72; }
 .thinking .think-body {
   white-space: pre-wrap;
@@ -4496,6 +4498,27 @@ kbd {
   66% { transform: translateY(3px) scale(1.15, .7); opacity: 0; }
   100% { transform: translateY(3px) scale(1.15, .7); opacity: 0; }
 }
+@keyframes dropRipple {
+  0%, 58% { transform: scale(.25); opacity: 0; }
+  62% { opacity: .8; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+.water-drop { display: inline-block; flex-shrink: 0; }
+.water-drop svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.water-drop .drop-body {
+  fill: var(--accent);
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: dropFall 1.6s cubic-bezier(.5, 0, .75, .4) infinite;
+}
+.water-drop .drop-ripple {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.1;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dropRipple 1.6s ease-out infinite;
+}
 @keyframes windWave {
   0%, 100% { transform: translateY(0) scale(0.84); opacity: 0.38; }
   45% { transform: translateY(-1.5px) scale(1.06); opacity: 1; }
@@ -4527,6 +4550,7 @@ kbd {
 .wave-grid i:nth-child(8) { animation-delay: 330ms; }
 .wave-grid i:nth-child(9) { animation-delay: 440ms; }
 @media (prefers-reduced-motion: reduce) {
+  .water-drop .drop-body, .water-drop .drop-ripple { animation: none; }
   .wave-grid i { animation: none; opacity: 0.8; }
 }
 
