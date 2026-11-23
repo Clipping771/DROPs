@@ -1387,8 +1387,8 @@ function renderBrowserPane(v, fresh) {
       const b = $('#body');
       if (!b) return;
       b.style.removeProperty('--insp-custom-w');
-      b.classList.add('browser-stage');
       const wide = b.classList.toggle('browser-wide');
+      b.classList.toggle('browser-stage', wide);
       if (wide) b.classList.remove('force-side');
       wideBtn.classList.toggle('on', wide);
       wideBtn.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');

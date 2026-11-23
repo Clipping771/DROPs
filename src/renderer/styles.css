@@ -4760,9 +4760,12 @@ kbd {
 #sessionList .proj-head .ph-chev { opacity: .35; transition: opacity .12s; }
 #sessionList .proj-head:hover .ph-chev { opacity: .85; }
 #sessionList .proj-head .ph-count { opacity: .45; font-size: 11px; }
-#sessionList .proj-head .ph-new { opacity: 0; transition: opacity .12s; }
+#sessionList .proj-head .ph-new,
+#sessionList .proj-head .ph-del { opacity: 0; transition: opacity .12s; }
 #sessionList .proj-head:hover .ph-new,
+#sessionList .proj-head:hover .ph-del,
 #sessionList .proj-head.current .ph-new { opacity: .75; }
+#sessionList .proj-head .ph-del:hover { color: var(--err); opacity: 1; }
 #sessionList .row.session {
   display: flex;
   align-items: center;

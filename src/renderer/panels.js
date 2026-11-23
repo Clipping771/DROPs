@@ -240,9 +240,9 @@ const Panels = (() => {
     if (S.project && !byProject.has(S.project) && !q && sessionFilterMode === 'all') byProject.set(S.project, []);
     const projects = [...byProject.keys()].sort((a, b) => (a === S.project ? -1 : b === S.project ? 1 : 0));
     if (!projects.length && !loose.length) { list.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); return; }
-    let open = new Set();
-    try { open = new Set(JSON.parse(localStorage.getItem('drops.sidebar.open') || '[]')); } catch { /* storage blocked */ }
-    const saveOpen = () => { try { localStorage.setItem('drops.sidebar.open', JSON.stringify([...open])); } catch { /* ignore */ } };
+    let collapsed = new Set();
+    try { collapsed = new Set(JSON.parse(localStorage.getItem('drops.sidebar.collapsed') || '[]')); } catch { /* storage blocked */ }
+    const saveCollapsed = () => { try { localStorage.setItem('drops.sidebar.collapsed', JSON.stringify([...collapsed])); } catch { /* ignore */ } };
     const appendSessionRow = (s) => {
       const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
       it.dataset.id = s.id;
@@ -279,14 +279,35 @@ const Panels = (() => {
     };
     for (const p of projects) {
       const items = byProject.get(p);
-      const isOpen = !!q || sessionFilterMode !== 'all' || p === S.project || open.has(p);
+      const isOpen = !!q || sessionFilterMode !== 'all' || !collapsed.has(p);
       const head = h('div', 'proj-head' + (p === S.project ? ' current' : ''));
-      head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
+      head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-del" title="Remove project from sidebar">${icon('trash', 'xs')}</button><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
       $('.ph-name', head).textContent = baseName(p);
       $('.ph-count', head).textContent = items.length ? String(items.length) : '';
       head.title = p;
-      head.onclick = () => { if (p === S.project) return; if (open.has(p)) open.delete(p); else open.add(p); saveOpen(); renderSessions(false); };
+      head.onclick = () => { if (collapsed.has(p)) collapsed.delete(p); else collapsed.add(p); saveCollapsed(); renderSessions(false); };
       clickable(head, `Project ${baseName(p)}`);
+      $('.ph-del', head).onclick = async (e) => {
+        e.stopPropagation();
+        const msg = items.length
+          ? `All ${items.length} saved conversation${items.length === 1 ? '' : 's'} in "${baseName(p)}" will be deleted. Files in your project folder are not touched.`
+          : `Remove "${baseName(p)}" from the sidebar? Files in your project folder are not touched.`;
+        if (!(await confirmBox('Remove project from sidebar?', msg, 'Remove'))) return;
+        for (const s of items) {
+          await api.deleteSession(s.id);
+          const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
+          if (S.current === s.id) S.current = null;
+        }
+        S.sessions = S.sessions.filter((s) => s.projectDir !== p);
+        if (S.project === p) {
+          S.project = null;
+          if ($('#projectName')) $('#projectName').textContent = 'No project';
+          if ($('#projectBtn')) $('#projectBtn').title = 'Switch project (Ctrl+O)';
+        }
+        if (!S.current) showCurrent();
+        await renderSessions();
+        if (!S.current) renderHero();
+      };
       $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
       list.appendChild(head);
       if (!isOpen) continue;
