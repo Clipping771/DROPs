@@ -47,6 +47,7 @@ const DEFAULTS = {
   explainMode: false,
   // OpenAI-compatible providers
   providerKeysEnc: {},
+  customProviders: [],
   customBaseUrl: '',
   customLabel: 'Custom',
   lmstudioEnabled: false,
@@ -177,6 +178,11 @@ function getSettings() {
     const env = !!(p.env && process.env[p.env]);
     const enabled = id === 'lmstudio' ? !!s.lmstudioEnabled : id === 'custom' ? !!s.customBaseUrl : stored || env;
     providers[id] = { enabled, hasKey: stored || env, fromEnv: !stored && env };
+  }
+  for (const cp of s.customProviders || []) {
+    if (!cp || !cp.id) continue;
+    const stored = !!(providerKeysEnc || {})[cp.id];
+    providers[cp.id] = { enabled: !!cp.baseURL, hasKey: stored, fromEnv: false, custom: true, label: cp.label || 'Custom', baseURL: cp.baseURL || '', models: Array.isArray(cp.models) ? cp.models : [] };
   }
   const anyOai = Object.entries(providers).some(([id, p]) => p.enabled && id !== 'lmstudio');
   // Without an OS key store (e.g. Linux with no keyring) keys are encrypted with a local key file instead

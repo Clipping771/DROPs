@@ -21,21 +21,33 @@ const PROVIDERS = {
 };
 
 const providerId = (model) => (typeof model === 'string' ? model.split(':')[0] : '');
-const isOai = (model) => !!PROVIDERS[providerId(model)];
+function resolveProvider(pid, settings) {
+  if (PROVIDERS[pid]) return PROVIDERS[pid];
+  const cp = (settings?.customProviders || []).find((x) => x && x.id === pid);
+  if (!cp) return null;
+  return { id: cp.id, label: cp.label || 'Custom', baseURL: cp.baseURL || '', custom: true, models: Array.isArray(cp.models) ? cp.models : [] };
+}
+const isOai = (model, settings) => {
+  const pid = providerId(model);
+  return !!PROVIDERS[pid] || pid.startsWith('cp_') || !!(settings?.customProviders || []).some((x) => x && x.id === pid);
+};
 const bare = (model) => model.slice(model.indexOf(':') + 1);
 
 // settings + key resolver -> { baseURL, apiKey } for a provider
 function endpoint(pid, settings, getKey) {
-  const p = PROVIDERS[pid];
-  const baseURL = (pid === 'custom' ? settings.customBaseUrl : pid === 'lmstudio' ? (settings.lmstudioUrl || p.baseURL) : p.baseURL || '').replace(/\/+$/, '').replace('//localhost', '//127.0.0.1');
-  const apiKey = getKey(pid) || (p.noKey || pid === 'custom' ? 'not-needed' : null);
+  const p = resolveProvider(pid, settings);
+  if (!p) return { baseURL: '', apiKey: null, headers: undefined };
+  const raw = pid === 'custom' ? settings?.customBaseUrl : pid === 'lmstudio' ? (settings?.lmstudioUrl || p.baseURL) : p.baseURL || '';
+  const baseURL = String(raw || '').replace(/\/+$/, '').replace('//localhost', '//127.0.0.1');
+  const apiKey = getKey(pid) || (p.noKey || p.custom ? 'not-needed' : null);
   return { baseURL, apiKey, headers: p.headers };
 }
 
 function client(pid, settings, getKey) {
+  const p = resolveProvider(pid, settings);
   const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
   if (!baseURL) throw Object.assign(new Error('Set the base URL for the custom endpoint in Settings → Providers.'), { needsKey: true });
-  if (!apiKey) throw Object.assign(new Error(`No ${PROVIDERS[pid].label} API key. Add it in Settings → Providers.`), { needsKey: true });
+  if (!apiKey) throw Object.assign(new Error(`No ${p?.label || 'Provider'} API key. Add it in Settings → Providers.`), { needsKey: true });
   const OpenAICtor = /** @type {any} */ (openaiSdk());
   return new OpenAICtor({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0, timeout: 10 * 60 * 1000 });
 }
@@ -43,16 +55,25 @@ function client(pid, settings, getKey) {
 // Keep chat-capable models; drop embeddings, audio, image, moderation, etc.
 const NON_CHAT = /embed|whisper|tts|audio|transcri|speech|dall-e|image|moderation|rerank|realtime|search-preview|davinci|babbage|guard|vision-preview|ocr|sora|veo/i;
 async function listModels(pid, settings, getKey) {
+  const p = resolveProvider(pid, settings);
+  const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id: `${pid}:${id}`, label: id, created: 0 })) : [];
   const c = client(pid, settings, getKey);
   const out = [];
-  for await (const m of c.models.list()) {
-    const id = m.id;
-    if (NON_CHAT.test(id)) continue;
-    // OpenRouter tells us which models support tool calling.
-    if (pid === 'openrouter' && Array.isArray(m.supported_parameters) && !m.supported_parameters.includes('tools')) continue;
-    out.push({ id: `${pid}:${id}`, label: m.name && pid === 'openrouter' ? m.name : id, created: m.created || 0 });
-    if (out.length > 400) break;
+  try {
+    for await (const m of c.models.list()) {
+      const id = m.id;
+      if (NON_CHAT.test(id)) continue;
+      // OpenRouter tells us which models support tool calling.
+      if (pid === 'openrouter' && Array.isArray(m.supported_parameters) && !m.supported_parameters.includes('tools')) continue;
+      out.push({ id: `${pid}:${id}`, label: m.name && pid === 'openrouter' ? m.name : id, created: m.created || 0 });
+      if (out.length > 400) break;
+    }
+  } catch (e) {
+    if (manual.length) return manual;
+    throw e;
   }
+  const seen = new Set(out.map((x) => x.id));
+  for (const m of manual) if (!seen.has(m.id)) out.unshift(m);
   out.sort((a, b) => (b.created - a.created) || a.label.localeCompare(b.label));
   return out.slice(0, pid === 'openrouter' ? 120 : 80);
 }
@@ -99,7 +120,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   };
   const compat = (state.oaiCompat ||= {});
   if (!compat[pid]?.noUsage) params.stream_options = { include_usage: true };
-  if (PROVIDERS[pid].reasoning && /^(o\d|gpt-5)/.test(params.model) && !compat[pid]?.noEffort) params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
+  if (resolveProvider(pid, settings)?.reasoning && /^(o\d|gpt-5)/.test(params.model) && !compat[pid]?.noEffort) params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
 
   const stallMs = Math.max(50, Number(streamStallMs ?? settings?.streamStallMs) || 45_000);
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? settings?.firstTokenTimeoutMs ?? settings?.streamStallMs) || stallMs);
@@ -234,7 +255,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
       const remaining = budgetMs - elapsed;
       const retryable = RETRYABLE.has(st) && !emitted && !opts.signal.aborted && attempt < waits.length && remaining > 0 && !(st === 429 && isDailyCap(e));
       if (!retryable) {
-        if (st === 429 && isDailyCap(e)) throw Object.assign(new Error(`${PROVIDERS[providerId(opts.model)]?.label || 'Provider'}: daily limit for this model reached. Try again tomorrow, add credits, or pick another model.`), { status: 429 });
+        if (st === 429 && isDailyCap(e)) throw Object.assign(new Error(`${resolveProvider(providerId(opts.model), opts.settings)?.label || 'Provider'}: daily limit for this model reached. Try again tomorrow, add credits, or pick another model.`), { status: 429 });
         throw e;
       }
       const waitMs = Math.min(waits[attempt] * 1000, remaining);
@@ -245,8 +266,9 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   }
 }
 
-function friendly(err, model) {
-  const label = PROVIDERS[providerId(model)]?.label || 'Provider';
+function friendly(err, model, settings) {
+  const p = resolveProvider(providerId(model), settings);
+  const label = p?.label || 'Provider';
   const st = err?.status;
   if (st === 401 || st === 403) return { message: `${label} rejected the API key (${st}). Check it in Settings → Providers.`, needsKey: true };
   if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
@@ -254,8 +276,8 @@ function friendly(err, model) {
   if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.` };
   if (st === 404) return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };
   if (st === 400 && /tool|function/i.test(err.message || '')) return { message: `${label}: the model "${bare(model)}" does not support tool calling, which DROPs needs. Pick a different model.` };
-  if (!st && /ECONNREFUSED|fetch failed|Connection error/i.test(err?.message || '')) return { message: `Cannot reach ${label}${PROVIDERS[providerId(model)]?.local ? ' — is the local server running?' : ''}.` };
+  if (!st && /ECONNREFUSED|fetch failed|Connection error/i.test(err?.message || '')) return { message: `Cannot reach ${label}${p?.local ? ' — is the local server running?' : ''}.` };
   return null;
 }
 
-module.exports = { PROVIDERS, providerId, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };
+module.exports = { PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };

@@ -209,11 +209,85 @@ function resolveAssetPath(filename) {
   if (unpacked !== base && fs.existsSync(unpacked)) return unpacked;
   return base;
 }
+function ensureStableWindowsIconPath() {
+  const srcIco = resolveAssetPath('icon.ico');
+  if (!fs.existsSync(srcIco)) return null;
+  try {
+    const destDir = app.getPath('userData');
+    fs.mkdirSync(destDir, { recursive: true });
+    const stableIco = path.join(destDir, 'icon.ico');
+    const srcBuf = fs.readFileSync(srcIco);
+    let needsCopy = !fs.existsSync(stableIco);
+    if (!needsCopy) {
+      try {
+        const curBuf = fs.readFileSync(stableIco);
+        needsCopy = !curBuf.equals(srcBuf);
+      } catch { needsCopy = true; }
+    }
+    if (needsCopy) fs.writeFileSync(stableIco, srcBuf);
+    return stableIco;
+  } catch {
+    return srcIco;
+  }
+}
+function healWindowsShortcuts(stableIco) {
+  if (process.platform !== 'win32' || !stableIco || typeof shell.readShortcutLink !== 'function') return;
+  const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const appData = process.env.APPDATA || app.getPath('appData');
+  const tempPrefix = ( path.resolve(app.getPath('temp')) + path.sep ).toLowerCase();
+  const isTempPath = (p) => !!p && path.resolve(p).toLowerCase().startsWith(tempPrefix);
+  const candidates = [
+    path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk'),
+    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'DROPs.lnk'),
+  ];
+  for (const lnkPath of candidates) {
+    if (!fs.existsSync(lnkPath)) continue;
+    try {
+      const info = shell.readShortcutLink(lnkPath);
+      const targetBad = !info.target || !fs.existsSync(info.target) || (isTempPath(info.target) && !isTempPath(exeTarget));
+      const iconBad = !info.icon || info.icon === ',0' || isTempPath(info.icon) || !fs.existsSync(info.icon)
+        || path.resolve(info.icon).toLowerCase() !== path.resolve(stableIco).toLowerCase();
+      if (targetBad || iconBad || info.appUserModelId !== 'dev.drops.agent') {
+        const nextTarget = targetBad ? exeTarget : info.target;
+        shell.writeShortcutLink(lnkPath, 'replace', {
+          target: nextTarget,
+          cwd: path.dirname(nextTarget),
+          args: targetBad ? (app.isPackaged ? '' : `"${path.resolve(__dirname, '..', '..')}"`) : (info.args || ''),
+          description: info.description || 'DROPs',
+          icon: stableIco,
+          iconIndex: 0,
+          appUserModelId: 'dev.drops.agent',
+        });
+      }
+    } catch { /* ignore locked shortcut */ }
+  }
+}
+function applyWindowsTaskbarDetails(targetWin, stableIco, winIcon) {
+  if (process.platform !== 'win32' || !targetWin || targetWin.isDestroyed()) return;
+  try {
+    if (stableIco) {
+      const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      const relaunchCommand = app.isPackaged
+        ? `"${exeTarget}"`
+        : `"${process.execPath}" "${path.resolve(__dirname, '..', '..')}"`;
+      targetWin.setAppDetails({
+        appId: 'dev.drops.agent',
+        appIconPath: stableIco,
+        appIconIndex: 0,
+        relaunchCommand,
+        relaunchDisplayName: 'DROPs',
+      });
+    }
+  } catch { /* ignore */ }
+  if (winIcon) {
+    try { targetWin.setIcon(winIcon); } catch { /* ignore */ }
+  }
+}
 function resolveWindowIcon() {
   const candidates = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png'];
   for (const name of candidates) {
-    const p = resolveAssetPath(name);
-    if (!fs.existsSync(p)) continue;
+    const p = (process.platform === 'win32' && name === 'icon.ico' && ensureStableWindowsIconPath()) || resolveAssetPath(name);
+    if (!p || !fs.existsSync(p)) continue;
     const img = nativeImage.createFromPath(p);
     if (!img.isEmpty()) return img;
   }
@@ -226,6 +300,8 @@ function createWindow() {
   const t = effectiveTheme();
   browser.setColorScheme(t);
   const bounds = savedBounds();
+  const stableIco = process.platform === 'win32' ? ensureStableWindowsIconPath() : null;
+  if (stableIco) healWindowsShortcuts(stableIco);
   const winIcon = resolveWindowIcon();
   win = new BrowserWindow({
     width: 1560, height: 960, ...bounds.rect, minWidth: 1040, minHeight: 640,
@@ -237,13 +313,14 @@ function createWindow() {
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
-  if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
+  applyWindowsTaskbarDetails(win, stableIco, winIcon);
   win.removeMenu();
   win.once('ready-to-show', () => {
     if (bounds.maximized) win.maximize();
     if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) {
+      applyWindowsTaskbarDetails(win, stableIco, winIcon);
       win.show();
-      if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
+      applyWindowsTaskbarDetails(win, stableIco, winIcon);
     }
   });
   trackBounds(win);
@@ -486,15 +563,19 @@ async function oaiModelsFor(pid, s, force) {
   if (!force && hit && Date.now() - hit.at < (hit.error ? 15000 : 300000)) return hit;
   let entry;
   try { entry = { at: Date.now(), models: await oai.listModels(pid, s, (id) => store.getProviderKey(id)), error: null }; }
-  catch (e) { const f = oai.friendly(e, pid + ':?'); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
+  catch (e) { const f = oai.friendly(e, pid + ':?', s); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
   oaiCache.delete(pid);
   oaiCache.set(pid, entry);
   while (oaiCache.size > MAX_OAI_CACHE) oaiCache.delete(oaiCache.keys().next().value);
   return entry;
 }
 async function getOaiModels(s) {
-  const lists = await Promise.all(Object.entries(oai.PROVIDERS).filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
-    const label = pid === 'custom' ? (s.customLabel || 'Custom') : p.label;
+  const entries = [
+    ...Object.entries(oai.PROVIDERS),
+    ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => [cp.id, cp]),
+  ];
+  const lists = await Promise.all(entries.filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
+    const label = pid === 'custom' ? (s.customLabel || 'Custom') : (p.label || 'Custom');
     const r = await oaiModelsFor(pid, s);
     if (r.error) return [{ id: `__${pid}:error`, label: r.error.slice(0, 110), provider: label, disabled: true }];
     return r.models.map((m) => ({ ...m, provider: label }));
@@ -505,7 +586,13 @@ handle('provider:test', async (pid) => {
   const r = await oaiModelsFor(pid, store.getSettings(), true);
   return r.error ? { ok: false, error: r.error } : { ok: true, detail: `${r.models.length} models available` };
 });
-handle('provider:list', () => Object.entries(oai.PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })));
+handle('provider:list', () => {
+  const s = store.getSettings();
+  return [
+    ...Object.entries(oai.PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })),
+    ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => ({ id: cp.id, label: cp.label || 'Custom', keyUrl: null, noKey: false, custom: true, dynamic: true, baseURL: cp.baseURL || '', models: cp.models || [] })),
+  ];
+});
 
 // Ollama model downloads with progress events.
 handle('ollama:recommended', () => ({ models: ollama.RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
