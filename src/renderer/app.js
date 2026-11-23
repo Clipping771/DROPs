@@ -185,9 +185,10 @@ function autoScroll(v, force) {
   updateFloatIsland();
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// A single falling water drop that lands in a small ripple.
+// 9-box (3x3) wavy wind-ripple status indicator.
 function waterOrbSVG(size = 22) {
-  return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
+  const s = Math.max(12, Math.round(size * 0.82));
+  return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
 function setWorking(v, on, label = 'Working') {
   if (on) {
