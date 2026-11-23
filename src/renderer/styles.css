@@ -3,17 +3,17 @@
    razor-sharp hairline borders, disciplined monochrome CTAs, functional color only.
    Respects strict CSP (no external font imports). */
 :root, [data-theme="dark"] {
-  --bg: #0b0c0f;
-  --panel: #0f1014;
-  --bg-elev: #14161b;
-  --panel-2: #16181e;
-  --panel-3: #1e212a;
-  --code-bg: #08090c;
-  --hover: rgba(255, 255, 255, 0.055);
-  --active: rgba(255, 255, 255, 0.095);
+  --bg: #0d1017;
+  --panel: #131722;
+  --bg-elev: #191e2b;
+  --panel-2: #1f2535;
+  --panel-3: #272e40;
+  --code-bg: #090b10;
+  --hover: rgba(255, 255, 255, 0.065);
+  --active: rgba(255, 255, 255, 0.11);
   --active-ink: #f5f7fa;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-2: rgba(255, 255, 255, 0.15);
+  --line: rgba(255, 255, 255, 0.11);
+  --line-2: rgba(255, 255, 255, 0.19);
   --text: #edf0f5;
   --text-2: #b4bcc9;
   --muted: #828b9b;
@@ -48,17 +48,17 @@
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #f3f4f6;
-  --panel: #ebedf0;
-  --bg-elev: #f8f9fb;
-  --panel-2: #e4e7ec;
-  --panel-3: #dadfe6;
-  --code-bg: #eef0f4;
-  --hover: rgba(15, 23, 42, 0.05);
-  --active: rgba(15, 23, 42, 0.09);
+  --bg: #f1f3f7;
+  --panel: #e4e7ee;
+  --bg-elev: #fafbfc;
+  --panel-2: #dce0e9;
+  --panel-3: #d1d6e2;
+  --code-bg: #e8ebf2;
+  --hover: rgba(15, 23, 42, 0.06);
+  --active: rgba(15, 23, 42, 0.10);
   --active-ink: #111827;
-  --line: rgba(15, 23, 42, 0.1);
-  --line-2: rgba(15, 23, 42, 0.17);
+  --line: rgba(15, 23, 42, 0.13);
+  --line-2: rgba(15, 23, 42, 0.22);
   --text: #1f2937;
   --text-2: #4b5563;
   --muted: #6b7280;
