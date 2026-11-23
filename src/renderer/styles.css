@@ -4643,3 +4643,95 @@ kbd {
 .ed-more-item:hover { background: var(--hover); color: var(--text); }
 .ed-more-item.on { color: var(--text); font-weight: 500; }
 .ed-check { color: var(--accent); font-weight: 700; }
+
+/* ============ v2.6.4 Antigravity-style clean Sessions sidebar ============ */
+.side-top-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 10px 6px;
+}
+.side-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.side-cta:hover { background: var(--hover); border-color: var(--accent); }
+.side-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.side-nav-btn:hover { background: var(--hover); color: var(--text); }
+.side-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 4px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.side-sec-head .icon-btn { width: 24px; height: 24px; }
+#sessionList .proj-head {
+  padding: 5px 10px 5px 12px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#sessionList .proj-head.current { color: var(--text-2); }
+#sessionList .proj-head .ph-chev,
+#sessionList .proj-head .ph-count { opacity: .6; font-size: 11px; }
+#sessionList .row.session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  margin: 1px 6px 1px 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+#sessionList .row.session .tt {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 450;
+}
+#sessionList .row.session .t2 {
+  flex: 0 0 auto;
+  margin-top: 0;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+#sessionList .row.session:hover .t2 { display: none; }
+#sessionList .row.session .acts { margin-left: auto; }
+#sessionList .row.session.on,
+#sessionList .row.session.active {
+  background: var(--active);
+  border-color: var(--line-2);
+}
+#sessionList .row.session .dot { margin-top: 0; }

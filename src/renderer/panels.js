@@ -147,8 +147,43 @@ const Panels = (() => {
     }
     toast(`Could not load ${what}. Try again.`);
   }
+  function shortAge(ts) {
+    if (!ts) return '';
+    const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (s < 60) return 'now';
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m`;
+    const h2 = Math.floor(m / 60);
+    if (h2 < 24) return `${h2}h`;
+    const d = Math.floor(h2 / 24);
+    if (d < 30) return `${d}d`;
+    return `${Math.floor(d / 30)}mo`;
+  }
+
   async function renderSessions(refetch = true) {
     if (refetch) { try { S.sessions = await api.listSessions(); } catch { showListError('sessions'); return; } }
+    const filterBtn = $('#sideFilterToggle');
+    if (filterBtn && !filterBtn.dataset.bound) {
+      filterBtn.dataset.bound = '1';
+      filterBtn.onclick = () => {
+        const w = $('#sessionSearchWrap');
+        if (!w) return;
+        w.hidden = !w.hidden;
+        filterBtn.classList.toggle('on', !w.hidden);
+        if (!w.hidden) $('#sessionSearch')?.focus();
+        else if ($('#sessionSearch')?.value) { $('#sessionSearch').value = ''; searchHits.clear(); renderSessions(false); }
+      };
+    }
+    const autoBtn = $('#sideAutomationsBtn');
+    if (autoBtn && !autoBtn.dataset.bound) {
+      autoBtn.dataset.bound = '1';
+      autoBtn.onclick = () => Panels.openSettings?.('schedule');
+    }
+    const openProjBtn = $('#sideOpenProjBtn');
+    if (openProjBtn && !openProjBtn.dataset.bound) {
+      openProjBtn.dataset.bound = '1';
+      openProjBtn.onclick = () => $('#projectBtn')?.click();
+    }
     const search = $('#sessionSearch');
     if (search && !search.dataset.bound) {
       search.dataset.bound = '1';
@@ -208,9 +243,9 @@ const Panels = (() => {
         it.dataset.id = s.id;
         it.dataset.failed = s.failed ? '1' : '';
         const snippet = q ? searchHits.get(s.id) : '';
-        it.innerHTML = `<span class="dot"></span><span class="t"><span class="tt"></span><span class="t2">${snippet ? '' : timeAgo(s.updated) + (s.cost ? ' · ' + fmtCost(s.cost) : '')}</span></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
+        it.innerHTML = `<span class="dot"></span><span class="tt"></span><span class="t2">${snippet ? '' : shortAge(s.updated)}</span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
         $('.tt', it).textContent = s.title;
-        if (snippet) $('.t2', it).textContent = snippet;
+        if (snippet) { $('.t2', it).textContent = snippet; it.classList.add('has-snippet'); }
         it.title = snippet ? `${s.title}\n${snippet}` : s.title;
         applyStatus(it, S.views.get(s.id), s);
         it.onclick = () => openSession(s.id);
