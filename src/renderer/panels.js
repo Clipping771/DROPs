@@ -269,8 +269,10 @@ const Panels = (() => {
         if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
         await api.deleteSession(s.id);
         const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
+        S.sessions = S.sessions.filter((x) => x.id !== s.id);
         if (S.current === s.id) { S.current = null; showCurrent(); }
-        renderSessions();
+        await renderSessions();
+        if (!S.current) renderHero();
       };
       list.appendChild(it);
       if (vLive) markSession(vLive);
