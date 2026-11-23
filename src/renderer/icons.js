@@ -79,6 +79,8 @@ const ICON_PATHS = {
   layoutIde: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8.5 4v16"/><path d="M15.5 4v16"/>',
   layoutFocus: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7.5 10h9"/><path d="M7.5 14h6"/>',
   layoutStudio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16"/>',
+  filter: '<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>',
+  folderPlus: '<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
 };
 function icon(name, cls = '') {
   return `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.file}</svg>`;

@@ -40,16 +40,24 @@
         <div class="side-resize" id="sideResize" title="Drag to resize sidebar (double-click to reset)"></div>
         <section class="side-view" data-side="sessions">
           <div class="side-top-acts">
-            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)"><span data-icon="plus" class="sm"></span><span>New Conversation</span></button>
+            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd">Ctrl N</kbd></button>
             <button type="button" class="side-nav-btn" id="sideAutomationsBtn" title="Scheduled automations"><span data-icon="clock" class="sm"></span><span>Automations</span></button>
+            <button type="button" class="side-nav-btn" id="sideCustomizationsBtn" title="Skills, rules, and MCP customizations"><span data-icon="sliders" class="sm"></span><span>Customizations</span></button>
             <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
           </div>
           <div class="side-sec-head">
             <span class="grow">Projects</span>
-            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter conversations"><span data-icon="search" class="xs"></span></button>
+            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter &amp; search conversations"><span data-icon="filter" class="xs"></span></button>
             <button type="button" class="icon-btn" id="sideOpenProjBtn" title="Open project folder (Ctrl+O)"><span data-icon="folderPlus" class="xs"></span></button>
           </div>
-          <div class="side-search" id="sessionSearchWrap" hidden><input id="sessionSearch" class="input sm" placeholder="Filter conversations…" /></div>
+          <div class="side-search" id="sessionSearchWrap" hidden>
+            <input id="sessionSearch" class="input sm" placeholder="Filter conversations…" />
+            <div class="side-filter-pills" id="sessionFilterPills" role="group" aria-label="Filter sessions">
+              <button type="button" class="sf-pill on" data-sf="all">All</button>
+              <button type="button" class="sf-pill" data-sf="pinned">Pinned</button>
+              <button type="button" class="sf-pill" data-sf="running">Running</button>
+            </div>
+          </div>
           <div class="pane-body" id="sessionList"></div>
         </section>
         <section class="side-view" data-side="explorer" hidden>

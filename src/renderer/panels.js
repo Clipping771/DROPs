@@ -137,7 +137,7 @@ const Panels = (() => {
     }
   }
 
-  let searchTimer = null, searchSeq = 0, searchHits = new Map();
+  let searchTimer = null, searchSeq = 0, searchHits = new Map(), sessionFilterMode = 'all';
   // A list that failed to load says so instead of looking empty: an empty message and a failure are
   // different things, and the user needs to know which one they are looking at.
   function showListError(what) {
@@ -179,10 +179,26 @@ const Panels = (() => {
       autoBtn.dataset.bound = '1';
       autoBtn.onclick = () => Panels.openSettings?.('schedule');
     }
+    const custBtn = $('#sideCustomizationsBtn');
+    if (custBtn && !custBtn.dataset.bound) {
+      custBtn.dataset.bound = '1';
+      custBtn.onclick = () => Panels.openSettings?.('tools');
+    }
     const openProjBtn = $('#sideOpenProjBtn');
     if (openProjBtn && !openProjBtn.dataset.bound) {
       openProjBtn.dataset.bound = '1';
       openProjBtn.onclick = () => $('#projectBtn')?.click();
+    }
+    const pills = $('#sessionFilterPills');
+    if (pills && !pills.dataset.bound) {
+      pills.dataset.bound = '1';
+      for (const b of $$('.sf-pill', pills)) {
+        b.onclick = () => {
+          sessionFilterMode = b.dataset.sf || 'all';
+          for (const x of $$('.sf-pill', pills)) x.classList.toggle('on', x === b);
+          renderSessions(false);
+        };
+      }
     }
     const search = $('#sessionSearch');
     if (search && !search.dataset.bound) {
@@ -210,65 +226,79 @@ const Panels = (() => {
       const live = S.views.get(s.id)?.data;
       return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost, pinned: live.pinned ?? s.pinned } : s;
     });
-    const all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
+    let all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
+    if (sessionFilterMode === 'pinned') all = all.filter((s) => s.pinned);
+    else if (sessionFilterMode === 'running') all = all.filter((s) => S.views.get(s.id)?.busy);
     const byProject = new Map();
+    const loose = [];
     // Pinned sessions first, then the most recent.
     for (const s of [...all].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated)) {
+      if (!s.projectDir) { loose.push(s); continue; }
       if (!byProject.has(s.projectDir)) byProject.set(s.projectDir, []);
       byProject.get(s.projectDir).push(s);
     }
-    if (S.project && !byProject.has(S.project) && !q) byProject.set(S.project, []);
+    if (S.project && !byProject.has(S.project) && !q && sessionFilterMode === 'all') byProject.set(S.project, []);
     const projects = [...byProject.keys()].sort((a, b) => (a === S.project ? -1 : b === S.project ? 1 : 0));
-    if (!projects.length) { list.appendChild(h('div', 'empty', q ? 'No matching sessions.' : 'No sessions yet.')); return; }
+    if (!projects.length && !loose.length) { list.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); return; }
     let open = new Set();
     try { open = new Set(JSON.parse(localStorage.getItem('drops.sidebar.open') || '[]')); } catch { /* storage blocked */ }
     const saveOpen = () => { try { localStorage.setItem('drops.sidebar.open', JSON.stringify([...open])); } catch { /* ignore */ } };
+    const appendSessionRow = (s) => {
+      const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
+      it.dataset.id = s.id;
+      it.dataset.failed = s.failed ? '1' : '';
+      const snippet = q ? searchHits.get(s.id) : '';
+      const vLive = S.views.get(s.id);
+      const pinTag = s.pinned ? `<span class="row-pin" title="Pinned">${icon('pin', 'xs')}</span>` : '';
+      it.innerHTML = `<span class="tt"></span>${pinTag}<span class="t2">${snippet ? '' : shortAge(s.updated)}</span><span class="dot"></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
+      $('.tt', it).textContent = s.title;
+      if (snippet) { $('.t2', it).textContent = snippet; it.classList.add('has-snippet'); }
+      it.title = snippet ? `${s.title}\n${snippet}` : s.title;
+      applyStatus(it, vLive, s);
+      it.onclick = () => openSession(s.id);
+      clickable(it, s.title);
+      const [pin, ren, del] = $$('.acts button', it);
+      pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
+      ren.onclick = async (e) => {
+        e.stopPropagation();
+        const name = await promptBox('Rename session', s.title);
+        if (name) { await api.renameSession(s.id, name); const v = S.views.get(s.id); if (v) v.data.title = name; if (S.current === s.id) $('#sessionTitle').textContent = name; renderSessions(); }
+      };
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
+        await api.deleteSession(s.id);
+        const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
+        if (S.current === s.id) { S.current = null; showCurrent(); }
+        renderSessions();
+      };
+      list.appendChild(it);
+      if (vLive) markSession(vLive);
+    };
     for (const p of projects) {
       const items = byProject.get(p);
-      const isOpen = !!q || p === S.project || open.has(p);
+      const isOpen = !!q || sessionFilterMode !== 'all' || p === S.project || open.has(p);
       const head = h('div', 'proj-head' + (p === S.project ? ' current' : ''));
       head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
-      $('.ph-name', head).textContent = baseName(p || 'No project');
+      $('.ph-name', head).textContent = baseName(p);
       $('.ph-count', head).textContent = items.length ? String(items.length) : '';
       head.title = p;
       head.onclick = () => { if (p === S.project) return; if (open.has(p)) open.delete(p); else open.add(p); saveOpen(); renderSessions(false); };
-      clickable(head, `Project ${baseName(p || 'No project')}`);
+      clickable(head, `Project ${baseName(p)}`);
       $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
       list.appendChild(head);
       if (!isOpen) continue;
-      if (!items.length) { const e = h('div', 'proj-empty', 'No sessions yet'); list.appendChild(e); continue; }
-      const limit = p === S.project || q ? items.length : 8;
-      for (const s of items.slice(0, limit)) {
-        const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
-        it.dataset.id = s.id;
-        it.dataset.failed = s.failed ? '1' : '';
-        const snippet = q ? searchHits.get(s.id) : '';
-        it.innerHTML = `<span class="dot"></span><span class="tt"></span><span class="t2">${snippet ? '' : shortAge(s.updated)}</span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
-        $('.tt', it).textContent = s.title;
-        if (snippet) { $('.t2', it).textContent = snippet; it.classList.add('has-snippet'); }
-        it.title = snippet ? `${s.title}\n${snippet}` : s.title;
-        applyStatus(it, S.views.get(s.id), s);
-        it.onclick = () => openSession(s.id);
-        clickable(it, s.title);
-        const [pin, ren, del] = $$('.acts button', it);
-        pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
-        ren.onclick = async (e) => {
-          e.stopPropagation();
-          const name = await promptBox('Rename session', s.title);
-          if (name) { await api.renameSession(s.id, name); const v = S.views.get(s.id); if (v) v.data.title = name; if (S.current === s.id) $('#sessionTitle').textContent = name; renderSessions(); }
-        };
-        del.onclick = async (e) => {
-          e.stopPropagation();
-          if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
-          await api.deleteSession(s.id);
-          const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
-          if (S.current === s.id) { S.current = null; showCurrent(); }
-          renderSessions();
-        };
-        list.appendChild(it);
-        const v = S.views.get(s.id); if (v) markSession(v);
-      }
+      if (!items.length) { const e = h('div', 'proj-empty', 'No conversations yet'); list.appendChild(e); continue; }
+      const limit = p === S.project || q || sessionFilterMode !== 'all' ? items.length : 6;
+      for (const s of items.slice(0, limit)) appendSessionRow(s);
       if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; list.appendChild(more); }
+    }
+    if (loose.length) {
+      const ch = h('div', 'side-conv-head');
+      ch.innerHTML = `<span class="grow">Conversations</span><button type="button" class="icon-btn" title="New conversation">${icon('plus', 'xs')}</button>`;
+      $('button', ch).onclick = () => newSession();
+      list.appendChild(ch);
+      for (const s of loose.slice(0, 10)) appendSessionRow(s);
     }
   }
   function markSession(v) {
