@@ -190,7 +190,7 @@ const taskManager = getTaskManager({
 });
 
 // ---------- theme ----------
-const OVERLAY = { dark: { color: '#0b0c0f', symbolColor: '#c4c7c5' }, light: { color: '#ffffff', symbolColor: '#444746' } };
+const OVERLAY = { dark: { color: '#0b0c0f', symbolColor: '#c4c7c5' }, light: { color: '#f3f4f6', symbolColor: '#4b5563' } };
 function effectiveTheme() { return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'; }
 function applyTheme(mode) {
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
@@ -210,12 +210,14 @@ function resolveAssetPath(filename) {
   return base;
 }
 function resolveWindowIcon() {
-  if (process.platform === 'win32') {
-    const ico = resolveAssetPath('icon.ico');
-    if (fs.existsSync(ico)) return ico;
+  const candidates = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png'];
+  for (const name of candidates) {
+    const p = resolveAssetPath(name);
+    if (!fs.existsSync(p)) continue;
+    const img = nativeImage.createFromPath(p);
+    if (!img.isEmpty()) return img;
   }
-  const img = nativeImage.createFromPath(resolveAssetPath('icon.png'));
-  return img.isEmpty() ? undefined : img;
+  return undefined;
 }
 
 function createWindow() {
@@ -237,7 +239,13 @@ function createWindow() {
   });
   if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
   win.removeMenu();
-  win.once('ready-to-show', () => { if (bounds.maximized) win.maximize(); if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) win.show(); });
+  win.once('ready-to-show', () => {
+    if (bounds.maximized) win.maximize();
+    if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) {
+      win.show();
+      if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
+    }
+  });
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
   win.on('close', (e) => {
