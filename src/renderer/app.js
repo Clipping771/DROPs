@@ -238,7 +238,7 @@ function collectSessionSignals(v) {
   const reqs = v.data?.requirements || [];
   const lastM = v.data?.messages?.[v.data.messages.length - 1];
   const lastTxt = lastM && lastM.role === 'assistant' && Array.isArray(lastM.content) ? lastM.content.map((b) => b.text || '').join(' ') : '';
-  const failed = lastTxt.startsWith(STOPPED_BY_ERROR);
+  const failed = lastTxt.startsWith(STOPPED_BY_ERROR) || lastTxt.includes(INTERRUPTED) || !!v.lastAborted;
   const hasPlan = !!(v.data?.todos?.length || v.data?.plan?.goal || ['read_file', 'glob', 'grep', 'list_dir', 'todo_write'].some((n) => names.has(n)));
   const hasCode = !!(chKeys.length || ['write_file', 'edit_file', 'multi_edit'].some((n) => names.has(n)));
   const hasRun = ['shell', 'powershell', 'start_process'].some((n) => names.has(n));
@@ -744,7 +744,7 @@ function onEvent(ev) {
     case 'status':
       v.busy = ev.busy;
       setWorking(v, ev.busy);
-      if (ev.busy) { v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
+      if (ev.busy) { v.lastAborted = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
       if (cur) { updateComposer(); Panels.renderStatus(); Panels.renderPlan(); renderMissionBar(v); }
       Panels.markSession(v);
       Panels.renderTasks?.();
@@ -968,7 +968,11 @@ function onEvent(ev) {
     }
     case 'done': {
       v.busy = false;
+      v.lastAborted = !!ev.aborted;
       setWorking(v, false);
+      for (const el of v.el.querySelectorAll('.md.cursor')) el.classList.remove('cursor');
+      for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
+      renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
       if (S.current !== v.id) (S.unread ||= new Set()).add(v.id);
       v.waiting.clear();
@@ -1067,8 +1071,9 @@ function renderTaskCard(v) {
   v.taskCard.innerHTML = '';
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   for (const t of todos) {
-    const r = h('div', 'tci-row ' + t.status);
-    r.innerHTML = `<span class="tci-ic">${taskMark(t.status)}</span>`;
+    const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending' : t.status;
+    const r = h('div', 'tci-row ' + visualStatus);
+    r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
     r.appendChild(h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content));
     v.taskCard.appendChild(r);
   }
