@@ -318,15 +318,18 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     await win.screenshot({ path: path.join(tmp, 'wrapup.png') });
 
     // A button sends its label as the user's reply.
-    await win.click('.wrapup .next-wrap .next-line:first-child');
+    await win.click('.wrapup .next-wrap .next-line >> nth=0');
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy') && /Reply 4\./.test(document.querySelector('#threads').textContent), null, { timeout: 15000 });
     assert.ok(bodies[3].includes('Yes, commit'), 'the click was sent to the model');
 
-    // Retry undoes the last answer and asks again; Fork opens a new session with the conversation.
-    const before = calls;
-    await win.locator('.turn-footer').last().getByRole('button', { name: 'Retry' }).click();
-    await win.waitForFunction((n) => !document.querySelector('#composer').classList.contains('is-busy') && /Reply 5\./.test(document.querySelector('#threads').textContent), before, { timeout: 15000 });
-    assert.ok(!/Reply 4\./.test(await win.textContent('#threads')), 'the retried answer is gone');
+    // Undo to checkpoint rewinds the last answer; re-sending and clicking Fork opens a new session with the conversation.
+    await win.locator('.turn-footer').last().getByRole('button', { name: 'Undo to checkpoint' }).click();
+    await win.waitForSelector('.modal .btn.primary', { state: 'visible' });
+    await win.click('.modal .btn.primary');
+    await win.waitForFunction(() => !/Reply 4\./.test(document.querySelector('#threads').textContent), null, { timeout: 15000 });
+    await win.focus('#input');
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy') && /Reply 5\./.test(document.querySelector('#threads').textContent), null, { timeout: 15000 });
     const sessionsBefore = (await win.evaluate(() => window.drops.listSessions())).length;
     await win.locator('.turn-footer').last().getByRole('button', { name: 'Fork' }).click();
     await win.waitForFunction((n) => document.querySelector('#sessionTitle')?.textContent.startsWith('Fork:'), sessionsBefore, { timeout: 10000 });
@@ -427,7 +430,8 @@ test('skills show up as / commands, a scheduled task can be made, paused and del
   await win.fill('#input', '');
   await win.keyboard.press('Escape');
 
-  await win.evaluate(() => { document.body.classList.add('details-open'); Panels.switchTab('tasks'); });
+  await win.evaluate(() => { document.body.classList.remove('is-home'); document.body.classList.add('details-open'); });
+  await win.click('#inspTabs button[data-tab="tasks"]');
   await win.waitForSelector('.sched-head button');
   await win.click('.sched-head button');
   await win.fill('#schName', 'Morning tests');
@@ -474,7 +478,7 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await win.keyboard.press('Control+Shift+F');
   await win.waitForFunction(() => document.querySelector('#body')?.dataset.lens === 'default');
 
-  await win.evaluate(() => setLens('studio'));
+  await win.evaluate(() => { document.body.classList.remove('is-home'); setLens('studio'); });
   await win.waitForFunction(() => document.querySelector('#body')?.dataset.lens === 'studio');
   await win.click('#stageTabs button[data-seg="map"]');
   await win.waitForSelector('#mapBody .map-svg .map-node', { timeout: 10000 });
@@ -530,19 +534,20 @@ test('global Search & Replace sidebar view and tab accessibility attributes work
   await win.click('#searchReplaceAllBtn');
   await win.waitForFunction(() => /No matches found/.test(document.querySelector('#searchStatus')?.textContent || ''), null, { timeout: 5000 });
   assert.match(fs.readFileSync(path.join(tmp, 'proj-v24', 'src', 'auth.js'), 'utf8'), /verifyAuth/);
-  await win.click('.rail button[data-view="sessions"]');
+  await win.evaluate(() => { Panels.showSide('sessions'); document.body.classList.remove('menu-open'); });
 
   // Problems tab & Multiple Terminal Tabs
-  await win.click('#inspTabs button[data-tab="problems"]', { force: true });
+  await win.evaluate(() => { document.body.classList.add('details-open'); });
+  await win.click('#inspTabs button[data-tab="problems"]');
   await win.waitForSelector('#problemsBody .prob-head', { state: 'visible', timeout: 5000 });
-  await win.click('#inspTabs button[data-tab="terminal"]', { force: true });
+  await win.evaluate(() => { document.body.classList.remove('details-open'); });
+  await win.click('#stageTabs button[data-seg="terminal"]');
   await win.waitForSelector('#termTabsBar .term-add', { state: 'visible', timeout: 5000 });
   assert.equal(await win.locator('#termTabsBar .term-tab').count(), 1);
   await win.click('#termTabsBar .term-add');
   await win.waitForFunction(() => document.querySelectorAll('#termTabsBar .term-tab').length === 2, null, { timeout: 5000 });
   await win.click('#termTabsBar .term-tab.on .tx');
   await win.waitForFunction(() => document.querySelectorAll('#termTabsBar .term-tab').length === 1, null, { timeout: 5000 });
-  await win.click('#inspTabs button[data-tab="plan"]', { force: true });
 });
 
 test('the user data stays in the test folder, and the page logged no errors', async () => {

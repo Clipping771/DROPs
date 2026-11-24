@@ -374,10 +374,10 @@ async function init() {
     toggleInspector();
   };
   document.addEventListener('mousedown', (e) => {
-    if (document.body.classList.contains('menu-open') && !e.target.closest('#sidebar, #menuBtn')) {
+    if (document.body.classList.contains('menu-open') && !e.target.closest('#sidebar, #menuBtn, .overlay')) {
       document.body.classList.remove('menu-open');
     }
-    if (document.body.classList.contains('details-open') && !e.target.closest('#inspector, #inspToggle')) {
+    if (document.body.classList.contains('details-open') && !e.target.closest('#inspector, #inspToggle, .overlay')) {
       document.body.classList.remove('details-open');
     }
   });
