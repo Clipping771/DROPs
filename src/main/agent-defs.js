@@ -148,7 +148,7 @@ const SAVE_PLAN_DEF = {
       risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, regression risks, and how the plan handles them' },
       verification: { type: 'string', description: 'Exact command(s), assertions, or browser checks to prove it works' },
     },
-    required: ['goal', 'architecture', 'files', 'steps', 'verification'],
+    required: ['goal', 'steps'],
   },
 };
 
