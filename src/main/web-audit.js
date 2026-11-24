@@ -78,6 +78,28 @@ function auditWebFiles(projectDir, editedFiles) {
     if (missing.size) {
       issues.push(`${relJs}: references #${[...missing].slice(0, 6).join(', #')} which ${missing.size === 1 ? 'is' : 'are'} missing from ${path.basename(dir)}/index.html`);
     }
+
+    // 4. Hyphenated component classes assigned in JS that are missing from sibling CSS files
+    const cssFiles = fs.readdirSync(dir).filter((f) => /\.css$/i.test(f)).map((f) => path.join(dir, f));
+    if (cssFiles.length) {
+      const definedClasses = new Set();
+      for (const cf of cssFiles) {
+        try {
+          const css = fs.readFileSync(cf, 'utf8');
+          for (const m of css.matchAll(/\.([A-Za-z_][A-Za-z0-9_-]*)/g)) definedClasses.add(m[1]);
+        } catch { /* ignore */ }
+      }
+      const missingClasses = new Set();
+      const ignoreRe = /^(?:is-|has-|js-|no-|sr-only$|btn-|text-|bg-|flex-|grid-)/;
+      for (const m of js.matchAll(/(?:\.className\s*=\s*|classList\.add\(\s*)['"]([a-z0-9_-\s]+)['"]/g)) {
+        for (const cls of m[1].trim().split(/\s+/)) {
+          if (cls.includes('-') && !ignoreRe.test(cls) && !definedClasses.has(cls)) missingClasses.add(cls);
+        }
+      }
+      if (missingClasses.size) {
+        issues.push(`${relJs}: uses component class(es) .${[...missingClasses].slice(0, 6).join(', .')} not defined in ${path.basename(dir)}/*.css`);
+      }
+    }
   }
 
   return issues.slice(0, 10);

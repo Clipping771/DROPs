@@ -568,8 +568,10 @@ async function actInner(s, input, { mapUrl = (u) => u, signal } = {}) {
   const unchanged = s.unchanged && ['click', 'press'].includes(action);
   s.unchanged = false;
   const errors = (s.lastEvents || []).filter((e) => !/^dialog/.test(e));
+  const layoutLine = text.split('\n').find((l) => l.startsWith('Layout issues:'));
   const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(page.url()).pathname}`
-    : errors.length ? `${errors[0].split(':')[0]} on ${new URL(page.url()).pathname}: ${errors[0].slice(0, 160)}` : null;
+    : errors.length ? `${errors[0].split(':')[0]} on ${new URL(page.url()).pathname}: ${errors[0].slice(0, 160)}`
+    : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(page.url()).pathname}` : null;
   return { text: unchanged ? `${text}
 Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.` : text, issue };
 }

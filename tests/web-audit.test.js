@@ -17,11 +17,13 @@ test('auditWebFiles catches missing assets, duplicate IDs, and missing JS #id re
       <div id="app"></div>
       <div id="dup"></div><span id="dup"></span>
     </body></html>`);
+    fs.writeFileSync(path.join(dir, 'styles.css'), '.ok-card { display: block; }');
     fs.writeFileSync(path.join(dir, 'app.js'), `
       const app = document.getElementById('app');
       const ghost = document.querySelector('#ghostBtn');
       const dyn = document.createElement('div');
       dyn.id = 'dynBox';
+      dyn.className = 'inspector-section ok-card is-active';
       const ok = document.getElementById('dynBox');
     `);
 
@@ -29,6 +31,9 @@ test('auditWebFiles catches missing assets, duplicate IDs, and missing JS #id re
     assert.ok(issues.some((x) => x.includes('missing.css')), 'flags missing stylesheet');
     assert.ok(issues.some((x) => x.includes('duplicate id="dup"')), 'flags duplicate HTML id');
     assert.ok(issues.some((x) => x.includes('#ghostBtn')), 'flags missing #ghostBtn in index.html');
+    assert.ok(issues.some((x) => x.includes('.inspector-section')), 'flags missing component CSS class');
+    assert.ok(!issues.some((x) => x.includes('.ok-card')), 'allows defined CSS class');
+    assert.ok(!issues.some((x) => x.includes('.is-active')), 'ignores state prefix is-*');
     assert.ok(!issues.some((x) => x.includes('#dynBox')), 'allows dynamically assigned id="dynBox"');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
