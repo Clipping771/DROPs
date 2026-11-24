@@ -41,6 +41,8 @@ const DEFAULTS = {
   sandbox: false,
   sandboxImage: 'node:22-bookworm',
   sandboxNetwork: true,
+  autonomousMode: false,
+  milestoneCommit: false,
   // communication
   responseLanguage: 'auto',
   uiLanguage: 'en',

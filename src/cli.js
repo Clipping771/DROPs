@@ -25,7 +25,9 @@ Options:
       --max-cost <usd>    Stop when this task has cost more than this
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
-      --max-steps <n>     Stop after n agent steps (default 250)
+      --autonomous        Multi-hour autonomous mode (raises step limit to 2500, enables milestone git commits)
+      --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
+      --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
       --timeout <sec>     Stop the run after <sec> seconds and clean up
       --mcp-config <file> JSON file with { "mcpServers": { ... } }
       --lang <code>       Language for explanations (e.g. bn for Bengali)
@@ -39,7 +41,7 @@ Options:
 Exit codes: 0 done · 1 error · 2 finished but the last verification failed · 3 stopped by a limit`;
 
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: 250, json: false, jsonl: false, quiet: false };
+  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, json: false, jsonl: false, quiet: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -50,6 +52,9 @@ function parseArgs(argv) {
     else if (a === '-e' || a === '--effort') o.effort = next();
     else if (a === '--mode') { o.mode = next(); o.modeExplicit = true; }
     else if (a === '--allow-dangerous') o.allowDangerous = true;
+    else if (a === '--autonomous') o.autonomous = true;
+    else if (a === '--auto-commit') o.autoCommit = true;
+    else if (a === '--no-auto-commit') o.autoCommit = false;
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--max-cost') o.maxCost = Number(next());
     else if (a === '--fallback') o.fallback = next();
@@ -109,7 +114,11 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   const anthropicKey = brand.env('ANTHROPIC_API_KEY') || store.getApiKey() || process.env.ANTHROPIC_API_KEY || null;
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
-    autoVerify: true, compactAt: 180000, maxSteps: o.maxSteps || 250, maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
+    autoVerify: true, compactAt: 180000,
+    autonomousMode: !!o.autonomous,
+    milestoneCommit: o.autoCommit !== null && o.autoCommit !== undefined ? !!o.autoCommit : !!o.autonomous,
+    maxSteps: o.maxSteps === 0 ? 0 : (o.maxSteps || (o.autonomous ? 2500 : 250)),
+    maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
     ollamaEnabled: true,
     ollamaUrl: process.env.OLLAMA_HOST ? (/^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : `http://${process.env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434',
     ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: true,
@@ -142,7 +151,7 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
     getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || store.getProviderKey(id); },
-    save: () => {},
+    save: () => { if (o.save) { try { fs.writeFileSync(o.save, JSON.stringify(data)); } catch { /* ignore mid-run save error */ } } },
     send: (_id, type, p) => {
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {
         onEvent({ type, ...(p || {}), ts: Date.now() });

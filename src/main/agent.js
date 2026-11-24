@@ -581,10 +581,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const ctx = this.makeCtx(turn, signal);
     const run = {
       model: opts.model,
-      edited: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
+      edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
       editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(this.data.projectDir).verify,
     };
-    const maxSteps = s.maxSteps || 250;
+    const maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
     const compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
     let jsonRetries = 0;
 
@@ -636,8 +636,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     try {
       for (;;) {
         if (signal.aborted) throw new Error('aborted');
-        if (++run.steps > maxSteps) { this.emit('error', { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` }); this.sealTranscript(); break; }
-        onProgress({ step: run.steps, maxSteps, percent: Math.min(100, Math.round((run.steps / maxSteps) * 100)) });
+        run.steps++;
+        if (maxSteps > 0 && run.steps > maxSteps) { this.emit('error', { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` }); this.sealTranscript(); break; }
+        onProgress({ step: run.steps, maxSteps, percent: maxSteps > 0 ? Math.min(100, Math.round((run.steps / maxSteps) * 100)) : 0 });
         const over = budgetHit();
         if (over) { this.emit('error', { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` }); this.sealTranscript(); break; }
 
@@ -647,7 +648,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           const inTurn = !(turn.msgIndex > 2) && this.data.messages.length - (turn.msgIndex ?? 0) > IN_TURN_MIN_MESSAGES;
           if (turn.msgIndex > 2 || inTurn) {
             try {
-              if (await this.compact(opts, signal, 'auto', { inTurn })) system = this.systemPrompt(opts.model, text);
+              if (await this.compact(opts, signal, 'auto', { inTurn })) {
+                system = this.systemPrompt(opts.model, text);
+                if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
+              }
             } catch (e) {
               if (signal.aborted) throw e;
               this.emit('notice', { message: `Context compaction failed (${e.message}); continuing with the full context.` });
@@ -903,6 +907,31 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           this.emit('status', { busy: false });
         }
       }
+    }
+  }
+
+  /**
+   * Commits a verified milestone checkpoint in autonomous mode, skipping secret files
+   * and persisting progress/session state so multi-hour runs can resume safely.
+   */
+  async maybeMilestoneCommit(run, summary) {
+    const s = this.deps.getSettings();
+    const dir = this.data.projectDir;
+    if (!(s.autonomousMode || s.milestoneCommit) || !dir || !run.edited || !run.milestoneDirty) return false;
+    if (run.diagErrors.size > 0 || run.uiIssue) return false;
+    try {
+      const st = await git.status(dir);
+      if (!st.isRepo || !(st.files || []).length) return false;
+      const label = String(summary || 'verified changes').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const out = await git.commit(dir, `chore(drops-checkpoint): ${label}`);
+      run.milestoneDirty = false;
+      writeProgress(dir, this.data);
+      this.save();
+      this.emit('notice', { message: `Milestone checkpoint committed: ${out}` });
+      return true;
+    } catch (e) {
+      this.emit('notice', { message: `Milestone commit skipped (${(e?.message || 'git error').split('\n')[0]}).` });
+      return false;
     }
   }
 
@@ -1342,7 +1371,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       }
       if (prep.kind === 'edit') {
         const keys = editedPaths.length ? editedPaths : [brand.memoryFile(this.data.projectDir)];
-        run.edited = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
+        run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
         for (const k of keys) {
           run.editedFiles.add(k);
           if (guards.isUiFile(k)) run.uiDirty = true;
@@ -1370,6 +1399,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       if (prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles])) {
         run.verifiedAfterEdit = true;
         run.lastVerify = isError ? 'fail' : 'pass';
+        if (!isError && run.milestoneDirty) await this.maybeMilestoneCommit(run, u.input.command);
       }
       // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
       // same check, switch the agent to an engineer's debugging procedure.
