@@ -1783,10 +1783,18 @@ function openModelMenu(anchor) {
   const menu = h('div', 'opts-menu home-model-menu');
   menu.setAttribute('role', 'menu');
   const groups = [...sel.children].filter((el) => el.tagName === 'OPTGROUP');
-  const renderOption = (opt) => {
-    if (opt.disabled || opt.value.startsWith('__')) return;
+  const searchWrap = h('div', 'mm-search');
+  searchWrap.innerHTML = `${icon('search', 'xs mm-search-ic')}<input type="text" class="mm-search-input" placeholder="Search models…" aria-label="Search models" />`;
+  const searchInput = $('input', searchWrap);
+  menu.appendChild(searchWrap);
+
+  const listWrap = h('div', 'mm-list');
+  menu.appendChild(listWrap);
+
+  const makeRow = (opt) => {
     const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
     btn.type = 'button';
+    btn.dataset.label = (opt.textContent || '').toLowerCase();
     btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
     $('b', btn).textContent = opt.textContent;
     btn.onclick = () => {
@@ -1796,20 +1804,82 @@ function openModelMenu(anchor) {
       if (hm) hm.textContent = opt.value === 'auto' ? 'Auto · cost-optimized' : opt.textContent;
       menu.remove();
     };
-    menu.appendChild(btn);
+    return btn;
   };
+
+  const groupEls = [];
   if (groups.length) {
     for (const grp of groups) {
       const opts = [...grp.children].filter((o) => !o.disabled && !o.value.startsWith('__'));
       if (!opts.length) continue;
-      menu.appendChild(h('div', 'om-title', grp.label));
-      for (const opt of opts) renderOption(opt);
+      const hasActive = opts.some((o) => o.value === sel.value);
+      const isAuto = grp.label.toLowerCase() === 'auto';
+      const sec = h('div', 'mm-group' + (hasActive || isAuto ? ' open' : ''));
+      const head = h('button', 'mm-group-head');
+      head.type = 'button';
+      head.innerHTML = `${icon('chevronRight', 'xs mm-chev')}<span class="mm-group-name"></span><span class="mm-group-count">${opts.length}</span>`;
+      $('.mm-group-name', head).textContent = grp.label;
+      head.setAttribute('aria-expanded', sec.classList.contains('open') ? 'true' : 'false');
+      const body = h('div', 'mm-group-body');
+      for (const opt of opts) body.appendChild(makeRow(opt));
+      head.onclick = () => {
+        const next = !sec.classList.contains('open');
+        sec.classList.toggle('open', next);
+        head.setAttribute('aria-expanded', next ? 'true' : 'false');
+      };
+      sec.append(head, body);
+      listWrap.appendChild(sec);
+      groupEls.push({ sec, head, body, label: grp.label.toLowerCase() });
     }
   } else {
-    menu.appendChild(h('div', 'om-title', 'Model'));
-    for (const opt of [...sel.options]) renderOption(opt);
+    listWrap.appendChild(h('div', 'om-title', 'Model'));
+    for (const opt of [...sel.options]) {
+      if (!opt.disabled && !opt.value.startsWith('__')) listWrap.appendChild(makeRow(opt));
+    }
   }
-  const footBtn = h('button', 'om-row');
+
+  const emptyEl = h('div', 'mm-empty', 'No matching models');
+  emptyEl.hidden = true;
+  listWrap.appendChild(emptyEl);
+
+  searchInput.oninput = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    let anyVisible = false;
+    if (groupEls.length) {
+      for (const g of groupEls) {
+        const rows = [...g.body.querySelectorAll('.om-row')];
+        const groupMatch = q && g.label.includes(q);
+        let matchCount = 0;
+        for (const r of rows) {
+          const hit = !q || groupMatch || (r.dataset.label || '').includes(q);
+          r.hidden = !hit;
+          if (hit) matchCount++;
+        }
+        g.sec.hidden = matchCount === 0;
+        if (q && matchCount > 0) g.sec.classList.add('open');
+        if (matchCount > 0) anyVisible = true;
+      }
+    } else {
+      for (const r of listWrap.querySelectorAll('.om-row')) {
+        const hit = !q || (r.dataset.label || '').includes(q);
+        r.hidden = !hit;
+        if (hit) anyVisible = true;
+      }
+    }
+    emptyEl.hidden = anyVisible;
+  };
+  searchInput.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      const first = [...listWrap.querySelectorAll('.om-row')].find((r) => !r.hidden && r.closest('.mm-group:not([hidden]) .mm-group-body, .mm-list'));
+      if (first) { e.preventDefault(); first.click(); }
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (searchInput.value) { searchInput.value = ''; searchInput.dispatchEvent(new Event('input')); }
+      else menu.remove();
+    }
+  };
+
+  const footBtn = h('button', 'om-row mm-foot-btn');
   footBtn.type = 'button';
   footBtn.innerHTML = `${icon('settings', 'sm')}<span class="om-text"><b>Configure providers &amp; custom models</b></span>`;
   footBtn.onclick = () => { menu.remove(); Panels.openSettings('providers'); };
@@ -1820,6 +1890,7 @@ function openModelMenu(anchor) {
     const r = anchor.getBoundingClientRect(), w = host.getBoundingClientRect();
     menu.style.left = Math.max(8, r.left - w.left) + 'px';
   }
+  setTimeout(() => searchInput.focus(), 0);
   const close = (e) => { if (!e.target.closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
   setTimeout(() => document.addEventListener('mousedown', close), 0);
 }

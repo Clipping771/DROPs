@@ -1186,3 +1186,110 @@ body:not(.is-home) #body.browser-wide .chat {
   -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .75);
 }
+
+/* Model menu: search box + collapsible provider groups */
+.home-model-menu {
+  display: flex;
+  flex-direction: column;
+  width: 310px;
+  max-height: 420px;
+  padding: 8px !important;
+}
+.mm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+}
+.mm-search:focus-within {
+  border-color: var(--hairline-2);
+  background: var(--fill-2);
+}
+.mm-search-ic {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+.mm-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.mm-search-input::placeholder {
+  color: var(--text-3);
+}
+.mm-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.mm-group {
+  margin-bottom: 4px;
+}
+.mm-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  text-align: left;
+}
+.mm-group-head:hover {
+  background: var(--fill-1);
+  color: var(--text);
+}
+.mm-chev {
+  color: var(--text-3);
+  flex-shrink: 0;
+  transition: transform 0.14s var(--ease);
+}
+.mm-group.open > .mm-group-head .mm-chev {
+  transform: rotate(90deg);
+}
+.mm-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-group-count {
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.mm-group-body {
+  display: none;
+  padding-left: 6px;
+}
+.mm-group.open > .mm-group-body {
+  display: block;
+}
+.mm-empty {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.mm-foot-btn {
+  margin-top: 6px;
+  border-top: 1px solid var(--hairline) !important;
+  border-radius: 0 0 8px 8px !important;
+  padding-top: 10px !important;
+}
