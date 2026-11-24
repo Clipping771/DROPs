@@ -624,14 +624,15 @@ body:not(.is-home) .stage-resize.dragging::after {
   height: 22px;
   border-radius: 7px;
   background: rgba(12, 12, 16, 0.92);
-  border: 1px solid var(--hairline);
-  color: var(--text-3);
-  transition: color var(--dur-ui) var(--ease), border-color var(--dur-ui) var(--ease), background var(--dur-ui) var(--ease);
+  border: 1px solid var(--hairline-2);
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-ui) var(--ease), background var(--dur-ui) var(--ease);
 }
 .stage-resize:hover .stage-resize-grip,
 .stage-resize.dragging .stage-resize-grip {
-  color: var(--text);
-  border-color: var(--hairline-2);
+  opacity: 1;
   background: var(--fill-2);
 }
 body:not(.is-home) #body.browser-wide .stage-resize {
