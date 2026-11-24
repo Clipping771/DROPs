@@ -1497,7 +1497,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const v = currentView();
     const procs = v ? [...v.procs.values()] : [];
     const running = procs.filter((p) => p.running).length;
-    $('#procBadge').hidden = !running; $('#procBadge').textContent = running;
+    if ($('#procBadge')) { $('#procBadge').hidden = !running; $('#procBadge').textContent = running; }
     for (const p of procs.slice().reverse()) {
       const d = h('div', 'proc'); d.dataset.id = p.id;
       const head = h('div', 'proc-head');
@@ -2184,11 +2184,16 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
     const hd = $('#homeDock');
     if (hd && UI?.IconButton) {
+      const openStageFromHome = (tab) => {
+        document.body.classList.remove('is-home');
+        if ($('#hero')) $('#hero').hidden = true;
+        switchTab(tab, { auto: false });
+      };
       hd.innerHTML = '';
       hd.append(
-        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => { document.body.classList.add('details-open'); switchTab('map'); } }),
-        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => { document.body.classList.add('details-open'); switchTab('browser'); } }),
-        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => { document.body.classList.add('details-open'); switchTab('terminal'); } }),
+        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => openStageFromHome('map') }),
+        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => openStageFromHome('browser') }),
+        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => openStageFromHome('terminal') }),
         UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
       );
     }
@@ -2197,14 +2202,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const mId = $('#modelSel')?.value || 'auto';
       const mObj = S.info?.models?.find((m) => m.id === mId);
       hm.textContent = mId === 'auto' ? 'Auto · cost-optimized' : (mObj?.label || mId);
-      hm.onclick = () => $('#modelSel')?.focus();
+      hm.onclick = () => window.openModelMenu?.(hm);
     }
     const hmd = $('#homeModeBtn');
     if (hmd) {
       const modeVal = S.settings?.mode || 'ask';
       const effVal = S.settings?.effort || 'high';
       hmd.textContent = `${modeVal.charAt(0).toUpperCase() + modeVal.slice(1)} · ${effVal}`;
-      hmd.onclick = () => $('#optsBtn')?.click();
+      hmd.onclick = () => window.openOptsMenu?.(hmd);
     }
     return;
   }

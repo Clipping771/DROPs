@@ -315,6 +315,14 @@ async function init() {
     document.body.classList.remove('menu-open');
     toggleInspector();
   };
+  document.addEventListener('mousedown', (e) => {
+    if (document.body.classList.contains('menu-open') && !e.target.closest('#sidebar, #menuBtn')) {
+      document.body.classList.remove('menu-open');
+    }
+    if (document.body.classList.contains('details-open') && !e.target.closest('#inspector, #inspToggle')) {
+      document.body.classList.remove('details-open');
+    }
+  });
   t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
   t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
   if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();

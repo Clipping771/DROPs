@@ -1688,6 +1688,7 @@ function showCurrent() {
   // In split view the home screen would cover both sessions: an empty session shows a short hint instead.
   $('#hero').hidden = !empty || !!side;
   if (empty && !side) Panels.renderHero();
+  else Panels.renderStageHeader?.(S.activeStageTab || 'browser');
   if (v) v.el.classList.toggle('split-empty', !!side && empty);
   $('#sessionTitle').textContent = v ? v.data.title : '';
   const d = v?.data || { model: S.settings.defaultModel, effort: S.settings.effort, mode: S.settings.mode };
@@ -1751,11 +1752,53 @@ const MODES = {
   'auto-edit': { label: 'Auto-edit', icon: 'pencil', desc: 'Edits files on its own, asks before commands.' },
   yolo: { label: 'Full auto', icon: 'zap', desc: 'Runs everything on its own. Destructive commands still ask.' },
 };
-function setMode(mode) { $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode)); if ($('#optsLabel')) syncPills(); }
+function setMode(mode) {
+  $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  if ($('#optsLabel')) syncPills();
+  const hmd = $('#homeModeBtn');
+  if (hmd) {
+    const eff = $('#effortSel')?.value || S.settings?.effort || 'high';
+    hmd.textContent = `${mode.charAt(0).toUpperCase() + mode.slice(1)} · ${eff}`;
+  }
+}
+function openModelMenu(anchor) {
+  const existing = $('.home-model-menu');
+  if (existing) { existing.remove(); return; }
+  const sel = $('#modelSel');
+  if (!sel) return;
+  const menu = h('div', 'opts-menu home-model-menu');
+  menu.setAttribute('role', 'menu');
+  const title = h('div', 'om-title', 'Model');
+  menu.appendChild(title);
+  for (const opt of [...sel.options]) {
+    if (opt.disabled || opt.value.startsWith('__')) continue;
+    const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
+    btn.type = 'button';
+    btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
+    $('b', btn).textContent = opt.textContent;
+    btn.onclick = () => {
+      sel.value = opt.value;
+      sel.dispatchEvent(new Event('change'));
+      const hm = $('#homeModelBtn');
+      if (hm) hm.textContent = opt.value === 'auto' ? 'Auto · cost-optimized' : opt.textContent;
+      menu.remove();
+    };
+    menu.appendChild(btn);
+  }
+  const host = $('.composer-wrap') || document.body;
+  host.appendChild(menu);
+  if (anchor) {
+    const r = anchor.getBoundingClientRect(), w = host.getBoundingClientRect();
+    menu.style.left = Math.max(8, r.left - w.left) + 'px';
+  }
+  const close = (e) => { if (!e.target.closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
+  setTimeout(() => document.addEventListener('mousedown', close), 0);
+}
+window.openModelMenu = openModelMenu;
 // One small menu for the permission mode and the reasoning effort.
-function openOptsMenu() {
+function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
-  const btn = $('#optsBtn');
+  const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
   const menu = h('div', 'opts-menu');
   menu.setAttribute('role', 'menu');
   const o = currentOpts();
@@ -1763,7 +1806,7 @@ function openOptsMenu() {
     <div class="om-title">Reasoning effort</div><div class="om-effort">${[...$('#effortSel').options].map((x) => `<button data-effort="${x.value}" class="${x.value === o.effort ? 'on' : ''}">${x.value}</button>`).join('')}</div>
     <div class="om-foot">Shift+Tab changes the mode</div>`;
   $$('[data-mode]', menu).forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
-  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => { $('#effortSel').value = b.dataset.effort; persistOpts(); closeOptsMenu(); $('#input').focus(); }));
+  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => { $('#effortSel').value = b.dataset.effort; setMode(currentOpts().mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
   $('.composer-wrap').appendChild(menu);
   const r = btn.getBoundingClientRect(), w = $('.composer-wrap').getBoundingClientRect();
   menu.style.left = Math.max(8, r.left - w.left) + 'px';
@@ -1771,13 +1814,14 @@ function openOptsMenu() {
   setTimeout(() => document.addEventListener('mousedown', outsideOpts), 0);
   document.addEventListener('keydown', escOpts, true);
 }
+window.openOptsMenu = openOptsMenu;
 function closeOptsMenu() {
   const m = $('.opts-menu'); if (m) m.parentNode.removeChild(m);
   $('#optsBtn')?.setAttribute('aria-expanded', 'false');
   document.removeEventListener('mousedown', outsideOpts);
   document.removeEventListener('keydown', escOpts, true);
 }
-function outsideOpts(e) { if (!e.target.closest('.opts-menu, #optsBtn')) closeOptsMenu(); }
+function outsideOpts(e) { if (!e.target.closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
 function escOpts(e) { if (e.key === 'Escape') { e.stopPropagation(); closeOptsMenu(); } }
 function currentOpts() { return { model: $('#modelSel').value, effort: $('#effortSel').value, mode: $('#modeSeg button.on')?.dataset.mode || 'ask' }; }
 function persistOpts() {
