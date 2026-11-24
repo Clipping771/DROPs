@@ -277,7 +277,7 @@ body.is-home .composer-rotator.is-hidden {
   height: 48px;
   border-radius: 50%;
   background: var(--text);
-  color: #000;
+  color: var(--on-accent, #000);
   border: 0;
   display: inline-flex;
   align-items: center;
@@ -556,7 +556,7 @@ body.details-open .inspector {
 }
 .settings-page .btn.primary {
   background: var(--text) !important;
-  color: #000 !important;
+  color: var(--on-accent, #000) !important;
   border: 0 !important;
 }
 
@@ -830,7 +830,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   border-radius: var(--r-pill);
   border: 0;
   background: var(--text);
-  color: #000;
+  color: var(--on-accent, #000);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -879,7 +879,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 }
 .wrapup .btn.primary {
   background: var(--text);
-  color: #000;
+  color: var(--on-accent, #000);
   border-color: var(--text);
   font-weight: 500;
 }
@@ -1050,7 +1050,7 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .perm .btn.primary {
   background: var(--text) !important;
-  color: #000 !important;
+  color: var(--on-accent, #000) !important;
   border-radius: var(--r-pill) !important;
   border: 0 !important;
 }
@@ -1076,7 +1076,7 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .top-banner .btn.primary {
   background: var(--text) !important;
-  color: #000 !important;
+  color: var(--on-accent, #000) !important;
   border-radius: var(--r-pill) !important;
   border: 0 !important;
 }
@@ -1089,7 +1089,7 @@ body:not(.is-home) #body.browser-wide .chat {
   gap: 8px;
 }
 .assistant .md {
-  font-size: 14.5px;
+  font-size: var(--chat-font, 14.5px);
   line-height: 1.65;
   color: var(--text);
   font-weight: 300;
@@ -1320,4 +1320,104 @@ body:not(.is-home) #body.browser-wide .chat {
   border-top: 1px solid var(--hairline) !important;
   border-radius: 0 0 8px 8px !important;
   padding-top: 10px !important;
+}
+
+/* Appearance settings: Message text size, Conversation width, Density */
+[data-chat-size="small"] { --chat-font: 13px; }
+[data-chat-size="large"] { --chat-font: 16px; }
+[data-chat-width="wide"] body:not(.is-home) .chat {
+  flex: 0 0 var(--chat-w, 640px);
+  width: var(--chat-w, 640px);
+}
+[data-density="compact"] .thread { gap: 10px; }
+[data-density="compact"] .row { padding-top: 5px; padding-bottom: 5px; }
+[data-density="compact"] .set-item { padding: 10px 14px; }
+
+/* Light Theme (Apple-minimal monochrome off-white + crisp elevated cards) */
+[data-theme="light"],
+[data-theme="light"] body,
+[data-theme="light"] #app {
+  background: var(--bg);
+  color: var(--text);
+}
+[data-theme="light"] body.is-home #app {
+  background: var(--home-bottom-glow), var(--bg);
+}
+[data-theme="light"] .composer {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: var(--hairline-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+[data-theme="light"] body.is-home .composer:focus-within,
+[data-theme="light"] .composer:focus-within {
+  border-color: rgba(0, 0, 0, 0.35);
+}
+[data-theme="light"] body:not(.is-home) .chat {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: var(--hairline);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+}
+[data-theme="light"] .stage-panel {
+  background: #ffffff;
+  border-color: var(--hairline);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.06);
+}
+[data-theme="light"] .stage-head {
+  background: rgba(0, 0, 0, 0.02);
+  border-bottom-color: var(--hairline);
+}
+[data-theme="light"] .sidebar,
+[data-theme="light"] .inspector,
+[data-theme="light"] .settings-page,
+[data-theme="light"] .palette,
+[data-theme="light"] .modal,
+[data-theme="light"] .popup,
+[data-theme="light"] .plus-menu,
+[data-theme="light"] .opts-menu,
+[data-theme="light"] .home-model-menu,
+[data-theme="light"] .toc-list,
+[data-theme="light"] .toast,
+[data-theme="light"] .float-island,
+[data-theme="light"] .top-banner,
+[data-theme="light"] .jump-btn,
+[data-theme="light"] #jumpBtn,
+[data-theme="light"] .bp-stop-float {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: var(--hairline-2) !important;
+  color: var(--text) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.14) !important;
+}
+[data-theme="light"] .settings-page .set-card,
+[data-theme="light"] .settings-page .set-foot {
+  background: #ffffff !important;
+  border-color: var(--hairline) !important;
+}
+[data-theme="light"] .settings-page .set-side,
+[data-theme="light"] .settings-page .set-top {
+  background: rgba(248, 248, 250, 0.9) !important;
+  border-color: var(--hairline) !important;
+}
+[data-theme="light"] .settings-page .input,
+[data-theme="light"] .settings-page select,
+[data-theme="light"] .settings-page textarea,
+[data-theme="light"] .settings-page .set-search {
+  background: #ffffff !important;
+  border-color: var(--hairline-2) !important;
+  color: var(--text) !important;
+}
+[data-theme="light"] .settings-page .theme-pick,
+[data-theme="light"] .settings-page .toggle {
+  background: var(--fill-2) !important;
+  border-color: var(--hairline) !important;
+}
+[data-theme="light"] .settings-page .toggle.on,
+[data-theme="light"] .settings-page .theme-pick button.on {
+  background: var(--text) !important;
+  color: var(--on-accent) !important;
+}
+[data-theme="light"] .settings-page .toggle::after {
+  background: #ffffff !important;
+}
+[data-theme="light"] .assistant .md {
+  font-weight: 400;
 }

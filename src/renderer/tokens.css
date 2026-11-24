@@ -83,7 +83,33 @@
   --ring-pending: #3a3a3f;
   --diff-add-bg: rgba(255, 255, 255, .08);
   --diff-del-bg: rgba(255, 255, 255, .02);
+  --on-accent: #000000;
   color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f5f5f7;
+  --text: #111113;
+  --text-2: #48484a;
+  --text-3: #6e6e73;
+  --text-4: #8e8e93;
+  --on-accent: #ffffff;
+  --hairline: rgba(0, 0, 0, .09);
+  --hairline-2: rgba(0, 0, 0, .16);
+  --fill-1: rgba(0, 0, 0, .04);
+  --fill-2: rgba(0, 0, 0, .07);
+  --fill-3: rgba(0, 0, 0, .12);
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, .94), rgba(246, 246, 248, .88));
+  --orb-glow: radial-gradient(circle, rgba(60, 120, 255, .14) 0%, transparent 62%);
+  --orb-reflection: rgba(60, 120, 255, .18);
+  --orb-halo-stroke: rgba(60, 120, 255, .28);
+  --orb-shadow: drop-shadow(0 18px 36px rgba(60, 120, 255, .18));
+  --home-bottom-glow: radial-gradient(ellipse 70% 35% at 50% 100%, rgba(60, 120, 255, .09), transparent 70%);
+  --shadow-glass: 0 24px 64px rgba(0, 0, 0, .12);
+  --ring-pending: #c7c7cc;
+  --diff-add-bg: rgba(0, 0, 0, .06);
+  --diff-del-bg: rgba(0, 0, 0, .03);
+  color-scheme: light;
 }
 
 *,
