@@ -338,12 +338,13 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
   } finally { srv.close(); }
 });
 
-test('typing / lists the GitHub commands /pr and /ci', async () => {
+test('typing / lists the GitHub commands /pr, /ci, and /ship', async () => {
   await win.fill('#input', '/');
   await win.waitForSelector('#popup:not([hidden])', { timeout: 5000 });
   const text = await win.textContent('#popup');
   assert.match(text, /\/pr.*Open a pull request/s);
   assert.match(text, /\/ci.*failing CI checks/s);
+  assert.match(text, /\/ship.*ready PR to ship/s);
   await win.keyboard.press('Escape');
   await win.fill('#input', '');
 });
