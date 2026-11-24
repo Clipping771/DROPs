@@ -415,6 +415,100 @@ body.details-open .inspector {
 .settings-page {
   background: var(--bg) !important;
   z-index: 100 !important;
+  color: var(--text);
+}
+.settings-page .set-top {
+  border-bottom: 1px solid var(--hairline) !important;
+  background: transparent !important;
+  padding: 16px 28px !important;
+}
+.settings-page .set-top h1 {
+  font-size: 26px !important;
+  font-weight: 200 !important;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+.settings-page .set-nav {
+  border-right: 1px solid var(--hairline) !important;
+  padding: 18px 14px !important;
+  gap: 4px;
+}
+.settings-page .set-nav button {
+  border-radius: var(--r-pill) !important;
+  padding: 9px 14px !important;
+  color: var(--text-2) !important;
+  font-weight: 400;
+  transition: background var(--dur-ui) var(--ease), color var(--dur-ui) var(--ease);
+}
+.settings-page .set-nav button:hover {
+  background: var(--fill-1) !important;
+  color: var(--text) !important;
+}
+.settings-page .set-nav button.on {
+  background: var(--fill-2) !important;
+  color: var(--text) !important;
+}
+.settings-page .set-sec h2 {
+  font-size: 24px !important;
+  font-weight: 200 !important;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.settings-page .set-desc {
+  color: var(--text-3) !important;
+  font-size: 14px !important;
+}
+.settings-page .set-card,
+.settings-page .prov-row {
+  background: var(--fill-1) !important;
+  border: 1px solid var(--hairline) !important;
+  border-radius: var(--r-card) !important;
+}
+.settings-page .set-item {
+  border-color: var(--hairline) !important;
+}
+.settings-page .set-sub {
+  font-size: 12px !important;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-3) !important;
+}
+.settings-page .input,
+.settings-page .select {
+  background: rgba(255, 255, 255, .04) !important;
+  border: 1px solid var(--hairline) !important;
+  border-radius: 10px !important;
+  color: var(--text) !important;
+}
+.settings-page .input:focus,
+.settings-page .select:focus {
+  border-color: var(--hairline-2) !important;
+}
+.settings-page .toggle {
+  background: var(--fill-2) !important;
+  border: 1px solid var(--hairline) !important;
+}
+.settings-page .toggle.on {
+  background: var(--text) !important;
+  border-color: var(--text) !important;
+}
+.settings-page .toggle.on::after {
+  background: #000 !important;
+}
+.settings-page .btn {
+  border-radius: var(--r-pill) !important;
+  background: var(--fill-1) !important;
+  border: 1px solid var(--hairline) !important;
+  color: var(--text-2) !important;
+}
+.settings-page .btn:hover {
+  background: var(--fill-2) !important;
+  color: var(--text) !important;
+}
+.settings-page .btn.primary {
+  background: var(--text) !important;
+  color: #000 !important;
+  border: 0 !important;
 }
 
 .sr-only {
