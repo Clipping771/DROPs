@@ -16,6 +16,7 @@ const gemini = require('./gemini');
 const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
+const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
 const { readProgress, writeProgress, progressSection, readProjectInstructions } = require('./agent-instructions');
@@ -357,7 +358,12 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       proj ? `# Project instructions (DROPs.md etc.)\n${proj}` : '',
       progressSection(root, this.data.id),
       this.data.plan ? `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}` : '',
-      s.lessons !== false ? lessons.promptSection() : '',
+      s.lessons !== false ? (() => {
+        const ctx = { projectDir: root, query };
+        this._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
+        return lessons.promptSection(ctx);
+      })() : '',
+      contracts.promptSection(root),
       map ? `# Repository map (auto-generated at the start of this request; files with their top-level symbols)\n${map}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -886,6 +892,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // The folder as this turn left it: a rewind leaves alone whatever changed after this (the user's edits).
     const endTurn = this.data.turns[this.data.turns.length - 1];
     if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; });
+    if (this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
+      try {
+        const changedFiles = Object.keys(endTurn.files);
+        const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
+        const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
+        const snap = require('./timeline').recordSnapshot(this.data.projectDir, {
+          sessionId: this.data.id,
+          label: this.data.title || 'Agent turn',
+          changedFiles,
+          testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
+          redTeamScore: rt.score,
+        });
+        this.emit('verify-scorecard', {
+          redTeamScore: rt.score,
+          redTeamFindings: rt.findings.length,
+          contractViolations: cRes.violations.length,
+          changedCount: changedFiles.length,
+          snapshotId: snap?.id || '',
+        });
+      } catch { /* timeline snapshot is best-effort */ }
+    }
     // A task on a requirements document always ends with the plain count, whatever the agent said.
     const reqs = this.data.requirements || [];
     if (reqs.length && this.settings().evidenceCheck !== false) {
@@ -901,6 +928,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       }
     }
     const stoppedByUser = !!this.abort?.signal?.aborted;
+    if (this._injectedLessonTexts?.length && this.settings().lessons !== false) {
+      lessons.recordOutcome(this._injectedLessonTexts, { helped: !stoppedByUser && !this._turnHadContractOrToolError });
+      this._injectedLessonTexts = [];
+    }
+    this._turnHadContractOrToolError = false;
     for (const [, r] of this.pending) r({ decision: 'deny', feedback: 'Stopped.' });
     this.pending.clear();
     this.busy = false;
@@ -1257,6 +1289,14 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const isError = typeof res === 'object' && res.isError;
       if (prep.kind === 'edit' && !isError && u.name !== 'remember') {
         try { text += await this.runEditHook(prep.summary, ctx.signal); } catch (e) { text += `\n[after-edit hook] failed: ${e.message}`; }
+        try {
+          const cPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
+          const cRes = contracts.verifyFiles(this.data.projectDir, cPaths);
+          if (cRes.violations.length) {
+            text += contracts.formatViolations(cRes);
+            this._turnHadContractOrToolError = true;
+          }
+        } catch { /* best-effort */ }
       }
       run.guard.record(u.name, u.input, !isError);
       this.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!this.procs.sandbox), u.name);
@@ -1264,7 +1304,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         const advice = run.guard.recoveryAdvice?.(guards.failureKey(u.name, u.input), text, this.data.projectDir);
         if (advice) text += `\n\n${advice}`;
         run.errStreak = (run.errStreak || 0) + 1;
-        if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) { run.errStreak = 0; run.escalate?.('it hit repeated tool errors'); }
+        if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) {
+          this._turnHadContractOrToolError = true;
+          run.errStreak = 0;
+          run.escalate?.('it hit repeated tool errors');
+        }
       } else run.errStreak = 0;
       const editedPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
       if (prep.kind === 'edit' && !isError && ctx.turn && editedPaths.length) {

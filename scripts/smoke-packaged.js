@@ -128,7 +128,7 @@ function main() {
       console.error('[smoke-packaged] Unpacked resource errors:\n - ' + resErrors.join('\n - '));
       process.exit(1);
     }
-    const out = runSmokeLaunch(unpackedBin, ['--smoke-test']);
+    const out = runSmokeLaunch(unpackedBin, []);
     console.log(`[smoke-packaged] Packaged binary smoke test passed: ${out}`);
     return;
   }

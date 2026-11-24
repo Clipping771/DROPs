@@ -160,8 +160,20 @@ const Panels = (() => {
     return `${Math.floor(d / 30)}mo`;
   }
 
+  let sessionsSeq = 0;
   async function renderSessions(refetch = true) {
-    if (refetch) { try { S.sessions = await api.listSessions(); } catch { showListError('sessions'); return; } }
+    const seq = ++sessionsSeq;
+    if (refetch) {
+      try {
+        const fetched = await api.listSessions();
+        if (seq !== sessionsSeq) return;
+        if (Array.isArray(fetched)) S.sessions = fetched;
+      } catch {
+        if (seq !== sessionsSeq) return;
+        if (!S.sessions.length) { showListError('sessions'); return; }
+      }
+    }
+    if (seq !== sessionsSeq) return;
     const filterBtn = $('#sideFilterToggle');
     if (filterBtn && !filterBtn.dataset.bound) {
       filterBtn.dataset.bound = '1';
@@ -219,7 +231,8 @@ const Panels = (() => {
     }
     const q = (search?.value || '').trim().toLowerCase();
     const list = $('#sessionList');
-    list.innerHTML = '';
+    if (!list) return;
+    const frag = document.createDocumentFragment();
     // Every project with its sessions, the open project first (like a workspace sidebar).
     // Merge live in-memory title/cost/updated from S.views so active sessions never display stale "New session".
     const mergedSessions = S.sessions.map((s) => {
@@ -239,7 +252,7 @@ const Panels = (() => {
     }
     if (S.project && !byProject.has(S.project) && !q && sessionFilterMode === 'all') byProject.set(S.project, []);
     const projects = [...byProject.keys()].sort((a, b) => (a === S.project ? -1 : b === S.project ? 1 : 0));
-    if (!projects.length && !loose.length) { list.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); return; }
+    if (!projects.length && !loose.length) { frag.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); list.replaceChildren(frag); return; }
     let collapsed = new Set();
     try { collapsed = new Set(JSON.parse(localStorage.getItem('drops.sidebar.collapsed') || '[]')); } catch { /* storage blocked */ }
     const saveCollapsed = () => { try { localStorage.setItem('drops.sidebar.collapsed', JSON.stringify([...collapsed])); } catch { /* ignore */ } };
@@ -274,7 +287,7 @@ const Panels = (() => {
         await renderSessions();
         if (!S.current) renderHero();
       };
-      list.appendChild(it);
+      frag.appendChild(it);
       if (vLive) markSession(vLive);
     };
     for (const p of projects) {
@@ -309,20 +322,22 @@ const Panels = (() => {
         if (!S.current) renderHero();
       };
       $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
-      list.appendChild(head);
+      frag.appendChild(head);
       if (!isOpen) continue;
-      if (!items.length) { const e = h('div', 'proj-empty', 'No conversations yet'); list.appendChild(e); continue; }
+      if (!items.length) { const e = h('div', 'proj-empty', 'No conversations yet'); frag.appendChild(e); continue; }
       const limit = p === S.project || q || sessionFilterMode !== 'all' ? items.length : 6;
       for (const s of items.slice(0, limit)) appendSessionRow(s);
-      if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; list.appendChild(more); }
+      if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; frag.appendChild(more); }
     }
     if (loose.length) {
       const ch = h('div', 'side-conv-head');
       ch.innerHTML = `<span class="grow">Conversations</span><button type="button" class="icon-btn" title="New conversation">${icon('plus', 'xs')}</button>`;
       $('button', ch).onclick = () => newSession();
-      list.appendChild(ch);
+      frag.appendChild(ch);
       for (const s of loose.slice(0, 10)) appendSessionRow(s);
     }
+    list.replaceChildren(frag);
+    for (const vLive of S.views.values()) markSession(vLive);
   }
   function markSession(v) {
     const it = document.querySelector(`.row.session[data-id="${v.id}"]`);
@@ -664,48 +679,77 @@ const Panels = (() => {
     if (name === 'map') renderMap();
     if (name === 'problems') renderProblems();
   }
+
   async function renderProblems() {
     const box = $('#problemsBody');
     if (!box) return;
     box.innerHTML = '';
     const head = h('div', 'prob-head');
     const summary = h('span', 'muted', S.project ? 'TypeScript / JS diagnostics' : 'Open a project first.');
+    const acts = h('div', 'prob-head-acts');
+    const sendAllBtn = h('button', 'btn sm primary', 'Send to Agent');
+    sendAllBtn.hidden = true;
     const btn = h('button', 'btn sm', 'Run Check');
-    head.append(summary, btn);
+    acts.append(sendAllBtn, btn);
+    head.append(summary, acts);
     box.appendChild(head);
     const list = h('div', 'prob-list');
     box.appendChild(list);
+    let lastDiags = [];
+    const sendToAgent = (items) => {
+      if (!items.length) return;
+      const body = items.slice(0, 25).join('\n');
+      const prompt = `Fix these TypeScript / JS diagnostics found in the Problems panel and verify the fix:\n\n\`\`\`\n${body}\n\`\`\``;
+      sendText(prompt);
+    };
+    sendAllBtn.onclick = () => sendToAgent(lastDiags);
     const run = async () => {
-      if (!S.project) return;
+      if (!S.project || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Checking…';
+      sendAllBtn.hidden = true;
       summary.textContent = 'Checking project…';
       list.innerHTML = '';
-      const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
-      const lines = out.split(/\r?\n/).filter(Boolean);
-      const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
-      const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
-        ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
-        : [];
-      for (const item of (Array.isArray(lspItems) ? lspItems : [])) {
-        diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
-      }
-      const badge = $('#problemsBadge');
-      if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
-      summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
-      if (!diags.length) {
-        list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
-        return;
-      }
-      for (const d of diags) {
-        const m1 = d.match(/^(.+?):(\d+)\s+—\s+(.+)$/);
-        const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
-        const file = m1 ? m1[1] : m2 ? m2[1] : '';
-        const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : 1;
-        const msg = m1 ? m1[3] : m2 ? m2[4] : d;
-        const row = h('button', 'prob-row');
-        row.type = 'button';
-        row.innerHTML = `<span class="prob-loc">${esc(file)}:${ln}</span><span class="prob-msg">${esc(msg)}</span>`;
-        if (file) row.onclick = () => Editor.openFile(file, ln);
-        list.appendChild(row);
+      try {
+        const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
+        const lines = out.split(/\r?\n/).filter(Boolean);
+        const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
+        const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
+          ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
+          : [];
+        for (const item of (Array.isArray(lspItems) ? lspItems : [])) {
+          diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
+        }
+        lastDiags = diags;
+        const badge = $('#problemsBadge');
+        if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
+        summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
+        sendAllBtn.hidden = !diags.length;
+        if (!diags.length) {
+          list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
+          return;
+        }
+        for (const d of diags) {
+          const m1 = d.match(/^(.+?):(\d+)\s+—\s+(.+)$/);
+          const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
+          const file = m1 ? m1[1] : m2 ? m2[1] : '';
+          const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : 1;
+          const msg = m1 ? m1[3] : m2 ? m2[4] : d;
+          const wrap = h('div', 'prob-item');
+          const row = h('button', 'prob-row');
+          row.type = 'button';
+          row.innerHTML = `<span class="prob-loc">${esc(file)}:${ln}</span><span class="prob-msg">${esc(msg)}</span>`;
+          if (file) row.onclick = () => Editor.openFile(file, ln);
+          const fixBtn = h('button', 'btn sm prob-fix-btn', 'Fix');
+          fixBtn.type = 'button';
+          fixBtn.title = 'Send this problem to DROPs';
+          fixBtn.onclick = (e) => { e.stopPropagation(); sendToAgent([d]); };
+          wrap.append(row, fixBtn);
+          list.appendChild(wrap);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Check';
       }
     };
     btn.onclick = run;

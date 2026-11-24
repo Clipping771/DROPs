@@ -925,6 +925,16 @@ function onEvent(ev) {
     }
     case 'changes': v.data.changes = ev.changes; if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); } if (S.lens === 'mission') Panels.renderMissionDeck?.(); break;
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
+    case 'verify-scorecard': {
+      const card = h('div', 'verify-pill');
+      const rt = h('span', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
+      const ct = h('span', `verify-pill-item ${ev.contractViolations ? 'warn' : 'ok'}`, ev.contractViolations ? `Contracts: ${ev.contractViolations} issue(s)` : 'Contracts: Clean');
+      const tm = h('span', 'verify-pill-item', `Saved ${ev.changedCount || 0} file(s)`);
+      card.append(rt, ct, tm);
+      place(v, card);
+      autoScroll(v);
+      break;
+    }
     case 'usage': v.data.usage = ev.usage; if (cur) { Panels.renderUsage(); updateCtx(); Panels.renderStatus(); } break;
     case 'notice': place(v, noticeEl('info', ev.message)); break;
     case 'auto-model': {

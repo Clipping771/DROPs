@@ -694,7 +694,7 @@ function listSessions() {
     let e = idx.entries[f];
     if (!e || e.stamp !== stamp) {
       const d = readJson(path.join(sessionsDir(), f), null);
-      if (!d) continue;
+      if (!d) { if (e?.summary) out.push(e.summary); continue; }
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };
       changed = true;
     }

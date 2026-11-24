@@ -314,7 +314,7 @@ async function init() {
   $('#refreshGit').onclick = () => Panels.refreshGit();
   $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
   // Right-panel tabs: an icon each, and the name only on the open tab (all six fit any panel width).
-  const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
+  const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', problems: 'alert', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
   $$('#inspTabs button').forEach((b) => {
     const badge = b.querySelector('.badge');
     const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();

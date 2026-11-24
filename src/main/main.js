@@ -646,6 +646,14 @@ handle('lessons:add', (text) => {
   } catch (e) { return { error: e.message }; }
 });
 handle('lessons:remove', (text) => require('./lessons').remove(String(text || '')));
+handle('contracts:verify', (root, files) => require('./contracts').verifyFiles(projectRoot(root || currentProject), files || []));
+handle('redteam:attack', (root, files) => require('./redteam').attackFiles(projectRoot(root || currentProject), files || []));
+handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChain(projectRoot(root || currentProject), query));
+handle('swarm:run', (root, url, opts = {}) => require('./user-swarm').runUserSwarm(url, { ...opts, projectDir: projectRoot(root || currentProject) }));
+handle('timeline:list', (root) => require('./timeline').listSnapshots(projectRoot(root || currentProject)));
+handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnapshots(projectRoot(root || currentProject), idA, idB));
+handle('dream:run', (root, opts = {}) => require('./dream').runDreamCycle(projectRoot(root || currentProject), opts || {}));
+handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
 handle('mcp:trustProject', async () => { if (!currentProject) return { error: 'No project open.' }; trustProject(currentProject, projectServers(currentProject)); return syncMcp(); });
 handle('theme:set', (mode) => { store.setSettings({ theme: mode }); return applyTheme(mode); });
 handle('settings:testKey', async (provider) => {
@@ -816,8 +824,8 @@ handle('codegraph:map', (root, touched) => {
   try { return require('./codegraph').graphMap(projectRoot(root), Array.isArray(touched) ? touched.slice(0, 200).map(String) : []); }
   catch { return { totalFiles: 0, nodes: [], edges: [], blastRadius: [] }; }
 });
-handle('codegraph:typeCheck', (root) => {
-  try { return require('./codegraph').typeCheck(projectRoot(root)); }
+handle('codegraph:typeCheck', async (root) => {
+  try { return await require('./codegraph').typeCheckAsync(projectRoot(root)); }
   catch (e) { return `Type check failed: ${e.message}`; }
 });
 handle('codegraph:semanticSearch', (root, query, limit) => {
@@ -990,7 +998,15 @@ handle('session:revert', async (id, rel) => { try { return { ok: await getAgent(
 handle('diff:applyHunk', async (root, payload = {}) => {
   try {
     const proj = projectRoot(root || currentProject);
-    return await require('../shared/diff-hunks').applyDiffHunkOnDisk({
+    const diffHunks = require('../shared/diff-hunks');
+    let targetHunk = null;
+    if ((payload.action === 'accept' || payload.action === 'reject') && typeof payload.hunkIndex === 'number') {
+      try {
+        const computed = diffHunks.computeHunks(String(payload.originalText ?? ''), String(payload.expectedModifiedText ?? ''));
+        targetHunk = computed[payload.hunkIndex] || null;
+      } catch { /* best-effort taste capture */ }
+    }
+    const res = await diffHunks.applyDiffHunkOnDisk({
       root: proj,
       rel: payload.rel,
       originalText: payload.originalText,
@@ -998,6 +1014,10 @@ handle('diff:applyHunk', async (root, payload = {}) => {
       hunkIndex: payload.hunkIndex,
       action: payload.action,
     });
+    if (res?.ok && targetHunk && store.getSettings().lessons !== false) {
+      try { require('./lessons').recordDiffDecision({ rel: payload.rel, action: payload.action, hunk: targetHunk }); } catch { /* best-effort */ }
+    }
+    return res;
   } catch (e) {
     return { error: e.message, code: e.code || 'EDIFFHUNK' };
   }
@@ -1232,6 +1252,20 @@ app.whenReady().then(() => syncMcp().catch(() => {}));
 app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
+// Night-Shift Dream Mode: when a project is open and no agent is busy, consolidate lessons/contracts every 6h.
+app.whenReady().then(() => {
+  const timer = setInterval(() => {
+    try {
+      if (!currentProject || quitting) return;
+      if ([...agents.values()].some((a) => a.busy)) return;
+      const dream = require('./dream');
+      const prev = dream.latestBrief(currentProject);
+      if (prev && Date.now() - (prev.ts || 0) < 6 * 3600_000) return;
+      dream.runDreamCycle(currentProject, {}).catch(() => {});
+    } catch { /* best-effort */ }
+  }, 30 * 60_000);
+  timer.unref?.();
+});
 
 // ---------- crash reports & structured diagnostics ----------
 const logger = require('./logger');
