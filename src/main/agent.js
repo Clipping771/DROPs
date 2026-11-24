@@ -588,24 +588,48 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
     let jsonRetries = 0;
 
-    // Auto routing: start on the optimal historical/tier model for the task, escalate when it struggles.
+    // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
+    // and break blind spots by switching across model families when verification fails or loops occur.
     const runT0 = Date.now();
     let runError = null;
+    const modelStats = this.deps.getModelStats ? this.deps.getModelStats() : (() => { try { return require('./store').getModelStats(); } catch { return {}; } })();
     run.category = providers.inferTaskCategory(text);
-    run.auto = opts.model === 'auto';
+    run.initialTier = providers.initialTier(text);
+    run.fusion = opts.model === 'fusion' || !!(opts.model === 'auto' && (s.fusionRouting || s.autoProvider === 'fusion' || (Array.isArray(s.fusionModels) && s.fusionModels.length > 0)));
+    run.auto = opts.model === 'auto' || opts.model === 'fusion';
+    run.triedModels = new Set();
+    run.escalatedCrossFamily = false;
     if (run.auto) {
-      const modelStats = this.deps.getModelStats ? this.deps.getModelStats() : (() => { try { return require('./store').getModelStats(); } catch { return {}; } })();
-      const chosen = providers.selectOptimalModel({ prompt: text, category: run.category, settings: s, stats: modelStats });
+      const chosen = run.fusion
+        ? providers.selectFusionModel({ phase: run.initialTier <= 1 ? 'explore' : 'work', tier: run.initialTier, category: run.category, settings: s, stats: modelStats })
+        : providers.selectOptimalModel({ prompt: text, category: run.category, settings: s, stats: modelStats });
       const tierList = providers.TIERS[providers.autoProvider(s)] || [];
       const tierIdx = tierList.indexOf(chosen);
-      run.tier = tierIdx >= 0 ? tierIdx : providers.initialTier(text);
+      run.tier = tierIdx >= 0 ? tierIdx : run.initialTier;
       opts = { ...opts, model: chosen };
-      this.emit('auto-model', { model: opts.model, tier: run.tier, reason: ['quick question', 'normal task', 'complex task'][run.tier] || 'historical routing' });
+      this.emit('auto-model', { model: opts.model, tier: run.tier, reason: run.fusion ? 'fusion initial route' : (['quick question', 'normal task', 'complex task'][run.tier] || 'historical routing') });
     }
     let compactAt = compactAtFor(opts.model);
     let system = this.systemPrompt(opts.model, text);
     run.escalate = (reason) => {
-      if (!run.auto || run.tier >= 2) return;
+      if (!run.auto) return;
+      if (run.fusion || (run.tier >= 2 && new Set(providers.fusionPool(s).map((c) => c.family)).size > 1)) {
+        run.triedModels.add(opts.model);
+        const next = providers.selectFusionModel({
+          phase: 'escalate', tier: 2, currentModel: opts.model, triedModels: run.triedModels,
+          category: run.category, settings: s, stats: modelStats,
+        });
+        if (next && next !== opts.model) {
+          run.tier = 2;
+          run.escalatedCrossFamily = true;
+          opts = { ...opts, model: next };
+          compactAt = compactAtFor(opts.model);
+          system = this.systemPrompt(opts.model, text);
+          this.emit('auto-model', { model: opts.model, tier: run.tier, reason: `fusion switch (${reason})`, escalated: true });
+          return;
+        }
+      }
+      if (run.tier >= 2) return;
       run.tier++;
       opts = { ...opts, model: providers.resolveAuto(s, run.tier) };
       compactAt = compactAtFor(opts.model);
@@ -851,6 +875,21 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 
         run.toolCalls = (run.toolCalls || 0) + uses.length;
         const results = await this.runTools(uses, ctx, opts, run);
+        if (run.fusion && !run.escalatedCrossFamily) {
+          const exploreOnly = uses.length > 0 && uses.every((u) => tools.EXPLORE_TOOLS.has(u.name));
+          const phase = (run.debugMode || run.lastVerify === 'fail') ? 'debug' : (exploreOnly && !run.edited && !(run.errStreak > 0)) ? 'explore' : 'work';
+          const phaseTier = phase === 'debug' ? 2 : Math.max(1, run.initialTier || 1);
+          const nextModel = providers.selectFusionModel({
+            phase, tier: phaseTier, currentModel: opts.model, triedModels: run.triedModels,
+            category: run.category, settings: s, stats: modelStats,
+          });
+          if (nextModel && nextModel !== opts.model) {
+            opts = { ...opts, model: nextModel };
+            compactAt = compactAtFor(opts.model);
+            system = this.systemPrompt(opts.model, text);
+            this.emit('auto-model', { model: opts.model, tier: phaseTier, reason: `fusion ${phase} phase` });
+          }
+        }
         const steer = this.takeSteering();
         // Images a tool produced (read_file on a picture) follow the tool results in the same message.
         let toolImages = results.flatMap((r) => r?._images || []);

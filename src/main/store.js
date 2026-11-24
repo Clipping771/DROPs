@@ -43,6 +43,8 @@ const DEFAULTS = {
   sandboxNetwork: true,
   autonomousMode: false,
   milestoneCommit: false,
+  fusionRouting: false,
+  fusionModels: [],
   // communication
   responseLanguage: 'auto',
   uiLanguage: 'en',

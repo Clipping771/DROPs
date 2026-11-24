@@ -549,12 +549,16 @@ handle('app:info', async () => {
   const gem = (await getGeminiModels()).map((m) => ({ ...m, provider: 'Gemini' }));
   const local = (await getOllamaModels()).map((m) => ({ ...m, provider: 'Local (Ollama)' }));
   const hasRealLocal = local.some((m) => m.id && !m.id.startsWith('__'));
-  const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal) ? [{ id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' }] : [];
+  const other = await getOaiModels(s);
+  const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__'));
+  const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal || hasRealOai) ? [
+    { id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' },
+    { id: 'fusion', label: 'Fusion (multi-model router)', provider: 'Auto' },
+  ] : [];
   // Keep the Local group visible with a status line, so users know why it's empty and how to fix it.
   if (!local.length && OLLAMA_HINT[ollamaState]) local.push({ id: '__ollama:' + ollamaState, label: OLLAMA_HINT[ollamaState], provider: 'Local (Ollama)', disabled: ollamaState !== 'stopped', action: ollamaState === 'stopped' ? 'start-ollama' : null });
   else if (local.length && local.every((m) => m.cloud)) local.push({ id: '__ollama:onlycloud', label: 'Only cloud models installed — download a free local model in Settings', provider: 'Local (Ollama)', disabled: true });
-  const other = await getOaiModels(s);
-  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
+  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });
 

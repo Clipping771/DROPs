@@ -243,7 +243,7 @@ test('release workflow & smoke-packaged: release.yml is valid and smoke-packaged
   assert.equal(cfg.ok, true, cfg.errors.join('; '));
 });
 
-test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of npm test (37 + 1 + 1 = 39) with zero duplicates or omissions', () => {
+test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of npm test (38 + 1 + 1 = 40) with zero duplicates or omissions', () => {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const extractTests = (cmd) => String(cmd || '').match(/tests\/[a-z0-9-]+\.test\.js/gi) || [];
@@ -253,9 +253,9 @@ test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of n
   const electronTests = extractTests(pkg.scripts?.['test:electron']);
   const desktopTests = extractTests(pkg.scripts?.['test:desktop']);
 
-  assert.equal(allTests.length, 39, 'npm test must keep all 39 test files');
+  assert.equal(allTests.length, 40, 'npm test must keep all 40 test files');
   assert.equal(new Set(allTests).size, allTests.length, 'npm test must have zero duplicate entries');
-  assert.equal(ciTests.length, 37, 'test:ci must cover the 37 non-Electron, non-desktop test files');
+  assert.equal(ciTests.length, 38, 'test:ci must cover the 38 non-Electron, non-desktop test files');
   assert.equal(new Set(ciTests).size, ciTests.length, 'test:ci must have zero duplicate entries');
   assert.deepEqual(electronTests, ['tests/app.test.js'], 'test:electron must run tests/app.test.js');
   assert.deepEqual(desktopTests, ['tests/desktop.test.js'], 'test:desktop must run tests/desktop.test.js');

@@ -102,7 +102,7 @@ window.SettingsUI = (() => {
         </section>
         <section class="set-sec" data-sp="models"><h2>Models & cost</h2><p class="set-desc">With the Auto model, DROPs starts each request on the cheapest tier that fits and escalates when a check fails, it loops, or tools keep erroring.</p>
           <div class="set-card"><div class="set-sub">Auto routing</div>
-            ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
+            ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['fusion', 'Fusion (cross-provider smart router)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
             ${setItem('Cheap sub-agents', 'Research sub-agents run on the cheapest model of the same provider.', tgl('setCheapSub'))}
           </div>
           <div class="set-card"><div class="set-sub">Budget per task</div>

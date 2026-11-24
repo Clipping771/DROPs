@@ -186,6 +186,7 @@ class PtyTerminalManager {
             ptyProc._agent._getConsoleProcessList = () => Promise.resolve([ptyProc.pid]);
           }
         }
+        ptyProc._socket?.on?.('error', () => {});
         this.proc = ptyProc;
         this.backend = 'pty';
         this.pid = ptyProc.pid || null;
@@ -226,6 +227,9 @@ class PtyTerminalManager {
       if (mySeq !== this._seq) return;
       redactor.push(String(d || ''));
     };
+    child.stdin?.on('error', () => {});
+    child.stdout?.on('error', () => {});
+    child.stderr?.on('error', () => {});
     child.stdout?.on('data', onPipeChunk);
     child.stderr?.on('data', onPipeChunk);
     child.on('close', (code) => handleExit(code ?? 0));

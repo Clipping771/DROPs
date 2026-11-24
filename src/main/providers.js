@@ -26,8 +26,17 @@ const providerOf = (model) => (ollama.isOllama(model) ? 'ollama' : oai.isOai(mod
 const TIERS = {
   anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'],
   gemini: ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen'],
+  openai: ['openai:gpt-4.1-mini', 'openai:gpt-4.1', 'openai:gpt-5'],
+  deepseek: ['deepseek:deepseek-chat', 'deepseek:deepseek-chat', 'deepseek:deepseek-reasoner'],
   ollama: ['ollama:muse-glimmer:latest', 'ollama:muse-glimmer:latest', 'ollama:muse-glimmer:latest'],
 };
+function familyOf(model) {
+  const m = String(model || '');
+  if (ollama.isOllama(m)) return 'ollama';
+  if (gemini.isGemini(m)) return 'gemini';
+  if (oai.isOai(m)) return oai.providerId(m) || 'oai';
+  return 'anthropic';
+}
 function autoProvider(settings = {}) {
   const pref = settings.autoProvider;
   if (pref === 'anthropic' && settings.hasAnthropic) return 'anthropic';
@@ -60,7 +69,13 @@ const resolveAuto = (settings = {}, tier = 1) => {
  */
 function resolveConcreteModel(model, settings = {}) {
   const raw = String(model || '').trim();
+  if (raw === 'fusion') {
+    return selectFusionModel({ phase: 'work', tier: 1, settings });
+  }
   if (raw && raw !== 'auto' && !raw.startsWith('__')) return raw;
+  if (settings.autoProvider === 'fusion' || settings.fusionRouting) {
+    return selectFusionModel({ phase: 'work', tier: 1, settings });
+  }
   const pref = settings.autoProvider;
   if (pref === 'anthropic' && settings.hasAnthropic) return resolveAuto(settings, 1);
   if (pref === 'gemini' && settings.hasGemini) return resolveAuto(settings, 1);
@@ -99,8 +114,115 @@ function scoreModelCandidate(stat) {
  * Selects the lowest-cost model that maintains high verified success for the task tier,
  * using historical performance stats when available and falling back to resolveAuto().
  */
-function selectOptimalModel({ prompt = '', category = '', settings = {}, stats = {} } = {}) {
+function unitCost(model) {
+  if (!model || /:free$/i.test(model) || ollama.isOllama(model) || oai.providerId(model) === 'lmstudio') return 0;
+  const c = costOf(model, { input_tokens: 1_000_000, output_tokens: 250_000 });
+  return c === null ? 2.5 : c;
+}
+
+/**
+ * Builds the multi-provider Fusion candidate pool across all enabled model families,
+ * excluding models currently on capacity/rate-limit cooldown.
+ */
+function fusionPool(settings = {}) {
+  const now = Date.now();
+  const raw = [];
+  const addTiered = (family, list) => {
+    list.forEach((model, idx) => {
+      if (!model || (exhaustedUntil.get(model) || 0) > now) return;
+      raw.push({ model, family, tier: Math.min(2, idx), cost: unitCost(model) });
+    });
+  };
+  const explicit = Array.isArray(settings.fusionModels) ? settings.fusionModels.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  if (explicit.length) {
+    const sorted = [...explicit].sort((a, b) => unitCost(a) - unitCost(b));
+    sorted.forEach((m, i) => {
+      if ((exhaustedUntil.get(m) || 0) > now) return;
+      const tier = sorted.length === 1 ? 1 : i === 0 ? 0 : i === sorted.length - 1 ? 2 : 1;
+      raw.push({ model: m, family: familyOf(m), tier, cost: unitCost(m) });
+    });
+  }
+  if (settings.hasAnthropic) addTiered('anthropic', TIERS.anthropic);
+  if (settings.hasGemini) addTiered('gemini', TIERS.gemini);
+  const oaiProvs = settings.providers || {};
+  if (oaiProvs.openai?.enabled || oaiProvs.openai?.hasKey) addTiered('openai', TIERS.openai);
+  if (oaiProvs.deepseek?.enabled || oaiProvs.deepseek?.hasKey) addTiered('deepseek', TIERS.deepseek);
+  if (!raw.length && settings.ollamaEnabled) {
+    const om = /** @type {any} */ (settings).ollamaDefaultModel || TIERS.ollama[0];
+    raw.push({ model: om, family: 'ollama', tier: 1, cost: 0 });
+  }
+  // Deduplicate by model id while keeping lowest assigned tier
+  const seen = new Map();
+  for (const item of raw) {
+    if (!seen.has(item.model)) seen.set(item.model, item);
+  }
+  return [...seen.values()];
+}
+
+/**
+ * Cross-provider Fusion router:
+ * - phase "explore": picks lowest-cost scout (tier 0/1) for file search, grep, and log reading
+ * - phase "work": picks best cost-adjusted workhorse across all enabled families
+ * - phase "escalate" / "debug": breaks reasoning blind spots by switching to a DIFFERENT model family
+ *   at high tier (tier 2/1) before falling back to same-family escalation.
+ */
+function selectFusionModel({ phase = 'work', tier = 1, currentModel = '', triedModels = new Set(), category = '', settings = {}, stats = {} } = {}) {
+  const pool = fusionPool(settings);
+  if (!pool.length) return resolveAuto(settings, tier);
+  const tried = triedModels instanceof Set ? triedModels : new Set(Array.isArray(triedModels) ? triedModels : []);
+
+  const scoreOf = (c) => {
+    const key = category ? `${c.model}::${category}` : c.model;
+    const st = stats[key] || stats[c.model];
+    const hist = scoreModelCandidate(st);
+    const passRate = st?.total >= 3 ? (st.passed || 0) / st.total : null;
+    return { ...c, hist, passRate };
+  };
+  const candidates = pool.map(scoreOf);
+
+  if (phase === 'explore') {
+    const scouts = candidates.filter((c) => c.tier <= 1 && (c.passRate === null || c.passRate >= 0.7));
+    const list = scouts.length ? scouts : candidates;
+    list.sort((a, b) => a.cost - b.cost || a.tier - b.tier);
+    return list[0].model;
+  }
+
+  if (phase === 'escalate' || phase === 'debug') {
+    const curFamily = currentModel ? familyOf(currentModel) : '';
+    const untried = candidates.filter((c) => c.model !== currentModel && !tried.has(c.model));
+    const source = untried.length ? untried : candidates.filter((c) => c.model !== currentModel);
+    if (!source.length) return currentModel || candidates[candidates.length - 1].model;
+    // Prefer a different family at tier >= 1 to break family-specific blind spots
+    const crossHigh = source.filter((c) => curFamily && c.family !== curFamily && c.tier >= 1);
+    if (crossHigh.length) {
+      crossHigh.sort((a, b) => b.tier - a.tier || (b.hist ?? 50) - (a.hist ?? 50) || a.cost - b.cost);
+      return crossHigh[0].model;
+    }
+    source.sort((a, b) => b.tier - a.tier || (b.hist ?? 50) - (a.hist ?? 50) || a.cost - b.cost);
+    return source[0].model;
+  }
+
+  // phase === 'work'
+  const reliable = candidates.filter((c) => c.tier >= Math.min(1, tier) && c.passRate !== null && c.passRate >= 0.8);
+  if (reliable.length) {
+    reliable.sort((a, b) => a.cost - b.cost || (b.hist ?? 0) - (a.hist ?? 0));
+    return reliable[0].model;
+  }
+  const atTier = candidates.filter((c) => c.tier === tier);
+  const workPool = atTier.length ? atTier : candidates.filter((c) => c.tier >= 1);
+  const finalPool = workPool.length ? workPool : candidates;
+  finalPool.sort((a, b) => {
+    if (a.hist !== null && b.hist !== null && Math.abs(b.hist - a.hist) > 5) return b.hist - a.hist;
+    return a.cost - b.cost || b.tier - a.tier;
+  });
+  return finalPool[0].model;
+}
+
+function selectOptimalModel({ prompt = '', category = '', settings = /** @type {any} */ ({}), stats = {} } = {}) {
   const tier = initialTier(prompt);
+  if (settings.fusionRouting || settings.autoProvider === 'fusion' || (Array.isArray(settings.fusionModels) && settings.fusionModels.length > 0)) {
+    return selectFusionModel({ phase: tier === 0 ? 'explore' : 'work', tier, category, settings, stats });
+  }
   const prov = autoProvider(settings);
   const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;
   if (prov === 'ollama' && ollamaModel) return ollamaModel;
@@ -476,4 +598,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

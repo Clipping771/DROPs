@@ -1010,7 +1010,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       b.onclick = onclick;
       list.appendChild(b);
     };
-    const hasModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
+    const hasModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' && !m.disabled && modelUsable(m));
     addRow(hasModel ? 'ok' : 'warn', 'Providers', hasModel ? 'Ready' : 'Configure', () => openSettings('providers'));
     if (S.project) {
       const chN = S.git?.isRepo ? S.git.files.length : 0;

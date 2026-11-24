@@ -25,6 +25,7 @@ Options:
       --max-cost <usd>    Stop when this task has cost more than this
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
+      --fusion [m1,m2]    Cross-provider Fusion routing across families (explore → work → cross-family debug)
       --autonomous        Multi-hour autonomous mode (raises step limit to 2500, enables milestone git commits)
       --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
@@ -64,6 +65,11 @@ function parseArgs(argv) {
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--max-cost') o.maxCost = Number(next());
     else if (a === '--fallback') o.fallback = next();
+    else if (a === '--fusion') {
+      o.fusion = true;
+      if (o.model === 'auto') o.model = 'fusion';
+      if (argv[i + 1] && !argv[i + 1].startsWith('-') && argv[i + 1].includes(',')) o.fusionModels = next().split(',').map((x) => x.trim()).filter(Boolean);
+    }
     else if (a === '--max-steps') o.maxSteps = Number(next());
     else if (a === '--timeout') o.timeout = Number(next());
     else if (a === '--mcp-config') o.mcpConfig = path.resolve(next());
@@ -132,9 +138,11 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
     responseLanguage: o.lang || 'en', explainMode: false, customInstructions: '',
     // Models to try, in order, when the chosen one is out of quota or credit (e.g. free models elsewhere).
     fallbackModels: (o.fallback || brand.env('FALLBACK_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
+    fusionRouting: !!(o.fusion || o.model === 'fusion'),
+    fusionModels: Array.isArray(o.fusionModels) ? o.fusionModels : (brand.env('FUSION_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
     customBaseUrl: brand.env('CUSTOM_BASE_URL') || '', lmstudioUrl: process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234/v1',
   };
-  if (o.model === 'auto' && !anthropicKey && !geminiKey) {
+  if ((o.model === 'auto' || o.model === 'fusion') && !anthropicKey && !geminiKey && !settings.fusionModels.length) {
     let localModels = [];
     try { localModels = await require('./main/ollama').listModels(settings.ollamaUrl); } catch { /* Ollama not running */ }
     if (localModels.length) {
