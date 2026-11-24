@@ -1020,3 +1020,137 @@ body:not(.is-home) #body.browser-wide .chat {
   border-radius: var(--r-pill) !important;
   border: 0 !important;
 }
+
+/* Chat response vibe: calm, weightless monochrome disclosure rows + crisp typography */
+.thread {
+  padding-bottom: 64px;
+}
+.assistant {
+  gap: 8px;
+}
+.assistant .md {
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--text);
+  font-weight: 300;
+}
+.assistant .md strong { font-weight: 500; }
+.assistant .md p { margin: 8px 0; }
+.assistant .md code {
+  background: var(--fill-2);
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.assistant .md pre {
+  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  padding: 12px 14px;
+}
+.step-group {
+  margin: 2px 0;
+}
+.steps-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: var(--r-pill) !important;
+  background: transparent !important;
+  color: var(--text-3) !important;
+  font-size: 13px !important;
+  font-weight: 400;
+  transition: color .15s ease;
+}
+.steps-head:hover {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--text) !important;
+}
+.steps-head .steps-sum {
+  font-weight: 400;
+  color: inherit;
+}
+.steps-head .steps-now {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.steps-head .steps-diff .a,
+.steps-head .steps-diff .d,
+.steps-head .steps-err {
+  color: var(--text-2) !important;
+}
+.steps-head .steps-chev {
+  color: var(--text-3);
+}
+.steps-st.running::before {
+  border-color: var(--hairline-2);
+  border-top-color: var(--text);
+}
+.steps-st.waiting::before {
+  background: var(--text);
+}
+.step-group.open > .steps-body,
+.steps-body {
+  margin: 4px 0 8px 6px !important;
+  padding-left: 12px !important;
+  border-left: 1px solid var(--hairline) !important;
+}
+.steps-body > .tool > .tool-head {
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+.steps-body > .tool > .tool-head:hover {
+  background: var(--fill-1);
+}
+.steps-body > .tool .tool-verb {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.thinking {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+.thinking > summary {
+  color: var(--text-3);
+  font-size: 13px;
+  padding: 4px 0;
+}
+.thinking > summary:hover {
+  color: var(--text);
+}
+.thinking .think-body {
+  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  padding: 10px 14px;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.notice,
+.working {
+  background: var(--fill-1) !important;
+  border: 1px solid var(--hairline) !important;
+  border-radius: var(--r-card) !important;
+  color: var(--text-2) !important;
+}
+.jump-btn,
+#jumpBtn {
+  background: rgba(16, 16, 20, 0.94) !important;
+  border: 1px solid var(--hairline-2) !important;
+  border-radius: var(--r-pill) !important;
+  color: var(--text) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .75);
+}

@@ -155,6 +155,8 @@ function summarize(name, input = {}) {
   if (name === 'process_output' || name === 'stop_process') return input.id;
   if (name === 'task') return input.description;
   if (name === 'remember') return input.note;
+  if (name === 'browser') return [input.action, input.url || input.target || input.key || ''].filter(Boolean).join(' ');
+  if (name === 'app') return [input.action, input.target || input.url || ''].filter(Boolean).join(' ');
   return input.path || '';
 }
 
@@ -501,8 +503,11 @@ function addRewind(v, wrap, turnIndex) {
 const STEP_KIND = (n) => (n === 'read_file' ? 'read' : n === 'list_dir' ? 'list' : ['glob', 'grep'].includes(n) ? 'search'
   : ['edit_file', 'multi_edit', 'write_file'].includes(n) ? 'edit' : isShellTool(n) || n === 'start_process' ? 'run'
     : n === 'fetch_url' || n === 'web_fetch' ? 'fetch' : n === 'web_search' ? 'web' : n === 'task' ? 'agent'
-      : n.startsWith('mcp__') ? 'mcp' : n === 'ask_user' ? 'ask' : n === 'remember' ? 'note'
-        : n === 'process_output' || n === 'stop_process' ? 'proc' : 'other');
+      : n === 'browser' ? 'browser' : n === 'app' ? 'app' : n === 'computer' ? 'computer'
+        : n === 'check_requirement' ? 'verify' : ['impact', 'find_breaking_change', 'audit'].includes(n) ? 'audit'
+          : n === 'skill' ? 'skill' : n === 'schedule' ? 'schedule'
+            : n.startsWith('mcp__') ? 'mcp' : n === 'ask_user' ? 'ask' : n === 'remember' ? 'note'
+              : n === 'process_output' || n === 'stop_process' ? 'proc' : 'other');
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 function stepsPhrase(cards, thought) {
   const by = {};
@@ -523,6 +528,13 @@ function stepsPhrase(cards, thought) {
   if (by.fetch) parts.push(plural(by.fetch.length, 'fetched a page', 'pages').replace(/^(\d+)/, 'fetched $1'));
   if (by.web) parts.push('searched the web');
   if (by.agent) parts.push(plural(by.agent.length, 'ran a sub-agent', 'sub-agents').replace(/^(\d+)/, 'ran $1'));
+  if (by.browser) parts.push(by.browser.length === 1 ? 'checked the browser' : `checked the browser ${by.browser.length} times`);
+  if (by.app) parts.push(by.app.length === 1 ? 'checked the app' : `checked the app ${by.app.length} times`);
+  if (by.computer) parts.push(by.computer.length === 1 ? 'used the desktop' : `used the desktop ${by.computer.length} times`);
+  if (by.verify) parts.push('verified requirements');
+  if (by.audit) parts.push('audited the code');
+  if (by.skill) parts.push('loaded a skill');
+  if (by.schedule) parts.push('updated a schedule');
   if (by.mcp) parts.push(plural(by.mcp.length, 'called an MCP tool', 'MCP tools').replace(/^(\d+)/, 'called $1'));
   if (by.ask) parts.push('asked you a question');
   if (by.note) parts.push('saved a note');
@@ -737,6 +749,7 @@ function onEvent(ev) {
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
+      v.group = null;
       v.lastTurnIndex = ev.turnIndex;
       v.turnStartedAt = Date.now();
       v.turnEndedAt = null;
@@ -781,7 +794,7 @@ function onEvent(ev) {
       break;
     }
     case 'iteration-start':
-      v.group = place(v, h('div', 'assistant'));
+      if (!v.group || !v.group.isConnected) v.group = place(v, h('div', 'assistant'));
       v.blocks.clear();
       setWorking(v, true, 'Thinking');
       break;
