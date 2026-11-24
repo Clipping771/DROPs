@@ -317,7 +317,8 @@ async function init() {
   };
   t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
   t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
-  $('#railSettings').onclick = () => Panels.openSettings();
+  if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
+  if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { document.body.classList.remove('menu-open'); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();

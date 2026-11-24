@@ -688,3 +688,36 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
     min-height: 320px;
   }
 }
+
+/* Phase 5 Edge States (monochrome, no red/green) */
+.err-card {
+  background: var(--fill-1) !important;
+  border: 1px solid var(--hairline-2) !important;
+  border-radius: var(--r-card) !important;
+  color: var(--text-2) !important;
+}
+.perm {
+  background: var(--glass) !important;
+  border: 1px solid var(--hairline-2) !important;
+  border-radius: var(--r-card) !important;
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  padding: 14px 16px !important;
+}
+.perm .btn.primary {
+  background: var(--text) !important;
+  color: #000 !important;
+  border-radius: var(--r-pill) !important;
+  border: 0 !important;
+}
+.perm .btn:not(.primary) {
+  background: transparent !important;
+  color: var(--text-2) !important;
+  border: 1px solid var(--hairline) !important;
+  border-radius: var(--r-pill) !important;
+}
+.perm-note,
+.perm.risky {
+  border-color: var(--hairline-2) !important;
+  color: var(--text-2) !important;
+}
