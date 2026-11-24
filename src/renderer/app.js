@@ -1226,16 +1226,41 @@ function renderPlanArtifact(v, plan) {
   card.innerHTML = `
     <div class="pa-head">
       <span class="pa-badge">${icon('list', 'xs')} Implementation Plan</span>
-      <button class="btn primary sm pa-proceed">Proceed</button>
+      <div class="pa-acts">
+        <button type="button" class="btn ghost sm pa-refine">Refine</button>
+        <button type="button" class="btn primary sm pa-proceed">Proceed</button>
+      </div>
     </div>
     <div class="pa-goal"></div>
+    ${plan.architecture ? '<div class="pa-arch"></div>' : ''}
+    ${plan.files?.length ? '<div class="pa-files"></div>' : ''}
     <ol class="pa-steps"></ol>
+    ${plan.risks?.length ? '<div class="pa-risks"><div class="pa-sub">Risks &amp; edge cases</div><ul></ul></div>' : ''}
     ${plan.verification ? '<div class="pa-verify mono"></div>' : ''}
   `;
   $('.pa-goal', card).textContent = plan.goal;
+  if (plan.architecture) $('.pa-arch', card).textContent = plan.architecture;
+  if (plan.files?.length) {
+    const fWrap = $('.pa-files', card);
+    for (const f of plan.files) {
+      const chip = h('button', 'pa-file-chip t-mono', f);
+      chip.type = 'button';
+      chip.title = 'Open in editor';
+      chip.onclick = () => Editor.openFile(f);
+      fWrap.appendChild(chip);
+    }
+  }
   const ol = $('.pa-steps', card);
   for (const s of plan.steps || []) { const li = document.createElement('li'); li.textContent = s; ol.appendChild(li); }
+  if (plan.risks?.length) {
+    const ul = $('.pa-risks ul', card);
+    for (const r of plan.risks) { const li = document.createElement('li'); li.textContent = r; ul.appendChild(li); }
+  }
   if (plan.verification) $('.pa-verify', card).textContent = `Verify: ${plan.verification}`;
+  $('.pa-refine', card).onclick = () => {
+    const inp = $('#input');
+    if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
+  };
   $('.pa-proceed', card).onclick = () => {
     if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');

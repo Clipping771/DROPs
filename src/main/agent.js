@@ -350,7 +350,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 - In a turn where you changed files or ran commands, call \`wrap_up\` last (recap + 2-3 plausible, reasonable next-step recommendation buttons in the user's language, plus a short question when a decision is needed), then write the final message.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.`,
       isPlanMode(this.data.mode)
-        ? `# PLAN MODE IS ON\nInvestigate with read-only tools only and produce a precise implementation plan (files, changes, verification steps, risks). Do not modify files or run state-changing commands. End by asking the user to approve the plan.`
+        ? `# PLAN MODE IS ON\nFirst inspect the relevant files and call sites with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`). Then call \`save_plan\` with a concrete, senior-engineer plan: \`goal\`, \`architecture\` (state/data flow & design choices), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\`, and exact \`verification\` checks. Do not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
         : isReviewMode(this.data.mode)
           ? `# REVIEW MODE IS ON\nYou are in read-only code review mode. Inspect files, search code, and run non-destructive read/test checks, then provide a structured review with findings, severity, and file/line references. Do NOT modify, write, or delete any files.`
           : '',
@@ -1146,8 +1146,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (u.name === 'save_plan') {
       const plan = {
         goal: String(u.input.goal || '').trim(),
+        architecture: String(u.input.architecture || '').trim(),
         files: Array.isArray(u.input.files) ? u.input.files.map(String) : [],
         steps: Array.isArray(u.input.steps) ? u.input.steps.map(String) : [],
+        risks: Array.isArray(u.input.risks) ? u.input.risks.map(String) : [],
         verification: String(u.input.verification || '').trim(),
         updated: Date.now(),
       };

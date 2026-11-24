@@ -1855,6 +1855,66 @@ body:not(.is-home) #body.browser-wide .chat {
   }
   .tri-orbit .merged { opacity: 0; }
 }
+
+/* Rich Implementation Plan artifact card */
+.plan-artifact-card {
+  border-radius: var(--r-card) !important;
+  border: 1px solid var(--hairline) !important;
+  background: var(--fill-1) !important;
+  padding: 16px 18px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+[data-theme="light"] .plan-artifact-card {
+  background: #ffffff !important;
+}
+.pa-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pa-arch {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.pa-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pa-file-chip {
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--hairline);
+  background: var(--fill-1);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pa-file-chip:hover {
+  color: var(--text);
+  border-color: var(--hairline-2);
+}
+.pa-risks {
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+}
+.pa-sub {
+  font-size: 11.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 4px;
+}
+.pa-risks ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
 [data-theme="light"] .sidebar,
 [data-theme="light"] .inspector,
 [data-theme="light"] .settings-page,

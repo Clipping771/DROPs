@@ -137,16 +137,18 @@ const WRAP_UP_DEF = {
 
 const SAVE_PLAN_DEF = {
   name: 'save_plan',
-  description: 'Record a structured implementation plan for multi-file or complex tasks. It stays pinned in your system context across compactions so you never lose track of target files, architectural steps, or how to verify.',
+  description: 'Record a detailed, senior-engineer implementation plan for multi-file or complex tasks. Before calling this, inspect the codebase with read_file / code_search / find_references so every file path, symbol name, data flow, and verification check is concrete and accurate — never write vague generic steps.',
   input_schema: {
     type: 'object',
     properties: {
-      goal: { type: 'string', description: 'Short summary of what we are building or fixing' },
-      files: { type: 'array', items: { type: 'string' }, description: 'Target files to create or modify' },
-      steps: { type: 'array', items: { type: 'string' }, description: 'Ordered implementation steps' },
-      verification: { type: 'string', description: 'Exact command(s) or checks to prove it works' },
+      goal: { type: 'string', description: 'Clear 1-sentence summary of the target outcome' },
+      architecture: { type: 'string', description: 'Key design decisions, state/data flow, and how components interact' },
+      files: { type: 'array', items: { type: 'string' }, description: 'Exact relative file paths to create or modify' },
+      steps: { type: 'array', items: { type: 'string' }, description: 'Concrete ordered steps naming exact symbols/APIs, behaviors, and edge-case guards' },
+      risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, regression risks, and how the plan handles them' },
+      verification: { type: 'string', description: 'Exact command(s), assertions, or browser checks to prove it works' },
     },
-    required: ['goal', 'steps'],
+    required: ['goal', 'architecture', 'files', 'steps', 'verification'],
   },
 };
 
