@@ -1419,7 +1419,7 @@ function renderBrowserPane(v, fresh) {
       wideBtn.title = wide ? 'Restore browser width' : 'Expand browser stage';
       wideBtn.setAttribute('aria-label', wideBtn.title);
     };
-    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); };
+    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); else toast('Open or enter a URL first'); };
     $('.bp-hist-btn', shell).onclick = () => { stepsPop.hidden = !stepsPop.hidden; updateBrowserFrameUi(currentView()?.browserFrame, currentView()); };
     $('.bp-stop-float', shell).onclick = () => { const cv = currentView(); if (cv) api.stop(cv.id); };
 

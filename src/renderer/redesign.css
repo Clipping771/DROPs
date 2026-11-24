@@ -413,6 +413,7 @@ body.details-open .inspector {
   border-radius: var(--r-panel) !important;
 }
 .settings-page {
+  inset: 52px 0 0 0 !important;
   background: var(--bg) !important;
   z-index: 100 !important;
   color: var(--text);
@@ -845,6 +846,10 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   body:not(.is-home) .stage-panel {
     min-height: 320px;
   }
+}
+
+body:not(.is-home) #body.browser-wide .chat {
+  display: none !important;
 }
 
 /* Phase 5 Edge States (monochrome, no red/green) */
