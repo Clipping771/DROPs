@@ -174,6 +174,39 @@ function makeView(data) {
 }
 const currentView = () => S.views.get(S.current);
 
+function makeAssistantGroup(v, working = false) {
+  const row = h('div', 'agent-turn-row');
+  const orbWrap = h('div', 'agent-turn-orb');
+  if (window.DROPsUI?.DropletOrb) {
+    orbWrap.appendChild(window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' }));
+  }
+  const body = h('div', 'assistant agent-turn-body');
+  row.append(orbWrap, body);
+  place(v, row);
+  return body;
+}
+function friendlyErrorSummary(raw) {
+  const s = String(raw || '').trim();
+  const code = s.match(/\b(5\d{2}|429|401|403|404)\b/)?.[1];
+  if (code === '429') return 'The model service is busy right now (429). Please try again shortly.';
+  if (code === '401' || code === '403') return `Authentication failed (${code}). Check your API key in Settings.`;
+  if (code && code.startsWith('5')) return `The model service had a problem (${code}). Retried automatically.`;
+  if (/timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i.test(s)) return 'The connection timed out. Please try again.';
+  return 'Something went wrong while running this step.';
+}
+function emptyResponseEl(v) {
+  const box = h('div', 'empty-resp');
+  box.append(h('span', 'empty-resp-txt', 'No response from the model.'));
+  const retry = h('button', 'ui-text-btn empty-resp-retry', 'Retry');
+  retry.type = 'button';
+  retry.onclick = () => {
+    const users = [...v.el.querySelectorAll('.msg-user .bubble')];
+    const lastPrompt = users.length ? (users[users.length - 1].textContent || '').trim() : '';
+    if (lastPrompt) doSend(v, lastPrompt, []);
+  };
+  box.appendChild(retry);
+  return box;
+}
 function place(v, el) {
   if (v.working && v.working.parentElement === v.el) v.el.insertBefore(el, v.working);
   else v.el.appendChild(el);
@@ -216,6 +249,8 @@ function setWorking(v, on, label = 'Working') {
     clearInterval(v.workTimer); v.workTimer = null;
     if (v.working) v.working.remove();
   }
+  const orbs = [...v.el.querySelectorAll('.droplet-orb.is-mini')];
+  orbs.forEach((o, idx) => o.setState?.(on && idx === orbs.length - 1 ? 'working' : 'idle'));
   if (S.current === v.id) {
     renderMissionBar(v);
     Panels.renderStatus?.();
@@ -426,12 +461,13 @@ function renderHistory(v) {
         }
         return;
       }
-      if (!group) group = place(v, h('div', 'assistant'));
+      if (!group) group = makeAssistantGroup(v, false);
       for (const b of m.content || []) {
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
           if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', 'Stopped by an error: ' + b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
+          if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v)); continue; }
           const md = h('div', 'md'); renderMd(md, b.text, true); group.appendChild(md);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
@@ -794,12 +830,12 @@ function onEvent(ev) {
       break;
     }
     case 'iteration-start':
-      if (!v.group || !v.group.isConnected) v.group = place(v, h('div', 'assistant'));
+      if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v, true);
       v.blocks.clear();
       setWorking(v, true, 'Thinking');
       break;
     case 'block-start': {
-      const g = v.group || place(v, h('div', 'assistant'));
+      const g = v.group || makeAssistantGroup(v, true);
       const rec = { type: ev.blockType, text: '' };
       if (ev.blockType === 'text') { rec.el = h('div', 'md cursor'); g.appendChild(rec.el); setWorking(v, true, 'Writing'); }
       else if (ev.blockType === 'thinking') { rec.el = thinkingEl('', true); rec.started = Date.now(); stepsHost(g).appendChild(rec.el); setWorking(v, true, 'Thinking'); }
@@ -995,10 +1031,21 @@ function onEvent(ev) {
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
       const e = h('div', 'err-card');
-      e.innerHTML = icon('alert');
-      e.append(h('span', 'grow', ev.message));
-      if (ev.action === 'ollama-download') { const b = h('button', 'btn sm primary'); b.innerHTML = icon('download', 'xs') + 'Download a free local model'; b.onclick = () => Panels.openSettings('models'); e.appendChild(b); }
-      else if (ev.needsKey) { const b = h('button', 'btn sm', 'Open settings'); b.onclick = () => Panels.openSettings('providers'); e.appendChild(b); }
+      const row = h('div', 'err-card-row');
+      row.innerHTML = icon('alert');
+      row.append(h('span', 'grow err-summary', friendlyErrorSummary(ev.message)));
+      const detailsBtn = h('button', 'ui-text-btn err-details-btn', 'Show details');
+      detailsBtn.type = 'button';
+      const rawPre = h('pre', 'err-raw t-mono', ev.message || '');
+      rawPre.hidden = true;
+      detailsBtn.onclick = () => {
+        rawPre.hidden = !rawPre.hidden;
+        detailsBtn.textContent = rawPre.hidden ? 'Show details' : 'Hide details';
+      };
+      row.appendChild(detailsBtn);
+      if (ev.action === 'ollama-download') { const b = h('button', 'btn sm primary'); b.innerHTML = icon('download', 'xs') + 'Download a free local model'; b.onclick = () => Panels.openSettings('models'); row.appendChild(b); }
+      else if (ev.needsKey) { const b = h('button', 'btn sm', 'Open settings'); b.onclick = () => Panels.openSettings('providers'); row.appendChild(b); }
+      e.append(row, rawPre);
       place(v, e);
       break;
     }
@@ -1043,7 +1090,15 @@ function onEvent(ev) {
           f.appendChild(copyResp);
         }
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
-        if (Object.keys(v.data.changes || {}).length) {
+        const chCount = Object.keys(v.data.changes || {}).length;
+        if (chCount || lastTurn >= 0 || v.browserFrame?.url) {
+          const chips = h('div', 'done-chips-row');
+          if (chCount) chips.appendChild(h('span', 'done-chip', `${chCount} file${chCount === 1 ? '' : 's'} changed`));
+          if (v.browserFrame?.url) chips.appendChild(h('span', 'done-chip', 'Verified in browser'));
+          if (lastTurn >= 0) chips.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
+          place(v, chips);
+        }
+        if (chCount) {
           const revBtn = h('button', 'btn-review-solid', 'Review changes');
           revBtn.onclick = () => Panels.switchTab('changes', { auto: false });
           f.appendChild(revBtn);
@@ -1079,17 +1134,19 @@ function onEvent(ev) {
 function wrapUpCard(v, box, live) {
   const card = h('div', 'wrapup');
   card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Next step');
-  card.appendChild(h('div', 'wu-recap', box.recap));
+  if (box.recap) card.appendChild(h('div', 'wu-recap t-summary', box.recap));
   if (box.ask) card.appendChild(h('div', 'wu-ask', box.ask));
   if (box.options?.length) {
-    const row = h('div', 'wu-actions');
-    box.options.forEach((o, i) => {
-      const b = h('button', i === 0 ? 'btn primary sm' : 'btn sm', o);
+    const nextWrap = h('div', 'next-wrap');
+    nextWrap.appendChild(h('div', 'next-label', 'NEXT'));
+    box.options.slice(0, 3).forEach((o) => {
+      const b = h('button', 'ui-text-btn next-line', o);
+      b.type = 'button';
       b.disabled = !live;
-      b.onclick = () => { card.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
-      row.appendChild(b);
+      b.onclick = () => { nextWrap.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
+      nextWrap.appendChild(b);
     });
-    card.appendChild(row);
+    card.appendChild(nextWrap);
   }
   return card;
 }
@@ -1360,12 +1417,12 @@ function renderBrowserPane(v, fresh) {
         <div class="bp-sweep" hidden></div>
         <div class="bp-empty">
           ${icon('globe', 'sm')}
-          <div class="bp-empty-t">Live Interactive Browser</div>
-          <p class="muted">Enter any URL above or ask DROPs to run and inspect your app. You can click, type, scroll and take control anytime.</p>
+          <div class="bp-empty-t">Live browser</div>
+          <p class="muted">Enter a URL above or ask DROPs to open your app.</p>
           <div class="bp-quick-urls">
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:3000">localhost:3000</button>
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:5173">localhost:5173</button>
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:8080">localhost:8080</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:8080">localhost:8080</button>
           </div>
         </div>
         <div class="bp-building" hidden>

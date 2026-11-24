@@ -193,14 +193,14 @@ const taskManager = getTaskManager({
 });
 
 // ---------- theme ----------
-const OVERLAY = { dark: { color: '#0b0c0f', symbolColor: '#c4c7c5' }, light: { color: '#f3f4f6', symbolColor: '#4b5563' } };
+const OVERLAY = { dark: { color: '#000000', symbolColor: '#f5f5f7' }, light: { color: '#f5f5f7', symbolColor: '#1d1d1f' } };
 function effectiveTheme() { return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'; }
 function applyTheme(mode) {
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
   const t = effectiveTheme();
   browser.setColorScheme(t);
   if (win && !win.isDestroyed()) {
-    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 44 }); } catch { /* not supported */ } }
+    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 52 }); } catch { /* not supported */ } }
     win.setBackgroundColor(OVERLAY[t].color);
   }
   return t;
@@ -312,7 +312,7 @@ function createWindow() {
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
     // macOS keeps its native traffic lights; Windows/Linux draw caption buttons over our title bar.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 44 } }),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 52 } }),
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });

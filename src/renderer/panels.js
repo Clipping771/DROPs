@@ -676,10 +676,22 @@ const Panels = (() => {
     meta.innerHTML = '';
     const v = currentView();
     if (activeStage === 'browser') {
-      const urlText = v?.browserFrame?.url || '';
-      if (urlText) meta.appendChild(h('span', '', urlText.replace(/^https?:\/\//, '')));
+      const urlInp = h('input', 'stage-url-input t-mono');
+      urlInp.type = 'text';
+      urlInp.placeholder = 'Enter URL (e.g. http://localhost:3000)';
+      urlInp.value = v?.browserFrame?.url || '';
+      urlInp.setAttribute('aria-label', 'Preview URL');
+      urlInp.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        const addr = $('#browserBody .bp-addr');
+        if (addr) {
+          addr.value = urlInp.value.trim();
+          addr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        }
+      };
+      meta.appendChild(urlInp);
       if (UI?.IconButton) {
-        const rel = UI.IconButton({ icon: 'reload', label: 'Reload preview', onClick: () => $('.bp-reload')?.click() });
+        const rel = UI.IconButton({ icon: 'reload', label: 'Reload preview', onClick: () => $('#browserBody .bp-btn[data-act="reload"]')?.click() });
         rel.style.width = '32px'; rel.style.height = '32px';
         meta.appendChild(rel);
       }
@@ -1421,7 +1433,32 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   let termLog = '', termRunning = false, termShellLabel = 'Shell', termBackend = '', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
   let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermStarting = null;
 
-  function xtermTheme() {
+  function xtermTheme(mode = S.theme || 'dark') {
+    if (mode === 'light') {
+      return {
+        background: '#ffffff',
+        foreground: '#1d1d1f',
+        cursor: '#1d1d1f',
+        cursorAccent: '#ffffff',
+        selectionBackground: 'rgba(0, 0, 0, 0.12)',
+        black: '#1d1d1f',
+        red: '#6e6e73',
+        green: '#1d1d1f',
+        yellow: '#6e6e73',
+        blue: '#6e6e73',
+        magenta: '#6e6e73',
+        cyan: '#1d1d1f',
+        white: '#6e6e73',
+        brightBlack: '#86868b',
+        brightRed: '#1d1d1f',
+        brightGreen: '#1d1d1f',
+        brightYellow: '#1d1d1f',
+        brightBlue: '#1d1d1f',
+        brightMagenta: '#1d1d1f',
+        brightCyan: '#1d1d1f',
+        brightWhite: '#1d1d1f',
+      };
+    }
     return {
       background: '#000000',
       foreground: '#f5f5f7',
@@ -2194,11 +2231,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       if (mine.length && UI?.TextButton) {
         const last = mine[0];
         const age = shortAge(last.updated);
-        hc.appendChild(UI.TextButton({
-          text: `Continue  ${last.title || 'Untitled'}  ${age}`,
+        const btn = UI.TextButton({
+          text: '',
           trailingIcon: 'arrowRight',
           onClick: () => openSession(last.id),
-        }));
+        });
+        const span = btn.querySelector('span');
+        if (span) span.innerHTML = `Continue <span class="hc-title">${esc(last.title || 'Untitled')}</span> ${esc(age)}`;
+        hc.appendChild(btn);
       }
     }
     const hd = $('#homeDock');
