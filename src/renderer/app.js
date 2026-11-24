@@ -216,6 +216,7 @@ function setWorking(v, on, label = 'Working') {
   }
   if (S.current === v.id) {
     renderMissionBar(v);
+    Panels.renderStatus?.();
     updateFloatIsland();
     const stFloat = $('#browserBody .bp-stop-float'); if (stFloat) stFloat.hidden = !on;
     if (!on) { const cur = $('#browserBody .bp-agent-cursor'); if (cur) cur.hidden = true; }

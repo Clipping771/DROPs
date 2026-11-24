@@ -568,12 +568,51 @@ body:not(.is-home) .body {
 }
 
 body:not(.is-home) .chat {
-  flex: 0 0 520px;
-  width: 520px;
-  min-width: 0;
+  flex: 0 0 var(--chat-w, 520px);
+  width: var(--chat-w, 520px);
+  min-width: 340px;
+  max-width: 72vw;
   display: flex;
   flex-direction: column;
   padding: 0;
+}
+.stage-resize {
+  display: none;
+}
+body:not(.is-home) .stage-resize {
+  display: block;
+  width: 10px;
+  margin: 0 -17px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 12;
+  flex-shrink: 0;
+}
+body:not(.is-home) .stage-resize::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 24px;
+  bottom: 24px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background var(--dur-ui) var(--ease);
+}
+body:not(.is-home) .stage-resize:hover::after,
+body:not(.is-home) .stage-resize.dragging::after {
+  background: var(--hairline-2);
+}
+body:not(.is-home) #body.browser-wide .stage-resize {
+  display: none !important;
+}
+.bp-stop-float {
+  background: rgba(12, 12, 16, 0.92) !important;
+  border: 1px solid var(--hairline-2) !important;
+  color: var(--text) !important;
+}
+.bp-stop-float i {
+  background: var(--text) !important;
 }
 
 body:not(.is-home) .thread-wrap {

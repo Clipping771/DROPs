@@ -187,6 +187,39 @@ async function init() {
       try { localStorage.removeItem('drops.insp.w'); } catch { /* ignore */ }
     });
   }
+  const stageResizer = $('#stageResize');
+  if (stageResizer) {
+    let draggingStage = false;
+    try {
+      const savedChatW = Number(localStorage.getItem('drops.chat.w'));
+      if (savedChatW >= 340 && savedChatW <= 1000) $('#body')?.style.setProperty('--chat-w', `${savedChatW}px`);
+    } catch { /* ignore */ }
+    stageResizer.addEventListener('pointerdown', (e) => {
+      draggingStage = true;
+      stageResizer.setPointerCapture?.(e.pointerId);
+      stageResizer.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      e.preventDefault();
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!draggingStage) return;
+      const w = Math.max(340, Math.min(Math.round(window.innerWidth * 0.7), Math.round(e.clientX - 28)));
+      $('#body')?.style.setProperty('--chat-w', `${w}px`);
+    });
+    window.addEventListener('pointerup', () => {
+      if (!draggingStage) return;
+      draggingStage = false;
+      stageResizer.classList.remove('dragging');
+      document.body.style.cursor = '';
+      const raw = $('#body')?.style.getPropertyValue('--chat-w');
+      const px = parseInt(raw, 10);
+      if (px >= 340) { try { localStorage.setItem('drops.chat.w', String(px)); } catch { /* ignore */ } }
+    });
+    stageResizer.addEventListener('dblclick', () => {
+      $('#body')?.style.removeProperty('--chat-w');
+      try { localStorage.removeItem('drops.chat.w'); } catch { /* ignore */ }
+    });
+  }
   const sideResizer = $('#sideResize');
   if (sideResizer) {
     let draggingSide = false;

@@ -1757,11 +1757,19 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       sr.innerHTML = '';
       if (v) {
         const u = v.data.usage || {};
-        const elapsed = v.turnStartedAt ? Math.max(0, Math.floor(((v.busy ? Date.now() : (v.turnEndedAt || Date.now())) - v.turnStartedAt) / 1000)) : 0;
-        const mm = Math.floor(elapsed / 60);
-        const ss = String(elapsed % 60).padStart(2, '0');
-        const label = `${v.busy ? 'Working' : 'Done'} · ${mm}:${ss} · ${fmtCost(u.cost || 0)}`;
-        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy, text: label }));
+        const waiting = !!(v.waiting?.size);
+        const stateText = waiting ? 'Needs your approval' : v.busy ? (v.workLabel || 'Working') : 'Done';
+        const costPart = u.cost ? ` · ${fmtCost(u.cost)}` : '';
+        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: `${stateText}${costPart}` }));
+      }
+    }
+    const pill = $('#stageOverlayPill');
+    if (pill) {
+      const showPill = S.activeStageTab === 'browser' && v?.busy && v?.workLabel;
+      pill.hidden = !showPill;
+      if (showPill && window.DROPsUI?.StatusText) {
+        pill.innerHTML = '';
+        pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs · ${v.workLabel}` }));
       }
     }
     const sb = $('#statusbar');
