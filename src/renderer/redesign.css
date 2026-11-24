@@ -1448,11 +1448,15 @@ body:not(.is-home) #body.browser-wide .chat {
   color: #1d1d1f;
 }
 
-/* Light Home: Droplet ground shadow, clean halo rings, no blue glow/dots/bottom strip */
+/* Light Home: Droplet ground shadow, visible dark-grey rotating halo rings & orbital dots, no blue glow/strip */
 [data-theme="light"] .droplet-glow,
-[data-theme="light"] .droplet-reflection,
-[data-theme="light"] .droplet-halo-dot {
+[data-theme="light"] .droplet-reflection {
   display: none !important;
+}
+[data-theme="light"] .droplet-halo-dot {
+  display: block !important;
+  background: rgba(29, 29, 31, .48) !important;
+  box-shadow: 0 0 6px rgba(0, 0, 0, .16) !important;
 }
 [data-theme="light"] .droplet-orb.is-hero::after {
   content: '';
@@ -1474,10 +1478,10 @@ body:not(.is-home) #body.browser-wide .chat {
   filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .18));
 }
 [data-theme="light"] .droplet-halo-outer {
-  border: 1px solid rgba(0, 0, 0, .09) !important;
+  border: 1px dotted rgba(0, 0, 0, .15) !important;
 }
 [data-theme="light"] .droplet-halo-inner {
-  border: 1px solid rgba(0, 0, 0, .07) !important;
+  border: 1px dotted rgba(0, 0, 0, .11) !important;
 }
 [data-theme="light"] .hero-greeting,
 [data-theme="light"] .hero-greeting .hg-line1 {
