@@ -304,7 +304,7 @@ function createWindow() {
   if (stableIco) healWindowsShortcuts(stableIco);
   const winIcon = resolveWindowIcon();
   win = new BrowserWindow({
-    width: 1560, height: 960, ...bounds.rect, minWidth: 1040, minHeight: 640,
+    width: 1560, height: 960, ...bounds.rect, minWidth: 1100, minHeight: 640,
     backgroundColor: OVERLAY[t].color,
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),

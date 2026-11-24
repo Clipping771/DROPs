@@ -73,6 +73,7 @@
     "afterSign": "scripts/notarize.js",
     "files": [
       "src/**/*",
+      "!src/renderer/gallery.html",
       "node_modules/**/*",
       "package.json"
     ],
