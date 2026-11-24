@@ -345,11 +345,22 @@ async function init() {
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
   const goHome = async () => {
     document.body.classList.remove('menu-open', 'details-open');
-    const sp = $('#settingsPage');
-    if (sp && !sp.hidden) Panels.closeSettings?.();
-    const empty = [...S.views.values()].find((v) => !v.data.messages.length && !v.data.archive?.length);
-    if (empty) switchSession(empty.id);
-    else await newSession();
+    $('.settings-page #closeSettingsTop')?.click();
+    S.split = null;
+    const empty = [...S.views.values()].find((v) => !v.data.messages.length && !v.data.archive?.length && !v.busy);
+    if (empty) {
+      S.current = empty.id;
+      showCurrent();
+      Panels.renderSessions();
+      $('#input')?.focus();
+    } else if (S.project) {
+      await newSession();
+    } else {
+      S.current = null;
+      showCurrent();
+      Panels.renderSessions();
+      $('#input')?.focus();
+    }
   };
   if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
   if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
