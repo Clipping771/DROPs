@@ -339,6 +339,16 @@ async function init() {
   $('#branchBtn').onclick = () => Panels.showSide('scm');
   $('#paletteBtn').onclick = () => Panels.openPalette();
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
+  const goHome = async () => {
+    document.body.classList.remove('menu-open', 'details-open');
+    const sp = $('#settingsPage');
+    if (sp && !sp.hidden) Panels.closeSettings?.();
+    const empty = [...S.views.values()].find((v) => !v.data.messages.length && !v.data.archive?.length);
+    if (empty) switchSession(empty.id);
+    else await newSession();
+  };
+  if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
+  if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
   if ($('#menuBtn')) $('#menuBtn').onclick = () => {
     document.body.classList.toggle('menu-open');
     document.body.classList.remove('details-open');

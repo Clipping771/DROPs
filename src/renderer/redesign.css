@@ -98,7 +98,8 @@ body.is-home #paletteBtn {
 }
 body.is-home .tb-sess-sep,
 body.is-home .tb-title-wrap,
-body.is-home .tb-status-right {
+body.is-home .tb-status-right,
+body.is-home #homeBtn {
   display: none;
 }
 
@@ -297,6 +298,14 @@ body.is-home .home-pickers {
   justify-content: center;
   gap: 6px;
   margin-top: 14px;
+}
+body:not(.is-home) .home-pickers {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 8px;
 }
 .home-pickers .ui-text-btn {
   font-size: 13px;
