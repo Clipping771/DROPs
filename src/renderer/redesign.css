@@ -1359,6 +1359,16 @@ body:not(.is-home) #body.browser-wide .chat {
   border-radius: 0 0 8px 8px !important;
   padding-top: 10px !important;
 }
+.home-model-menu .om-row .om-text b {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.home-model-menu .om-row:hover .om-text b,
+.home-model-menu .om-row.on .om-text b {
+  font-weight: 500;
+  color: var(--text);
+}
 
 /* Appearance settings: Message text size, Conversation width, Density */
 [data-chat-size="small"] { --chat-font: 13px; }

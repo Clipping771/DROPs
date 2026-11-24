@@ -1757,6 +1757,8 @@ function syncPills() {
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
   $('#optsLabel').textContent = `${MODES[mode]?.label || mode} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
+  const hm = $('#homeModelBtn');
+  if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
   plan: { label: 'Plan', icon: 'list', desc: 'Read only. Investigates and proposes a plan for you to approve.' },
@@ -1926,6 +1928,8 @@ function persistOpts() {
   const v = currentView(); const o = currentOpts();
   syncPills();
   if (v) { Object.assign(v.data, o); api.setSessionOptions(v.id, o); }
+  Object.assign(S.settings, { defaultModel: o.model, effort: o.effort, mode: o.mode });
+  api.setSettings({ defaultModel: o.model, effort: o.effort, mode: o.mode });
   Panels.renderStatus();
 }
 function updateComposer() {
