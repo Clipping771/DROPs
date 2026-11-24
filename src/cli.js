@@ -27,6 +27,8 @@ Options:
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
       --autonomous        Multi-hour autonomous mode (raises step limit to 2500, enables milestone git commits)
       --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
+      --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
+      --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
       --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
       --timeout <sec>     Stop the run after <sec> seconds and clean up
       --mcp-config <file> JSON file with { "mcpServers": { ... } }
@@ -40,8 +42,10 @@ Options:
 
 Exit codes: 0 done · 1 error · 2 finished but the last verification failed · 3 stopped by a limit`;
 
+const SHIP_TASK = 'Run the full DROPs Ship workflow using the deterministic `ship_check` tool: (1) Call `ship_check` first to inspect git conflicts, `.drops/ship-policy.json` rules, and open GitHub PR/CI status. (2) Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch, and resolve any merge conflicts or conflict markers cleanly. (3) Fix every blocker and address policy warnings (update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally. (4) Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`), and fix any failing CI checks (`gh run view <id> --log-failed`) until green. (5) Run `ship_check` again; if `Auto-Approve: YES`, run `gh pr review --approve`. Report the PR URL, CI status, and final `ship_check` verdict. Do not merge unless explicitly asked.';
+
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, json: false, jsonl: false, quiet: false };
+  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -55,6 +59,8 @@ function parseArgs(argv) {
     else if (a === '--autonomous') o.autonomous = true;
     else if (a === '--auto-commit') o.autoCommit = true;
     else if (a === '--no-auto-commit') o.autoCommit = false;
+    else if (a === '--ship') { o.ship = true; o.autonomous = true; }
+    else if (a === '--ship-check') o.shipCheck = true;
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--max-cost') o.maxCost = Number(next());
     else if (a === '--fallback') o.fallback = next();
@@ -69,7 +75,8 @@ function parseArgs(argv) {
     else if (a === '-q' || a === '--quiet') o.quiet = true;
     else rest.push(a);
   }
-  o.task = rest.join(' ').trim();
+  const extra = rest.join(' ').trim();
+  o.task = o.ship ? (extra ? `${SHIP_TASK}\n\nAdditional instructions: ${extra}` : SHIP_TASK) : extra;
   return o;
 }
 
@@ -220,8 +227,15 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  if (o.help || !o.task) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.help || (!o.task && !o.shipCheck)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
   if (!fs.existsSync(o.project)) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
+  if (o.shipCheck) {
+    const ship = require('./main/ship');
+    const r = await ship.evaluateShipReadiness(o.project);
+    if (o.json) console.log(JSON.stringify(r, null, 2));
+    else console.log(await ship.shipReport(o.project));
+    process.exit(r.blockers.length ? 2 : 0);
+  }
   const print = (kind, s) => {
     if (o.json || o.jsonl || (o.quiet && kind !== 'error')) return;
     if (kind === 'text') process.stdout.write(s);

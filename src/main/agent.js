@@ -1194,6 +1194,15 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };
     }
+    if (u.name === 'ship_check') {
+      const summary = u.input?.base ? `vs ${u.input.base}` : 'policy & CI';
+      meta.summary = summary; this.emit('tool-start', { id: u.id, name: 'ship_check', input: u.input, summary });
+      let out;
+      try { out = await require('./ship').shipReport(this.data.projectDir, { baseRef: u.input?.base, includeCi: u.input?.include_ci !== false }); } catch (e) { out = `Ship check could not run: ${e.message}`; }
+      meta.status = 'done'; meta.output = out;
+      this.emit('tool-end', { id: u.id, ok: true, output: out });
+      return { type: 'tool_result', tool_use_id: u.id, content: out };
+    }
     if (u.name === 'save_plan') {
       const plan = {
         goal: String(u.input.goal || '').trim(),

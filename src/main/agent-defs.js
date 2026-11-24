@@ -253,7 +253,19 @@ const LSP_QUERY_DEF = {
   },
 };
 
-const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF];
+const SHIP_CHECK_DEF = {
+  name: 'ship_check',
+  description: 'Deterministic PR Steward & Ship Policy check: inspects git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns Ship Readiness verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      base: { type: 'string', description: 'Optional base git ref to compare against (default: origin/main or main)' },
+      include_ci: { type: 'boolean', description: 'Check open GitHub PR and CI status via `gh` (default true)' },
+    },
+  },
+};
+
+const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF };
+module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF };
