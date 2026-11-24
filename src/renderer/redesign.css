@@ -777,6 +777,21 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   font-weight: 300;
   color: var(--text) !important;
 }
+.msg-user .tools {
+  position: static !important;
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-ui) var(--ease);
+}
+.msg-user:hover .tools,
+.msg-user:focus-within .tools {
+  opacity: 1;
+  pointer-events: auto;
+}
 
 .opts-menu {
   background: rgba(12, 12, 16, 0.96) !important;
@@ -837,6 +852,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  max-width: 100%;
   padding-top: 10px;
   font-size: 12px;
   color: var(--text-3);
@@ -846,8 +862,9 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   flex-shrink: 0;
   color: var(--text-3);
 }
-.turn-footer .btn {
-  margin-left: 0;
+.turn-footer .btn,
+.turn-footer .btn:first-of-type {
+  margin-left: 0 !important;
   white-space: nowrap;
   flex-shrink: 0;
 }
