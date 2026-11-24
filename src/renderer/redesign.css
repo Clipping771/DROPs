@@ -1387,6 +1387,41 @@ body:not(.is-home) #body.browser-wide .chat {
   color: var(--text);
 }
 
+/* Monochrome verification scorecard pill */
+.verify-pill {
+  display: inline-flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px !important;
+  margin: 4px 0 !important;
+  border-radius: var(--r-pill) !important;
+  border: 1px solid var(--hairline) !important;
+  background: var(--fill-1) !important;
+  font-size: 12px !important;
+  color: var(--text-3) !important;
+}
+.verify-pill-item {
+  color: var(--text-3) !important;
+}
+.verify-pill-item + .verify-pill-item::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--text-4);
+}
+.verify-pill-item.ok {
+  color: var(--text-2) !important;
+}
+.verify-pill-item.warn {
+  color: var(--text) !important;
+  font-weight: 500;
+}
+.verify-pill-btn {
+  border-radius: var(--r-pill) !important;
+  border-color: var(--hairline) !important;
+  color: var(--text-2) !important;
+}
+
 /* Appearance settings: Message text size, Conversation width, Density */
 [data-chat-size="small"] { --chat-font: 13px; }
 [data-chat-size="large"] { --chat-font: 16px; }
