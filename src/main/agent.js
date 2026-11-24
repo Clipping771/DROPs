@@ -939,7 +939,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     this.abort = null;
     this.save(true);
     this.emit('status', { busy: false });
-    this.emit('done', {});
+    this.emit('done', { aborted: stoppedByUser });
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
     if (this.steerQueue.length && stoppedByUser) {
