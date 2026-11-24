@@ -776,8 +776,12 @@ const Panels = (() => {
       list.innerHTML = '';
       try {
         const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
-        const lines = out.split(/\r?\n/).filter(Boolean);
-        const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
+        const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const hasHeader = /^TypeScript diagnostics \(\d+\):$/i.test(lines[0] || '');
+        const bodyLines = hasHeader ? lines.slice(1) : lines;
+        const diags = hasHeader
+          ? bodyLines
+          : bodyLines.filter((l) => /^(?:[A-Za-z]:)?[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+/.test(l) || /^error\s+TS\d+/.test(l));
         const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
           ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
           : [];
@@ -794,15 +798,16 @@ const Panels = (() => {
           return;
         }
         for (const d of diags) {
-          const m1 = d.match(/^(.+?):(\d+)\s+—\s+(.+)$/);
+          const m1 = d.match(/^(.+?):(\d+)(?::\d+)?\s+(?:—|-)\s+(.+)$/);
           const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
-          const file = m1 ? m1[1] : m2 ? m2[1] : '';
-          const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : 1;
-          const msg = m1 ? m1[3] : m2 ? m2[4] : d;
+          const m3 = !m1 && !m2 && d.match(/^((?:[A-Za-z]:)?[^:\n]+):(\d+)(?::\d+)?\s*(.+)$/);
+          const file = m1 ? m1[1] : m2 ? m2[1] : m3 ? m3[1] : '';
+          const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : m3 ? Number(m3[2]) : 1;
+          const msg = m1 ? m1[3] : m2 ? m2[4] : m3 ? m3[3] : d;
           const wrap = h('div', 'prob-item');
           const row = h('button', 'prob-row');
           row.type = 'button';
-          row.innerHTML = `<span class="prob-loc">${esc(file)}:${ln}</span><span class="prob-msg">${esc(msg)}</span>`;
+          row.innerHTML = `${file ? `<span class="prob-loc">${esc(file)}:${ln}</span>` : ''}<span class="prob-msg">${esc(msg)}</span>`;
           if (file) row.onclick = () => Editor.openFile(file, ln);
           const fixBtn = h('button', 'btn sm prob-fix-btn', 'Fix');
           fixBtn.type = 'button';
