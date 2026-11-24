@@ -1155,7 +1155,7 @@ function wrapUpCard(v, box, live) {
 /** The task state mark: a dashed circle (to do), a spinning ring (now), a filled circle with a tick (done). */
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  if (status === 'in_progress') return '<span class="tm-spin" aria-hidden="true"></span>';
+  if (status === 'in_progress') return '<svg class="tri-orbit" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle class="ring" cx="12" cy="12" r="7.5"/><g class="spin-group"><circle class="d d1" cx="12" cy="4.5" r="1.9"/><circle class="d d2" cx="18.5" cy="15.75" r="1.9"/><circle class="d d3" cx="5.5" cy="15.75" r="1.9"/></g><circle class="merged" cx="12" cy="12" r="3.4"/></svg>';
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
 window.taskMark = taskMark;
