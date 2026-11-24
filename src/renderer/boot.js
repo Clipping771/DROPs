@@ -198,7 +198,7 @@ async function init() {
       draggingStage = true;
       stageResizer.setPointerCapture?.(e.pointerId);
       stageResizer.classList.add('dragging');
-      document.body.style.cursor = 'col-resize';
+      document.body.classList.add('is-resizing-col');
       e.preventDefault();
     });
     window.addEventListener('pointermove', (e) => {
@@ -206,15 +206,17 @@ async function init() {
       const w = Math.max(340, Math.min(Math.round(window.innerWidth * 0.7), Math.round(e.clientX - 28)));
       $('#body')?.style.setProperty('--chat-w', `${w}px`);
     });
-    window.addEventListener('pointerup', () => {
+    const endStageDrag = () => {
       if (!draggingStage) return;
       draggingStage = false;
       stageResizer.classList.remove('dragging');
-      document.body.style.cursor = '';
+      document.body.classList.remove('is-resizing-col');
       const raw = $('#body')?.style.getPropertyValue('--chat-w');
       const px = parseInt(raw, 10);
       if (px >= 340) { try { localStorage.setItem('drops.chat.w', String(px)); } catch { /* ignore */ } }
-    });
+    };
+    window.addEventListener('pointerup', endStageDrag);
+    window.addEventListener('pointercancel', endStageDrag);
     stageResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--chat-w');
       try { localStorage.removeItem('drops.chat.w'); } catch { /* ignore */ }
@@ -225,29 +227,31 @@ async function init() {
     let draggingSide = false;
     try {
       const savedSideW = Number(localStorage.getItem('drops.side.w'));
-      if (savedSideW >= 190 && savedSideW <= 440) $('#body')?.style.setProperty('--side-custom-w', `${savedSideW}px`);
+      if (savedSideW >= 240 && savedSideW <= 560) $('#body')?.style.setProperty('--side-custom-w', `${savedSideW}px`);
     } catch { /* ignore */ }
     sideResizer.addEventListener('pointerdown', (e) => {
       draggingSide = true;
       sideResizer.setPointerCapture?.(e.pointerId);
       sideResizer.classList.add('dragging');
-      document.body.style.cursor = 'col-resize';
+      document.body.classList.add('is-resizing-col');
       e.preventDefault();
     });
     window.addEventListener('pointermove', (e) => {
       if (!draggingSide) return;
-      const w = Math.max(190, Math.min(440, Math.round(e.clientX - 56)));
+      const w = Math.max(240, Math.min(560, Math.round(e.clientX - 16)));
       $('#body')?.style.setProperty('--side-custom-w', `${w}px`);
     });
-    window.addEventListener('pointerup', () => {
+    const endSideDrag = () => {
       if (!draggingSide) return;
       draggingSide = false;
       sideResizer.classList.remove('dragging');
-      document.body.style.cursor = '';
+      document.body.classList.remove('is-resizing-col');
       const raw = $('#body')?.style.getPropertyValue('--side-custom-w');
       const px = parseInt(raw, 10);
-      if (px >= 190) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
-    });
+      if (px >= 240) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
+    };
+    window.addEventListener('pointerup', endSideDrag);
+    window.addEventListener('pointercancel', endSideDrag);
     sideResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--side-custom-w');
       try { localStorage.removeItem('drops.side.w'); } catch { /* ignore */ }
