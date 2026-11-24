@@ -692,7 +692,8 @@ const Panels = (() => {
       const urlInp = h('input', 'stage-url-input t-mono');
       urlInp.type = 'text';
       urlInp.placeholder = 'Enter URL (e.g. http://localhost:3000)';
-      urlInp.value = v?.browserFrame?.url || '';
+      const rawUrl = v?.browserFrame?.url || '';
+      urlInp.value = rawUrl === 'about:blank' ? '' : rawUrl;
       urlInp.setAttribute('aria-label', 'Preview URL');
       urlInp.onkeydown = (e) => {
         if (e.key !== 'Enter') return;
