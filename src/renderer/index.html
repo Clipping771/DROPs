@@ -42,6 +42,12 @@
 
       <aside class="sidebar" id="sidebar">
         <div class="side-resize" id="sideResize" title="Drag to resize sidebar (double-click to reset)"></div>
+        <div class="side-drawer-tabs" id="sideDrawerTabs" role="tablist" aria-label="Menu views">
+          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true">Sessions</button>
+          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false">Files</button>
+          <button type="button" data-side-tab="search" role="tab" aria-selected="false">Search</button>
+          <button type="button" data-side-tab="scm" role="tab" aria-selected="false">Git</button>
+        </div>
         <section class="side-view" data-side="sessions">
           <div class="side-top-acts">
             <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd">Ctrl N</kbd></button>

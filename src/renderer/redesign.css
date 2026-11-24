@@ -388,20 +388,61 @@ body.details-open .inspector {
   display: flex !important;
 }
 
-/* Monochrome Command Palette */
-.modal-backdrop,
-.palette-backdrop {
-  background: rgba(0, 0, 0, .72);
+/* Monochrome Command Palette & All Floating Overlays (opaque dark-glass, zero bleed-through) */
+.overlay {
+  background: rgba(0, 0, 0, .74) !important;
   backdrop-filter: blur(12px);
+  z-index: 100 !important;
 }
-.palette-card,
-.modal-card {
-  background: var(--glass) !important;
+.palette,
+.modal,
+.popup,
+.plus-menu,
+.toc-list,
+.toast,
+.float-island {
+  background: rgba(12, 12, 16, 0.96) !important;
   border: 1px solid var(--hairline-2) !important;
-  border-radius: var(--r-panel) !important;
+  border-radius: var(--r-card) !important;
   backdrop-filter: blur(26px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 30px 80px rgba(0, 0, 0, .85);
+  -webkit-backdrop-filter: blur(26px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 24px 64px rgba(0, 0, 0, .9) !important;
 }
+.palette,
+.modal {
+  border-radius: var(--r-panel) !important;
+}
+.settings-page {
+  background: var(--bg) !important;
+  z-index: 100 !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.side-drawer-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 10px 10px 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+.side-drawer-tabs button {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+.side-drawer-tabs button:hover { color: var(--text); }
+.side-drawer-tabs button.on { background: var(--fill-3); color: var(--text); }
 
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
@@ -453,7 +494,7 @@ body:not(.is-home) .composer-wrap {
 }
 
 body:not(.is-home) .composer {
-  height: 60px;
+  height: auto;
   min-height: 60px;
   border-radius: var(--r-pill);
   background: var(--glass);
@@ -514,13 +555,15 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 }
 
 .opts-menu {
-  background: var(--glass) !important;
+  background: rgba(12, 12, 16, 0.96) !important;
   border: 1px solid var(--hairline-2) !important;
   border-radius: var(--r-card) !important;
   backdrop-filter: blur(26px);
   -webkit-backdrop-filter: blur(26px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 24px 64px rgba(0, 0, 0, .9) !important;
   max-height: 360px;
   overflow-y: auto;
+  z-index: 95 !important;
 }
 
 /* Agent turn layout (§6 & §7) */

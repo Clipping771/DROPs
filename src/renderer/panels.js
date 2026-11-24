@@ -11,13 +11,21 @@ const Panels = (() => {
     const active = $(`.rail button[data-view="${view}"]`);
     const wasVisible = isSideVisible();
     if (active?.classList.contains('on') && wasVisible && view === showSide.last) {
+      document.body.classList.remove('menu-open');
       body.classList.remove('force-side');
       body.classList.add('no-side');
       active.classList.remove('on');
       return;
     }
+    document.body.classList.add('menu-open');
+    document.body.classList.remove('details-open');
     body.classList.remove('no-side');
     if (!isSideVisible()) body.classList.add('force-side');
+    $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => {
+      const on = b.dataset.sideTab === view;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     $$('.rail button[data-view]').forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle('on', on);
@@ -127,13 +135,13 @@ const Panels = (() => {
     await runProjectSearch();
   }
   function toggleSide() {
+    const opening = !document.body.classList.contains('menu-open');
+    document.body.classList.toggle('menu-open', opening);
+    if (opening) document.body.classList.remove('details-open');
     const body = $('#body');
-    if (isSideVisible()) {
-      body.classList.remove('force-side');
-      body.classList.add('no-side');
-    } else {
-      body.classList.remove('no-side');
-      if (!isSideVisible()) body.classList.add('force-side');
+    if (body) {
+      body.classList.toggle('no-side', !opening);
+      body.classList.toggle('force-side', opening);
     }
   }
 
@@ -2158,7 +2166,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       slot.appendChild(orb);
       el.appendChild(slot);
     }
-    el.append(h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
+    el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
 
     const hs = $('#homeStatus');
     if (hs && UI?.StatusText) {

@@ -331,6 +331,7 @@ async function init() {
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
   $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
+  $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
   // Right-panel tabs: an icon each, and the name only on the open tab (all six fit any panel width).
   const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', problems: 'alert', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
   $$('#inspTabs button').forEach((b) => {
