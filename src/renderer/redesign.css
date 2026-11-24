@@ -26,6 +26,43 @@
   --display: var(--font);
 }
 
+html[data-theme="light"] {
+  --bg: #f5f5f7;
+  --panel: #ffffff;
+  --bg-elev: #ffffff;
+  --panel-2: rgba(0, 0, 0, .04);
+  --panel-3: rgba(0, 0, 0, .07);
+  --code-bg: #f0f0f3;
+  --line: rgba(0, 0, 0, .09);
+  --line-2: rgba(0, 0, 0, .16);
+  --text: #111113;
+  --text-2: #48484a;
+  --text-3: #6e6e73;
+  --text-4: #8e8e93;
+  --muted: #6e6e73;
+  --dim: #8e8e93;
+  --accent: #111113;
+  --accent-strong: #111113;
+  --accent-soft: rgba(0, 0, 0, .07);
+  --accent-ink: #ffffff;
+  --on-accent: #ffffff;
+  --ok: #111113;
+  --warn: #48484a;
+  --err: #48484a;
+  --info: #111113;
+  --add-bg: rgba(0, 0, 0, .06);
+  --del-bg: rgba(0, 0, 0, .03);
+  --hairline: rgba(0, 0, 0, .09);
+  --hairline-2: rgba(0, 0, 0, .16);
+  --fill-1: rgba(0, 0, 0, .04);
+  --fill-2: rgba(0, 0, 0, .07);
+  --fill-3: rgba(0, 0, 0, .12);
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, .94), rgba(246, 246, 248, .88));
+  --orb-glow: radial-gradient(circle, rgba(60, 120, 255, .14) 0%, transparent 62%);
+  --home-bottom-glow: radial-gradient(ellipse 70% 35% at 50% 100%, rgba(60, 120, 255, .09), transparent 70%);
+  --shadow-glass: 0 24px 64px rgba(0, 0, 0, .12);
+}
+
 html, body, #app {
   background: var(--bg);
   color: var(--text);
