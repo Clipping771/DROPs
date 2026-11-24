@@ -123,15 +123,15 @@ const SCHEDULE_DEF = {
 
 const WRAP_UP_DEF = {
   name: 'wrap_up',
-  description: 'Fill the "next step" box the user sees at the end of your turn. Call it once, as your last tool call, in every turn where you changed files or ran commands; skip it for a short answer or a question. recap: two or three short sentences in the user\'s language saying what is now true and what is not done or not verified. ask + options: only when the next move is the user\'s decision (a choice, a go-ahead): one short question and 1-3 button labels of 1-4 words, your recommendation first. After calling it, write your final message as usual.',
+  description: 'Fill the "next step" box the user sees at the end of your turn. Call it once, as your last tool call, in every turn where you changed files or ran commands; skip it for a short answer or a question. recap: two or three short sentences in the user\'s language saying what is now true and what is not done or not verified. ask: optional short question when a decision is needed or to invite the next step. options: always provide 2-3 plausible, context-aware next-step recommendations in the user\'s language (1-5 words each, your best recommendation first). After calling it, write your final message as usual.',
   input_schema: {
     type: 'object',
     properties: {
       recap: { type: 'string', description: 'Two or three short sentences: what is now true, what is not done or not verified.' },
-      ask: { type: 'string', description: 'One short question, only when the user must decide something.' },
-      options: { type: 'array', items: { type: 'string' }, description: '1-3 short answers (1-4 words each), recommended first. A click sends it as the user\'s reply.' },
+      ask: { type: 'string', description: 'Optional short question or prompt for the next step.' },
+      options: { type: 'array', items: { type: 'string' }, description: '2-3 plausible, reasonable follow-up recommendations (1-5 words each, in the user\'s language), best recommendation first. Clicking a button sends it as the user\'s reply.' },
     },
-    required: ['recap'],
+    required: ['recap', 'options'],
   },
 };
 

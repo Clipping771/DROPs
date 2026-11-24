@@ -437,7 +437,7 @@ function renderHistory(v) {
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
           if (b.name === 'mark_chapter') { place(v, chapterEl(b.id, String(b.input?.title || 'Chapter'), String(b.input?.summary || ''))); group = null; continue; }
-          if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: b.input?.ask ? (b.input?.options || []).slice(0, 3) : [] }; continue; }
+          if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: (b.input?.options || []).slice(0, 3) }; continue; }
           const meta = d.toolMeta[b.id] || { status: 'done', input: b.input };
           const c = toolCard(v, b.id, b.name, group);
           v.lastCard = c;
@@ -1080,18 +1080,16 @@ function wrapUpCard(v, box, live) {
   const card = h('div', 'wrapup');
   card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Next step');
   card.appendChild(h('div', 'wu-recap', box.recap));
-  if (box.ask) {
-    card.appendChild(h('div', 'wu-ask', box.ask));
-    if (box.options?.length) {
-      const row = h('div', 'wu-actions');
-      box.options.forEach((o, i) => {
-        const b = h('button', i === 0 ? 'btn primary sm' : 'btn sm', o);
-        b.disabled = !live;
-        b.onclick = () => { card.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
-        row.appendChild(b);
-      });
-      card.appendChild(row);
-    }
+  if (box.ask) card.appendChild(h('div', 'wu-ask', box.ask));
+  if (box.options?.length) {
+    const row = h('div', 'wu-actions');
+    box.options.forEach((o, i) => {
+      const b = h('button', i === 0 ? 'btn primary sm' : 'btn sm', o);
+      b.disabled = !live;
+      b.onclick = () => { card.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
+      row.appendChild(b);
+    });
+    card.appendChild(row);
   }
   return card;
 }
