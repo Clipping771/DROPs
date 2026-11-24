@@ -676,6 +676,19 @@ const Panels = (() => {
     meta.innerHTML = '';
     const v = currentView();
     if (activeStage === 'browser') {
+      const mkBtn = (ic, label, sel) => {
+        const b = h('button', 'ui-icon-btn stage-act-btn');
+        b.type = 'button';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.innerHTML = icon(ic, 'xs');
+        b.onclick = () => $(sel)?.click();
+        return b;
+      };
+      meta.append(
+        mkBtn('arrowLeft', 'Back', '#browserBody .bp-btn[data-act="back"]'),
+        mkBtn('arrowRight', 'Forward', '#browserBody .bp-btn[data-act="forward"]')
+      );
       const urlInp = h('input', 'stage-url-input t-mono');
       urlInp.type = 'text';
       urlInp.placeholder = 'Enter URL (e.g. http://localhost:3000)';
@@ -689,12 +702,13 @@ const Panels = (() => {
           addr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         }
       };
-      meta.appendChild(urlInp);
-      if (UI?.IconButton) {
-        const rel = UI.IconButton({ icon: 'reload', label: 'Reload preview', onClick: () => $('#browserBody .bp-btn[data-act="reload"]')?.click() });
-        rel.style.width = '32px'; rel.style.height = '32px';
-        meta.appendChild(rel);
-      }
+      meta.append(
+        urlInp,
+        mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]'),
+        mkBtn('history', 'Action history', '#browserBody .bp-hist-btn'),
+        mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
+        mkBtn('maximize', 'Expand browser stage', '#browserBody .bp-wide-btn')
+      );
     } else if (activeStage === 'changes') {
       const ch = v?.data.changes || {};
       const keys = Object.keys(ch);

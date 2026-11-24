@@ -1760,8 +1760,17 @@ body:not(.is-home) #body.browser-wide .chat {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   justify-content: flex-end;
+}
+.stage-act-btn {
+  width: 28px !important;
+  height: 28px !important;
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+.stage-act-btn:hover {
+  color: var(--text);
 }
 .stage-url-input {
   flex: 1 1 0%;
