@@ -169,7 +169,14 @@
         <div class="ed-host" id="edHost"><div class="loading">Loading editor…</div></div>
       </section>
 
-      <div class="stage-resize" id="stageResize" title="Drag to resize panels (double-click to reset)"></div>
+      <div class="stage-resize" id="stageResize" title="Drag to resize panels (double-click to reset)">
+        <span class="stage-resize-grip" aria-hidden="true">
+          <svg viewBox="0 0 18 14" width="14" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 2.5L2 7l4 4.5" />
+            <path d="M12 2.5L16 7l-4 4.5" />
+          </svg>
+        </span>
+      </div>
       <section class="stage-panel glass" id="stagePanel">
         <div class="stage-head">
           <div id="stageTabs"></div>

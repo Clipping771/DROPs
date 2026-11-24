@@ -580,9 +580,11 @@ body:not(.is-home) .chat {
   display: none;
 }
 body:not(.is-home) .stage-resize {
-  display: block;
-  width: 10px;
-  margin: 0 -17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  margin: 0 -20px;
   cursor: col-resize;
   position: relative;
   z-index: 12;
@@ -591,7 +593,7 @@ body:not(.is-home) .stage-resize {
 body:not(.is-home) .stage-resize::after {
   content: '';
   position: absolute;
-  left: 4px;
+  left: 7px;
   top: 24px;
   bottom: 24px;
   width: 2px;
@@ -602,6 +604,26 @@ body:not(.is-home) .stage-resize::after {
 body:not(.is-home) .stage-resize:hover::after,
 body:not(.is-home) .stage-resize.dragging::after {
   background: var(--hairline-2);
+}
+.stage-resize-grip {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(12, 12, 16, 0.92);
+  border: 1px solid var(--hairline);
+  color: var(--text-3);
+  transition: color var(--dur-ui) var(--ease), border-color var(--dur-ui) var(--ease), background var(--dur-ui) var(--ease);
+}
+.stage-resize:hover .stage-resize-grip,
+.stage-resize.dragging .stage-resize-grip {
+  color: var(--text);
+  border-color: var(--hairline-2);
+  background: var(--fill-2);
 }
 body:not(.is-home) #body.browser-wide .stage-resize {
   display: none !important;
