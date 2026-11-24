@@ -161,26 +161,32 @@
         <div class="ed-host" id="edHost"><div class="loading">Loading editor…</div></div>
       </section>
 
+      <section class="stage-panel glass" id="stagePanel">
+        <div class="stage-head">
+          <div id="stageTabs"></div>
+          <div class="stage-meta" id="stageMeta"></div>
+        </div>
+        <div class="stage-body" id="stageBody">
+          <div class="tab-body" data-body="browser" id="browserBody"></div>
+          <div class="tab-body" data-body="map" id="mapBody" hidden></div>
+          <div class="tab-body" data-body="terminal" id="termBody" hidden></div>
+          <div class="tab-body" data-body="changes" id="changesBody" hidden></div>
+          <div class="stage-pill glass" id="stageOverlayPill" hidden></div>
+        </div>
+      </section>
+
       <aside class="inspector" id="inspector">
         <div class="insp-resize" id="inspResize" title="Drag to resize panel (double-click to reset)"></div>
-        <div class="tabs" id="inspTabs" role="tablist" aria-label="Right panel tabs">
+        <div class="tabs" id="inspTabs" role="tablist" aria-label="Session details tabs">
           <button data-tab="plan" class="on" role="tab" aria-selected="true">Overview</button>
           <button data-tab="tasks" role="tab" aria-selected="false">Tasks <span class="badge" id="tasksBadge" hidden></span></button>
-          <button data-tab="changes" role="tab" aria-selected="false">Changes <span class="badge" id="changesBadge" hidden></span></button>
           <button data-tab="problems" role="tab" aria-selected="false">Problems <span class="badge" id="problemsBadge" hidden></span></button>
-          <button data-tab="map" role="tab" aria-selected="false">Map</button>
-          <button data-tab="terminal" role="tab" aria-selected="false">Processes <span class="badge" id="procBadge" hidden></span></button>
-          <button data-tab="browser" role="tab" aria-selected="false">Browser <span class="badge dot" id="browserBadge" hidden></span></button>
           <button data-tab="usage" role="tab" aria-selected="false">Usage</button>
         </div>
         <div class="tab-body" data-body="plan" id="planBody"></div>
         <div class="tab-body" data-body="tasks" id="tasksBody" hidden></div>
-        <div class="tab-body" data-body="changes" id="changesBody" hidden></div>
         <div class="tab-body" data-body="problems" id="problemsBody" hidden></div>
-        <div class="tab-body" data-body="map" id="mapBody" hidden></div>
-        <div class="tab-body" data-body="terminal" id="termBody" hidden></div>
         <div class="tab-body" data-body="usage" id="usageBody" hidden></div>
-        <div class="tab-body" data-body="browser" id="browserBody" hidden></div>
       </aside>
     </div>
 

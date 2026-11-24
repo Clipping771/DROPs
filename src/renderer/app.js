@@ -737,12 +737,15 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'turn-start': {
       v.lastTurnIndex = ev.turnIndex;
+      v.turnStartedAt = Date.now();
+      v.turnEndedAt = null;
       const u = v.el.querySelector('.msg-user.pending');
       if (u) { u.classList.remove('pending'); u.querySelector('.tag')?.remove(); addRewind(v, u, ev.turnIndex); }
       v.data.title = ev.title;
       if (cur) $('#sessionTitle').textContent = ev.title;
       v.el.querySelector('.plan-cta')?.remove();
       Panels.renderSessions();
+      if (cur) Panels.renderStatus();
       break;
     }
     case 'status':
@@ -848,6 +851,11 @@ function onEvent(ev) {
       if (isShellTool(ev.name) || ev.name === 'start_process') c.setCommand(ev.input.command);
       if (ev.mcp) c.setCommand(JSON.stringify(ev.input));
       if (ev.diff) c.setDiff(ev.diff);
+      if (cur) {
+        if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
+        else if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
+        else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });
+      }
       {
         const what = String(ev.summary || '').replace(/\s+/g, ' ').slice(0, 60);
         setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Calling MCP tool' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
@@ -982,6 +990,7 @@ function onEvent(ev) {
     }
     case 'done': {
       v.busy = false;
+      v.turnEndedAt = Date.now();
       v.lastAborted = !!ev.aborted;
       setWorking(v, false);
       for (const el of v.el.querySelectorAll('.md.cursor')) el.classList.remove('cursor');
@@ -1019,13 +1028,18 @@ function onEvent(ev) {
           };
           f.appendChild(copyResp);
         }
-        // Retry: undo this turn (messages and files) and send the same request again.
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
+        if (Object.keys(v.data.changes || {}).length) {
+          const revBtn = h('button', 'btn-review-solid', 'Review changes');
+          revBtn.onclick = () => Panels.switchTab('changes', { auto: false });
+          f.appendChild(revBtn);
+        }
         if (lastTurn >= 0) {
-          const retry = h('button', 'btn ghost sm'); retry.innerHTML = icon('refresh', 'xs') + 'Retry';
-          retry.title = 'Undo this answer and its file changes, then ask again';
-          retry.onclick = () => retryTurn(v, lastTurn);
-          f.appendChild(retry);
+          const undoBtn = window.DROPsUI?.TextButton
+            ? window.DROPsUI.TextButton({ text: 'Undo to checkpoint', onClick: () => rewind(v, lastTurn) })
+            : h('button', 'btn ghost sm', 'Undo to checkpoint');
+          if (!window.DROPsUI?.TextButton) undoBtn.onclick = () => rewind(v, lastTurn);
+          f.appendChild(undoBtn);
         }
         const fork = h('button', 'btn ghost sm'); fork.innerHTML = icon('branch', 'xs') + 'Fork';
         fork.title = 'Start a new session with this conversation so far';

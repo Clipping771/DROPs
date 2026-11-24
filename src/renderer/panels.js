@@ -639,31 +639,87 @@ const Panels = (() => {
     if (r.error) toast(r.error);
   }
 
-  // ---------- inspector ----------
+  // ---------- inspector & stage ----------
+  const STAGE_TABS = new Set(['browser', 'map', 'terminal', 'changes']);
+  function renderStageHeader(activeStage) {
+    const st = $('#stageTabs');
+    const UI = window.DROPsUI;
+    if (st && UI?.SegmentedControl && !st.dataset.built) {
+      st.dataset.built = '1';
+      st.appendChild(UI.SegmentedControl({
+        activeId: activeStage || 'browser',
+        items: [
+          { id: 'browser', label: 'Preview', icon: 'globe' },
+          { id: 'map', label: 'Code map', icon: 'codeMap' },
+          { id: 'terminal', label: 'Terminal', icon: 'terminal' },
+          { id: 'changes', label: 'Changes', icon: 'changes' },
+        ],
+        onChange: (id) => switchTab(id, { auto: false }),
+      }));
+    } else if (st) {
+      for (const b of st.querySelectorAll('.ui-seg-btn')) {
+        const on = b.dataset.seg === activeStage;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    const meta = $('#stageMeta');
+    if (!meta) return;
+    meta.innerHTML = '';
+    const v = currentView();
+    if (activeStage === 'browser') {
+      const urlText = v?.browserFrame?.url || '';
+      if (urlText) meta.appendChild(h('span', '', urlText.replace(/^https?:\/\//, '')));
+      if (UI?.IconButton) {
+        const rel = UI.IconButton({ icon: 'reload', label: 'Reload preview', onClick: () => $('.bp-reload')?.click() });
+        rel.style.width = '32px'; rel.style.height = '32px';
+        meta.appendChild(rel);
+      }
+    } else if (activeStage === 'changes') {
+      const ch = v?.data.changes || {};
+      const keys = Object.keys(ch);
+      if (keys.length) {
+        let a = 0, d = 0;
+        for (const k of keys) { a += Number(ch[k].added) || 0; d += Number(ch[k].removed) || 0; }
+        meta.textContent = `${keys.length} file${keys.length === 1 ? '' : 's'} · +${a} -${d}`;
+      }
+    }
+  }
+
   function switchTab(name, opts = {}) {
-    if (!opts.auto) {
-      S.userInspLock = true;
-      S.userClosedInsp = false;
-      if (S.lens === 'focus' || S.lens === 'mission') setLens('default');
-    } else if (S.lens === 'focus' || S.lens === 'mission') {
-      return;
+    const isStage = STAGE_TABS.has(name);
+    if (isStage) {
+      if (!opts.auto) {
+        S.stageUserClickedAt = Date.now();
+        S.userInspLock = true;
+      } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
+        return;
+      }
+      S.activeStageTab = name;
+      renderStageHeader(name);
+      $$('#stageBody > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
+      const pill = $('#stageOverlayPill');
+      if (pill) {
+        const v = currentView();
+        const showPill = name === 'browser' && v?.busy && v?.workLabel;
+        pill.hidden = !showPill;
+        if (showPill && window.DROPsUI?.StatusText) {
+          pill.innerHTML = '';
+          pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs is ${v.workLabel.toLowerCase()}` }));
+        }
+      }
+    } else {
+      if (!opts.auto) {
+        S.userInspLock = true;
+        S.userClosedInsp = false;
+      }
+      $$('#inspTabs button').forEach((b) => {
+        const on = b.dataset.tab === name;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      $$('#inspector > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     }
-    const body = $('#body');
-    body.classList.remove('no-insp');
-    body.classList.toggle('browser-stage', name === 'browser');
-    if (name !== 'browser') {
-      body.classList.remove('browser-wide');
-      const wb = $('.bp-wide-btn');
-      if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = 'Expand browser stage'; wb.setAttribute('aria-label', wb.title); }
-    }
-    if (window.innerWidth <= 1280) body.classList.add('force-insp');
-    $('#inspToggle')?.classList.add('on');
-    $$('#inspTabs button').forEach((b) => {
-      const on = b.dataset.tab === name;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    $$('.tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     const bKey = currentView()?.data?.projectDir || S.project || 'default';
     if (name === 'browser') {
       const bd = $('#browserBadge'); if (bd) bd.hidden = true;
@@ -1165,7 +1221,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const v = currentView();
     const ch = v?.data.changes || {};
     const keys = Object.keys(ch).sort();
-    $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length;
+    if ($('#changesBadge')) { $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length; }
+    if (S.activeStageTab === 'changes') renderStageHeader('changes');
     if (v?.data.worktree) {
       const wt = v.data.worktree;
       const card = h('div', 'wt-card');
@@ -1203,6 +1260,56 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       };
     }
     box.appendChild(head);
+    const split = h('div', 'changes-split');
+    const fileList = h('div', 'changes-files');
+    const diffPane = h('div', 'changes-diff-pane');
+    split.append(fileList, diffPane);
+    box.appendChild(split);
+
+    const loadDiffFor = async (file) => {
+      for (const b of fileList.querySelectorAll('.changes-file-btn')) b.classList.toggle('is-on', b.dataset.file === file);
+      diffPane.innerHTML = '';
+      const UI = window.DROPsUI;
+      if (!UI?.DiffView) return;
+      try {
+        const [baseText, curText] = await Promise.all([
+          api.baseline(v.id, file).catch(() => ''),
+          S.project ? api.readFile(S.project, file).catch(() => '') : Promise.resolve(''),
+        ]);
+        const bLines = String(baseText || '').split(/\r?\n/);
+        const cLines = String(curText || '').split(/\r?\n/);
+        const diffLines = [];
+        const max = Math.max(bLines.length, cLines.length);
+        for (let i = 0; i < max && diffLines.length < 180; i++) {
+          const bl = bLines[i], cl = cLines[i];
+          if (bl === cl) {
+            if (diffLines.length && diffLines[diffLines.length - 1].type !== 'ctx') diffLines.push({ ln: i + 1, type: 'ctx', text: cl || '' });
+          } else {
+            if (bl !== undefined) diffLines.push({ ln: i + 1, type: 'del', text: bl });
+            if (cl !== undefined) diffLines.push({ ln: i + 1, type: 'add', text: cl });
+          }
+        }
+        diffPane.appendChild(UI.DiffView({ lines: diffLines.length ? diffLines : [{ ln: 1, type: 'ctx', text: '(empty diff)' }] }));
+      } catch {
+        diffPane.appendChild(h('div', 'empty', 'Could not load diff.'));
+      }
+    };
+
+    keys.forEach((k, idx) => {
+      const c = ch[k];
+      const fb = h('button', 'changes-file-btn' + (idx === 0 ? ' is-on' : ''));
+      fb.type = 'button';
+      fb.dataset.file = k;
+      fb.innerHTML = `<span class="truncate"></span><span class="t-meta">+${Number(c.added) || 0}</span>`;
+      fb.querySelector('.truncate').textContent = baseName(k);
+      fb.title = k;
+      fb.onclick = () => loadDiffFor(k);
+      fileList.appendChild(fb);
+    });
+    if (keys.length) loadDiffFor(keys[0]);
+    return;
+  }
+  function _unusedChangesRows(v, ch, keys, box) {
     for (const k of keys) {
       const c = ch[k];
       const r = h('div', 'row');
@@ -1301,22 +1408,30 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   let termLog = '', termRunning = false, termShellLabel = 'Shell', termBackend = '', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
   let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermStarting = null;
 
-  function xtermTheme(mode = S.theme || 'dark') {
-    return mode === 'light'
-      ? {
-          background: '#f8fafc',
-          foreground: '#0f172a',
-          cursor: '#0b57d0',
-          cursorAccent: '#ffffff',
-          selectionBackground: 'rgba(11, 87, 208, 0.18)',
-        }
-      : {
-          background: '#0b0c0f',
-          foreground: '#e2e8f0',
-          cursor: '#58a6ff',
-          cursorAccent: '#0b0c0f',
-          selectionBackground: 'rgba(88, 166, 255, 0.24)',
-        };
+  function xtermTheme() {
+    return {
+      background: '#000000',
+      foreground: '#f5f5f7',
+      cursor: '#f5f5f7',
+      cursorAccent: '#000000',
+      selectionBackground: 'rgba(255, 255, 255, 0.14)',
+      black: '#000000',
+      red: '#a1a1a6',
+      green: '#f5f5f7',
+      yellow: '#a1a1a6',
+      blue: '#a1a1a6',
+      magenta: '#a1a1a6',
+      cyan: '#f5f5f7',
+      white: '#f5f5f7',
+      brightBlack: '#6e6e73',
+      brightRed: '#f5f5f7',
+      brightGreen: '#f5f5f7',
+      brightYellow: '#f5f5f7',
+      brightBlue: '#f5f5f7',
+      brightMagenta: '#f5f5f7',
+      brightCyan: '#f5f5f7',
+      brightWhite: '#ffffff',
+    };
   }
 
   function syncTermTheme(mode = S.theme || 'dark') {
@@ -1628,8 +1743,21 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 
   // ---------- status bar ----------
   function renderStatus() {
-    const sb = $('#statusbar');
+    const sr = $('#statusRight');
     const v = currentView();
+    if (sr && window.DROPsUI?.StatusText) {
+      sr.innerHTML = '';
+      if (v) {
+        const u = v.data.usage || {};
+        const elapsed = v.turnStartedAt ? Math.max(0, Math.floor(((v.busy ? Date.now() : (v.turnEndedAt || Date.now())) - v.turnStartedAt) / 1000)) : 0;
+        const mm = Math.floor(elapsed / 60);
+        const ss = String(elapsed % 60).padStart(2, '0');
+        const label = `${v.busy ? 'Working' : 'Done'} · ${mm}:${ss} · ${fmtCost(u.cost || 0)}`;
+        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy, text: label }));
+      }
+    }
+    const sb = $('#statusbar');
+    if (!sb) return;
     const o = currentOpts();
     const u = v?.data.usage;
     const running = v ? [...v.procs.values()].filter((p) => p.running).length : 0;
@@ -2205,8 +2333,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
+window.Panels = Panels;
 
 // ---------- theme ----------
 function applyThemeAttr(t) {
