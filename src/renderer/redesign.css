@@ -352,7 +352,7 @@ body.is-home .home-footer {
   width: 300px !important;
   max-width: calc(100vw - 32px);
   border-radius: var(--r-panel);
-  background: var(--glass) !important;
+  background: rgba(12, 12, 16, 0.92) !important;
   border: 1px solid var(--hairline-2) !important;
   backdrop-filter: blur(26px);
   -webkit-backdrop-filter: blur(26px);
@@ -374,7 +374,7 @@ body.menu-open .sidebar {
   width: 360px !important;
   max-width: calc(100vw - 32px);
   border-radius: var(--r-panel);
-  background: var(--glass) !important;
+  background: rgba(12, 12, 16, 0.92) !important;
   border: 1px solid var(--hairline-2) !important;
   backdrop-filter: blur(26px);
   -webkit-backdrop-filter: blur(26px);
@@ -741,4 +741,19 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .perm.risky {
   border-color: var(--hairline-2) !important;
   color: var(--text-2) !important;
+}
+.top-banner {
+  background: rgba(14, 14, 18, 0.96) !important;
+  border: 1px solid var(--hairline-2) !important;
+  border-radius: var(--r-card) !important;
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .9) !important;
+  z-index: 95 !important;
+}
+.top-banner .btn.primary {
+  background: var(--text) !important;
+  color: #000 !important;
+  border-radius: var(--r-pill) !important;
+  border: 0 !important;
 }
