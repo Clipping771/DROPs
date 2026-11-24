@@ -305,9 +305,18 @@ async function init() {
   $('#projectBtn').onclick = pickProject;
   $('#branchBtn').onclick = () => Panels.showSide('scm');
   $('#paletteBtn').onclick = () => Panels.openPalette();
-  $('#themeBtn').onclick = toggleTheme;
-  $('#inspToggle').onclick = toggleInspector;
-  $('#inspToggle').classList.add('on');
+  if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
+  if ($('#menuBtn')) $('#menuBtn').onclick = () => {
+    document.body.classList.toggle('menu-open');
+    document.body.classList.remove('details-open');
+  };
+  $('#inspToggle').onclick = () => {
+    document.body.classList.toggle('details-open');
+    document.body.classList.remove('menu-open');
+    toggleInspector();
+  };
+  t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
+  t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
   $('#railSettings').onclick = () => Panels.openSettings();
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
@@ -366,7 +375,13 @@ async function init() {
     else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
     else if (e.ctrlKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
     else if (e.ctrlKey && !e.shiftKey && k === 'l') { e.preventDefault(); $('#input').focus(); }
-    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) { const v = currentView(); if (v?.busy) api.stop(v.id); }
+    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
+      if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
+        document.body.classList.remove('menu-open', 'details-open');
+        return;
+      }
+      const v = currentView(); if (v?.busy) api.stop(v.id);
+    }
   });
 
   if (S.settings.lastProject && S.settings.restoreLastProject !== false) await setProject(S.settings.lastProject);

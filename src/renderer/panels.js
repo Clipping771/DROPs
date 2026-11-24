@@ -2016,83 +2016,76 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   // ---------- hero (home) ----------
-  const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
+  const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning.' : hr < 18 ? 'Good afternoon.' : 'Good evening.'; };
   function renderHero() {
-    const el = $('#hero'); el.innerHTML = '';
-    const name = S.project ? baseName(S.project) : '';
-    const top = h('div', 'hero-top');
-    top.insertAdjacentHTML('beforeend', `<div class="hero-emblem" aria-hidden="true"><svg class="hero-mark" viewBox="0 0 24 24"><path d="M12 2.6c-.3 0-.6.15-.8.4C9.4 5.3 5.6 10.2 5.6 14a6.4 6.4 0 0 0 12.8 0c0-3.8-3.8-8.7-5.6-11-.2-.25-.5-.4-.8-.4Z" fill="var(--accent)"/><path d="M9.2 14.6a2.9 2.9 0 0 0 2.6 2.8" stroke="var(--bg)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>`);
-    const titles = h('div', 'hero-titles');
-    titles.appendChild(h('div', 'hero-hello', S.project ? greeting() : 'Welcome to DROPs'));
-    titles.appendChild(h('h1', '', S.project ? `What should we build in ${name}?` : 'Your autonomous coding engineer'));
-    titles.appendChild(h('p', '', S.project ? 'Describe it in plain words. DROPs plans, writes the code, runs it, checks it in a real browser, and saves a checkpoint before every change.' : 'Open a project folder and tell DROPs what you want. It plans, codes, tests and checks its own work.'));
-    top.appendChild(titles);
-    el.appendChild(top);
-
-    const hasUsableModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
-    const acts = h('div', 'hero-actions');
-    if (!hasUsableModel) { const b = h('button', 'btn primary'); b.innerHTML = icon('key', 'sm') + 'Configure AI provider'; b.onclick = () => openSettings('providers'); acts.appendChild(b); }
-    if (!S.project) { const b = h('button', hasUsableModel ? 'btn primary' : 'btn'); b.innerHTML = icon('folderOpen', 'sm') + 'Open project folder'; b.onclick = pickProject; acts.appendChild(b); }
-    if (acts.childElementCount) el.appendChild(acts);
-
-    if (S.project) {
-      // Pick up where you left off.
-      const mine = S.sessions
-        .filter((s) => s.projectDir === S.project)
-        .map((s) => { const live = S.views.get(s.id)?.data; return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost } : s; })
-        .sort((a, b) => b.updated - a.updated);
-      if (mine.length) {
-        const last = mine[0];
-        const cont = h('button', 'continue-card');
-        cont.innerHTML = `<span class="cc-icon">${icon('history')}</span><span class="cc-body"><span class="cc-label">Continue where you left off · <span class="cc-when"></span></span><span class="cc-title"></span></span><span class="cc-go">Open ${icon('chevronRight', 'xs')}</span>`;
-        $('.cc-title', cont).textContent = last.title || 'Untitled session';
-        $('.cc-when', cont).textContent = timeAgo(last.updated);
-        cont.onclick = () => openSession(last.id);
-        el.appendChild(cont);
-        const week = mine.filter((s) => Date.now() - s.updated < 7 * 86400000).length;
-        const spent = mine.reduce((sum, s) => sum + (s.cost || 0), 0);
-        const meta = h('div', 'hero-meta');
-        const part = (t) => meta.appendChild(h('span', '', t));
-        part(`${mine.length} session${mine.length === 1 ? '' : 's'}`);
-        if (week) part(`${week} this week`);
-        if (spent) part(`${fmtCost(spent)} spent`);
-        el.appendChild(meta);
-      }
-
-      // Quick starts: short, one click.
-      el.appendChild(h('div', 'group-label hero-label', 'Start with'));
-      const chips = h('div', 'chips');
-      const items = [
-        ...(S.git?.files?.length ? [['diff', `Review ${S.git.files.length} uncommitted change${S.git.files.length > 1 ? 's' : ''}`, '/review']] : []),
-        ['globe', 'Build a web page and check it in the browser', 'Build a simple, good-looking landing page for this project, run it, open it in the browser tool, and fix anything that looks broken.'],
-        ['bug', 'Find and fix bugs', 'Find the most likely bugs in this project (read the code, run the tests/build), fix them, and verify each fix.'],
-        ['flask', 'Run tests and fix failures', '/test'],
-        ['compass', 'Explain this codebase', '/explain'],
-      ];
-      for (const [ic, t, prompt] of items.slice(0, 4)) {
-        const c = h('button', 'chip'); c.innerHTML = `${icon(ic, 'sm')}<span></span>`; $('span', c).textContent = t;
-        c.onclick = () => { if (prompt.startsWith('/')) sendText(prompt); else { $('#input').value = prompt; autosize(); updateComposer(); $('#input').focus(); } };
-        chips.appendChild(c);
-      }
-      el.appendChild(chips);
-    } else {
-      const sc = h('div', 'hero-showcase');
-      for (const [ic, title, desc] of [
-        ['shield', 'Checkpointed edits', 'Every turn snapshots touched files so you can rewind anytime.'],
-        ['globe', 'Live Browser & QA', 'Runs your app, inspects real screens, and verifies fixes.'],
-        ['network', 'Code Map & Worktrees', 'See module blast radius live or spawn parallel branches.'],
-      ]) {
-        const c = h('div', 'hs-card');
-        c.innerHTML = `${icon(ic, 'sm')}<div><b></b><span></span></div>`;
-        $('b', c).textContent = title;
-        $('span', c).textContent = desc;
-        sc.appendChild(c);
-      }
-      el.appendChild(sc);
-      const keys = h('div', 'hero-keys');
-      keys.innerHTML = '<span><kbd>Ctrl O</kbd> Open folder</span><span><kbd>Ctrl K</kbd> Command palette</span><span><kbd>Ctrl ,</kbd> Settings</span>';
-      el.appendChild(keys);
+    const el = $('#hero');
+    if (!el) return;
+    el.innerHTML = '';
+    const UI = window.DROPsUI;
+    if (UI?.DropletOrb) {
+      const slot = h('div', 'hero-orb-slot');
+      const focused = document.activeElement === $('#input');
+      const orb = UI.DropletOrb({ size: 'hero', state: focused ? 'listening' : 'idle' });
+      orb.id = 'heroOrb';
+      slot.appendChild(orb);
+      el.appendChild(slot);
     }
+    el.append(h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
+
+    const hs = $('#homeStatus');
+    if (hs && UI?.StatusText) {
+      hs.innerHTML = '';
+      hs.appendChild(UI.StatusText({ working: false, text: `Idle · ${fmtCost(0)}` }));
+    }
+    const hc = $('#homeContinue');
+    if (hc) {
+      hc.innerHTML = '';
+      const mine = (S.sessions || [])
+        .filter((s) => !S.project || s.projectDir === S.project)
+        .map((s) => { const live = S.views.get(s.id)?.data; return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0) } : s; })
+        .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      if (mine.length && UI?.TextButton) {
+        const last = mine[0];
+        const age = shortAge(last.updated);
+        hc.appendChild(UI.TextButton({
+          text: `Continue  ${last.title || 'Untitled'}  ${age}`,
+          trailingIcon: 'arrowRight',
+          onClick: () => openSession(last.id),
+        }));
+      }
+    }
+    const hd = $('#homeDock');
+    if (hd && UI?.IconButton) {
+      hd.innerHTML = '';
+      hd.append(
+        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => { document.body.classList.add('details-open'); switchTab('map'); } }),
+        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => { document.body.classList.add('details-open'); switchTab('browser'); } }),
+        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => { document.body.classList.add('details-open'); switchTab('terminal'); } }),
+        UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
+      );
+    }
+    const hm = $('#homeModelBtn');
+    if (hm) {
+      const mId = $('#modelSel')?.value || 'auto';
+      const mObj = S.info?.models?.find((m) => m.id === mId);
+      hm.textContent = mId === 'auto' ? 'Auto · cost-optimized' : (mObj?.label || mId);
+      hm.onclick = () => $('#modelSel')?.focus();
+    }
+    const hmd = $('#homeModeBtn');
+    if (hmd) {
+      const modeVal = S.settings?.mode || 'ask';
+      const effVal = S.settings?.effort || 'high';
+      hmd.textContent = `${modeVal.charAt(0).toUpperCase() + modeVal.slice(1)} · ${effVal}`;
+      hmd.onclick = () => $('#optsBtn')?.click();
+    }
+    return;
+  }
+  // Legacy unused tail kept commented-free:
+  function _unusedHeroTail() {
+    const el = $('#hero');
+    const name = S.project ? baseName(S.project) : '';
+    const hasUsableModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
+    if (!hasUsableModel || !name) return;
 
     const recent = (S.settings.recentProjects || []).filter((p) => p !== S.project).slice(0, 4);
     if (recent.length) {
@@ -2219,7 +2212,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 function applyThemeAttr(t) {
   S.theme = t;
   document.documentElement.dataset.theme = t;
-  $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
+  if ($('#themeBtn')) $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
   Editor.setTheme(t);
   Panels.syncTermTheme?.(t);
   Panels.renderStatus();

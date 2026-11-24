@@ -5,25 +5,29 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'" />
   <title>DROPs</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="redesign.css" />
 </head>
-<body>
+<body class="is-home">
   <div id="app">
     <header class="titlebar">
-      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6c-.3 0-.6.15-.8.4C9.4 5.3 5.6 10.2 5.6 14a6.4 6.4 0 0 0 12.8 0c0-3.8-3.8-8.7-5.6-11-.2-.25-.5-.4-.8-.4Z" fill="var(--accent)"/><path d="M9.2 14.6a2.9 2.9 0 0 0 2.6 2.8" stroke="var(--bg)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg><span>DROPs</span></div>
-      <div class="tb-sep"></div>
-      <button class="tb-btn" id="projectBtn" title="Switch project (Ctrl+O)"><span data-icon="folder" class="sm"></span><span id="projectName">No project</span><span data-icon="chevronDown" class="xs chev"></span></button>
-      <button class="tb-btn" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span id="branchName"></span></button>
-      <div class="lens-seg" id="lensSeg" role="group" aria-label="Workspace layout">
-        <button type="button" class="lens-btn on" data-lens="default" title="IDE layout: sidebar, chat & panel" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="focus" title="Focus layout: chat only (Ctrl+Shift+F)" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="studio" title="Studio layout: chat & wide workbench (Ctrl+Shift+S)" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="mission" title="Mission Control (Ctrl+Shift+M)" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
-      </div>
+      <button type="button" class="ui-icon-btn" id="menuBtn" title="Menu" aria-label="Open menu"><span data-icon="menu"></span></button>
+      <div class="brand"><span>DROPs</span></div>
+      <span class="tb-slash">/</span>
+      <button class="ui-text-btn tb-proj" id="projectBtn" title="Switch project (Ctrl+O)"><span id="projectName">No project</span></button>
+      <span class="tb-slash tb-sess-sep">/</span>
       <div class="tb-title-wrap"><div class="tb-title" id="sessionTitle"></div><div class="toc" id="toc" hidden></div></div>
-      <button class="tb-btn" id="paletteBtn" title="Command palette"><span data-icon="search" class="sm"></span><span class="muted">Search or run a command</span><kbd>Ctrl K</kbd></button>
-      <button class="icon-btn" id="themeBtn" title="Toggle light/dark (Ctrl+Shift+L)"><span data-icon="sun"></span></button>
-      <button class="icon-btn" id="inspToggle" title="Toggle right panel (Ctrl+J)"><span data-icon="panelRight"></span></button>
+      <button class="tb-btn" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span id="branchName"></span></button>
+      <div class="lens-seg" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
+        <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
+      </div>
+      <div id="statusRight" class="tb-status-right"></div>
+      <button class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
+      <button class="ui-icon-btn" id="inspToggle" title="Session details" aria-label="Session details"><span data-icon="panelRight"></span></button>
     </header>
 
     <div class="body" id="body">
@@ -110,7 +114,14 @@
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>
-            <textarea id="input" rows="1" aria-label="Message to DROPs" placeholder="Type @ to tag files, / for commands"></textarea>
+            <div class="composer-input-wrap">
+              <div class="composer-rotator" id="composerRotator" aria-hidden="true">
+                <span>Build a web page and check it in the browser</span>
+                <span>Find and fix the bugs in this project</span>
+                <span>Explain how this codebase works</span>
+              </div>
+              <textarea id="input" rows="1" aria-label="Message to DROPs" placeholder="Type @ to tag files, / for commands"></textarea>
+            </div>
             <div class="composer-bar">
               <div class="plus-wrap">
                 <button type="button" class="icon-btn plus-btn" id="plusBtn" title="Add context or command" aria-label="Add context or command" aria-haspopup="menu" aria-expanded="false"><span data-icon="plus"></span></button>
@@ -134,6 +145,11 @@
               <button class="send" id="sendBtn" title="Send (Enter)"><span data-icon="arrowUp"></span></button>
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
+          </div>
+          <div class="home-pickers" id="homePickers">
+            <button type="button" class="ui-text-btn" id="homeModelBtn">Auto · cost-optimized</button>
+            <span class="hp-dot" aria-hidden="true">·</span>
+            <button type="button" class="ui-text-btn" id="homeModeBtn">Ask · high</button>
           </div>
           <div class="hint" id="hint">@ mention files · / commands · Enter to send · Shift+Enter new line · messages sent while the agent works steer it live</div>
         </div>
@@ -168,7 +184,12 @@
       </aside>
     </div>
 
-    <footer class="statusbar" id="statusbar"></footer>
+    <footer class="home-footer" id="homeFooter">
+      <div class="hf-left" id="homeStatus"></div>
+      <div class="hf-center" id="homeContinue"></div>
+      <div class="hf-right glass home-dock" id="homeDock" aria-label="Workbench tools"></div>
+    </footer>
+    <footer class="statusbar" id="statusbar" hidden></footer>
   </div>
 
   <script src="../../node_modules/marked/lib/marked.umd.js"></script>
@@ -179,6 +200,7 @@
   <script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
   <script src="../shared/diff-hunks.js"></script>
   <script src="icons.js"></script>
+  <script src="components.js"></script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="settings-ui.js"></script>

@@ -1670,6 +1670,7 @@ function showCurrent() {
   renderToc(v);
   renderBrowserPane(v, false);
   const empty = !v || (!v.data.messages.length && !v.data.archive?.length && !v.busy);
+  document.body.classList.toggle('is-home', empty && !side);
   // In split view the home screen would cover both sessions: an empty session shows a short hint instead.
   $('#hero').hidden = !empty || !!side;
   if (empty && !side) Panels.renderHero();
@@ -1775,6 +1776,7 @@ function updateComposer() {
   const v = currentView();
   const busy = !!v?.busy;
   const hasText = !!$('#input').value.trim() || S.attachments.length > 0;
+  $('#composerRotator')?.classList.toggle('is-hidden', !!$('#input').value.length);
   $('#composer').classList.toggle('is-busy', busy);
   $('#stopBtn').hidden = !busy;
   $('#sendBtn').hidden = busy && !hasText;
