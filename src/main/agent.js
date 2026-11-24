@@ -1709,7 +1709,6 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       ask: String(u.input.ask || '').trim().slice(0, 200),
       options: (Array.isArray(u.input.options) ? u.input.options : []).map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 3),
     };
-    if (!box.ask) box.options = [];
     this.data.wrapUp = { ...box, at: Date.now() };
     meta.summary = box.recap.slice(0, 80); meta.status = 'done'; meta.output = 'Shown to the user.';
     this.emit('wrap-up', { id: u.id, ...box });
