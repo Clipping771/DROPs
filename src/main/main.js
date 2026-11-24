@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const brand = require('./brand');
 if (process.platform === 'win32') app.setAppUserModelId('dev.drops.agent');
+// Suppress noisy Chromium internal C++ stderr logs (e.g. chunked_data_pipe_upload_data_stream, gpu_disk_cache)
+// unless the user explicitly enables Chromium logging.
+if (!process.argv.includes('--enable-logging')) app.commandLine.appendSwitch('log-level', '3');
 // Settings, saved keys and sessions: keep using the existing H2O folder after the rename to DROPs.
 app.setPath('userData', brand.appDataDir());
 const isSmokeTest = process.argv.includes('--smoke-test') || brand.env('SMOKE_TEST') === '1';
