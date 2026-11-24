@@ -1761,11 +1761,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     if (sr && window.DROPsUI?.StatusText) {
       sr.innerHTML = '';
       if (v) {
-        const u = v.data.usage || {};
         const waiting = !!(v.waiting?.size);
         const stateText = waiting ? 'Needs your approval' : v.busy ? (v.workLabel || 'Working') : 'Done';
-        const costPart = u.cost ? ` · ${fmtCost(u.cost)}` : '';
-        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: `${stateText}${costPart}` }));
+        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText }));
       }
     }
     const pill = $('#stageOverlayPill');

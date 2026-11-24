@@ -2218,6 +2218,10 @@ async function send(action = 'queue') {
 }
 async function doSend(v, text, images, action = 'queue') {
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
+  if (v.id === S.current) {
+    document.body.classList.remove('is-home');
+    Panels.renderStageHeader?.(S.activeStageTab || 'browser');
+  }
   renderMissionBar(v);
   const isRunning = v.busy;
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }
