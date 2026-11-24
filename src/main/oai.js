@@ -120,7 +120,9 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   };
   const compat = (state.oaiCompat ||= {});
   if (!compat[pid]?.noUsage) params.stream_options = { include_usage: true };
-  if (resolveProvider(pid, settings)?.reasoning && /^(o\d|gpt-5)/.test(params.model) && !compat[pid]?.noEffort) params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
+  if (!compat[pid]?.noEffort && (resolveProvider(pid, settings)?.reasoning || effort === 'low') && /^(o\d|gpt-[56]|hy4|deepseek-r|glm-5|kimi-k3|qwen3)/i.test(params.model)) {
+    params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
+  }
 
   const stallMs = Math.max(50, Number(streamStallMs ?? settings?.streamStallMs) || 45_000);
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? settings?.firstTokenTimeoutMs ?? settings?.streamStallMs) || stallMs);

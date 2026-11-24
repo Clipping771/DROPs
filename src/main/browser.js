@@ -407,7 +407,27 @@ async function snapshot(page, s, { full = false } = {}) {
     const shape = (el) => { const parts = []; for (let n = el.parentElement, i = 0; n && n !== document.body && i < 6; n = n.parentElement, i++) parts.push(n.tagName + '.' + [...n.classList].sort().join('.')); return parts.join('>'); };
     const dupes = [...byId.entries()].filter(([, els]) => els.length > 1 && new Set(els.map(shape)).size > 1).map(([k, els]) => `${k} ×${els.length}`).slice(0, 8);
     const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
-    return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, wide: document.documentElement.scrollWidth > window.innerWidth + 1 };
+    const layoutIssues = [];
+    if (document.documentElement.scrollWidth > window.innerWidth + 1) layoutIssues.push('the page scrolls sideways at this width');
+    const boxes = [];
+    for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"]')) {
+      if (!visible(el) || boxes.length >= 60) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) continue;
+      const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 32);
+      if (r.right > window.innerWidth + 2 && layoutIssues.length < 6) layoutIssues.push(`"${name}" extends past the right edge of the viewport`);
+      boxes.push({ el, r, name });
+    }
+    for (let i = 0; i < boxes.length && layoutIssues.length < 6; i++) {
+      for (let j = i + 1; j < boxes.length && layoutIssues.length < 6; j++) {
+        const a = boxes[i], b = boxes[j];
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (ox >= 4 && oy >= 4) layoutIssues.push(`"${a.name}" overlaps "${b.name}" (fix CSS wrapping/spacing)`);
+      }
+    }
+    return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
   }, full ? 20000 : 3000);
   const events = s.takeEvents();
   s.lastEvents = events;
@@ -416,7 +436,7 @@ async function snapshot(page, s, { full = false } = {}) {
     `URL: ${page.url()}${s.lastStatus ? ` (HTTP ${s.lastStatus})` : ''}`,
     `Title: ${info.title || '(none)'}`,
     info.alerts.length ? `Messages shown: ${info.alerts.join(' | ')}` : '',
-    info.wide ? 'Layout: the page scrolls sideways at this width.' : '',
+    info.layoutIssues?.length ? `Layout issues: ${info.layoutIssues.join('; ')}.` : '',
     info.dupes?.length ? `Duplicate test ids (the same id in different places, e.g. a desktop and a mobile menu): ${info.dupes.join(', ')}. Automated tests that look for one of these will fail: render each once, or give the copies different ids.` : '',
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',

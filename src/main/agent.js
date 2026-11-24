@@ -19,6 +19,7 @@ const lessons = require('./lessons');
 const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
+const { auditWebFiles } = require('./web-audit');
 const { readProgress, writeProgress, progressSection, readProjectInstructions } = require('./agent-instructions');
 
 const INTERRUPTED = '[Request interrupted by user]';
@@ -684,12 +685,28 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           break;
         }
         const uses = message.content.filter((b) => b.type === 'tool_use');
-        if (message.stop_reason === 'max_tokens' && uses.length) {
-          this.emit('error', { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' });
-          const keep = message.content.filter((b) => b.type !== 'tool_use');
-          if (keep.length) this.data.messages.push({ role: 'assistant', content: keep });
-          this.sealTranscript();
-          break;
+        if (message.stop_reason === 'max_tokens') {
+          const hasText = message.content.some((b) => b.type === 'text' && b.text && b.text.trim());
+          if ((uses.length || !hasText) && (run.maxTokenRetries || 0) < 2) {
+            run.maxTokenRetries = (run.maxTokenRetries || 0) + 1;
+            opts = { ...opts, effort: 'low' };
+            const keep = message.content.filter((b) => b.type !== 'tool_use');
+            this.data.messages.push({ role: 'assistant', content: keep.length ? keep : [{ type: 'text', text: '(hit token limit)' }] });
+            const hint = uses.length
+              ? '[DROPs output-limit recovery] Your previous response hit the token limit in the middle of a tool call. Keep reasoning brief and write smaller, modular changes one file at a time.'
+              : '[DROPs output-limit recovery] You spent the token budget on internal reasoning without producing output. Keep reasoning minimal and immediately perform the next single step.';
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: hint }] });
+            this.emit('notice', { message: `Output limit reached (${uses.length ? 'mid-tool' : 'reasoning-heavy'}); switching to low reasoning effort and retrying in smaller steps.` });
+            this.save();
+            continue;
+          }
+          if (uses.length) {
+            this.emit('error', { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' });
+            const keep = message.content.filter((b) => b.type !== 'tool_use');
+            if (keep.length) this.data.messages.push({ role: 'assistant', content: keep });
+            this.sealTranscript();
+            break;
+          }
         }
 
         const assistantMsg = { role: 'assistant', content: message.content.length ? message.content : [{ type: 'text', text: '(no response)' }] };
@@ -716,12 +733,17 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
             let msg = null;
             const cross = run.edited && s.crossFileGuard !== false ? this.crossFileRegressions(run) : [];
+            const webIssues = run.edited && !run.webAuditNudged ? auditWebFiles(this.data.projectDir, run.editedFiles) : [];
             if (cross.length) {
               msg = `[DROPs cross-file guard] Your edits introduced ${cross.length} new type error${cross.length > 1 ? 's' : ''} that did not exist before you started (code that uses what you changed is now broken):\n${cross.slice(0, 15).join('\n')}\nFix every caller (or keep the old signature compatible), then run verification again before finishing.`;
               this.emit('notice', { message: `Cross-file guard: ${cross.length} new type error(s) in code affected by the edits; sending the agent back to fix them.` });
             } else if (run.diagErrors.size > 0) {
               msg = `[DROPs verification guard] Your recent edits left syntax or type errors in ${[...run.diagErrors.keys()].join(', ')}. Fix the diagnostic errors and run verification before finishing.`;
               this.emit('notice', { message: 'Verification guard: diagnostic errors remain in edited files; sending the agent back to fix them.' });
+            } else if (webIssues.length > 0) {
+              run.webAuditNudged = true;
+              msg = `[DROPs web contract guard] Your edited web files have integration issues:\n- ${webIssues.join('\n- ')}\nFix these mismatches and re-verify before finishing.`;
+              this.emit('notice', { message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
             } else if (run.edited && !run.verifiedAfterEdit) {
               if (!(run.nudges >= 1 && /\b(cannot verify|impossible to verify|environment)\b/i.test(replyText))) {
                 msg = `[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`;
