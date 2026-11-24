@@ -1768,10 +1768,9 @@ function openModelMenu(anchor) {
   if (!sel) return;
   const menu = h('div', 'opts-menu home-model-menu');
   menu.setAttribute('role', 'menu');
-  const title = h('div', 'om-title', 'Model');
-  menu.appendChild(title);
-  for (const opt of [...sel.options]) {
-    if (opt.disabled || opt.value.startsWith('__')) continue;
+  const groups = [...sel.children].filter((el) => el.tagName === 'OPTGROUP');
+  const renderOption = (opt) => {
+    if (opt.disabled || opt.value.startsWith('__')) return;
     const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
     btn.type = 'button';
     btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
@@ -1784,7 +1783,23 @@ function openModelMenu(anchor) {
       menu.remove();
     };
     menu.appendChild(btn);
+  };
+  if (groups.length) {
+    for (const grp of groups) {
+      const opts = [...grp.children].filter((o) => !o.disabled && !o.value.startsWith('__'));
+      if (!opts.length) continue;
+      menu.appendChild(h('div', 'om-title', grp.label));
+      for (const opt of opts) renderOption(opt);
+    }
+  } else {
+    menu.appendChild(h('div', 'om-title', 'Model'));
+    for (const opt of [...sel.options]) renderOption(opt);
   }
+  const footBtn = h('button', 'om-row');
+  footBtn.type = 'button';
+  footBtn.innerHTML = `${icon('settings', 'sm')}<span class="om-text"><b>Configure providers &amp; custom models</b></span>`;
+  footBtn.onclick = () => { menu.remove(); Panels.openSettings('providers'); };
+  menu.appendChild(footBtn);
   const host = $('.composer-wrap') || document.body;
   host.appendChild(menu);
   if (anchor) {

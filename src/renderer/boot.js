@@ -326,6 +326,7 @@ async function init() {
   t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
   t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
   if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
+  if ($('#topSettingsBtn')) $('#topSettingsBtn').onclick = () => Panels.openSettings();
   if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { document.body.classList.remove('menu-open'); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
