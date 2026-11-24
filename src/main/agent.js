@@ -892,7 +892,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // The folder as this turn left it: a rewind leaves alone whatever changed after this (the user's edits).
     const endTurn = this.data.turns[this.data.turns.length - 1];
     if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; });
-    if (this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
+    const stoppedByUser = !!this.abort?.signal?.aborted;
+    if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
         const changedFiles = Object.keys(endTurn.files);
         const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
@@ -927,7 +928,6 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         this.emit('notice', { message: note });
       }
     }
-    const stoppedByUser = !!this.abort?.signal?.aborted;
     if (this._injectedLessonTexts?.length && this.settings().lessons !== false) {
       lessons.recordOutcome(this._injectedLessonTexts, { helped: !stoppedByUser && !this._turnHadContractOrToolError });
       this._injectedLessonTexts = [];

@@ -1092,7 +1092,7 @@ function onEvent(ev) {
         }
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         const chCount = Object.keys(v.data.changes || {}).length;
-        if (chCount || lastTurn >= 0 || v.browserFrame?.url) {
+        if (!ev.aborted && (chCount || lastTurn >= 0 || v.browserFrame?.url)) {
           const chips = h('div', 'done-chips-row');
           if (chCount) chips.appendChild(h('span', 'done-chip', `${chCount} file${chCount === 1 ? '' : 's'} changed`));
           if (v.browserFrame?.url) chips.appendChild(h('span', 'done-chip', 'Verified in browser'));
@@ -1116,8 +1116,9 @@ function onEvent(ev) {
         fork.onclick = () => forkSession(v);
         f.appendChild(fork);
         place(v, f);
-        // The next-step box goes last, after the answer and its footer.
-        if (v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); v.pendingWrapUp = null; }
+        // The next-step box goes last, after the answer and its footer (skip when stopped by user).
+        if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
+        v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
         if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs', { body: `${v.data.title} — finished`, silent: true });
