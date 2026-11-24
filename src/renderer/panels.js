@@ -1799,7 +1799,21 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       sr.innerHTML = '';
       if (v) {
         const waiting = !!(v.waiting?.size);
-        const stateText = waiting ? 'Needs your approval' : v.busy ? (v.workLabel || 'Working') : 'Done';
+        const isPlanning = v.busy && (v.data?.mode === 'plan' || v.workLabel === 'Planning' || v.workLabel === 'Plan');
+        const hasMsgs = !!(v.data?.messages?.length || v.data?.archive?.length);
+        const stateText = waiting
+          ? 'Needs approval'
+          : isPlanning
+            ? 'Planning'
+            : v.busy
+              ? 'Working'
+              : v.lastAborted
+                ? 'Stopped'
+                : v.lastError
+                  ? 'Error'
+                  : hasMsgs
+                    ? 'Done'
+                    : 'Idle';
         sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText }));
       }
     }

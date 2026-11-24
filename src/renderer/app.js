@@ -801,7 +801,7 @@ function onEvent(ev) {
     case 'status':
       v.busy = ev.busy;
       setWorking(v, ev.busy);
-      if (ev.busy) { v.lastAborted = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
+      if (ev.busy) { v.lastAborted = false; v.lastError = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
       if (cur) { updateComposer(); Panels.renderStatus(); Panels.renderPlan(); renderMissionBar(v); }
       Panels.markSession(v);
       Panels.renderTasks?.();
@@ -1030,6 +1030,7 @@ function onEvent(ev) {
     }
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
+      v.lastError = true;
       const e = h('div', 'err-card');
       const row = h('div', 'err-card-row');
       row.innerHTML = icon('alert');
