@@ -465,8 +465,21 @@ const Panels = (() => {
     }
   }
   function refreshTreeMarks() {
-    const ch = currentView()?.data.changes || {};
-    $$('.tree-row').forEach((r) => r.classList.toggle('changed', !!ch[r.dataset.rel]));
+    const v = currentView();
+    const rawCh = v?.data.changes || {};
+    const ch = {};
+    for (const [k, val] of Object.entries(rawCh)) ch[k.replace(/\\/g, '/')] = val;
+    const active = v?.activeFiles instanceof Map ? v.activeFiles : new Map();
+    const activePaths = [...active.keys()];
+    $$('.tree-row').forEach((r) => {
+      const rel = (r.dataset.rel || '').replace(/\\/g, '/');
+      const act = active.get(rel);
+      const isParent = !act && rel && activePaths.some((p) => p.startsWith(rel + '/'));
+      r.classList.toggle('changed', !!ch[rel]);
+      r.classList.toggle('active-work', !!act);
+      r.classList.toggle('active-edit', act?.mode === 'edit');
+      r.classList.toggle('active-parent', !!isParent);
+    });
   }
   let treeRefreshTimer = null;
   function refreshTreeSoon() {

@@ -901,6 +901,21 @@ function onEvent(ev) {
       if (isShellTool(ev.name) || ev.name === 'start_process') c.setCommand(ev.input.command);
       if (ev.mcp) c.setCommand(JSON.stringify(ev.input));
       if (ev.diff) c.setDiff(ev.diff);
+      {
+        const rawPath = ev.input?.path || ev.input?.file || ev.diff?.path;
+        if (rawPath && typeof rawPath === 'string') {
+          const root = (S.project || '').replace(/\\/g, '/').replace(/\/+$/, '');
+          let rel = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+          if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
+          v.activeFiles = v.activeFiles || new Map();
+          const mode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(ev.name) ? 'edit' : 'read';
+          const entry = v.activeFiles.get(rel) || { mode, ids: new Set() };
+          if (mode === 'edit') entry.mode = 'edit';
+          entry.ids.add(ev.id);
+          v.activeFiles.set(rel, entry);
+          if (cur) Panels.refreshTreeMarks();
+        }
+      }
       if (cur) {
         if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
         else if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
@@ -918,6 +933,13 @@ function onEvent(ev) {
     case 'tool-end': {
       const c = v.tools.get(ev.id);
       v.waiting.delete(ev.id);
+      if (v.activeFiles?.size) {
+        for (const [p, entry] of v.activeFiles) {
+          entry.ids.delete(ev.id);
+          if (!entry.ids.size) v.activeFiles.delete(p);
+        }
+        if (cur) Panels.refreshTreeMarks();
+      }
       if (!c) break;
       c.el.querySelector('.perm')?.remove();
       c.setStatus(ev.denied ? 'denied' : ev.ok ? 'done' : 'error');
