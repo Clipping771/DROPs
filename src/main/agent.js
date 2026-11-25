@@ -1250,12 +1250,27 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         steps: Array.isArray(u.input.steps) ? u.input.steps.map(String) : [],
         risks: Array.isArray(u.input.risks) ? u.input.risks.map(String) : [],
         verification: String(u.input.verification || '').trim(),
+        fileName: 'implementation_plan.md',
         updated: Date.now(),
       };
+      const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal}`];
+      if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
+      if (plan.files.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
+      if (plan.steps.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+      if (plan.risks.length) mdSections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
+      if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
+      plan.markdown = mdSections.join('\n\n') + '\n';
+      try {
+        const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
+        fs.mkdirSync(planDir, { recursive: true });
+        const planPath = path.join(planDir, 'implementation_plan.md');
+        fs.writeFileSync(planPath, plan.markdown, 'utf8');
+        plan.filePath = planPath;
+      } catch { /* non-fatal in mocked/read-only environments */ }
       this.data.plan = plan;
       this.save();
       this.emit('plan-updated', { plan });
-      const out = `Plan saved (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}). It will stay pinned in your context.`;
+      const out = `Plan saved to implementation_plan.md (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}). It will stay pinned in your context.`;
       meta.summary = plan.goal.slice(0, 60); meta.status = 'done'; meta.output = out;
       this.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary: meta.summary });
       this.emit('tool-end', { id: u.id, ok: true, output: out });

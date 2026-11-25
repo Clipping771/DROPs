@@ -1221,9 +1221,88 @@ function renderToc(v) {
   }
 }
 
+function planToMarkdown(plan) {
+  if (plan?.markdown) return plan.markdown;
+  const sections = [`# Implementation Plan\n\n## Goal\n${plan?.goal || ''}`];
+  if (plan?.architecture) sections.push(`## Architecture & Design\n${plan.architecture}`);
+  if (plan?.files?.length) sections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
+  if (plan?.steps?.length) sections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+  if (plan?.risks?.length) sections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
+  if (plan?.verification) sections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
+  return sections.join('\n\n') + '\n';
+}
+
+function openPlanModal(v, plan) {
+  $('.plan-overlay')?.remove();
+  const ov = h('div', 'overlay plan-overlay');
+  const fileName = plan.fileName || 'implementation_plan.md';
+  const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
+  const modal = h('div', 'modal plan-modal');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', 'Implementation Plan');
+  modal.innerHTML = `
+    <div class="plan-modal-head">
+      <div class="pm-title-wrap">
+        <span class="pm-file-ic">${icon('file', 'sm')}</span>
+        <div>
+          <div class="pm-title t-mono"></div>
+          <div class="pm-sub muted"></div>
+        </div>
+      </div>
+      <div class="pm-acts">
+        <button type="button" class="btn ghost sm pm-copy">Copy MD</button>
+        <button type="button" class="btn ghost sm pm-refine">Refine</button>
+        <button type="button" class="btn primary sm pm-proceed">Proceed</button>
+        <button type="button" class="btn ghost sm icon pm-close" aria-label="Close plan">${icon('x', 'sm')}</button>
+      </div>
+    </div>
+    <div class="plan-modal-body md"></div>
+    ${plan.files?.length ? '<div class="plan-modal-files"><span class="pm-files-lbl">Open file:</span><div class="pa-files"></div></div>' : ''}
+  `;
+  $('.pm-title', modal).textContent = fileName;
+  $('.pm-sub', modal).textContent = `Implementation Plan · ${metaText}`;
+  const mdText = planToMarkdown(plan);
+  renderMd($('.plan-modal-body', modal), mdText, true);
+
+  if (plan.files?.length) {
+    const fWrap = $('.pa-files', modal);
+    for (const f of plan.files) {
+      const chip = h('button', 'pa-file-chip t-mono', f);
+      chip.type = 'button';
+      chip.title = 'Open in editor';
+      chip.onclick = () => { close(); Editor.openFile(f); };
+      fWrap.appendChild(chip);
+    }
+  }
+
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+  document.addEventListener('keydown', onKey, true);
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  $('.pm-close', modal).onclick = close;
+  $('.pm-copy', modal).onclick = async () => {
+    try { await navigator.clipboard.writeText(mdText); toast('Copied Markdown plan'); } catch { toast('Could not copy'); }
+  };
+  $('.pm-refine', modal).onclick = () => {
+    close();
+    const inp = $('#input');
+    if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
+  };
+  $('.pm-proceed', modal).onclick = () => {
+    close();
+    if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
+    sendText('Proceed with the implementation plan.');
+  };
+  ov.appendChild(modal);
+  document.body.appendChild(ov);
+}
+
 function renderPlanArtifact(v, plan) {
   if (!plan?.goal) return;
   const card = h('div', 'plan-artifact-card');
+  const fileName = plan.fileName || 'implementation_plan.md';
+  const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
   card.innerHTML = `
     <div class="pa-head">
       <span class="pa-badge">${icon('list', 'xs')} Implementation Plan</span>
@@ -1232,32 +1311,18 @@ function renderPlanArtifact(v, plan) {
         <button type="button" class="btn primary sm pa-proceed">Proceed</button>
       </div>
     </div>
-    <div class="pa-goal"></div>
-    ${plan.architecture ? '<div class="pa-arch"></div>' : ''}
-    ${plan.files?.length ? '<div class="pa-files"></div>' : ''}
-    <ol class="pa-steps"></ol>
-    ${plan.risks?.length ? '<div class="pa-risks"><div class="pa-sub">Risks &amp; edge cases</div><ul></ul></div>' : ''}
-    ${plan.verification ? '<div class="pa-verify mono"></div>' : ''}
+    <button type="button" class="pa-md-link" title="Open formatted plan">
+      <span class="pa-md-ic">${icon('file', 'sm')}</span>
+      <span class="pa-md-name t-mono"></span>
+      <span class="pa-md-meta muted"></span>
+      <span class="pa-md-open">Open</span>
+    </button>
+    <div class="pa-goal-preview"></div>
   `;
-  $('.pa-goal', card).textContent = plan.goal;
-  if (plan.architecture) $('.pa-arch', card).textContent = plan.architecture;
-  if (plan.files?.length) {
-    const fWrap = $('.pa-files', card);
-    for (const f of plan.files) {
-      const chip = h('button', 'pa-file-chip t-mono', f);
-      chip.type = 'button';
-      chip.title = 'Open in editor';
-      chip.onclick = () => Editor.openFile(f);
-      fWrap.appendChild(chip);
-    }
-  }
-  const ol = $('.pa-steps', card);
-  for (const s of plan.steps || []) { const li = document.createElement('li'); li.textContent = s; ol.appendChild(li); }
-  if (plan.risks?.length) {
-    const ul = $('.pa-risks ul', card);
-    for (const r of plan.risks) { const li = document.createElement('li'); li.textContent = r; ul.appendChild(li); }
-  }
-  if (plan.verification) $('.pa-verify', card).textContent = `Verify: ${plan.verification}`;
+  $('.pa-md-name', card).textContent = fileName;
+  $('.pa-md-meta', card).textContent = metaText;
+  $('.pa-goal-preview', card).textContent = plan.goal;
+  $('.pa-md-link', card).onclick = () => openPlanModal(v, plan);
   $('.pa-refine', card).onclick = () => {
     const inp = $('#input');
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
