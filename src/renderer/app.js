@@ -906,23 +906,25 @@ function onEvent(ev) {
       if (ev.diff) c.setDiff(ev.diff);
       {
         const rawPath = ev.input?.path || ev.input?.file || ev.diff?.path;
-        if (rawPath && typeof rawPath === 'string') {
+        if (rawPath && typeof rawPath === 'string' && ev.name !== 'list_dir' && ev.name !== 'glob') {
           const root = (S.project || '').replace(/\\/g, '/').replace(/\/+$/, '');
-          let rel = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+          let rel = rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
           if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
-          v.activeFiles = v.activeFiles || new Map();
-          v.recentFiles = v.recentFiles || new Map();
-          const mode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(ev.name) ? 'edit' : 'read';
-          const entry = v.activeFiles.get(rel) || { mode, ids: new Set() };
-          if (mode === 'edit') entry.mode = 'edit';
-          entry.ids.add(ev.id);
-          v.activeFiles.set(rel, entry);
-          v.recentFiles.set(rel, { mode: entry.mode, at: Date.now() });
-          if (v.recentFiles.size > 5) {
-            const oldest = v.recentFiles.keys().next().value;
-            v.recentFiles.delete(oldest);
+          if (rel && rel !== '.') {
+            v.activeFiles = v.activeFiles || new Map();
+            v.recentFiles = v.recentFiles || new Map();
+            const mode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(ev.name) ? 'edit' : 'read';
+            const entry = v.activeFiles.get(rel) || { mode, ids: new Set() };
+            if (mode === 'edit') entry.mode = 'edit';
+            entry.ids.add(ev.id);
+            v.activeFiles.set(rel, entry);
+            v.recentFiles.set(rel, { mode: entry.mode, at: Date.now() });
+            if (v.recentFiles.size > 5) {
+              const oldest = v.recentFiles.keys().next().value;
+              v.recentFiles.delete(oldest);
+            }
+            if (cur) Panels.refreshTreeMarks({ expand: true });
           }
-          if (cur) Panels.refreshTreeMarks();
         }
       }
       if (cur) {

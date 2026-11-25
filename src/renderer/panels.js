@@ -464,7 +464,35 @@ const Panels = (() => {
       }
     }
   }
-  function refreshTreeMarks() {
+  let expandingActive = false;
+  async function expandToPath(rel) {
+    if (!rel || !rel.includes('/') || treeSearchActive || expandingActive) return;
+    expandingActive = true;
+    try {
+      const parts = rel.split('/');
+      parts.pop(); // ancestors only
+      let prefix = '';
+      for (const seg of parts) {
+        prefix = prefix ? `${prefix}/${seg}` : seg;
+        const row = [...$$('#tree .tree-row')].find((r) => (r.dataset.rel || '').replace(/\\/g, '/') === prefix);
+        if (!row) break;
+        const kids = row.nextElementSibling;
+        if (kids && kids.tagName === 'DIV') {
+          if (!row.classList.contains('open')) row.classList.add('open');
+          if (kids.hidden) kids.hidden = false;
+          if (!kids.dataset.loaded) {
+            kids.dataset.loaded = '1';
+            const depth = prefix.split('/').length;
+            await fillDir(kids, prefix, depth);
+          }
+        }
+      }
+      refreshTreeMarks();
+    } finally {
+      expandingActive = false;
+    }
+  }
+  function refreshTreeMarks(opts = {}) {
     const v = currentView();
     const rawCh = v?.data.changes || {};
     const ch = {};
@@ -472,6 +500,9 @@ const Panels = (() => {
     const active = v?.activeFiles instanceof Map ? v.activeFiles : new Map();
     const recent = v?.busy && v?.recentFiles instanceof Map ? v.recentFiles : new Map();
     const allWorking = [...new Set([...active.keys(), ...recent.keys()])];
+    if (opts.expand && allWorking.length && !$('[data-side="explorer"]')?.hidden) {
+      expandToPath(allWorking[allWorking.length - 1]).catch(() => {});
+    }
     $$('.tree-row').forEach((r) => {
       const rel = (r.dataset.rel || '').replace(/\\/g, '/');
       const act = active.get(rel) || recent.get(rel);

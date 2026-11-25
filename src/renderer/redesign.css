@@ -2018,43 +2018,57 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .pa-md-link:hover { background: #efeff4; }
 [data-theme="light"] .plan-modal { background: #ffffff !important; color: var(--text) !important; }
 
-/* Active file/folder highlight in Files tree while agent works */
+/* Active file/folder shimmering highlight in Files tree while agent works */
+@keyframes tree-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
 .tree-row.active-work {
-  background: rgba(91, 140, 255, 0.14) !important;
-  box-shadow: inset 2px 0 0 var(--accent, #5b8cff);
+  background: linear-gradient(105deg, rgba(120, 165, 255, 0.06) 25%, rgba(160, 196, 255, 0.22) 50%, rgba(120, 165, 255, 0.06) 75%) !important;
+  background-size: 220% 100% !important;
+  animation: tree-shimmer 2.1s linear infinite;
 }
 .tree-row.active-work .t {
   color: var(--text) !important;
-  font-weight: 600;
+  font-weight: 500;
 }
 .tree-row.active-work::after {
-  content: 'Reading';
-  font: 600 10px var(--mono);
-  color: var(--accent, #5b8cff);
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7aa2ff;
   margin-left: auto;
-  padding-right: 4px;
+  margin-right: 6px;
+  box-shadow: 0 0 8px rgba(122, 162, 255, 0.75);
 }
 .tree-row.active-work.active-edit {
-  background: rgba(245, 158, 11, 0.14) !important;
-  box-shadow: inset 2px 0 0 var(--warn, #f59e0b);
+  background: linear-gradient(105deg, rgba(245, 158, 11, 0.06) 25%, rgba(251, 191, 36, 0.22) 50%, rgba(245, 158, 11, 0.06) 75%) !important;
+  background-size: 220% 100% !important;
 }
 .tree-row.active-work.active-edit::after {
-  content: 'Editing';
-  color: var(--warn, #f59e0b);
-}
-.tree-row.active-parent {
-  background: rgba(91, 140, 255, 0.08) !important;
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
 }
 .tree-row.active-parent .t {
-  color: #7aa2ff !important;
-  font-weight: 600;
+  color: var(--text-2) !important;
 }
 .tree-row.active-parent::after {
-  content: '●';
-  font-size: 10px;
-  color: #7aa2ff;
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(122, 162, 255, 0.65);
   margin-left: auto;
-  padding-right: 6px;
+  margin-right: 7px;
+}
+[data-theme="light"] .tree-row.active-work {
+  background: linear-gradient(105deg, rgba(37, 99, 235, 0.05) 25%, rgba(59, 130, 246, 0.18) 50%, rgba(37, 99, 235, 0.05) 75%) !important;
+  background-size: 220% 100% !important;
+}
+[data-theme="light"] .tree-row.active-work.active-edit {
+  background: linear-gradient(105deg, rgba(217, 119, 6, 0.05) 25%, rgba(245, 158, 11, 0.18) 50%, rgba(217, 119, 6, 0.05) 75%) !important;
+  background-size: 220% 100% !important;
 }
 [data-theme="light"] .sidebar,
 [data-theme="light"] .inspector,
