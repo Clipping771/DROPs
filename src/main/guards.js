@@ -24,10 +24,13 @@ const VERIFY_RE = new RegExp([
 
 const norm = (s) => s.toLowerCase().replace(/\\/g, '/').replace(/\s+/g, ' ').trim();
 
+const SYNTAX_ONLY_RE = /^(?:node\s+(?:--check|-c)\b|python3?\s+-m\s+py_compile\b)\s+[^&|;]+$/i;
+
 function isVerificationCommand(cmd, verifyList = [], editedFiles = []) {
   if (!cmd) return false;
   const c = norm(cmd);
   if (verifyList.some((v) => c.includes(norm(v)))) return true;
+  if (SYNTAX_ONLY_RE.test(c)) return false;
   if (VERIFY_RE.test(c)) return true;
   // Running a file that was just edited (node app.js, python script.py, ./tool.ps1 …)
   return editedFiles.some((f) => {

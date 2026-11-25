@@ -756,7 +756,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           if (s.evidenceCheck !== false && run.edited && (this.data.requirements || []).length && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode)) {
             await this.reverifyStale(ctx, run).catch(() => 0);
           }
-          if (s.autoVerify !== false && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && run.nudges < 5) {
+          if (s.autoVerify !== false && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && run.nudges < 8) {
             const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
             const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
             let msg = null;
@@ -816,12 +816,20 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
               msg = `[DROPs UI check] The browser showed a problem that is not fixed: ${run.uiIssue}. A user would hit this, so the task is not done. Find the cause (read the server output with process_output, the failed request, the page code), fix it, restart the app if you rebuilt it, and check the same step again in the browser before finishing.`;
               this.emit('notice', { message: `UI check: the browser showed an unfixed problem (${run.uiIssue.slice(0, 80)}); sending the agent back.` });
               this.autoLesson('Treat what the browser shows as the truth: if a click or submit changes nothing or shows errors, it is broken, whatever the build says. Fix it and check again before claiming success.', 'ui-issue');
-            } else if (run.uiDirty && !run.uiNudged && this.uiCheckOn(s)) {
+            } else if (run.uiDirty && (run.uiNudges || 0) < 2 && this.uiCheckOn(s)
+              && !(run.uiNudges && /\b(cannot|impossible|environment|headless|no display)\b/i.test(replyText))) {
               // UI check: a build and type-check passing does not mean the pages work. Look at them.
-              run.uiNudged = true;
+              run.uiNudges = (run.uiNudges || 0) + 1;
               const pages = [...run.editedFiles].filter((f) => guards.isUiFile(f)).slice(0, 5).join(', ');
-              msg = `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`;
-              this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser; sending the agent to check them.' });
+              let isElectronApp = false;
+              try {
+                const pkg = JSON.parse(fs.readFileSync(path.join(this.data.projectDir, 'package.json'), 'utf8'));
+                isElectronApp = !!({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) }.electron);
+              } catch { /* ignore */ }
+              msg = isElectronApp
+                ? `[DROPs UI check] You changed the Electron app UI (${pages}) but have not verified it in the live Electron window. Use the \`app\` tool (action: "launch", then click/read/screenshot) to verify layout, interactive flows, and console errors before finishing.`
+                : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`;
+              this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
               this.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
             } else if (!run.todoNudged && Array.isArray(this.data.todos) && this.data.todos.length > 0 && this.data.todos.some((t) => t.status !== 'completed')) {
               run.todoNudged = true;
@@ -843,6 +851,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             }
             if (msg) {
               run.nudges++;
+              if (run.nudges >= 2) run.escalate('verification guard still failing');
               this.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }] });
               continue;
             }

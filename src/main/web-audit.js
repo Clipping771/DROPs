@@ -91,9 +91,12 @@ function auditWebFiles(projectDir, editedFiles) {
       }
       const missingClasses = new Set();
       const ignoreRe = /^(?:is-|has-|js-|no-|sr-only$|btn-|text-|bg-|flex-|grid-)/;
-      for (const m of js.matchAll(/(?:\.className\s*=\s*|classList\.add\(\s*)['"]([a-z0-9_-\s]+)['"]/g)) {
+      for (const m of js.matchAll(/(?:\.className\s*=\s*|classList\.add\(\s*)['"`]([^'"`]+)['"`]/g)) {
         for (const cls of m[1].trim().split(/\s+/)) {
-          if (cls.includes('-') && !ignoreRe.test(cls) && !definedClasses.has(cls)) missingClasses.add(cls);
+          if (!cls || cls.includes('${') || cls.endsWith('-')) continue;
+          if (/^[a-z0-9_-]+$/i.test(cls) && cls.includes('-') && !ignoreRe.test(cls) && !definedClasses.has(cls)) {
+            missingClasses.add(cls);
+          }
         }
       }
       if (missingClasses.size) {

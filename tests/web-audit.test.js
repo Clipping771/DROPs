@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { auditWebFiles } = require('../src/main/web-audit');
+const guards = require('../src/main/guards');
 const oai = require('../src/main/oai');
 
 test('auditWebFiles catches missing assets, duplicate IDs, and missing JS #id references', () => {
@@ -24,6 +25,7 @@ test('auditWebFiles catches missing assets, duplicate IDs, and missing JS #id re
       const dyn = document.createElement('div');
       dyn.id = 'dynBox';
       dyn.className = 'inspector-section ok-card is-active';
+      dyn.className = \`card-\${type}\`;
       const ok = document.getElementById('dynBox');
     `);
 
@@ -79,4 +81,11 @@ test('oai.streamOnce sends reasoning_effort for reasoning-capable custom models'
     _client: fakeClient,
   });
   assert.equal(seenParams.reasoning_effort, 'low');
+});
+
+test('guards.isVerificationCommand rejects syntax-only checks unless explicitly configured', () => {
+  assert.equal(guards.isVerificationCommand('node --check app.js', [], ['app.js']), false);
+  assert.equal(guards.isVerificationCommand('python -m py_compile main.py', [], ['main.py']), false);
+  assert.equal(guards.isVerificationCommand('node app.js', [], ['app.js']), true);
+  assert.equal(guards.isVerificationCommand('npm test', [], ['app.js']), true);
 });
