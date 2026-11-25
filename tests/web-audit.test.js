@@ -89,3 +89,22 @@ test('guards.isVerificationCommand rejects syntax-only checks unless explicitly 
   assert.equal(guards.isVerificationCommand('node app.js', [], ['app.js']), true);
   assert.equal(guards.isVerificationCommand('npm test', [], ['app.js']), true);
 });
+
+test('McpManager filters tools by allowTools/denyTools globs and exposes readOnly/destructive hints', () => {
+  const { McpManager } = require('../src/main/mcp');
+  const mgr = new McpManager();
+  mgr.servers.set('gws', {
+    name: 'gws',
+    status: 'connected',
+    config: { trust: false, allowTools: ['gmail_*', 'drive_*'], denyTools: ['*_delete*'] },
+    tools: [
+      { name: 'gmail_list', description: 'List mail', annotations: { readOnlyHint: true } },
+      { name: 'gmail_delete', description: 'Delete mail', annotations: { destructiveHint: true } },
+      { name: 'calendar_list', description: 'List events' },
+    ],
+  });
+  const defs = mgr.toolDefs();
+  assert.deepEqual(defs.map((d) => d._mcp.tool), ['gmail_list']);
+  assert.equal(defs[0]._mcp.readOnly, true);
+  assert.equal(mgr.find('mcp__gws__gmail_delete'), null);
+});

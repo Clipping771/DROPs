@@ -270,11 +270,14 @@ window.SettingsUI = (() => {
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
     const PRESETS = {
+      'google-workspace': { command: 'npx', args: ['-y', '@googleworkspace/mcp@latest'], denyTools: ['*_delete*', '*_trash*'] },
       filesystem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', S.project || '.'] },
       github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'YOUR_TOKEN' } },
       playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
       postgres: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/mydb'] },
       context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp@latest'] },
+      slack: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-slack'], env: { SLACK_BOT_TOKEN: 'YOUR_TOKEN', SLACK_TEAM_ID: 'YOUR_TEAM_ID' } },
+      notion: { url: 'https://mcp.notion.com/mcp' },
     };
     const pBar = $('#mcpPresets', m);
     if (pBar) {
