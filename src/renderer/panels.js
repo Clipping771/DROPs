@@ -11,13 +11,21 @@ const Panels = (() => {
     const active = $(`.rail button[data-view="${view}"]`);
     const wasVisible = isSideVisible();
     if (active?.classList.contains('on') && wasVisible && view === showSide.last) {
+      document.body.classList.remove('menu-open');
       body.classList.remove('force-side');
       body.classList.add('no-side');
       active.classList.remove('on');
       return;
     }
+    document.body.classList.add('menu-open');
+    document.body.classList.remove('details-open');
     body.classList.remove('no-side');
     if (!isSideVisible()) body.classList.add('force-side');
+    $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => {
+      const on = b.dataset.sideTab === view;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     $$('.rail button[data-view]').forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle('on', on);
@@ -127,17 +135,17 @@ const Panels = (() => {
     await runProjectSearch();
   }
   function toggleSide() {
+    const opening = !document.body.classList.contains('menu-open');
+    document.body.classList.toggle('menu-open', opening);
+    if (opening) document.body.classList.remove('details-open');
     const body = $('#body');
-    if (isSideVisible()) {
-      body.classList.remove('force-side');
-      body.classList.add('no-side');
-    } else {
-      body.classList.remove('no-side');
-      if (!isSideVisible()) body.classList.add('force-side');
+    if (body) {
+      body.classList.toggle('no-side', !opening);
+      body.classList.toggle('force-side', opening);
     }
   }
 
-  let searchTimer = null, searchSeq = 0, searchHits = new Map();
+  let searchTimer = null, searchSeq = 0, searchHits = new Map(), sessionFilterMode = 'all';
   // A list that failed to load says so instead of looking empty: an empty message and a failure are
   // different things, and the user needs to know which one they are looking at.
   function showListError(what) {
@@ -147,8 +155,71 @@ const Panels = (() => {
     }
     toast(`Could not load ${what}. Try again.`);
   }
+  function shortAge(ts) {
+    if (!ts) return '';
+    const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (s < 60) return 'now';
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m`;
+    const h2 = Math.floor(m / 60);
+    if (h2 < 24) return `${h2}h`;
+    const d = Math.floor(h2 / 24);
+    if (d < 30) return `${d}d`;
+    return `${Math.floor(d / 30)}mo`;
+  }
+
+  let sessionsSeq = 0;
   async function renderSessions(refetch = true) {
-    if (refetch) { try { S.sessions = await api.listSessions(); } catch { showListError('sessions'); return; } }
+    const seq = ++sessionsSeq;
+    if (refetch) {
+      try {
+        const fetched = await api.listSessions();
+        if (seq !== sessionsSeq) return;
+        if (Array.isArray(fetched)) S.sessions = fetched;
+      } catch {
+        if (seq !== sessionsSeq) return;
+        if (!S.sessions.length) { showListError('sessions'); return; }
+      }
+    }
+    if (seq !== sessionsSeq) return;
+    const filterBtn = $('#sideFilterToggle');
+    if (filterBtn && !filterBtn.dataset.bound) {
+      filterBtn.dataset.bound = '1';
+      filterBtn.onclick = () => {
+        const w = $('#sessionSearchWrap');
+        if (!w) return;
+        w.hidden = !w.hidden;
+        filterBtn.classList.toggle('on', !w.hidden);
+        if (!w.hidden) $('#sessionSearch')?.focus();
+        else if ($('#sessionSearch')?.value) { $('#sessionSearch').value = ''; searchHits.clear(); renderSessions(false); }
+      };
+    }
+    const autoBtn = $('#sideAutomationsBtn');
+    if (autoBtn && !autoBtn.dataset.bound) {
+      autoBtn.dataset.bound = '1';
+      autoBtn.onclick = () => Panels.openSettings?.('schedule');
+    }
+    const custBtn = $('#sideCustomizationsBtn');
+    if (custBtn && !custBtn.dataset.bound) {
+      custBtn.dataset.bound = '1';
+      custBtn.onclick = () => Panels.openSettings?.('tools');
+    }
+    const openProjBtn = $('#sideOpenProjBtn');
+    if (openProjBtn && !openProjBtn.dataset.bound) {
+      openProjBtn.dataset.bound = '1';
+      openProjBtn.onclick = () => $('#projectBtn')?.click();
+    }
+    const pills = $('#sessionFilterPills');
+    if (pills && !pills.dataset.bound) {
+      pills.dataset.bound = '1';
+      for (const b of $$('.sf-pill', pills)) {
+        b.onclick = () => {
+          sessionFilterMode = b.dataset.sf || 'all';
+          for (const x of $$('.sf-pill', pills)) x.classList.toggle('on', x === b);
+          renderSessions(false);
+        };
+      }
+    }
     const search = $('#sessionSearch');
     if (search && !search.dataset.bound) {
       search.dataset.bound = '1';
@@ -168,73 +239,113 @@ const Panels = (() => {
     }
     const q = (search?.value || '').trim().toLowerCase();
     const list = $('#sessionList');
-    list.innerHTML = '';
+    if (!list) return;
+    const frag = document.createDocumentFragment();
     // Every project with its sessions, the open project first (like a workspace sidebar).
     // Merge live in-memory title/cost/updated from S.views so active sessions never display stale "New session".
     const mergedSessions = S.sessions.map((s) => {
       const live = S.views.get(s.id)?.data;
       return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost, pinned: live.pinned ?? s.pinned } : s;
     });
-    const all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
+    let all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
+    if (sessionFilterMode === 'pinned') all = all.filter((s) => s.pinned);
+    else if (sessionFilterMode === 'running') all = all.filter((s) => S.views.get(s.id)?.busy);
     const byProject = new Map();
+    const loose = [];
     // Pinned sessions first, then the most recent.
     for (const s of [...all].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated)) {
+      if (!s.projectDir) { loose.push(s); continue; }
       if (!byProject.has(s.projectDir)) byProject.set(s.projectDir, []);
       byProject.get(s.projectDir).push(s);
     }
-    if (S.project && !byProject.has(S.project) && !q) byProject.set(S.project, []);
+    if (S.project && !byProject.has(S.project) && !q && sessionFilterMode === 'all') byProject.set(S.project, []);
     const projects = [...byProject.keys()].sort((a, b) => (a === S.project ? -1 : b === S.project ? 1 : 0));
-    if (!projects.length) { list.appendChild(h('div', 'empty', q ? 'No matching sessions.' : 'No sessions yet.')); return; }
-    let open = new Set();
-    try { open = new Set(JSON.parse(localStorage.getItem('drops.sidebar.open') || '[]')); } catch { /* storage blocked */ }
-    const saveOpen = () => { try { localStorage.setItem('drops.sidebar.open', JSON.stringify([...open])); } catch { /* ignore */ } };
+    if (!projects.length && !loose.length) { frag.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); list.replaceChildren(frag); return; }
+    let collapsed = new Set();
+    try { collapsed = new Set(JSON.parse(localStorage.getItem('drops.sidebar.collapsed') || '[]')); } catch { /* storage blocked */ }
+    const saveCollapsed = () => { try { localStorage.setItem('drops.sidebar.collapsed', JSON.stringify([...collapsed])); } catch { /* ignore */ } };
+    const appendSessionRow = (s) => {
+      const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
+      it.dataset.id = s.id;
+      it.dataset.failed = s.failed ? '1' : '';
+      const snippet = q ? searchHits.get(s.id) : '';
+      const vLive = S.views.get(s.id);
+      const pinTag = s.pinned ? `<span class="row-pin" title="Pinned">${icon('pin', 'xs')}</span>` : '';
+      it.innerHTML = `<span class="tt"></span>${pinTag}<span class="t2">${snippet ? '' : shortAge(s.updated)}</span><span class="dot"></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
+      $('.tt', it).textContent = s.title;
+      if (snippet) { $('.t2', it).textContent = snippet; it.classList.add('has-snippet'); }
+      it.title = snippet ? `${s.title}\n${snippet}` : s.title;
+      applyStatus(it, vLive, s);
+      it.onclick = () => openSession(s.id);
+      clickable(it, s.title);
+      const [pin, ren, del] = $$('.acts button', it);
+      pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
+      ren.onclick = async (e) => {
+        e.stopPropagation();
+        const name = await promptBox('Rename session', s.title);
+        if (name) { await api.renameSession(s.id, name); const v = S.views.get(s.id); if (v) v.data.title = name; if (S.current === s.id) $('#sessionTitle').textContent = name; renderSessions(); }
+      };
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
+        await api.deleteSession(s.id);
+        const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
+        S.sessions = S.sessions.filter((x) => x.id !== s.id);
+        if (S.current === s.id) { S.current = null; showCurrent(); }
+        await renderSessions();
+        if (!S.current) renderHero();
+      };
+      frag.appendChild(it);
+      if (vLive) markSession(vLive);
+    };
     for (const p of projects) {
       const items = byProject.get(p);
-      const isOpen = !!q || p === S.project || open.has(p);
+      const isOpen = !!q || sessionFilterMode !== 'all' || !collapsed.has(p);
       const head = h('div', 'proj-head' + (p === S.project ? ' current' : ''));
-      head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
-      $('.ph-name', head).textContent = baseName(p || 'No project');
+      head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-del" title="Remove project from sidebar">${icon('trash', 'xs')}</button><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
+      $('.ph-name', head).textContent = baseName(p);
       $('.ph-count', head).textContent = items.length ? String(items.length) : '';
       head.title = p;
-      head.onclick = () => { if (p === S.project) return; if (open.has(p)) open.delete(p); else open.add(p); saveOpen(); renderSessions(false); };
-      clickable(head, `Project ${baseName(p || 'No project')}`);
-      $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
-      list.appendChild(head);
-      if (!isOpen) continue;
-      if (!items.length) { const e = h('div', 'proj-empty', 'No sessions yet'); list.appendChild(e); continue; }
-      const limit = p === S.project || q ? items.length : 8;
-      for (const s of items.slice(0, limit)) {
-        const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
-        it.dataset.id = s.id;
-        it.dataset.failed = s.failed ? '1' : '';
-        const snippet = q ? searchHits.get(s.id) : '';
-        it.innerHTML = `<span class="dot"></span><span class="t"><span class="tt"></span><span class="t2">${snippet ? '' : timeAgo(s.updated) + (s.cost ? ' · ' + fmtCost(s.cost) : '')}</span></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
-        $('.tt', it).textContent = s.title;
-        if (snippet) $('.t2', it).textContent = snippet;
-        it.title = snippet ? `${s.title}\n${snippet}` : s.title;
-        applyStatus(it, S.views.get(s.id), s);
-        it.onclick = () => openSession(s.id);
-        clickable(it, s.title);
-        const [pin, ren, del] = $$('.acts button', it);
-        pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
-        ren.onclick = async (e) => {
-          e.stopPropagation();
-          const name = await promptBox('Rename session', s.title);
-          if (name) { await api.renameSession(s.id, name); const v = S.views.get(s.id); if (v) v.data.title = name; if (S.current === s.id) $('#sessionTitle').textContent = name; renderSessions(); }
-        };
-        del.onclick = async (e) => {
-          e.stopPropagation();
-          if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
+      head.onclick = () => { if (collapsed.has(p)) collapsed.delete(p); else collapsed.add(p); saveCollapsed(); renderSessions(false); };
+      clickable(head, `Project ${baseName(p)}`);
+      $('.ph-del', head).onclick = async (e) => {
+        e.stopPropagation();
+        const msg = items.length
+          ? `All ${items.length} saved conversation${items.length === 1 ? '' : 's'} in "${baseName(p)}" will be deleted. Files in your project folder are not touched.`
+          : `Remove "${baseName(p)}" from the sidebar? Files in your project folder are not touched.`;
+        if (!(await confirmBox('Remove project from sidebar?', msg, 'Remove'))) return;
+        for (const s of items) {
           await api.deleteSession(s.id);
           const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
-          if (S.current === s.id) { S.current = null; showCurrent(); }
-          renderSessions();
-        };
-        list.appendChild(it);
-        const v = S.views.get(s.id); if (v) markSession(v);
-      }
-      if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; list.appendChild(more); }
+          if (S.current === s.id) S.current = null;
+        }
+        S.sessions = S.sessions.filter((s) => s.projectDir !== p);
+        if (S.project === p) {
+          S.project = null;
+          if ($('#projectName')) $('#projectName').textContent = 'No project';
+          if ($('#projectBtn')) $('#projectBtn').title = 'Switch project (Ctrl+O)';
+        }
+        if (!S.current) showCurrent();
+        await renderSessions();
+        if (!S.current) renderHero();
+      };
+      $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
+      frag.appendChild(head);
+      if (!isOpen) continue;
+      if (!items.length) { const e = h('div', 'proj-empty', 'No conversations yet'); frag.appendChild(e); continue; }
+      const limit = p === S.project || q || sessionFilterMode !== 'all' ? items.length : 6;
+      for (const s of items.slice(0, limit)) appendSessionRow(s);
+      if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; frag.appendChild(more); }
     }
+    if (loose.length) {
+      const ch = h('div', 'side-conv-head');
+      ch.innerHTML = `<span class="grow">Conversations</span><button type="button" class="icon-btn" title="New conversation">${icon('plus', 'xs')}</button>`;
+      $('button', ch).onclick = () => newSession();
+      frag.appendChild(ch);
+      for (const s of loose.slice(0, 10)) appendSessionRow(s);
+    }
+    list.replaceChildren(frag);
+    for (const vLive of S.views.values()) markSession(vLive);
   }
   function markSession(v) {
     const it = document.querySelector(`.row.session[data-id="${v.id}"]`);
@@ -353,9 +464,54 @@ const Panels = (() => {
       }
     }
   }
-  function refreshTreeMarks() {
-    const ch = currentView()?.data.changes || {};
-    $$('.tree-row').forEach((r) => r.classList.toggle('changed', !!ch[r.dataset.rel]));
+  let expandingActive = false;
+  async function expandToPath(rel) {
+    if (!rel || !rel.includes('/') || treeSearchActive || expandingActive) return;
+    expandingActive = true;
+    try {
+      const parts = rel.split('/');
+      parts.pop(); // ancestors only
+      let prefix = '';
+      for (const seg of parts) {
+        prefix = prefix ? `${prefix}/${seg}` : seg;
+        const row = [...$$('#tree .tree-row')].find((r) => (r.dataset.rel || '').replace(/\\/g, '/') === prefix);
+        if (!row) break;
+        const kids = row.nextElementSibling;
+        if (kids && kids.tagName === 'DIV') {
+          if (!row.classList.contains('open')) row.classList.add('open');
+          if (kids.hidden) kids.hidden = false;
+          if (!kids.dataset.loaded) {
+            kids.dataset.loaded = '1';
+            const depth = prefix.split('/').length;
+            await fillDir(kids, prefix, depth);
+          }
+        }
+      }
+      refreshTreeMarks();
+    } finally {
+      expandingActive = false;
+    }
+  }
+  function refreshTreeMarks(opts = {}) {
+    const v = currentView();
+    const rawCh = v?.data.changes || {};
+    const ch = {};
+    for (const [k, val] of Object.entries(rawCh)) ch[k.replace(/\\/g, '/')] = val;
+    const active = v?.activeFiles instanceof Map ? v.activeFiles : new Map();
+    const recent = v?.busy && v?.recentFiles instanceof Map ? v.recentFiles : new Map();
+    const allWorking = [...new Set([...active.keys(), ...recent.keys()])];
+    if (opts.expand && allWorking.length && !$('[data-side="explorer"]')?.hidden) {
+      expandToPath(allWorking[allWorking.length - 1]).catch(() => {});
+    }
+    $$('.tree-row').forEach((r) => {
+      const rel = (r.dataset.rel || '').replace(/\\/g, '/');
+      const act = active.get(rel) || recent.get(rel);
+      const isParent = !act && rel && allWorking.some((p) => p.startsWith(rel + '/'));
+      r.classList.toggle('changed', !!ch[rel]);
+      r.classList.toggle('active-work', !!act);
+      r.classList.toggle('active-edit', act?.mode === 'edit');
+      r.classList.toggle('active-parent', !!isParent);
+    });
   }
   let treeRefreshTimer = null;
   function refreshTreeSoon() {
@@ -536,31 +692,114 @@ const Panels = (() => {
     if (r.error) toast(r.error);
   }
 
-  // ---------- inspector ----------
+  // ---------- inspector & stage ----------
+  const STAGE_TABS = new Set(['browser', 'map', 'terminal', 'changes']);
+  function renderStageHeader(activeStage) {
+    const st = $('#stageTabs');
+    const UI = window.DROPsUI;
+    if (st && UI?.SegmentedControl && !st.dataset.built) {
+      st.dataset.built = '1';
+      st.appendChild(UI.SegmentedControl({
+        activeId: activeStage || 'browser',
+        items: [
+          { id: 'browser', label: 'Preview', icon: 'globe' },
+          { id: 'map', label: 'Code map', icon: 'codeMap' },
+          { id: 'terminal', label: 'Terminal', icon: 'terminal' },
+          { id: 'changes', label: 'Changes', icon: 'changes' },
+        ],
+        onChange: (id) => switchTab(id, { auto: false }),
+      }));
+    } else if (st) {
+      for (const b of st.querySelectorAll('.ui-seg-btn')) {
+        const on = b.dataset.seg === activeStage;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    const meta = $('#stageMeta');
+    if (!meta) return;
+    meta.innerHTML = '';
+    const v = currentView();
+    if (activeStage === 'browser') {
+      const mkBtn = (ic, label, sel) => {
+        const b = h('button', 'ui-icon-btn stage-act-btn');
+        b.type = 'button';
+        b.title = label;
+        b.setAttribute('aria-label', label);
+        b.innerHTML = icon(ic, 'xs');
+        b.onclick = () => $(sel)?.click();
+        return b;
+      };
+      meta.append(
+        mkBtn('arrowLeft', 'Back', '#browserBody .bp-btn[data-act="back"]'),
+        mkBtn('arrowRight', 'Forward', '#browserBody .bp-btn[data-act="forward"]')
+      );
+      const urlInp = h('input', 'stage-url-input t-mono');
+      urlInp.type = 'text';
+      urlInp.placeholder = 'Enter URL (e.g. http://localhost:3000)';
+      const rawUrl = v?.browserFrame?.url || '';
+      urlInp.value = rawUrl === 'about:blank' ? '' : rawUrl;
+      urlInp.setAttribute('aria-label', 'Preview URL');
+      urlInp.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        const addr = $('#browserBody .bp-addr');
+        if (addr) {
+          addr.value = urlInp.value.trim();
+          addr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        }
+      };
+      meta.append(
+        urlInp,
+        mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]'),
+        mkBtn('history', 'Action history', '#browserBody .bp-hist-btn'),
+        mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
+        mkBtn('maximize', 'Expand browser stage', '#browserBody .bp-wide-btn')
+      );
+    } else if (activeStage === 'changes') {
+      const ch = v?.data.changes || {};
+      const keys = Object.keys(ch);
+      if (keys.length) {
+        let a = 0, d = 0;
+        for (const k of keys) { a += Number(ch[k].added) || 0; d += Number(ch[k].removed) || 0; }
+        meta.textContent = `${keys.length} file${keys.length === 1 ? '' : 's'} · +${a} -${d}`;
+      }
+    }
+  }
+
   function switchTab(name, opts = {}) {
-    if (!opts.auto) {
-      S.userInspLock = true;
-      S.userClosedInsp = false;
-      if (S.lens === 'focus' || S.lens === 'mission') setLens('default');
-    } else if (S.lens === 'focus' || S.lens === 'mission') {
-      return;
+    const isStage = STAGE_TABS.has(name);
+    if (isStage) {
+      if (!opts.auto) {
+        S.stageUserClickedAt = Date.now();
+        S.userInspLock = true;
+      } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
+        return;
+      }
+      S.activeStageTab = name;
+      renderStageHeader(name);
+      $$('#stageBody > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
+      const pill = $('#stageOverlayPill');
+      if (pill) {
+        const v = currentView();
+        const showPill = name === 'browser' && v?.busy && v?.workLabel;
+        pill.hidden = !showPill;
+        if (showPill && window.DROPsUI?.StatusText) {
+          pill.innerHTML = '';
+          pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs is ${v.workLabel.toLowerCase()}` }));
+        }
+      }
+    } else {
+      if (!opts.auto) {
+        S.userInspLock = true;
+        S.userClosedInsp = false;
+      }
+      $$('#inspTabs button').forEach((b) => {
+        const on = b.dataset.tab === name;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      $$('#inspector > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     }
-    const body = $('#body');
-    body.classList.remove('no-insp');
-    body.classList.toggle('browser-stage', name === 'browser');
-    if (name !== 'browser') {
-      body.classList.remove('browser-wide');
-      const wb = $('.bp-wide-btn');
-      if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = 'Expand browser stage'; wb.setAttribute('aria-label', wb.title); }
-    }
-    if (window.innerWidth <= 1280) body.classList.add('force-insp');
-    $('#inspToggle')?.classList.add('on');
-    $$('#inspTabs button').forEach((b) => {
-      const on = b.dataset.tab === name;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    $$('.tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
     const bKey = currentView()?.data?.projectDir || S.project || 'default';
     if (name === 'browser') {
       const bd = $('#browserBadge'); if (bd) bd.hidden = true;
@@ -576,48 +815,82 @@ const Panels = (() => {
     if (name === 'map') renderMap();
     if (name === 'problems') renderProblems();
   }
+
   async function renderProblems() {
     const box = $('#problemsBody');
     if (!box) return;
     box.innerHTML = '';
     const head = h('div', 'prob-head');
     const summary = h('span', 'muted', S.project ? 'TypeScript / JS diagnostics' : 'Open a project first.');
+    const acts = h('div', 'prob-head-acts');
+    const sendAllBtn = h('button', 'btn sm primary', 'Send to Agent');
+    sendAllBtn.hidden = true;
     const btn = h('button', 'btn sm', 'Run Check');
-    head.append(summary, btn);
+    acts.append(sendAllBtn, btn);
+    head.append(summary, acts);
     box.appendChild(head);
     const list = h('div', 'prob-list');
     box.appendChild(list);
+    let lastDiags = [];
+    const sendToAgent = (items) => {
+      if (!items.length) return;
+      const body = items.slice(0, 25).join('\n');
+      const prompt = `Fix these TypeScript / JS diagnostics found in the Problems panel and verify the fix:\n\n\`\`\`\n${body}\n\`\`\``;
+      sendText(prompt);
+    };
+    sendAllBtn.onclick = () => sendToAgent(lastDiags);
     const run = async () => {
-      if (!S.project) return;
+      if (!S.project || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Checking…';
+      sendAllBtn.hidden = true;
       summary.textContent = 'Checking project…';
       list.innerHTML = '';
-      const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
-      const lines = out.split(/\r?\n/).filter(Boolean);
-      const diags = lines.filter((l) => /^[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*error\s+TS\d+/.test(l));
-      const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
-        ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
-        : [];
-      for (const item of (Array.isArray(lspItems) ? lspItems : [])) {
-        diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
-      }
-      const badge = $('#problemsBadge');
-      if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
-      summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
-      if (!diags.length) {
-        list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
-        return;
-      }
-      for (const d of diags) {
-        const m1 = d.match(/^(.+?):(\d+)\s+—\s+(.+)$/);
-        const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
-        const file = m1 ? m1[1] : m2 ? m2[1] : '';
-        const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : 1;
-        const msg = m1 ? m1[3] : m2 ? m2[4] : d;
-        const row = h('button', 'prob-row');
-        row.type = 'button';
-        row.innerHTML = `<span class="prob-loc">${esc(file)}:${ln}</span><span class="prob-msg">${esc(msg)}</span>`;
-        if (file) row.onclick = () => Editor.openFile(file, ln);
-        list.appendChild(row);
+      try {
+        const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
+        const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const hasHeader = /^TypeScript diagnostics \(\d+\):$/i.test(lines[0] || '');
+        const bodyLines = hasHeader ? lines.slice(1) : lines;
+        const diags = hasHeader
+          ? bodyLines
+          : bodyLines.filter((l) => /^(?:[A-Za-z]:)?[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+/.test(l) || /^error\s+TS\d+/.test(l));
+        const lspItems = (S.openFile && typeof api.lspDiagnostics === 'function')
+          ? await api.lspDiagnostics(S.project, S.openFile).catch(() => [])
+          : [];
+        for (const item of (Array.isArray(lspItems) ? lspItems : [])) {
+          diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
+        }
+        lastDiags = diags;
+        const badge = $('#problemsBadge');
+        if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
+        summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
+        sendAllBtn.hidden = !diags.length;
+        if (!diags.length) {
+          list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
+          return;
+        }
+        for (const d of diags) {
+          const m1 = d.match(/^(.+?):(\d+)(?::\d+)?\s+(?:—|-)\s+(.+)$/);
+          const m2 = !m1 && d.match(/^(.+?)\((\d+),(\d+)\):\s*(.+)$/);
+          const m3 = !m1 && !m2 && d.match(/^((?:[A-Za-z]:)?[^:\n]+):(\d+)(?::\d+)?\s*(.+)$/);
+          const file = m1 ? m1[1] : m2 ? m2[1] : m3 ? m3[1] : '';
+          const ln = m1 ? Number(m1[2]) : m2 ? Number(m2[2]) : m3 ? Number(m3[2]) : 1;
+          const msg = m1 ? m1[3] : m2 ? m2[4] : m3 ? m3[3] : d;
+          const wrap = h('div', 'prob-item');
+          const row = h('button', 'prob-row');
+          row.type = 'button';
+          row.innerHTML = `${file ? `<span class="prob-loc">${esc(file)}:${ln}</span>` : ''}<span class="prob-msg">${esc(msg)}</span>`;
+          if (file) row.onclick = () => Editor.openFile(file, ln);
+          const fixBtn = h('button', 'btn sm prob-fix-btn', 'Fix');
+          fixBtn.type = 'button';
+          fixBtn.title = 'Send this problem to DROPs';
+          fixBtn.onclick = (e) => { e.stopPropagation(); sendToAgent([d]); };
+          wrap.append(row, fixBtn);
+          list.appendChild(wrap);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Check';
       }
     };
     btn.onclick = run;
@@ -782,7 +1055,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       b.onclick = onclick;
       list.appendChild(b);
     };
-    const hasModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
+    const hasModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' && !m.disabled && modelUsable(m));
     addRow(hasModel ? 'ok' : 'warn', 'Providers', hasModel ? 'Ready' : 'Configure', () => openSettings('providers'));
     if (S.project) {
       const chN = S.git?.isRepo ? S.git.files.length : 0;
@@ -1033,7 +1306,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const v = currentView();
     const ch = v?.data.changes || {};
     const keys = Object.keys(ch).sort();
-    $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length;
+    if ($('#changesBadge')) { $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length; }
+    if (S.activeStageTab === 'changes') renderStageHeader('changes');
     if (v?.data.worktree) {
       const wt = v.data.worktree;
       const card = h('div', 'wt-card');
@@ -1071,6 +1345,56 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       };
     }
     box.appendChild(head);
+    const split = h('div', 'changes-split');
+    const fileList = h('div', 'changes-files');
+    const diffPane = h('div', 'changes-diff-pane');
+    split.append(fileList, diffPane);
+    box.appendChild(split);
+
+    const loadDiffFor = async (file) => {
+      for (const b of fileList.querySelectorAll('.changes-file-btn')) b.classList.toggle('is-on', b.dataset.file === file);
+      diffPane.innerHTML = '';
+      const UI = window.DROPsUI;
+      if (!UI?.DiffView) return;
+      try {
+        const [baseText, curText] = await Promise.all([
+          api.baseline(v.id, file).catch(() => ''),
+          S.project ? api.readFile(S.project, file).catch(() => '') : Promise.resolve(''),
+        ]);
+        const bLines = String(baseText || '').split(/\r?\n/);
+        const cLines = String(curText || '').split(/\r?\n/);
+        const diffLines = [];
+        const max = Math.max(bLines.length, cLines.length);
+        for (let i = 0; i < max && diffLines.length < 180; i++) {
+          const bl = bLines[i], cl = cLines[i];
+          if (bl === cl) {
+            if (diffLines.length && diffLines[diffLines.length - 1].type !== 'ctx') diffLines.push({ ln: i + 1, type: 'ctx', text: cl || '' });
+          } else {
+            if (bl !== undefined) diffLines.push({ ln: i + 1, type: 'del', text: bl });
+            if (cl !== undefined) diffLines.push({ ln: i + 1, type: 'add', text: cl });
+          }
+        }
+        diffPane.appendChild(UI.DiffView({ lines: diffLines.length ? diffLines : [{ ln: 1, type: 'ctx', text: '(empty diff)' }] }));
+      } catch {
+        diffPane.appendChild(h('div', 'empty', 'Could not load diff.'));
+      }
+    };
+
+    keys.forEach((k, idx) => {
+      const c = ch[k];
+      const fb = h('button', 'changes-file-btn' + (idx === 0 ? ' is-on' : ''));
+      fb.type = 'button';
+      fb.dataset.file = k;
+      fb.innerHTML = `<span class="truncate"></span><span class="t-meta">+${Number(c.added) || 0}</span>`;
+      fb.querySelector('.truncate').textContent = baseName(k);
+      fb.title = k;
+      fb.onclick = () => loadDiffFor(k);
+      fileList.appendChild(fb);
+    });
+    if (keys.length) loadDiffFor(keys[0]);
+    return;
+  }
+  function _unusedChangesRows(v, ch, keys, box) {
     for (const k of keys) {
       const c = ch[k];
       const r = h('div', 'row');
@@ -1170,21 +1494,54 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermStarting = null;
 
   function xtermTheme(mode = S.theme || 'dark') {
-    return mode === 'light'
-      ? {
-          background: '#f8fafc',
-          foreground: '#0f172a',
-          cursor: '#0b57d0',
-          cursorAccent: '#ffffff',
-          selectionBackground: 'rgba(11, 87, 208, 0.18)',
-        }
-      : {
-          background: '#0b0c0f',
-          foreground: '#e2e8f0',
-          cursor: '#58a6ff',
-          cursorAccent: '#0b0c0f',
-          selectionBackground: 'rgba(88, 166, 255, 0.24)',
-        };
+    if (mode === 'light') {
+      return {
+        background: '#ffffff',
+        foreground: '#1d1d1f',
+        cursor: '#1d1d1f',
+        cursorAccent: '#ffffff',
+        selectionBackground: 'rgba(0, 0, 0, 0.12)',
+        black: '#1d1d1f',
+        red: '#6e6e73',
+        green: '#1d1d1f',
+        yellow: '#6e6e73',
+        blue: '#6e6e73',
+        magenta: '#6e6e73',
+        cyan: '#1d1d1f',
+        white: '#6e6e73',
+        brightBlack: '#86868b',
+        brightRed: '#1d1d1f',
+        brightGreen: '#1d1d1f',
+        brightYellow: '#1d1d1f',
+        brightBlue: '#1d1d1f',
+        brightMagenta: '#1d1d1f',
+        brightCyan: '#1d1d1f',
+        brightWhite: '#1d1d1f',
+      };
+    }
+    return {
+      background: '#000000',
+      foreground: '#f5f5f7',
+      cursor: '#f5f5f7',
+      cursorAccent: '#000000',
+      selectionBackground: 'rgba(255, 255, 255, 0.14)',
+      black: '#000000',
+      red: '#a1a1a6',
+      green: '#f5f5f7',
+      yellow: '#a1a1a6',
+      blue: '#a1a1a6',
+      magenta: '#a1a1a6',
+      cyan: '#f5f5f7',
+      white: '#f5f5f7',
+      brightBlack: '#6e6e73',
+      brightRed: '#f5f5f7',
+      brightGreen: '#f5f5f7',
+      brightYellow: '#f5f5f7',
+      brightBlue: '#f5f5f7',
+      brightMagenta: '#f5f5f7',
+      brightCyan: '#f5f5f7',
+      brightWhite: '#ffffff',
+    };
   }
 
   function syncTermTheme(mode = S.theme || 'dark') {
@@ -1250,7 +1607,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const v = currentView();
     const procs = v ? [...v.procs.values()] : [];
     const running = procs.filter((p) => p.running).length;
-    $('#procBadge').hidden = !running; $('#procBadge').textContent = running;
+    if ($('#procBadge')) { $('#procBadge').hidden = !running; $('#procBadge').textContent = running; }
     for (const p of procs.slice().reverse()) {
       const d = h('div', 'proc'); d.dataset.id = p.id;
       const head = h('div', 'proc-head');
@@ -1496,8 +1853,41 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 
   // ---------- status bar ----------
   function renderStatus() {
-    const sb = $('#statusbar');
+    const sr = $('#statusRight');
     const v = currentView();
+    if (sr && window.DROPsUI?.StatusText) {
+      sr.innerHTML = '';
+      if (v) {
+        const waiting = !!(v.waiting?.size);
+        const isPlanning = v.busy && (v.data?.mode === 'plan' || v.workLabel === 'Planning' || v.workLabel === 'Plan');
+        const hasMsgs = !!(v.data?.messages?.length || v.data?.archive?.length);
+        const stateText = waiting
+          ? 'Needs approval'
+          : isPlanning
+            ? 'Planning'
+            : v.busy
+              ? 'Working'
+              : v.lastAborted
+                ? 'Stopped'
+                : v.lastError
+                  ? 'Error'
+                  : hasMsgs
+                    ? 'Done'
+                    : 'Idle';
+        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText }));
+      }
+    }
+    const pill = $('#stageOverlayPill');
+    if (pill) {
+      const showPill = S.activeStageTab === 'browser' && v?.busy && v?.workLabel;
+      pill.hidden = !showPill;
+      if (showPill && window.DROPsUI?.StatusText) {
+        pill.innerHTML = '';
+        pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs · ${v.workLabel}` }));
+      }
+    }
+    const sb = $('#statusbar');
+    if (!sb) return;
     const o = currentOpts();
     const u = v?.data.usage;
     const running = v ? [...v.procs.values()].filter((p) => p.running).length : 0;
@@ -1884,83 +2274,84 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   // ---------- hero (home) ----------
-  const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
+  const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning.' : hr < 18 ? 'Good afternoon.' : 'Good evening.'; };
   function renderHero() {
-    const el = $('#hero'); el.innerHTML = '';
-    const name = S.project ? baseName(S.project) : '';
-    const top = h('div', 'hero-top');
-    top.insertAdjacentHTML('beforeend', `<div class="hero-emblem" aria-hidden="true"><svg class="hero-mark" viewBox="0 0 24 24"><path d="M12 2.6c-.3 0-.6.15-.8.4C9.4 5.3 5.6 10.2 5.6 14a6.4 6.4 0 0 0 12.8 0c0-3.8-3.8-8.7-5.6-11-.2-.25-.5-.4-.8-.4Z" fill="var(--accent)"/><path d="M9.2 14.6a2.9 2.9 0 0 0 2.6 2.8" stroke="var(--bg)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>`);
-    const titles = h('div', 'hero-titles');
-    titles.appendChild(h('div', 'hero-hello', S.project ? greeting() : 'Welcome to DROPs'));
-    titles.appendChild(h('h1', '', S.project ? `What should we build in ${name}?` : 'Your autonomous coding engineer'));
-    titles.appendChild(h('p', '', S.project ? 'Describe it in plain words. DROPs plans, writes the code, runs it, checks it in a real browser, and saves a checkpoint before every change.' : 'Open a project folder and tell DROPs what you want. It plans, codes, tests and checks its own work.'));
-    top.appendChild(titles);
-    el.appendChild(top);
-
-    const hasUsableModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
-    const acts = h('div', 'hero-actions');
-    if (!hasUsableModel) { const b = h('button', 'btn primary'); b.innerHTML = icon('key', 'sm') + 'Configure AI provider'; b.onclick = () => openSettings('providers'); acts.appendChild(b); }
-    if (!S.project) { const b = h('button', hasUsableModel ? 'btn primary' : 'btn'); b.innerHTML = icon('folderOpen', 'sm') + 'Open project folder'; b.onclick = pickProject; acts.appendChild(b); }
-    if (acts.childElementCount) el.appendChild(acts);
-
-    if (S.project) {
-      // Pick up where you left off.
-      const mine = S.sessions
-        .filter((s) => s.projectDir === S.project)
-        .map((s) => { const live = S.views.get(s.id)?.data; return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost } : s; })
-        .sort((a, b) => b.updated - a.updated);
-      if (mine.length) {
-        const last = mine[0];
-        const cont = h('button', 'continue-card');
-        cont.innerHTML = `<span class="cc-icon">${icon('history')}</span><span class="cc-body"><span class="cc-label">Continue where you left off · <span class="cc-when"></span></span><span class="cc-title"></span></span><span class="cc-go">Open ${icon('chevronRight', 'xs')}</span>`;
-        $('.cc-title', cont).textContent = last.title || 'Untitled session';
-        $('.cc-when', cont).textContent = timeAgo(last.updated);
-        cont.onclick = () => openSession(last.id);
-        el.appendChild(cont);
-        const week = mine.filter((s) => Date.now() - s.updated < 7 * 86400000).length;
-        const spent = mine.reduce((sum, s) => sum + (s.cost || 0), 0);
-        const meta = h('div', 'hero-meta');
-        const part = (t) => meta.appendChild(h('span', '', t));
-        part(`${mine.length} session${mine.length === 1 ? '' : 's'}`);
-        if (week) part(`${week} this week`);
-        if (spent) part(`${fmtCost(spent)} spent`);
-        el.appendChild(meta);
-      }
-
-      // Quick starts: short, one click.
-      el.appendChild(h('div', 'group-label hero-label', 'Start with'));
-      const chips = h('div', 'chips');
-      const items = [
-        ...(S.git?.files?.length ? [['diff', `Review ${S.git.files.length} uncommitted change${S.git.files.length > 1 ? 's' : ''}`, '/review']] : []),
-        ['globe', 'Build a web page and check it in the browser', 'Build a simple, good-looking landing page for this project, run it, open it in the browser tool, and fix anything that looks broken.'],
-        ['bug', 'Find and fix bugs', 'Find the most likely bugs in this project (read the code, run the tests/build), fix them, and verify each fix.'],
-        ['flask', 'Run tests and fix failures', '/test'],
-        ['compass', 'Explain this codebase', '/explain'],
-      ];
-      for (const [ic, t, prompt] of items.slice(0, 4)) {
-        const c = h('button', 'chip'); c.innerHTML = `${icon(ic, 'sm')}<span></span>`; $('span', c).textContent = t;
-        c.onclick = () => { if (prompt.startsWith('/')) sendText(prompt); else { $('#input').value = prompt; autosize(); updateComposer(); $('#input').focus(); } };
-        chips.appendChild(c);
-      }
-      el.appendChild(chips);
-    } else {
-      const sc = h('div', 'hero-showcase');
-      for (const [ic, title, desc] of [
-        ['shield', 'Checkpointed edits', 'Every turn snapshots touched files so you can rewind anytime.'],
-        ['globe', 'Live Browser & QA', 'Runs your app, inspects real screens, and verifies fixes.'],
-        ['network', 'Code Map & Worktrees', 'See module blast radius live or spawn parallel branches.'],
-      ]) {
-        const c = h('div', 'hs-card');
-        c.innerHTML = `${icon(ic, 'sm')}<div><b></b><span></span></div>`;
-        $('b', c).textContent = title;
-        $('span', c).textContent = desc;
-        sc.appendChild(c);
-      }
-      el.appendChild(sc);
-      const keys = h('div', 'hero-keys');
-      keys.innerHTML = '<span><kbd>Ctrl O</kbd> Open folder</span><span><kbd>Ctrl K</kbd> Command palette</span><span><kbd>Ctrl ,</kbd> Settings</span>';
-      el.appendChild(keys);
+    const el = $('#hero');
+    if (!el) return;
+    el.innerHTML = '';
+    const UI = window.DROPsUI;
+    if (UI?.DropletOrb) {
+      const slot = h('div', 'hero-orb-slot');
+      const focused = document.activeElement === $('#input');
+      const orb = UI.DropletOrb({ size: 'hero', state: focused ? 'listening' : 'idle' });
+      orb.id = 'heroOrb';
+      slot.appendChild(orb);
+      el.appendChild(slot);
     }
+    el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
+
+    const hs = $('#homeStatus');
+    if (hs && UI?.StatusText) {
+      hs.innerHTML = '';
+      hs.appendChild(UI.StatusText({ working: false, text: `Idle · ${fmtCost(0)}` }));
+    }
+    const hc = $('#homeContinue');
+    if (hc) {
+      hc.innerHTML = '';
+      const mine = (S.sessions || [])
+        .filter((s) => !S.project || s.projectDir === S.project)
+        .map((s) => { const live = S.views.get(s.id)?.data; return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0) } : s; })
+        .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      if (mine.length && UI?.TextButton) {
+        const last = mine[0];
+        const age = shortAge(last.updated);
+        const btn = UI.TextButton({
+          text: '',
+          trailingIcon: 'arrowRight',
+          onClick: () => openSession(last.id),
+        });
+        const span = btn.querySelector('span');
+        if (span) span.innerHTML = `Continue <span class="hc-title">${esc(last.title || 'Untitled')}</span> ${esc(age)}`;
+        hc.appendChild(btn);
+      }
+    }
+    const hd = $('#homeDock');
+    if (hd && UI?.IconButton) {
+      const openStageFromHome = (tab) => {
+        document.body.classList.remove('is-home');
+        if ($('#hero')) $('#hero').hidden = true;
+        switchTab(tab, { auto: false });
+      };
+      hd.innerHTML = '';
+      hd.append(
+        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => openStageFromHome('map') }),
+        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => openStageFromHome('browser') }),
+        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => openStageFromHome('terminal') }),
+        UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
+      );
+    }
+    const hm = $('#homeModelBtn');
+    if (hm) {
+      const mId = $('#modelSel')?.value || 'auto';
+      const mObj = S.info?.models?.find((m) => m.id === mId);
+      hm.textContent = mId === 'auto' ? 'Auto · cost-optimized' : (mObj?.label || mId);
+      hm.onclick = () => window.openModelMenu?.(hm);
+    }
+    const hmd = $('#homeModeBtn');
+    if (hmd) {
+      const modeVal = S.settings?.mode || 'ask';
+      const effVal = S.settings?.effort || 'high';
+      hmd.textContent = `${modeVal.charAt(0).toUpperCase() + modeVal.slice(1)} · ${effVal}`;
+      hmd.onclick = () => window.openOptsMenu?.(hmd);
+    }
+    return;
+  }
+  // Legacy unused tail kept commented-free:
+  function _unusedHeroTail() {
+    const el = $('#hero');
+    const name = S.project ? baseName(S.project) : '';
+    const hasUsableModel = !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
+    if (!hasUsableModel || !name) return;
 
     const recent = (S.settings.recentProjects || []).filter((p) => p !== S.project).slice(0, 4);
     if (recent.length) {
@@ -2080,14 +2471,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
+window.Panels = Panels;
 
 // ---------- theme ----------
 function applyThemeAttr(t) {
   S.theme = t;
   document.documentElement.dataset.theme = t;
-  $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
+  if ($('#themeBtn')) $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
   Editor.setTheme(t);
   Panels.syncTermTheme?.(t);
   Panels.renderStatus();

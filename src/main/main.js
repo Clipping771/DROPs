@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const brand = require('./brand');
 if (process.platform === 'win32') app.setAppUserModelId('dev.drops.agent');
+// Suppress noisy Chromium internal C++ stderr logs (e.g. chunked_data_pipe_upload_data_stream, gpu_disk_cache)
+// unless the user explicitly enables Chromium logging.
+if (!process.argv.includes('--enable-logging')) app.commandLine.appendSwitch('log-level', '3');
 // Settings, saved keys and sessions: keep using the existing H2O folder after the rename to DROPs.
 app.setPath('userData', brand.appDataDir());
 const isSmokeTest = process.argv.includes('--smoke-test') || brand.env('SMOKE_TEST') === '1';
@@ -190,14 +193,14 @@ const taskManager = getTaskManager({
 });
 
 // ---------- theme ----------
-const OVERLAY = { dark: { color: '#0b0c0f', symbolColor: '#c4c7c5' }, light: { color: '#f3f4f6', symbolColor: '#4b5563' } };
+const OVERLAY = { dark: { color: '#000000', symbolColor: '#f5f5f7' }, light: { color: '#f5f5f7', symbolColor: '#1d1d1f' } };
 function effectiveTheme() { return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'; }
 function applyTheme(mode) {
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
   const t = effectiveTheme();
   browser.setColorScheme(t);
   if (win && !win.isDestroyed()) {
-    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 44 }); } catch { /* not supported */ } }
+    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 52 }); } catch { /* not supported */ } }
     win.setBackgroundColor(OVERLAY[t].color);
   }
   return t;
@@ -209,11 +212,85 @@ function resolveAssetPath(filename) {
   if (unpacked !== base && fs.existsSync(unpacked)) return unpacked;
   return base;
 }
+function ensureStableWindowsIconPath() {
+  const srcIco = resolveAssetPath('icon.ico');
+  if (!fs.existsSync(srcIco)) return null;
+  try {
+    const destDir = app.getPath('userData');
+    fs.mkdirSync(destDir, { recursive: true });
+    const stableIco = path.join(destDir, 'icon.ico');
+    const srcBuf = fs.readFileSync(srcIco);
+    let needsCopy = !fs.existsSync(stableIco);
+    if (!needsCopy) {
+      try {
+        const curBuf = fs.readFileSync(stableIco);
+        needsCopy = !curBuf.equals(srcBuf);
+      } catch { needsCopy = true; }
+    }
+    if (needsCopy) fs.writeFileSync(stableIco, srcBuf);
+    return stableIco;
+  } catch {
+    return srcIco;
+  }
+}
+function healWindowsShortcuts(stableIco) {
+  if (process.platform !== 'win32' || !stableIco || typeof shell.readShortcutLink !== 'function') return;
+  const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const appData = process.env.APPDATA || app.getPath('appData');
+  const tempPrefix = ( path.resolve(app.getPath('temp')) + path.sep ).toLowerCase();
+  const isTempPath = (p) => !!p && path.resolve(p).toLowerCase().startsWith(tempPrefix);
+  const candidates = [
+    path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk'),
+    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'DROPs.lnk'),
+  ];
+  for (const lnkPath of candidates) {
+    if (!fs.existsSync(lnkPath)) continue;
+    try {
+      const info = shell.readShortcutLink(lnkPath);
+      const targetBad = !info.target || !fs.existsSync(info.target) || (isTempPath(info.target) && !isTempPath(exeTarget));
+      const iconBad = !info.icon || info.icon === ',0' || isTempPath(info.icon) || !fs.existsSync(info.icon)
+        || path.resolve(info.icon).toLowerCase() !== path.resolve(stableIco).toLowerCase();
+      if (targetBad || iconBad || info.appUserModelId !== 'dev.drops.agent') {
+        const nextTarget = targetBad ? exeTarget : info.target;
+        shell.writeShortcutLink(lnkPath, 'replace', {
+          target: nextTarget,
+          cwd: path.dirname(nextTarget),
+          args: targetBad ? (app.isPackaged ? '' : `"${path.resolve(__dirname, '..', '..')}"`) : (info.args || ''),
+          description: info.description || 'DROPs',
+          icon: stableIco,
+          iconIndex: 0,
+          appUserModelId: 'dev.drops.agent',
+        });
+      }
+    } catch { /* ignore locked shortcut */ }
+  }
+}
+function applyWindowsTaskbarDetails(targetWin, stableIco, winIcon) {
+  if (process.platform !== 'win32' || !targetWin || targetWin.isDestroyed()) return;
+  try {
+    if (stableIco) {
+      const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      const relaunchCommand = app.isPackaged
+        ? `"${exeTarget}"`
+        : `"${process.execPath}" "${path.resolve(__dirname, '..', '..')}"`;
+      targetWin.setAppDetails({
+        appId: 'dev.drops.agent',
+        appIconPath: stableIco,
+        appIconIndex: 0,
+        relaunchCommand,
+        relaunchDisplayName: 'DROPs',
+      });
+    }
+  } catch { /* ignore */ }
+  if (winIcon) {
+    try { targetWin.setIcon(winIcon); } catch { /* ignore */ }
+  }
+}
 function resolveWindowIcon() {
   const candidates = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png'];
   for (const name of candidates) {
-    const p = resolveAssetPath(name);
-    if (!fs.existsSync(p)) continue;
+    const p = (process.platform === 'win32' && name === 'icon.ico' && ensureStableWindowsIconPath()) || resolveAssetPath(name);
+    if (!p || !fs.existsSync(p)) continue;
     const img = nativeImage.createFromPath(p);
     if (!img.isEmpty()) return img;
   }
@@ -226,24 +303,27 @@ function createWindow() {
   const t = effectiveTheme();
   browser.setColorScheme(t);
   const bounds = savedBounds();
+  const stableIco = process.platform === 'win32' ? ensureStableWindowsIconPath() : null;
+  if (stableIco) healWindowsShortcuts(stableIco);
   const winIcon = resolveWindowIcon();
   win = new BrowserWindow({
-    width: 1560, height: 960, ...bounds.rect, minWidth: 1040, minHeight: 640,
+    width: 1560, height: 960, ...bounds.rect, minWidth: 1100, minHeight: 640,
     backgroundColor: OVERLAY[t].color,
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
     // macOS keeps its native traffic lights; Windows/Linux draw caption buttons over our title bar.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 44 } }),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 52 } }),
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
-  if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
+  applyWindowsTaskbarDetails(win, stableIco, winIcon);
   win.removeMenu();
   win.once('ready-to-show', () => {
     if (bounds.maximized) win.maximize();
     if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) {
+      applyWindowsTaskbarDetails(win, stableIco, winIcon);
       win.show();
-      if (process.platform === 'win32' && winIcon) { try { win.setIcon(winIcon); } catch { /* ignore */ } }
+      applyWindowsTaskbarDetails(win, stableIco, winIcon);
     }
   });
   trackBounds(win);
@@ -469,12 +549,16 @@ handle('app:info', async () => {
   const gem = (await getGeminiModels()).map((m) => ({ ...m, provider: 'Gemini' }));
   const local = (await getOllamaModels()).map((m) => ({ ...m, provider: 'Local (Ollama)' }));
   const hasRealLocal = local.some((m) => m.id && !m.id.startsWith('__'));
-  const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal) ? [{ id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' }] : [];
+  const other = await getOaiModels(s);
+  const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__'));
+  const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal || hasRealOai) ? [
+    { id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' },
+    { id: 'fusion', label: 'Fusion (multi-model router)', provider: 'Auto' },
+  ] : [];
   // Keep the Local group visible with a status line, so users know why it's empty and how to fix it.
   if (!local.length && OLLAMA_HINT[ollamaState]) local.push({ id: '__ollama:' + ollamaState, label: OLLAMA_HINT[ollamaState], provider: 'Local (Ollama)', disabled: ollamaState !== 'stopped', action: ollamaState === 'stopped' ? 'start-ollama' : null });
   else if (local.length && local.every((m) => m.cloud)) local.push({ id: '__ollama:onlycloud', label: 'Only cloud models installed — download a free local model in Settings', provider: 'Local (Ollama)', disabled: true });
-  const other = await getOaiModels(s);
-  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
+  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });
 
@@ -486,15 +570,19 @@ async function oaiModelsFor(pid, s, force) {
   if (!force && hit && Date.now() - hit.at < (hit.error ? 15000 : 300000)) return hit;
   let entry;
   try { entry = { at: Date.now(), models: await oai.listModels(pid, s, (id) => store.getProviderKey(id)), error: null }; }
-  catch (e) { const f = oai.friendly(e, pid + ':?'); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
+  catch (e) { const f = oai.friendly(e, pid + ':?', s); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
   oaiCache.delete(pid);
   oaiCache.set(pid, entry);
   while (oaiCache.size > MAX_OAI_CACHE) oaiCache.delete(oaiCache.keys().next().value);
   return entry;
 }
 async function getOaiModels(s) {
-  const lists = await Promise.all(Object.entries(oai.PROVIDERS).filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
-    const label = pid === 'custom' ? (s.customLabel || 'Custom') : p.label;
+  const entries = [
+    ...Object.entries(oai.PROVIDERS),
+    ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => [cp.id, cp]),
+  ];
+  const lists = await Promise.all(entries.filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
+    const label = pid === 'custom' ? (s.customLabel || 'Custom') : (p.label || 'Custom');
     const r = await oaiModelsFor(pid, s);
     if (r.error) return [{ id: `__${pid}:error`, label: r.error.slice(0, 110), provider: label, disabled: true }];
     return r.models.map((m) => ({ ...m, provider: label }));
@@ -505,7 +593,13 @@ handle('provider:test', async (pid) => {
   const r = await oaiModelsFor(pid, store.getSettings(), true);
   return r.error ? { ok: false, error: r.error } : { ok: true, detail: `${r.models.length} models available` };
 });
-handle('provider:list', () => Object.entries(oai.PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })));
+handle('provider:list', () => {
+  const s = store.getSettings();
+  return [
+    ...Object.entries(oai.PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })),
+    ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => ({ id: cp.id, label: cp.label || 'Custom', keyUrl: null, noKey: false, custom: true, dynamic: true, baseURL: cp.baseURL || '', models: cp.models || [] })),
+  ];
+});
 
 // Ollama model downloads with progress events.
 handle('ollama:recommended', () => ({ models: ollama.RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
@@ -559,6 +653,14 @@ handle('lessons:add', (text) => {
   } catch (e) { return { error: e.message }; }
 });
 handle('lessons:remove', (text) => require('./lessons').remove(String(text || '')));
+handle('contracts:verify', (root, files) => require('./contracts').verifyFiles(projectRoot(root || currentProject), files || []));
+handle('redteam:attack', (root, files) => require('./redteam').attackFiles(projectRoot(root || currentProject), files || []));
+handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChain(projectRoot(root || currentProject), query));
+handle('swarm:run', (root, url, opts = {}) => require('./user-swarm').runUserSwarm(url, { ...opts, projectDir: projectRoot(root || currentProject) }));
+handle('timeline:list', (root) => require('./timeline').listSnapshots(projectRoot(root || currentProject)));
+handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnapshots(projectRoot(root || currentProject), idA, idB));
+handle('dream:run', (root, opts = {}) => require('./dream').runDreamCycle(projectRoot(root || currentProject), opts || {}));
+handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
 handle('mcp:trustProject', async () => { if (!currentProject) return { error: 'No project open.' }; trustProject(currentProject, projectServers(currentProject)); return syncMcp(); });
 handle('theme:set', (mode) => { store.setSettings({ theme: mode }); return applyTheme(mode); });
 handle('settings:testKey', async (provider) => {
@@ -729,8 +831,8 @@ handle('codegraph:map', (root, touched) => {
   try { return require('./codegraph').graphMap(projectRoot(root), Array.isArray(touched) ? touched.slice(0, 200).map(String) : []); }
   catch { return { totalFiles: 0, nodes: [], edges: [], blastRadius: [] }; }
 });
-handle('codegraph:typeCheck', (root) => {
-  try { return require('./codegraph').typeCheck(projectRoot(root)); }
+handle('codegraph:typeCheck', async (root) => {
+  try { return await require('./codegraph').typeCheckAsync(projectRoot(root)); }
   catch (e) { return `Type check failed: ${e.message}`; }
 });
 handle('codegraph:semanticSearch', (root, query, limit) => {
@@ -903,7 +1005,15 @@ handle('session:revert', async (id, rel) => { try { return { ok: await getAgent(
 handle('diff:applyHunk', async (root, payload = {}) => {
   try {
     const proj = projectRoot(root || currentProject);
-    return await require('../shared/diff-hunks').applyDiffHunkOnDisk({
+    const diffHunks = require('../shared/diff-hunks');
+    let targetHunk = null;
+    if ((payload.action === 'accept' || payload.action === 'reject') && typeof payload.hunkIndex === 'number') {
+      try {
+        const computed = diffHunks.computeHunks(String(payload.originalText ?? ''), String(payload.expectedModifiedText ?? ''));
+        targetHunk = computed[payload.hunkIndex] || null;
+      } catch { /* best-effort taste capture */ }
+    }
+    const res = await diffHunks.applyDiffHunkOnDisk({
       root: proj,
       rel: payload.rel,
       originalText: payload.originalText,
@@ -911,6 +1021,10 @@ handle('diff:applyHunk', async (root, payload = {}) => {
       hunkIndex: payload.hunkIndex,
       action: payload.action,
     });
+    if (res?.ok && targetHunk && store.getSettings().lessons !== false) {
+      try { require('./lessons').recordDiffDecision({ rel: payload.rel, action: payload.action, hunk: targetHunk }); } catch { /* best-effort */ }
+    }
+    return res;
   } catch (e) {
     return { error: e.message, code: e.code || 'EDIFFHUNK' };
   }
@@ -1145,6 +1259,20 @@ app.whenReady().then(() => syncMcp().catch(() => {}));
 app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
+// Night-Shift Dream Mode: when a project is open and no agent is busy, consolidate lessons/contracts every 6h.
+app.whenReady().then(() => {
+  const timer = setInterval(() => {
+    try {
+      if (!currentProject || quitting) return;
+      if ([...agents.values()].some((a) => a.busy)) return;
+      const dream = require('./dream');
+      const prev = dream.latestBrief(currentProject);
+      if (prev && Date.now() - (prev.ts || 0) < 6 * 3600_000) return;
+      dream.runDreamCycle(currentProject, {}).catch(() => {});
+    } catch { /* best-effort */ }
+  }, 30 * 60_000);
+  timer.unref?.();
+});
 
 // ---------- crash reports & structured diagnostics ----------
 const logger = require('./logger');

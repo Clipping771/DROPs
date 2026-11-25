@@ -155,6 +155,8 @@ function summarize(name, input = {}) {
   if (name === 'process_output' || name === 'stop_process') return input.id;
   if (name === 'task') return input.description;
   if (name === 'remember') return input.note;
+  if (name === 'browser') return [input.action, input.url || input.target || input.key || ''].filter(Boolean).join(' ');
+  if (name === 'app') return [input.action, input.target || input.url || ''].filter(Boolean).join(' ');
   return input.path || '';
 }
 
@@ -172,6 +174,39 @@ function makeView(data) {
 }
 const currentView = () => S.views.get(S.current);
 
+function makeAssistantGroup(v, working = false) {
+  const row = h('div', 'agent-turn-row');
+  const orbWrap = h('div', 'agent-turn-orb');
+  if (window.DROPsUI?.DropletOrb) {
+    orbWrap.appendChild(window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' }));
+  }
+  const body = h('div', 'assistant agent-turn-body');
+  row.append(orbWrap, body);
+  place(v, row);
+  return body;
+}
+function friendlyErrorSummary(raw) {
+  const s = String(raw || '').trim();
+  const code = s.match(/\b(5\d{2}|429|401|403|404)\b/)?.[1];
+  if (code === '429') return 'The model service is busy right now (429). Please try again shortly.';
+  if (code === '401' || code === '403') return `Authentication failed (${code}). Check your API key in Settings.`;
+  if (code && code.startsWith('5')) return `The model service had a problem (${code}). Retried automatically.`;
+  if (/timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i.test(s)) return 'The connection timed out. Please try again.';
+  return 'Something went wrong while running this step.';
+}
+function emptyResponseEl(v) {
+  const box = h('div', 'empty-resp');
+  box.append(h('span', 'empty-resp-txt', 'No response from the model.'));
+  const retry = h('button', 'ui-text-btn empty-resp-retry', 'Retry');
+  retry.type = 'button';
+  retry.onclick = () => {
+    const users = [...v.el.querySelectorAll('.msg-user .bubble')];
+    const lastPrompt = users.length ? (users[users.length - 1].textContent || '').trim() : '';
+    if (lastPrompt) doSend(v, lastPrompt, []);
+  };
+  box.appendChild(retry);
+  return box;
+}
 function place(v, el) {
   if (v.working && v.working.parentElement === v.el) v.el.insertBefore(el, v.working);
   else v.el.appendChild(el);
@@ -185,9 +220,14 @@ function autoScroll(v, force) {
   updateFloatIsland();
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// A single falling water drop that lands in a small ripple.
+// A single falling water drop that lands in a small ripple (kept for chat working indicator).
 function waterOrbSVG(size = 22) {
   return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
+}
+// 9-box (3x3) wavy wind-ripple status indicator for the Planning/Running mission bar pill.
+function waveGridSVG(size = 16) {
+  const s = Math.max(9, Math.round(size * 0.68));
+  return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
 function setWorking(v, on, label = 'Working') {
   if (on) {
@@ -208,9 +248,15 @@ function setWorking(v, on, label = 'Working') {
   } else {
     clearInterval(v.workTimer); v.workTimer = null;
     if (v.working) v.working.remove();
+    v.activeFiles?.clear();
+    v.recentFiles?.clear();
+    if (S.current === v.id) Panels.refreshTreeMarks?.();
   }
+  const orbs = [...v.el.querySelectorAll('.droplet-orb.is-mini')];
+  orbs.forEach((o, idx) => o.setState?.(on && idx === orbs.length - 1 ? 'working' : 'idle'));
   if (S.current === v.id) {
     renderMissionBar(v);
+    Panels.renderStatus?.();
     updateFloatIsland();
     const stFloat = $('#browserBody .bp-stop-float'); if (stFloat) stFloat.hidden = !on;
     if (!on) { const cur = $('#browserBody .bp-agent-cursor'); if (cur) cur.hidden = true; }
@@ -237,7 +283,7 @@ function collectSessionSignals(v) {
   const reqs = v.data?.requirements || [];
   const lastM = v.data?.messages?.[v.data.messages.length - 1];
   const lastTxt = lastM && lastM.role === 'assistant' && Array.isArray(lastM.content) ? lastM.content.map((b) => b.text || '').join(' ') : '';
-  const failed = lastTxt.startsWith(STOPPED_BY_ERROR);
+  const failed = lastTxt.startsWith(STOPPED_BY_ERROR) || lastTxt.includes(INTERRUPTED) || !!v.lastAborted;
   const hasPlan = !!(v.data?.todos?.length || v.data?.plan?.goal || ['read_file', 'glob', 'grep', 'list_dir', 'todo_write'].some((n) => names.has(n)));
   const hasCode = !!(chKeys.length || ['write_file', 'edit_file', 'multi_edit'].some((n) => names.has(n)));
   const hasRun = ['shell', 'powershell', 'start_process'].some((n) => names.has(n));
@@ -281,7 +327,7 @@ function renderMissionBar(v) {
   const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
   const st = h('span', `mb-stage ${stCls}`);
   const lead = v.busy
-    ? waterOrbSVG(16)
+    ? ''
     : sig.failed
       ? '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
       : '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.3 4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -418,18 +464,19 @@ function renderHistory(v) {
         }
         return;
       }
-      if (!group) group = place(v, h('div', 'assistant'));
+      if (!group) group = makeAssistantGroup(v, false);
       for (const b of m.content || []) {
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
           if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', 'Stopped by an error: ' + b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
+          if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v)); continue; }
           const md = h('div', 'md'); renderMd(md, b.text, true); group.appendChild(md);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
           if (b.name === 'mark_chapter') { place(v, chapterEl(b.id, String(b.input?.title || 'Chapter'), String(b.input?.summary || ''))); group = null; continue; }
-          if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: b.input?.ask ? (b.input?.options || []).slice(0, 3) : [] }; continue; }
+          if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: (b.input?.options || []).slice(0, 3) }; continue; }
           const meta = d.toolMeta[b.id] || { status: 'done', input: b.input };
           const c = toolCard(v, b.id, b.name, group);
           v.lastCard = c;
@@ -495,8 +542,11 @@ function addRewind(v, wrap, turnIndex) {
 const STEP_KIND = (n) => (n === 'read_file' ? 'read' : n === 'list_dir' ? 'list' : ['glob', 'grep'].includes(n) ? 'search'
   : ['edit_file', 'multi_edit', 'write_file'].includes(n) ? 'edit' : isShellTool(n) || n === 'start_process' ? 'run'
     : n === 'fetch_url' || n === 'web_fetch' ? 'fetch' : n === 'web_search' ? 'web' : n === 'task' ? 'agent'
-      : n.startsWith('mcp__') ? 'mcp' : n === 'ask_user' ? 'ask' : n === 'remember' ? 'note'
-        : n === 'process_output' || n === 'stop_process' ? 'proc' : 'other');
+      : n === 'browser' ? 'browser' : n === 'app' ? 'app' : n === 'computer' ? 'computer'
+        : n === 'check_requirement' ? 'verify' : ['impact', 'find_breaking_change', 'audit'].includes(n) ? 'audit'
+          : n === 'skill' ? 'skill' : n === 'schedule' ? 'schedule'
+            : n.startsWith('mcp__') ? 'mcp' : n === 'ask_user' ? 'ask' : n === 'remember' ? 'note'
+              : n === 'process_output' || n === 'stop_process' ? 'proc' : 'other');
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 function stepsPhrase(cards, thought) {
   const by = {};
@@ -517,6 +567,13 @@ function stepsPhrase(cards, thought) {
   if (by.fetch) parts.push(plural(by.fetch.length, 'fetched a page', 'pages').replace(/^(\d+)/, 'fetched $1'));
   if (by.web) parts.push('searched the web');
   if (by.agent) parts.push(plural(by.agent.length, 'ran a sub-agent', 'sub-agents').replace(/^(\d+)/, 'ran $1'));
+  if (by.browser) parts.push(by.browser.length === 1 ? 'checked the browser' : `checked the browser ${by.browser.length} times`);
+  if (by.app) parts.push(by.app.length === 1 ? 'checked the app' : `checked the app ${by.app.length} times`);
+  if (by.computer) parts.push(by.computer.length === 1 ? 'used the desktop' : `used the desktop ${by.computer.length} times`);
+  if (by.verify) parts.push('verified requirements');
+  if (by.audit) parts.push('audited the code');
+  if (by.skill) parts.push('loaded a skill');
+  if (by.schedule) parts.push('updated a schedule');
   if (by.mcp) parts.push(plural(by.mcp.length, 'called an MCP tool', 'MCP tools').replace(/^(\d+)/, 'called $1'));
   if (by.ask) parts.push('asked you a question');
   if (by.note) parts.push('saved a note');
@@ -731,19 +788,23 @@ function onEvent(ev) {
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
+      v.group = null;
       v.lastTurnIndex = ev.turnIndex;
+      v.turnStartedAt = Date.now();
+      v.turnEndedAt = null;
       const u = v.el.querySelector('.msg-user.pending');
       if (u) { u.classList.remove('pending'); u.querySelector('.tag')?.remove(); addRewind(v, u, ev.turnIndex); }
       v.data.title = ev.title;
       if (cur) $('#sessionTitle').textContent = ev.title;
       v.el.querySelector('.plan-cta')?.remove();
       Panels.renderSessions();
+      if (cur) Panels.renderStatus();
       break;
     }
     case 'status':
       v.busy = ev.busy;
       setWorking(v, ev.busy);
-      if (ev.busy) { v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
+      if (ev.busy) { v.lastAborted = false; v.lastError = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
       if (cur) { updateComposer(); Panels.renderStatus(); Panels.renderPlan(); renderMissionBar(v); }
       Panels.markSession(v);
       Panels.renderTasks?.();
@@ -772,12 +833,12 @@ function onEvent(ev) {
       break;
     }
     case 'iteration-start':
-      v.group = place(v, h('div', 'assistant'));
+      if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v, true);
       v.blocks.clear();
       setWorking(v, true, 'Thinking');
       break;
     case 'block-start': {
-      const g = v.group || place(v, h('div', 'assistant'));
+      const g = v.group || makeAssistantGroup(v, true);
       const rec = { type: ev.blockType, text: '' };
       if (ev.blockType === 'text') { rec.el = h('div', 'md cursor'); g.appendChild(rec.el); setWorking(v, true, 'Writing'); }
       else if (ev.blockType === 'thinking') { rec.el = thinkingEl('', true); rec.started = Date.now(); stepsHost(g).appendChild(rec.el); setWorking(v, true, 'Thinking'); }
@@ -844,17 +905,66 @@ function onEvent(ev) {
       if (ev.mcp) c.setCommand(JSON.stringify(ev.input));
       if (ev.diff) c.setDiff(ev.diff);
       {
+        const rawPath = ev.input?.path || ev.input?.file || ev.diff?.path;
+        if (rawPath && typeof rawPath === 'string' && ev.name !== 'list_dir' && ev.name !== 'glob') {
+          const root = (S.project || '').replace(/\\/g, '/').replace(/\/+$/, '');
+          let rel = rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+          if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
+          if (rel && rel !== '.') {
+            v.activeFiles = v.activeFiles || new Map();
+            v.recentFiles = v.recentFiles || new Map();
+            const mode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(ev.name) ? 'edit' : 'read';
+            const entry = v.activeFiles.get(rel) || { mode, ids: new Set() };
+            if (mode === 'edit') entry.mode = 'edit';
+            entry.ids.add(ev.id);
+            v.activeFiles.set(rel, entry);
+            v.recentFiles.set(rel, { mode: entry.mode, at: Date.now() });
+            if (v.recentFiles.size > 5) {
+              const oldest = v.recentFiles.keys().next().value;
+              v.recentFiles.delete(oldest);
+            }
+            if (cur) Panels.refreshTreeMarks({ expand: true });
+          }
+        }
+      }
+      if (cur) {
+        if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
+        else if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
+        else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });
+      }
+      {
         const what = String(ev.summary || '').replace(/\s+/g, ' ').slice(0, 60);
         setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Calling MCP tool' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
       }
       break;
     }
-    case 'sub-step': v.tools.get(ev.id)?.addStep(ev.line); break;
+    case 'sub-step': {
+      v.tools.get(ev.id)?.addStep(ev.line);
+      if (ev.file && typeof ev.file === 'string') {
+        const root = (S.project || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        let rel = ev.file.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+        if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
+        if (rel && rel !== '.') {
+          v.recentFiles = v.recentFiles || new Map();
+          v.recentFiles.set(rel, { mode: ev.mode === 'edit' ? 'edit' : 'read', at: Date.now() });
+          if (v.recentFiles.size > 5) v.recentFiles.delete(v.recentFiles.keys().next().value);
+          if (cur) Panels.refreshTreeMarks({ expand: true });
+        }
+      }
+      break;
+    }
     case 'tool-running': v.tools.get(ev.id)?.setStatus('running'); break;
     case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); autoScroll(v); break;
     case 'tool-end': {
       const c = v.tools.get(ev.id);
       v.waiting.delete(ev.id);
+      if (v.activeFiles?.size) {
+        for (const [p, entry] of v.activeFiles) {
+          entry.ids.delete(ev.id);
+          if (!entry.ids.size) v.activeFiles.delete(p);
+        }
+        if (cur) Panels.refreshTreeMarks();
+      }
       if (!c) break;
       c.el.querySelector('.perm')?.remove();
       c.setStatus(ev.denied ? 'denied' : ev.ok ? 'done' : 'error');
@@ -920,6 +1030,16 @@ function onEvent(ev) {
     }
     case 'changes': v.data.changes = ev.changes; if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); } if (S.lens === 'mission') Panels.renderMissionDeck?.(); break;
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
+    case 'verify-scorecard': {
+      const card = h('div', 'verify-pill');
+      const rt = h('span', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
+      const ct = h('span', `verify-pill-item ${ev.contractViolations ? 'warn' : 'ok'}`, ev.contractViolations ? `Contracts: ${ev.contractViolations} issue(s)` : 'Contracts: Clean');
+      const tm = h('span', 'verify-pill-item', `Saved ${ev.changedCount || 0} file(s)`);
+      card.append(rt, ct, tm);
+      place(v, card);
+      autoScroll(v);
+      break;
+    }
     case 'usage': v.data.usage = ev.usage; if (cur) { Panels.renderUsage(); updateCtx(); Panels.renderStatus(); } break;
     case 'notice': place(v, noticeEl('info', ev.message)); break;
     case 'auto-model': {
@@ -957,17 +1077,34 @@ function onEvent(ev) {
     }
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
+      v.lastError = true;
       const e = h('div', 'err-card');
-      e.innerHTML = icon('alert');
-      e.append(h('span', 'grow', ev.message));
-      if (ev.action === 'ollama-download') { const b = h('button', 'btn sm primary'); b.innerHTML = icon('download', 'xs') + 'Download a free local model'; b.onclick = () => Panels.openSettings('models'); e.appendChild(b); }
-      else if (ev.needsKey) { const b = h('button', 'btn sm', 'Open settings'); b.onclick = () => Panels.openSettings('providers'); e.appendChild(b); }
+      const row = h('div', 'err-card-row');
+      row.innerHTML = icon('alert');
+      row.append(h('span', 'grow err-summary', friendlyErrorSummary(ev.message)));
+      const detailsBtn = h('button', 'ui-text-btn err-details-btn', 'Show details');
+      detailsBtn.type = 'button';
+      const rawPre = h('pre', 'err-raw t-mono', ev.message || '');
+      rawPre.hidden = true;
+      detailsBtn.onclick = () => {
+        rawPre.hidden = !rawPre.hidden;
+        detailsBtn.textContent = rawPre.hidden ? 'Show details' : 'Hide details';
+      };
+      row.appendChild(detailsBtn);
+      if (ev.action === 'ollama-download') { const b = h('button', 'btn sm primary'); b.innerHTML = icon('download', 'xs') + 'Download a free local model'; b.onclick = () => Panels.openSettings('models'); row.appendChild(b); }
+      else if (ev.needsKey) { const b = h('button', 'btn sm', 'Open settings'); b.onclick = () => Panels.openSettings('providers'); row.appendChild(b); }
+      e.append(row, rawPre);
       place(v, e);
       break;
     }
     case 'done': {
       v.busy = false;
+      v.turnEndedAt = Date.now();
+      v.lastAborted = !!ev.aborted;
       setWorking(v, false);
+      for (const el of v.el.querySelectorAll('.md.cursor')) el.classList.remove('cursor');
+      for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
+      renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
       if (S.current !== v.id) (S.unread ||= new Set()).add(v.id);
       v.waiting.clear();
@@ -1000,21 +1137,35 @@ function onEvent(ev) {
           };
           f.appendChild(copyResp);
         }
-        // Retry: undo this turn (messages and files) and send the same request again.
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
+        const chCount = Object.keys(v.data.changes || {}).length;
+        if (!ev.aborted && (chCount || lastTurn >= 0 || v.browserFrame?.url)) {
+          const chips = h('div', 'done-chips-row');
+          if (chCount) chips.appendChild(h('span', 'done-chip', `${chCount} file${chCount === 1 ? '' : 's'} changed`));
+          if (v.browserFrame?.url) chips.appendChild(h('span', 'done-chip', 'Verified in browser'));
+          if (lastTurn >= 0) chips.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
+          place(v, chips);
+        }
+        if (chCount) {
+          const revBtn = h('button', 'btn-review-solid', 'Review changes');
+          revBtn.onclick = () => Panels.switchTab('changes', { auto: false });
+          f.appendChild(revBtn);
+        }
         if (lastTurn >= 0) {
-          const retry = h('button', 'btn ghost sm'); retry.innerHTML = icon('refresh', 'xs') + 'Retry';
-          retry.title = 'Undo this answer and its file changes, then ask again';
-          retry.onclick = () => retryTurn(v, lastTurn);
-          f.appendChild(retry);
+          const undoBtn = window.DROPsUI?.TextButton
+            ? window.DROPsUI.TextButton({ text: 'Undo to checkpoint', onClick: () => rewind(v, lastTurn) })
+            : h('button', 'btn ghost sm', 'Undo to checkpoint');
+          if (!window.DROPsUI?.TextButton) undoBtn.onclick = () => rewind(v, lastTurn);
+          f.appendChild(undoBtn);
         }
         const fork = h('button', 'btn ghost sm'); fork.innerHTML = icon('branch', 'xs') + 'Fork';
         fork.title = 'Start a new session with this conversation so far';
         fork.onclick = () => forkSession(v);
         f.appendChild(fork);
         place(v, f);
-        // The next-step box goes last, after the answer and its footer.
-        if (v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); v.pendingWrapUp = null; }
+        // The next-step box goes last, after the answer and its footer (skip when stopped by user).
+        if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
+        v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
         if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs', { body: `${v.data.title} — finished`, silent: true });
@@ -1032,19 +1183,19 @@ function onEvent(ev) {
 function wrapUpCard(v, box, live) {
   const card = h('div', 'wrapup');
   card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Next step');
-  card.appendChild(h('div', 'wu-recap', box.recap));
-  if (box.ask) {
-    card.appendChild(h('div', 'wu-ask', box.ask));
-    if (box.options?.length) {
-      const row = h('div', 'wu-actions');
-      box.options.forEach((o, i) => {
-        const b = h('button', i === 0 ? 'btn primary sm' : 'btn sm', o);
-        b.disabled = !live;
-        b.onclick = () => { card.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
-        row.appendChild(b);
-      });
-      card.appendChild(row);
-    }
+  if (box.recap) card.appendChild(h('div', 'wu-recap t-summary', box.recap));
+  if (box.ask) card.appendChild(h('div', 'wu-ask', box.ask));
+  if (box.options?.length) {
+    const nextWrap = h('div', 'next-wrap');
+    nextWrap.appendChild(h('div', 'next-label', 'NEXT'));
+    box.options.slice(0, 3).forEach((o) => {
+      const b = h('button', 'ui-text-btn next-line', o);
+      b.type = 'button';
+      b.disabled = !live;
+      b.onclick = () => { nextWrap.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.classList.add('chosen'); doSend(v, o, []); };
+      nextWrap.appendChild(b);
+    });
+    card.appendChild(nextWrap);
   }
   return card;
 }
@@ -1053,7 +1204,7 @@ function wrapUpCard(v, box, live) {
 /** The task state mark: a dashed circle (to do), a spinning ring (now), a filled circle with a tick (done). */
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  if (status === 'in_progress') return '<span class="tm-spin" aria-hidden="true"></span>';
+  if (status === 'in_progress') return '<svg class="tri-orbit" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle class="ring" cx="12" cy="12" r="7.5"/><g class="spin-group"><circle class="d d1" cx="12" cy="4.5" r="1.9"/><circle class="d d2" cx="18.5" cy="15.75" r="1.9"/><circle class="d d3" cx="5.5" cy="15.75" r="1.9"/></g><circle class="merged" cx="12" cy="12" r="3.4"/></svg>';
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
 window.taskMark = taskMark;
@@ -1066,8 +1217,9 @@ function renderTaskCard(v) {
   v.taskCard.innerHTML = '';
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   for (const t of todos) {
-    const r = h('div', 'tci-row ' + t.status);
-    r.innerHTML = `<span class="tci-ic">${taskMark(t.status)}</span>`;
+    const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending' : t.status;
+    const r = h('div', 'tci-row ' + visualStatus);
+    r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
     r.appendChild(h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content));
     v.taskCard.appendChild(r);
   }
@@ -1116,22 +1268,112 @@ function renderToc(v) {
   }
 }
 
+function planToMarkdown(plan) {
+  if (plan?.markdown) return plan.markdown;
+  const sections = [`# Implementation Plan\n\n## Goal\n${plan?.goal || ''}`];
+  if (plan?.architecture) sections.push(`## Architecture & Design\n${plan.architecture}`);
+  if (plan?.files?.length) sections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
+  if (plan?.steps?.length) sections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+  if (plan?.risks?.length) sections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
+  if (plan?.verification) sections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
+  return sections.join('\n\n') + '\n';
+}
+
+function openPlanModal(v, plan) {
+  $('.plan-overlay')?.remove();
+  const ov = h('div', 'overlay plan-overlay');
+  const fileName = plan.fileName || 'implementation_plan.md';
+  const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
+  const modal = h('div', 'modal plan-modal');
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', 'Implementation Plan');
+  modal.innerHTML = `
+    <div class="plan-modal-head">
+      <div class="pm-title-wrap">
+        <span class="pm-file-ic">${icon('file', 'sm')}</span>
+        <div>
+          <div class="pm-title t-mono"></div>
+          <div class="pm-sub muted"></div>
+        </div>
+      </div>
+      <div class="pm-acts">
+        <button type="button" class="btn ghost sm pm-copy">Copy MD</button>
+        <button type="button" class="btn ghost sm pm-refine">Refine</button>
+        <button type="button" class="btn primary sm pm-proceed">Proceed</button>
+        <button type="button" class="btn ghost sm icon pm-close" aria-label="Close plan">${icon('x', 'sm')}</button>
+      </div>
+    </div>
+    <div class="plan-modal-body md"></div>
+    ${plan.files?.length ? '<div class="plan-modal-files"><span class="pm-files-lbl">Open file:</span><div class="pa-files"></div></div>' : ''}
+  `;
+  $('.pm-title', modal).textContent = fileName;
+  $('.pm-sub', modal).textContent = `Implementation Plan · ${metaText}`;
+  const mdText = planToMarkdown(plan);
+  renderMd($('.plan-modal-body', modal), mdText, true);
+
+  if (plan.files?.length) {
+    const fWrap = $('.pa-files', modal);
+    for (const f of plan.files) {
+      const chip = h('button', 'pa-file-chip t-mono', f);
+      chip.type = 'button';
+      chip.title = 'Open in editor';
+      chip.onclick = () => { close(); Editor.openFile(f); };
+      fWrap.appendChild(chip);
+    }
+  }
+
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+  document.addEventListener('keydown', onKey, true);
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  $('.pm-close', modal).onclick = close;
+  $('.pm-copy', modal).onclick = async () => {
+    try { await navigator.clipboard.writeText(mdText); toast('Copied Markdown plan'); } catch { toast('Could not copy'); }
+  };
+  $('.pm-refine', modal).onclick = () => {
+    close();
+    const inp = $('#input');
+    if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
+  };
+  $('.pm-proceed', modal).onclick = () => {
+    close();
+    if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
+    sendText('Proceed with the implementation plan.');
+  };
+  ov.appendChild(modal);
+  document.body.appendChild(ov);
+}
+
 function renderPlanArtifact(v, plan) {
   if (!plan?.goal) return;
   const card = h('div', 'plan-artifact-card');
+  const fileName = plan.fileName || 'implementation_plan.md';
+  const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
   card.innerHTML = `
     <div class="pa-head">
       <span class="pa-badge">${icon('list', 'xs')} Implementation Plan</span>
-      <button class="btn primary sm pa-proceed">Proceed</button>
+      <div class="pa-acts">
+        <button type="button" class="btn ghost sm pa-refine">Refine</button>
+        <button type="button" class="btn primary sm pa-proceed">Proceed</button>
+      </div>
     </div>
-    <div class="pa-goal"></div>
-    <ol class="pa-steps"></ol>
-    ${plan.verification ? '<div class="pa-verify mono"></div>' : ''}
+    <button type="button" class="pa-md-link" title="Open formatted plan">
+      <span class="pa-md-ic">${icon('file', 'sm')}</span>
+      <span class="pa-md-name t-mono"></span>
+      <span class="pa-md-meta muted"></span>
+      <span class="pa-md-open">Open</span>
+    </button>
+    <div class="pa-goal-preview"></div>
   `;
-  $('.pa-goal', card).textContent = plan.goal;
-  const ol = $('.pa-steps', card);
-  for (const s of plan.steps || []) { const li = document.createElement('li'); li.textContent = s; ol.appendChild(li); }
-  if (plan.verification) $('.pa-verify', card).textContent = `Verify: ${plan.verification}`;
+  $('.pa-md-name', card).textContent = fileName;
+  $('.pa-md-meta', card).textContent = metaText;
+  $('.pa-goal-preview', card).textContent = plan.goal;
+  $('.pa-md-link', card).onclick = () => openPlanModal(v, plan);
+  $('.pa-refine', card).onclick = () => {
+    const inp = $('#input');
+    if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
+  };
   $('.pa-proceed', card).onclick = () => {
     if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
@@ -1314,12 +1556,12 @@ function renderBrowserPane(v, fresh) {
         <div class="bp-sweep" hidden></div>
         <div class="bp-empty">
           ${icon('globe', 'sm')}
-          <div class="bp-empty-t">Live Interactive Browser</div>
-          <p class="muted">Enter any URL above or ask DROPs to run and inspect your app. You can click, type, scroll and take control anytime.</p>
+          <div class="bp-empty-t">Live browser</div>
+          <p class="muted">Enter a URL above or ask DROPs to open your app.</p>
           <div class="bp-quick-urls">
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:3000">localhost:3000</button>
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:5173">localhost:5173</button>
-            <button type="button" class="btn sm bp-q" data-url="http://localhost:8080">localhost:8080</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
+            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:8080">localhost:8080</button>
           </div>
         </div>
         <div class="bp-building" hidden>
@@ -1377,15 +1619,15 @@ function renderBrowserPane(v, fresh) {
       const b = $('#body');
       if (!b) return;
       b.style.removeProperty('--insp-custom-w');
-      b.classList.add('browser-stage');
       const wide = b.classList.toggle('browser-wide');
+      b.classList.toggle('browser-stage', wide);
       if (wide) b.classList.remove('force-side');
       wideBtn.classList.toggle('on', wide);
       wideBtn.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
       wideBtn.title = wide ? 'Restore browser width' : 'Expand browser stage';
       wideBtn.setAttribute('aria-label', wideBtn.title);
     };
-    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); };
+    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); else toast('Open or enter a URL first'); };
     $('.bp-hist-btn', shell).onclick = () => { stepsPop.hidden = !stepsPop.hidden; updateBrowserFrameUi(currentView()?.browserFrame, currentView()); };
     $('.bp-stop-float', shell).onclick = () => { const cv = currentView(); if (cv) api.stop(cv.id); };
 
@@ -1650,9 +1892,11 @@ function showCurrent() {
   renderToc(v);
   renderBrowserPane(v, false);
   const empty = !v || (!v.data.messages.length && !v.data.archive?.length && !v.busy);
+  document.body.classList.toggle('is-home', empty && !side);
   // In split view the home screen would cover both sessions: an empty session shows a short hint instead.
   $('#hero').hidden = !empty || !!side;
   if (empty && !side) Panels.renderHero();
+  else Panels.renderStageHeader?.(S.activeStageTab || 'browser');
   if (v) v.el.classList.toggle('split-empty', !!side && empty);
   $('#sessionTitle').textContent = v ? v.data.title : '';
   const d = v?.data || { model: S.settings.defaultModel, effort: S.settings.effort, mode: S.settings.mode };
@@ -1709,6 +1953,8 @@ function syncPills() {
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
   $('#optsLabel').textContent = `${MODES[mode]?.label || mode} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
+  const hm = $('#homeModelBtn');
+  if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
   plan: { label: 'Plan', icon: 'list', desc: 'Read only. Investigates and proposes a plan for you to approve.' },
@@ -1716,11 +1962,139 @@ const MODES = {
   'auto-edit': { label: 'Auto-edit', icon: 'pencil', desc: 'Edits files on its own, asks before commands.' },
   yolo: { label: 'Full auto', icon: 'zap', desc: 'Runs everything on its own. Destructive commands still ask.' },
 };
-function setMode(mode) { $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode)); if ($('#optsLabel')) syncPills(); }
+function setMode(mode) {
+  $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  if ($('#optsLabel')) syncPills();
+  const hmd = $('#homeModeBtn');
+  if (hmd) {
+    const eff = $('#effortSel')?.value || S.settings?.effort || 'high';
+    hmd.textContent = `${mode.charAt(0).toUpperCase() + mode.slice(1)} · ${eff}`;
+  }
+}
+function openModelMenu(anchor) {
+  const existing = $('.home-model-menu');
+  if (existing) { existing.remove(); return; }
+  const sel = $('#modelSel');
+  if (!sel) return;
+  const menu = h('div', 'opts-menu home-model-menu');
+  menu.setAttribute('role', 'menu');
+  const groups = [...sel.children].filter((el) => el.tagName === 'OPTGROUP');
+  const searchWrap = h('div', 'mm-search');
+  searchWrap.innerHTML = `${icon('search', 'xs mm-search-ic')}<input type="text" class="mm-search-input" placeholder="Search models…" aria-label="Search models" />`;
+  const searchInput = $('input', searchWrap);
+  menu.appendChild(searchWrap);
+
+  const listWrap = h('div', 'mm-list');
+  menu.appendChild(listWrap);
+
+  const makeRow = (opt) => {
+    const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
+    btn.type = 'button';
+    btn.dataset.label = (opt.textContent || '').toLowerCase();
+    btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
+    $('b', btn).textContent = opt.textContent;
+    btn.onclick = () => {
+      sel.value = opt.value;
+      sel.dispatchEvent(new Event('change'));
+      const hm = $('#homeModelBtn');
+      if (hm) hm.textContent = opt.value === 'auto' ? 'Auto · cost-optimized' : opt.textContent;
+      menu.remove();
+    };
+    return btn;
+  };
+
+  const groupEls = [];
+  if (groups.length) {
+    for (const grp of groups) {
+      const opts = [...grp.children].filter((o) => !o.disabled && !o.value.startsWith('__'));
+      if (!opts.length) continue;
+      const hasActive = opts.some((o) => o.value === sel.value);
+      const isAuto = grp.label.toLowerCase() === 'auto';
+      const sec = h('div', 'mm-group' + (hasActive || isAuto ? ' open' : ''));
+      const head = h('button', 'mm-group-head');
+      head.type = 'button';
+      head.innerHTML = `${icon('chevronRight', 'xs mm-chev')}<span class="mm-group-name"></span><span class="mm-group-count">${opts.length}</span>`;
+      $('.mm-group-name', head).textContent = grp.label;
+      head.setAttribute('aria-expanded', sec.classList.contains('open') ? 'true' : 'false');
+      const body = h('div', 'mm-group-body');
+      for (const opt of opts) body.appendChild(makeRow(opt));
+      head.onclick = () => {
+        const next = !sec.classList.contains('open');
+        sec.classList.toggle('open', next);
+        head.setAttribute('aria-expanded', next ? 'true' : 'false');
+      };
+      sec.append(head, body);
+      listWrap.appendChild(sec);
+      groupEls.push({ sec, head, body, label: grp.label.toLowerCase() });
+    }
+  } else {
+    listWrap.appendChild(h('div', 'om-title', 'Model'));
+    for (const opt of [...sel.options]) {
+      if (!opt.disabled && !opt.value.startsWith('__')) listWrap.appendChild(makeRow(opt));
+    }
+  }
+
+  const emptyEl = h('div', 'mm-empty', 'No matching models');
+  emptyEl.hidden = true;
+  listWrap.appendChild(emptyEl);
+
+  searchInput.oninput = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    let anyVisible = false;
+    if (groupEls.length) {
+      for (const g of groupEls) {
+        const rows = [...g.body.querySelectorAll('.om-row')];
+        const groupMatch = q && g.label.includes(q);
+        let matchCount = 0;
+        for (const r of rows) {
+          const hit = !q || groupMatch || (r.dataset.label || '').includes(q);
+          r.hidden = !hit;
+          if (hit) matchCount++;
+        }
+        g.sec.hidden = matchCount === 0;
+        if (q && matchCount > 0) g.sec.classList.add('open');
+        if (matchCount > 0) anyVisible = true;
+      }
+    } else {
+      for (const r of listWrap.querySelectorAll('.om-row')) {
+        const hit = !q || (r.dataset.label || '').includes(q);
+        r.hidden = !hit;
+        if (hit) anyVisible = true;
+      }
+    }
+    emptyEl.hidden = anyVisible;
+  };
+  searchInput.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      const first = [...listWrap.querySelectorAll('.om-row')].find((r) => !r.hidden && r.closest('.mm-group:not([hidden]) .mm-group-body, .mm-list'));
+      if (first) { e.preventDefault(); first.click(); }
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (searchInput.value) { searchInput.value = ''; searchInput.dispatchEvent(new Event('input')); }
+      else menu.remove();
+    }
+  };
+
+  const footBtn = h('button', 'om-row mm-foot-btn');
+  footBtn.type = 'button';
+  footBtn.innerHTML = `${icon('settings', 'sm')}<span class="om-text"><b>Configure providers &amp; custom models</b></span>`;
+  footBtn.onclick = () => { menu.remove(); Panels.openSettings('providers'); };
+  menu.appendChild(footBtn);
+  const host = $('.composer-wrap') || document.body;
+  host.appendChild(menu);
+  if (anchor) {
+    const r = anchor.getBoundingClientRect(), w = host.getBoundingClientRect();
+    menu.style.left = Math.max(8, r.left - w.left) + 'px';
+  }
+  setTimeout(() => searchInput.focus(), 0);
+  const close = (e) => { if (!e.target.closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
+  setTimeout(() => document.addEventListener('mousedown', close), 0);
+}
+window.openModelMenu = openModelMenu;
 // One small menu for the permission mode and the reasoning effort.
-function openOptsMenu() {
+function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
-  const btn = $('#optsBtn');
+  const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
   const menu = h('div', 'opts-menu');
   menu.setAttribute('role', 'menu');
   const o = currentOpts();
@@ -1728,7 +2102,7 @@ function openOptsMenu() {
     <div class="om-title">Reasoning effort</div><div class="om-effort">${[...$('#effortSel').options].map((x) => `<button data-effort="${x.value}" class="${x.value === o.effort ? 'on' : ''}">${x.value}</button>`).join('')}</div>
     <div class="om-foot">Shift+Tab changes the mode</div>`;
   $$('[data-mode]', menu).forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
-  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => { $('#effortSel').value = b.dataset.effort; persistOpts(); closeOptsMenu(); $('#input').focus(); }));
+  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => { $('#effortSel').value = b.dataset.effort; setMode(currentOpts().mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
   $('.composer-wrap').appendChild(menu);
   const r = btn.getBoundingClientRect(), w = $('.composer-wrap').getBoundingClientRect();
   menu.style.left = Math.max(8, r.left - w.left) + 'px';
@@ -1736,25 +2110,29 @@ function openOptsMenu() {
   setTimeout(() => document.addEventListener('mousedown', outsideOpts), 0);
   document.addEventListener('keydown', escOpts, true);
 }
+window.openOptsMenu = openOptsMenu;
 function closeOptsMenu() {
   const m = $('.opts-menu'); if (m) m.parentNode.removeChild(m);
   $('#optsBtn')?.setAttribute('aria-expanded', 'false');
   document.removeEventListener('mousedown', outsideOpts);
   document.removeEventListener('keydown', escOpts, true);
 }
-function outsideOpts(e) { if (!e.target.closest('.opts-menu, #optsBtn')) closeOptsMenu(); }
+function outsideOpts(e) { if (!e.target.closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
 function escOpts(e) { if (e.key === 'Escape') { e.stopPropagation(); closeOptsMenu(); } }
 function currentOpts() { return { model: $('#modelSel').value, effort: $('#effortSel').value, mode: $('#modeSeg button.on')?.dataset.mode || 'ask' }; }
 function persistOpts() {
   const v = currentView(); const o = currentOpts();
   syncPills();
   if (v) { Object.assign(v.data, o); api.setSessionOptions(v.id, o); }
+  Object.assign(S.settings, { defaultModel: o.model, effort: o.effort, mode: o.mode });
+  api.setSettings({ defaultModel: o.model, effort: o.effort, mode: o.mode });
   Panels.renderStatus();
 }
 function updateComposer() {
   const v = currentView();
   const busy = !!v?.busy;
   const hasText = !!$('#input').value.trim() || S.attachments.length > 0;
+  $('#composerRotator')?.classList.toggle('is-hidden', !!$('#input').value.length);
   $('#composer').classList.toggle('is-busy', busy);
   $('#stopBtn').hidden = !busy;
   $('#sendBtn').hidden = busy && !hasText;
@@ -1913,10 +2291,11 @@ async function renderQueue() {
 }
 function autosize() {
   const t = $('#input');
+  const maxH = document.body.classList.contains('is-home') ? 220 : 280;
   t.style.height = 'auto';
-  const nextH = Math.min(t.scrollHeight, 280);
+  const nextH = Math.min(t.scrollHeight, maxH);
   t.style.height = nextH + 'px';
-  t.style.overflowY = t.scrollHeight > 280 ? 'auto' : 'hidden';
+  t.style.overflowY = t.scrollHeight > maxH ? 'auto' : 'hidden';
 }
 function insertAtCursor(s) {
   const t = $('#input'); const a = t.selectionStart, b = t.selectionEnd;
@@ -1997,6 +2376,7 @@ const SLASH = [
   { k: '/compact', d: 'Summarize the conversation to free context', run: () => compactNow() },
   { k: '/pr', d: 'Open a pull request for this work', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then: if I am on the default branch, create a new branch named after the change. Commit the work with a clear message, push the branch, and open a pull request with gh pr create (a short title, and a body that says what changed, why, and how it was verified). Then run gh pr checks and report the PR link and the state of each check. Do not merge.') },
   { k: '/ci', d: 'Read failing CI checks and fix them', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then run gh pr checks for this branch. For each failing check, read its log (gh run view <run-id> --log-failed), find the real cause, fix it here, verify locally with the same command, commit and push. Repeat until the checks pass or the failure is clearly not caused by this change; report what you fixed and what is left.') },
+  { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
   { k: '/export', d: 'Export this conversation to Markdown', run: () => exportSession('md') },
@@ -2038,6 +2418,10 @@ async function send(action = 'queue') {
 }
 async function doSend(v, text, images, action = 'queue') {
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
+  if (v.id === S.current) {
+    document.body.classList.remove('is-home');
+    Panels.renderStageHeader?.(S.activeStageTab || 'browser');
+  }
   renderMissionBar(v);
   const isRunning = v.busy;
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }

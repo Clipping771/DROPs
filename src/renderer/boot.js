@@ -187,34 +187,71 @@ async function init() {
       try { localStorage.removeItem('drops.insp.w'); } catch { /* ignore */ }
     });
   }
+  const stageResizer = $('#stageResize');
+  if (stageResizer) {
+    let draggingStage = false;
+    try {
+      const savedChatW = Number(localStorage.getItem('drops.chat.w'));
+      if (savedChatW >= 340 && savedChatW <= 1000) $('#body')?.style.setProperty('--chat-w', `${savedChatW}px`);
+    } catch { /* ignore */ }
+    stageResizer.addEventListener('pointerdown', (e) => {
+      draggingStage = true;
+      stageResizer.setPointerCapture?.(e.pointerId);
+      stageResizer.classList.add('dragging');
+      document.body.classList.add('is-resizing-col');
+      e.preventDefault();
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!draggingStage) return;
+      const w = Math.max(340, Math.min(Math.round(window.innerWidth * 0.7), Math.round(e.clientX - 28)));
+      $('#body')?.style.setProperty('--chat-w', `${w}px`);
+    });
+    const endStageDrag = () => {
+      if (!draggingStage) return;
+      draggingStage = false;
+      stageResizer.classList.remove('dragging');
+      document.body.classList.remove('is-resizing-col');
+      const raw = $('#body')?.style.getPropertyValue('--chat-w');
+      const px = parseInt(raw, 10);
+      if (px >= 340) { try { localStorage.setItem('drops.chat.w', String(px)); } catch { /* ignore */ } }
+    };
+    window.addEventListener('pointerup', endStageDrag);
+    window.addEventListener('pointercancel', endStageDrag);
+    stageResizer.addEventListener('dblclick', () => {
+      $('#body')?.style.removeProperty('--chat-w');
+      try { localStorage.removeItem('drops.chat.w'); } catch { /* ignore */ }
+    });
+  }
   const sideResizer = $('#sideResize');
   if (sideResizer) {
     let draggingSide = false;
     try {
       const savedSideW = Number(localStorage.getItem('drops.side.w'));
-      if (savedSideW >= 190 && savedSideW <= 440) $('#body')?.style.setProperty('--side-custom-w', `${savedSideW}px`);
+      if (savedSideW >= 240 && savedSideW <= 560) $('#body')?.style.setProperty('--side-custom-w', `${savedSideW}px`);
     } catch { /* ignore */ }
     sideResizer.addEventListener('pointerdown', (e) => {
       draggingSide = true;
       sideResizer.setPointerCapture?.(e.pointerId);
       sideResizer.classList.add('dragging');
-      document.body.style.cursor = 'col-resize';
+      document.body.classList.add('is-resizing-col');
       e.preventDefault();
     });
     window.addEventListener('pointermove', (e) => {
       if (!draggingSide) return;
-      const w = Math.max(190, Math.min(440, Math.round(e.clientX - 56)));
+      const w = Math.max(240, Math.min(560, Math.round(e.clientX - 16)));
       $('#body')?.style.setProperty('--side-custom-w', `${w}px`);
     });
-    window.addEventListener('pointerup', () => {
+    const endSideDrag = () => {
       if (!draggingSide) return;
       draggingSide = false;
       sideResizer.classList.remove('dragging');
-      document.body.style.cursor = '';
+      document.body.classList.remove('is-resizing-col');
       const raw = $('#body')?.style.getPropertyValue('--side-custom-w');
       const px = parseInt(raw, 10);
-      if (px >= 190) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
-    });
+      if (px >= 240) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
+    };
+    window.addEventListener('pointerup', endSideDrag);
+    window.addEventListener('pointercancel', endSideDrag);
     sideResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--side-custom-w');
       try { localStorage.removeItem('drops.side.w'); } catch { /* ignore */ }
@@ -305,16 +342,57 @@ async function init() {
   $('#projectBtn').onclick = pickProject;
   $('#branchBtn').onclick = () => Panels.showSide('scm');
   $('#paletteBtn').onclick = () => Panels.openPalette();
-  $('#themeBtn').onclick = toggleTheme;
-  $('#inspToggle').onclick = toggleInspector;
-  $('#inspToggle').classList.add('on');
-  $('#railSettings').onclick = () => Panels.openSettings();
+  if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
+  const goHome = async () => {
+    document.body.classList.remove('menu-open', 'details-open');
+    $('.settings-page #closeSettingsTop')?.click();
+    S.split = null;
+    const empty = [...S.views.values()].find((v) => !v.data.messages.length && !v.data.archive?.length && !v.busy);
+    if (empty) {
+      S.current = empty.id;
+      showCurrent();
+      Panels.renderSessions();
+      $('#input')?.focus();
+    } else if (S.project) {
+      await newSession();
+    } else {
+      S.current = null;
+      showCurrent();
+      Panels.renderSessions();
+      $('#input')?.focus();
+    }
+  };
+  if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
+  if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
+  if ($('#menuBtn')) $('#menuBtn').onclick = () => {
+    document.body.classList.toggle('menu-open');
+    document.body.classList.remove('details-open');
+  };
+  $('#inspToggle').onclick = () => {
+    document.body.classList.toggle('details-open');
+    document.body.classList.remove('menu-open');
+    toggleInspector();
+  };
+  document.addEventListener('mousedown', (e) => {
+    if (document.body.classList.contains('menu-open') && !e.target.closest('#sidebar, #menuBtn, .overlay')) {
+      document.body.classList.remove('menu-open');
+    }
+    if (document.body.classList.contains('details-open') && !e.target.closest('#inspector, #inspToggle, .overlay')) {
+      document.body.classList.remove('details-open');
+    }
+  });
+  t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
+  t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
+  if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
+  if ($('#topSettingsBtn')) $('#topSettingsBtn').onclick = () => Panels.openSettings();
+  if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { document.body.classList.remove('menu-open'); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
   $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
+  $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
   // Right-panel tabs: an icon each, and the name only on the open tab (all six fit any panel width).
-  const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
+  const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', problems: 'alert', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
   $$('#inspTabs button').forEach((b) => {
     const badge = b.querySelector('.badge');
     const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
@@ -366,11 +444,18 @@ async function init() {
     else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
     else if (e.ctrlKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
     else if (e.ctrlKey && !e.shiftKey && k === 'l') { e.preventDefault(); $('#input').focus(); }
-    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) { const v = currentView(); if (v?.busy) api.stop(v.id); }
+    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
+      if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
+        document.body.classList.remove('menu-open', 'details-open');
+        return;
+      }
+      const v = currentView(); if (v?.busy) api.stop(v.id);
+    }
   });
 
   if (S.settings.lastProject && S.settings.restoreLastProject !== false) await setProject(S.settings.lastProject);
   else { await Panels.loadTree(); await Panels.renderSessions(); showCurrent(); }
+  Panels.renderStageHeader?.('browser');
   window.applyI18n?.(S.settings.uiLanguage || 'en');
   if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();

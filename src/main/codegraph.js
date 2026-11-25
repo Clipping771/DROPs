@@ -366,6 +366,58 @@ function typeCheck(root, targetFiles = null) {
     return lines.length ? `TypeScript diagnostics (${lines.length}):\n${lines.join('\n')}` : `Type check failed: ${e.message}`;
   }
 }
+
+/** Non-blocking TypeScript/JS diagnostics so UI IPC never freezes on large projects. */
+async function typeCheckAsync(root, targetFiles = null) {
+  await new Promise((r) => setImmediate(r));
+  const g = buildGraph(root, { cache: true });
+  const tsFiles = [...g.files].filter((f) => /\.(tsx?|jsx?|mjs|cjs)$/.test(f)).slice(0, 400);
+  if (!tsFiles.length) return 'No TypeScript/JavaScript files found to check.';
+  const checkList = Array.isArray(targetFiles) && targetFiles.length
+    ? targetFiles.map(norm).filter((f) => tsFiles.includes(f))
+    : tsFiles;
+  if (!checkList.length) return 'No matching TypeScript/JavaScript files found to check.';
+
+  let ts = null;
+  try { ts = require('typescript'); } catch { /* not installed as CJS */ }
+  if (ts && typeof ts.createLanguageService === 'function' && typeof ts.createDocumentRegistry === 'function') {
+    const ls = createTsService(g, ts, tsFiles);
+    const diags = [];
+    for (const f of checkList) {
+      const abs = path.join(g.root, f);
+      const all = [...ls.getSyntacticDiagnostics(abs), ...ls.getSemanticDiagnostics(abs)];
+      for (const d of all) {
+        if (diags.length >= 60) break;
+        const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+        let line = 1;
+        if (d.file && typeof d.start === 'number') line = d.file.getLineAndCharacterOfPosition(d.start).line + 1;
+        diags.push(`${f}:${line} — TS${d.code}: ${msg}`);
+      }
+      if (diags.length >= 60) break;
+    }
+    return diags.length ? `TypeScript diagnostics (${diags.length}):\n${diags.join('\n')}` : `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
+  }
+
+  const ownTsc = path.join(__dirname, '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
+  const unpackedTsc = ownTsc.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  const tsc = [
+    path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
+    unpackedTsc,
+    ownTsc,
+  ].find((p) => fs.existsSync(p));
+  if (!tsc) return 'TypeScript compiler is not installed in this environment.';
+  const { execFile } = require('child_process');
+  const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
+  const args = [tsc, '--noEmit', '--pretty', 'false', ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
+  return await new Promise((resolve) => {
+    execFile(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) }, (err, stdout, stderr) => {
+      if (!err) return resolve(`No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`);
+      const out = String(stdout || '') + String(stderr || '');
+      const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 60);
+      resolve(lines.length ? `TypeScript diagnostics (${lines.length}):\n${lines.join('\n')}` : `Type check failed: ${err.message}`);
+    });
+  });
+}
 /** Where a symbol (function, class, component, variable) is defined and used. */
 function symbolUses(g, name) {
   const re = new RegExp(`(^|[^\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
@@ -688,4 +740,4 @@ function semanticSearch(root, query, limit = 15) {
   return scored.sort((a, b) => b.score - a.score || (a.rel < b.rel ? -1 : 1)).slice(0, limit);
 }
 
-module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };
+module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

@@ -11,6 +11,19 @@ const { SSEClientTransport } = require('@modelcontextprotocol/sdk/client/sse.js'
 const safe = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
 const toolName = (server, tool) => `mcp__${safe(server)}__${safe(tool)}`.slice(0, 64);
 
+function matchGlob(pattern, name) {
+  const esc = String(pattern || '').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${esc}$`, 'i').test(String(name || ''));
+}
+
+function toolAllowed(name, cfg = {}) {
+  const allow = Array.isArray(cfg.allowTools) ? cfg.allowTools.filter(Boolean) : [];
+  const deny = Array.isArray(cfg.denyTools) ? cfg.denyTools.filter(Boolean) : [];
+  if (allow.length && !allow.some((p) => matchGlob(p, name))) return false;
+  if (deny.some((p) => matchGlob(p, name))) return false;
+  return true;
+}
+
 // Reads `{ "mcpServers": { ... } }` from a project's .mcp.json, if present.
 function projectServers(root) {
   try { return JSON.parse(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8').replace(/^\uFEFF/, '')).mcpServers || {}; } catch { return {}; }
@@ -206,17 +219,29 @@ class McpManager {
     for (const s of this.servers.values()) {
       if (s.status !== 'connected') continue;
       for (const t of s.tools) {
+        if (!toolAllowed(t.name, s.config)) continue;
         const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : { type: 'object', properties: {} };
         if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
         delete schema.$schema;
-        defs.push({ name: toolName(s.name, t.name), description: `[MCP server "${s.name}"] ${(t.description || t.name).slice(0, 1000)}`, input_schema: schema, _mcp: { server: s.name, tool: t.name, trusted: !!s.config.trust } });
+        defs.push({
+          name: toolName(s.name, t.name),
+          description: `[MCP server "${s.name}"] ${(t.description || t.name).slice(0, 1000)}`,
+          input_schema: schema,
+          _mcp: {
+            server: s.name,
+            tool: t.name,
+            trusted: !!s.config.trust,
+            readOnly: !!t.annotations?.readOnlyHint,
+            destructive: !!t.annotations?.destructiveHint,
+          },
+        });
       }
     }
     return defs;
   }
 
   find(fullName) {
-    for (const s of this.servers.values()) for (const t of s.tools) if (toolName(s.name, t.name) === fullName) return { server: s, tool: t };
+    for (const s of this.servers.values()) for (const t of s.tools) if (toolAllowed(t.name, s.config) && toolName(s.name, t.name) === fullName) return { server: s, tool: t };
     return null;
   }
 

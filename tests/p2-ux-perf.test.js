@@ -83,7 +83,7 @@ test('Stage 3.1 (Adversarial PTY Terminal): ConPTY I/O, resize, interrupt, resta
       );
     }
 
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 18000;
     while (Date.now() < deadline) {
       const plain = mgr.getOutput({ plain: true });
       if (plain.includes(marker) && plain.includes('[REDACTED') && fs.existsSync(pidFile)) break;

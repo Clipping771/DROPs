@@ -41,12 +41,17 @@ const DEFAULTS = {
   sandbox: false,
   sandboxImage: 'node:22-bookworm',
   sandboxNetwork: true,
+  autonomousMode: false,
+  milestoneCommit: false,
+  fusionRouting: false,
+  fusionModels: [],
   // communication
   responseLanguage: 'auto',
   uiLanguage: 'en',
   explainMode: false,
   // OpenAI-compatible providers
   providerKeysEnc: {},
+  customProviders: [],
   customBaseUrl: '',
   customLabel: 'Custom',
   lmstudioEnabled: false,
@@ -177,6 +182,11 @@ function getSettings() {
     const env = !!(p.env && process.env[p.env]);
     const enabled = id === 'lmstudio' ? !!s.lmstudioEnabled : id === 'custom' ? !!s.customBaseUrl : stored || env;
     providers[id] = { enabled, hasKey: stored || env, fromEnv: !stored && env };
+  }
+  for (const cp of s.customProviders || []) {
+    if (!cp || !cp.id) continue;
+    const stored = !!(providerKeysEnc || {})[cp.id];
+    providers[cp.id] = { enabled: !!cp.baseURL, hasKey: stored, fromEnv: false, custom: true, label: cp.label || 'Custom', baseURL: cp.baseURL || '', models: Array.isArray(cp.models) ? cp.models : [] };
   }
   const anyOai = Object.entries(providers).some(([id, p]) => p.enabled && id !== 'lmstudio');
   // Without an OS key store (e.g. Linux with no keyring) keys are encrypted with a local key file instead
@@ -688,7 +698,7 @@ function listSessions() {
     let e = idx.entries[f];
     if (!e || e.stamp !== stamp) {
       const d = readJson(path.join(sessionsDir(), f), null);
-      if (!d) continue;
+      if (!d) { if (e?.summary) out.push(e.summary); continue; }
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };
       changed = true;
     }

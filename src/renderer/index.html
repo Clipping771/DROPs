@@ -5,25 +5,31 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'" />
   <title>DROPs</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="redesign.css" />
 </head>
-<body>
+<body class="is-home">
   <div id="app">
     <header class="titlebar">
-      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6c-.3 0-.6.15-.8.4C9.4 5.3 5.6 10.2 5.6 14a6.4 6.4 0 0 0 12.8 0c0-3.8-3.8-8.7-5.6-11-.2-.25-.5-.4-.8-.4Z" fill="var(--accent)"/><path d="M9.2 14.6a2.9 2.9 0 0 0 2.6 2.8" stroke="var(--bg)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg><span>DROPs</span></div>
-      <div class="tb-sep"></div>
-      <button class="tb-btn" id="projectBtn" title="Switch project (Ctrl+O)"><span data-icon="folder" class="sm"></span><span id="projectName">No project</span><span data-icon="chevronDown" class="xs chev"></span></button>
-      <button class="tb-btn" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span id="branchName"></span></button>
-      <div class="lens-seg" id="lensSeg" role="group" aria-label="Workspace layout">
-        <button type="button" class="lens-btn on" data-lens="default" title="IDE layout: sidebar, chat & panel" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="focus" title="Focus layout: chat only (Ctrl+Shift+F)" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="studio" title="Studio layout: chat & wide workbench (Ctrl+Shift+S)" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="mission" title="Mission Control (Ctrl+Shift+M)" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
-      </div>
+      <button type="button" class="ui-icon-btn" id="menuBtn" title="Menu" aria-label="Open menu"><span data-icon="menu"></span></button>
+      <button type="button" class="ui-text-btn brand" id="brandHomeBtn" title="Home / New chat"><span>DROPs</span></button>
+      <span class="tb-slash">/</span>
+      <button class="ui-text-btn tb-proj" id="projectBtn" title="Switch project (Ctrl+O)"><span id="projectName">No project</span></button>
+      <span class="tb-slash tb-sess-sep">/</span>
       <div class="tb-title-wrap"><div class="tb-title" id="sessionTitle"></div><div class="toc" id="toc" hidden></div></div>
-      <button class="tb-btn" id="paletteBtn" title="Command palette"><span data-icon="search" class="sm"></span><span class="muted">Search or run a command</span><kbd>Ctrl K</kbd></button>
-      <button class="icon-btn" id="themeBtn" title="Toggle light/dark (Ctrl+Shift+L)"><span data-icon="sun"></span></button>
-      <button class="icon-btn" id="inspToggle" title="Toggle right panel (Ctrl+J)"><span data-icon="panelRight"></span></button>
+      <button class="tb-btn" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span id="branchName"></span></button>
+      <div class="lens-seg" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
+        <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
+        <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
+      </div>
+      <div id="statusRight" class="tb-status-right"></div>
+      <button type="button" class="ui-icon-btn" id="homeBtn" title="Home / New chat" aria-label="Go to home"><span data-icon="home"></span></button>
+      <button class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
+      <button class="ui-icon-btn" id="topSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
+      <button class="ui-icon-btn" id="inspToggle" title="Session details" aria-label="Session details"><span data-icon="panelRight"></span></button>
     </header>
 
     <div class="body" id="body">
@@ -38,9 +44,33 @@
 
       <aside class="sidebar" id="sidebar">
         <div class="side-resize" id="sideResize" title="Drag to resize sidebar (double-click to reset)"></div>
+        <div class="side-drawer-tabs" id="sideDrawerTabs" role="tablist" aria-label="Menu views">
+          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true">Sessions</button>
+          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false">Files</button>
+          <button type="button" data-side-tab="search" role="tab" aria-selected="false">Search</button>
+          <button type="button" data-side-tab="scm" role="tab" aria-selected="false">Git</button>
+        </div>
         <section class="side-view" data-side="sessions">
-          <div class="pane-head"><span class="grow">Sessions</span><button class="icon-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="merge"></span></button><button class="icon-btn" id="newSessionBtn" title="New session (Ctrl+N)"><span data-icon="plus"></span></button></div>
-          <div class="side-search"><input id="sessionSearch" class="input sm" placeholder="Filter sessions…" /></div>
+          <div class="side-top-acts">
+            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd">Ctrl N</kbd></button>
+            <button type="button" class="side-nav-btn" id="sideAutomationsBtn" title="Scheduled automations"><span data-icon="clock" class="sm"></span><span>Automations</span></button>
+            <button type="button" class="side-nav-btn" id="sideCustomizationsBtn" title="Skills, rules, and MCP customizations"><span data-icon="sliders" class="sm"></span><span>Customizations</span></button>
+            <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
+            <button type="button" class="side-nav-btn" id="menuSettingsBtn" title="Settings (Ctrl+,)"><span data-icon="settings" class="sm"></span><span>Settings</span></button>
+          </div>
+          <div class="side-sec-head">
+            <span class="grow">Projects</span>
+            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter &amp; search conversations"><span data-icon="filter" class="xs"></span></button>
+            <button type="button" class="icon-btn" id="sideOpenProjBtn" title="Open project folder (Ctrl+O)"><span data-icon="folderPlus" class="xs"></span></button>
+          </div>
+          <div class="side-search" id="sessionSearchWrap" hidden>
+            <input id="sessionSearch" class="input sm" placeholder="Filter conversations…" />
+            <div class="side-filter-pills" id="sessionFilterPills" role="group" aria-label="Filter sessions">
+              <button type="button" class="sf-pill on" data-sf="all">All</button>
+              <button type="button" class="sf-pill" data-sf="pinned">Pinned</button>
+              <button type="button" class="sf-pill" data-sf="running">Running</button>
+            </div>
+          </div>
           <div class="pane-body" id="sessionList"></div>
         </section>
         <section class="side-view" data-side="explorer" hidden>
@@ -93,7 +123,14 @@
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>
-            <textarea id="input" rows="1" aria-label="Message to DROPs" placeholder="Type @ to tag files, / for commands"></textarea>
+            <div class="composer-input-wrap">
+              <div class="composer-rotator" id="composerRotator" aria-hidden="true">
+                <span>Build a web page and check it in the browser</span>
+                <span>Find and fix the bugs in this project</span>
+                <span>Explain how this codebase works</span>
+              </div>
+              <textarea id="input" rows="1" aria-label="Message to DROPs" placeholder="Type @ to tag files, / for commands"></textarea>
+            </div>
             <div class="composer-bar">
               <div class="plus-wrap">
                 <button type="button" class="icon-btn plus-btn" id="plusBtn" title="Add context or command" aria-label="Add context or command" aria-haspopup="menu" aria-expanded="false"><span data-icon="plus"></span></button>
@@ -118,6 +155,11 @@
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
           </div>
+          <div class="home-pickers" id="homePickers">
+            <button type="button" class="ui-text-btn" id="homeModelBtn">Auto · cost-optimized</button>
+            <span class="hp-dot" aria-hidden="true">·</span>
+            <button type="button" class="ui-text-btn" id="homeModeBtn">Ask · high</button>
+          </div>
           <div class="hint" id="hint">@ mention files · / commands · Enter to send · Shift+Enter new line · messages sent while the agent works steer it live</div>
         </div>
       </main>
@@ -128,30 +170,42 @@
         <div class="ed-host" id="edHost"><div class="loading">Loading editor…</div></div>
       </section>
 
+      <div class="stage-resize" id="stageResize" title="Drag to resize panels (double-click to reset)"></div>
+      <section class="stage-panel glass" id="stagePanel">
+        <div class="stage-head">
+          <div id="stageTabs"></div>
+          <div class="stage-meta" id="stageMeta"></div>
+        </div>
+        <div class="stage-body" id="stageBody">
+          <div class="tab-body" data-body="browser" id="browserBody"></div>
+          <div class="tab-body" data-body="map" id="mapBody" hidden></div>
+          <div class="tab-body" data-body="terminal" id="termBody" hidden></div>
+          <div class="tab-body" data-body="changes" id="changesBody" hidden></div>
+          <div class="stage-pill glass" id="stageOverlayPill" hidden></div>
+        </div>
+      </section>
+
       <aside class="inspector" id="inspector">
         <div class="insp-resize" id="inspResize" title="Drag to resize panel (double-click to reset)"></div>
-        <div class="tabs" id="inspTabs" role="tablist" aria-label="Right panel tabs">
+        <div class="tabs" id="inspTabs" role="tablist" aria-label="Session details tabs">
           <button data-tab="plan" class="on" role="tab" aria-selected="true">Overview</button>
           <button data-tab="tasks" role="tab" aria-selected="false">Tasks <span class="badge" id="tasksBadge" hidden></span></button>
-          <button data-tab="changes" role="tab" aria-selected="false">Changes <span class="badge" id="changesBadge" hidden></span></button>
           <button data-tab="problems" role="tab" aria-selected="false">Problems <span class="badge" id="problemsBadge" hidden></span></button>
-          <button data-tab="map" role="tab" aria-selected="false">Map</button>
-          <button data-tab="terminal" role="tab" aria-selected="false">Processes <span class="badge" id="procBadge" hidden></span></button>
-          <button data-tab="browser" role="tab" aria-selected="false">Browser <span class="badge dot" id="browserBadge" hidden></span></button>
           <button data-tab="usage" role="tab" aria-selected="false">Usage</button>
         </div>
         <div class="tab-body" data-body="plan" id="planBody"></div>
         <div class="tab-body" data-body="tasks" id="tasksBody" hidden></div>
-        <div class="tab-body" data-body="changes" id="changesBody" hidden></div>
         <div class="tab-body" data-body="problems" id="problemsBody" hidden></div>
-        <div class="tab-body" data-body="map" id="mapBody" hidden></div>
-        <div class="tab-body" data-body="terminal" id="termBody" hidden></div>
         <div class="tab-body" data-body="usage" id="usageBody" hidden></div>
-        <div class="tab-body" data-body="browser" id="browserBody" hidden></div>
       </aside>
     </div>
 
-    <footer class="statusbar" id="statusbar"></footer>
+    <footer class="home-footer" id="homeFooter">
+      <div class="hf-left" id="homeStatus"></div>
+      <div class="hf-center" id="homeContinue"></div>
+      <div class="hf-right glass home-dock" id="homeDock" aria-label="Workbench tools"></div>
+    </footer>
+    <footer class="statusbar" id="statusbar" hidden></footer>
   </div>
 
   <script src="../../node_modules/marked/lib/marked.umd.js"></script>
@@ -162,6 +216,7 @@
   <script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
   <script src="../shared/diff-hunks.js"></script>
   <script src="icons.js"></script>
+  <script src="components.js"></script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="settings-ui.js"></script>

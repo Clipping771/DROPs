@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:;" />
+  <title>DROPs Component Gallery (Dev)</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <style>
+    body { padding: 32px 40px; }
+    .gal-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 28px; border-bottom: 1px solid var(--hairline); padding-bottom: 16px; }
+    .gal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px; }
+    .gal-box { border-radius: var(--r-panel); padding: 24px; border: 1px solid var(--hairline); }
+    .gal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <header class="gal-head">
+    <h1 class="t-hero" style="margin:0;font-size:32px;">DROPs Component Gallery</h1>
+    <span class="t-meta">Phase 1 · Monochrome + Signature DropletOrb</span>
+  </header>
+  <main class="gal-grid" id="galleryRoot"></main>
+  <script src="components.js"></script>
+  <script src="gallery.js"></script>
+</body>
+</html>

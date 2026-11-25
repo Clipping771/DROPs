@@ -75,27 +75,34 @@ window.SettingsUI = (() => {
             ${setItem('Send messages with', 'The other key combination inserts a new line.', selectOf('setSendKey', [['enter', 'Enter'], ['ctrl-enter', 'Ctrl + Enter']]))}
           </div>
         </section>
-        <section class="set-sec" data-sp="providers"><h2>API keys & providers</h2><p class="set-desc">Add a key for any provider you use; its models appear in the model menu. Keys are encrypted with the operating system's key store (DPAPI on Windows) and only sent to that provider. Environment variables such as OPENAI_API_KEY also work.</p>${!s.keyStoreAvailable || s.plainKeysSaved ? `<p class="set-desc" style="color:var(--err)"><b>Warning:</b> ${s.plainKeysSaved ? 'some saved keys are not encrypted' : 'keys you save here will not be encrypted'}: this system has no key store (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet). Until then, prefer environment variables, and re-save your keys once the key store works.</p>` : ''}${s.plainKeyFile ? `<p class="set-desc" style="color:var(--err)"><b>Plain-text key file:</b> ${esc(s.plainKeyFile)} holds an API key anyone with access to this computer can read. DROPs has copied it into its encrypted store${s.keyStoreAvailable ? '' : ' (once the key store works)'}: delete the file.</p>` : ''}
-          <div class="set-card"><div class="set-pad"><div class="prov-grid">
-            <div class="prov-row" id="rowAnthropic"><div class="prov-name"><b>Anthropic</b><small>Claude models</small></div>
-              ${makeKeyInputHtml('setAnthropic', s.hasAnthropic ? (s.keyFromEnv ? 'Using ANTHROPIC_API_KEY' : '•••••••• saved — paste to replace') : 'sk-ant-…', s.hasAnthropic && !s.keyFromEnv)}<button type="button" class="btn sm" id="testAnthropic">Test</button><small class="prov-status ${s.hasAnthropic ? 'ok-text' : ''}" id="anthropicStatus">${s.hasAnthropic ? (s.keyFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small></div>
-            <div class="prov-row" id="rowGemini"><div class="prov-name"><b>Google Gemini</b><small>aistudio.google.com</small></div>
-              ${makeKeyInputHtml('setGemini', s.hasGemini ? (s.geminiFromEnv ? 'Using GEMINI_API_KEY' : '•••••••• saved — paste to replace') : 'Paste your key', s.hasGemini && !s.geminiFromEnv)}<button type="button" class="btn sm" id="testGemini">Test</button><small class="prov-status ${s.hasGemini ? 'ok-text' : ''}" id="geminiStatus">${s.hasGemini ? (s.geminiFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small></div>
-            <div id="oaiProviders" style="display:contents"></div>
-          </div></div></div>
+        <section class="set-sec" data-sp="providers"><h2>API keys &amp; providers</h2><p class="set-desc">Only your active providers are shown below. Click <b>+ Add Provider</b> to connect any preset or custom OpenAI-compatible gateway (with live <code>/models</code> discovery or manual model IDs). Keys are encrypted with the OS key store (DPAPI on Windows).</p>${!s.keyStoreAvailable || s.plainKeysSaved ? `<p class="set-desc" style="color:var(--err)"><b>Warning:</b> ${s.plainKeysSaved ? 'some saved keys are not encrypted' : 'keys you save here will not be encrypted'}: this system has no key store (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet). Until then, prefer environment variables, and re-save your keys once the key store works.</p>` : ''}${s.plainKeyFile ? `<p class="set-desc" style="color:var(--err)"><b>Plain-text key file:</b> ${esc(s.plainKeyFile)} holds an API key anyone with access to this computer can read. DROPs has copied it into its encrypted store${s.keyStoreAvailable ? '' : ' (once the key store works)'}: delete the file.</p>` : ''}
+          <div class="set-card">
+            <div class="prov-bar"><span class="set-sub" style="margin:0;padding:0;border:0">Active providers</span><button type="button" class="btn sm primary" id="addProviderBtn">${icon('plus', 'xs')}Add Provider</button></div>
+            <div class="add-prov-panel" id="addProviderPanel" hidden>
+              <div class="add-prov-row"><label class="muted">Provider</label><select class="select" id="addProvPreset"></select></div>
+              <div id="addBuiltInFields">
+                <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addBuiltInKey" autocomplete="off" placeholder="Paste API key"></div>
+                <div class="add-prov-acts"><a id="addBuiltInLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Get a key</a><span class="grow"></span><button type="button" class="btn sm" id="cancelAddProv">Cancel</button><button type="button" class="btn sm primary" id="confirmAddBuiltIn">Add &amp; Test</button></div>
+              </div>
+              <div id="addCustomFields" hidden>
+                <div class="add-prov-row"><label class="muted">Name</label><input class="input" id="addCustomName" placeholder="e.g. Z.ai, SiliconFlow, My Gateway"></div>
+                <div class="add-prov-row"><label class="muted">Base URL</label><input class="input" id="addCustomUrl" placeholder="https://api.example.com/v1"></div>
+                <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addCustomKey" autocomplete="off" placeholder="Optional"></div>
+                <div class="add-prov-row"><label class="muted">Models</label><input class="input" id="addCustomModels" placeholder="Optional comma-separated IDs (leave blank to auto-fetch /models)"></div>
+                <div class="add-prov-acts"><span class="grow"></span><button type="button" class="btn sm" id="cancelAddCustom">Cancel</button><button type="button" class="btn sm primary" id="confirmAddCustom">Add &amp; Test</button></div>
+              </div>
+              <div class="prov-status" id="addProvStatus"></div>
+            </div>
+            <div class="set-pad"><div class="prov-grid" id="provActiveList"></div></div>
+          </div>
           <div class="set-card"><div class="set-sub">LM Studio (local)</div>
             ${setItem('Use LM Studio', "Models served by LM Studio's local server (Developer tab → Start server).", tgl('setLmStudio'))}
             ${setItem('Server URL', '<span id="lmStatus"></span>', '<input class="input" id="setLmUrl"><button type="button" class="btn sm" id="testLm">Test</button>')}
           </div>
-          <div class="set-card"><div class="set-sub">Custom OpenAI-compatible endpoint</div>
-            ${setItem('Name', 'Shown in the model menu. Works with vLLM, LiteLLM, Azure AI Foundry, a company gateway and other OpenAI-compatible servers.', '<input class="input" id="setCustomLabel" placeholder="My gateway">')}
-            ${setItem('Base URL', 'For example https://host/v1', '<input class="input" id="setCustomUrl" placeholder="https://host/v1">')}
-            ${setItem('API key', 'Optional, if the endpoint needs one. <span id="customStatus" class="status"></span>', `<input class="input" type="password" id="setCustomKey" autocomplete="off" placeholder="${s.providers?.custom?.hasKey ? '•••••••• saved' : 'if required'}"><button type="button" class="btn sm" id="testCustom">Test</button>`)}
-          </div>
         </section>
         <section class="set-sec" data-sp="models"><h2>Models & cost</h2><p class="set-desc">With the Auto model, DROPs starts each request on the cheapest tier that fits and escalates when a check fails, it loops, or tools keep erroring.</p>
           <div class="set-card"><div class="set-sub">Auto routing</div>
-            ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
+            ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['fusion', 'Fusion (cross-provider smart router)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
             ${setItem('Cheap sub-agents', 'Research sub-agents run on the cheapest model of the same provider.', tgl('setCheapSub'))}
           </div>
           <div class="set-card"><div class="set-sub">Budget per task</div>
@@ -263,11 +270,14 @@ window.SettingsUI = (() => {
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
     const PRESETS = {
+      'google-workspace': { command: 'npx', args: ['-y', '@googleworkspace/mcp@latest'], denyTools: ['*_delete*', '*_trash*'] },
       filesystem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', S.project || '.'] },
       github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'YOUR_TOKEN' } },
       playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
       postgres: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/mydb'] },
       context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp@latest'] },
+      slack: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-slack'], env: { SLACK_BOT_TOKEN: 'YOUR_TOKEN', SLACK_TEAM_ID: 'YOUR_TEAM_ID' } },
+      notion: { url: 'https://mcp.notion.com/mcp' },
     };
     const pBar = $('#mcpPresets', m);
     if (pBar) {
@@ -313,33 +323,7 @@ window.SettingsUI = (() => {
     }));
     paintTheme();
 
-    // Wire Anthropic & Gemini eye/clear buttons
-    wireKeyActions($('#rowAnthropic .prov-key-wrap', m), async () => {
-      S.settings = await api.setSettings({ apiKey: '' });
-      $('#setAnthropic', m).value = ''; $('#setAnthropic', m).placeholder = 'sk-ant-…';
-      $('#anthropicStatus', m).className = 'prov-status'; $('#anthropicStatus', m).textContent = 'Key removed';
-      $('#rowAnthropic .clr-btn', m)?.remove();
-      await reloadModels();
-    });
-    wireKeyActions($('#rowGemini .prov-key-wrap', m), async () => {
-      S.settings = await api.setSettings({ geminiKey: '' });
-      $('#setGemini', m).value = ''; $('#setGemini', m).placeholder = 'Paste your key';
-      $('#geminiStatus', m).className = 'prov-status'; $('#geminiStatus', m).textContent = 'Key removed';
-      $('#rowGemini .clr-btn', m)?.remove();
-      await reloadModels();
-    });
-
-    const test = async (provider, inputId, statusId) => {
-      const k = $(inputId, m).value.trim();
-      if (k) S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: k } : { apiKey: k });
-      const st = $(statusId, m); st.className = 'prov-status'; st.textContent = 'Testing…';
-      const r = await api.testKey(provider);
-      st.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
-      st.textContent = r.ok ? `Connected — ${r.detail}.` : r.error;
-      if (r.ok) { $(inputId, m).value = ''; $(inputId, m).placeholder = '•••••••• saved — paste to replace'; await reloadModels(); }
-    };
-    $('#testAnthropic', m).onclick = () => test('anthropic', '#setAnthropic', '#anthropicStatus');
-    $('#testGemini', m).onclick = () => test('gemini', '#setGemini', '#geminiStatus');
+    // Dynamic providers & + Add Provider panel are wired in the providers section below.
     $('#testOllama', m).onclick = async () => {
       S.settings = await api.setSettings({ ollamaUrl: $('#setOllamaUrl', m).value.trim(), ollamaEnabled: true });
       T.ollama.classList.add('on'); syncToggleA11y(T.ollama);
@@ -390,8 +374,18 @@ window.SettingsUI = (() => {
       };
     }
 
-    // ----- providers tab -----
-    const provInputs = {};
+    // ----- providers tab (dynamic active list + Add Provider) -----
+    let provInputs = {};
+    let providerCatalog = [];
+    const testSdkKey = async (provider, inp, st) => {
+      const k = inp?.value.trim();
+      if (k) S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: k } : { apiKey: k });
+      st.className = 'prov-status'; st.textContent = 'Testing…';
+      const r = await api.testKey(provider);
+      st.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
+      st.textContent = r.ok ? `Connected — ${r.detail}.` : r.error;
+      if (r.ok) { if (inp) { inp.value = ''; inp.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
+    };
     const testProvider = async (pid, input, status, extra = {}) => {
       const k = input?.value.trim();
       const patch = { ...extra };
@@ -403,14 +397,48 @@ window.SettingsUI = (() => {
       status.textContent = r.ok ? `Connected — ${r.detail}` : r.error;
       if (r.ok) { if (input) { input.value = ''; input.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
     };
-    api.providerList().then((list) => {
-      const box = $('#oaiProviders', m);
+
+    const renderDynamicProviders = async () => {
+      providerCatalog = await api.providerList();
+      const cur = S.settings || s;
+      const box = $('#provActiveList', m);
       if (!box) return;
-      for (const p of list.filter((x) => !x.custom && !x.local)) {
-        const st = s.providers?.[p.id] || {};
+      box.innerHTML = '';
+      provInputs = {};
+
+      const anyConfigured = !!(cur.hasAnthropic || cur.hasGemini || cur.customBaseUrl || (cur.customProviders || []).length || Object.entries(cur.providers || {}).some(([id, st]) => id !== 'lmstudio' && st.hasKey));
+      const starterIds = new Set(['openai', 'openrouter']);
+
+      const appendAnthropicRow = () => {
+        const row = h('div', 'prov-row'); row.id = 'rowAnthropic';
+        const ph = cur.hasAnthropic ? (cur.keyFromEnv ? 'Using ANTHROPIC_API_KEY' : '•••••••• saved — paste to replace') : 'sk-ant-…';
+        row.innerHTML = `<div class="prov-name"><b>Anthropic</b><small>Claude models</small></div>${makeKeyInputHtml('setAnthropic', ph, cur.hasAnthropic && !cur.keyFromEnv)}<button type="button" class="btn sm" id="testAnthropic">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status ${cur.hasAnthropic ? 'ok-text' : ''}" id="anthropicStatus">${cur.hasAnthropic ? (cur.keyFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small>`;
+        const inp = $('#setAnthropic', row), st = $('#anthropicStatus', row);
+        wireKeyActions($('.prov-key-wrap', row), async () => { S.settings = await api.setSettings({ apiKey: '' }); await reloadModels(); renderDynamicProviders(); });
+        $('#testAnthropic', row).onclick = () => testSdkKey('anthropic', inp, st);
+        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ apiKey: '' }); await reloadModels(); renderDynamicProviders(); };
+        box.appendChild(row);
+      };
+      const appendGeminiRow = () => {
+        const row = h('div', 'prov-row'); row.id = 'rowGemini';
+        const ph = cur.hasGemini ? (cur.geminiFromEnv ? 'Using GEMINI_API_KEY' : '•••••••• saved — paste to replace') : 'Paste your key';
+        row.innerHTML = `<div class="prov-name"><b>Google Gemini</b><small><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key</a></small></div>${makeKeyInputHtml('setGemini', ph, cur.hasGemini && !cur.geminiFromEnv)}<button type="button" class="btn sm" id="testGemini">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status ${cur.hasGemini ? 'ok-text' : ''}" id="geminiStatus">${cur.hasGemini ? (cur.geminiFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small>`;
+        const inp = $('#setGemini', row), st = $('#geminiStatus', row);
+        wireKeyActions($('.prov-key-wrap', row), async () => { S.settings = await api.setSettings({ geminiKey: '' }); await reloadModels(); renderDynamicProviders(); });
+        $('#testGemini', row).onclick = () => testSdkKey('gemini', inp, st);
+        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ geminiKey: '' }); await reloadModels(); renderDynamicProviders(); };
+        box.appendChild(row);
+      };
+
+      if (cur.hasAnthropic || !anyConfigured) appendAnthropicRow();
+      if (cur.hasGemini || !anyConfigured) appendGeminiRow();
+
+      for (const p of providerCatalog.filter((x) => !x.local && !x.dynamic && x.id !== 'custom')) {
+        const st = cur.providers?.[p.id] || {};
+        if (!st.hasKey && (anyConfigured || !starterIds.has(p.id))) continue;
         const row = h('div', 'prov-row');
         const ph = st.hasKey ? (st.fromEnv ? `Using ${p.env}` : '•••••••• saved — paste to replace') : 'Paste API key';
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${p.id}`, ph, st.hasKey && !st.fromEnv)}<button type="button" class="btn sm">Test</button><small class="prov-status"></small>`;
+        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${p.id}`, ph, st.hasKey && !st.fromEnv)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status"></small>`;
         $('b', row).textContent = p.label;
         const sm = $('.prov-name small', row);
         if (p.keyUrl && /^https?:\/\//i.test(p.keyUrl)) { const a = h('a', '', 'Get a key'); a.href = p.keyUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; sm.appendChild(a); }
@@ -420,24 +448,126 @@ window.SettingsUI = (() => {
         if (st.hasKey) { status.textContent = st.fromEnv ? 'Loaded from environment' : 'Key saved'; status.className = 'prov-status ok-text'; }
         wireKeyActions($('.prov-key-wrap', row), async () => {
           S.settings = await api.setSettings({ providerKeys: { [p.id]: '' } });
-          inp.value = ''; inp.placeholder = 'Paste API key';
-          status.className = 'prov-status'; status.textContent = 'Key removed';
-          $('.clr-btn', row)?.remove();
-          await reloadModels();
+          await reloadModels(); renderDynamicProviders();
         });
-        $('button.btn', row).onclick = () => testProvider(p.id, inp, status);
+        $('.btn', row).onclick = () => testProvider(p.id, inp, status);
+        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ providerKeys: { [p.id]: '' } }); await reloadModels(); renderDynamicProviders(); };
         box.appendChild(row);
       }
-    });
+
+      if (cur.customBaseUrl) {
+        const st = cur.providers?.custom || {};
+        const row = h('div', 'prov-row');
+        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml('setLegacyCustomKey', st.hasKey ? '•••••••• saved' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Remove custom endpoint">${icon('x', 'xs')}</button><small class="prov-status ${st.hasKey ? 'ok-text' : ''}">${st.hasKey ? 'Custom endpoint active' : 'No key'}</small>`;
+        $('b', row).textContent = cur.customLabel || 'Custom';
+        $('.prov-name small', row).textContent = cur.customBaseUrl;
+        const inp = $('input', row), status = $('.prov-status', row);
+        provInputs.custom = inp;
+        $('.btn', row).onclick = () => testProvider('custom', inp, status);
+        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ customBaseUrl: '', providerKeys: { custom: '' } }); await reloadModels(); renderDynamicProviders(); };
+        box.appendChild(row);
+      }
+
+      for (const cp of cur.customProviders || []) {
+        const st = cur.providers?.[cp.id] || {};
+        const row = h('div', 'prov-row');
+        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${cp.id}`, st.hasKey ? '•••••••• saved — paste to replace' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Delete custom provider">${icon('x', 'xs')}</button><small class="prov-status ok-text"></small>`;
+        $('b', row).textContent = cp.label || 'Custom';
+        $('.prov-name small', row).textContent = cp.baseURL || '';
+        const inp = $('input', row), status = $('.prov-status', row);
+        status.textContent = cp.models?.length ? `${cp.models.length} manual model${cp.models.length === 1 ? '' : 's'}` : (st.hasKey ? 'Key saved' : 'Custom endpoint');
+        provInputs[cp.id] = inp;
+        wireKeyActions($('.prov-key-wrap', row), async () => {
+          S.settings = await api.setSettings({ providerKeys: { [cp.id]: '' } });
+          await reloadModels(); renderDynamicProviders();
+        });
+        $('.btn', row).onclick = () => testProvider(cp.id, inp, status);
+        $('.prov-rm', row).onclick = async () => {
+          const next = (S.settings.customProviders || []).filter((x) => x.id !== cp.id);
+          S.settings = await api.setSettings({ customProviders: next, providerKeys: { [cp.id]: '' } });
+          await reloadModels(); renderDynamicProviders();
+        };
+        box.appendChild(row);
+      }
+
+      const selPreset = $('#addProvPreset', m);
+      if (selPreset) {
+        const opts = [];
+        if (!cur.hasAnthropic) opts.push({ id: 'anthropic', label: 'Anthropic (Claude)' });
+        if (!cur.hasGemini) opts.push({ id: 'gemini', label: 'Google Gemini', keyUrl: 'https://aistudio.google.com/apikey' });
+        for (const p of providerCatalog.filter((x) => !x.local && !x.dynamic && x.id !== 'custom')) {
+          if (!cur.providers?.[p.id]?.hasKey) opts.push(p);
+        }
+        opts.push({ id: '__custom__', label: '+ Custom OpenAI-compatible provider…' });
+        selPreset.innerHTML = opts.map((o2) => `<option value="${esc(o2.id)}">${esc(o2.label)}</option>`).join('');
+        const syncAddForm = () => {
+          const v = selPreset.value;
+          const isCustom = v === '__custom__';
+          $('#addBuiltInFields', m).hidden = isCustom;
+          $('#addCustomFields', m).hidden = !isCustom;
+          const meta = opts.find((o2) => o2.id === v);
+          const link = $('#addBuiltInLink', m);
+          if (link) {
+            if (meta?.keyUrl) { link.href = meta.keyUrl; link.hidden = false; }
+            else link.hidden = true;
+          }
+          $('#addProvStatus', m).textContent = '';
+        };
+        selPreset.onchange = syncAddForm;
+        syncAddForm();
+      }
+    };
+
+    const addPanel = $('#addProviderPanel', m);
+    $('#addProviderBtn', m).onclick = () => { addPanel.hidden = !addPanel.hidden; if (!addPanel.hidden) ($('#addBuiltInFields', m).hidden ? $('#addCustomName', m) : $('#addBuiltInKey', m))?.focus(); };
+    $('#cancelAddProv', m).onclick = () => { addPanel.hidden = true; };
+    $('#cancelAddCustom', m).onclick = () => { addPanel.hidden = true; };
+    $('#confirmAddBuiltIn', m).onclick = async () => {
+      const pid = $('#addProvPreset', m).value;
+      const k = $('#addBuiltInKey', m).value.trim();
+      const st = $('#addProvStatus', m);
+      if (!k) { st.className = 'prov-status err-text'; st.textContent = 'Paste an API key first.'; return; }
+      st.className = 'prov-status'; st.textContent = 'Testing…';
+      if (pid === 'anthropic' || pid === 'gemini') {
+        S.settings = await api.setSettings(pid === 'gemini' ? { geminiKey: k } : { apiKey: k });
+        const r = await api.testKey(pid);
+        if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
+      } else {
+        S.settings = await api.setSettings({ providerKeys: { [pid]: k } });
+        const r = await api.providerTest(pid);
+        if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
+      }
+      $('#addBuiltInKey', m).value = '';
+      addPanel.hidden = true;
+      await reloadModels();
+      await renderDynamicProviders();
+    };
+    $('#confirmAddCustom', m).onclick = async () => {
+      const label = $('#addCustomName', m).value.trim() || 'Custom';
+      const baseURL = $('#addCustomUrl', m).value.trim();
+      const apiKey = $('#addCustomKey', m).value.trim();
+      const models = $('#addCustomModels', m).value.split(',').map((x) => x.trim()).filter(Boolean);
+      const st = $('#addProvStatus', m);
+      if (!baseURL) { st.className = 'prov-status err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
+      const id = `cp_${Date.now().toString(36)}`;
+      const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
+      const patch = { customProviders: next };
+      if (apiKey) patch.providerKeys = { [id]: apiKey };
+      S.settings = await api.setSettings(patch);
+      st.className = 'prov-status'; st.textContent = 'Testing…';
+      const r = await api.providerTest(id);
+      if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
+      $('#addCustomName', m).value = ''; $('#addCustomUrl', m).value = ''; $('#addCustomKey', m).value = ''; $('#addCustomModels', m).value = '';
+      addPanel.hidden = true;
+      await reloadModels();
+      await renderDynamicProviders();
+    };
+
+    renderDynamicProviders();
+
     const lmTog = tog('#setLmStudio', s.lmstudioEnabled);
     val('#setLmUrl', s.lmstudioUrl || 'http://127.0.0.1:1234/v1');
-    val('#setCustomLabel', s.customLabel === 'Custom' ? '' : s.customLabel); val('#setCustomUrl', s.customBaseUrl);
     $('#testLm', m).onclick = () => { lmTog.classList.add('on'); syncToggleA11y(lmTog); testProvider('lmstudio', null, $('#lmStatus', m), { lmstudioEnabled: true, lmstudioUrl: $('#setLmUrl', m).value.trim() }); };
-    $('#testCustom', m).onclick = () => {
-      const url = $('#setCustomUrl', m).value.trim();
-      if (!url) { $('#customStatus', m).textContent = 'Enter the base URL first.'; return; }
-      testProvider('custom', $('#setCustomKey', m), $('#customStatus', m), { customBaseUrl: url, customLabel: $('#setCustomLabel', m).value.trim() || 'Custom' });
-    };
 
     // ----- Ollama downloads -----
     const dl = $('#ollamaDl', m);
@@ -515,13 +645,11 @@ window.SettingsUI = (() => {
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
       };
       const provKeys = {};
-      for (const [pid, inp] of Object.entries(provInputs)) { const k = inp.value.trim(); if (k) provKeys[pid] = k; }
-      const ck = $('#setCustomKey', m).value.trim(); if (ck) provKeys.custom = ck;
+      for (const [pid, inp] of Object.entries(provInputs)) { const k = inp?.value.trim(); if (k) provKeys[pid] = k; }
       if (Object.keys(provKeys).length) patch.providerKeys = provKeys;
       patch.lmstudioEnabled = lmTog.classList.contains('on'); patch.lmstudioUrl = $('#setLmUrl', m).value.trim() || 'http://127.0.0.1:1234/v1';
-      patch.customBaseUrl = $('#setCustomUrl', m).value.trim(); patch.customLabel = $('#setCustomLabel', m).value.trim() || 'Custom';
-      const a = $('#setAnthropic', m).value.trim(); if (a) patch.apiKey = a;
-      const g = $('#setGemini', m).value.trim(); if (g) patch.geminiKey = g;
+      const a = $('#setAnthropic', m)?.value.trim(); if (a) patch.apiKey = a;
+      const g = $('#setGemini', m)?.value.trim(); if (g) patch.geminiKey = g;
       S.settings = await api.setSettings(patch);
       await setTheme(theme);
       applyAppearance(S.settings); applySendKey(); loadCustomCommands(); window.applyI18n?.(S.settings.uiLanguage || 'en');
@@ -537,7 +665,7 @@ window.SettingsUI = (() => {
       toast('Settings saved');
     };
     setTimeout(() => {
-      const f = activeTab === 'providers' ? $('#setAnthropic', m) : $('#setSearch', m);
+      const f = activeTab === 'providers' ? ($('#setAnthropic', m) || $('#addProviderBtn', m)) : $('#setSearch', m);
       if (f && f.offsetParent) f.focus({ preventScroll: true });
       else { o.tabIndex = -1; o.focus({ preventScroll: true }); }
     }, 60);

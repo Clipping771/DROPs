@@ -25,7 +25,12 @@ Options:
       --max-cost <usd>    Stop when this task has cost more than this
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
-      --max-steps <n>     Stop after n agent steps (default 250)
+      --fusion [m1,m2]    Cross-provider Fusion routing across families (explore → work → cross-family debug)
+      --autonomous        Multi-hour autonomous mode (raises step limit to 2500, enables milestone git commits)
+      --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
+      --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
+      --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
+      --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
       --timeout <sec>     Stop the run after <sec> seconds and clean up
       --mcp-config <file> JSON file with { "mcpServers": { ... } }
       --lang <code>       Language for explanations (e.g. bn for Bengali)
@@ -38,8 +43,10 @@ Options:
 
 Exit codes: 0 done · 1 error · 2 finished but the last verification failed · 3 stopped by a limit`;
 
+const SHIP_TASK = 'Run the full DROPs Ship workflow using the deterministic `ship_check` tool: (1) Call `ship_check` first to inspect git conflicts, `.drops/ship-policy.json` rules, and open GitHub PR/CI status. (2) Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch, and resolve any merge conflicts or conflict markers cleanly. (3) Fix every blocker and address policy warnings (update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally. (4) Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`), and fix any failing CI checks (`gh run view <id> --log-failed`) until green. (5) Run `ship_check` again; if `Auto-Approve: YES`, run `gh pr review --approve`. Report the PR URL, CI status, and final `ship_check` verdict. Do not merge unless explicitly asked.';
+
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: 250, json: false, jsonl: false, quiet: false };
+  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -50,9 +57,19 @@ function parseArgs(argv) {
     else if (a === '-e' || a === '--effort') o.effort = next();
     else if (a === '--mode') { o.mode = next(); o.modeExplicit = true; }
     else if (a === '--allow-dangerous') o.allowDangerous = true;
+    else if (a === '--autonomous') o.autonomous = true;
+    else if (a === '--auto-commit') o.autoCommit = true;
+    else if (a === '--no-auto-commit') o.autoCommit = false;
+    else if (a === '--ship') { o.ship = true; o.autonomous = true; }
+    else if (a === '--ship-check') o.shipCheck = true;
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--max-cost') o.maxCost = Number(next());
     else if (a === '--fallback') o.fallback = next();
+    else if (a === '--fusion') {
+      o.fusion = true;
+      if (o.model === 'auto') o.model = 'fusion';
+      if (argv[i + 1] && !argv[i + 1].startsWith('-') && argv[i + 1].includes(',')) o.fusionModels = next().split(',').map((x) => x.trim()).filter(Boolean);
+    }
     else if (a === '--max-steps') o.maxSteps = Number(next());
     else if (a === '--timeout') o.timeout = Number(next());
     else if (a === '--mcp-config') o.mcpConfig = path.resolve(next());
@@ -64,7 +81,8 @@ function parseArgs(argv) {
     else if (a === '-q' || a === '--quiet') o.quiet = true;
     else rest.push(a);
   }
-  o.task = rest.join(' ').trim();
+  const extra = rest.join(' ').trim();
+  o.task = o.ship ? (extra ? `${SHIP_TASK}\n\nAdditional instructions: ${extra}` : SHIP_TASK) : extra;
   return o;
 }
 
@@ -109,16 +127,22 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   const anthropicKey = brand.env('ANTHROPIC_API_KEY') || store.getApiKey() || process.env.ANTHROPIC_API_KEY || null;
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
-    autoVerify: true, compactAt: 180000, maxSteps: o.maxSteps || 250, maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
+    autoVerify: true, compactAt: 180000,
+    autonomousMode: !!o.autonomous,
+    milestoneCommit: o.autoCommit !== null && o.autoCommit !== undefined ? !!o.autoCommit : !!o.autonomous,
+    maxSteps: o.maxSteps === 0 ? 0 : (o.maxSteps || (o.autonomous ? 2500 : 250)),
+    maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
     ollamaEnabled: true,
     ollamaUrl: process.env.OLLAMA_HOST ? (/^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : `http://${process.env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434',
     ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: true,
     responseLanguage: o.lang || 'en', explainMode: false, customInstructions: '',
     // Models to try, in order, when the chosen one is out of quota or credit (e.g. free models elsewhere).
     fallbackModels: (o.fallback || brand.env('FALLBACK_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
+    fusionRouting: !!(o.fusion || o.model === 'fusion'),
+    fusionModels: Array.isArray(o.fusionModels) ? o.fusionModels : (brand.env('FUSION_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
     customBaseUrl: brand.env('CUSTOM_BASE_URL') || '', lmstudioUrl: process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234/v1',
   };
-  if (o.model === 'auto' && !anthropicKey && !geminiKey) {
+  if ((o.model === 'auto' || o.model === 'fusion') && !anthropicKey && !geminiKey && !settings.fusionModels.length) {
     let localModels = [];
     try { localModels = await require('./main/ollama').listModels(settings.ollamaUrl); } catch { /* Ollama not running */ }
     if (localModels.length) {
@@ -142,7 +166,7 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
     getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || store.getProviderKey(id); },
-    save: () => {},
+    save: () => { if (o.save) { try { fs.writeFileSync(o.save, JSON.stringify(data)); } catch { /* ignore mid-run save error */ } } },
     send: (_id, type, p) => {
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {
         onEvent({ type, ...(p || {}), ts: Date.now() });
@@ -211,8 +235,15 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  if (o.help || !o.task) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.help || (!o.task && !o.shipCheck)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
   if (!fs.existsSync(o.project)) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
+  if (o.shipCheck) {
+    const ship = require('./main/ship');
+    const r = await ship.evaluateShipReadiness(o.project);
+    if (o.json) console.log(JSON.stringify(r, null, 2));
+    else console.log(await ship.shipReport(o.project));
+    process.exit(r.blockers.length ? 2 : 0);
+  }
   const print = (kind, s) => {
     if (o.json || o.jsonl || (o.quiet && kind !== 'error')) return;
     if (kind === 'text') process.stdout.write(s);

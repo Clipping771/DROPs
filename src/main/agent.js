@@ -16,8 +16,10 @@ const gemini = require('./gemini');
 const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
+const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
+const { auditWebFiles } = require('./web-audit');
 const { readProgress, writeProgress, progressSection, readProjectInstructions } = require('./agent-instructions');
 
 const INTERRUPTED = '[Request interrupted by user]';
@@ -346,10 +348,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 - Answer questions directly; give the explanation after the answer, not before.
 - If you could not finish or verify something, say so plainly at the top.
 - Write for the person, not for another engineer: no process ids, pipes, ports or internal mechanics unless they asked or must act on it. Short sentences, plain words.
-- In a turn where you changed files or ran commands, call \`wrap_up\` last (recap, and a question with buttons only when the next move is theirs), then write the final message.`,
+- In a turn where you changed files or ran commands, call \`wrap_up\` last (recap + 2-3 plausible, reasonable next-step recommendation buttons in the user's language, plus a short question when a decision is needed), then write the final message.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.`,
       isPlanMode(this.data.mode)
-        ? `# PLAN MODE IS ON\nInvestigate with read-only tools only and produce a precise implementation plan (files, changes, verification steps, risks). Do not modify files or run state-changing commands. End by asking the user to approve the plan.`
+        ? `# PLAN MODE IS ON\nFirst inspect the relevant files and call sites with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`). Then call \`save_plan\` with a concrete, senior-engineer plan: \`goal\`, \`architecture\` (state/data flow & design choices), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\`, and exact \`verification\` checks. Do not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
         : isReviewMode(this.data.mode)
           ? `# REVIEW MODE IS ON\nYou are in read-only code review mode. Inspect files, search code, and run non-destructive read/test checks, then provide a structured review with findings, severity, and file/line references. Do NOT modify, write, or delete any files.`
           : '',
@@ -357,7 +359,12 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       proj ? `# Project instructions (DROPs.md etc.)\n${proj}` : '',
       progressSection(root, this.data.id),
       this.data.plan ? `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}` : '',
-      s.lessons !== false ? lessons.promptSection() : '',
+      s.lessons !== false ? (() => {
+        const ctx = { projectDir: root, query };
+        this._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
+        return lessons.promptSection(ctx);
+      })() : '',
+      contracts.promptSection(root),
       map ? `# Repository map (auto-generated at the start of this request; files with their top-level symbols)\n${map}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -574,31 +581,55 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const ctx = this.makeCtx(turn, signal);
     const run = {
       model: opts.model,
-      edited: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
+      edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
       editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(this.data.projectDir).verify,
     };
-    const maxSteps = s.maxSteps || 250;
+    const maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
     const compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
     let jsonRetries = 0;
 
-    // Auto routing: start on the optimal historical/tier model for the task, escalate when it struggles.
+    // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
+    // and break blind spots by switching across model families when verification fails or loops occur.
     const runT0 = Date.now();
     let runError = null;
+    const modelStats = this.deps.getModelStats ? this.deps.getModelStats() : (() => { try { return require('./store').getModelStats(); } catch { return {}; } })();
     run.category = providers.inferTaskCategory(text);
-    run.auto = opts.model === 'auto';
+    run.initialTier = providers.initialTier(text);
+    run.fusion = opts.model === 'fusion' || !!(opts.model === 'auto' && (s.fusionRouting || s.autoProvider === 'fusion' || (Array.isArray(s.fusionModels) && s.fusionModels.length > 0)));
+    run.auto = opts.model === 'auto' || opts.model === 'fusion';
+    run.triedModels = new Set();
+    run.escalatedCrossFamily = false;
     if (run.auto) {
-      const modelStats = this.deps.getModelStats ? this.deps.getModelStats() : (() => { try { return require('./store').getModelStats(); } catch { return {}; } })();
-      const chosen = providers.selectOptimalModel({ prompt: text, category: run.category, settings: s, stats: modelStats });
+      const chosen = run.fusion
+        ? providers.selectFusionModel({ phase: run.initialTier <= 1 ? 'explore' : 'work', tier: run.initialTier, category: run.category, settings: s, stats: modelStats })
+        : providers.selectOptimalModel({ prompt: text, category: run.category, settings: s, stats: modelStats });
       const tierList = providers.TIERS[providers.autoProvider(s)] || [];
       const tierIdx = tierList.indexOf(chosen);
-      run.tier = tierIdx >= 0 ? tierIdx : providers.initialTier(text);
+      run.tier = tierIdx >= 0 ? tierIdx : run.initialTier;
       opts = { ...opts, model: chosen };
-      this.emit('auto-model', { model: opts.model, tier: run.tier, reason: ['quick question', 'normal task', 'complex task'][run.tier] || 'historical routing' });
+      this.emit('auto-model', { model: opts.model, tier: run.tier, reason: run.fusion ? 'fusion initial route' : (['quick question', 'normal task', 'complex task'][run.tier] || 'historical routing') });
     }
     let compactAt = compactAtFor(opts.model);
     let system = this.systemPrompt(opts.model, text);
     run.escalate = (reason) => {
-      if (!run.auto || run.tier >= 2) return;
+      if (!run.auto) return;
+      if (run.fusion || (run.tier >= 2 && new Set(providers.fusionPool(s).map((c) => c.family)).size > 1)) {
+        run.triedModels.add(opts.model);
+        const next = providers.selectFusionModel({
+          phase: 'escalate', tier: 2, currentModel: opts.model, triedModels: run.triedModels,
+          category: run.category, settings: s, stats: modelStats,
+        });
+        if (next && next !== opts.model) {
+          run.tier = 2;
+          run.escalatedCrossFamily = true;
+          opts = { ...opts, model: next };
+          compactAt = compactAtFor(opts.model);
+          system = this.systemPrompt(opts.model, text);
+          this.emit('auto-model', { model: opts.model, tier: run.tier, reason: `fusion switch (${reason})`, escalated: true });
+          return;
+        }
+      }
+      if (run.tier >= 2) return;
       run.tier++;
       opts = { ...opts, model: providers.resolveAuto(s, run.tier) };
       compactAt = compactAtFor(opts.model);
@@ -629,8 +660,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     try {
       for (;;) {
         if (signal.aborted) throw new Error('aborted');
-        if (++run.steps > maxSteps) { this.emit('error', { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` }); this.sealTranscript(); break; }
-        onProgress({ step: run.steps, maxSteps, percent: Math.min(100, Math.round((run.steps / maxSteps) * 100)) });
+        run.steps++;
+        if (maxSteps > 0 && run.steps > maxSteps) { this.emit('error', { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` }); this.sealTranscript(); break; }
+        onProgress({ step: run.steps, maxSteps, percent: maxSteps > 0 ? Math.min(100, Math.round((run.steps / maxSteps) * 100)) : 0 });
         const over = budgetHit();
         if (over) { this.emit('error', { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` }); this.sealTranscript(); break; }
 
@@ -640,7 +672,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           const inTurn = !(turn.msgIndex > 2) && this.data.messages.length - (turn.msgIndex ?? 0) > IN_TURN_MIN_MESSAGES;
           if (turn.msgIndex > 2 || inTurn) {
             try {
-              if (await this.compact(opts, signal, 'auto', { inTurn })) system = this.systemPrompt(opts.model, text);
+              if (await this.compact(opts, signal, 'auto', { inTurn })) {
+                system = this.systemPrompt(opts.model, text);
+                if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
+              }
             } catch (e) {
               if (signal.aborted) throw e;
               this.emit('notice', { message: `Context compaction failed (${e.message}); continuing with the full context.` });
@@ -678,12 +713,28 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           break;
         }
         const uses = message.content.filter((b) => b.type === 'tool_use');
-        if (message.stop_reason === 'max_tokens' && uses.length) {
-          this.emit('error', { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' });
-          const keep = message.content.filter((b) => b.type !== 'tool_use');
-          if (keep.length) this.data.messages.push({ role: 'assistant', content: keep });
-          this.sealTranscript();
-          break;
+        if (message.stop_reason === 'max_tokens') {
+          const hasText = message.content.some((b) => b.type === 'text' && b.text && b.text.trim());
+          if ((uses.length || !hasText) && (run.maxTokenRetries || 0) < 2) {
+            run.maxTokenRetries = (run.maxTokenRetries || 0) + 1;
+            opts = { ...opts, effort: 'low' };
+            const keep = message.content.filter((b) => b.type !== 'tool_use');
+            this.data.messages.push({ role: 'assistant', content: keep.length ? keep : [{ type: 'text', text: '(hit token limit)' }] });
+            const hint = uses.length
+              ? '[DROPs output-limit recovery] Your previous response hit the token limit in the middle of a tool call. Keep reasoning brief and write smaller, modular changes one file at a time.'
+              : '[DROPs output-limit recovery] You spent the token budget on internal reasoning without producing output. Keep reasoning minimal and immediately perform the next single step.';
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: hint }] });
+            this.emit('notice', { message: `Output limit reached (${uses.length ? 'mid-tool' : 'reasoning-heavy'}); switching to low reasoning effort and retrying in smaller steps.` });
+            this.save();
+            continue;
+          }
+          if (uses.length) {
+            this.emit('error', { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' });
+            const keep = message.content.filter((b) => b.type !== 'tool_use');
+            if (keep.length) this.data.messages.push({ role: 'assistant', content: keep });
+            this.sealTranscript();
+            break;
+          }
         }
 
         const assistantMsg = { role: 'assistant', content: message.content.length ? message.content : [{ type: 'text', text: '(no response)' }] };
@@ -705,17 +756,22 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           if (s.evidenceCheck !== false && run.edited && (this.data.requirements || []).length && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode)) {
             await this.reverifyStale(ctx, run).catch(() => 0);
           }
-          if (s.autoVerify !== false && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && run.nudges < 5) {
+          if (s.autoVerify !== false && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && run.nudges < 8) {
             const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
             const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
             let msg = null;
             const cross = run.edited && s.crossFileGuard !== false ? this.crossFileRegressions(run) : [];
+            const webIssues = run.edited && !run.webAuditNudged ? auditWebFiles(this.data.projectDir, run.editedFiles) : [];
             if (cross.length) {
               msg = `[DROPs cross-file guard] Your edits introduced ${cross.length} new type error${cross.length > 1 ? 's' : ''} that did not exist before you started (code that uses what you changed is now broken):\n${cross.slice(0, 15).join('\n')}\nFix every caller (or keep the old signature compatible), then run verification again before finishing.`;
               this.emit('notice', { message: `Cross-file guard: ${cross.length} new type error(s) in code affected by the edits; sending the agent back to fix them.` });
             } else if (run.diagErrors.size > 0) {
               msg = `[DROPs verification guard] Your recent edits left syntax or type errors in ${[...run.diagErrors.keys()].join(', ')}. Fix the diagnostic errors and run verification before finishing.`;
               this.emit('notice', { message: 'Verification guard: diagnostic errors remain in edited files; sending the agent back to fix them.' });
+            } else if (webIssues.length > 0) {
+              run.webAuditNudged = true;
+              msg = `[DROPs web contract guard] Your edited web files have integration issues:\n- ${webIssues.join('\n- ')}\nFix these mismatches and re-verify before finishing.`;
+              this.emit('notice', { message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
             } else if (run.edited && !run.verifiedAfterEdit) {
               if (!(run.nudges >= 1 && /\b(cannot verify|impossible to verify|environment)\b/i.test(replyText))) {
                 msg = `[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`;
@@ -760,12 +816,20 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
               msg = `[DROPs UI check] The browser showed a problem that is not fixed: ${run.uiIssue}. A user would hit this, so the task is not done. Find the cause (read the server output with process_output, the failed request, the page code), fix it, restart the app if you rebuilt it, and check the same step again in the browser before finishing.`;
               this.emit('notice', { message: `UI check: the browser showed an unfixed problem (${run.uiIssue.slice(0, 80)}); sending the agent back.` });
               this.autoLesson('Treat what the browser shows as the truth: if a click or submit changes nothing or shows errors, it is broken, whatever the build says. Fix it and check again before claiming success.', 'ui-issue');
-            } else if (run.uiDirty && !run.uiNudged && this.uiCheckOn(s)) {
+            } else if (run.uiDirty && (run.uiNudges || 0) < 2 && this.uiCheckOn(s)
+              && !(run.uiNudges && /\b(cannot|impossible|environment|headless|no display)\b/i.test(replyText))) {
               // UI check: a build and type-check passing does not mean the pages work. Look at them.
-              run.uiNudged = true;
+              run.uiNudges = (run.uiNudges || 0) + 1;
               const pages = [...run.editedFiles].filter((f) => guards.isUiFile(f)).slice(0, 5).join(', ');
-              msg = `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`;
-              this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser; sending the agent to check them.' });
+              let isElectronApp = false;
+              try {
+                const pkg = JSON.parse(fs.readFileSync(path.join(this.data.projectDir, 'package.json'), 'utf8'));
+                isElectronApp = !!({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) }.electron);
+              } catch { /* ignore */ }
+              msg = isElectronApp
+                ? `[DROPs UI check] You changed the Electron app UI (${pages}) but have not verified it in the live Electron window. Use the \`app\` tool (action: "launch", then click/read/screenshot) to verify layout, interactive flows, and console errors before finishing.`
+                : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`;
+              this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
               this.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
             } else if (!run.todoNudged && Array.isArray(this.data.todos) && this.data.todos.length > 0 && this.data.todos.some((t) => t.status !== 'completed')) {
               run.todoNudged = true;
@@ -787,6 +851,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             }
             if (msg) {
               run.nudges++;
+              if (run.nudges >= 2) run.escalate('verification guard still failing');
               this.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }] });
               continue;
             }
@@ -819,6 +884,21 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
 
         run.toolCalls = (run.toolCalls || 0) + uses.length;
         const results = await this.runTools(uses, ctx, opts, run);
+        if (run.fusion && !run.escalatedCrossFamily) {
+          const exploreOnly = uses.length > 0 && uses.every((u) => tools.EXPLORE_TOOLS.has(u.name));
+          const phase = (run.debugMode || run.lastVerify === 'fail') ? 'debug' : (exploreOnly && !run.edited && !(run.errStreak > 0)) ? 'explore' : 'work';
+          const phaseTier = phase === 'debug' ? 2 : Math.max(1, run.initialTier || 1);
+          const nextModel = providers.selectFusionModel({
+            phase, tier: phaseTier, currentModel: opts.model, triedModels: run.triedModels,
+            category: run.category, settings: s, stats: modelStats,
+          });
+          if (nextModel && nextModel !== opts.model) {
+            opts = { ...opts, model: nextModel };
+            compactAt = compactAtFor(opts.model);
+            system = this.systemPrompt(opts.model, text);
+            this.emit('auto-model', { model: opts.model, tier: phaseTier, reason: `fusion ${phase} phase` });
+          }
+        }
         const steer = this.takeSteering();
         // Images a tool produced (read_file on a picture) follow the tool results in the same message.
         let toolImages = results.flatMap((r) => r?._images || []);
@@ -878,6 +958,31 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     }
   }
 
+  /**
+   * Commits a verified milestone checkpoint in autonomous mode, skipping secret files
+   * and persisting progress/session state so multi-hour runs can resume safely.
+   */
+  async maybeMilestoneCommit(run, summary) {
+    const s = this.deps.getSettings();
+    const dir = this.data.projectDir;
+    if (!(s.autonomousMode || s.milestoneCommit) || !dir || !run.edited || !run.milestoneDirty) return false;
+    if (run.diagErrors.size > 0 || run.uiIssue) return false;
+    try {
+      const st = await git.status(dir);
+      if (!st.isRepo || !(st.files || []).length) return false;
+      const label = String(summary || 'verified changes').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const out = await git.commit(dir, `chore(drops-checkpoint): ${label}`);
+      run.milestoneDirty = false;
+      writeProgress(dir, this.data);
+      this.save();
+      this.emit('notice', { message: `Milestone checkpoint committed: ${out}` });
+      return true;
+    } catch (e) {
+      this.emit('notice', { message: `Milestone commit skipped (${(e?.message || 'git error').split('\n')[0]}).` });
+      return false;
+    }
+  }
+
   finish(opts) {
     this._finishedTurn = true;
     // An app the agent launched never outlives the request (no windows left behind).
@@ -886,6 +991,28 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // The folder as this turn left it: a rewind leaves alone whatever changed after this (the user's edits).
     const endTurn = this.data.turns[this.data.turns.length - 1];
     if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; });
+    const stoppedByUser = !!this.abort?.signal?.aborted;
+    if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
+      try {
+        const changedFiles = Object.keys(endTurn.files);
+        const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
+        const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
+        const snap = require('./timeline').recordSnapshot(this.data.projectDir, {
+          sessionId: this.data.id,
+          label: this.data.title || 'Agent turn',
+          changedFiles,
+          testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
+          redTeamScore: rt.score,
+        });
+        this.emit('verify-scorecard', {
+          redTeamScore: rt.score,
+          redTeamFindings: rt.findings.length,
+          contractViolations: cRes.violations.length,
+          changedCount: changedFiles.length,
+          snapshotId: snap?.id || '',
+        });
+      } catch { /* timeline snapshot is best-effort */ }
+    }
     // A task on a requirements document always ends with the plain count, whatever the agent said.
     const reqs = this.data.requirements || [];
     if (reqs.length && this.settings().evidenceCheck !== false) {
@@ -900,14 +1027,18 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         this.emit('notice', { message: note });
       }
     }
-    const stoppedByUser = !!this.abort?.signal?.aborted;
+    if (this._injectedLessonTexts?.length && this.settings().lessons !== false) {
+      lessons.recordOutcome(this._injectedLessonTexts, { helped: !stoppedByUser && !this._turnHadContractOrToolError });
+      this._injectedLessonTexts = [];
+    }
+    this._turnHadContractOrToolError = false;
     for (const [, r] of this.pending) r({ decision: 'deny', feedback: 'Stopped.' });
     this.pending.clear();
     this.busy = false;
     this.abort = null;
     this.save(true);
     this.emit('status', { busy: false });
-    this.emit('done', {});
+    this.emit('done', { aborted: stoppedByUser });
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
     if (this.steerQueue.length && stoppedByUser) {
@@ -1111,18 +1242,44 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };
     }
+    if (u.name === 'ship_check') {
+      const summary = u.input?.base ? `vs ${u.input.base}` : 'policy & CI';
+      meta.summary = summary; this.emit('tool-start', { id: u.id, name: 'ship_check', input: u.input, summary });
+      let out;
+      try { out = await require('./ship').shipReport(this.data.projectDir, { baseRef: u.input?.base, includeCi: u.input?.include_ci !== false }); } catch (e) { out = `Ship check could not run: ${e.message}`; }
+      meta.status = 'done'; meta.output = out;
+      this.emit('tool-end', { id: u.id, ok: true, output: out });
+      return { type: 'tool_result', tool_use_id: u.id, content: out };
+    }
     if (u.name === 'save_plan') {
       const plan = {
         goal: String(u.input.goal || '').trim(),
+        architecture: String(u.input.architecture || '').trim(),
         files: Array.isArray(u.input.files) ? u.input.files.map(String) : [],
         steps: Array.isArray(u.input.steps) ? u.input.steps.map(String) : [],
+        risks: Array.isArray(u.input.risks) ? u.input.risks.map(String) : [],
         verification: String(u.input.verification || '').trim(),
+        fileName: 'implementation_plan.md',
         updated: Date.now(),
       };
+      const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal}`];
+      if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
+      if (plan.files.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
+      if (plan.steps.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+      if (plan.risks.length) mdSections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
+      if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
+      plan.markdown = mdSections.join('\n\n') + '\n';
+      try {
+        const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
+        fs.mkdirSync(planDir, { recursive: true });
+        const planPath = path.join(planDir, 'implementation_plan.md');
+        fs.writeFileSync(planPath, plan.markdown, 'utf8');
+        plan.filePath = planPath;
+      } catch { /* non-fatal in mocked/read-only environments */ }
       this.data.plan = plan;
       this.save();
       this.emit('plan-updated', { plan });
-      const out = `Plan saved (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}). It will stay pinned in your context.`;
+      const out = `Plan saved to implementation_plan.md (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}). It will stay pinned in your context.`;
       meta.summary = plan.goal.slice(0, 60); meta.status = 'done'; meta.output = out;
       this.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary: meta.summary });
       this.emit('tool-end', { id: u.id, ok: true, output: out });
@@ -1257,6 +1414,14 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const isError = typeof res === 'object' && res.isError;
       if (prep.kind === 'edit' && !isError && u.name !== 'remember') {
         try { text += await this.runEditHook(prep.summary, ctx.signal); } catch (e) { text += `\n[after-edit hook] failed: ${e.message}`; }
+        try {
+          const cPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
+          const cRes = contracts.verifyFiles(this.data.projectDir, cPaths);
+          if (cRes.violations.length) {
+            text += contracts.formatViolations(cRes);
+            this._turnHadContractOrToolError = true;
+          }
+        } catch { /* best-effort */ }
       }
       run.guard.record(u.name, u.input, !isError);
       this.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!this.procs.sandbox), u.name);
@@ -1264,7 +1429,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         const advice = run.guard.recoveryAdvice?.(guards.failureKey(u.name, u.input), text, this.data.projectDir);
         if (advice) text += `\n\n${advice}`;
         run.errStreak = (run.errStreak || 0) + 1;
-        if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) { run.errStreak = 0; run.escalate?.('it hit repeated tool errors'); }
+        if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) {
+          this._turnHadContractOrToolError = true;
+          run.errStreak = 0;
+          run.escalate?.('it hit repeated tool errors');
+        }
       } else run.errStreak = 0;
       const editedPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
       if (prep.kind === 'edit' && !isError && ctx.turn && editedPaths.length) {
@@ -1274,7 +1443,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       }
       if (prep.kind === 'edit') {
         const keys = editedPaths.length ? editedPaths : [brand.memoryFile(this.data.projectDir)];
-        run.edited = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
+        run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
         for (const k of keys) {
           run.editedFiles.add(k);
           if (guards.isUiFile(k)) run.uiDirty = true;
@@ -1302,6 +1471,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       if (prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles])) {
         run.verifiedAfterEdit = true;
         run.lastVerify = isError ? 'fail' : 'pass';
+        if (!isError && run.milestoneDirty) await this.maybeMilestoneCommit(run, u.input.command);
       }
       // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
       // same check, switch the agent to an engineer's debugging procedure.
@@ -1665,7 +1835,6 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       ask: String(u.input.ask || '').trim().slice(0, 200),
       options: (Array.isArray(u.input.options) ? u.input.options : []).map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 3),
     };
-    if (!box.ask) box.options = [];
     this.data.wrapUp = { ...box, at: Date.now() };
     meta.summary = box.recap.slice(0, 80); meta.status = 'done'; meta.output = 'Shown to the user.';
     this.emit('wrap-up', { id: u.id, ...box });
@@ -1829,7 +1998,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     meta.summary = description; meta.steps = [];
     this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: description });
     const signal = leadCtx.signal;
-    const step = (line) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line }); };
+    const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     step('mode: edit');
     const NO_WORKER = new Set(['task', 'ask_user', 'todo_write']);
     const defs = this.toolDefs(opts.model).filter((d) => !NO_WORKER.has(d.name));
@@ -1864,7 +2033,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         for (const c of calls) {
           if (signal.aborted) { results.push({ type: 'tool_result', tool_use_id: c.id, is_error: true, content: 'Stopped by user.' }); continue; }
           if (NO_WORKER.has(c.name)) { results.push({ type: 'tool_result', tool_use_id: c.id, is_error: true, content: `${c.name} is not available to an edit sub-agent.` }); continue; }
-          step(`${c.name} ${c.input?.path || c.input?.command || c.input?.pattern || c.input?.query || ''}`.trim().slice(0, 140));
+          const fileArg = c.input?.path || c.input?.file;
+          const fileMode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(c.name) ? 'edit' : 'read';
+          step(`${c.name} ${fileArg || c.input?.command || c.input?.pattern || c.input?.query || ''}`.trim().slice(0, 140), fileArg && c.name !== 'list_dir' && c.name !== 'glob' ? { file: fileArg, mode: fileMode } : undefined);
           const r = await this.runOne({ ...c, id: `${u.id}~${c.id}` }, ctx, opts, run);
           if (r?._images) { images.push(...r._images); delete r._images; }
           results.push({ ...r, tool_use_id: c.id });
@@ -1889,7 +2060,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     meta.steps = [];
     this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: description });
     const signal = this.abort?.signal || new AbortController().signal;
-    const step = (line) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line }); };
+    const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     // Research is cheap work: run sub-agents on the cheapest model of the same provider (setting).
     const subModel = this.settings().cheapSubagents !== false ? providers.cheapModelFor(opts.model, this.settings()) : opts.model;
     if (subModel !== opts.model) step(`model: ${subModel}`);
@@ -1934,7 +2105,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
                 return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: `fetch_url needs the user's approval for ${p.permKey.slice(6)}. Report the URL to the lead agent so it can fetch it.` };
               }
               if (p.kind !== 'read' && p.kind !== 'fetch') return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: `${c.name} is not allowed in a research sub-agent.` };
-              step(`${c.name} ${p.summary}`);
+              const subFile = c.input?.path || c.input?.file;
+              step(`${c.name} ${p.summary}`, subFile && c.name !== 'list_dir' && c.name !== 'glob' ? { file: subFile, mode: 'read' } : undefined);
               const out = await p.run(() => {});
               rawOut = typeof out === 'string' ? out : out.text;
               if (out?.images) subImages.push(...out.images);

@@ -123,28 +123,30 @@ const SCHEDULE_DEF = {
 
 const WRAP_UP_DEF = {
   name: 'wrap_up',
-  description: 'Fill the "next step" box the user sees at the end of your turn. Call it once, as your last tool call, in every turn where you changed files or ran commands; skip it for a short answer or a question. recap: two or three short sentences in the user\'s language saying what is now true and what is not done or not verified. ask + options: only when the next move is the user\'s decision (a choice, a go-ahead): one short question and 1-3 button labels of 1-4 words, your recommendation first. After calling it, write your final message as usual.',
+  description: 'Fill the "next step" box the user sees at the end of your turn. Call it once, as your last tool call, in every turn where you changed files or ran commands; skip it for a short answer or a question. recap: two or three short sentences in the user\'s language saying what is now true and what is not done or not verified. ask: optional short question when a decision is needed or to invite the next step. options: always provide 2-3 plausible, context-aware next-step recommendations in the user\'s language (1-5 words each, your best recommendation first). After calling it, write your final message as usual.',
   input_schema: {
     type: 'object',
     properties: {
       recap: { type: 'string', description: 'Two or three short sentences: what is now true, what is not done or not verified.' },
-      ask: { type: 'string', description: 'One short question, only when the user must decide something.' },
-      options: { type: 'array', items: { type: 'string' }, description: '1-3 short answers (1-4 words each), recommended first. A click sends it as the user\'s reply.' },
+      ask: { type: 'string', description: 'Optional short question or prompt for the next step.' },
+      options: { type: 'array', items: { type: 'string' }, description: '2-3 plausible, reasonable follow-up recommendations (1-5 words each, in the user\'s language), best recommendation first. Clicking a button sends it as the user\'s reply.' },
     },
-    required: ['recap'],
+    required: ['recap', 'options'],
   },
 };
 
 const SAVE_PLAN_DEF = {
   name: 'save_plan',
-  description: 'Record a structured implementation plan for multi-file or complex tasks. It stays pinned in your system context across compactions so you never lose track of target files, architectural steps, or how to verify.',
+  description: 'Record a detailed, senior-engineer implementation plan for multi-file or complex tasks. Before calling this, inspect the codebase with read_file / code_search / find_references so every file path, symbol name, data flow, and verification check is concrete and accurate — never write vague generic steps.',
   input_schema: {
     type: 'object',
     properties: {
-      goal: { type: 'string', description: 'Short summary of what we are building or fixing' },
-      files: { type: 'array', items: { type: 'string' }, description: 'Target files to create or modify' },
-      steps: { type: 'array', items: { type: 'string' }, description: 'Ordered implementation steps' },
-      verification: { type: 'string', description: 'Exact command(s) or checks to prove it works' },
+      goal: { type: 'string', description: 'Clear 1-sentence summary of the target outcome' },
+      architecture: { type: 'string', description: 'Key design decisions, state/data flow, and how components interact' },
+      files: { type: 'array', items: { type: 'string' }, description: 'Exact relative file paths to create or modify' },
+      steps: { type: 'array', items: { type: 'string' }, description: 'Concrete ordered steps naming exact symbols/APIs, behaviors, and edge-case guards' },
+      risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, regression risks, and how the plan handles them' },
+      verification: { type: 'string', description: 'Exact command(s), assertions, or browser checks to prove it works' },
     },
     required: ['goal', 'steps'],
   },
@@ -251,7 +253,19 @@ const LSP_QUERY_DEF = {
   },
 };
 
-const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF];
+const SHIP_CHECK_DEF = {
+  name: 'ship_check',
+  description: 'Deterministic PR Steward & Ship Policy check: inspects git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns Ship Readiness verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      base: { type: 'string', description: 'Optional base git ref to compare against (default: origin/main or main)' },
+      include_ci: { type: 'boolean', description: 'Check open GitHub PR and CI status via `gh` (default true)' },
+    },
+  },
+};
+
+const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF };
+module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF };
