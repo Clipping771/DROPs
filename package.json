@@ -1,6 +1,6 @@
 {
   "name": "drops-agent",
-  "version": "2.6.3",
+  "version": "3.0.0",
   "description": "DROPs - autonomous AI coding agent for Windows",
   "author": "",
   "main": "src/main/main.js",
