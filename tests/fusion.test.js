@@ -16,10 +16,39 @@ test('Fusion pool combines multiple model families and ranks cost accurately', (
   assert.ok(families.has('anthropic'));
   assert.ok(families.has('gemini'));
   assert.ok(families.has('openai'));
-  assert.ok(families.has('custom'));
+  assert.ok(families.has('hunyuan'));
+
+  assert.equal(providers.familyOf('custom:claude-haiku-5.5'), 'anthropic');
+  assert.equal(providers.familyOf('custom:gpt-6-luna'), 'openai');
+  assert.equal(providers.familyOf('custom:deepseek-v4.1-flash'), 'deepseek');
 
   const freeItem = pool.find((c) => c.model === 'custom:hy4-flash:free');
   assert.equal(freeItem.cost, 0);
+});
+
+test('callModel automatically falls back across fusionPool when a model hits 402/503 capacity error', async () => {
+  providers.exhaustedUntil.clear();
+  const calls = [];
+  const res = await providers.callModel({
+    model: 'custom:model-a',
+    retryDelays: [],
+    deps: {
+      getSettings: () => ({
+        fusionRouting: true,
+        fusionModels: ['custom:model-a', 'custom:model-b'],
+      }),
+    },
+    _callOne: async ({ model }) => {
+      calls.push(model);
+      if (model === 'custom:model-a') {
+        throw Object.assign(new Error('out of credits (402)'), { status: 402 });
+      }
+      return { content: [{ type: 'text', text: 'ok' }], model, stop_reason: 'end_turn', usage: {} };
+    },
+  });
+  assert.deepEqual(calls, ['custom:model-a', 'custom:model-b']);
+  assert.equal(res.model, 'custom:model-b');
+  providers.exhaustedUntil.clear();
 });
 
 test('Fusion phase routing picks low-cost scout for explore, workhorse for work, and cross-family model on escalate', () => {

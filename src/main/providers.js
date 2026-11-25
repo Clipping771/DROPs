@@ -33,6 +33,16 @@ const TIERS = {
 function familyOf(model) {
   const m = String(model || '');
   if (ollama.isOllama(m)) return 'ollama';
+  const bare = m.includes(':') ? m.slice(m.indexOf(':') + 1) : m;
+  if (/claude|haiku|sonnet|opus|fable/i.test(bare)) return 'anthropic';
+  if (/gemini|gemma/i.test(bare)) return 'gemini';
+  if (/gpt-|^(o[134])\b/i.test(bare)) return 'openai';
+  if (/deepseek/i.test(bare)) return 'deepseek';
+  if (/qwen/i.test(bare)) return 'qwen';
+  if (/glm/i.test(bare)) return 'glm';
+  if (/kimi|moonshot/i.test(bare)) return 'kimi';
+  if (/grok/i.test(bare)) return 'xai';
+  if (/hy4|hunyuan/i.test(bare)) return 'hunyuan';
   if (gemini.isGemini(m)) return 'gemini';
   if (oai.isOai(m)) return oai.providerId(m) || 'oai';
   return 'anthropic';
@@ -513,7 +523,11 @@ async function callWithRetry(opts) {
 }
 
 async function callModel(opts) {
-  const fallbacks = (opts.deps?.getSettings?.()?.fallbackModels || []).filter((m) => m && m !== opts.model);
+  const st = opts.deps?.getSettings?.() || {};
+  const fusionFallbacks = (st.fusionRouting || st.autoProvider === 'fusion' || (Array.isArray(st.fusionModels) && st.fusionModels.length > 0))
+    ? fusionPool(st).map((c) => c.model)
+    : [];
+  const fallbacks = [...new Set([...(st.fallbackModels || []), ...fusionFallbacks])].filter((m) => m && m !== opts.model);
   if (!fallbacks.length) return callWithRetry(opts);
   const chain = [opts.model, ...fallbacks];
   let lastErr;
