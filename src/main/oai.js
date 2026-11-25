@@ -4,7 +4,7 @@
 // The OpenAI SDK is large (~0.6 s to load); require it on first use so start-up stays fast.
 let _openaiPkg;
 function openaiSdk() { if (!_openaiPkg) { _openaiPkg = require('openai'); } return _openaiPkg.default || _openaiPkg; }
-const { parseToolJson } = require('./ollama');
+const { parseToolJson, extractTextToolCalls } = require('./ollama');
 
 const PROVIDERS = {
   openai: { label: 'OpenAI', baseURL: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyUrl: 'https://platform.openai.com/api-keys', reasoning: true },
@@ -211,6 +211,23 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       const b = content[c2.blockIndex];
       try { b.input = c2.args ? parseToolJson(c2.args) : {}; } catch { throw new Error(`Malformed tool call JSON from ${model}`); }
       emit('block-stop', { index: c2.blockIndex });
+    }
+    if (!content.some((b) => b.type === 'tool_use')) {
+      for (const b of content) {
+        if (b.type !== 'text' || !b.text.includes('<tool_call>')) continue;
+        const { calls: extracted, cleanedText } = extractTextToolCalls(b.text);
+        if (extracted.length) {
+          b.text = cleanedText;
+          for (const c of extracted) {
+            const block = { type: 'tool_use', id: `oa_${Date.now().toString(36)}_${content.length}`, name: c.name, input: c.input };
+            content.push(block);
+            const index = content.length - 1;
+            emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
+            emit('input-delta', { index, partial: JSON.stringify(c.input) });
+            emit('block-stop', { index });
+          }
+        }
+      }
     }
     const hasTools = content.some((b) => b.type === 'tool_use');
     return {

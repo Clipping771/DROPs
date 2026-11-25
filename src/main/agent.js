@@ -370,13 +370,42 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   }
 
   toolDefs(model) {
-    const defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    const s = this.settings?.() || {};
+    const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
+    const compactMode = Boolean(model) && (providers.providerOf(model) === 'ollama' || String(model).startsWith('lmstudio:') || ctxWin <= 32_768);
+    const usedTools = new Set();
+    for (const m of this.data.messages) {
+      if (Array.isArray(m.content)) {
+        for (const b of m.content) if (b.type === 'tool_use' && b.name) usedTools.add(b.name);
+      }
+    }
+    const omitInCompact = new Set(['computer', 'app', 'generate_image', 'mark_chapter', 'schedule', 'swarm', 'run_workflow']);
+    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    if (compactMode) {
+      defs = defs.filter((d) => !omitInCompact.has(d.name) || usedTools.has(d.name));
+    }
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
-    if (this.data.messages.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_use' && b.name === 'powershell'))) {
+    if (usedTools.has('powershell')) {
       defs.push({ ...tools.definitions(new Set(['shell']))[0], name: 'powershell' });
     }
     for (const d of this.deps.mcp?.toolDefs() || []) { const { _mcp, ...def } = d; defs.push(def); }
-    return defs;
+    if (!compactMode) return defs;
+    const clip = (txt, max) => {
+      const clean = String(txt || '').replace(/\s+/g, ' ').trim();
+      if (clean.length <= max) return clean;
+      const firstSent = clean.match(/^[^.!?]+[.!?]/);
+      if (firstSent && firstSent[0].length <= max) return firstSent[0];
+      return clean.slice(0, max - 1) + '…';
+    };
+    return defs.map((d) => {
+      const props = d.input_schema?.properties;
+      if (!props) return { ...d, description: clip(d.description, 140) };
+      const compactProps = {};
+      for (const [k, v] of Object.entries(props)) {
+        compactProps[k] = v?.description ? { ...v, description: clip(v.description, 80) } : v;
+      }
+      return { ...d, description: clip(d.description, 140), input_schema: { ...d.input_schema, properties: compactProps } };
+    });
   }
 
   // ---------- transcript helpers ----------
@@ -540,7 +569,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       if (reqs.length) {
         this.data.requirements = mergeRequirements(this.data.requirements, reqs);
         if ((s.qaAgent === true || (s.qaAgent !== false && opts.mode === 'yolo')) && this.data.requirements.some((r) => !r.qa)) {
-          await this.writeQaChecks(reqs.doc, opts.model).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+          await this.writeQaChecks(reqs.doc, providers.criticModelFor(opts.model, s)).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
         }
         this.emit('requirements', { requirements: this.data.requirements });
       }
@@ -612,7 +641,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     let compactAt = compactAtFor(opts.model);
     let system = this.systemPrompt(opts.model, text);
     run.escalate = (reason) => {
-      if (!run.auto) return;
+      if (!run.auto && !s.autoFallback) return;
       if (run.fusion || (run.tier >= 2 && new Set(providers.fusionPool(s).map((c) => c.family)).size > 1)) {
         run.triedModels.add(opts.model);
         const next = providers.selectFusionModel({
@@ -628,6 +657,18 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           this.emit('auto-model', { model: opts.model, tier: run.tier, reason: `fusion switch (${reason})`, escalated: true });
           return;
         }
+      }
+      if (!run.auto && s.autoFallback) {
+        const next = providers.resolveAuto(s, 2);
+        if (next && next !== opts.model && !run.triedModels.has(next)) {
+          run.triedModels.add(opts.model);
+          run.tier = 2;
+          opts = { ...opts, model: next };
+          compactAt = compactAtFor(opts.model);
+          system = this.systemPrompt(opts.model, text);
+          this.emit('auto-model', { model: opts.model, tier: run.tier, reason: `fallback escalation (${reason})`, escalated: true });
+        }
+        return;
       }
       if (run.tier >= 2) return;
       run.tier++;
@@ -669,7 +710,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         if (this.data.usage.context > compactAt) {
           // Earlier turns go first; a single long task that alone outgrows the budget is compacted
           // inside the turn (the task text and the latest steps are kept verbatim).
-          const inTurn = !(turn.msgIndex > 2) && this.data.messages.length - (turn.msgIndex ?? 0) > IN_TURN_MIN_MESSAGES;
+          const minInTurnMsgs = compactAt <= 16384 ? 6 : IN_TURN_MIN_MESSAGES;
+          const inTurn = !(turn.msgIndex > 2) && this.data.messages.length - (turn.msgIndex ?? 0) > minInTurnMsgs;
           if (turn.msgIndex > 2 || inTurn) {
             try {
               if (await this.compact(opts, signal, 'auto', { inTurn })) {
@@ -693,7 +735,15 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           jsonRetries = 0;
         } catch (err) {
           if (signal.aborted) throw err;
-          if (/json/i.test(err?.message || '') && !err.status && jsonRetries++ < 2) { this.emit('notice', { message: 'A tool call arrived malformed; retrying the step.' }); continue; }
+          if (/json/i.test(err?.message || '') && !err.status && jsonRetries++ < 2) {
+            this.emit('notice', { message: 'A tool call arrived malformed; retrying the step.' });
+            const msgs = this.data.messages;
+            const last = msgs[msgs.length - 1];
+            const hint = 'Your previous tool call had malformed JSON arguments. Retry the tool call using strictly valid JSON (escape newlines as \\n and double quotes as \\").';
+            if (last?.role === 'user' && Array.isArray(last.content)) last.content.push({ type: 'text', text: hint });
+            else if (last?.role !== 'user') msgs.push({ role: 'user', content: [{ type: 'text', text: hint }] });
+            continue;
+          }
           if ((run.auto || s.autoFallback) && !run.localFallback && s.ollamaEnabled && providers.providerOf(opts.model) !== 'ollama' && (err?.status === 429 || err?.status === 503 || err?.status === 529)) {
             run.localFallback = true;
             opts = { ...opts, model: s.ollamaDefaultModel || 'ollama:muse-glimmer:latest' };
@@ -842,7 +892,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             if (!msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
               && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo'))) {
               run.audits = (run.audits || 0) + 1;
-              const verdict = await this.auditCompletion(text, replyText, opts.model, signal);
+              const verdict = await this.auditCompletion(text, replyText, providers.criticModelFor(opts.model, s), signal);
               if (verdict && verdict.done === false && verdict.remaining.length) {
                 msg = `[DROPs completion audit] An independent review of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
                 this.emit('notice', { message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
@@ -2123,6 +2173,61 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       meta.status = 'error'; meta.output = msg;
       this.emit('tool-end', { id: u.id, ok: false, output: msg });
       return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+    }
+  }
+
+  /**
+   * Test-Time Scaling (Best-of-N): spins up N isolated git worktrees, runs independent agent attempts
+   * in parallel, verifies each with `verifyCmd`, merges the first passing solution, and cleans up.
+   */
+  async runBestOfN(task, { n = 2, model, effort = 'low', verifyCmd, mode = 'yolo' } = {}) {
+    const count = Math.max(1, Math.min(4, Number(n) || 2));
+    const root = this.data.projectDir;
+    if (!root) throw new Error('Best-of-N requires a git project directory.');
+    const useModel = model || this.settings().model || 'auto';
+    const worktrees = [];
+    for (let i = 0; i < count; i++) {
+      worktrees.push(await git.worktreeAdd(root, `bestof-${i + 1}`));
+    }
+    const hints = [
+      'Focus on a minimal, targeted root-cause fix.',
+      'Inspect all callers and edge cases carefully before editing.',
+      'Write or update a minimal reproduction test first, then fix.',
+      'Double-check types, imports, and boundary conditions.',
+    ];
+    try {
+      const outcomes = await Promise.all(worktrees.map(async (wt, i) => {
+        const errs = [];
+        const sub = new AgentSession(
+          { id: `${this.data.id}-bon-${i + 1}`, title: `Best-of-${count} #${i + 1}`, projectDir: wt.dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 }, mode, effort },
+          { ...this.deps, save: () => {}, send: (_id, t, p) => { if (t === 'error') errs.push(p?.message || String(p)); } },
+        );
+        try {
+          await sub.send(`${task}\n\n[Candidate #${i + 1} strategy: ${hints[i % hints.length]}]`, { model: useModel, effort, mode });
+          let verified = errs.length === 0;
+          let verifyOut = '';
+          if (verified && verifyCmd) {
+            const vr = await shell.run(verifyCmd, { cwd: wt.dir, timeoutMs: 60_000, env: { CI: '1' } });
+            verified = vr.code === 0;
+            verifyOut = String(vr.output || '').slice(0, 500);
+          }
+          return { idx: i + 1, wt, verified, errs, verifyOut };
+        } finally {
+          sub.dispose();
+        }
+      }));
+      const winner = outcomes.find((o) => o.verified);
+      if (!winner) {
+        this.emit('notice', { message: `Best-of-${count}: no candidate passed verification.` });
+        return { ok: false, merged: false, outcomes: outcomes.map(({ idx, verified, errs, verifyOut }) => ({ idx, verified, errs, verifyOut })) };
+      }
+      const mergeMsg = await git.withWorktreeLock(root, () => git.worktreeMerge(winner.wt, `Best-of-${count} winner (#${winner.idx})`));
+      this.emit('notice', { message: `Best-of-${count}: candidate #${winner.idx} passed and was merged.` });
+      return { ok: true, merged: true, winner: winner.idx, mergeMsg, outcomes: outcomes.map(({ idx, verified, errs }) => ({ idx, verified, errs })) };
+    } finally {
+      for (const wt of worktrees) {
+        await git.worktreeRemove(wt, true).catch(() => {});
+      }
     }
   }
 

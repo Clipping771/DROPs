@@ -479,3 +479,110 @@ test('agent: cross-file guard catches a signature change that breaks an importer
     assert.ok(!afterFix.some((m) => m.role === 'user' && /DROPs (cross-file|verification) guard/.test(JSON.stringify(m.content))), 'no further nudges once the caller is fixed');
   } finally { t.agent.dispose(); }
 });
+
+test('budget-model P0: compact toolDefs, shell log compression, and accurate contextWindow', () => {
+  const providers = require('../src/main/providers');
+  const tools = require('../src/main/tools');
+  const t = scriptedAgent([{ text: 'ok' }]);
+  try {
+    const fullDefs = t.agent.toolDefs('claude-opus-5-5');
+    const compactDefs = t.agent.toolDefs('ollama:qwen3:8b');
+    assert.ok(compactDefs.length < fullDefs.length, 'compact mode omits non-essential meta tools');
+    assert.ok(!compactDefs.some((d) => d.name === 'computer' || d.name === 'generate_image'));
+    assert.ok(JSON.stringify(compactDefs).length < JSON.stringify(fullDefs).length * 0.65, 'compact schemas cut token overhead');
+
+    const noisyLines = Array.from({ length: 220 }, (_, i) => `ok ${i + 1} - passing test case number ${i + 1} with extra padding text`).join('\n');
+    const errLog = `${noisyLines}\nnot ok 221 - login fails\nAssertionError: expected 200 to equal 401\n    at tests/auth.test.js:42:5\n[exit code 1]`;
+    const compressed = tools.compressShellOutput(errLog, true);
+    assert.ok(compressed.includes('not ok 221 - login fails'));
+    assert.ok(compressed.includes('AssertionError: expected 200 to equal 401'));
+    assert.ok(compressed.includes('verbose/passing lines omitted'));
+    assert.ok(compressed.length < errLog.length);
+
+    assert.equal(providers.contextWindow('deepseek:deepseek-chat'), 65_536);
+    assert.equal(providers.contextWindow('openai:gpt-4o'), 128_000);
+    assert.equal(providers.contextWindow('lmstudio:qwen-7b'), 32_768);
+    assert.equal(providers.contextWindow('claude-opus-5-5'), 1_000_000);
+  } finally { t.agent.dispose(); }
+});
+
+test('budget-model P1: parseToolJson repairs unescaped newlines & truncated braces, and extractTextToolCalls parses <tool_call>', () => {
+  const ollama = require('../src/main/ollama');
+  const withNewline = '{"path":"a.js","content":"line1\nline2",}';
+  assert.deepEqual(ollama.parseToolJson(withNewline), { path: 'a.js', content: 'line1\nline2' });
+
+  const truncated = '{"path":"b.js","offset":10';
+  assert.deepEqual(ollama.parseToolJson(truncated), { path: 'b.js', offset: 10 });
+
+  const text = 'Checking file now.\n<tool_call>\n{"name": "read_file", "arguments": {"path": "src/app.js"}}\n</tool_call>';
+  const res = ollama.extractTextToolCalls(text);
+  assert.equal(res.calls.length, 1);
+  assert.equal(res.calls[0].name, 'read_file');
+  assert.deepEqual(res.calls[0].input, { path: 'src/app.js' });
+  assert.equal(res.cleanedText, 'Checking file now.');
+});
+
+test('budget-model P2: criticModelFor routes budget/local workers to stronger cross-family critic when available', () => {
+  const providers = require('../src/main/providers');
+  const critic = providers.criticModelFor('ollama:qwen3:8b', { hasAnthropic: true, hasGemini: true });
+  assert.notEqual(critic, 'ollama:qwen3:8b');
+  assert.equal(providers.providerOf(critic), 'anthropic');
+  assert.equal(providers.criticModelFor('ollama:qwen3:8b', { ollamaEnabled: true }), 'ollama:qwen3:8b');
+  assert.equal(providers.criticModelFor('claude-opus-5-5', { hasAnthropic: true, hasGemini: true }), 'claude-opus-5-5');
+});
+
+test('per-edit diagnostics catch CSS/HTML syntax issues and runBestOfN merges first passing worktree', async () => {
+  const { execFileSync } = require('node:child_process');
+  const providers = require('../src/main/providers');
+  const t = scriptedAgent([
+    { tool: 'write_file', input: { path: 'bad.css', content: 'body { color: red;\n' } },
+    { tool: 'write_file', input: { path: 'bad.html', content: '<html><script>console.log(1)</html>\n' } },
+    { text: 'Checked.' },
+  ]);
+  try {
+    await t.agent.send('write css and html', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = JSON.stringify(t.data.messages);
+    assert.match(all, /CSS SYNTAX WARNING/);
+    assert.match(all, /HTML SYNTAX WARNING/);
+  } finally { t.agent.dispose(); }
+
+  // Best-of-N test in a fresh temp git repo
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-bon-'));
+  execFileSync('git', ['init', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['config', 'user.email', 'test@drops.local'], { cwd: dir });
+  execFileSync('git', ['config', 'user.name', 'DROPs Test'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'val.js'), 'module.exports = () => 0;\n');
+  fs.writeFileSync(path.join(dir, 'val.test.js'), 'const assert = require("node:assert/strict"); assert.equal(require("./val")(), 42);\n');
+  execFileSync('git', ['add', '-A'], { cwd: dir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+  const { AgentSession } = require('../src/main/agent');
+  const origCall = providers.callModel;
+  providers.callModel = async (a) => {
+    const s = JSON.stringify(a.messages);
+    if (!s.includes('Candidate #2')) return { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage: {} };
+    if (!s.includes('"tool_use_id":"bon_r"')) return { content: [{ type: 'tool_use', id: 'bon_r', name: 'read_file', input: { path: 'val.js' } }], stop_reason: 'tool_use', usage: {} };
+    if (!s.includes('"tool_use_id":"bon_w"')) return { content: [{ type: 'tool_use', id: 'bon_w', name: 'write_file', input: { path: 'val.js', content: 'module.exports = () => 42;\n' } }], stop_reason: 'tool_use', usage: {} };
+    if (!s.includes('"tool_use_id":"bon_t"')) return { content: [{ type: 'tool_use', id: 'bon_t', name: 'powershell', input: { command: 'node val.test.js' } }], stop_reason: 'tool_use', usage: {} };
+    return { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage: {} };
+  };
+  const session = new AgentSession(
+    { id: 'bon-root', projectDir: dir, messages: [], turns: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, mode: 'yolo', effort: 'low' },
+    { save: () => {}, send: () => {}, getSettings: () => ({ hasAnthropic: true, qaAgent: false }), getApiKey: () => 'k', getGeminiKey: () => null },
+  );
+  try {
+    const res = await session.runBestOfN('make val.js return 42', {
+      n: 2,
+      model: 'claude-opus-5-5',
+      verifyCmd: 'node val.test.js',
+    });
+    assert.equal(res.ok, true, JSON.stringify({ res, val2: fs.readFileSync(path.join(dir, 'val.js'), 'utf8') }));
+    assert.equal(res.winner, 2, JSON.stringify(res));
+    assert.equal(res.merged, true, JSON.stringify(res));
+    assert.match(fs.readFileSync(path.join(dir, 'val.js'), 'utf8'), /42/);
+  } finally {
+    providers.callModel = origCall;
+    session.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

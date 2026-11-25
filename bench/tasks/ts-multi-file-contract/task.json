@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix the cross-module billing calculation bug in math.js / invoice.js so all tests in test/invoice.test.js pass.",
+  "check": "node --test",
+  "category": "multi-file"
+}

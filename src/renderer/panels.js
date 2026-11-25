@@ -603,7 +603,27 @@ const Panels = (() => {
       refreshGit();
     };
     row.append(gen, commit);
-    top.append(brWrap, ta, row);
+    const prRow = h('div', 'btn-row scm-pr-row');
+    const pushBtn = h('button', 'btn sm');
+    pushBtn.type = 'button';
+    pushBtn.innerHTML = `${icon('arrowUp', 'xs')}${ahead ? `Push ↑${ahead}` : 'Push'}`;
+    pushBtn.title = ahead ? `Push ${ahead} commit${ahead === 1 ? '' : 's'} to origin` : (!g.upstream ? `Publish branch ${g.branch} to origin` : 'Branch is up to date with origin');
+    pushBtn.disabled = ahead === 0 && Boolean(g.upstream);
+    pushBtn.onclick = async () => {
+      pushBtn.disabled = true;
+      pushBtn.textContent = 'Pushing…';
+      const r = await api.gitPush(S.project);
+      if (r?.error) toast(r.error);
+      else toast(`Pushed ${r.branch || g.branch} to origin`);
+      refreshGit();
+    };
+    const prBtn = h('button', 'btn sm pr-launch grow');
+    prBtn.type = 'button';
+    prBtn.innerHTML = `${icon('git', 'xs')}One-Click PR`;
+    prBtn.title = 'Auto-branch, AI summary, push & open GitHub PR (Shift+Click for instant submit)';
+    prBtn.onclick = (e) => openPrLaunchpad({ instant: e.shiftKey });
+    prRow.append(pushBtn, prBtn);
+    top.append(brWrap, ta, row, prRow);
     box.appendChild(top);
 
     const resolveConflict = async (rel, choice) => {
@@ -690,6 +710,256 @@ const Panels = (() => {
     const t2 = $('#commitMsg');
     if (t2) { t2.disabled = false; t2.value = r.message || ''; renderScm.draft = t2.value; }
     if (r.error) toast(r.error);
+  }
+
+  async function openPrLaunchpad({ instant = false } = {}) {
+    if (!S.project) { toast('Open a git project first'); return; }
+    const model = currentOpts().model;
+
+    if (instant) {
+      toast('Preparing One-Click PR…');
+      const ctx = await api.gitPrContext(S.project, model);
+      if (ctx?.error) { toast(ctx.error); return; }
+      const d = ctx.draft || {};
+      const res = await api.gitOneClickPr(S.project, {
+        branch: d.branch,
+        base: ctx.defaultBranch || 'main',
+        title: d.title,
+        body: d.body,
+        commitMessage: $('#commitMsg')?.value?.trim() || d.commitMessage || d.title,
+      });
+      if (res?.error) { toast(res.error); return; }
+      refreshGit();
+      loadTree();
+      if (res.url) {
+        navigator.clipboard?.writeText(res.url).catch(() => {});
+        api.openExternal?.(res.url);
+        toast(res.existing ? `PR #${res.number || ''} updated & copied!` : `PR #${res.number || ''} created & copied!`);
+      }
+      return;
+    }
+
+    const o = h('div', 'overlay center');
+    const m = h('div', 'modal pr-modal');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.innerHTML = `
+      <div class="modal-head">
+        <h2>One-Click Pull Request</h2>
+        <button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button>
+      </div>
+      <div class="modal-body">
+        <div class="pr-banner"><div class="pr-banner-head"><span class="pr-pill">Analyzing diff & Ship Readiness…</span></div></div>
+      </div>
+      <div class="modal-foot"></div>
+    `;
+    o.appendChild(m);
+    document.body.appendChild(o);
+    const release = trapFocus(m);
+    const closeModal = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
+    const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal(); } };
+    document.addEventListener('keydown', onEsc, true);
+    $('.modal-close', m).onclick = closeModal;
+    o.onclick = (e) => { if (e.target === o) closeModal(); };
+
+    const bodyEl = $('.modal-body', m);
+    const footEl = $('.modal-foot', m);
+
+    const renderSuccess = (res) => {
+      bodyEl.innerHTML = '';
+      footEl.innerHTML = '';
+      const banner = h('div', 'pr-banner ok');
+      const head = h('div', 'pr-banner-head');
+      const pill = h('span', 'pr-pill ok', res.existing ? 'PR UPDATED' : 'PR CREATED');
+      const title = h('strong', '', res.number ? `Pull Request #${res.number}` : 'Pull Request ready');
+      head.append(pill, title);
+      banner.appendChild(head);
+      if (res.branch && res.base) {
+        banner.appendChild(h('div', '', `Branch: ${res.branch} → ${res.base}${res.committed ? ' · auto-committed' : ''}${res.pushed ? ' · pushed' : ''}`));
+      }
+      if (res.url) {
+        const link = h('button', 'pr-link', res.url);
+        link.type = 'button';
+        link.onclick = () => api.openExternal?.(res.url);
+        banner.appendChild(link);
+      }
+      bodyEl.appendChild(banner);
+      const copyBtn = h('button', 'btn', 'Copy Link');
+      copyBtn.type = 'button';
+      copyBtn.onclick = () => { if (res.url) { navigator.clipboard?.writeText(res.url); toast('PR link copied'); } };
+      const openBtn = h('button', 'btn primary', 'Open in Browser');
+      openBtn.type = 'button';
+      openBtn.onclick = () => { if (res.url) api.openExternal?.(res.url); closeModal(); };
+      const doneBtn = h('button', 'btn', 'Done');
+      doneBtn.type = 'button';
+      doneBtn.onclick = closeModal;
+      footEl.append(doneBtn, copyBtn, openBtn);
+      refreshGit();
+      loadTree();
+    };
+
+    const loadContext = async () => {
+      const ctx = await api.gitPrContext(S.project, model);
+      if (!document.body.contains(o)) return;
+      if (ctx?.error) {
+        bodyEl.innerHTML = '';
+        const errB = h('div', 'pr-banner err');
+        errB.textContent = ctx.error;
+        bodyEl.appendChild(errB);
+        footEl.innerHTML = '';
+        const closeB = h('button', 'btn', 'Close');
+        closeB.type = 'button';
+        closeB.onclick = closeModal;
+        footEl.appendChild(closeB);
+        return;
+      }
+
+      const r = ctx.readiness || {};
+      const ci = r.ci || {};
+      const st = ctx.status || {};
+      const draft = ctx.draft || {};
+      const baseDefault = ctx.defaultBranch || 'main';
+      const isDefaultBr = st.branch === baseDefault || st.branch === 'main' || st.branch === 'master' || st.branch === 'HEAD';
+
+      bodyEl.innerHTML = '';
+      footEl.innerHTML = '';
+
+      // Readiness / CI status banner
+      const hasHardBlock = Boolean(r.git?.conflictFiles?.length || r.git?.markerFiles?.length || (r.securityFindings || []).some((f) => f.severity === 'high'));
+      const bannerTone = hasHardBlock ? 'err' : (r.warnings?.length || r.blockers?.length ? 'warn' : 'ok');
+      const banner = h('div', `pr-banner ${bannerTone}`);
+      const bHead = h('div', 'pr-banner-head');
+      const verdictPill = h('span', `pr-pill ${bannerTone}`, r.verdict || 'READY');
+      const riskPill = h('span', 'pr-pill', `RISK: ${(r.risk || 'low').toUpperCase()}`);
+      const diffSummary = h('span', 'meta', `${r.git?.changedFiles?.length || 0} file(s) · +${r.git?.additions || 0}/-${r.git?.deletions || 0}`);
+      bHead.append(verdictPill, riskPill, diffSummary);
+      if (draft.aiGenerated) bHead.appendChild(h('span', 'pr-pill ok', 'AI DRAFT'));
+      banner.appendChild(bHead);
+
+      if (!ci.ghAvailable) {
+        banner.appendChild(h('div', '', 'GitHub CLI (`gh`) not detected. Install via `winget install GitHub.cli` and run `gh auth login`.'));
+      } else if (!ci.authenticated) {
+        banner.appendChild(h('div', '', 'GitHub CLI is not signed in. Run `gh auth login` in Terminal to create PRs.'));
+      } else if (ci.hasPr && ci.pr) {
+        const ciSummary = `✓ ${ci.passedChecks?.length || 0}  ✕ ${ci.failingChecks?.length || 0}  ⏳ ${ci.pendingChecks?.length || 0}`;
+        banner.appendChild(h('div', '', `Open PR #${ci.pr.number} (${ci.pr.mergeStateStatus || 'UNKNOWN'}) · CI: ${ciSummary}`));
+      }
+
+      const notes = [...(r.blockers || []), ...(r.warnings || [])].slice(0, 5);
+      if (notes.length) {
+        const ul = h('ul', 'pr-list');
+        for (const n of notes) ul.appendChild(h('li', '', n));
+        banner.appendChild(ul);
+      }
+      bodyEl.appendChild(banner);
+
+      // Existing PR fast-path view
+      if (ci.hasPr && ci.pr) {
+        const linkBtn = h('button', 'pr-link', ci.pr.url);
+        linkBtn.type = 'button';
+        linkBtn.onclick = () => api.openExternal?.(ci.pr.url);
+        bodyEl.appendChild(linkBtn);
+
+        const cancelBtn = h('button', 'btn', 'Close');
+        cancelBtn.type = 'button';
+        cancelBtn.onclick = closeModal;
+        const openBtn = h('button', 'btn', 'Open in Browser');
+        openBtn.type = 'button';
+        openBtn.onclick = () => api.openExternal?.(ci.pr.url);
+        const pushUpdateBtn = h('button', 'btn primary', (st.files?.length || st.ahead > 0) ? 'Commit, Push & Update PR' : 'Sync & Open PR');
+        pushUpdateBtn.type = 'button';
+        pushUpdateBtn.disabled = hasHardBlock || !ci.ghAvailable || !ci.authenticated;
+        pushUpdateBtn.onclick = async () => {
+          pushUpdateBtn.disabled = true;
+          pushUpdateBtn.textContent = 'Syncing…';
+          const res = await api.gitOneClickPr(S.project, {
+            base: baseDefault,
+            commitMessage: $('#commitMsg')?.value?.trim() || draft.commitMessage || ci.pr.title,
+          });
+          if (res?.error) { toast(res.error); pushUpdateBtn.disabled = false; pushUpdateBtn.textContent = 'Retry'; return; }
+          renderSuccess(res);
+        };
+        footEl.append(cancelBtn, openBtn, pushUpdateBtn);
+        return;
+      }
+
+      // New PR form
+      const grid = h('div', 'pr-grid');
+      const brField = h('div', 'pr-field');
+      brField.innerHTML = `<label>${isDefaultBr ? 'New feature branch (auto-created)' : 'Source branch'}</label>`;
+      const brInput = h('input', 'input sm');
+      brInput.value = draft.branch || st.branch || 'feat/changes';
+      brInput.disabled = !isDefaultBr;
+      brField.appendChild(brInput);
+
+      const baseField = h('div', 'pr-field');
+      baseField.innerHTML = '<label>Base branch</label>';
+      const baseInput = h('input', 'input sm');
+      baseInput.value = baseDefault;
+      baseField.appendChild(baseInput);
+      grid.append(brField, baseField);
+
+      const titleField = h('div', 'pr-field');
+      titleField.innerHTML = '<label>Pull request title</label>';
+      const titleInput = h('input', 'input sm');
+      titleInput.value = draft.title || '';
+      titleInput.placeholder = 'Concise summary of changes';
+      titleField.appendChild(titleInput);
+
+      const descField = h('div', 'pr-field');
+      descField.innerHTML = '<label>Description (Markdown)</label>';
+      const descInput = h('textarea', 'textarea');
+      descInput.value = draft.body || '';
+      descField.appendChild(descInput);
+
+      const draftRow = h('label', 'pr-check-row');
+      const draftChk = h('input');
+      draftChk.type = 'checkbox';
+      draftRow.append(draftChk, document.createTextNode('Create as Draft PR (auto-commits any uncommitted changes & pushes branch)'));
+
+      bodyEl.append(grid, titleField, descField, draftRow);
+
+      const cancelBtn = h('button', 'btn', 'Cancel');
+      cancelBtn.type = 'button';
+      cancelBtn.onclick = closeModal;
+
+      const regenBtn = h('button', 'btn', 'Regenerate AI');
+      regenBtn.type = 'button';
+      regenBtn.onclick = async () => {
+        regenBtn.disabled = true;
+        regenBtn.textContent = 'Drafting…';
+        await loadContext();
+      };
+
+      const submitBtn = h('button', 'btn primary', 'Create Pull Request');
+      submitBtn.type = 'button';
+      submitBtn.disabled = hasHardBlock || !ci.ghAvailable || !ci.authenticated;
+      submitBtn.onclick = async () => {
+        if (!titleInput.value.trim()) { toast('Enter a PR title first'); titleInput.focus(); return; }
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating PR…';
+        const res = await api.gitOneClickPr(S.project, {
+          branch: brInput.value.trim(),
+          base: baseInput.value.trim() || baseDefault,
+          title: titleInput.value.trim(),
+          body: descInput.value.trim(),
+          draft: draftChk.checked,
+          commitMessage: $('#commitMsg')?.value?.trim() || draft.commitMessage || titleInput.value.trim(),
+        });
+        if (res?.error) {
+          toast(res.error);
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Create Pull Request';
+          return;
+        }
+        renderSuccess(res);
+      };
+
+      footEl.append(cancelBtn, regenBtn, submitBtn);
+      titleInput.focus();
+    };
+
+    loadContext();
   }
 
   // ---------- inspector & stage ----------
@@ -2471,7 +2741,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
 window.Panels = Panels;
 

@@ -128,3 +128,25 @@ test('ship_check tool and CLI --ship / --ship-check flags are wired cleanly', ()
   assert.equal(s2.shipCheck, true);
   assert.equal(s2.json, true);
 });
+
+test('git one-click PR helpers slugify branches, detect default branch, redact diff context, and guard detached HEAD', async () => {
+  const git = require('../src/main/git');
+  assert.equal(git.slugifyBranch('feat(auth): Add OAuth2 Login!'), 'feat/add-oauth2-login');
+  assert.match(git.slugifyBranch(''), /^feat\/changes-/);
+
+  const dir = initRepo();
+  try {
+    const def = await git.defaultBranch(dir);
+    assert.equal(def, 'main');
+
+    fs.writeFileSync(path.join(dir, 'index.js'), 'const apiKey = "sk-ant-api03-1234567890abcdef1234567890abcdef";\n');
+    const ctx = await git.prDiffContext(dir, 'main');
+    assert.match(ctx, /Uncommitted changes:/);
+    assert.doesNotMatch(ctx, /sk-ant-api03-1234567890abcdef/);
+
+    execFileSync('git', ['checkout', '--detach'], { cwd: dir });
+    await assert.rejects(() => git.push(dir), /detached HEAD/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

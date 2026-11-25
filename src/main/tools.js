@@ -511,6 +511,41 @@ function trunc(s, n = MAX_OUT) {
   if (s.length <= n) return s;
   return s.slice(0, n / 2) + `\n\n... [${s.length - n} characters truncated] ...\n\n` + s.slice(-n / 2);
 }
+
+/** Compresses noisy test/build output on errors so small models see failures instead of thousands of passing lines. */
+function compressShellOutput(text, isError = false, maxLen = MAX_OUT) {
+  const raw = String(text || '');
+  if (raw.length <= 6000) return raw;
+  if (!isError) return trunc(raw, Math.min(maxLen, 16000));
+  const lines = raw.split(/\r?\n/);
+  if (lines.length < 40) return trunc(raw, Math.min(maxLen, 16000));
+  const failRe = /(?:^|\s)(?:not ok\b|FAIL\b|FAILED\b|ERROR\b|Error:|TypeError:|SyntaxError:|ReferenceError:|AssertionError|AssertionError|Traceback|Exception|error TS\d+|ERR!|✘|✕|×\s)/;
+  const passRe = /^\s*(?:ok \d+\s+-|✓|✔|PASS\b|PASSED\b|\.\s*$|#\s+duration_ms\b|---\s*$|\.\.\.\s*$)/;
+  const keep = new Set();
+  for (let i = 0; i < Math.min(8, lines.length); i++) keep.add(i);
+  for (let i = Math.max(0, lines.length - 20); i < lines.length; i++) keep.add(i);
+  let foundFailure = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (failRe.test(lines[i])) {
+      foundFailure = true;
+      for (let j = Math.max(0, i - 2); j <= Math.min(lines.length - 1, i + 4); j++) keep.add(j);
+    }
+  }
+  if (!foundFailure) return trunc(raw, Math.min(maxLen, 16000));
+  const out = [];
+  let omitted = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const keepLine = keep.has(i) && (!passRe.test(lines[i]) || i < 8);
+    if (keepLine) {
+      if (omitted > 0) { out.push(`... [${omitted} verbose/passing lines omitted] ...`); omitted = 0; }
+      out.push(lines[i]);
+    } else {
+      omitted++;
+    }
+  }
+  if (omitted > 0) out.push(`... [${omitted} verbose/passing lines omitted] ...`);
+  return trunc(out.join('\n'), Math.min(maxLen, 16000));
+}
 const stripAnsi = (s) => shell.stripAnsi(s);
 
 function makeDiff(rel, a, b) {
@@ -735,6 +770,27 @@ async function diagnose(abs, content, root) {
     if (ext === '.go') {
       const r = await runCheck('gofmt', ['-e', '-l', abs]);
       if (r) return r.code === 0 ? '\nDiagnostics: syntax OK.' : `\nDiagnostics: SYNTAX ERROR —\n${r.out.trim().slice(0, 1500)}`;
+    }
+    if (ext === '.rb') {
+      const r = await runCheck('ruby', ['-c', abs]);
+      if (r) return r.code === 0 ? '\nDiagnostics: syntax OK.' : `\nDiagnostics: SYNTAX ERROR —\n${r.out.trim().slice(0, 1500)}`;
+    }
+    if (ext === '.css') {
+      const text = await fsp.readFile(abs, 'utf8');
+      const stripped = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(["'])(?:\\.|(?!\1).)*\1/g, '');
+      const opens = (stripped.match(/\{/g) || []).length;
+      const closes = (stripped.match(/\}/g) || []).length;
+      if (opens !== closes) return `\nDiagnostics: CSS SYNTAX WARNING — unbalanced braces (${opens} '{' vs ${closes} '}').`;
+      return '\nDiagnostics: CSS syntax OK.';
+    }
+    if (ext === '.html' || ext === '.htm') {
+      const text = await fsp.readFile(abs, 'utf8');
+      for (const tag of ['script', 'style']) {
+        const o = (text.match(new RegExp(`<${tag}\\b[^>]*>`, 'gi')) || []).length;
+        const c = (text.match(new RegExp(`</${tag}>`, 'gi')) || []).length;
+        if (o !== c) return `\nDiagnostics: HTML SYNTAX WARNING — unbalanced <${tag}> tags (${o} open vs ${c} close).`;
+      }
+      return '\nDiagnostics: HTML syntax OK.';
     }
   } catch { /* diagnostics are best-effort */ }
   return '';
@@ -1343,7 +1399,7 @@ async function prepare(ctx, name, input) {
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n`;
           if (r.killed === 'aborted') head = `[command stopped by user]\n`;
-          return { text: trunc(head + (out || '(no output)') + `\n[exit code ${r.code}]`), isError: r.code !== 0 };
+          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0 };
         },
       };
     }
@@ -1408,4 +1464,4 @@ function applyPatchHunks(orig, hunks, rel) {
   return fileLines.join('\n') + (orig.endsWith('\n') || !orig.length ? '\n' : '');
 }
 
-module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, keylessSearch, parseDuckResults, IGNORE, stripAnsi, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };
+module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };

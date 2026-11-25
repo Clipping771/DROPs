@@ -61,6 +61,44 @@ const RECOMMENDED = [
   { name: 'qwen3:14b', size: '9.3 GB', ram: 32, note: 'Strong, needs 32 GB RAM or a GPU' },
 ];
 
+function escapeControlCharsInJsonStrings(str) {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (esc) { out += ch; esc = false; continue; }
+    if (ch === '\\' && inStr) { out += ch; esc = true; continue; }
+    if (ch === '"') { inStr = !inStr; out += ch; continue; }
+    if (inStr && ch === '\n') { out += '\\n'; continue; }
+    if (inStr && ch === '\r') { out += '\\r'; continue; }
+    if (inStr && ch === '\t') { out += '\\t'; continue; }
+    out += ch;
+  }
+  return out;
+}
+
+function closeTruncatedJson(str) {
+  const stack = [];
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && inStr) { esc = true; continue; }
+    if (ch === '"') { inStr = !inStr; continue; }
+    if (!inStr) {
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if ((ch === '}' || ch === ']') && stack[stack.length - 1] === ch) stack.pop();
+    }
+  }
+  let res = str;
+  if (inStr) res += '"';
+  while (stack.length) res += stack.pop();
+  return res;
+}
+
 function parseToolJson(raw) {
   if (!raw || typeof raw !== 'string' || !raw.trim()) return {};
   try {
@@ -70,8 +108,31 @@ function parseToolJson(raw) {
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/, '')
       .replace(/,\s*([}\]])/g, '$1');
-    return JSON.parse(cleaned);
+    try { return JSON.parse(cleaned); } catch { /* continue repair */ }
+    const escaped = escapeControlCharsInJsonStrings(cleaned).replace(/,\s*([}\]])/g, '$1');
+    try { return JSON.parse(escaped); } catch { /* try closing truncated brackets */ }
+    return JSON.parse(closeTruncatedJson(escaped));
   }
+}
+
+/** Extracts <tool_call>{name, arguments}</tool_call> blocks emitted as text by small models. */
+function extractTextToolCalls(text) {
+  const src = String(text || '');
+  if (!src.includes('<tool_call>')) return { calls: [], cleanedText: src };
+  const calls = [];
+  const cleanedText = src.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, (full, body) => {
+    try {
+      const parsed = parseToolJson(body);
+      const name = parsed?.name || parsed?.function?.name;
+      const args = parsed?.arguments ?? parsed?.input ?? parsed?.parameters ?? {};
+      if (name && typeof name === 'string') {
+        calls.push({ name: name.trim(), input: typeof args === 'string' ? parseToolJson(args) : (args && typeof args === 'object' ? args : {}) });
+        return '';
+      }
+    } catch { /* leave unparsed */ }
+    return full;
+  }).trim();
+  return { calls, cleanedText };
 }
 
 // Downloads a model; onProgress({ status, completed, total }).
@@ -267,6 +328,23 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
     }
     if (textIdx >= 0) emit('block-stop', { index: textIdx });
     else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
+    if (!content.some((b) => b.type === 'tool_use')) {
+      for (const b of content) {
+        if (b.type !== 'text' || !b.text.includes('<tool_call>')) continue;
+        const { calls, cleanedText } = extractTextToolCalls(b.text);
+        if (calls.length) {
+          b.text = cleanedText;
+          for (const c of calls) {
+            const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: c.name, input: c.input };
+            content.push(block);
+            const index = content.length - 1;
+            emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
+            emit('input-delta', { index, partial: JSON.stringify(c.input) });
+            emit('block-stop', { index });
+          }
+        }
+      }
+    }
     const hasTools = content.some((b) => b.type === 'tool_use');
     return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
   } finally {
@@ -275,4 +353,4 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
   }
 }
 
-module.exports = { isOllama, isCloud, listModels, streamTurn, pull, friendly, RECOMMENDED, parseToolJson, effectiveCtx, mapEffortToThink, toMessages };
+module.exports = { isOllama, isCloud, listModels, streamTurn, pull, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };

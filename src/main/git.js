@@ -163,6 +163,96 @@ async function withWorktreeLock(key, fn) {
 async function repoRoot(dir) { return (await git(dir, ['rev-parse', '--show-toplevel'])).trim().replace(/\//g, path.sep); }
 async function currentBranch(dir) { return (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim(); }
 
+async function defaultBranch(root) {
+  try {
+    const ref = (await git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])).trim();
+    const m = ref.match(/^refs\/remotes\/origin\/(.+)$/);
+    if (m?.[1]) return m[1];
+  } catch { /* fall through */ }
+  const info = await branches(root).catch(() => ({ local: [] }));
+  for (const cand of ['main', 'master']) {
+    if ((info.local || []).includes(cand)) return cand;
+    const remoteOk = await git(root, ['rev-parse', '--verify', '--quiet', `origin/${cand}`]).then(() => true, () => false);
+    if (remoteOk) return cand;
+  }
+  return 'main';
+}
+
+function slugifyBranch(text, prefix = 'feat') {
+  const clean = String(text || '')
+    .toLowerCase()
+    .replace(/^(feat|fix|chore|docs|refactor|test|ci|build|perf)(\([^)]+\))?:\s*/i, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  const suffix = clean || `changes-${Date.now().toString(36).slice(-4)}`;
+  return `${prefix}/${suffix}`;
+}
+
+async function push(root, { branch, setUpstream = true } = {}) {
+  const br = branch || await currentBranch(root);
+  if (!br || br === 'HEAD') throw new Error('Cannot push from detached HEAD. Switch to or create a branch first.');
+  const args = setUpstream ? ['push', '-u', 'origin', br] : ['push'];
+  const out = await git(root, args);
+  return { ok: true, branch: br, output: out.trim() };
+}
+
+async function prDiffContext(root, baseBranch, limit = 40000) {
+  const base = baseBranch || await defaultBranch(root);
+  let commits = '';
+  let diff = '';
+  for (const ref of [`origin/${base}`, base]) {
+    try {
+      commits = await git(root, ['log', `${ref}..HEAD`, '--oneline', '-n', '20']);
+      diff = await git(root, ['diff', `${ref}...HEAD`, '--stat', '--patch', '--no-color']);
+      break;
+    } catch { /* try next ref */ }
+  }
+  const workingDiff = await diffText(root, Math.floor(limit / 2));
+  let combined = '';
+  if (commits.trim()) combined += `Commits on branch:\n${commits.trim()}\n\n`;
+  if (diff.trim()) combined += `Branch diff vs ${base}:\n${diff.trim()}\n\n`;
+  if (workingDiff.trim()) combined += `Uncommitted changes:\n${workingDiff.trim()}`;
+  combined = require('./shell').redact(combined).text;
+  return combined.length > limit ? combined.slice(0, limit) + '\n…(diff truncated)' : combined;
+}
+
+function runGh(root, args, { input, timeout = 30_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile('gh', args, {
+      cwd: root,
+      windowsHide: true,
+      timeout,
+      maxBuffer: 10 * 1024 * 1024,
+      encoding: 'utf8',
+      env: require('./shell').scrubEnv(),
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = (stderr || err.message || 'gh command failed').trim();
+        const wrapped = new Error(msg);
+        wrapped.stderr = stderr;
+        return reject(wrapped);
+      }
+      resolve(String(stdout || '').trim());
+    });
+    if (input != null) { child.stdin.write(input); child.stdin.end(); }
+  });
+}
+
+async function createPullRequest(root, { title, body = '', base, head, draft = false } = {}) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) throw new Error('A pull request title is required.');
+  const args = ['pr', 'create', '--title', cleanTitle, '--body-file', '-'];
+  if (base) args.push('--base', String(base).trim());
+  if (head) args.push('--head', String(head).trim());
+  if (draft) args.push('--draft');
+  const out = await runGh(root, args, { input: String(body || '') });
+  const urlMatch = out.match(/https?:\/\/\S+/);
+  const url = urlMatch ? urlMatch[0] : out;
+  const numMatch = url.match(/\/pull\/(\d+)/);
+  return { ok: true, url, number: numMatch ? Number(numMatch[1]) : null, output: out };
+}
+
 // Creates <repo>/../.drops-worktrees/<repo>/<slug> on a new branch drops/<slug>, based on the current branch or startRef.
 async function worktreeAdd(projectDir, label, startRef = 'HEAD') {
   const top = await repoRoot(projectDir);
@@ -274,4 +364,4 @@ async function restoreFromSnapshot(root, tree, rel) {
   return 'restored';
 }
 
-module.exports = { snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, commit, stage, unstage, discard, branches, checkout, log, init, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };
+module.exports = { snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, secretUntracked, commit, stage, unstage, discard, branches, checkout, log, init, push, defaultBranch, slugifyBranch, prDiffContext, createPullRequest, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };

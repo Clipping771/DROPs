@@ -255,9 +255,35 @@ const cheapModelFor = (model, settings = {}) => {
   if (prov === 'ollama' && model !== 'auto') return model;
   return TIERS[prov] ? TIERS[prov][0] : model;
 };
+/** Picks a stronger or cross-family critic/QA model when the worker is a budget/local model. */
+const criticModelFor = (workerModel, settings = {}) => {
+  const wFam = familyOf(workerModel);
+  const wCost = unitCost(workerModel);
+  const isBudget = providerOf(workerModel) === 'ollama' || String(workerModel || '').startsWith('lmstudio:') || wCost <= 1.5;
+  if (!isBudget) return workerModel;
+  const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model) !== 'ollama');
+  if (!pool.length) return workerModel;
+  pool.sort((a, b) => {
+    const aDiff = a.family !== wFam ? 1 : 0;
+    const bDiff = b.family !== wFam ? 1 : 0;
+    return (b.tier - a.tier) || (bDiff - aDiff) || (b.cost - a.cost);
+  });
+  return pool[0].model;
+};
 const contextWindow = (model, settings = {}) => {
-  if (providerOf(model) === 'ollama') return ollama.effectiveCtx(model, settings?.ollamaCtx || 16384);
-  return CLAUDE[model]?.ctx || 1_000_000;
+  const raw = String(model || '');
+  if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
+  const prov = providerOf(model);
+  if (prov === 'ollama') return ollama.effectiveCtx(model, settings?.ollamaCtx || 16384);
+  if (prov === 'anthropic') return CLAUDE[model]?.ctx || 200_000;
+  if (prov === 'gemini') return 1_000_000;
+  const bare = raw.replace(/^(?:oai|openai):/, '').toLowerCase();
+  if (settings?.oaiCtx) return Number(settings.oaiCtx) || 65_536;
+  if (/deepseek/.test(bare)) return 65_536;
+  if (/^(?:gpt-4\.1|gpt-5)/.test(bare)) return 1_000_000;
+  if (/^(?:o1|o3|o4)/.test(bare)) return 200_000;
+  if (/^gpt-4o/.test(bare)) return 128_000;
+  return 65_536;
 };
 
 const MODEL_PRICES = {
@@ -612,4 +638,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

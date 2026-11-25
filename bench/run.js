@@ -112,6 +112,7 @@ function summarizeResults(results, { model = 'auto', effort = 'medium', runs = 1
     avgAttemptsPerSuccess: passed > 0 ? Math.round((results.length / passed) * 100) / 100 : null,
     costPerSuccess: passed > 0 && cost != null ? Math.round((cost / passed) * 10000) / 10000 : null,
     totalSeconds: sum('seconds'), avgSeconds: results.length ? Math.round(sum('seconds') / results.length) : 0,
+    totalGuardNudges: sum('guardNudges'),
     tokensIn: sum('tokensIn'), tokensOut: sum('tokensOut'), cost, results,
   };
 }
@@ -125,7 +126,7 @@ function formatScorecard(summary) {
     `- **Model:** \`${summary.model}\` · **Effort:** \`${summary.effort}\``,
     `- **Pass Rate:** **${summary.passed}/${summary.attempts} (${summary.successRate}%)**${summary.passAtK != null ? ` · **pass@${summary.runs}:** ${summary.passAtK}%` : ''}`,
     `- **Avg Time:** ${summary.avgSeconds}s/task · **Tokens:** ${summary.tokensIn} in / ${summary.tokensOut} out · **Cost:** ${summary.cost != null ? `$${summary.cost}` : 'N/A'}${summary.costPerSuccess != null ? ` · **Cost/Success:** $${summary.costPerSuccess}` : ''}`,
-    `- **Attempts/Success:** ${summary.avgAttemptsPerSuccess ?? 'N/A'} · **Escalations:** ${summary.escalations ?? 0} (${summary.escalationRate ?? 0}%) · **Unverified False Passes:** ${summary.claimedButFailed ?? 0}`,
+    `- **Attempts/Success:** ${summary.avgAttemptsPerSuccess ?? 'N/A'} · **Escalations:** ${summary.escalations ?? 0} (${summary.escalationRate ?? 0}%) · **Guard Nudges:** ${summary.totalGuardNudges ?? 0} · **Unverified False Passes:** ${summary.claimedButFailed ?? 0}`,
     ``,
     `## By Category`,
     `| Category | Passed | Total | Pass Rate |`,
@@ -206,13 +207,18 @@ async function main() {
       };
       row.failureBucket = categorizeFailure(row);
       try {
-        require('../src/main/store').recordModelOutcome({
-          model: (row.models && row.models[row.models.length - 1]) || model,
-          category: row.category || '',
-          passed: row.pass,
-          cost: row.cost || 0,
-          seconds: row.seconds || 0,
-        });
+        const store = require('../src/main/store');
+        const usedModels = (row.models && row.models.length) ? [...new Set(row.models)] : [model];
+        for (let mi = 0; mi < usedModels.length; mi++) {
+          const isFinal = mi === usedModels.length - 1;
+          store.recordModelOutcome({
+            model: usedModels[mi],
+            category: row.category || '',
+            passed: isFinal ? row.pass : false,
+            cost: isFinal ? (row.cost || 0) : 0,
+            seconds: isFinal ? (row.seconds || 0) : 0,
+          });
+        }
       } catch { /* ignore */ }
       results.push(row);
       const tag = runs > 1 ? `${name}#${runIdx}` : name;

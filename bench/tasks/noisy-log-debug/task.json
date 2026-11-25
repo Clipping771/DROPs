@@ -1,0 +1,5 @@
+{
+  "prompt": "Run node --test. One test in test/parser.test.js is failing among many passing tests. Find the failure and fix parser.js.",
+  "check": "node --test",
+  "category": "diagnosis"
+}
