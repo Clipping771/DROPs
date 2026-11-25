@@ -938,7 +938,21 @@ function onEvent(ev) {
       }
       break;
     }
-    case 'sub-step': v.tools.get(ev.id)?.addStep(ev.line); break;
+    case 'sub-step': {
+      v.tools.get(ev.id)?.addStep(ev.line);
+      if (ev.file && typeof ev.file === 'string') {
+        const root = (S.project || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        let rel = ev.file.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+        if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
+        if (rel && rel !== '.') {
+          v.recentFiles = v.recentFiles || new Map();
+          v.recentFiles.set(rel, { mode: ev.mode === 'edit' ? 'edit' : 'read', at: Date.now() });
+          if (v.recentFiles.size > 5) v.recentFiles.delete(v.recentFiles.keys().next().value);
+          if (cur) Panels.refreshTreeMarks({ expand: true });
+        }
+      }
+      break;
+    }
     case 'tool-running': v.tools.get(ev.id)?.setStatus('running'); break;
     case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); autoScroll(v); break;
     case 'tool-end': {

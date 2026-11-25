@@ -1998,7 +1998,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     meta.summary = description; meta.steps = [];
     this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: description });
     const signal = leadCtx.signal;
-    const step = (line) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line }); };
+    const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     step('mode: edit');
     const NO_WORKER = new Set(['task', 'ask_user', 'todo_write']);
     const defs = this.toolDefs(opts.model).filter((d) => !NO_WORKER.has(d.name));
@@ -2033,7 +2033,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         for (const c of calls) {
           if (signal.aborted) { results.push({ type: 'tool_result', tool_use_id: c.id, is_error: true, content: 'Stopped by user.' }); continue; }
           if (NO_WORKER.has(c.name)) { results.push({ type: 'tool_result', tool_use_id: c.id, is_error: true, content: `${c.name} is not available to an edit sub-agent.` }); continue; }
-          step(`${c.name} ${c.input?.path || c.input?.command || c.input?.pattern || c.input?.query || ''}`.trim().slice(0, 140));
+          const fileArg = c.input?.path || c.input?.file;
+          const fileMode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(c.name) ? 'edit' : 'read';
+          step(`${c.name} ${fileArg || c.input?.command || c.input?.pattern || c.input?.query || ''}`.trim().slice(0, 140), fileArg && c.name !== 'list_dir' && c.name !== 'glob' ? { file: fileArg, mode: fileMode } : undefined);
           const r = await this.runOne({ ...c, id: `${u.id}~${c.id}` }, ctx, opts, run);
           if (r?._images) { images.push(...r._images); delete r._images; }
           results.push({ ...r, tool_use_id: c.id });
@@ -2058,7 +2060,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     meta.steps = [];
     this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: description });
     const signal = this.abort?.signal || new AbortController().signal;
-    const step = (line) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line }); };
+    const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     // Research is cheap work: run sub-agents on the cheapest model of the same provider (setting).
     const subModel = this.settings().cheapSubagents !== false ? providers.cheapModelFor(opts.model, this.settings()) : opts.model;
     if (subModel !== opts.model) step(`model: ${subModel}`);
@@ -2103,7 +2105,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
                 return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: `fetch_url needs the user's approval for ${p.permKey.slice(6)}. Report the URL to the lead agent so it can fetch it.` };
               }
               if (p.kind !== 'read' && p.kind !== 'fetch') return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: `${c.name} is not allowed in a research sub-agent.` };
-              step(`${c.name} ${p.summary}`);
+              const subFile = c.input?.path || c.input?.file;
+              step(`${c.name} ${p.summary}`, subFile && c.name !== 'list_dir' && c.name !== 'glob' ? { file: subFile, mode: 'read' } : undefined);
               const out = await p.run(() => {});
               rawOut = typeof out === 'string' ? out : out.text;
               if (out?.images) subImages.push(...out.images);
