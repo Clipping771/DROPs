@@ -1539,8 +1539,8 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .stat.wide { grid-column: span 2; }
 .bar { height: 5px; background: var(--panel-3); border-radius: 5px; overflow: hidden; margin-top: 8px; }
 .bar div { height: 100%; background: var(--accent); border-radius: 5px; }
-.proc { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; overflow: hidden; background: var(--bg); }
-.proc-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; font-size: 12.5px; }
+.proc { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; overflow: hidden; background: var(--bg); flex-shrink: 0; }
+.proc-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; font-size: 12.5px; line-height: 1.35; min-height: 34px; flex-shrink: 0; }
 .proc-head .state { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
 .proc-head .state.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 .proc pre {
