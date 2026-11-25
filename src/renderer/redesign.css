@@ -2042,16 +2042,19 @@ body:not(.is-home) #body.browser-wide .chat {
   content: 'Editing';
   color: var(--warn, #f59e0b);
 }
+.tree-row.active-parent {
+  background: rgba(91, 140, 255, 0.08) !important;
+}
 .tree-row.active-parent .t {
-  color: var(--accent, #5b8cff) !important;
+  color: #7aa2ff !important;
   font-weight: 600;
 }
 .tree-row.active-parent::after {
   content: '●';
-  font-size: 9px;
-  color: var(--accent, #5b8cff);
+  font-size: 10px;
+  color: #7aa2ff;
   margin-left: auto;
-  padding-right: 4px;
+  padding-right: 6px;
 }
 [data-theme="light"] .sidebar,
 [data-theme="light"] .inspector,

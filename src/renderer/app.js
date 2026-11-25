@@ -248,6 +248,9 @@ function setWorking(v, on, label = 'Working') {
   } else {
     clearInterval(v.workTimer); v.workTimer = null;
     if (v.working) v.working.remove();
+    v.activeFiles?.clear();
+    v.recentFiles?.clear();
+    if (S.current === v.id) Panels.refreshTreeMarks?.();
   }
   const orbs = [...v.el.querySelectorAll('.droplet-orb.is-mini')];
   orbs.forEach((o, idx) => o.setState?.(on && idx === orbs.length - 1 ? 'working' : 'idle'));
@@ -908,11 +911,17 @@ function onEvent(ev) {
           let rel = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
           if (root && rel.toLowerCase().startsWith(root.toLowerCase() + '/')) rel = rel.slice(root.length + 1);
           v.activeFiles = v.activeFiles || new Map();
+          v.recentFiles = v.recentFiles || new Map();
           const mode = ['edit_file', 'write_file', 'multi_edit', 'apply_patch', 'delete_file'].includes(ev.name) ? 'edit' : 'read';
           const entry = v.activeFiles.get(rel) || { mode, ids: new Set() };
           if (mode === 'edit') entry.mode = 'edit';
           entry.ids.add(ev.id);
           v.activeFiles.set(rel, entry);
+          v.recentFiles.set(rel, { mode: entry.mode, at: Date.now() });
+          if (v.recentFiles.size > 5) {
+            const oldest = v.recentFiles.keys().next().value;
+            v.recentFiles.delete(oldest);
+          }
           if (cur) Panels.refreshTreeMarks();
         }
       }

@@ -470,11 +470,12 @@ const Panels = (() => {
     const ch = {};
     for (const [k, val] of Object.entries(rawCh)) ch[k.replace(/\\/g, '/')] = val;
     const active = v?.activeFiles instanceof Map ? v.activeFiles : new Map();
-    const activePaths = [...active.keys()];
+    const recent = v?.busy && v?.recentFiles instanceof Map ? v.recentFiles : new Map();
+    const allWorking = [...new Set([...active.keys(), ...recent.keys()])];
     $$('.tree-row').forEach((r) => {
       const rel = (r.dataset.rel || '').replace(/\\/g, '/');
-      const act = active.get(rel);
-      const isParent = !act && rel && activePaths.some((p) => p.startsWith(rel + '/'));
+      const act = active.get(rel) || recent.get(rel);
+      const isParent = !act && rel && allWorking.some((p) => p.startsWith(rel + '/'));
       r.classList.toggle('changed', !!ch[rel]);
       r.classList.toggle('active-work', !!act);
       r.classList.toggle('active-edit', act?.mode === 'edit');
