@@ -2179,10 +2179,11 @@ async function renderQueue() {
 }
 function autosize() {
   const t = $('#input');
+  const maxH = document.body.classList.contains('is-home') ? 220 : 280;
   t.style.height = 'auto';
-  const nextH = Math.min(t.scrollHeight, 280);
+  const nextH = Math.min(t.scrollHeight, maxH);
   t.style.height = nextH + 'px';
-  t.style.overflowY = t.scrollHeight > 280 ? 'auto' : 'hidden';
+  t.style.overflowY = t.scrollHeight > maxH ? 'auto' : 'hidden';
 }
 function insertAtCursor(s) {
   const t = $('#input'); const a = t.selectionStart, b = t.selectionEnd;

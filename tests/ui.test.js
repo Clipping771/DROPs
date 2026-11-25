@@ -81,6 +81,15 @@ test('the window opens with the DROPs title and the home screen', async () => {
   assert.ok(hero.trim().length > 20, 'the home screen has content');
   assert.ok(await win.isVisible('#composer'), 'the composer is shown');
   assert.ok(await win.isVisible('#input'), 'the prompt box is shown');
+  // Multi-line prompt on the home screen must stay inside #composer (never spill outside the pill)
+  await win.fill('#input', Array.from({ length: 10 }, (_, i) => `- Requirement line ${i + 1}`).join('\n'));
+  const inside = await win.evaluate(() => {
+    const c = document.querySelector('#composer').getBoundingClientRect();
+    const i = document.querySelector('#input').getBoundingClientRect();
+    return i.top >= c.top - 1 && i.bottom <= c.bottom + 1 && c.height > 100;
+  });
+  assert.ok(inside, 'multi-line #input stays fully inside #composer on the home screen');
+  await win.fill('#input', '');
 });
 
 test('Ctrl+B opens and closes the menu drawer', async () => {
