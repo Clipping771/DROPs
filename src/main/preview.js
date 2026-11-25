@@ -193,12 +193,34 @@ function trackPage(st, rel) {
   st.activeHtml = rel;
 }
 
+function isDesktopOrBundledHtml(rootAbs, htmlRel) {
+  try {
+    const pkgPath = path.join(rootAbs, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+      if (deps.electron) return true;
+    }
+  } catch { /* ignore */ }
+  try {
+    if (htmlRel) {
+      const htmlPath = path.resolve(rootAbs, htmlRel);
+      if (fs.existsSync(htmlPath)) {
+        const html = fs.readFileSync(htmlPath, 'utf8');
+        if (/<script[^>]+src\s*=\s*['"][^'"]+\.(?:ts|tsx|jsx)['"]/i.test(html)) return true;
+      }
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
 async function onFileChanged(projectDir, relPath) {
   const rel = normalizeRel(relPath);
   if (!projectDir || !rel || SKIP_RE.test(rel)) return null;
   const rootAbs = path.resolve(projectDir);
 
   if (isHtml(rel)) {
+    if (isDesktopOrBundledHtml(rootAbs, rel)) return null;
     const st = await ensureServer(rootAbs);
     trackPage(st, rel);
     return {
@@ -214,6 +236,7 @@ async function onFileChanged(projectDir, relPath) {
   if (isAssetFile(rel)) {
     const html = servers.get(rootAbs)?.activeHtml || findNearbyHtml(rootAbs, rel);
     if (html) {
+      if (isDesktopOrBundledHtml(rootAbs, html)) return null;
       const st = await ensureServer(rootAbs);
       trackPage(st, html);
       return {

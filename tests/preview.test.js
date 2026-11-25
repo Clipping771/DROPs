@@ -122,3 +122,18 @@ test('does not serve a file outside the project through an in-project junction o
     await preview.closeAll();
   }
 });
+
+test('skips static loopback preview for Electron desktop apps and Vite TS entries', async () => {
+  const elecDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-preview-elec-'));
+  try {
+    fs.writeFileSync(path.join(elecDir, 'package.json'), JSON.stringify({ devDependencies: { electron: '^35.0.0' } }));
+    fs.writeFileSync(path.join(elecDir, 'index.html'), '<html><body><div id="app"></div></body></html>');
+    assert.equal(await preview.onFileChanged(elecDir, 'index.html'), null);
+
+    fs.unlinkSync(path.join(elecDir, 'package.json'));
+    fs.writeFileSync(path.join(elecDir, 'index.html'), '<html><body><script type="module" src="/src/main.ts"></script></body></html>');
+    assert.equal(await preview.onFileChanged(elecDir, 'index.html'), null);
+  } finally {
+    fs.rmSync(elecDir, { recursive: true, force: true });
+  }
+});
