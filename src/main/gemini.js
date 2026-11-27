@@ -90,22 +90,31 @@ class Unavailable extends Error {}
 // are per minute), wait and go round again instead of failing the whole task.
 const RETRY_WAITS_S = [20, 40, 60, 60];
 const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal.aborted) return reject(new Error('aborted'));
-  const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+  if (signal?.aborted) return reject(new Error('aborted'));
+  const t = setTimeout(() => { signal?.removeEventListener?.('abort', onAbort); resolve(); }, ms);
   const onAbort = () => { clearTimeout(t); reject(new Error('aborted')); };
-  signal.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener?.('abort', onAbort, { once: true });
 });
 
 const DAILY_EXHAUSTED_TTL_MS = 24 * 3600_000;
+const STALL_COOLDOWN_MS = 5 * 60_000;
 const dailyExhausted = new Map(); // model -> expiresAt epoch ms
+const stallCooldown = new Map(); // model -> expiresAt epoch ms
 function pruneDailyExhausted(now = Date.now()) {
   for (const [m, exp] of dailyExhausted) {
     if (!Number.isFinite(exp) || exp <= now) dailyExhausted.delete(m);
+  }
+  for (const [m, exp] of stallCooldown) {
+    if (!Number.isFinite(exp) || exp <= now) stallCooldown.delete(m);
   }
 }
 function isDailyExhausted(model, now = Date.now()) {
   pruneDailyExhausted(now);
   return (dailyExhausted.get(model) || 0) > now;
+}
+function isStallCooledDown(model, now = Date.now()) {
+  pruneDailyExhausted(now);
+  return (stallCooldown.get(model) || 0) > now;
 }
 function markDailyExhausted(model, ttlMs = DAILY_EXHAUSTED_TTL_MS, now = Date.now()) {
   pruneDailyExhausted(now);
@@ -113,12 +122,18 @@ function markDailyExhausted(model, ttlMs = DAILY_EXHAUSTED_TTL_MS, now = Date.no
   dailyExhausted.set(model, now + ttlMs);
   while (dailyExhausted.size > 64) dailyExhausted.delete(dailyExhausted.keys().next().value);
 }
+function markStallCooldown(model, ttlMs = STALL_COOLDOWN_MS, now = Date.now()) {
+  pruneDailyExhausted(now);
+  stallCooldown.delete(model);
+  stallCooldown.set(model, now + ttlMs);
+  while (stallCooldown.size > 64) stallCooldown.delete(stallCooldown.keys().next().value);
+}
 
 // Streams one turn, falling back to another model if the first can't serve it.
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
   let chain = [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
   if (once === streamOnce) {
-    const fresh = chain.filter((m) => !isDailyExhausted(m));
+    const fresh = chain.filter((m) => !isDailyExhausted(m) && !isStallCooledDown(m));
     if (fresh.length) chain = fresh;
   }
   const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
@@ -134,9 +149,10 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
         return res;
       } catch (e) {
         if (e?.emitted && typeof e === 'object') e.partialStream = true;
-        if (opts.signal.aborted || e?.partialStream || !(e instanceof Unavailable)) throw e;
+        if (opts.signal?.aborted || e?.partialStream || !(e instanceof Unavailable)) throw e;
         lastErr = e;
         if (e.message === 'not available for this key' || e.message === 'daily quota reached') missing.add(model);
+        if (e.stalled || e.code === 'ESTREAMSTALL') markStallCooldown(model);
         if (i + 1 < chain.length) opts.emit('notice', { message: `${model}: ${e.message} — switching to ${chain[i + 1]}.` });
       }
     }
@@ -160,7 +176,7 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   if (signal?.aborted) ac.abort();
-  else signal.addEventListener('abort', onAbort, { once: true });
+  else signal?.addEventListener?.('abort', onAbort, { once: true });
   let timedOut = false;
   /** @type {'first-token' | 'inter-chunk'} */
   let phase = 'first-token';
@@ -170,7 +186,7 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
     clearTimeout(timer);
     timer = setTimeout(() => { timedOut = true; ac.abort(); }, stallMs);
   };
-  const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); };
+  const cleanup = () => { clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); };
   const unavailable = (e) => {
     const st = e?.status ?? e?.code;
     const msg = String(e?.message || '');
@@ -332,4 +348,4 @@ async function webSearch(apiKey, model, query, signal) {
   throw last;
 }
 
-module.exports = { isGemini, listModels, streamTurn, streamOnce, webSearch, FALLBACKS, Unavailable, dailyExhausted, isDailyExhausted, markDailyExhausted };
+module.exports = { isGemini, listModels, streamTurn, streamOnce, webSearch, FALLBACKS, Unavailable, dailyExhausted, isDailyExhausted, markDailyExhausted, stallCooldown, isStallCooledDown, markStallCooldown };

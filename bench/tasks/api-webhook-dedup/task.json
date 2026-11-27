@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix WebhookProcessor in dedup.js so duplicate eventIds delivered concurrently only execute handler once, failed events can be retried, and old keys are evicted above maxKeys.",
+  "check": "node --test",
+  "category": "api-error-handling"
+}

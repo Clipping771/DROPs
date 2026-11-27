@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix verifyWebhook(payload, headerSig, secret, nowSec) in webhook.js to use constant-time comparison (crypto.timingSafeEqual), validate \"sha256=\" prefix, handle length mismatches safely, and enforce optional timestamp replay protection.",
+  "check": "node --test",
+  "category": "security"
+}

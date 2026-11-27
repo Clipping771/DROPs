@@ -340,7 +340,7 @@ class BrowserSession {
       // Never leave a window behind: close it, and end the process if it does not quit.
       const proc = app.process();
       await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
-      try { if (proc && proc.exitCode === null) { if (process.platform === 'win32') require('child_process').execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: 'ignore' }); else proc.kill('SIGKILL'); } } catch { /* already gone */ }
+      try { if (proc && proc.exitCode === null) require('./shell').killTree(proc); } catch { /* already gone */ }
       if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* files still locked: left in temp */ } }
     }
   }

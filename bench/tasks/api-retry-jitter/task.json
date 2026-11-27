@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix requestWithRetry(fetchFn, opts) in client.js so it retries only transient errors (429, 5xx, network errors), honors Retry-After seconds, does not retry 400/401/403/404, and respects AbortSignal.",
+  "check": "node --test",
+  "category": "api-error-handling"
+}

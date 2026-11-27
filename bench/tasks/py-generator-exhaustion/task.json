@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix summarize_stream(items) and build_thresholds(limits) in pipeline.py so generator inputs are not exhausted mid-function and threshold lambdas avoid Python late-binding closure bugs.",
+  "check": "python -m unittest discover -s test",
+  "category": "python-edge"
+}

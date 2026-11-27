@@ -443,18 +443,47 @@ function guardedLookup(hostname, options, cb) {
     else cb(null, addrs[0].address, addrs[0].family);
   }, cb);
 }
-function pinnedGet(url, { signal, headers = {} } = {}) {
+function pinnedGet(url, { signal, headers = {}, timeoutMs = 30000 } = {}) {
   const u = new URL(url);
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    return Promise.reject(new Error('Only http(s) URLs are supported.'));
+  }
+  const cleanHost = u.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(cleanHost) && isPrivateAddress(cleanHost)) {
+    return Promise.reject(new Error(`fetch_url blocked: ${u.hostname} points to a local or private network address.`));
+  }
   const lib = u.protocol === 'https:' ? require('https') : require('http');
   return new Promise((resolve, reject) => {
-    const req = lib.request(u, { method: 'GET', headers: { 'accept-encoding': 'gzip, deflate, br', ...headers }, lookup: guardedLookup, signal }, (res) => {
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const req = lib.request(u, { method: 'GET', headers: { 'accept-encoding': 'gzip, deflate, br', ...headers }, lookup: guardedLookup, signal, timeout: signal ? undefined : timeoutMs }, (res) => {
       const enc = String(res.headers['content-encoding'] || '').toLowerCase();
       const zlib = require('zlib');
       const body = enc === 'gzip' ? res.pipe(zlib.createGunzip()) : enc === 'deflate' ? res.pipe(zlib.createInflate()) : enc === 'br' ? res.pipe(zlib.createBrotliDecompress()) : res;
+      if (body !== res) {
+        res.on('error', (err) => { body.destroy(); fail(err); });
+      }
       const chunks = []; let size = 0;
-      body.on('data', (c) => { size += c.length; if (size > MAX_BODY) { req.destroy(); body.destroy(); } else chunks.push(c); });
-      body.on('error', reject);
+      body.on('data', (c) => {
+        size += c.length;
+        if (size > MAX_BODY) {
+          const err = new Error(`fetch_url blocked: response body exceeds ${MAX_BODY} bytes limit.`);
+          req.destroy();
+          if (body !== res) res.destroy();
+          body.destroy();
+          fail(err);
+        } else {
+          chunks.push(c);
+        }
+      });
+      body.on('error', fail);
       body.on('close', () => {
+        if (settled) return;
+        settled = true;
         const buf = Buffer.concat(chunks);
         const charset = (String(res.headers['content-type'] || '').match(/charset=([\w-]+)/i) || [])[1] || 'utf-8';
         let text;
@@ -462,17 +491,37 @@ function pinnedGet(url, { signal, headers = {} } = {}) {
         resolve({ status: res.statusCode, headers: { get: (n) => { const v = res.headers[String(n).toLowerCase()]; return Array.isArray(v) ? v.join(', ') : v ?? null; } }, text: async () => text });
       });
     });
-    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error(`fetch_url timed out after ${Math.round(timeoutMs / 1000)}s.`)));
+    req.on('error', fail);
     req.end();
   });
 }
-async function safeFetch(url, opts, maxHops = 5) {
+const SENSITIVE_REDIRECT_HEADER_RE = /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)$/i;
+function stripRedirectHeaders(headers) {
+  const clean = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (SENSITIVE_REDIRECT_HEADER_RE.test(k) || /(?:secret|token|key|auth|password)/i.test(k)) continue;
+    clean[k] = v;
+  }
+  return clean;
+}
+async function safeFetch(url, opts = {}, maxHops = 5) {
+  let curUrl = url;
+  let curOpts = opts;
+  const initialU = new URL(curUrl);
   for (let hop = 0; hop <= maxHops; hop++) {
-    await assertPublicUrl(url); // also covers addresses written as numbers, which skip the lookup
-    const r = await pinnedGet(url, opts);
+    await assertPublicUrl(curUrl); // also covers addresses written as numbers, which skip the lookup
+    const r = await pinnedGet(curUrl, curOpts);
     const loc = r.status >= 300 && r.status < 400 && r.headers.get('location');
     if (!loc) return r;
-    url = new URL(loc, url).href;
+    const nextU = new URL(loc, curUrl);
+    if (initialU.protocol === 'https:' && nextU.protocol !== 'https:') {
+      throw new Error('fetch_url blocked: redirect from HTTPS to non-HTTPS is not allowed.');
+    }
+    if (nextU.origin !== initialU.origin && curOpts?.headers) {
+      curOpts = { ...curOpts, headers: stripRedirectHeaders(curOpts.headers) };
+    }
+    curUrl = nextU.href;
   }
   throw new Error(`fetch_url: more than ${maxHops} redirects.`);
 }
@@ -681,7 +730,7 @@ async function atomicWrite(abs, content, root) {
   const rand = require('crypto').randomBytes(4).toString('hex');
   const tmp = `${abs}.drops-${process.pid}-${Date.now().toString(36)}-${rand}.tmp`;
   try {
-    await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' });
+    await fsp.writeFile(tmp, content, typeof content === 'string' ? { encoding: 'utf8', flag: 'wx' } : { flag: 'wx' });
     let lastErr;
     for (let i = 0; i < 4; i++) {
       if (root) resolveInRoot(root, abs);
@@ -707,10 +756,6 @@ async function atomicWrite(abs, content, root) {
 async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) {
   const abs = resolveInRoot(root, rel);
   const str = String(content ?? '');
-  if (str.length > maxBytes) {
-    const bytes = Buffer.byteLength(str, 'utf8');
-    throw new Error(`Refusing to write ${rel}: content size (${bytes} bytes) exceeds limit of ${maxBytes} bytes.`);
-  }
   const bytes = Buffer.byteLength(str, 'utf8');
   if (bytes > maxBytes) {
     throw new Error(`Refusing to write ${rel}: content size (${bytes} bytes) exceeds limit of ${maxBytes} bytes.`);
@@ -1464,4 +1509,4 @@ function applyPatchHunks(orig, hunks, rel) {
   return fileLines.join('\n') + (orig.endsWith('\n') || !orig.length ? '\n' : '');
 }
 
-module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };
+module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };

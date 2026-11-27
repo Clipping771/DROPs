@@ -210,3 +210,18 @@ test('a final answer that claims success with few requirements proven gets a pla
   assert.equal(unprovenClaimNote(say('Pages are built; FR-3 is not verified yet.'), 0, 12), null, 'the answer already says so');
   assert.equal(unprovenClaimNote(say('I added the login page.'), 0, 12), null, 'no success claim');
 });
+
+test('buildExecutionLedger preserves unresolvedIssues alongside todos, changes, and decisions', () => {
+  const { buildExecutionLedger } = require('../src/main/agent-evidence');
+  const lines = buildExecutionLedger({
+    todos: [{ status: 'in_progress', content: 'Fix auth' }],
+    changes: { 'src/auth.js': true },
+    decisions: ['Use JWT with short TTL'],
+    unresolvedIssues: ['npm test: AssertionError expected 200 got 401'],
+  });
+  const joined = lines.join('\n');
+  assert.match(joined, /Active task plan/);
+  assert.match(joined, /Files modified in this session: src\/auth\.js/);
+  assert.match(joined, /Key implementation decisions:\n- Use JWT with short TTL/);
+  assert.match(joined, /Unresolved issues:\n- npm test: AssertionError expected 200 got 401/);
+});

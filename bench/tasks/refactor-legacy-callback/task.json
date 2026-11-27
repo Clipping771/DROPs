@@ -1,0 +1,5 @@
+{
+  "prompt": "Refactor getItem(key, cb) and setItem(key, val, cb) in storage.js to return Promises for async/await callers while keeping 100% backward compatibility with Node-style (err, result) callbacks.",
+  "check": "node --test",
+  "category": "refactor"
+}

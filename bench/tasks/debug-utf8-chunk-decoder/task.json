@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix FrameDecoder in decoder.js so multi-byte UTF-8 characters split across Buffer chunks never produce replacement characters (U+FFFD), newline-delimited frames decode cleanly, and add flush() to return any trailing incomplete line without a newline.",
+  "check": "node --test",
+  "category": "debugging"
+}

@@ -489,6 +489,45 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
 // when the chosen model is out of quota, rate-limited, out of credit or unreachable. A model that ran
 // out is skipped for a while so later turns go straight to one that works.
 const exhaustedUntil = new Map();
+const modelHealth = new Map(); // model -> { calls, successes, failures, outages, totalLatencyMs, consecutiveFailures, lastStatus, lastErrorAt, lastOkAt }
+
+function recordModelHealth(model, { ok = false, latencyMs = 0, err = null } = {}) {
+  if (!model) return;
+  const cur = modelHealth.get(model) || {
+    calls: 0, successes: 0, failures: 0, outages: 0, totalLatencyMs: 0,
+    consecutiveFailures: 0, lastStatus: null, lastErrorAt: 0, lastOkAt: 0,
+  };
+  cur.calls++;
+  cur.totalLatencyMs += Math.max(0, Number(latencyMs) || 0);
+  if (ok) {
+    cur.successes++;
+    cur.consecutiveFailures = 0;
+    cur.lastStatus = 200;
+    cur.lastOkAt = Date.now();
+  } else {
+    cur.failures++;
+    cur.consecutiveFailures++;
+    cur.lastStatus = err?.status ?? null;
+    cur.lastErrorAt = Date.now();
+    if (isCapacityError(err)) cur.outages++;
+  }
+  modelHealth.set(model, cur);
+  if (modelHealth.size > 100) modelHealth.delete(modelHealth.keys().next().value);
+}
+
+function getModelHealth(model) {
+  const cur = modelHealth.get(model);
+  if (!cur) return null;
+  return { ...cur, avgLatencyMs: cur.calls ? Math.round(cur.totalLatencyMs / cur.calls) : 0 };
+}
+
+function getProviderHealthSummary() {
+  const out = {};
+  for (const [m, cur] of modelHealth) {
+    out[m] = { ...cur, avgLatencyMs: cur.calls ? Math.round(cur.totalLatencyMs / cur.calls) : 0 };
+  }
+  return out;
+}
 function isCapacityError(e) {
   const msg = String(e?.message || e);
   return [0, 402, 408, 429, 500, 502, 503, 504, 529].includes(e?.status)
@@ -503,33 +542,50 @@ function cooldownMs(e) {
 // Retried only when nothing has streamed yet, so the user never sees a reply twice. Quota and credit
 // errors are not retried here: they go to the fallback chain.
 const RETRY_DELAYS = [2000, 6000];
+function retryAfterMs(e) {
+  const raw = e?.retryAfterMs ?? e?.headers?.['retry-after'] ?? e?.response?.headers?.['retry-after'];
+  if (raw == null || raw === '') return null;
+  const num = Number(raw);
+  if (Number.isFinite(num) && num >= 0) return Math.min(30_000, Math.round(num * (e?.retryAfterMs != null ? 1 : 1000)));
+  const dt = Date.parse(String(raw));
+  if (Number.isFinite(dt)) return Math.min(30_000, Math.max(0, dt - Date.now()));
+  return null;
+}
 function isTransientError(e) {
   const msg = String(e?.message || e);
-  if (/quota|daily|per.?day|credits?|billing|api.?key|unauthori[sz]ed|invalid/i.test(msg) || [400, 401, 402, 403, 404].includes(e?.status)) return false;
+  if (/quota|daily|per.?day|credits?|billing|api.?key|unauthori[sz]ed|invalid|too many requests|persistent/i.test(msg) || [400, 401, 402, 403, 404].includes(e?.status)) return false;
   return [408, 429, 500, 502, 503, 504, 529].includes(e?.status)
     || e?.code === 'ESTREAMSTALL'
     || /overloaded|temporarily|try again|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|terminated|timed? ?out|no response|stream stalled/i.test(msg);
 }
 async function callWithRetry(opts) {
   const st = opts.deps?.getSettings?.() || {};
-  const delays = Array.isArray(opts.retryDelays) ? opts.retryDelays : RETRY_DELAYS;
+  const explicitDelays = Array.isArray(opts.retryDelays);
+  const delays = explicitDelays ? opts.retryDelays : RETRY_DELAYS;
   const budgetMs = Math.max(0, Number(opts.maxRetryBudgetMs ?? st.retryBudgetMs ?? DEFAULT_RETRY_BUDGET_MS));
   const startedAt = Date.now();
   const callFn = opts._callOne || callOne;
 
   for (let attempt = 0; ; attempt++) {
     let streamed = false;
+    const attemptStart = Date.now();
     const emit = (type, p) => {
       if (/delta|block-start/.test(type)) streamed = true;
       opts.emit?.(type, p);
     };
     try {
-      return await callFn({ ...opts, emit });
+      const res = await callFn({ ...opts, emit });
+      recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart });
+      return res;
     } catch (e) {
+      recordModelHealth(opts.model, { ok: false, latencyMs: Date.now() - attemptStart, err: e });
       if (streamed && e && typeof e === 'object') e.partialStream = true;
       const elapsed = Date.now() - startedAt;
       const remainingBudget = budgetMs - elapsed;
-      const rawWait = attempt < delays.length ? delays[attempt] : Infinity;
+      const baseWait = attempt < delays.length ? delays[attempt] : Infinity;
+      const ra = retryAfterMs(e);
+      const jittered = explicitDelays ? baseWait : Math.round(baseWait * (0.75 + Math.random() * 0.5));
+      const rawWait = ra != null ? Math.max(ra, explicitDelays ? baseWait : 0) : jittered;
       if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || remainingBudget <= 0 || rawWait > remainingBudget || !isTransientError(e)) {
         throw e;
       }
@@ -577,6 +633,8 @@ async function callModel(opts) {
 
 async function callOne(opts) {
   const st = opts.deps?.getSettings?.() || {};
+  // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
+  const innerRetryBudgetMs = opts._allowInnerRetry ? (opts.maxRetryBudgetMs ?? st.retryBudgetMs) : 0;
   if (providerOf(opts.model) === 'oai') {
     return oai.streamTurn({
       ...opts,
@@ -584,7 +642,7 @@ async function callOne(opts) {
       getKey: (id) => opts.deps.getProviderKey?.(id),
       firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
       streamStallMs: opts.streamStallMs ?? st.streamStallMs,
-      maxRetryBudgetMs: opts.maxRetryBudgetMs ?? st.retryBudgetMs,
+      maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
   if (providerOf(opts.model) === 'ollama') {
@@ -605,7 +663,7 @@ async function callOne(opts) {
       apiKey,
       firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
       streamStallMs: opts.streamStallMs ?? st.streamStallMs,
-      maxRetryBudgetMs: opts.maxRetryBudgetMs ?? st.retryBudgetMs,
+      maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
   return anthropicTurn(opts);
@@ -638,4 +696,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

@@ -159,3 +159,15 @@ test('codegraph.semanticSearch ranks matching symbols and paths by relevance', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('codegraph.typeCheck supports .ts extension imports without tsconfig.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-ts-ext-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'events.ts'), 'export type Handler = (x: number) => void;\n');
+    fs.writeFileSync(path.join(dir, 'bus.ts'), "import type { Handler } from './events.ts';\nexport const run = (h: Handler) => h(1);\n");
+    const out = cg.typeCheck(dir);
+    assert.match(out, /No TypeScript errors/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

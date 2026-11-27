@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix sanitize.js: replace the catastrophic backtracking email/tag regex (ReDoS) with a linear-time check, escape HTML attributes including single quotes, and block dangerous URL schemes (javascript:, data:, vbscript:, case-insensitive with optional leading whitespace/control chars) in safeUrl() while preserving http(s) URLs.",
+  "check": "node --test",
+  "category": "security"
+}

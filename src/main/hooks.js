@@ -78,7 +78,7 @@ function runCommand(h, payload, { cwd, signal }) {
     let p;
     try { p = spawn(h.command, { cwd: cwd || process.cwd(), env, shell: true, windowsHide: true }); } catch (e) { resolve({ code: -1, stdout: '', stderr: e.message }); return; }
     const finish = (r) => { if (done) return; done = true; clearTimeout(t); signal?.removeEventListener?.('abort', onAbort); resolve(r); };
-    const kill = () => { try { if (process.platform === 'win32') require('child_process').execSync(`taskkill /PID ${p.pid} /T /F`, { stdio: 'ignore' }); else p.kill('SIGKILL'); } catch { /* gone */ } };
+    const kill = () => { try { require('./shell').killTree(p); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } } };
     const t = setTimeout(() => { kill(); finish({ code: -1, stdout: out, stderr: err, timedOut: true }); }, h.timeout * 1000);
     const onAbort = () => { kill(); finish({ code: -1, stdout: out, stderr: 'stopped', timedOut: false }); };
     signal?.addEventListener?.('abort', onAbort, { once: true });

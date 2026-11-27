@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix the multi-file TypeScript plugin registry (types.ts, registry.ts, loader.ts) so dependency ordering, cycle detection, throwing on missing/unknown dependencies, and typed config lookups pass all tests in test/registry.test.ts.",
+  "check": "node --experimental-strip-types --test",
+  "category": "ts-architecture"
+}

@@ -9,7 +9,7 @@ const fg = require('fast-glob');
 
 const SRC_EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.py'];
 const IGNORE = ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.h2o/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**', '**/*.min.js'];
-const MAX_FILES = 5000;
+const MAX_FILES = Math.max(1000, Number(process.env.DROPS_CODEGRAPH_MAX_FILES) || 25000);
 const CACHE_TTL_MS = 15_000;
 const MAX_GRAPH_CACHE = 8;
 const graphCache = new Map(); // normalized root -> { at, graph } (bounded LRU)
@@ -94,7 +94,10 @@ function buildGraph(root, { cache = false } = {}) {
     graphCache.set(key, hit);
     return hit.graph;
   }
-  const entries = fg.sync(SRC_EXT.map((e) => `**/*${e}`), { cwd: root, ignore: IGNORE, onlyFiles: true, stats: true, suppressErrors: true, deep: 14 }).slice(0, MAX_FILES);
+  const rawEntries = fg.sync(SRC_EXT.map((e) => `**/*${e}`), { cwd: root, ignore: IGNORE, onlyFiles: true, stats: true, suppressErrors: true, deep: 14 });
+  rawEntries.sort((a, b) => a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : 1));
+  const totalFiles = rawEntries.length;
+  const entries = rawEntries.slice(0, MAX_FILES);
   const list = entries.map((e) => norm(e.path));
   const files = new Set(list);
   const imports = new Map(), importedBy = new Map(), text = new Map(), indexMeta = new Map();
@@ -160,7 +163,16 @@ function buildGraph(root, { cache = false } = {}) {
       return typeof v === 'function' ? v.bind(target) : v;
     },
   });
-  const graph = { root, files, imports, importedBy, text: lazyText, indexMeta, truncated: list.length >= MAX_FILES };
+  const graph = {
+    root,
+    files,
+    imports,
+    importedBy,
+    text: lazyText,
+    indexMeta,
+    truncated: totalFiles > MAX_FILES,
+    meta: { totalFiles, scannedFiles: list.length, truncated: totalFiles > MAX_FILES, maxFiles: MAX_FILES },
+  };
   graphCache.delete(key);
   graphCache.set(key, { at: Date.now(), graph });
   while (graphCache.size > MAX_GRAPH_CACHE) graphCache.delete(graphCache.keys().next().value);
@@ -231,7 +243,7 @@ function createTsService(g, ts, tsFiles) {
       const moduleKind = ts.ModuleKind?.ESNext ?? ts.ModuleKind.CommonJS;
       const aliases = { '@/*': ['*', 'src/*'], '~/*': ['*', 'src/*'] };
       return mr === ts.ModuleResolutionKind.Bundler
-        ? { allowJs: true, checkJs: false, jsx: ts.JsxEmit.ReactJSX, moduleResolution: mr, module: moduleKind, target: ts.ScriptTarget.ESNext, baseUrl: g.root, paths: aliases }
+        ? { allowJs: true, checkJs: false, allowImportingTsExtensions: true, noEmit: true, jsx: ts.JsxEmit.ReactJSX, moduleResolution: mr, module: moduleKind, target: ts.ScriptTarget.ESNext, baseUrl: g.root, paths: aliases }
         : { allowJs: true, checkJs: false, jsx: ts.JsxEmit.ReactJSX, moduleResolution: mr, target: ts.ScriptTarget.ESNext, baseUrl: g.root, paths: aliases };
     },
     getDefaultLibFileName: (opts) => {
@@ -356,7 +368,9 @@ function typeCheck(root, targetFiles = null) {
   if (!tsc) return 'TypeScript compiler is not installed in this environment.';
   const { execFileSync } = require('child_process');
   const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
-  const args = [tsc, '--noEmit', '--pretty', 'false', ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
+  const usesTsExtImports = !hasCfg && checkList.some((f) => /\.tsx?$/i.test(f) && /\bfrom\s+['"][^'"]+\.tsx?['"]|import\s*\(\s*['"][^'"]+\.tsx?['"]/.test(g.text.get(f) || ''));
+  const tsExtFlags = usesTsExtImports ? ['--allowImportingTsExtensions', '--target', 'esnext', '--module', 'nodenext', '--moduleResolution', 'nodenext'] : [];
+  const args = [tsc, '--noEmit', '--pretty', 'false', ...tsExtFlags, ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
   try {
     execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) });
     return `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
@@ -408,7 +422,9 @@ async function typeCheckAsync(root, targetFiles = null) {
   if (!tsc) return 'TypeScript compiler is not installed in this environment.';
   const { execFile } = require('child_process');
   const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
-  const args = [tsc, '--noEmit', '--pretty', 'false', ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
+  const usesTsExtImports = !hasCfg && checkList.some((f) => /\.tsx?$/i.test(f) && /\bfrom\s+['"][^'"]+\.tsx?['"]|import\s*\(\s*['"][^'"]+\.tsx?['"]/.test(g.text.get(f) || ''));
+  const tsExtFlags = usesTsExtImports ? ['--allowImportingTsExtensions', '--target', 'esnext', '--module', 'nodenext', '--moduleResolution', 'nodenext'] : [];
+  const args = [tsc, '--noEmit', '--pretty', 'false', ...tsExtFlags, ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
   return await new Promise((resolve) => {
     execFile(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) }, (err, stdout, stderr) => {
       if (!err) return resolve(`No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`);
@@ -740,4 +756,63 @@ function semanticSearch(root, query, limit = 15) {
   return scored.sort((a, b) => b.score - a.score || (a.rel < b.rel ? -1 : 1)).slice(0, limit);
 }
 
-module.exports = { buildGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };
+/** Builds a unified multi-repository graph across primary + extra workspace roots and maps cross-repo edges. */
+function buildWorkspaceGraph(roots = [], opts = {}) {
+  const valid = [...new Set((Array.isArray(roots) ? roots : []).filter((r) => r && fs.existsSync(r)).map((r) => path.resolve(r)))];
+  if (!valid.length) return buildGraph(process.cwd(), opts);
+  const primary = buildGraph(valid[0], opts);
+  if (valid.length === 1) return { ...primary, crossRepoEdges: [] };
+
+  const files = new Set(primary.files);
+  const imports = new Map(primary.imports);
+  const importedBy = new Map(primary.importedBy);
+  const indexMeta = new Map(primary.indexMeta);
+  const repoByName = new Map();
+  const crossRepoEdges = [];
+
+  for (const r of valid.slice(1)) {
+    const repoName = path.basename(r);
+    const sub = buildGraph(r, opts);
+    repoByName.set(repoName, { root: r, graph: sub });
+    for (const f of sub.files) {
+      const prefixed = `@repo:${repoName}/${f}`;
+      files.add(prefixed);
+      const mappedDeps = new Set();
+      for (const d of sub.imports.get(f) || []) mappedDeps.add(`@repo:${repoName}/${d}`);
+      imports.set(prefixed, mappedDeps);
+      const rev = new Set();
+      for (const d of sub.importedBy.get(f) || []) rev.add(`@repo:${repoName}/${d}`);
+      importedBy.set(prefixed, rev);
+      if (sub.indexMeta.has(f)) indexMeta.set(prefixed, sub.indexMeta.get(f));
+    }
+  }
+
+  // Detect cross-repo package/name references from primary files into linked repos
+  for (const f of primary.files) {
+    const txt = primary.text.get(f) || '';
+    if (!txt) continue;
+    for (const [repoName, subInfo] of repoByName) {
+      const re = new RegExp(`['"](?:@${repoName}/|${repoName}/|(?:\\.\\./)+${repoName}/)([^'"]+)['"]`, 'g');
+      let m;
+      while ((m = re.exec(txt)) !== null) {
+        const rawTarget = m[1];
+        const resolved = subInfo.graph.files.has(rawTarget)
+          ? rawTarget
+          : (SRC_EXT.map((e) => rawTarget + e).find((c) => subInfo.graph.files.has(c)) || rawTarget);
+        crossRepoEdges.push({ from: f, to: `@repo:${repoName}/${resolved}` });
+      }
+    }
+  }
+
+  return {
+    ...primary,
+    files,
+    imports,
+    importedBy,
+    indexMeta,
+    extraRoots: valid.slice(1),
+    crossRepoEdges,
+  };
+}
+
+module.exports = { buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

@@ -1,0 +1,77 @@
+{
+  "date": "2026-11-26T01:09:55.656Z",
+  "passed": 10,
+  "total": 10,
+  "results": [
+    {
+      "id": "unseen-sliding-window",
+      "pass": true,
+      "seconds": 137,
+      "tools": 31,
+      "toolErrors": 7
+    },
+    {
+      "id": "unseen-async-semaphore",
+      "pass": true,
+      "seconds": 107,
+      "tools": 22,
+      "toolErrors": 3
+    },
+    {
+      "id": "unseen-resource-pool",
+      "pass": true,
+      "seconds": 107,
+      "tools": 12,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-sql-upsert",
+      "pass": true,
+      "seconds": 83,
+      "tools": 18,
+      "toolErrors": 3
+    },
+    {
+      "id": "unseen-multi-file-router",
+      "pass": true,
+      "seconds": 41,
+      "tools": 11,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-dep-version",
+      "pass": true,
+      "seconds": 143,
+      "tools": 29,
+      "toolErrors": 4
+    },
+    {
+      "id": "unseen-debug-ini",
+      "pass": true,
+      "seconds": 66,
+      "tools": 11,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-edge-ringbuffer",
+      "pass": true,
+      "seconds": 29,
+      "tools": 8,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-recovery-json",
+      "pass": true,
+      "seconds": 34,
+      "tools": 8,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-long-pipeline",
+      "pass": true,
+      "seconds": 108,
+      "tools": 17,
+      "toolErrors": 1
+    }
+  ]
+}

@@ -20,6 +20,7 @@ const runs = Math.max(1, Number(opt('runs', 1)) || 1);
 const comparePath = opt('compare', '');
 const jsonlDataset = opt('jsonl-dataset', '');
 const reportPath = opt('report', '');
+const resumePath = opt('resume', '');
 const baseline = args.includes('--baseline');
 
 const TASKS = path.join(__dirname, 'tasks');
@@ -103,15 +104,24 @@ function summarizeResults(results, { model = 'auto', effort = 'medium', runs = 1
   const cost = costKnown ? Math.round(sum('cost') * 1000) / 1000 : null;
   const escalations = results.filter((r) => (r.models || []).length > 1).length;
   const claimedButFailed = results.filter((r) => !r.pass && !r.verifyFailed && !r.stoppedByLimit && !r.error).length;
+  const outageRows = results.filter((r) => r.outage);
+  const execRows = results.filter((r) => !r.outage);
+  const execPassed = execRows.filter((r) => r.pass).length;
+  const outageSeconds = outageRows.reduce((s, r) => s + (r.seconds || 0), 0);
+  const totalSeconds = sum('seconds');
+  const execSeconds = Math.max(0, totalSeconds - outageSeconds);
   return {
     date: new Date().toISOString(), model, effort, runs, tasks: byTask.size, attempts: results.length, passed,
     successRate: results.length ? Math.round((passed / results.length) * 1000) / 10 : 0, ...(runs > 1 ? { passAtK } : {}),
+    outages: outageRows.length, outageSeconds,
+    executedAttempts: execRows.length, executedPassed: execPassed,
+    effectiveSuccessRate: execRows.length ? Math.round((execPassed / execRows.length) * 1000) / 10 : 0,
     byCategory, failures, escalations,
     escalationRate: results.length ? Math.round((escalations / results.length) * 1000) / 10 : 0,
     claimedButFailed,
     avgAttemptsPerSuccess: passed > 0 ? Math.round((results.length / passed) * 100) / 100 : null,
     costPerSuccess: passed > 0 && cost != null ? Math.round((cost / passed) * 10000) / 10000 : null,
-    totalSeconds: sum('seconds'), avgSeconds: results.length ? Math.round(sum('seconds') / results.length) : 0,
+    totalSeconds, executedSeconds: execSeconds, avgSeconds: execRows.length ? Math.round(execSeconds / execRows.length) : 0,
     totalGuardNudges: sum('guardNudges'),
     tokensIn: sum('tokensIn'), tokensOut: sum('tokensOut'), cost, results,
   };
@@ -169,10 +179,25 @@ async function main() {
   }
   console.log(`\nDROPs benchmark · model ${model} · effort ${effort} · ${taskNames.length} tasks${runs > 1 ? ` · ${runs} runs each` : ''}\n`);
   const results = [];
-  for (let idx = 0; idx < taskNames.length; idx++) {
+  const resumedDone = new Set();
+  if (resumePath) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(path.resolve(resumePath), 'utf8'));
+      for (const r of prev.results || []) {
+        if (r.pass || !r.outage) {
+          results.push(r);
+          resumedDone.add(`${r.task}#${r.run || 1}`);
+        }
+      }
+      if (results.length) console.log(`Resumed ${results.length} completed task(s) from ${resumePath}.\n`);
+    } catch (e) { console.error(`Resume failed (${resumePath}): ${e.message}`); }
+  }
+  let quotaStopped = false;
+  for (let idx = 0; idx < taskNames.length && !quotaStopped; idx++) {
     const name = taskNames[idx];
     const task = datasetTasks ? datasetTasks[idx] : JSON.parse(fs.readFileSync(path.join(TASKS, name, 'task.json'), 'utf8'));
-    for (let runIdx = 1; runIdx <= runs; runIdx++) {
+    for (let runIdx = 1; runIdx <= runs && !quotaStopped; runIdx++) {
+      if (resumedDone.has(`${name}#${runIdx}`)) continue;
       let dir, t0, r, err, g;
       // A provider rate limit is not a task failure: wait and run the task again from scratch.
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -187,25 +212,36 @@ async function main() {
         } catch (e) { err = e.message; }
         g = datasetTasks ? gradeDatasetTask(task, dir) : grade(name, dir);
         // A dead key / missing credentials is not a task failure: stop instead of recording fake results.
-        if (!g.pass && (r?.errors || [err || '']).some((e) => /key was rejected|No API key|API key not valid|needs a key/i.test(e || ''))) {
-          console.error(`\nBenchmark aborted on ${name}: the provider rejected the API key (${(r?.errors || [err])[0]}). No results saved.`);
-          fs.rmSync(dir, { recursive: true, force: true });
+        if (!g.pass && (r?.errors || [err || '']).some((e) => /key was rejected|rejected the API key|insufficient_user_quota|\b(401|403)\b|No API key|API key not valid|needs a key/i.test(e || ''))) {
+          console.error(`\nBenchmark aborted on ${name}: ${(r?.errors || [err])[0]}. No results saved.`);
+          try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore EBUSY on Windows */ }
           process.exit(1);
         }
-        const quota = !g.pass && (r?.errors || []).some((e) => /quota|rate limit|busy or over quota|429/i.test(e));
+        const errList = r?.errors?.length ? r.errors : (err ? [err] : []);
+        const isDailyQuota = !g.pass && errList.some((e) => /daily quota reached|daily limit|free pool.*used up|insufficient_user_quota/i.test(e || ''));
+        if (isDailyQuota) { quotaStopped = true; break; }
+        const outage5xx = !g.pass && (r?.tools || 0) === 0 && errList.some((e) => /\b(502|503|504)\b|temporarily unavailable|overloaded/i.test(e || ''));
+        const quota = !g.pass && errList.some((e) => /quota|rate limit|busy or over quota|429/i.test(e || ''));
+        if (outage5xx && attempt < 2) {
+          console.log(`  (provider outage 5xx on ${name}, waiting 15s before single retry)`);
+          try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore */ }
+          await new Promise((res) => setTimeout(res, 15000));
+          continue;
+        }
         if (!quota || attempt === 3) break;
         console.log(`  (rate-limited on ${name}, waiting 70s and retrying — attempt ${attempt + 1}/3)`);
-        fs.rmSync(dir, { recursive: true, force: true });
+        try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore EBUSY on Windows */ }
         await new Promise((res) => setTimeout(res, 70000));
       }
       const u = r?.usage || {};
+      const isOutage = isOutageFailure(g.pass, r?.errors || [], err);
       const row = {
-        task: name, category: task.category, ...(runs > 1 ? { run: runIdx } : {}), pass: g.pass, seconds: Math.round((Date.now() - t0) / 1000),
+        task: name, category: task.category, ...(runs > 1 ? { run: runIdx } : {}), pass: g.pass, outage: isOutage, passOnTimeout: Boolean(g.pass && err === 'timeout'), seconds: Math.round((Date.now() - t0) / 1000),
         tokensIn: (u.input || 0) + (u.cacheRead || 0), tokensOut: u.output || 0, cost: u.cost || 0, costKnown: !u.costUnknown,
         tools: r?.tools || 0, toolErrors: r?.toolErrors || 0, verifyFailed: !!r?.verifyFailed, stoppedByLimit: !!r?.stoppedByLimit, models: r?.models || [], guardNudges: (r?.notices || []).filter((x) => /guard/i.test(x)).length,
         error: err || (r?.errors || [])[0] || null, failure: g.pass ? null : (g.out || '').split('\n').filter((l) => /not ok|Error|assert|FAIL/i.test(l)).slice(0, 3).join(' | '),
       };
-      row.failureBucket = categorizeFailure(row);
+      row.failureBucket = isOutage ? 'provider_outage' : categorizeFailure(row);
       try {
         const store = require('../src/main/store');
         const usedModels = (row.models && row.models.length) ? [...new Set(row.models)] : [model];
@@ -222,8 +258,9 @@ async function main() {
       } catch { /* ignore */ }
       results.push(row);
       const tag = runs > 1 ? `${name}#${runIdx}` : name;
-      console.log(`${row.pass ? 'PASS' : 'FAIL'}  ${tag.padEnd(28)} ${String(row.seconds).padStart(4)}s  ${String(row.tokensIn).padStart(7)} in ${String(row.tokensOut).padStart(6)} out  ${row.tools} tools${row.guardNudges ? `  ${row.guardNudges} guard` : ''}${row.error ? `  [${row.error.slice(0, 60)}]` : ''}`);
-      fs.rmSync(dir, { recursive: true, force: true });
+      const statusLbl = row.pass ? 'PASS  ' : (row.outage ? 'OUTAGE' : 'FAIL  ');
+      console.log(`${statusLbl} ${tag.padEnd(28)} ${String(row.seconds).padStart(4)}s  ${String(row.tokensIn).padStart(7)} in ${String(row.tokensOut).padStart(6)} out  ${row.tools} tools${row.guardNudges ? `  ${row.guardNudges} guard` : ''}${row.error ? `  [${row.error.slice(0, 60)}]` : ''}`);
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore EBUSY on Windows */ }
     }
   }
   const summary = summarizeResults(results, { model, effort, runs });
@@ -267,5 +304,13 @@ async function main() {
   }
 }
 
+const OUTAGE_ERR_RE = /\b(429|502|503|504)\b|temporarily unavailable|overloaded|busy or over quota|daily quota|rate.?limit|Too Many Requests|upstream_unavailable|ESTREAMSTALL|stream stalled/i;
+
+function isOutageFailure(pass, errors = [], err = null) {
+  if (pass) return false;
+  const errMsgs = [...(Array.isArray(errors) ? errors : []), err || ''].filter(Boolean).map(String);
+  return errMsgs.some((e) => OUTAGE_ERR_RE.test(e));
+}
+
 if (require.main === module) main();
-module.exports = { parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask };
+module.exports = { parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask, isOutageFailure };

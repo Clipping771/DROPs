@@ -1,15 +1,17 @@
 /* DROPs renderer — Monaco-powered editor pane: open/edit files, review diffs, inline AI edit. */
 'use strict';
 const Editor = (() => {
-  let monacoP = null, monaco = null, editor = null, diffEditor = null;
+  let monacoP = null, monaco = null, editor = null, diffEditor = null, mdPreview = null;
   const tabs = [];
   let active = null;
+  const isMarkdown = (rel) => /\.(md|markdown|mdx)$/i.test(String(rel || ''));
   let theme = document.documentElement.dataset.theme || 'dark';
   let diffSideBySide = null; // null = auto by width, true/false = user override
   let minimapOn = false;
   let wordWrapOn = false;
   let ghostOn = true;
   let ghostRegistered = false;
+  let hoverRegistered = false;
   let aiSeq = 0;
 
   const projSlug = () => String(S.project || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-48);
@@ -68,8 +70,8 @@ const Editor = (() => {
             freeInlineCompletions: () => {},
           });
         }
-        if (typeof monaco.languages?.registerHoverProvider === 'function' && !monaco._dropsLspHover) {
-          monaco._dropsLspHover = true;
+        if (typeof monaco.languages?.registerHoverProvider === 'function' && !hoverRegistered) {
+          hoverRegistered = true;
           for (const lang of ['javascript', 'typescript', 'python', 'go', 'rust']) {
             monaco.languages.registerHoverProvider(lang, {
               provideHover: async (_model, position) => {
@@ -200,6 +202,18 @@ const Editor = (() => {
     const pos = h('span', 'ed-pos'); pos.id = 'edPos';
     acts.appendChild(pos);
     if (t.kind === 'file') {
+      if (isMarkdown(t.rel)) {
+        const modeBtn = h('button', `btn sm ${t.previewMode ? 'primary' : 'ghost'}`);
+        modeBtn.innerHTML = icon(t.previewMode ? 'fileCode' : 'file', 'xs') + (t.previewMode ? 'Code' : 'Preview');
+        modeBtn.title = t.previewMode ? 'Switch to raw Markdown editor' : 'Preview rendered Markdown';
+        modeBtn.onclick = () => {
+          if (!t.previewMode && editor && active === t) t.viewState = editor.saveViewState();
+          t.previewMode = !t.previewMode;
+          renderBar();
+          mountFor(t);
+        };
+        acts.append(modeBtn);
+      }
       const save = h('button', 'btn sm ghost'); save.innerHTML = icon('save', 'xs') + 'Save'; save.title = 'Save (Ctrl+S)'; save.disabled = !t.dirty; save.onclick = () => saveActive();
       const ai = h('button', 'btn sm ghost'); ai.innerHTML = icon('sparkles', 'xs') + 'AI Edit'; ai.title = 'Inline AI Edit (Ctrl+K)'; ai.onclick = () => openInlineAi();
       const ask = h('button', 'btn sm ghost'); ask.innerHTML = icon('at', 'xs') + 'Mention'; ask.title = 'Mention this file (and selection) in chat'; ask.onclick = () => mentionActive();
@@ -254,6 +268,21 @@ const Editor = (() => {
     }
     if (t.kind === 'file') {
       if (diffEditor) { diffEditor.getContainerDomNode().style.display = 'none'; }
+      if (t.previewMode) {
+        if (editor) editor.getContainerDomNode().style.display = 'none';
+        if (!mdPreview) {
+          mdPreview = h('div', 'ed-md-preview md');
+          host.appendChild(mdPreview);
+        }
+        mdPreview.style.display = '';
+        const text = t.model?.getValue?.() ?? '';
+        if (typeof renderMd === 'function') renderMd(mdPreview, text, true);
+        else mdPreview.textContent = text;
+        const pos = $('#edPos');
+        if (pos) pos.textContent = 'Preview';
+        return;
+      }
+      if (mdPreview) mdPreview.style.display = 'none';
       if (!editor) {
         const div = h('div'); div.style.cssText = 'position:absolute;inset:0'; host.appendChild(div);
         editor = monaco.editor.create(div, { ...opts(), model: null });
@@ -274,6 +303,7 @@ const Editor = (() => {
       updateCursorPos();
       editor.focus();
     } else {
+      if (mdPreview) mdPreview.style.display = 'none';
       if (editor) editor.getContainerDomNode().style.display = 'none';
       if (!diffEditor) {
         const div = h('div'); div.style.cssText = 'position:absolute;inset:0'; host.appendChild(div);
@@ -486,10 +516,12 @@ const Editor = (() => {
     if (!tabs.length) hide();
   }
 
-  async function openFile(rel, line = 0) {
+  async function openFile(rel, line = 0, fileOpts = {}) {
     if (!S.project) return;
     rel = rel.replace(/\\/g, '/').replace(/^\.\//, '');
     await show();
+    const md = isMarkdown(rel);
+    const wantPreview = md && !(line > 0) && fileOpts.preview !== false;
     let t = tabs.find((x) => x.kind === 'file' && x.rel === rel);
     if (!t) {
       const r = await api.readFile(S.project, rel).catch((e) => ({ error: e.message }));
@@ -498,12 +530,14 @@ const Editor = (() => {
       const existing = monaco.editor.getModel(uri);
       if (existing) existing.setValue(r.content);
       const model = existing || monaco.editor.createModel(r.content, undefined, uri);
-      t = { kind: 'file', rel, model, dirty: false, saved: model.getAlternativeVersionId() };
+      t = { kind: 'file', rel, model, dirty: false, saved: model.getAlternativeVersionId(), previewMode: wantPreview };
       model.onDidChangeContent(() => { const d = model.getAlternativeVersionId() !== t.saved; if (d !== t.dirty) { t.dirty = d; renderTabs(); renderBar(); } });
       tabs.push(t);
+    } else if (md && (line > 0 || fileOpts.preview !== undefined)) {
+      t.previewMode = line > 0 ? false : !!fileOpts.preview;
     }
     activate(t);
-    if (line && editor) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); updateCursorPos(); }
+    if (line && editor && !t.previewMode) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); updateCursorPos(); }
   }
 
   async function openDiff(rel, original, modified, label, opts = {}) {
@@ -570,7 +604,13 @@ const Editor = (() => {
       if (t.rel !== rel) continue;
       if (t.kind === 'file' && !t.dirty) {
         const r = await api.readFile(S.project, rel).catch(() => null);
-        if (r?.content != null && r.content !== t.model.getValue()) { t.model.setValue(r.content); t.saved = t.model.getAlternativeVersionId(); t.dirty = false; }
+        if (r?.content != null && r.content !== t.model.getValue()) {
+          t.model.setValue(r.content); t.saved = t.model.getAlternativeVersionId(); t.dirty = false;
+          if (active === t && t.previewMode && mdPreview) {
+            if (typeof renderMd === 'function') renderMd(mdPreview, r.content, true);
+            else mdPreview.textContent = r.content;
+          }
+        }
       } else if (t.kind === 'diff') {
         const r = await api.readFile(S.project, rel).catch(() => null);
         if (r?.content != null) t.modified.setValue(r.content);
@@ -609,7 +649,9 @@ const Editor = (() => {
   }
 
   async function openInlineAi() {
-    if (!active || active.kind !== 'file' || !editor) return;
+    if (!active || active.kind !== 'file') return;
+    if (active.previewMode) { active.previewMode = false; renderBar(); mountFor(active); }
+    if (!editor) return;
     $('#edInlineAi')?.remove();
     $('#edAiReview')?.remove();
     const mySeq = ++aiSeq;

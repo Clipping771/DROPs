@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix repo.py (sqlite3) to eliminate SQL injection in search_users(conn, query, sort_col) by parameterizing queries, escaping LIKE wildcards (% and _), and allowlisting sort_col.",
+  "check": "python -m unittest discover -s test",
+  "category": "sql-database"
+}

@@ -789,6 +789,7 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'turn-start': {
       v.group = null;
+      v._docCards = new Map();
       v.lastTurnIndex = ev.turnIndex;
       v.turnStartedAt = Date.now();
       v.turnEndedAt = null;
@@ -974,6 +975,38 @@ function onEvent(ev) {
       if (ev.sources) c.setSources(ev.sources);
       if (ev.images) c.setImages(ev.images);
       if (ev.diff && ev.ok) Editor.reloadFile(ev.diff.path);
+      if (ev.checkpointId && ev.ok && typeof api?.checkpointsRestore === 'function') {
+        const undoBtn = h('button', 'btn ghost sm tool-cp-undo');
+        undoBtn.textContent = 'Undo edit';
+        undoBtn.title = 'Restore file to pre-action checkpoint';
+        undoBtn.onclick = async (e) => {
+          e.stopPropagation();
+          undoBtn.disabled = true;
+          try {
+            const res = await api.checkpointsRestore(v.id, S.project, ev.checkpointId);
+            if (res?.ok) {
+              toast(`Checkpoint restored (${res.rel})`);
+              if (res.rel) Editor.reloadFile?.(res.rel);
+              undoBtn.textContent = 'Restored';
+            }
+          } catch (err) {
+            toast(`Restore failed: ${err.message || err}`);
+            undoBtn.disabled = false;
+          }
+        };
+        c.el.querySelector('.tool-head')?.appendChild(undoBtn);
+      }
+      if (ev.ok && ['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'generate_wiki'].includes(c.name)) {
+        const docPath = ev.diff?.path || c.el?.dataset?.path;
+        if (docPath && /\.(md|markdown|mdx)$/i.test(docPath)) {
+          renderDocArtifact(v, {
+            path: docPath,
+            isNew: !!ev.diff?.isNew,
+            added: ev.diff?.added || 0,
+            removed: ev.diff?.removed || 0,
+          });
+        }
+      }
       c.collapse(ev.ok);
       Panels.markSession(v);
       if (cur) {
@@ -1374,11 +1407,127 @@ function renderPlanArtifact(v, plan) {
     const inp = $('#input');
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
-  $('.pa-proceed', card).onclick = () => {
-    if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
+  $('.pa-proceed', card).onclick = async () => {
+    await api?.approveSpec?.(v.id).catch(() => {});
+    v.data.specApproved = true;
+    if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
   };
   place(v, card);
+}
+
+function extractDocSummary(content, rel) {
+  const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+  let title = '';
+  const bodyParts = [];
+  let inFence = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (/^```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence || !line) continue;
+    if (!title && /^#\s+(.+)/.test(line)) {
+      title = line.replace(/^#\s+/, '').replace(/[`*_]/g, '').trim();
+      continue;
+    }
+    const clean = line
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^[-*+]\s+/, '')
+      .replace(/^\d+\.\s+/, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[`*_~>#]/g, '')
+      .trim();
+    if (clean) bodyParts.push(clean);
+    if (bodyParts.join(' ').length >= 220) break;
+  }
+  const fallbackName = (rel || 'document.md').split('/').pop().replace(/\.(md|markdown|mdx)$/i, '').replace(/[_-]+/g, ' ');
+  return {
+    title: title || fallbackName,
+    snippet: bodyParts.join(' ').slice(0, 200),
+  };
+}
+
+function renderCrashRecoveryBanner(v) {
+  v?.el?.querySelectorAll('.crash-recovery-banner')?.forEach((x) => x.remove());
+  const ar = v?.data?.activeRun;
+  if (!v || !ar || ar.status !== 'running' || v.busy) return;
+  const ban = h('div', 'crash-recovery-banner');
+  const doneCount = Array.isArray(ar.completedTools) ? ar.completedTools.length : 0;
+  ban.innerHTML = `
+    <div class="crb-body">
+      <strong>Previous run interrupted mid-turn</strong>
+      <span class="muted">Task: "${esc((ar.userText || '').slice(0, 100))}" (${doneCount} tool step${doneCount === 1 ? '' : 's'} completed)</span>
+    </div>
+    <div class="crb-acts">
+      <button type="button" class="btn primary sm crb-resume">Resume</button>
+      <button type="button" class="btn ghost sm crb-dismiss">Dismiss</button>
+    </div>
+  `;
+  $('.crb-resume', ban).onclick = async () => {
+    ban.remove();
+    v.data.activeRun = null;
+    await api?.clearActiveRun?.(v.id).catch(() => {});
+    const summary = (ar.completedTools || []).map((t) => `- ${t.name}${t.summary ? `: ${t.summary}` : ''}`).join('\n');
+    sendText(`Resume the interrupted task: "${ar.userText || ''}".${summary ? `\nCompleted before interruption:\n${summary}` : ''}`);
+  };
+  $('.crb-dismiss', ban).onclick = async () => {
+    ban.remove();
+    v.data.activeRun = null;
+    await api?.clearActiveRun?.(v.id).catch(() => {});
+  };
+  v.el.prepend(ban);
+}
+
+function renderDocArtifact(v, info) {
+  if (!info?.path) return;
+  const rel = String(info.path).replace(/\\/g, '/').replace(/^\.\//, '');
+  v._docCards = v._docCards || new Map();
+  let card = v._docCards.get(rel);
+  const isNew = !!info.isNew;
+  const added = Number(info.added) || 0;
+  const removed = Number(info.removed) || 0;
+  if (!card) {
+    card = h('div', 'doc-artifact-card');
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    card.innerHTML = `
+      <div class="doc-art-head">
+        <span class="doc-art-ic">${icon('file', 'sm')}</span>
+        <span class="doc-art-title"></span>
+        <span class="doc-art-badge"></span>
+        <span class="doc-art-open">Open</span>
+      </div>
+      <div class="doc-art-path t-mono"></div>
+      <div class="doc-art-snippet" hidden></div>
+    `;
+    const openDoc = () => Editor?.openFile?.(rel, 0, { preview: true });
+    card.onclick = openDoc;
+    card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDoc(); } };
+    v._docCards.set(rel, card);
+    place(v, card);
+  }
+  const fileName = rel.split('/').pop();
+  const titleEl = $('.doc-art-title', card);
+  if (!card.dataset.hasHeading) titleEl.textContent = fileName;
+  $('.doc-art-path', card).textContent = rel;
+  const badge = $('.doc-art-badge', card);
+  badge.textContent = isNew ? 'Created' : (added || removed ? `+${added} -${removed}` : 'Updated');
+  badge.classList.toggle('is-new', isNew);
+
+  if (S.project && typeof api?.readFile === 'function') {
+    api.readFile(S.project, rel).then((r) => {
+      if (!r || r.content == null || !document.body.contains(card)) return;
+      const { title, snippet } = extractDocSummary(r.content, rel);
+      if (title) {
+        titleEl.textContent = title;
+        card.dataset.hasHeading = '1';
+      }
+      const snipEl = $('.doc-art-snippet', card);
+      if (snippet) {
+        snipEl.textContent = snippet;
+        snipEl.hidden = false;
+      }
+    }).catch(() => {});
+  }
 }
 
 // ---------- live browser pane (Antigravity-style live CDP stream & stage) ----------
@@ -1906,6 +2055,7 @@ function showCurrent() {
   setMode(d.mode || 'ask');
   syncPills(); updateComposer(); updateCtx();
   renderMissionBar(v); updateFloatIsland();
+  renderCrashRecoveryBanner(v);
   Panels.renderSessions(); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
@@ -2373,6 +2523,27 @@ const SLASH = [
   { k: '/fix', d: 'Build/type-check and fix all errors', run: () => sendText('Run the project\'s build and type-checker/linter, then fix every error and warning you find. Re-run until clean. Report what you changed.') },
   { k: '/explain', d: 'Explain how this codebase works', run: () => sendText('Explain how this codebase works: architecture, main modules and how they interact, data flow, entry points and where to start reading. Use sub-agents to explore in parallel. No changes.') },
   { k: '/plan', d: 'Switch to Plan mode', run: () => { setMode('plan'); persistOpts(); toast('Plan mode: read-only until you approve'); } },
+  { k: '/spec', d: 'Switch to Spec-First mandatory workflow', run: () => { setMode('spec'); persistOpts(); toast('Spec-First mode: plan & approval required before edits'); } },
+  { k: '/wiki', d: 'Generate Codebase Architecture Wiki (.drops/wiki/ARCHITECTURE.md)', run: async () => {
+    if (!S.project || !api?.wikiGenerate) return;
+    toast('Generating Codebase Wiki…');
+    try {
+      const r = await api.wikiGenerate(S.project);
+      if (r?.path) {
+        toast(`Generated ${r.path} (${r.filesScanned} files)`);
+        Editor.openFile(r.path, 0, { preview: true });
+      }
+    } catch (e) { toast(`Wiki failed: ${e.message || e}`); }
+  } },
+  { k: '/verify', d: 'Run automated build verification (lint/typecheck/test/build)', run: async () => {
+    if (!S.project || !api?.verifyBuild) return;
+    toast('Running build verification…');
+    try {
+      const r = await api.verifyBuild(S.project, { runs: 1 });
+      const passed = (r.stages || []).filter((s) => s.failed === 0).length;
+      toast(r.ok ? `All ${passed} verification stages passed` : `Verification failed (${passed}/${(r.stages || []).length} passed)`);
+    } catch (e) { toast(`Verify failed: ${e.message || e}`); }
+  } },
   { k: '/compact', d: 'Summarize the conversation to free context', run: () => compactNow() },
   { k: '/pr', d: 'Open a pull request for this work', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then: if I am on the default branch, create a new branch named after the change. Commit the work with a clear message, push the branch, and open a pull request with gh pr create (a short title, and a body that says what changed, why, and how it was verified). Then run gh pr checks and report the PR link and the state of each check. Do not merge.') },
   { k: '/ci', d: 'Read failing CI checks and fix them', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then run gh pr checks for this branch. For each failing check, read its log (gh run view <run-id> --log-failed), find the real cause, fix it here, verify locally with the same command, commit and push. Repeat until the checks pass or the failure is clearly not caused by this change; report what you fixed and what is left.') },

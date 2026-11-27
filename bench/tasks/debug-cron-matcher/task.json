@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix matchesCron(expr, date) in cron.js (5 fields in UTC: min hour dom month dow) to support \"*\", lists (1,15), ranges (1-5), steps (*/15, 10-30/5), Sunday as both 0 and 7, and throw an Error on an invalid field count.",
+  "check": "node --test",
+  "category": "debugging"
+}

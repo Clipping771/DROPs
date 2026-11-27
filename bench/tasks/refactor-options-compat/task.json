@@ -1,0 +1,5 @@
+{
+  "prompt": "Refactor formatPrice in format.js to accept an options object ({ currency, decimals, symbol }) while maintaining full backward compatibility with positional arguments formatPrice(amount, currency, decimals).",
+  "check": "node --test",
+  "category": "refactor"
+}

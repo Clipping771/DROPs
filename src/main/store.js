@@ -33,7 +33,7 @@ const DEFAULTS = {
   maxCostPerTask: 0,
   maxTokensPerTask: 0,
   ollamaEnabled: true,
-  ollamaUrl: 'http://localhost:11434',
+  ollamaUrl: 'http://127.0.0.1:11434',
   ollamaCtx: 16384,
   // tools
   mcpServers: {},
@@ -42,9 +42,12 @@ const DEFAULTS = {
   sandboxImage: 'node:22-bookworm',
   sandboxNetwork: true,
   autonomousMode: false,
+  specFirst: false,
   milestoneCommit: false,
   fusionRouting: false,
   fusionModels: [],
+  trustedSkillHashes: {},
+  extraRootsByProject: {},
   // communication
   responseLanguage: 'auto',
   uiLanguage: 'en',

@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix resolveSafePath(rootDir, userPath) in paths.js to prevent directory traversal via ../, URL-encoded %2e%2e, backslashes, null bytes, and prefix collisions.",
+  "check": "node --test",
+  "category": "security"
+}

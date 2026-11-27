@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix CircuitBreaker in breaker.js to transition CLOSED -> OPEN after failureThreshold failures, transition OPEN -> HALF_OPEN after cooldownMs, allow only 1 probe in HALF_OPEN, and reset to CLOSED on probe success.",
+  "check": "node --test",
+  "category": "api-error-handling"
+}

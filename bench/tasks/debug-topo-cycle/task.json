@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix topoSort(graph) in topo.js so it handles disconnected nodes, breaks ties lexicographically, and throws an Error naming the cycle when a cycle or self-loop exists.",
+  "check": "node --test",
+  "category": "debugging"
+}

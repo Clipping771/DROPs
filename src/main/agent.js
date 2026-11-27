@@ -46,7 +46,7 @@ const SUMMARY_PREFIX = '[Context summary of the earlier conversation — older m
 const IN_TURN_KEEP = 6;
 const IN_TURN_MIN_MESSAGES = 16;
 
-const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF } = require('./agent-defs');
+const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF } = require('./agent-defs');
 
 // Every request resends the whole history, so only the newest few images a tool read stay in it;
 // older ones become a short note (the agent can read the file again if it needs to).
@@ -332,7 +332,7 @@ class AgentSession {
 2. Plan. For work with 3+ steps, write a todo list with todo_write and update it immediately whenever you finish a step or start the next one (mark completed right after a step finishes, with only the active step in_progress — never leave an earlier step spinning while editing later files). For multi-file or architectural tasks, call \`save_plan\` first to pin your goal, target files, steps and verification command so they stay in context across compactions.
 3. Make minimal, surgical, idiomatic changes that match the surrounding style. Before editing a file, read any local modules it imports/calls (to verify exact return shapes and signatures) and inspect every function in the target file so related bugs (off-by-one, missing \`await\`, swallowed errors, capacity/boundary checks) are fixed together. When fixing shared-state or collection bugs, ALWAYS make a defensive copy of caller-passed mutable inputs (\`list(x)\`, \`[...x]\`, \`{ ...x }\`) so mutating the instance never mutates the caller's object, guard empty/null/0/negative/over-capacity cases, and test every one of those edge cases. Use \`apply_patch\` for coordinated multi-file edits in one atomic call, \`edit_file\` / \`multi_edit\` for single-file edits (read files first), and \`write_file\` only for new files or full rewrites. Use \`lsp_query\` when you need compiler-exact definitions, references, hover types, or diagnostics. Never leave placeholders like "// rest of code here".
 4. Every edit reports instant diagnostics (syntax checks). If they show an error, fix it immediately.
-5. Verify for real: run the project's type-checker, tests, linter or build with \`shell\`, read the output, and fix failures. Even if the project has no test suite, run an inline check via \`shell\` (e.g. \`node -e "..."\` or \`python -c "..."\`) that imports and exercises the changed functions across normal inputs, edge cases, and error propagation. For servers/watchers use start_process + process_output (never block \`shell\` on a command that does not exit), and stop_process when done.
+5. Verify for real: run the project's type-checker, tests, linter or build with \`shell\`, read the output, and fix failures. Even if the project has no test suite, run an inline check via \`shell\` (e.g. \`node -e "..."\` or \`python -c "..."\`) that imports and exercises the changed functions across normal inputs, edge cases (invalid arguments, missing dependencies, malformed formats, stream flush/EOF, post-close/dispose rejection), and error propagation. Never rely on non-standard runtime flags like \`global.gc()\` in tests; verify cleanup deterministically via counters/APIs/mocks. For servers/watchers use start_process + process_output (never block \`shell\` on a command that does not exit), and stop_process when done.
 6. Batch independent read-only calls in parallel in a single turn — it is much faster.
 7. If a tool call is denied or fails twice the same way, change approach instead of retrying. If truly blocked on a decision that is the user's, ask with \`ask_user\` (offer concrete options) instead of guessing.
 8. Record durable project knowledge (build/test commands, conventions, gotchas) with \`remember\` when you discover it, and design decisions with \`remember\` kind "decision" plus why. Memory and lessons are hints from the past: check them against the current code before relying on them. When you make a mistake and find the fix (a wrong assumption, a command that does not exist, a framework pitfall, stopping too early), record one short, general rule with \`learn_lesson\` so you never repeat it in any project.
@@ -354,7 +354,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         ? `# PLAN MODE IS ON\nFirst inspect the relevant files and call sites with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`). Then call \`save_plan\` with a concrete, senior-engineer plan: \`goal\`, \`architecture\` (state/data flow & design choices), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\`, and exact \`verification\` checks. Do not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
         : isReviewMode(this.data.mode)
           ? `# REVIEW MODE IS ON\nYou are in read-only code review mode. Inspect files, search code, and run non-destructive read/test checks, then provide a structured review with findings, severity, and file/line references. Do NOT modify, write, or delete any files.`
-          : '',
+          : ((this.data.mode === 'spec' || (this.settings().specFirst && !this.data.specApproved))
+            ? `# SPEC-FIRST WORKFLOW IS ON\nBefore modifying any file or running state-changing commands, inspect the codebase with read-only tools and call \`save_plan\` with a complete specification (\`goal\`, \`architecture\`, \`files\`, \`steps\`, \`risks\`, \`verification\`). File edits are blocked until the user approves the specification.`
+            : ''),
       s.customInstructions ? `# User's global instructions\n${s.customInstructions}` : '',
       proj ? `# Project instructions (DROPs.md etc.)\n${proj}` : '',
       progressSection(root, this.data.id),
@@ -380,7 +382,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       }
     }
     const omitInCompact = new Set(['computer', 'app', 'generate_image', 'mark_chapter', 'schedule', 'swarm', 'run_workflow']);
-    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
     if (compactMode) {
       defs = defs.filter((d) => !omitInCompact.has(d.name) || usedTools.has(d.name));
     }
@@ -459,16 +461,16 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     };
 
     // Context mentions: @git, @diff, @errors/@problems, @terminal, @codebase, @folder:<dir>, @url:<http(s)://...>
-    if (/(?:^|\s)@git(?=\s|$|[.,!?])/i.test(text)) {
+    if (/(?:^|\s)@git(?=\s|$|[.,!?])/i.test(text) && fs.existsSync(path.join(root, '.git'))) {
       try {
-        const st = require('child_process').execFileSync('git', ['status', '--short', '--branch'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, env: shell.scrubEnv() }).trim();
-        const lg = require('child_process').execFileSync('git', ['log', '-n', '5', '--oneline'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, env: shell.scrubEnv() }).trim();
+        const st = require('child_process').execFileSync('git', ['status', '--short', '--branch'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
+        const lg = require('child_process').execFileSync('git', ['log', '-n', '5', '--oneline'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
         addBlock('mentioned_git', `Status:\n${st || '(clean)'}\n\nRecent commits:\n${lg || '(none)'}`);
       } catch { /* not a git repo */ }
     }
-    if (/(?:^|\s)@diff(?=\s|$|[.,!?])/i.test(text)) {
+    if (/(?:^|\s)@diff(?=\s|$|[.,!?])/i.test(text) && fs.existsSync(path.join(root, '.git'))) {
       try {
-        const diff = require('child_process').execFileSync('git', ['diff'], { cwd: root, encoding: 'utf8', timeout: 10000, windowsHide: true, env: shell.scrubEnv() }).trim();
+        const diff = require('child_process').execFileSync('git', ['diff'], { cwd: root, encoding: 'utf8', timeout: 10000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
         addBlock('mentioned_diff', diff || '(no uncommitted diff)');
       } catch { /* not a git repo */ }
     }
@@ -598,6 +600,13 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // A snapshot of the folder before the turn, so a rewind can also undo what shell commands changed
     // (formatters, generators, installs, sed): file-tool edits have their own checkpoints.
     if (s.shellCheckpoints !== false) turn.snap = await git.snapshot(this.data.projectDir);
+    this.data.activeRun = {
+      turnIndex: this.data.turns.length - 1,
+      userText: String(text || '').slice(0, 400),
+      startedAt: Date.now(),
+      completedTools: [],
+      status: 'running',
+    };
     this.emit('turn-start', { turnIndex: this.data.turns.length - 1, title: this.data.title });
     this.emit('status', { busy: true });
     this.save(true);
@@ -1082,6 +1091,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       this._injectedLessonTexts = [];
     }
     this._turnHadContractOrToolError = false;
+    this.data.activeRun = null;
     for (const [, r] of this.pending) r({ decision: 'deny', feedback: 'Stopped.' });
     this.pending.clear();
     this.busy = false;
@@ -1270,7 +1280,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (u.name === 'ask_user') return this.runAskUser(u, meta);
     if (u.name === 'swarm') return this.runSwarm(u, meta);
     if (u.name === 'run_workflow') return this.runWorkflow(u, meta, opts, ctx, run);
-    if (u.name === 'generate_image') return this.runGenerateImage(u, meta, ctx.signal);
+    if (u.name === 'generate_image') return this.runGenerateImage(u, meta, ctx);
     if (u.name === 'wrap_up') return this.runWrapUp(u, meta);
     if (u.name === 'mark_chapter') {
       const title = String(u.input.title || '').trim().slice(0, 60) || 'Chapter';
@@ -1344,6 +1354,41 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };
     }
+    if (u.name === 'generate_wiki') {
+      meta.summary = 'Codebase Wiki'; this.emit('tool-start', { id: u.id, name: 'generate_wiki', input: u.input, summary: meta.summary });
+      try {
+        const extraRoots = this.settings()?.extraRootsByProject?.[this.data.projectDir] || [];
+        const res = require('./wiki').generateCodebaseWiki(this.data.projectDir, { extraRoots });
+        const out = `Generated ${res.path} (${res.filesScanned} files scanned, ${res.hubCount} dependency hubs).`;
+        meta.status = 'done'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: true, output: out, diff: { path: res.path, isNew: true, added: 1, removed: 0, hunks: [] } });
+        return { type: 'tool_result', tool_use_id: u.id, content: out };
+      } catch (e) {
+        const out = `Wiki generation failed: ${e.message}`;
+        meta.status = 'error'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: false, output: out });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: out };
+      }
+    }
+    if (u.name === 'verify_build') {
+      const runs = Math.max(1, Math.min(5, Number(u.input?.runs) || 1));
+      meta.summary = runs > 1 ? `verify (${runs}x)` : 'verify build';
+      this.emit('tool-start', { id: u.id, name: 'verify_build', input: u.input, summary: meta.summary });
+      try {
+        const res = await require('./verify').runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null });
+        const lines = (res.stages || []).map((s) => `${s.failed === 0 ? 'PASS' : 'FAIL'} ${s.name} (${s.passed}/${runs} passed)`);
+        if (res.flaky?.length) lines.push(`Flaky stages detected: ${res.flaky.join(', ')}`);
+        const out = lines.join('\n') || res.error || 'Verification complete.';
+        meta.status = res.ok ? 'done' : 'error'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: !!res.ok, output: out });
+        return { type: 'tool_result', tool_use_id: u.id, ...(res.ok ? {} : { is_error: true }), content: out };
+      } catch (e) {
+        const out = `Verification failed: ${e.message}`;
+        meta.status = 'error'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: false, output: out });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: out };
+      }
+    }
     if (u.name === 'code_search') {
       const q = String(u.input.query || '').trim();
       meta.summary = q; this.emit('tool-start', { id: u.id, name: 'code_search', input: u.input, summary: q });
@@ -1394,6 +1439,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const mode = this.data.mode;
       const isFetch = prep.kind === 'fetch';
       if (isPlanMode(mode) && !isFetch) return fail('Plan mode is on: changes and commands are not allowed. Present your plan instead.');
+      const isSpecLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
+      if (isSpecLocked && !isFetch) {
+        return fail('Spec-First workflow is active: call `save_plan` and get user approval before modifying files or running state-changing commands.');
+      }
       const cmd = u.input.command || '';
       let risk = prep.kind === 'shell' && !this.procs.sandbox ? shell.assessCommand(cmd, this.data.projectDir) : prep.kind === 'shell' ? shell.assessCommand(cmd, null) : { dangerous: false };
       if (prep.kind === 'edit' && u.name !== 'remember' && (prep.files || [prep.summary]).some((f) => tools.isSensitiveFile(f))) {
@@ -1458,10 +1507,59 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           }
         }
       }
+      if (prep.kind === 'shell' && guards.isNonGitRepoCommand(u.input?.command || '', fs.existsSync(path.join(this.data.projectDir, '.git')))) {
+        const msg = 'Not a Git repository — inspect files directly with read_file or list_dir instead of running git commands.';
+        meta.status = 'error'; meta.output = msg;
+        this.emit('tool-end', { id: u.id, ok: false, output: msg });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+      }
+      const toolStartedAt = Date.now();
+      let redundantReadTip = '';
+      if (u.name === 'read_file' && u.input?.path) {
+        try {
+          const abs = tools.resolveInRoot(this.data.projectDir, u.input.path);
+          const mtime = fs.existsSync(abs) ? fs.statSync(abs).mtimeMs : null;
+          const readSig = `${abs}|${u.input.offset || 1}|${u.input.limit || 2000}|${Boolean(u.input.raw)}|${u.input.pages || ''}`;
+          run._readSigs = run._readSigs || new Map();
+          const prev = run._readSigs.get(readSig);
+          const compactionsNow = (this.data.compactions || []).length;
+          if (prev && mtime != null && prev.mtime === mtime && prev.compactions === compactionsNow) {
+            run.toolMetrics = run.toolMetrics || { calls: 0, errors: 0, totalMs: 0, redundantReads: 0, byTool: {} };
+            run.toolMetrics.redundantReads++;
+            redundantReadTip = '\n\n[DROPs tool tip] You already read these exact unchanged lines in this turn; reuse the earlier content instead of re-reading.';
+          }
+          if (mtime != null) run._readSigs.set(readSig, { mtime, compactions: compactionsNow });
+        } catch { /* best-effort */ }
+      }
+      let actionCheckpointId = '';
+      if (prep.kind === 'edit' && u.name !== 'remember') {
+        try {
+          const cpPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
+          for (const cpRel of cpPaths) {
+            const cpAbs = tools.resolveInRoot(this.data.projectDir, cpRel);
+            const cp = require('./checkpoint').recordCheckpoint(this.data.id, {
+              projectDir: this.data.projectDir,
+              turnIndex: Math.max(0, (this.data.turns?.length || 1) - 1),
+              toolId: u.id,
+              toolName: u.name,
+              filePath: cpAbs,
+            });
+            if (cp?.id && !actionCheckpointId) actionCheckpointId = cp.id;
+          }
+        } catch { /* best-effort per-action checkpoint */ }
+      }
       const res = await prep.run((chunk) => this.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }));
+      const toolElapsedMs = Date.now() - toolStartedAt;
       const red = shell.redact(typeof res === 'string' ? res : res.text);
       let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
+      if (redundantReadTip) text += redundantReadTip;
       const isError = typeof res === 'object' && res.isError;
+      run.toolMetrics = run.toolMetrics || { calls: 0, errors: 0, totalMs: 0, redundantReads: 0, byTool: {} };
+      run.toolMetrics.calls++;
+      run.toolMetrics.totalMs += toolElapsedMs;
+      if (isError) run.toolMetrics.errors++;
+      const tm = (run.toolMetrics.byTool[u.name] ||= { calls: 0, errors: 0, totalMs: 0 });
+      tm.calls++; tm.totalMs += toolElapsedMs; if (isError) tm.errors++;
       if (prep.kind === 'edit' && !isError && u.name !== 'remember') {
         try { text += await this.runEditHook(prep.summary, ctx.signal); } catch (e) { text += `\n[after-edit hook] failed: ${e.message}`; }
         try {
@@ -1473,7 +1571,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           }
         } catch { /* best-effort */ }
       }
-      run.guard.record(u.name, u.input, !isError);
+      run.guard.record(u.name, u.input, !isError, text);
       this.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!this.procs.sandbox), u.name);
       if (isError) {
         const advice = run.guard.recoveryAdvice?.(guards.failureKey(u.name, u.input), text, this.data.projectDir);
@@ -1482,7 +1580,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) {
           this._turnHadContractOrToolError = true;
           run.errStreak = 0;
+          const prevModel = opts.model;
           run.escalate?.('it hit repeated tool errors');
+          if (opts.model === prevModel && run.guard.shouldStopSafely?.()) {
+            text += '\n\n[DROPs stop-safe guard] Repeated identical failures exceeded safe retry bounds without measurable progress. Stop editing blindly and report the exact unresolved root cause clearly.';
+          }
         }
       } else run.errStreak = 0;
       const editedPaths = Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean);
@@ -1491,7 +1593,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           try { const abs = tools.resolveInRoot(this.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null; } catch { /* outside the project */ }
         }
       }
-      if (prep.kind === 'edit') {
+      if (prep.kind === 'edit' && u.name !== 'remember') {
         const keys = editedPaths.length ? editedPaths : [brand.memoryFile(this.data.projectDir)];
         run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
         for (const k of keys) {
@@ -1521,6 +1623,12 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       if (prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles])) {
         run.verifiedAfterEdit = true;
         run.lastVerify = isError ? 'fail' : 'pass';
+        if (isError) {
+          const issue = `${u.input.command}: ${String(text).split(/\r?\n/).find((l) => /Error|FAIL|not ok/i.test(l)) || 'verification failed'}`.slice(0, 180);
+          this.data.unresolvedIssues = [...(this.data.unresolvedIssues || []).filter((x) => x !== issue), issue].slice(-10);
+        } else {
+          this.data.unresolvedIssues = [];
+        }
         if (!isError && run.milestoneDirty) await this.maybeMilestoneCommit(run, u.input.command);
       }
       // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
@@ -1537,8 +1645,19 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       meta.status = isError ? 'error' : 'done';
       meta.output = text.length > 20000 ? text.slice(0, 20000) + '\n…' : text;
       const images = typeof res === 'object' && Array.isArray(res.images) ? res.images : null;
+      if (this.data.activeRun && this.data.activeRun.status === 'running') {
+        this.data.activeRun.completedTools.push({ name: u.name, summary: meta.summary || '', ok: !isError });
+        if (this.data.activeRun.completedTools.length > 20) this.data.activeRun.completedTools.shift();
+      }
       // Screenshots (browser) and pictures (read_file) are shown in the tool's card in the app.
-      this.emit('tool-end', { id: u.id, ok: !isError, output: meta.output, diff: prep.preview, ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}) });
+      this.emit('tool-end', {
+        id: u.id,
+        ok: !isError,
+        output: meta.output,
+        diff: prep.preview,
+        ...(actionCheckpointId ? { checkpointId: actionCheckpointId } : {}),
+        ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
+      });
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(isError ? { is_error: true } : {}), ...(images ? { _images: images } : {}) };
     } catch (e) { return fail(e.message); }
     });
@@ -1979,7 +2098,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   }
 
   /** Generates a PNG image via Gemini Imagen and saves it inside the project root. */
-  async runGenerateImage(u, meta, signal) {
+  async runGenerateImage(u, meta, ctx) {
+    const signal = ctx?.signal || ctx;
     const rel = String(u.input.path || 'generated.png');
     meta.summary = rel;
     this.emit('tool-start', { id: u.id, name: 'generate_image', input: u.input, summary: rel });
@@ -1989,6 +2109,20 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (!key) return failImg('generate_image requires a Gemini API key in Settings → API keys & providers.');
     try {
       const abs = tools.resolveInRoot(this.data.projectDir, rel);
+      const normRel = path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
+      if (this.data.mode !== 'yolo' && !isCodeAutoMode(this.data.mode) && !this.alwaysAllow.has('edit')) {
+        meta.status = 'waiting';
+        const r = await this.askPermission(u, { kind: 'edit', summary: normRel }, false);
+        if (r.decision === 'deny') {
+          meta.status = 'denied';
+          const msg = `The user denied generating ${normRel}.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
+          this.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
+          return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+        }
+        if (r.decision === 'always') this.alwaysAllow.add('edit');
+        meta.status = 'running';
+        this.emit('tool-running', { id: u.id });
+      }
       const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(key)}`;
       const resp = await fetch(url, {
         method: 'POST',
@@ -2000,9 +2134,12 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const json = await resp.json();
       const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
       if (!b64) return failImg('Image API returned no image data.');
+      if (ctx?.snapshot) await ctx.snapshot(abs);
       await fsp.mkdir(path.dirname(abs), { recursive: true });
-      await fsp.writeFile(abs, Buffer.from(b64, 'base64'));
-      const out = `Generated image saved to ${rel}.`;
+      await tools.atomicWrite(abs, Buffer.from(b64, 'base64'), this.data.projectDir);
+      try { this.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
+      if (ctx?.onChange) ctx.onChange(normRel, { added: 1, removed: 0, hunks: [], isNew: true });
+      const out = `Generated image saved to ${normRel}.`;
       meta.status = 'done'; meta.output = out;
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };

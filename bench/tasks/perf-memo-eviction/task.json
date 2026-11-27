@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix memoize(fn, { maxSize, ttlMs }) in memo.js so it enforces LRU maxSize eviction, expires entries after ttlMs, and keys multi-argument calls cleanly without leaking unbounded memory.",
+  "check": "node --test",
+  "category": "performance"
+}

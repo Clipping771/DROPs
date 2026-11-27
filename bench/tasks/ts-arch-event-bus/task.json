@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix the typed EventBus across events.ts and bus.ts so wildcard subscriptions (\"user:*\"), once() listeners, and unsubscribing during emit work cleanly without skipping listeners.",
+  "check": "node --experimental-strip-types --test",
+  "category": "ts-architecture"
+}

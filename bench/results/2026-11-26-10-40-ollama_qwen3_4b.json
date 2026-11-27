@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-26T10:40:16.608Z",
+  "model": "ollama:qwen3:4b",
+  "effort": "low",
+  "runs": 1,
+  "tasks": 1,
+  "attempts": 1,
+  "passed": 0,
+  "successRate": 0,
+  "outages": 0,
+  "outageSeconds": 0,
+  "executedAttempts": 1,
+  "executedPassed": 0,
+  "effectiveSuccessRate": 0,
+  "byCategory": {
+    "bug fix": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    }
+  },
+  "failures": {
+    "timeout": 1
+  },
+  "escalations": 0,
+  "escalationRate": 0,
+  "claimedButFailed": 0,
+  "avgAttemptsPerSuccess": null,
+  "costPerSuccess": null,
+  "totalSeconds": 300,
+  "executedSeconds": 300,
+  "avgSeconds": 300,
+  "totalGuardNudges": 0,
+  "tokensIn": 0,
+  "tokensOut": 0,
+  "cost": 0,
+  "results": [
+    {
+      "task": "js-missing-await",
+      "category": "bug fix",
+      "pass": false,
+      "outage": false,
+      "seconds": 300,
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "cost": 0,
+      "costKnown": true,
+      "tools": 0,
+      "toolErrors": 0,
+      "verifyFailed": false,
+      "stoppedByLimit": false,
+      "models": [],
+      "guardNudges": 0,
+      "error": "timeout",
+      "failure": "not ok 1 - returns display name |   failureType: 'testCodeFailure' |   error: |-",
+      "failureBucket": "timeout"
+    }
+  ]
+}

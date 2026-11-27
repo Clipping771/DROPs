@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix singleflight.js so concurrent getOrLoad(key, loader) calls coalesce into one loader execution, rejected loads are not cached permanently, and subsequent calls retry.",
+  "check": "node --test",
+  "category": "async-race"
+}

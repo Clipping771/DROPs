@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix top_spenders(conn) in analytics.py (sqlite3) to include users with 0 orders (total=0), rank ties with DENSE_RANK(), and return (user_id, name, total_spent, rank) ordered by total_spent DESC, user_id ASC.",
+  "check": "python -m unittest discover -s test",
+  "category": "sql-database"
+}

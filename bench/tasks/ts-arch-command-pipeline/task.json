@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix the async TypeScript middleware pipeline (context.ts, pipeline.ts) so middlewares run in onion order, calling next() twice throws an error, and downstream errors propagate cleanly.",
+  "check": "node --experimental-strip-types --test",
+  "category": "ts-architecture"
+}

@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix OptimisticStore in optimistic.js so failing an earlier optimistic mutation only rolls back that mutation without clobbering newer committed mutations.",
+  "check": "node --test",
+  "category": "state-management"
+}

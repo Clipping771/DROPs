@@ -662,6 +662,72 @@ handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnap
 handle('dream:run', (root, opts = {}) => require('./dream').runDreamCycle(projectRoot(root || currentProject), opts || {}));
 handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
 handle('mcp:trustProject', async () => { if (!currentProject) return { error: 'No project open.' }; trustProject(currentProject, projectServers(currentProject)); return syncMcp(); });
+handle('checkpoints:list', (sessionId) => require('./checkpoint').listCheckpoints(sessionId));
+handle('checkpoints:restore', (sessionId, root, checkpointId) => require('./checkpoint').restoreCheckpoint(sessionId, projectRoot(root || currentProject), checkpointId));
+handle('wiki:generate', (root) => {
+  const p = projectRoot(root || currentProject);
+  const extraRoots = store.getSettings().extraRootsByProject?.[p] || [];
+  return require('./wiki').generateCodebaseWiki(p, { extraRoots });
+});
+handle('verify:build', (root, opts = {}) => require('./verify').runBuildVerification(projectRoot(root || currentProject), opts || {}));
+handle('skills:trust', (filePath, sha256) => {
+  if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
+  const s = store.getSettings();
+  const next = { ...(s.trustedSkillHashes || {}), [path.resolve(String(filePath))]: String(sha256) };
+  store.setSettings({ trustedSkillHashes: next });
+  return { ok: true };
+});
+handle('session:approveSpec', (sessionId) => {
+  const s = agents.get(sessionId);
+  if (s) {
+    s.data.specApproved = true;
+    s.save();
+    return { ok: true };
+  }
+  const d = store.loadSession(sessionId);
+  if (!d) return { error: 'Session not found.' };
+  d.specApproved = true;
+  store.saveSession(d);
+  return { ok: true };
+});
+handle('session:clearActiveRun', (sessionId) => {
+  const s = agents.get(sessionId);
+  if (s) {
+    s.data.activeRun = null;
+    s.save();
+    return { ok: true };
+  }
+  const d = store.loadSession(sessionId);
+  if (!d) return { ok: false };
+  d.activeRun = null;
+  store.saveSession(d);
+  return { ok: true };
+});
+handle('project:listRoots', (root) => {
+  const p = projectRoot(root || currentProject);
+  const extra = (store.getSettings().extraRootsByProject?.[p] || []).filter((x) => fs.existsSync(x));
+  return { primary: p, extra };
+});
+handle('project:addExtraRoot', async (root) => {
+  const p = projectRoot(root || currentProject);
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Link Additional Repository Folder' });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const target = path.resolve(r.filePaths[0]);
+  const s = store.getSettings();
+  const map = { ...(s.extraRootsByProject || {}) };
+  const cur = Array.isArray(map[p]) ? map[p] : [];
+  if (!cur.includes(target) && target !== path.resolve(p)) map[p] = [...cur, target];
+  store.setSettings({ extraRootsByProject: map });
+  return { primary: p, extra: map[p] || [] };
+});
+handle('project:removeExtraRoot', (root, target) => {
+  const p = projectRoot(root || currentProject);
+  const s = store.getSettings();
+  const map = { ...(s.extraRootsByProject || {}) };
+  map[p] = (map[p] || []).filter((x) => path.resolve(x) !== path.resolve(String(target || '')));
+  store.setSettings({ extraRootsByProject: map });
+  return { primary: p, extra: map[p] || [] };
+});
 handle('theme:set', (mode) => { store.setSettings({ theme: mode }); return applyTheme(mode); });
 handle('settings:testKey', async (provider) => {
   try {
@@ -701,6 +767,7 @@ handle('project:open', async () => {
 });
 handle('project:use', (p) => {
   if (!p || typeof p !== 'string' || !fs.existsSync(p) || !isKnownProject(p)) return null;
+  try { if (!fs.statSync(p).isDirectory()) return null; } catch { return null; }
   store.addRecentProject(p);
   if (p !== currentProject) { currentProject = p; if (store.getSettings().allowProjectMcp) syncMcp().catch(() => {}); }
   return p;
@@ -862,7 +929,7 @@ handle('commands:list', (root) => {
   const cmds = listCommands(project, path.join(app.getPath('userData'), 'commands'));
   // Skills can be called by name too: /release-notes runs the request with that skill.
   const have = new Set(cmds.map((c) => c.name));
-  const skills = require('./commands').listSkills(project, path.join(app.getPath('userData'), 'skills'))
+  const skills = require('./commands').listSkills(project, path.join(app.getPath('userData'), 'skills'), store.getSettings().trustedSkillHashes || {})
     .filter((k) => !have.has(k.name))
     .map((k) => ({ name: k.name, description: `Skill: ${k.description}`, prompt: `Use the "${k.name}" skill (load it with the skill tool) for this: $ARGUMENTS`, source: k.source }));
   return [...cmds, ...skills];
@@ -1001,7 +1068,7 @@ handle('session:setOptions', (id, opts) => {
   return true;
 });
 handle('session:baseline', (id, rel) => getAgent(id)?.baseline(rel) || { found: false });
-handle('session:revert', async (id, rel) => { try { return { ok: await getAgent(id).revertFile(rel) }; } catch (e) { return { error: e.message }; } });
+handle('session:revert', async (id, rel) => { const a = getAgent(id); if (!a) return { error: 'Session not found.' }; try { return { ok: await a.revertFile(rel) }; } catch (e) { return { error: e.message }; } });
 handle('diff:applyHunk', async (root, payload = {}) => {
   try {
     const proj = projectRoot(root || currentProject);
@@ -1031,6 +1098,7 @@ handle('diff:applyHunk', async (root, payload = {}) => {
 });
 handle('session:compact', async (id, opts) => {
   const a = getAgent(id);
+  if (!a) return { error: 'Session not found.' };
   try { const ok = await a.compactNow(opts); return ok ? { ok, session: forRenderer(a.data) } : { error: 'Nothing to compact yet.' }; } catch (e) { return { error: e.message }; }
 });
 handle('session:export', async (id, format = 'md') => {
@@ -1084,6 +1152,7 @@ handle('task:runNow', (taskId) => taskManager.runQueuedNow(taskId));
 handle('agent:permission', (id, reqId, decision, feedback) => { getAgent(id)?.respond(reqId, decision, feedback); return true; });
 handle('agent:rewind', async (id, turnIndex) => {
   const a = getAgent(id);
+  if (!a) return { error: 'Session not found.' };
   try { const r = await a.rewind(turnIndex); return { ...r, session: forRenderer(a.data, { busy: false }) }; } catch (e) { return { error: e.message }; }
 });
 handle('proc:list', (id) => getAgent(id)?.procs.list() || []);
@@ -1178,7 +1247,9 @@ function stopAllTerminals() {
 getOrCreateTerm('t1');
 
 handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
+const MAX_TERMINALS = 16;
 handle('term:create', (root, opts = {}) => {
+  if (termSessions.size >= MAX_TERMINALS) throw new Error(`Maximum of ${MAX_TERMINALS} open terminals reached.`);
   const id = `t${++termSeq}`;
   const entry = getOrCreateTerm(id);
   activeTermId = id;

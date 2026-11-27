@@ -1,0 +1,99 @@
+{
+  "date": "2026-11-26T11:27:54.615Z",
+  "model": "gemini-3.5-flash-lite",
+  "passed": 6,
+  "outages": 0,
+  "total": 10,
+  "results": [
+    {
+      "id": "unseen-sliding-window",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 115,
+      "tools": 7,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-async-semaphore",
+      "pass": false,
+      "outage": false,
+      "error": null,
+      "seconds": 46,
+      "tools": 3,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-resource-pool",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 160,
+      "tools": 10,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-sql-upsert",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 54,
+      "tools": 11,
+      "toolErrors": 3
+    },
+    {
+      "id": "unseen-multi-file-router",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 32,
+      "tools": 9,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-dep-version",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 62,
+      "tools": 8,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-debug-ini",
+      "pass": false,
+      "outage": false,
+      "error": null,
+      "seconds": 15,
+      "tools": 3,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-edge-ringbuffer",
+      "pass": false,
+      "outage": false,
+      "error": null,
+      "seconds": 21,
+      "tools": 4,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-recovery-json",
+      "pass": false,
+      "outage": false,
+      "error": null,
+      "seconds": 15,
+      "tools": 4,
+      "toolErrors": 1
+    },
+    {
+      "id": "unseen-long-pipeline",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 60,
+      "tools": 11,
+      "toolErrors": 2
+    }
+  ]
+}

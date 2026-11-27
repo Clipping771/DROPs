@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix OrderFSM in fsm.js so illegal state transitions throw, guard predicates run before transitioning, and onTransition hooks only fire on successful transitions.",
+  "check": "node --test",
+  "category": "state-management"
+}

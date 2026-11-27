@@ -62,14 +62,50 @@ function failureKey(name, input = {}) {
 
 const EDIT_CALLS = new Set(['edit_file', 'multi_edit', 'apply_patch', 'write_file', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol']);
 
+function errorSignature(output) {
+  const lines = String(output || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /(?:Error|Exception|FAIL|not ok|AssertionError|TypeError|SyntaxError|ReferenceError|error TS\d+)/i.test(l));
+  const raw = (lines.slice(0, 3).join(' | ') || String(output || '').slice(0, 200))
+    .replace(/\b\d+ms\b/g, 'Nms')
+    .replace(/:\d+:\d+/g, ':L:C')
+    .replace(/[A-Za-z]:\\[^\s'"]+/g, '<PATH>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return raw.slice(0, 140);
+}
+
 class LoopGuard {
   constructor(limit = 3) {
     this.limit = limit;
     this.calls = [];
     this.fails = new Map();
     this.editHistory = new Map();
+    this.recentEditSigs = new Map(); // fileKey -> recent edit sigs (detects A -> B -> A circular edits)
     this.totalShellFails = new Map();
     this.shellFailsSinceEdit = false;
+    this.lastShellErrSig = '';
+    this.sameErrStreak = 0;
+    this.metrics = {
+      toolErrors: 0,
+      recoveredErrors: 0,
+      loopBlocks: 0,
+      circularEdits: 0,
+      maxSameErrStreak: 0,
+    };
+  }
+  /** Measurable recovery metrics for observability and benchmarking. */
+  getMetrics() {
+    const { toolErrors, recoveredErrors, loopBlocks, circularEdits, maxSameErrStreak } = this.metrics;
+    return {
+      toolErrors,
+      recoveredErrors,
+      recoveryRate: toolErrors > 0 ? Math.round((recoveredErrors / toolErrors) * 1000) / 1000 : 1,
+      loopBlocks,
+      circularEdits,
+      maxSameErrStreak,
+    };
   }
   // Returns a reason string when the call must be blocked, else null.
   check(name, input) {
@@ -78,16 +114,28 @@ class LoopGuard {
     this.calls.push(sig);
     let n = 0;
     for (let i = this.calls.length - 1; i >= 0 && this.calls[i] === sig; i--) n++;
-    if (n >= this.limit) return `Loop guard: you made this exact call ${n} times in a row with no progress. Stop repeating it — re-read the relevant code, try a different approach, or ask the user.`;
+    if (n >= this.limit) {
+      this.metrics.loopBlocks++;
+      return `Loop guard: you made this exact call ${n} times in a row with no progress. Stop repeating it — re-read the relevant code, try a different approach, or ask the user.`;
+    }
     if (EDIT_CALLS.has(name) && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
-      return 'Loop guard: you already tried this exact edit earlier and verification still failed. Try a different approach instead of repeating the same change.';
+      const fileKey = failureKey(name, input);
+      const seq = this.recentEditSigs.get(fileKey) || [];
+      const isCircular = seq.length >= 2 && seq[seq.length - 1] !== sig && seq.includes(sig);
+      if (isCircular) this.metrics.circularEdits++;
+      this.metrics.loopBlocks++;
+      return isCircular
+        ? 'Loop guard: circular debugging detected (oscillating back to an earlier edit that already failed verification). Stop reverting between failed states — re-read the error and diagnose the root cause.'
+        : 'Loop guard: you already tried this exact edit earlier and verification still failed. Try a different approach instead of repeating the same change.';
     }
     const key = failureKey(name, input);
     if (key.startsWith('shell:') && (this.totalShellFails.get(key) || 0) >= this.limit + 2) {
+      this.metrics.loopBlocks++;
       return `Loop guard: \`${key.slice(6)}\` has failed ${this.totalShellFails.get(key)} times across multiple attempts. Re-read the relevant code and error output carefully, or ask the user.`;
     }
     const f = this.fails.get(key) || 0;
     if (f >= this.limit) {
+      this.metrics.loopBlocks++;
       const what = key.startsWith('edit:') ? `editing ${input.path} failed ${f} times in a row. Re-read the file with read_file to see its exact current content before editing again`
         : key.startsWith('shell:') ? `\`${key.slice(6)}\` commands failed ${f} times in a row without any code change in between. Read the error output carefully, fix the cause in the code, then run it again — or explain the blocker to the user`
           : `this kind of call failed ${f} times in a row. Change approach`;
@@ -95,10 +143,12 @@ class LoopGuard {
     }
     return null;
   }
-  record(name, input, ok) {
+  record(name, input, ok, output = '') {
     if (['process_output', 'todo_write'].includes(name)) return;
     const key = failureKey(name, input);
     if (ok) {
+      const hadFail = (this.fails.get(key) || 0) > 0 || (key.startsWith('shell:') && (this.totalShellFails.get(key) || 0) > 0);
+      if (hadFail) this.metrics.recoveredErrors++;
       this.fails.delete(key);
       // Progress resets related streaks.
       if (key.startsWith('read:')) this.fails.delete('edit:' + key.slice(5));
@@ -106,28 +156,41 @@ class LoopGuard {
       if (EDIT_CALLS.has(name)) {
         const sig = name + ':' + JSON.stringify(input);
         this.editHistory.set(sig, (this.editHistory.get(sig) || 0) + 1);
+        const seq = this.recentEditSigs.get(key) || [];
+        seq.push(sig);
+        if (seq.length > 8) seq.shift();
+        this.recentEditSigs.set(key, seq);
         this.shellFailsSinceEdit = false;
       }
       if (key.startsWith('shell:')) {
         this.totalShellFails.delete(key);
         this.shellFailsSinceEdit = false;
+        this.lastShellErrSig = '';
+        this.sameErrStreak = 0;
       }
     } else {
+      this.metrics.toolErrors++;
       this.fails.set(key, (this.fails.get(key) || 0) + 1);
       if (key.startsWith('shell:')) {
         this.totalShellFails.set(key, (this.totalShellFails.get(key) || 0) + 1);
         this.shellFailsSinceEdit = true;
+        const errSig = errorSignature(output);
+        if (errSig && errSig === this.lastShellErrSig) this.sameErrStreak++;
+        else { this.lastShellErrSig = errSig; this.sameErrStreak = errSig ? 1 : 0; }
+        if (this.sameErrStreak > this.metrics.maxSameErrStreak) this.metrics.maxSameErrStreak = this.sameErrStreak;
       }
     }
   }
   /** True when repeated failures indicate the current model tier is struggling and escalation is warranted. */
   shouldEscalate() {
+    if (this.sameErrStreak >= 2) return true;
     for (const n of this.fails.values()) if (n >= 2) return true;
     for (const n of this.totalShellFails.values()) if (n >= 3) return true;
     return false;
   }
   /** True when failures exceed safe retry bounds and the agent should stop and report the blocker. */
   shouldStopSafely() {
+    if (this.sameErrStreak >= this.limit + 2) return true;
     for (const n of this.fails.values()) if (n >= this.limit + 1) return true;
     for (const n of this.totalShellFails.values()) if (n >= this.limit + 3) return true;
     return false;
@@ -135,11 +198,37 @@ class LoopGuard {
   /** Produces a structured Observe -> Diagnose -> Plan -> Modify -> Verify directive for a failing check. */
   recoveryAdvice(key, output, root) {
     const f = this.fails.get(key) || 0;
-    if (f < 2) return null;
+    if (f < 2 && this.sameErrStreak < 2) return null;
     const frames = projectFrames(output, root);
     const where = frames.length ? ` Inspect these project frames first: ${frames.join(', ')}.` : '';
-    return `[DROPs recovery] Failure #${f} for ${key}.${where} Follow the recovery cycle: (1) Observe the exact error output, (2) Diagnose the root cause (do not guess), (3) Plan an alternative approach different from previous edits, (4) Modify and Verify with the smallest focused check.`;
+    const extra = [];
+    if (/global\.gc is not a function|Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(output || ''))) {
+      const tsHint = /ERR_MODULE_NOT_FOUND.*\.ts\b/i.test(String(output || ''))
+        ? ' Note: in Node native TypeScript (--experimental-strip-types), relative ESM imports must include the .ts extension (e.g. ./bus.ts).'
+        : '';
+      extra.push(`Runtime assumption error detected — do NOT rely on unavailable runtime flags (e.g., global.gc) or uninstalled modules; test deterministically using public APIs/counters/mocks.${tsHint}`);
+    }
+    if (this.sameErrStreak >= 2) {
+      extra.push(`Unchanged error across ${this.sameErrStreak} verification attempts — previous edits did not alter the failing condition.`);
+    }
+    return `[DROPs recovery] Failure #${Math.max(f, this.sameErrStreak)} for ${key}.${where}${extra.length ? ' ' + extra.join(' ') : ''} Follow the recovery cycle: (1) Observe the exact error output, (2) Diagnose the root cause (do not guess), (3) Plan an alternative approach different from previous edits, (4) Modify and Verify with the smallest focused check.`;
   }
+}
+
+/** Returns true when a shell command invokes git (excluding init/clone/version) outside a git repo. */
+function isNonGitRepoCommand(command, isGitRepo) {
+  if (isGitRepo) return false;
+  const segments = String(command || '').split(/(?:&&|\|\||[;\r\n|])+/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const cleaned = seg
+      .replace(/^(?:cd\s+[^&;|]+\s*)$/i, '')
+      .replace(/^(?:\$env:[A-Za-z_]\w*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)\s*)+/i, '')
+      .replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S+)\s+)+/, '')
+      .trim();
+    const m = cleaned.match(/^git(?:\.exe)?\s+([A-Za-z0-9_-]+)/i);
+    if (m && !/^(?:init|clone|help|--version|-v|--help)$/i.test(m[1])) return true;
+  }
+  return false;
 }
 
 /** A file a user sees in a web app: pages, components, styles, templates (not tests or config). */
@@ -214,4 +303,4 @@ function newDiagnostics(before, after) {
   return fresh;
 }
 
-module.exports = { isVerificationCommand, failureKey, LoopGuard, isUiFile, projectFrames, DEBUG_PROTOCOL, diagnosticLines, diagnosticKey, newDiagnostics };
+module.exports = { isVerificationCommand, failureKey, LoopGuard, isUiFile, isNonGitRepoCommand, projectFrames, DEBUG_PROTOCOL, diagnosticLines, diagnosticKey, newDiagnostics };

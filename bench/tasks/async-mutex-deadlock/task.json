@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix lock.js so withLock(key, fn) releases the lock even when fn throws, and lockMany(keys, fn) acquires multiple keys in deterministic sorted order to prevent deadlocks.",
+  "check": "node --test",
+  "category": "async-race"
+}

@@ -44,3 +44,107 @@ test('callModel: out-of-quota model falls back to the next one, then is skipped 
     a.close(); b.close(); providers.exhaustedUntil.clear();
   }
 });
+
+test('retryAfterMs parses numeric/date headers and callWithRetry skips persistent 429 errors', async () => {
+  assert.equal(providers.retryAfterMs({ headers: { 'retry-after': '5' } }), 5000);
+  assert.equal(providers.retryAfterMs({ retryAfterMs: 1200 }), 1200);
+  assert.equal(providers.isTransientError({ status: 429, message: 'Too Many Requests' }), false);
+
+  let calls = 0;
+  await assert.rejects(() => providers.callWithRetry({
+    model: 'custom:x',
+    signal: new AbortController().signal,
+    retryDelays: [10, 20],
+    _callOne: async () => { calls++; throw Object.assign(new Error('Too Many Requests'), { status: 429 }); },
+  }), /Too Many Requests/);
+  assert.equal(calls, 1, 'persistent 429 must not be repeatedly retried');
+});
+
+test('providers tracks model health & latency and oai fails fast on free pool exhaustion', async () => {
+  const oai = require('../src/main/oai');
+  const testModel = 'custom:health-test-model';
+  await assert.rejects(() => providers.callWithRetry({
+    model: testModel,
+    signal: new AbortController().signal,
+    retryDelays: [10],
+    _callOne: async () => { throw Object.assign(new Error('Service Unavailable'), { status: 503 }); },
+  }), /Service Unavailable/);
+
+  const res = await providers.callWithRetry({
+    model: testModel,
+    signal: new AbortController().signal,
+    retryDelays: [10],
+    _callOne: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+  });
+  assert.equal(res.content[0].text, 'ok');
+
+  const h = providers.getModelHealth(testModel);
+  assert.ok(h && h.calls >= 3);
+  assert.equal(h.successes, 1);
+  assert.ok(h.outages >= 2);
+  assert.equal(h.consecutiveFailures, 0);
+  assert.ok(providers.getProviderHealthSummary()[testModel]);
+
+  let oaiCalls = 0;
+  await assert.rejects(() => oai.streamTurn({
+    model: 'custom:qwen3.8-flash:free',
+    settings: {},
+    signal: new AbortController().signal,
+    emit: () => {},
+  }, {
+    waits: [1],
+    once: async () => {
+      oaiCalls++;
+      throw Object.assign(new Error("Today's free pool for 'qwen3.8-flash:free' is used up."), { status: 429 });
+    },
+  }), /daily limit/i);
+  assert.equal(oaiCalls, 1, 'exhausted free pool must fail fast without waiting');
+});
+
+test('bench/run.js isOutageFailure classifies HTTP 429/5xx, quota, overload, and stream stalls accurately', () => {
+  const { isOutageFailure, summarizeResults } = require('../bench/run');
+  for (const msg of [
+    'HTTP 429 Too Many Requests',
+    'HTTP 502 Bad Gateway',
+    '503 Service Unavailable',
+    '504 Gateway Timeout',
+    'overloaded',
+    'Every Gemini model is busy or over quota right now (last: daily quota reached)',
+    'ESTREAMSTALL: stream stalled after 45s',
+  ]) {
+    assert.equal(isOutageFailure(false, [msg], null), true, `expected outage for: ${msg}`);
+  }
+  assert.equal(isOutageFailure(true, ['503'], null), false, 'passing run is never an outage');
+  assert.equal(isOutageFailure(false, ['AssertionError: expected 2 to equal 1'], null), false, 'coding assertion failure must remain FAIL');
+  assert.equal(isOutageFailure(false, [], 'timeout'), false, 'plain timeout without outage error must remain FAIL');
+
+  // Overload after tool calls (tools > 0) still counts as OUTAGE in summary
+  const summary = summarizeResults([
+    { task: 'a', category: 'bug fix', pass: true, outage: false, seconds: 10, tokensIn: 100, tokensOut: 20, cost: 0 },
+    { task: 'b', category: 'bug fix', pass: false, outage: true, tools: 4, seconds: 25, tokensIn: 500, tokensOut: 30, cost: 0 },
+  ], { model: 'gemini-3.5-flash-lite', effort: 'medium', runs: 1 });
+  assert.equal(summary.outages, 1);
+  assert.equal(summary.executedAttempts, 1);
+  assert.equal(summary.effectiveSuccessRate, 100);
+});
+
+test('gemini stall cooldown marks stalled models and store defaults ollamaUrl to 127.0.0.1', async () => {
+  const gemini = require('../src/main/gemini');
+  const store = require('../src/main/store');
+  assert.match(store.getSettings().ollamaUrl, /^http:\/\/127\.0\.0\.1:11434/);
+
+  gemini.stallCooldown.clear();
+  await gemini.streamTurn({
+    model: 'gemini-3.6-flash',
+    signal: new AbortController().signal,
+    emit: () => {},
+  }, {
+    waits: [0],
+    once: async ({ model }) => {
+      if (model === 'gemini-3.6-flash') throw Object.assign(new gemini.Unavailable('no response in 15s'), { stalled: true, code: 'ESTREAMSTALL' });
+      return { content: [{ type: 'text', text: 'ok' }] };
+    },
+  });
+  assert.equal(gemini.isStallCooledDown('gemini-3.6-flash'), true);
+  gemini.stallCooldown.clear();
+});

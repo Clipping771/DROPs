@@ -65,6 +65,10 @@ function parseSkill(text, fallbackName) {
   return { name, description: description.slice(0, 300), body: body.slice(0, 40000) };
 }
 
+function skillIntegrityHash(rawText) {
+  return require('crypto').createHash('sha256').update(String(rawText || ''), 'utf8').digest('hex');
+}
+
 function readSkillDir(dir, source) {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
@@ -74,12 +78,14 @@ function readSkillDir(dir, source) {
       if (e.isDirectory()) {
         const file = ['SKILL.md', 'skill.md'].map((n) => path.join(dir, e.name, n)).find((p) => fs.existsSync(p));
         if (!file) continue;
-        const sk = parseSkill(fs.readFileSync(file, 'utf8'), e.name);
-        if (sk) out.push({ ...sk, dir: path.join(dir, e.name), file, source });
+        const raw = fs.readFileSync(file, 'utf8');
+        const sk = parseSkill(raw, e.name);
+        if (sk) out.push({ ...sk, dir: path.join(dir, e.name), file, source, sha256: skillIntegrityHash(raw) });
       } else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
         const file = path.join(dir, e.name);
-        const sk = parseSkill(fs.readFileSync(file, 'utf8'), path.basename(e.name, '.md'));
-        if (sk) out.push({ ...sk, dir, file, source });
+        const raw = fs.readFileSync(file, 'utf8');
+        const sk = parseSkill(raw, path.basename(e.name, '.md'));
+        if (sk) out.push({ ...sk, dir, file, source, sha256: skillIntegrityHash(raw) });
       }
     } catch { /* unreadable skill */ }
   }
@@ -87,12 +93,19 @@ function readSkillDir(dir, source) {
 }
 
 /** Project skills win over the user's skills of the same name. */
-function listSkills(projectDir, userDir) {
+function listSkills(projectDir, userDir, trustedHashes = {}) {
   const dirs = [...require('./brand').PROJECT_DIRS, '.claude'];
   const project = projectDir ? dirs.flatMap((d) => readSkillDir(path.join(projectDir, d, 'skills'), 'project')) : [];
   const user = userDir ? readSkillDir(userDir, 'user') : [];
   const seen = new Set();
-  return [...project, ...user].filter((c) => (seen.has(c.name) ? false : seen.add(c.name)));
+  return [...project, ...user]
+    .filter((c) => (seen.has(c.name) ? false : seen.add(c.name)))
+    .map((c) => {
+      if (c.source === 'user') return { ...c, integrity: 'user' };
+      const expected = trustedHashes && trustedHashes[path.resolve(c.file)];
+      const integrity = !expected ? 'untrusted' : expected === c.sha256 ? 'trusted' : 'modified';
+      return { ...c, integrity };
+    });
 }
 
 /** A skill's own file (a template, a script) by a path inside its folder. */

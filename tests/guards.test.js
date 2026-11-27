@@ -586,3 +586,86 @@ test('per-edit diagnostics catch CSS/HTML syntax issues and runBestOfN merges fi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('LoopGuard detects unchanged errors across edits, runtime assumptions, and non-git shell guard', async () => {
+  const g = new LoopGuard(3);
+  const errOut = 'TypeError: global.gc is not a function\n    at Object.<anonymous> (test/a.test.js:5:10)';
+  g.record('powershell', { command: 'node --test' }, false, errOut);
+  g.record('edit_file', { path: 'a.js', old_string: 'x', new_string: 'y' }, true);
+  g.record('powershell', { command: 'node --test' }, false, errOut);
+  assert.equal(g.sameErrStreak, 2);
+  assert.equal(g.shouldEscalate(), true);
+  const adv = g.recoveryAdvice('shell:node', errOut, process.cwd());
+  assert.match(adv, /Runtime assumption error/);
+  assert.match(adv, /Unchanged error across 2 verification attempts/);
+
+  for (let i = 0; i < 3; i++) g.record('powershell', { command: 'node --test' }, false, errOut);
+  assert.equal(g.shouldStopSafely(), true);
+
+  const t = scriptedAgent([
+    { tool: 'powershell', input: { command: 'cd src && GIT_PAGER=cat git diff' } },
+    { tool: 'powershell', input: { command: '$env:GIT_PAGER="cat"; git rev-parse HEAD' } },
+    { text: 'Checked.' },
+  ]);
+  try {
+    await t.agent.send('check diff', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(JSON.stringify(t.data.messages), /Not a Git repository/);
+  } finally { t.agent.dispose(); }
+
+  const { isNonGitRepoCommand } = require('../src/main/guards');
+  assert.equal(isNonGitRepoCommand('cd app && git status', false), true);
+  assert.equal(isNonGitRepoCommand('GIT_PAGER=cat git log -n 5', false), true);
+  assert.equal(isNonGitRepoCommand('$env:FOO="1"; git rev-parse --is-inside-work-tree', false), true);
+  assert.equal(isNonGitRepoCommand('git init', false), false);
+  assert.equal(isNonGitRepoCommand('echo "git status"', false), false);
+  assert.equal(isNonGitRepoCommand('git status', true), false);
+});
+
+test('LoopGuard detects circular A->B->A debugging, exposes recovery metrics, and allows productive debugging', () => {
+  const { LoopGuard } = require('../src/main/guards');
+  const g = new LoopGuard(3);
+  const editA = { path: 'app.js', old_string: 'x=1', new_string: 'x=2' };
+  const editB = { path: 'app.js', old_string: 'x=2', new_string: 'x=1' };
+
+  assert.equal(g.check('edit_file', editA), null);
+  g.record('edit_file', editA, true, 'ok');
+  g.record('shell', { command: 'npm test' }, false, 'TypeError: bad A');
+
+  assert.equal(g.check('edit_file', editB), null);
+  g.record('edit_file', editB, true, 'ok');
+  g.record('shell', { command: 'npm test' }, false, 'ReferenceError: bad B');
+
+  // Productive debugging: error signature changed, so shouldStopSafely must remain false
+  assert.equal(g.shouldStopSafely(), false);
+
+  // Oscillating back to editA after verification failed triggers circular debugging block
+  const block = g.check('edit_file', editA);
+  assert.match(block, /circular debugging/i);
+  const metrics = g.getMetrics();
+  assert.equal(metrics.toolErrors, 2);
+  assert.equal(metrics.circularEdits, 1);
+  assert.equal(metrics.loopBlocks, 1);
+
+  // Fixing the issue and passing verification increments recoveredErrors
+  g.record('shell', { command: 'npm test' }, true, 'all pass');
+  assert.equal(g.getMetrics().recoveredErrors, 1);
+
+  const tsGuard = new LoopGuard(3);
+  tsGuard.record('shell', { command: 'node --experimental-strip-types --test' }, false, "ERR_MODULE_NOT_FOUND: Cannot find module '/tmp/bus' imported from '/tmp/test/bus.test.ts'");
+  tsGuard.record('shell', { command: 'node --experimental-strip-types --test' }, false, "ERR_MODULE_NOT_FOUND: Cannot find module '/tmp/bus' imported from '/tmp/test/bus.test.ts'");
+  const tsAdvice = tsGuard.recoveryAdvice('shell:node', "ERR_MODULE_NOT_FOUND: Cannot find module '/tmp/bus' imported from '/tmp/test/bus.test.ts'", process.cwd());
+  assert.match(tsAdvice, /\.ts extension/i);
+});
+
+test('remember after passing verification does not reset verifiedAfterEdit or trigger verification guard', async () => {
+  const t = scriptedAgent([
+    { tool: 'write_file', input: { path: 'app.js', content: 'console.log(1);\n' } },
+    { tool: 'shell', input: { command: 'node app.js' } },
+    { tool: 'remember', input: { note: 'Run node app.js to verify' } },
+    { text: 'Done.' },
+  ]);
+  try {
+    await t.agent.send('create and verify app.js', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.doesNotMatch(JSON.stringify(t.data.messages), /DROPs verification guard/);
+  } finally { t.agent.dispose(); }
+});

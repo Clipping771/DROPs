@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix batcher.js so AsyncBatcher flushes when maxSize is reached or maxWaitMs elapses without duplicating items, close() awaits all pending flushes (and is idempotent), and push() after close() throws an Error ('closed').",
+  "check": "node --test",
+  "category": "async-race"
+}

@@ -1,0 +1,5 @@
+{
+  "prompt": "Refactor userService.js by extracting validateEmail and hashPassword into validators.js, fixing the email validation bug (must reject spaces and missing TLD), and re-exporting them from userService.js for backward compatibility.",
+  "check": "node --test",
+  "category": "refactor"
+}

@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix limiter.js so RateLimiter(maxPerWindow, windowMs) strictly caps concurrent/window executions and wakes waiting callers in FIFO order.",
+  "check": "node --test",
+  "category": "async-race"
+}

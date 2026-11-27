@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix deepMerge(target, source) in config.js so it safely merges plain objects while blocking prototype pollution (__proto__, constructor, prototype) without mutating Object.prototype.",
+  "check": "node --test",
+  "category": "security"
+}

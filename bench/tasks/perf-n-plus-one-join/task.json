@@ -1,0 +1,5 @@
+{
+  "prompt": "Optimize enrichOrders(orders, products) in catalog.js from O(N*M) to O(N+M) using a Map index so 5,000 orders × 5,000 products completes in under 100ms.",
+  "check": "node --test",
+  "category": "performance"
+}

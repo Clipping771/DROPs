@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix emitter.js so unsubscribing or calling clearTopic() removes listeners in O(1) without leaking memory or keeping dead references across 10,000 subscribe/unsubscribe cycles.",
+  "check": "node --test",
+  "category": "performance"
+}

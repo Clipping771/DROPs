@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix the TypeScript DI container (tokens.ts, container.ts) to support singleton vs transient lifetimes, child scopes without mutating parent bindings, and clear errors for unregistered tokens.",
+  "check": "node --experimental-strip-types --test",
+  "category": "ts-architecture"
+}

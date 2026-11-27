@@ -1,0 +1,99 @@
+{
+  "date": "2026-11-26T15:43:23.499Z",
+  "model": "custom:deepseek-chat",
+  "passed": 10,
+  "outages": 0,
+  "total": 10,
+  "results": [
+    {
+      "id": "unseen-sliding-window",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 86,
+      "tools": 13,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-async-semaphore",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 95,
+      "tools": 16,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-resource-pool",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 181,
+      "tools": 14,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-sql-upsert",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 74,
+      "tools": 15,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-multi-file-router",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 180,
+      "tools": 36,
+      "toolErrors": 5
+    },
+    {
+      "id": "unseen-dep-version",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 87,
+      "tools": 11,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-debug-ini",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 95,
+      "tools": 13,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-edge-ringbuffer",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 180,
+      "tools": 25,
+      "toolErrors": 0
+    },
+    {
+      "id": "unseen-recovery-json",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 131,
+      "tools": 21,
+      "toolErrors": 2
+    },
+    {
+      "id": "unseen-long-pipeline",
+      "pass": true,
+      "outage": false,
+      "error": null,
+      "seconds": 156,
+      "tools": 23,
+      "toolErrors": 0
+    }
+  ]
+}

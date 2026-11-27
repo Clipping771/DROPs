@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix ledger.js so splitEvenly(totalDollars, count) and sumEntries(entries) avoid IEEE-754 floating-point drift and distribute remainder cents fairly so parts always sum to the exact total.",
+  "check": "node --test",
+  "category": "debugging"
+}

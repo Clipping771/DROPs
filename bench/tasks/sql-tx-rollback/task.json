@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix transfer(conn, from_id, to_id, amount) in bank.py so debit+credit run atomically in a SQLite transaction, validate positive amounts and sufficient balance, and roll back completely on any failure.",
+  "check": "python -m unittest discover -s test",
+  "category": "sql-database"
+}

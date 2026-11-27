@@ -560,6 +560,43 @@ test('global Search & Replace sidebar view and tab accessibility attributes work
   await win.waitForFunction(() => document.querySelectorAll('#termTabsBar .term-tab').length === 1, null, { timeout: 5000 });
 });
 
+test('writing a markdown file renders a Document Card and opens side-by-side Markdown Preview with Code toggle', async () => {
+  const docProj = path.join(tmp, 'proj-doc');
+  fs.mkdirSync(docProj, { recursive: true });
+  fs.writeFileSync(path.join(docProj, 'GUIDE.md'), '# Architecture Guide\n\nThis document explains how **DROPs** renders markdown side-by-side.\n', 'utf8');
+
+  await win.evaluate(async (p) => {
+    await window.drops.setSettings({ recentProjects: [p] });
+    await setProject(p);
+    await newSession();
+    const sid = S.current;
+    const view = S.views.get(sid);
+    view.data.messages.push({ role: 'user', text: 'Write GUIDE.md' });
+    showCurrent();
+    onEvent({ sessionId: sid, type: 'turn-start', turnIndex: 1, title: 'Docs' });
+    onEvent({ sessionId: sid, type: 'tool-start', id: 'doc-t1', name: 'write_file', input: { path: 'GUIDE.md' }, diff: { path: 'GUIDE.md', isNew: true, added: 3, removed: 0, hunks: [] } });
+    onEvent({ sessionId: sid, type: 'tool-end', id: 'doc-t1', ok: true, output: 'Wrote GUIDE.md', diff: { path: 'GUIDE.md', isNew: true, added: 3, removed: 0, hunks: [] } });
+  }, docProj);
+
+  await win.waitForSelector('.doc-artifact-card', { state: 'visible', timeout: 5000 });
+  await win.waitForFunction(() => (document.querySelector('.doc-artifact-card .doc-art-title')?.textContent || '').includes('Architecture Guide'), null, { timeout: 5000 });
+  assert.match(await win.textContent('.doc-artifact-card .doc-art-badge'), /Created/);
+
+  // Clicking the Document Card opens #editorPane in rendered Markdown Preview mode
+  await win.click('.doc-artifact-card');
+  await win.waitForSelector('#editorPane:not([hidden])', { state: 'visible', timeout: 10000 });
+  await win.waitForSelector('#edHost .ed-md-preview h1', { state: 'visible', timeout: 10000 });
+  assert.match(await win.textContent('#edHost .ed-md-preview h1'), /Architecture Guide/);
+  assert.match(await win.textContent('#edPos'), /Preview/);
+
+  // Toggle to raw Monaco Code view, then back to Preview
+  await win.click('#edActions button[title*="raw Markdown"]');
+  await win.waitForFunction(() => document.querySelector('#edHost .ed-md-preview')?.style.display === 'none', null, { timeout: 5000 });
+  await win.click('#edActions button[title*="Preview rendered Markdown"]');
+  await win.waitForFunction(() => document.querySelector('#edHost .ed-md-preview')?.style.display !== 'none', null, { timeout: 5000 });
+  await win.click('#edClose');
+});
+
 test('the user data stays in the test folder, and the page logged no errors', async () => {
   assert.ok(!fs.existsSync(path.join(os.homedir(), '.drops', 'ui-test-marker')));
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));

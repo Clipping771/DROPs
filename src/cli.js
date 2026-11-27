@@ -165,7 +165,7 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   const deps = {
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
-    getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || store.getProviderKey(id); },
+    getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || brand.env(`${String(id).toUpperCase()}_API_KEY`) || store.getProviderKey(id); },
     save: () => { if (o.save) { try { fs.writeFileSync(o.save, JSON.stringify(data)); } catch { /* ignore mid-run save error */ } } },
     send: (_id, type, p) => {
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {

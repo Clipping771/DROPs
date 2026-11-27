@@ -179,6 +179,9 @@ function buildExecutionLedger(data = {}) {
   if (data.decisions?.length) {
     lines.push('Key implementation decisions:\n' + data.decisions.slice(-15).map((d) => `- ${d}`).join('\n'));
   }
+  if (data.unresolvedIssues?.length) {
+    lines.push('Unresolved issues:\n' + data.unresolvedIssues.slice(-10).map((u) => `- ${u}`).join('\n'));
+  }
   if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}).`);
   return lines;
 }

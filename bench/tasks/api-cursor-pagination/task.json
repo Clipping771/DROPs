@@ -1,0 +1,5 @@
+{
+  "prompt": "Fix fetchAllPages(fetchPage, { maxItems }) in paginate.js so it yields all pages including the final page, detects repeating cursors (throws), and stops cleanly at maxItems.",
+  "check": "node --test",
+  "category": "api-error-handling"
+}
