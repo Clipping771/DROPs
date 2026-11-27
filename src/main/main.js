@@ -101,7 +101,14 @@ const deps = {
 
 // ---------- scheduled tasks ----------
 const schedule = require('./schedule');
-const scheduleList = () => (store.getSettings().schedules || []).map((s) => ({ ...s, when: schedule.describe(s) }));
+const scheduleList = () => (store.getSettings().schedules || []).map((s) => {
+  try {
+    const norm = schedule.normalize(s, s);
+    return { ...norm, when: schedule.describe(norm) };
+  } catch (e) {
+    return { ...s, enabled: false, invalidReason: e.message, when: schedule.describe(s) };
+  }
+});
 const writeSchedules = (list) => store.setSettings({ schedules: list.map(({ when, ...s }) => s) });
 function saveSchedule(input) {
   return store.withFileLockSync(path.join(app.getPath('userData'), 'settings.json'), () => {
@@ -121,7 +128,8 @@ function deleteSchedule(id) {
   });
 }
 /** Starts one scheduled task in a new session of its project. */
-async function runSchedule(s) {
+async function runSchedule(raw) {
+  const s = schedule.normalize(raw, raw);
   if (!s.projectDir || !fs.existsSync(s.projectDir)) throw new Error('The project folder no longer exists.');
   const data = store.newSession(s.projectDir, {});
   data.title = `Scheduled: ${s.name}`; data.scheduleId = s.id;
@@ -743,16 +751,43 @@ handle('skills:trust', (filePath, sha256) => {
   store.setSettings({ trustedSkillHashes: next });
   return { ok: true };
 });
+function computePlanHash(plan) {
+  if (!plan || typeof plan !== 'object') return '';
+  return require('crypto').createHash('sha256').update(JSON.stringify({
+    goal: plan.goal || '',
+    architecture: plan.architecture || '',
+    files: Array.isArray(plan.files) ? plan.files : [],
+    steps: Array.isArray(plan.steps) ? plan.steps : [],
+    verification: plan.verification || '',
+  })).digest('hex');
+}
 handle('session:approveSpec', (sessionId) => {
   const s = agents.get(sessionId);
   if (s) {
     s.data.specApproved = true;
+    s.data.specApprovedHash = computePlanHash(s.data.plan);
+    s.save();
+    return { ok: true, specApprovedHash: s.data.specApprovedHash };
+  }
+  const d = store.loadSession(sessionId);
+  if (!d) return { error: 'Session not found.' };
+  d.specApproved = true;
+  d.specApprovedHash = computePlanHash(d.plan);
+  store.saveSession(d);
+  return { ok: true, specApprovedHash: d.specApprovedHash };
+});
+handle('session:revokeSpec', (sessionId) => {
+  const s = agents.get(sessionId);
+  if (s) {
+    s.data.specApproved = false;
+    s.data.specApprovedHash = null;
     s.save();
     return { ok: true };
   }
   const d = store.loadSession(sessionId);
   if (!d) return { error: 'Session not found.' };
-  d.specApproved = true;
+  d.specApproved = false;
+  d.specApprovedHash = null;
   store.saveSession(d);
   return { ok: true };
 });

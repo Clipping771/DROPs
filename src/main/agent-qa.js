@@ -159,6 +159,10 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
 /** Runs one check definition. Browser checks use a fresh browser (no leftover login). */
 async function runOneCheck(session, c, reqId, ctx, run) {
   const expect = String(c.expect || '').trim(), expectUrl = String(c.expect_url || '').trim(), forbid = String(c.forbid || '').trim();
+  const mode = session.data?.mode;
+  if (mode === 'plan' || mode === 'review' || session.isSpecLocked?.()) {
+    return { refused: `${session.isSpecLocked?.() ? 'Spec-First' : mode} mode blocks running requirement checks.` };
+  }
   let passed = false, detail = '', check = '';
   try {
     if (c.kind === 'command') {
@@ -172,6 +176,15 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       if ((session.procs.sandbox ? shell.assessCommand(cmd, null) : shell.assessCommand(cmd, session.data.projectDir)).dangerous) return { refused: 'Refused: that command is flagged as dangerous.' };
       if (!session.procs.sandbox && /(?:^|[\s"'=])(?:~|\.\.(?:[\\/]|$)|\/(?:etc|root|home|Users)|[A-Za-z]:[\\/])/i.test(cmd)) {
         return { refused: 'Refused: QA check command cannot reference paths outside the project.' };
+      }
+      const permKey = `qa-cmd:${cmd}`;
+      if (!session.alwaysAllow?.has(permKey)) {
+        if (session.data?.scheduleId) {
+          return { refused: 'Scheduled runs cannot execute unapproved project verification commands.' };
+        }
+        const rPerm = await session.askPermission({ id: `${reqId}:qa`, name: 'check_requirement', input: { command: cmd } }, { kind: 'shell', summary: `Run QA check: ${cmd}` }, false);
+        if (rPerm.decision === 'deny') return { refused: `Denied by user: ${cmd}` };
+        if (rPerm.decision === 'always') session.alwaysAllow?.add(permKey);
       }
       const r = await shell.run(cmd, { cwd: session.data.projectDir, sandbox: session.procs.sandbox, signal: ctx.signal, timeoutMs: 180000 });
       r.output = shell.redact(r.output || '').text;

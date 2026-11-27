@@ -52,9 +52,17 @@ function normalize(input, defaults = {}) {
   if (!s.prompt) throw new Error('A scheduled task needs a prompt: what DROPs should do.');
   if (!s.name) s.name = s.prompt.replace(/\s+/g, ' ').slice(0, 50);
   if (!s.projectDir) throw new Error('A scheduled task needs a project folder.');
-  const resolvedProj = require('path').resolve(String(s.projectDir));
+  const pathMod = require('path');
+  const osMod = require('os');
+  const resolvedProj = pathMod.resolve(String(s.projectDir));
   if (!require('fs').existsSync(resolvedProj) || !require('fs').statSync(resolvedProj).isDirectory()) {
     throw new Error('Scheduled task project folder does not exist.');
+  }
+  const normProj = process.platform === 'win32' ? resolvedProj.toLowerCase() : resolvedProj;
+  const normHome = process.platform === 'win32' ? pathMod.resolve(osMod.homedir()).toLowerCase() : pathMod.resolve(osMod.homedir());
+  const normRoot = process.platform === 'win32' ? pathMod.parse(resolvedProj).root.toLowerCase() : pathMod.parse(resolvedProj).root;
+  if (!input.allowBroadDir && (normProj === normRoot || normProj === normHome)) {
+    throw new Error('Scheduled task project folder cannot be the filesystem root or home directory.');
   }
   s.projectDir = resolvedProj;
   s.repeat = REPEATS.includes(s.repeat) ? s.repeat : 'daily';

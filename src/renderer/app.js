@@ -1386,9 +1386,14 @@ function openPlanModal(v, plan) {
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
   $('.pm-proceed', modal).onclick = async () => {
-    close();
-    await api?.approveSpec?.(v.id).catch(() => {});
+    const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
+    if (res?.error) {
+      toast(`Could not approve spec: ${res.error}`);
+      return;
+    }
     v.data.specApproved = true;
+    v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
+    close();
     if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
   };
@@ -1426,8 +1431,13 @@ function renderPlanArtifact(v, plan) {
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
   $('.pa-proceed', card).onclick = async () => {
-    await api?.approveSpec?.(v.id).catch(() => {});
+    const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
+    if (res?.error) {
+      toast(`Could not approve spec: ${res.error}`);
+      return;
+    }
     v.data.specApproved = true;
+    v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
     if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
   };
@@ -2228,6 +2238,7 @@ function syncPills() {
 }
 const MODES = {
   plan: { label: 'Plan', icon: 'list', desc: 'Read only. Investigates and proposes a plan for you to approve.' },
+  review: { label: 'Review', icon: 'search', desc: 'Read-only code review. Inspects files and runs safe test checks.' },
   spec: { label: 'Spec-First', icon: 'list', desc: 'Requires saving and approving a plan before editing files.' },
   ask: { label: 'Ask', icon: 'shield', desc: 'Asks before every file change and command.' },
   'auto-edit': { label: 'Auto-edit', icon: 'pencil', desc: 'Edits files on its own, asks before commands.' },

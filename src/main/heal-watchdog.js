@@ -13,12 +13,15 @@ class TtlFlagStore {
     this.flags = new Map(); // key -> { enabled: boolean, expiresAt: number, lockedOff: boolean, reason: string }
   }
 
-  /** Enables a canary flag with a strict TTL lease in seconds (default 60s). */
+  /** Atomically claims a canary slot with a strict TTL lease in seconds (default 60s). */
   setCanary(key, ttlSec = 60) {
     const k = String(key || '');
     const cur = this.flags.get(k);
     if (cur?.lockedOff) {
       throw new Error(`Flag "${k}" was rolled back and is locked OFF until human approval.`);
+    }
+    if (cur && cur.enabled && this.now() <= cur.expiresAt) {
+      throw new Error(`Canary "${k}" is already active.`);
     }
     const ttlMs = Math.max(5, Math.min(300, Number(ttlSec) || 60)) * 1000;
     this.flags.set(k, { enabled: true, expiresAt: this.now() + ttlMs, lockedOff: false, reason: 'canary_active' });
@@ -151,17 +154,19 @@ class RedisTtlFlagStore {
   async setCanary(key, ttlSec = 60) {
     const k = String(key || '');
     const sec = Math.max(5, Math.min(300, Number(ttlSec) || 60));
-    const lua = "if redis.call('GET', KEYS[2]) == '1' then return '-LOCKED' end return redis.call('SET', KEYS[1], '1', 'EX', ARGV[1])";
+    const lua = "if redis.call('GET', KEYS[2]) == '1' then return '-LOCKED' end return redis.call('SET', KEYS[1], '1', 'EX', ARGV[1], 'NX')";
     try {
       const res = await this._cmd(['EVAL', lua, '2', k, `${k}:locked`, String(sec)]);
       if (res.value === '-LOCKED') throw new Error(`Flag "${k}" was rolled back and is locked OFF until human approval.`);
+      if (res.value === null) throw new Error(`Canary "${k}" is already active.`);
       return { key: k, enabled: true, ttlSec: sec };
     } catch (e) {
-      if (/locked OFF/i.test(e.message)) throw e;
-      // Fallback for mocks without EVAL: check lock then SET
+      if (/locked OFF|already active/i.test(e.message)) throw e;
+      // Atomic NX fallback for Redis servers/mocks without EVAL
       const locked = await this._cmd(['GET', `${k}:locked`]);
       if (locked.value === '1') throw new Error(`Flag "${k}" was rolled back and is locked OFF until human approval.`);
-      const setRes = await this._cmd(['SET', k, '1', 'EX', String(sec)]);
+      const setRes = await this._cmd(['SET', k, '1', 'EX', String(sec), 'NX']);
+      if (setRes.value === null) throw new Error(`Canary "${k}" is already active.`);
       if (setRes.value !== 'OK') throw new Error(`Redis SET failed for "${k}"`);
       return { key: k, enabled: true, ttlSec: sec };
     }

@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld('drops', {
   healMetrics: invoke('heal:metrics'),
   skillsTrust: invoke('skills:trust'),
   approveSpec: invoke('session:approveSpec'),
+  revokeSpec: invoke('session:revokeSpec'),
   clearActiveRun: invoke('session:clearActiveRun'),
   projectListRoots: invoke('project:listRoots'),
   projectAddExtraRoot: invoke('project:addExtraRoot'),

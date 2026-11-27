@@ -34,10 +34,27 @@ async function status(root) {
 }
 
 function resolveInRepo(root, rel) {
+  const raw = String(rel || '');
+  if (!raw || path.isAbsolute(raw)) {
+    throw new Error(`Path "${rel}" must be a relative path inside the repository root.`);
+  }
   const base = path.resolve(String(root || ''));
-  const target = path.resolve(base, String(rel || ''));
+  const target = path.resolve(base, raw);
   if (target === base || !target.startsWith(base + path.sep)) {
     throw new Error(`Path "${rel}" is outside the repository root.`);
+  }
+  const realBase = fs.existsSync(base) ? fs.realpathSync(base) : base;
+  let probe = target;
+  while (probe && !fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  if (fs.existsSync(probe)) {
+    const realProbe = fs.realpathSync(probe);
+    if (realProbe !== realBase && !realProbe.startsWith(realBase + path.sep)) {
+      throw new Error(`Path "${rel}" escapes the repository root via symlink.`);
+    }
   }
   return { abs: target, rel: path.relative(base, target).replace(/\\/g, '/') };
 }
@@ -362,16 +379,24 @@ async function snapshotBlob(root, tree, rel) {
 }
 /** Blob id the file has now (as git would store it), or null when it does not exist. */
 async function currentBlob(root, rel) {
-  if (!fs.existsSync(path.join(root, rel))) return null;
-  try { return (await git(root, ['hash-object', '--', rel])).trim(); } catch { return null; }
+  const safe = resolveInRepo(root, rel);
+  if (!fs.existsSync(safe.abs)) return null;
+  try { return (await git(root, ['hash-object', '--', safe.rel])).trim(); } catch { return null; }
 }
 /** Puts rel back as it was in the snapshot (deletes it when it was not there). */
 async function restoreFromSnapshot(root, tree, rel) {
-  const abs = path.join(root, rel);
-  const blob = await snapshotBlob(root, tree, rel);
-  if (!blob) { fs.rmSync(abs, { force: true }); return 'deleted'; }
+  const safe = resolveInRepo(root, rel);
+  const abs = safe.abs;
+  const blob = await snapshotBlob(root, tree, safe.rel);
+  if (!blob) {
+    try {
+      if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) fs.unlinkSync(abs);
+      else fs.rmSync(abs, { force: true });
+    } catch { fs.rmSync(abs, { force: true }); }
+    return 'deleted';
+  }
   // --filters applies the checkout conversions (line endings, filters), as `git checkout` would.
-  const buf = await gitEnv(root, ['cat-file', '--filters', `${tree}:${treePath(rel)}`], {}, { encoding: 'buffer' });
+  const buf = await gitEnv(root, ['cat-file', '--filters', `${tree}:${treePath(safe.rel)}`], {}, { encoding: 'buffer' });
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, buf);
   return 'restored';

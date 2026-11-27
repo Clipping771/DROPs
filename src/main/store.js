@@ -479,6 +479,19 @@ function isValidProviderUrl(u) {
   }
 }
 
+const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', 'trustedSkillHashes']);
+const SETTABLE_KEYS = new Set([
+  ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
+  'schedules',
+  'scheduleAnswerMinutes',
+  'completionAudit',
+  'uiCheck',
+  'crossFileGuard',
+  'specPlan',
+  'autoFallback',
+  'autoEscalation',
+]);
+
 function setSettings(patch, enc = {}) {
   const s = getSettingsRaw();
   const {
@@ -486,8 +499,22 @@ function setSettings(patch, enc = {}) {
     apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p, trustedSkillHashes: _t,
     ...rest
   } = patch || {};
+  for (const [k, v] of Object.entries(rest)) {
+    if (!SETTABLE_KEYS.has(k)) {
+      throw new Error(`Disallowed or unknown setting key: "${k}"`);
+    }
+    if (typeof DEFAULTS[k] === 'boolean' && typeof v !== 'boolean') {
+      throw new Error(`Setting "${k}" must be a boolean.`);
+    }
+    if (typeof DEFAULTS[k] === 'number' && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
+      throw new Error(`Setting "${k}" must be a non-negative finite number.`);
+    }
+  }
   if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
     rest.theme = 'dark';
+  }
+  if (rest.mode !== undefined && !['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo'].includes(rest.mode)) {
+    throw new Error(`Invalid default mode: "${rest.mode}"`);
   }
   if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {
     throw new Error('Custom provider base URL must use https:// (or http:// for localhost only).');

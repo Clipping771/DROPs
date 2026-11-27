@@ -68,7 +68,7 @@ window.SettingsUI = (() => {
           <div class="set-card"><div class="set-sub">New sessions</div>
             ${setItem('Default model', 'Used for new sessions. "Auto" picks the cheapest model that fits each request.', '<select class="select" id="setModel"></select>')}
             ${setItem('Default reasoning effort', 'Higher effort thinks longer: better on hard problems, slower and more expensive.', selectOf('setEffort', S.info.efforts.map((e) => [e, e])))}
-            ${setItem('Default permission mode', 'Plan: read only. Ask: approve every change. Auto-edit: edits apply, commands ask. Full auto: everything runs, destructive commands still ask.', selectOf('setMode', [['plan', 'Plan'], ['spec', 'Spec-First'], ['ask', 'Ask'], ['auto-edit', 'Auto-edit'], ['yolo', 'Full auto']]))}
+            ${setItem('Default permission mode', 'Plan: read only. Review: read-only review. Spec-First: approve plan before edits. Ask: approve every change. Auto-edit: edits apply, commands ask. Full auto: everything runs, destructive commands still ask.', selectOf('setMode', [['plan', 'Plan'], ['review', 'Review'], ['spec', 'Spec-First'], ['ask', 'Ask'], ['auto-edit', 'Auto-edit'], ['yolo', 'Full auto']]))}
           </div>
           <div class="set-card"><div class="set-sub">Behaviour</div>
             ${setItem('Open the last project on startup', 'Reopen the folder you worked in last time.', tgl('setRestore'))}

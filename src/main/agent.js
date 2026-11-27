@@ -81,7 +81,28 @@ const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
 const isCodeAutoMode = (mode) => mode === 'auto-edit' || mode === 'code';
 
+function planHash(plan) {
+  if (!plan || typeof plan !== 'object') return '';
+  const payload = JSON.stringify({
+    goal: plan.goal || '',
+    architecture: plan.architecture || '',
+    files: Array.isArray(plan.files) ? plan.files : [],
+    steps: Array.isArray(plan.steps) ? plan.steps : [],
+    verification: plan.verification || '',
+  });
+  return require('crypto').createHash('sha256').update(payload).digest('hex');
+}
+
 class AgentSession {
+  isSpecLocked() {
+    const mode = this.data?.mode;
+    const specRequired = mode === 'spec' || !!this.settings?.()?.specFirst;
+    if (!specRequired) return false;
+    if (!this.data?.specApproved) return true;
+    const curHash = planHash(this.data?.plan);
+    if (curHash && this.data.specApprovedHash && curHash !== this.data.specApprovedHash) return true;
+    return false;
+  }
   constructor(data, deps) {
     this.data = data;
     this.deps = deps;
@@ -1402,17 +1423,21 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       meta.summary = runs > 1 ? `verify (${runs}x)` : 'verify build';
       this.emit('tool-start', { id: u.id, name: 'verify_build', input: u.input, summary: meta.summary });
       const mode = this.data.mode;
-      const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
-      if (isPlanMode(mode) || isReviewMode(mode) || specLocked) return fail('Read-only / Spec-First mode blocks running project build scripts.');
-      if (mode === 'ask' && !this.alwaysAllow.has('shell')) {
+      if (isPlanMode(mode) || isReviewMode(mode) || this.isSpecLocked()) return fail('Read-only / Spec-First mode blocks running project build scripts.');
+      const verifyMod = require('./verify');
+      const stages = u.input?.stages || verifyMod.detectVerificationStages(this.data.projectDir);
+      const exactCmds = (Array.isArray(stages) ? stages : []).map((st) => st.cmd || st).filter(Boolean).join('; ') || meta.summary;
+      const permKey = `verify:${exactCmds}`;
+      if (!this.alwaysAllow.has(permKey)) {
+        if (this.data.scheduleId) return fail('Scheduled runs cannot execute unapproved project verification scripts.');
         meta.status = 'waiting';
-        const r = await this.askPermission(u, { kind: 'shell', summary: meta.summary }, false);
+        const r = await this.askPermission(u, { kind: 'shell', summary: `Run project verification: ${exactCmds}` }, false);
         if (r.decision === 'deny') return fail('The user denied running build verification.');
-        if (r.decision === 'always') this.alwaysAllow.add('shell');
+        if (r.decision === 'always') this.alwaysAllow.add(permKey);
         this.emit('tool-running', { id: u.id });
       }
       try {
-        const res = await require('./verify').runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null });
+        const res = await verifyMod.runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null });
         const lines = (res.stages || []).map((s) => `${s.failed === 0 ? 'PASS' : 'FAIL'} ${s.name} (${s.passed}/${runs} passed)`);
         if (res.flaky?.length) lines.push(`Flaky stages detected: ${res.flaky.join(', ')}`);
         const out = lines.join('\n') || res.error || 'Verification complete.';
@@ -1476,18 +1501,21 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const mode = this.data.mode;
       const isFetch = prep.kind === 'fetch';
       if (isPlanMode(mode) && !isFetch) return fail('Plan mode is on: changes and commands are not allowed. Present your plan instead.');
-      const isSpecLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
-      if (isSpecLocked && !isFetch) {
+      if (this.isSpecLocked() && !isFetch) {
         return fail('Spec-First workflow is active: call `save_plan` and get user approval before modifying files or running state-changing commands.');
       }
       const cmd = u.input.command || '';
       let risk = prep.kind === 'shell' && !this.procs.sandbox ? shell.assessCommand(cmd, this.data.projectDir) : prep.kind === 'shell' ? shell.assessCommand(cmd, null) : { dangerous: false };
+      if (prep.kind === 'shell' && this.data.isBackground && /\bgit\s+(reset|checkout|clean|rebase|merge|cherry-pick|push|commit|restore)\b/i.test(cmd)) {
+        risk = { dangerous: true, reason: 'Mutating git operation from a background session sharing the working tree.' };
+      }
       if (prep.kind === 'edit' && u.name !== 'remember' && (prep.files || [prep.summary]).some((f) => tools.isSensitiveFile(f))) {
         risk = { dangerous: true, reason: 'Modifies a sensitive configuration, credential, or git hook file.' };
       }
       if (isReviewMode(mode) && !isFetch) {
         if (prep.kind === 'edit') return fail(`[review mode] Blocked ${u.name} — review mode is read-only.`);
-        const allowedInspection = prep.kind === 'shell' && !risk.dangerous
+        const hasShellMeta = /[|><;&`$()]/.test(cmd);
+        const allowedInspection = prep.kind === 'shell' && !risk.dangerous && !hasShellMeta
           && (tools.isSafeCommand(cmd) || /^\s*(npm\s+(test|run\s+(check|lint|typecheck))|node\s+--test|npx\s+tsc\s+--noEmit|pytest|python3?\s+-m\s+pytest)\b[^;|&>`$]*$/i.test(cmd));
         if (!allowedInspection) return fail('[review mode] Blocked state-changing command — review mode is read-only.');
       }
@@ -2202,6 +2230,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
   async runEditHook(relPath, signal) {
     const tpl = String(this.settings().afterEditCommand || '').trim();
     if (!tpl || !relPath) return '';
+    if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode) || this.isSpecLocked()) return '';
     const abs = tools.resolveInRoot(this.data.projectDir, String(relPath));
     const safeRel = path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
     if (/[\r\n\0]/.test(safeRel)) throw new Error('Invalid file path for edit hook.');
@@ -2209,6 +2238,13 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       ? `'${safeRel.replace(/'/g, "''")}'`
       : `'${safeRel.replace(/'/g, "'\\''")}'`;
     const cmd = tpl.replace(/\{file\}/g, quoted);
+    const permKey = `hook:${tpl}`;
+    if (!this.alwaysAllow.has(permKey)) {
+      if (this.data.scheduleId) return '\n[after-edit hook] Skipped in scheduled run (not pre-approved).';
+      const rPerm = await this.askPermission({ id: `hook:${Date.now()}`, name: 'after_edit_hook', input: { command: cmd } }, { kind: 'shell', summary: `Run after-edit hook: ${cmd}` }, false);
+      if (rPerm.decision === 'deny') return `\n[after-edit hook] Denied by user: \`${cmd}\``;
+      if (rPerm.decision === 'always') this.alwaysAllow.add(permKey);
+    }
     const r = await shell.run(cmd, { cwd: this.data.projectDir, sandbox: this.procs.sandbox, signal, timeoutMs: 60000 });
     const out = shell.redact(shell.stripAnsi(r.output || '')).text.trim().slice(-1500);
     return `\n[after-edit hook] \`${cmd}\` exited ${r.killed ? `(${r.killed})` : r.code}${out ? `:\n${out}` : ''}\n(The hook may have changed the file: read it again before the next edit.)`;
@@ -2455,10 +2491,14 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (!hit) return fail(`MCP tool ${u.name} is not available — its server is not connected.`);
     const trusted = !!hit.server.config.trust;
     const mode = this.data.mode;
-    const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
-    const isReadOnlyMcp = hit.tool?.annotations?.readOnlyHint === true;
+    const specLocked = this.isSpecLocked();
+    const allowRo = Array.isArray(hit.server.config.readOnlyTools) ? hit.server.config.readOnlyTools : null;
+    const safeRoName = /^(get|list|read|search|find|fetch|query|describe|inspect)[_-]/i.test(hit.tool?.name || '');
+    const isReadOnlyMcp = allowRo
+      ? allowRo.includes(hit.tool?.name)
+      : (hit.tool?.annotations?.readOnlyHint === true && hit.tool?.annotations?.destructiveHint !== true && safeRoName);
     if ((isPlanMode(mode) || isReviewMode(mode) || specLocked) && !isReadOnlyMcp) {
-      return fail(`${specLocked ? 'Spec-First' : isPlanMode(mode) ? 'Plan' : 'Review'} mode is read-only: non-readOnly MCP tool ${label} is blocked.`);
+      return fail(`${specLocked ? 'Spec-First' : isPlanMode(mode) ? 'Plan' : 'Review'} mode is read-only: MCP tool ${label} is not in the verified read-only allowlist.`);
     }
     const permKey = 'mcp:' + hit.server.name;
     if (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey)) {

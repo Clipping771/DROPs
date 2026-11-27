@@ -204,8 +204,27 @@ function killTree(child) {
   } catch { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } }
 }
 
+const projectLocks = new Map();
+async function withProjectLock(cwd, fn) {
+  if (!cwd) return fn();
+  let key;
+  try { key = require('fs').realpathSync(cwd); } catch { key = require('path').resolve(String(cwd)); }
+  const prev = projectLocks.get(key) || Promise.resolve();
+  let release;
+  const next = new Promise((r) => { release = r; });
+  projectLocks.set(key, next);
+  try {
+    await prev.catch(() => {});
+    return await fn();
+  } finally {
+    release();
+    if (projectLocks.get(key) === next) projectLocks.delete(key);
+  }
+}
+
 // Runs a command to completion with timeout/abort, streaming output.
 async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutMs = 120000, onChunk = undefined, env = undefined }) {
+  return withProjectLock(cwd, async () => {
   let child;
   try { child = await spawnShell(cmd, { cwd, sandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
@@ -220,6 +239,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
     const done = (code) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve({ code, output, killed }); };
     child.on('close', (code) => done(code ?? -1));
     child.on('error', (e) => { output += String(e); done(-1); });
+  });
   });
 }
 
@@ -455,4 +475,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

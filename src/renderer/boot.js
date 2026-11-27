@@ -300,7 +300,7 @@ async function init() {
     const ae = document.activeElement;
     if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
     e.preventDefault();
-    const modes = ['plan', 'ask', 'auto-edit', 'spec', 'yolo'];
+    const modes = ['plan', 'review', 'ask', 'auto-edit', 'spec', 'yolo'];
     setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]);
     persistOpts();
   });
