@@ -72,10 +72,10 @@ async function reviseQaCheck(session, req, dispute, model) {
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const a = text.indexOf('{'), b = text.lastIndexOf('}');
   let out; try { out = JSON.parse(text.slice(a, b + 1)); } catch { throw new Error('the QA reply was not valid JSON'); }
-  req.qaRevised = true;
   const c = out.check || {};
   const valid = out.decision === 'revise' && ['browser', 'http'].includes(c.kind) && String(c.expect || '').trim()
     && (c.kind === 'http' ? /^http:\/\/localhost:\d+\//.test(String(c.url || '')) : Array.isArray(c.steps) && c.steps.length && c.steps.every((st) => st && typeof st.action === 'string'));
+  if (out.decision === 'keep' || valid) req.qaRevised = true;
   if (valid) req.qa = c.kind === 'browser' ? { kind: 'browser', steps: c.steps.slice(0, 25), expect: String(c.expect).slice(0, 200) } : { kind: 'http', url: c.url, method: c.method || 'GET', body: c.body, expect: String(c.expect).slice(0, 200) };
   session.emit('notice', { message: `QA agent ${valid ? 'revised' : 'kept'} its check for ${req.id}: ${String(out.reason || '').slice(0, 160)}` });
   session.save();
@@ -170,7 +170,11 @@ async function runOneCheck(session, c, reqId, ctx, run) {
         return { refused: 'That command does not exercise the requirement. Use a test (npm test -- <name>, a script that calls the code) or add `expect` text that only the working feature prints.' };
       }
       if ((session.procs.sandbox ? shell.assessCommand(cmd, null) : shell.assessCommand(cmd, session.data.projectDir)).dangerous) return { refused: 'Refused: that command is flagged as dangerous.' };
+      if (!session.procs.sandbox && /(?:^|[\s"'=])(?:~|\.\.(?:[\\/]|$)|\/(?:etc|root|home|Users)|[A-Za-z]:[\\/])/i.test(cmd)) {
+        return { refused: 'Refused: QA check command cannot reference paths outside the project.' };
+      }
       const r = await shell.run(cmd, { cwd: session.data.projectDir, sandbox: session.procs.sandbox, signal: ctx.signal, timeoutMs: 180000 });
+      r.output = shell.redact(r.output || '').text;
       const out = shell.redact(shell.stripAnsi(r.output || '')).text;
       const found = !expect || out.includes(expect);
       passed = r.code === 0 && found;
@@ -208,7 +212,8 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const wantStatus = Number(c.expect_status) || 0;
       if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(url) || (!expect && !wantStatus)) return { refused: 'kind=http needs a local URL of the running app (http://localhost:<port>/…) and `expect` text (or `expect_status`).' };
       const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: c.body ? { 'content-type': 'application/json' } : {}, body: c.body ? (typeof c.body === 'string' ? c.body : JSON.stringify(c.body)) : undefined, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
-      const body = await res.text();
+      const rawBody = await res.text();
+      const body = rawBody.length > 524_288 ? rawBody.slice(0, 524_288) : rawBody;
       const okText = !expect || body.includes(expect);
       const okStatus = wantStatus ? res.status === wantStatus : (res.ok || (c.negative && res.status >= 300));
       const okForbid = !forbid || !body.includes(forbid);

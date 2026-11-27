@@ -62,7 +62,7 @@ const PERSONAS = [
  */
 async function runUserSwarm(url, { driver = null, personas = null, projectDir = '' } = {}) {
   const targetUrl = String(url || '').trim();
-  if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\b/i.test(targetUrl)) {
+  if (!/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(targetUrl)) {
     throw new Error('Synthetic User Swarm only targets local http://localhost or http://127.0.0.1 URLs.');
   }
 

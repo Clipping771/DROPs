@@ -14,7 +14,12 @@ const Editor = (() => {
   let hoverRegistered = false;
   let aiSeq = 0;
 
-  const projSlug = () => String(S.project || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(-48);
+  const projSlug = () => {
+    const raw = String(S.project || 'default');
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(-32) + '_' + (h >>> 0).toString(36);
+  };
 
   function load() {
     if (monacoP) return monacoP;
@@ -51,11 +56,13 @@ const Editor = (() => {
         });
         if (!ghostRegistered && typeof monaco.languages?.registerInlineCompletionsProvider === 'function') {
           ghostRegistered = true;
+          let ghostSeq = 0;
           monaco.languages.registerInlineCompletionsProvider('*', {
             provideInlineCompletions: async (model, position, _ctx, token) => {
               if (!ghostOn || !api.editorComplete) return { items: [] };
+              const seq = ++ghostSeq;
               await new Promise((r) => setTimeout(r, 450));
-              if (token?.isCancellationRequested) return { items: [] };
+              if (seq !== ghostSeq || token?.isCancellationRequested) return { items: [] };
               const full = model.getValue();
               const off = model.getOffsetAt(position);
               const text = await api.editorComplete({
@@ -64,7 +71,7 @@ const Editor = (() => {
                 suffix: full.slice(off, off + 500),
                 model: currentOpts?.().model,
               }).catch(() => '');
-              if (!text || token?.isCancellationRequested) return { items: [] };
+              if (!text || seq !== ghostSeq || token?.isCancellationRequested) return { items: [] };
               return { items: [{ insertText: text, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] };
             },
             freeInlineCompletions: () => {},
@@ -248,7 +255,9 @@ const Editor = (() => {
     addOpt('Copy relative path', false, () => { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); });
     addOpt('Open in default app', false, () => api.openPath(S.project, t.rel));
     moreBtn.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
-    document.addEventListener('click', () => { if (!menu.hidden) menu.hidden = true; }, { once: false });
+    if (window._edMenuDocClick) document.removeEventListener('click', window._edMenuDocClick);
+    window._edMenuDocClick = () => { if (!menu.hidden) menu.hidden = true; };
+    document.addEventListener('click', window._edMenuDocClick, { once: false });
     moreWrap.append(moreBtn, menu);
     acts.append(moreWrap);
     updateCursorPos();
@@ -629,12 +638,17 @@ const Editor = (() => {
     rev.id = 'edAiReview';
     rev.innerHTML = `<span class="grow">Inline AI edit applied <span class="mono">(<span class="add-n">+${Number(deltaInfo.added) || 0}</span> <span class="del-n">−${Number(deltaInfo.removed) || 0}</span> lines)</span></span><button type="button" class="btn sm ghost ed-ai-reject">Reject (Esc)</button><button type="button" class="btn sm primary ed-ai-accept">Accept</button>`;
     const targetTab = active;
+    const aiAppliedText = targetTab?.model ? targetTab.model.getValue() : null;
     const finish = (keep) => {
       document.removeEventListener('keydown', onKey, true);
       rev.remove();
       if (!keep && targetTab && targetTab.model && editor) {
-        editor.executeEdits('inline-ai-revert', [{ range: targetTab.model.getFullModelRange(), text: prevFullText, forceMoveMarkers: true }]);
-        toast('Inline AI edit reverted');
+        if (aiAppliedText !== null && targetTab.model.getValue() !== aiAppliedText) {
+          toast('You edited this file after the AI edit — use Undo (Ctrl+Z) to revert selectively');
+        } else {
+          editor.executeEdits('inline-ai-revert', [{ range: targetTab.model.getFullModelRange(), text: prevFullText, forceMoveMarkers: true }]);
+          toast('Inline AI edit reverted');
+        }
       }
       editor?.focus();
     };

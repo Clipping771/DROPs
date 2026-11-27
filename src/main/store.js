@@ -25,8 +25,26 @@ const DEFAULTS = {
   qaAgent: true,
   computerUse: true,
   updateCheck: true,
+  runInBackground: false,
+  evidenceCheck: true,
+  shellCheckpoints: true,
+  lessons: true,
   compactAt: 180000,
   maxSteps: 250,
+  // behaviour & appearance
+  restoreLastProject: false,
+  notifyApproval: true,
+  sendKey: 'enter',
+  chatSize: 'default',
+  chatWidth: 'standard',
+  density: 'comfortable',
+  accent: 'blue',
+  // safety & hooks
+  hooks: '',
+  afterEditCommand: '',
+  allowCommands: '',
+  denyCommands: '',
+  languageMigrated: false,
   // models & routing
   autoProvider: 'auto',
   cheapSubagents: true,
@@ -201,9 +219,13 @@ function getSettings() {
   // Without an OS key store (e.g. Linux with no keyring) keys are encrypted with a local key file instead
   // ("loc:"); legacy "raw:" values are plain base64. Either way the UI says the OS key store was not used.
   const stored = [apiKeyEnc, geminiKeyEnc, ...Object.values(providerKeysEnc || {})].filter(Boolean);
-  const keyStoreAvailable = safeStorage ? asyncKeyStore !== false : true;
+  const keyStoreAvailable = !!(safeStorage && (asyncKeyStore !== null ? asyncKeyStore : safeStorage.isEncryptionAvailable?.()));
   return {
-    ...pub, keyStoreAvailable, plainKeysSaved: stored.some((k) => String(k).startsWith('raw:') || String(k).startsWith('loc:')), plainKeyFile: plainKeyFile(), hasAnthropic, hasGemini, providers, hasKey: hasAnthropic || hasGemini || anyOai,
+    ...pub,
+    keyStoreAvailable,
+    plainKeysSaved: stored.some((k) => String(k).startsWith('raw:')),
+    localFallbackSaved: stored.some((k) => String(k).startsWith('loc:')),
+    plainKeyFile: plainKeyFile(), hasAnthropic, hasGemini, providers, hasKey: hasAnthropic || hasGemini || anyOai,
     keyFromEnv: !apiKeyEnc && !!process.env.ANTHROPIC_API_KEY,
     geminiFromEnv: !geminiKeyEnc && !!geminiEnv(),
   };
@@ -362,7 +384,12 @@ async function init() {
         if (fresh.providerKeysEnc[id] === prev) { fresh.providerKeysEnc[id] = next; apply = true; }
       }
     }
-    if (apply) writeSettingsFile(fresh);
+    if (apply) {
+      writeSettingsFile(fresh);
+      if (legacy && providerUpdates?.openrouter) {
+        try { fs.rmSync(legacy, { force: true }); } catch { /* ignore */ }
+      }
+    }
   }
 }
 /** The plain-text OpenRouter key file, when it exists. */
@@ -437,9 +464,41 @@ const decryptRaw = (enc) => {
     return null;
   } catch { return null; }
 };
+function isValidProviderUrl(u) {
+  if (!u) return true;
+  try {
+    const parsed = new URL(String(u));
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:') {
+      const h = parsed.hostname.toLowerCase();
+      return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function setSettings(patch, enc = {}) {
   const s = getSettingsRaw();
-  const { apiKey, geminiKey, providerKeys, ...rest } = patch;
+  const {
+    apiKey, geminiKey, providerKeys,
+    apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p, trustedSkillHashes: _t,
+    ...rest
+  } = patch || {};
+  if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
+    rest.theme = 'dark';
+  }
+  if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {
+    throw new Error('Custom provider base URL must use https:// (or http:// for localhost only).');
+  }
+  if (Array.isArray(rest.customProviders)) {
+    for (const cp of rest.customProviders) {
+      if (cp?.baseURL && !isValidProviderUrl(cp.baseURL)) {
+        throw new Error(`Provider "${cp.label || cp.id}" base URL must use https:// (or http:// for localhost only).`);
+      }
+    }
+  }
   Object.assign(s, rest);
   if (providerKeys) {
     s.providerKeysEnc = { ...(s.providerKeysEnc || {}) };

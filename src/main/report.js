@@ -177,16 +177,20 @@ function validateImportedSession(raw) {
     const blocks = m.content.map((b) => {
       if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error(`Invalid content block in message ${idx}.`);
       if (b.type === 'text') return { type: 'text', text: typeof b.text === 'string' ? b.text.slice(0, 500000) : String(b.text ?? '') };
-      if (b.type === 'tool_use') return {
-        type: 'tool_use',
-        id: typeof b.id === 'string' ? b.id.slice(0, 128) : '',
-        name: typeof b.name === 'string' ? b.name.slice(0, 128) : '',
-        input: b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {},
-      };
+      if (b.type === 'tool_use') {
+        const rawIn = b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {};
+        const inStr = JSON.stringify(rawIn);
+        return {
+          type: 'tool_use',
+          id: typeof b.id === 'string' ? b.id.slice(0, 128) : '',
+          name: typeof b.name === 'string' ? b.name.slice(0, 128) : '',
+          input: inStr.length > 100_000 ? { _truncated: inStr.slice(0, 100_000) } : rawIn,
+        };
+      }
       if (b.type === 'tool_result') return {
         type: 'tool_result',
         tool_use_id: typeof b.tool_use_id === 'string' ? b.tool_use_id.slice(0, 128) : '',
-        content: typeof b.content === 'string' ? b.content.slice(0, 500000) : Array.isArray(b.content) ? b.content.filter((c) => c?.type === 'text').map((c) => ({ type: 'text', text: String(c.text ?? '') })) : '',
+        content: typeof b.content === 'string' ? b.content.slice(0, 500000) : Array.isArray(b.content) ? b.content.slice(0, 50).filter((c) => c?.type === 'text').map((c) => ({ type: 'text', text: String(c.text ?? '').slice(0, 100_000) })) : '',
         ...(b.is_error ? { is_error: true } : {}),
       };
       throw new Error(`Unsupported block type in imported message ${idx}: ${String(b.type)}`);

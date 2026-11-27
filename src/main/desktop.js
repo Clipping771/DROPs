@@ -169,6 +169,9 @@ class Helper {
   async call(op, args = {}, timeout = 30_000) {
     await this.start();
     if (process.platform !== 'win32') return this.unixCall(op, args, timeout);
+    if (!this.proc || this.proc.exitCode !== null || this.proc.killed) {
+      throw new Error('The desktop helper is not running.');
+    }
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { this.wait.delete(id); reject(new Error(`Desktop step "${op}" timed out.`)); }, timeout);
@@ -224,7 +227,9 @@ class Helper {
       for (const id of ids) {
         const title = await runCmd('xdotool', ['getwindowname', id]).catch(() => '');
         const pid = Number(await runCmd('xdotool', ['getwindowpid', id]).catch(() => 0)) || 0;
-        if (title) windows.push({ hwnd: Number(id), pid, process: title.split(' ')[0], title, rect: [0, 0, 1280, 800] });
+        let proc = '';
+        if (pid) { try { proc = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch { /* ignore */ } }
+        if (title) windows.push({ hwnd: Number(id), pid, process: proc || title.split(' ')[0], title, rect: [0, 0, 1280, 800] });
       }
       return { ok: true, windows };
     }
@@ -450,15 +455,16 @@ class Desktop {
     if (!app) throw new Stop('Say which app to open, e.g. {"action":"open","app":"notepad"}.');
     const base = norm(path.basename(app));
     if (BLOCKED.has(base)) throw new Stop(`${base} is a system or security program: DROPs never controls it.`);
-    if (!(await this.gate.approveApp(base, isBrowser(base) ? 'This is your real web browser, with your sign-ins. For web pages the browser tool is safer.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
+    const appArgs = String(input.args || '').trim();
+    const approveLabel = appArgs ? `${base} (args: ${appArgs.slice(0, 80)})` : base;
+    if (!(await this.gate.approveApp(approveLabel, isBrowser(base) ? 'This is your real web browser, with your sign-ins. For web pages the browser tool is safer.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
     const before = new Set((await this.windows()).map((w) => w.hwnd));
-    const r = await this.h.call('launch', { app, args: input.args || '' });
+    const r = await this.h.call('launch', { app, args: appArgs });
     let found = null;
     for (let i = 0; i < 40 && !found; i++) {
       await new Promise((res) => setTimeout(res, 400));
       const ws = await this.windows();
-      found = ws.find((w) => w.pid === r.pid) || ws.find((w) => !before.has(w.hwnd) && (norm(w.process) === base || norm(w.process).includes(base) || base.includes(norm(w.process))))
-        || (i > 10 && ws.find((w) => !before.has(w.hwnd) && !this.refuseReason(w)));
+      found = ws.find((w) => w.pid === r.pid) || ws.find((w) => !before.has(w.hwnd) && (norm(w.process) === base || norm(w.process).includes(base) || base.includes(norm(w.process))));
     }
     if (!found) throw new Stop(`${app} was started but no window showed up. Use action "windows" to look.`);
     const why = this.refuseReason(found); if (why) throw new Stop(why);
@@ -584,7 +590,11 @@ class Desktop {
   async after(did, before) {
     await new Promise((r) => setTimeout(r, 350));
     let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
-    const now = await this.hash();
+    let now = await this.hash();
+    if (before && now && before === now) {
+      await new Promise((r) => setTimeout(r, 350));
+      now = await this.hash();
+    }
     await this.frame(did);
     const st = await this.h.call('state', { consumeEsc: false }).catch(() => null);
     const fg = st?.foreground;

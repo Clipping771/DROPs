@@ -1,7 +1,6 @@
 // @ts-check
 // Evidence-based completion helpers and spec parsing for AgentSession.
 const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
@@ -67,7 +66,7 @@ function specFacts(doc) {
 function factsText(f) {
   return [
     `Base URL: ${f.base}`,
-    `Demo accounts named in the specification: ${f.accounts.length ? f.accounts.map((a) => `${a.email}${a.password ? ` / ${a.password}` : ''}`).join('; ') : 'none (sign up a new account where one is needed)'}`,
+    `Demo accounts named in the specification: ${f.accounts.length ? f.accounts.map((a) => `${a.email}${a.password ? ` / ${/@(?:example|test|local|localhost)\b|\.(?:test|example|local)$/i.test(a.email) ? a.password : '[redacted]'}` : ''}`).join('; ') : 'none (sign up a new account where one is needed)'}`,
     `Routes named: ${f.routes.join(', ') || 'none'}`,
     `Test ids named: ${f.testIds.join(', ') || 'none (use labels and visible text)'}`,
   ].join('\n');
@@ -86,7 +85,7 @@ function specRequirements(root, task) {
   const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
   for (const n of names) {
     let doc;
-    try { doc = fs.readFileSync(path.resolve(root, n), 'utf8'); } catch { continue; }
+    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
     const fr = [...doc.matchAll(/^\|\s*(FR-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
     if (fr.length >= 4) return Object.assign(fr, { doc });
   }
@@ -127,7 +126,7 @@ function specPlanNote(root, task) {
   const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
   for (const n of names) {
     let doc;
-    try { doc = fs.readFileSync(path.resolve(root, n), 'utf8'); } catch { continue; }
+    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
     const reqs = [...doc.matchAll(/^\|\s*((?:FR|NFR)-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
     const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
     const fr = reqs.filter((r) => r.id.startsWith('FR'));

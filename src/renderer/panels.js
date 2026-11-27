@@ -197,7 +197,10 @@ const Panels = (() => {
     const autoBtn = $('#sideAutomationsBtn');
     if (autoBtn && !autoBtn.dataset.bound) {
       autoBtn.dataset.bound = '1';
-      autoBtn.onclick = () => Panels.openSettings?.('schedule');
+      autoBtn.onclick = () => {
+        document.body.classList.add('details-open');
+        document.querySelector('#inspTabs button[data-tab="tasks"]')?.click();
+      };
     }
     const custBtn = $('#sideCustomizationsBtn');
     if (custBtn && !custBtn.dataset.bound) {
@@ -342,7 +345,13 @@ const Panels = (() => {
       ch.innerHTML = `<span class="grow">Conversations</span><button type="button" class="icon-btn" title="New conversation">${icon('plus', 'xs')}</button>`;
       $('button', ch).onclick = () => newSession();
       frag.appendChild(ch);
-      for (const s of loose.slice(0, 10)) appendSessionRow(s);
+      const showLooseAll = expanded.has('__loose__');
+      for (const s of loose.slice(0, showLooseAll ? loose.length : 10)) appendSessionRow(s);
+      if (loose.length > 10 && !showLooseAll) {
+        const more = h('button', 'more-btn', `Show all ${loose.length} conversations`);
+        more.onclick = () => { expanded.add('__loose__'); renderSessions(false); };
+        frag.appendChild(more);
+      }
     }
     list.replaceChildren(frag);
     for (const vLive of S.views.values()) markSession(vLive);
@@ -414,6 +423,7 @@ const Panels = (() => {
     if (seq !== treeSeq) return;
     const t = $('#tree'); t.innerHTML = '';
     if (!res.length) { t.appendChild(h('div', 'empty', 'No matching files.')); return; }
+    if (res.length > 100) t.appendChild(h('div', 'muted', `Showing 100 of ${res.length} matches`));
     for (const rel of res.slice(0, 100)) {
       const row = h('div', 'row tree-row');
       row.dataset.rel = rel;
@@ -1385,11 +1395,20 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           <div class="task-progress-bar"><div style="width:${Math.max(5, t.progress?.percent || 0)}%"></div></div>
           <div class="task-meta"><small></small></div>
           <div class="task-actions">
+            ${t.session_id && t.session_id !== S.current ? '<button class="btn sm ghost btn-open-task">Open</button><button class="btn sm ghost btn-fg-task">Foreground</button>' : ''}
             <button class="btn sm btn-cancel-task">Stop</button>
           </div>
         `;
         $('.task-title', card).textContent = t.title || t.prompt?.slice(0, 60);
         $('small', card).textContent = `Step ${t.progress?.step || 0}/${t.progress?.maxSteps || 250} · ${t.progress?.currentAction || 'Running'}`;
+        const openBtn = $('.btn-open-task', card);
+        if (openBtn) openBtn.onclick = () => { if (typeof openSession === 'function') openSession(t.session_id); };
+        const fgBtn = $('.btn-fg-task', card);
+        if (fgBtn) fgBtn.onclick = async () => {
+          await api.bringToForeground?.(t.session_id);
+          if (typeof openSession === 'function') openSession(t.session_id);
+          renderTasks();
+        };
         $('.btn-cancel-task', card).onclick = async () => {
           if (!(await confirmBox('Cancel this running task?', 'This will stop the agent and any active processes for this task. The task will be marked cancelled.', 'Cancel Task'))) return;
           await api.taskCancel(t.task_id);
@@ -1436,7 +1455,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       head.innerHTML = '<span>Recent</span>';
       const clr = h('button', 'btn ghost sm', 'Clear');
       clr.onclick = async () => {
-        await api.taskClear?.(S.current || null);
+        if (typeof api.taskClear !== 'function') { toast('Task clearing is not available'); return; }
+        await api.taskClear(S.current || null);
         toast('Recent tasks cleared');
         renderTasks();
       };
@@ -1627,24 +1647,26 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const UI = window.DROPsUI;
       if (!UI?.DiffView) return;
       try {
-        const [baseText, curText] = await Promise.all([
-          api.baseline(v.id, file).catch(() => ''),
-          S.project ? api.readFile(S.project, file).catch(() => '') : Promise.resolve(''),
+        const [baseRes, curRes] = await Promise.all([
+          api.baseline(v.id, file).catch(() => ({ content: '' })),
+          S.project ? api.readFile(S.project, file).catch(() => ({ content: '' })) : Promise.resolve({ content: '' }),
         ]);
-        const bLines = String(baseText || '').split(/\r?\n/);
-        const cLines = String(curText || '').split(/\r?\n/);
+        const baseStr = typeof baseRes === 'string' ? baseRes : (baseRes?.content ?? '');
+        const curStr = typeof curRes === 'string' ? curRes : (curRes?.content ?? '');
         const diffLines = [];
-        const max = Math.max(bLines.length, cLines.length);
-        for (let i = 0; i < max && diffLines.length < 180; i++) {
-          const bl = bLines[i], cl = cLines[i];
-          if (bl === cl) {
-            if (diffLines.length && diffLines[diffLines.length - 1].type !== 'ctx') diffLines.push({ ln: i + 1, type: 'ctx', text: cl || '' });
-          } else {
-            if (bl !== undefined) diffLines.push({ ln: i + 1, type: 'del', text: bl });
-            if (cl !== undefined) diffLines.push({ ln: i + 1, type: 'add', text: cl });
+        let truncated = false;
+        if (window.DiffHunks?.computeHunks) {
+          const hunks = window.DiffHunks.computeHunks(baseStr, curStr);
+          for (const hk of hunks) {
+            for (const ln of hk.lines || []) {
+              if (diffLines.length >= 180) { truncated = true; break; }
+              diffLines.push({ ln: ln.modLine || ln.origLine || 1, type: ln.type === 'add' ? 'add' : ln.type === 'del' ? 'del' : 'ctx', text: ln.text || '' });
+            }
+            if (truncated) break;
           }
         }
-        diffPane.appendChild(UI.DiffView({ lines: diffLines.length ? diffLines : [{ ln: 1, type: 'ctx', text: '(empty diff)' }] }));
+        diffPane.appendChild(UI.DiffView({ lines: diffLines.length ? diffLines : [{ ln: 1, type: 'ctx', text: '(no diff)' }] }));
+        if (truncated) diffPane.appendChild(h('div', 'muted', 'Showing first 180 diff lines — open file in editor for full diff.'));
       } catch {
         diffPane.appendChild(h('div', 'empty', 'Could not load diff.'));
       }
@@ -1663,25 +1685,6 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     });
     if (keys.length) loadDiffFor(keys[0]);
     return;
-  }
-  function _unusedChangesRows(v, ch, keys, box) {
-    for (const k of keys) {
-      const c = ch[k];
-      const r = h('div', 'row');
-      r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono" style="font-size:12px"></span><span class="meta mono"><span class="add-n">+${Number(c.added) || 0}</span> <span class="del-n">−${Number(c.removed) || 0}</span></span><span class="acts"><button type="button" title="Review diff">${icon('diff', 'xs')}</button><button type="button" title="Revert this file to before the session">${icon('undo', 'xs')}</button></span>`;
-      $('.t', r).textContent = k; r.title = k;
-      r.onclick = () => Editor.openSessionDiff(k);
-      clickable(r, `Review changes to ${k}`);
-      const [rev, undo] = $$('.acts button', r);
-      rev.onclick = (e) => { e.stopPropagation(); Editor.openSessionDiff(k); };
-      undo.onclick = async (e) => {
-        e.stopPropagation();
-        if (!(await confirmBox(`Revert ${baseName(k)}?`, 'The file is restored to how it was before this session changed it (a file the agent created is deleted). Tell the agent afterwards so it does not rely on the reverted code.', 'Revert'))) return;
-        const res = await api.revertFile(v.id, k);
-        if (res.error) toast(res.error); else { toast(`Reverted ${baseName(k)}`); Editor.reloadFile(k); refreshGitSoon(); }
-      };
-      box.appendChild(r);
-    }
   }
   function renderUsage() {
     if (!$('#planBody').hidden) renderPlan();
@@ -1772,20 +1775,20 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         cursorAccent: '#ffffff',
         selectionBackground: 'rgba(0, 0, 0, 0.12)',
         black: '#1d1d1f',
-        red: '#6e6e73',
-        green: '#1d1d1f',
-        yellow: '#6e6e73',
-        blue: '#6e6e73',
-        magenta: '#6e6e73',
-        cyan: '#1d1d1f',
+        red: '#cf222e',
+        green: '#1a7f37',
+        yellow: '#9a6700',
+        blue: '#0969da',
+        magenta: '#8250df',
+        cyan: '#0e7490',
         white: '#6e6e73',
         brightBlack: '#86868b',
-        brightRed: '#1d1d1f',
-        brightGreen: '#1d1d1f',
-        brightYellow: '#1d1d1f',
-        brightBlue: '#1d1d1f',
-        brightMagenta: '#1d1d1f',
-        brightCyan: '#1d1d1f',
+        brightRed: '#cf222e',
+        brightGreen: '#1a7f37',
+        brightYellow: '#9a6700',
+        brightBlue: '#0969da',
+        brightMagenta: '#8250df',
+        brightCyan: '#0e7490',
         brightWhite: '#1d1d1f',
       };
     }
@@ -2749,7 +2752,6 @@ window.Panels = Panels;
 function applyThemeAttr(t) {
   S.theme = t;
   document.documentElement.dataset.theme = t;
-  if ($('#themeBtn')) $('#themeBtn').innerHTML = icon(t === 'dark' ? 'moon' : 'sun');
   Editor.setTheme(t);
   Panels.syncTermTheme?.(t);
   Panels.renderStatus();

@@ -110,12 +110,15 @@ function listSkills(projectDir, userDir, trustedHashes = {}) {
 
 /** A skill's own file (a template, a script) by a path inside its folder. */
 function readSkillFile(skill, rel) {
-  const p = path.resolve(skill.dir, String(rel || ''));
-  if (!p.startsWith(path.resolve(skill.dir) + path.sep)) throw new Error('That file is outside the skill folder.');
-  const st = fs.statSync(p);
-  if (st.isDirectory()) return fs.readdirSync(p).slice(0, 200).join('\n');
+  const baseReal = fs.realpathSync(path.resolve(skill.dir));
+  const p = path.resolve(baseReal, String(rel || ''));
+  if (!p.startsWith(baseReal + path.sep)) throw new Error('That file is outside the skill folder.');
+  const real = fs.realpathSync(p);
+  if (real !== baseReal && !real.startsWith(baseReal + path.sep)) throw new Error('That file resolves outside the skill folder.');
+  const st = fs.statSync(real);
+  if (st.isDirectory()) return fs.readdirSync(real).slice(0, 200).join('\n');
   if (st.size > 400000) throw new Error('That file is too large to read.');
-  return fs.readFileSync(p, 'utf8');
+  return fs.readFileSync(real, 'utf8');
 }
 
 module.exports = { parseCommandFile, readCommandDir, listCommands, parseSkill, readSkillDir, listSkills, readSkillFile };

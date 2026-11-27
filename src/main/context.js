@@ -22,7 +22,7 @@ function projectProfile(root) {
       lines.push(`- Node.js project "${j.name || ''}" (package manager: ${pm})${fw.length ? `; uses ${fw.join(', ')}` : ''}`);
       const scripts = j.scripts || {};
       const names = Object.keys(scripts);
-      if (names.length) lines.push(`- package.json scripts: ${names.map((n) => `${n} = \`${String(scripts[n]).slice(0, 80)}\``).join('; ')}`);
+      if (names.length) lines.push(`- package.json scripts: ${names.join(', ')}`);
       for (const s of ['typecheck', 'lint', 'test', 'build']) if (scripts[s]) verify.push(`${pm} run ${s}`);
       if (!scripts.typecheck && deps.includes('typescript') && exists(path.join(root, 'tsconfig.json'))) verify.push('npx tsc --noEmit');
     } catch { /* bad json */ }
@@ -91,7 +91,12 @@ function symbolsOf(abs, lang, stats) {
   return syms;
 }
 function cachedGraph(root, entries) {
-  const stamp = entries.length + ':' + entries.reduce((n, e) => n + (e.stats?.mtimeMs || 0) + (e.stats?.size || 0), 0);
+  let h = 2166136261;
+  for (const e of entries) {
+    const s = `${e.path}:${e.stats?.mtimeMs || 0}:${e.stats?.size || 0}`;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  }
+  const stamp = `${entries.length}:${(h >>> 0).toString(36)}`;
   const hit = graphCache.get(root);
   if (hit && hit.stamp === stamp) return hit.graph;
   // Keep only the edges the map needs. The graph itself is shared (codegraph caches it for impact and
@@ -152,15 +157,16 @@ function repoMap(root, budget = 14000, query = '') {
 // ---------- compaction ----------
 // Renders messages as plain text for the summarizer (avoids tool pairing rules).
 function transcriptText(messages, limit = 400_000) {
+  const { redact } = require('./shell');
   const parts = [];
   for (const m of messages) {
     const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content || [];
     for (const b of blocks) {
-      if (b.type === 'text') parts.push(`${m.role.toUpperCase()}: ${b.text}`);
-      else if (b.type === 'tool_use') parts.push(`ASSISTANT called ${b.name}(${JSON.stringify(b.input).slice(0, 600)})`);
+      if (b.type === 'text') parts.push(`${m.role.toUpperCase()}: ${redact(b.text)}`);
+      else if (b.type === 'tool_use') parts.push(`ASSISTANT called ${b.name}(${redact(JSON.stringify(b.input).slice(0, 600))})`);
       else if (b.type === 'tool_result') {
         const t = typeof b.content === 'string' ? b.content : (b.content || []).map((c) => c.text || '').join('\n');
-        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${t.slice(0, 1500)}`);
+        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${redact(t.slice(0, 1500))}`);
       } else if (b.type === 'image') parts.push(`${m.role.toUpperCase()}: [image]`);
     }
   }

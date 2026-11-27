@@ -112,6 +112,7 @@ class LoopGuard {
     if (['process_output', 'todo_write'].includes(name)) return null;
     const sig = name + ':' + JSON.stringify(input);
     this.calls.push(sig);
+    if (this.calls.length > 200) this.calls.splice(0, this.calls.length - 200);
     let n = 0;
     for (let i = this.calls.length - 1; i >= 0 && this.calls[i] === sig; i--) n++;
     if (n >= this.limit) {
@@ -255,6 +256,7 @@ function projectFrames(output, root) {
   const out = [];
   const add = (file, line) => {
     let p = norm(file).replace(/^file:\/\/\/?/, '').replace(/^\.\//, '');
+    if (/^https?:\/\//i.test(p)) return;
     if (/node_modules|^node:|internal\/|webpack-internal|<anonymous>|\.next\/|site-packages|\/lib\/python/i.test(p)) return;
     if (/^[^/]*:\d/.test(p)) return; // part of a URL (host:port/...), not a file
     const r = rootsN.find((x) => p.toLowerCase().startsWith(x + '/'));

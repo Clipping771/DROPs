@@ -31,7 +31,9 @@ function readPackageSummary(root) {
 function generateCodebaseWiki(root, opts = {}) {
   if (!root || !fs.existsSync(root)) throw new Error('Project root does not exist.');
   const codegraph = require('./codegraph');
-  const extraRoots = Array.isArray(opts.extraRoots) ? opts.extraRoots.filter((r) => r && fs.existsSync(r)) : [];
+  const extraRoots = Array.isArray(opts.extraRoots)
+    ? opts.extraRoots.filter((r) => typeof r === 'string' && r && fs.existsSync(r) && fs.statSync(r).isDirectory()).map((r) => path.resolve(r))
+    : [];
   const graph = extraRoots.length && typeof codegraph.buildWorkspaceGraph === 'function'
     ? codegraph.buildWorkspaceGraph([root, ...extraRoots])
     : codegraph.buildGraph(root, { cache: false });

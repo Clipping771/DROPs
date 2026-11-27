@@ -214,7 +214,10 @@ public static class DropsDesk {
         break;
       }
       case "launch": {
-        var psi = new ProcessStartInfo(S(q, "app")) { UseShellExecute = true };
+        string appName = S(q, "app") ?? "";
+        string ext = Path.GetExtension(appName).ToLowerInvariant();
+        if (ext == ".bat" || ext == ".cmd") throw new Exception("Batch scripts cannot be launched via desktop.");
+        var psi = new ProcessStartInfo(appName) { UseShellExecute = true };
         var a = S(q, "args"); if (!string.IsNullOrEmpty(a)) psi.Arguments = a;
         var p = Process.Start(psi); r["pid"] = p != null ? (object)p.Id : null;
         break;
@@ -292,7 +295,7 @@ public static class DropsDesk {
     var full = new Bitmap(w, ht, PixelFormat.Format32bppArgb);
     using (var g = Graphics.FromImage(full)) {
       var dc = g.GetHdc(); bool ok = PrintWindow(h, dc, 2); g.ReleaseHdc(dc);
-      if (!ok || Blank(full)) g.CopyFromScreen(rc.L, rc.T, 0, 0, new Size(w, ht));
+      if (!ok) throw new Exception("Could not capture target window.");
     }
     scale = Math.Min(1.0, (double)max / Math.Max(w, ht));
     if (scale >= 1.0) return full;

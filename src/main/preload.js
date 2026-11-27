@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('drops', {
   send: invoke('agent:send'),
   stop: invoke('agent:stop'),
   permission: invoke('agent:permission'),
+  bringToForeground: invoke('agent:bringToForeground'),
   rewind: invoke('agent:rewind'),
   procList: invoke('proc:list'),
   procStop: invoke('proc:stop'),

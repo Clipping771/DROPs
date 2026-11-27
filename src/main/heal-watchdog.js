@@ -74,63 +74,129 @@ class TtlFlagStore {
  * Uses Redis's own single-clock relative TTL for fail-closed Dead-Man's Switch across hosts.
  */
 class RedisTtlFlagStore {
-  constructor({ host = '127.0.0.1', port = 6379, timeoutMs = 2000 } = {}) {
+  constructor({ host = '127.0.0.1', port = 6379, password = '', tls = false, timeoutMs = 2000 } = {}) {
+    if (!host || typeof host !== 'string') throw new Error('Redis host is required.');
+    const p = Number(port);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error(`Invalid Redis port: ${port}`);
     this.host = host;
-    this.port = port;
-    this.timeoutMs = timeoutMs;
+    this.port = p;
+    this.password = password ? String(password) : '';
+    this.tls = !!tls;
+    this.timeoutMs = Math.max(200, Number(timeoutMs) || 2000);
   }
 
-  _cmd(args) {
-    const net = require('net');
-    const payload = `*${args.length}\r\n` + args.map((a) => {
+  _encode(args) {
+    return `*${args.length}\r\n` + args.map((a) => {
       const s = String(a);
       return `$${Buffer.byteLength(s)}\r\n${s}\r\n`;
     }).join('');
-    return new Promise((resolve, reject) => {
-      const sock = net.createConnection({ host: this.host, port: this.port });
-      let buf = '';
-      const timer = setTimeout(() => { sock.destroy(); reject(new Error('Redis timeout')); }, this.timeoutMs);
-      sock.on('connect', () => sock.write(payload));
+  }
+
+  _parseResp(buf) {
+    const str = buf.toString('utf8');
+    const idx = str.indexOf('\r\n');
+    if (idx < 0) return { done: false };
+    const head = str.slice(0, idx);
+    const kind = head[0];
+    const rest = str.slice(idx + 2);
+    if (kind === '+') return { done: true, ok: true, type: 'status', value: head.slice(1) };
+    if (kind === '-') return { done: true, ok: false, type: 'error', error: head.slice(1) };
+    if (kind === ':') return { done: true, ok: true, type: 'int', value: Number(head.slice(1)) };
+    if (kind === '$') {
+      const len = Number(head.slice(1));
+      if (len === -1) return { done: true, ok: true, type: 'null', value: null };
+      const byteLen = Buffer.byteLength(str.slice(0, idx + 2));
+      if (buf.length < byteLen + len + 2) return { done: false };
+      return { done: true, ok: true, type: 'bulk', value: buf.subarray(byteLen, byteLen + len).toString('utf8') };
+    }
+    if (kind === '*') return { done: true, ok: true, type: 'array', value: rest };
+    return { done: false };
+  }
+
+  async _cmd(args) {
+    const net = require('net');
+    const tlsMod = require('tls');
+    const runSingle = (cmdArgs) => new Promise((resolve, reject) => {
+      const sock = this.tls
+        ? tlsMod.connect({ host: this.host, port: this.port })
+        : net.createConnection({ host: this.host, port: this.port });
+      let chunks = Buffer.alloc(0);
+      let settled = false;
+      const finish = (err, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { sock.destroy(); } catch { /* ignore */ }
+        if (err) reject(err); else resolve(val);
+      };
+      const timer = setTimeout(() => finish(new Error('Redis timeout')), this.timeoutMs);
+      sock.on('connect', () => sock.write(this._encode(cmdArgs)));
       sock.on('data', (chunk) => {
-        buf += chunk.toString('utf8');
-        if (buf.includes('\r\n')) {
-          clearTimeout(timer);
-          sock.end();
-          resolve(buf.trim());
-        }
+        chunks = Buffer.concat([chunks, chunk]);
+        const parsed = this._parseResp(chunks);
+        if (!parsed.done) return;
+        if (!parsed.ok) finish(new Error(`Redis error: ${parsed.error}`));
+        else finish(null, parsed);
       });
-      sock.on('error', (err) => { clearTimeout(timer); reject(err); });
+      sock.on('error', (err) => finish(err));
+      sock.on('close', () => finish(new Error('Redis connection closed before reply')));
     });
+
+    if (this.password && args[0] !== 'AUTH') {
+      await runSingle(['AUTH', this.password]);
+    }
+    return runSingle(args);
   }
 
   async setCanary(key, ttlSec = 60) {
-    const locked = await this._cmd(['GET', `${key}:locked`]).catch(() => '');
-    if (locked.includes('\n1')) throw new Error(`Flag "${key}" was rolled back and is locked OFF until human approval.`);
+    const k = String(key || '');
     const sec = Math.max(5, Math.min(300, Number(ttlSec) || 60));
-    await this._cmd(['SET', String(key), '1', 'EX', String(sec)]);
-    return { key, enabled: true, ttlSec: sec };
+    const lua = "if redis.call('GET', KEYS[2]) == '1' then return '-LOCKED' end return redis.call('SET', KEYS[1], '1', 'EX', ARGV[1])";
+    try {
+      const res = await this._cmd(['EVAL', lua, '2', k, `${k}:locked`, String(sec)]);
+      if (res.value === '-LOCKED') throw new Error(`Flag "${k}" was rolled back and is locked OFF until human approval.`);
+      return { key: k, enabled: true, ttlSec: sec };
+    } catch (e) {
+      if (/locked OFF/i.test(e.message)) throw e;
+      // Fallback for mocks without EVAL: check lock then SET
+      const locked = await this._cmd(['GET', `${k}:locked`]);
+      if (locked.value === '1') throw new Error(`Flag "${k}" was rolled back and is locked OFF until human approval.`);
+      const setRes = await this._cmd(['SET', k, '1', 'EX', String(sec)]);
+      if (setRes.value !== 'OK') throw new Error(`Redis SET failed for "${k}"`);
+      return { key: k, enabled: true, ttlSec: sec };
+    }
   }
 
   async renewLease(key, ttlSec = 60) {
-    const cur = await this.isEnabled(key);
-    if (!cur) return { ok: false, enabled: false };
+    const k = String(key || '');
     const sec = Math.max(5, Math.min(300, Number(ttlSec) || 60));
-    await this._cmd(['EXPIRE', String(key), String(sec)]);
-    return { ok: true, enabled: true };
+    try {
+      const res = await this._cmd(['EXPIRE', k, String(sec)]);
+      const ok = res.type === 'int' && res.value === 1;
+      return { ok, enabled: ok };
+    } catch {
+      return { ok: false, enabled: false };
+    }
   }
 
   async kill(key, reason = 'rollback_triggered') {
-    await this._cmd(['DEL', String(key)]);
-    await this._cmd(['SET', `${key}:locked`, '1', 'EX', '86400']);
-    return { key, enabled: false, lockedOff: true, reason };
+    const k = String(key || '');
+    const lua = "redis.call('DEL', KEYS[1]); return redis.call('SET', KEYS[2], '1', 'EX', '86400')";
+    try {
+      await this._cmd(['EVAL', lua, '2', k, `${k}:locked`]);
+    } catch {
+      await this._cmd(['DEL', k]);
+      await this._cmd(['SET', `${k}:locked`, '1', 'EX', '86400']);
+    }
+    return { key: k, enabled: false, lockedOff: true, reason };
   }
 
   async isEnabled(key) {
     try {
-      const res = await this._cmd(['GET', String(key)]);
-      return res.includes('\n1');
+      const res = await this._cmd(['GET', String(key || '')]);
+      return res.value === '1';
     } catch {
-      return false; // fail closed if Redis is unreachable
+      return false; // fail closed if Redis errors or is unreachable
     }
   }
 }
@@ -142,7 +208,7 @@ class RedisTtlFlagStore {
  */
 function generateWatchdogTemplate(opts = {}) {
   const flagKey = String(opts.flagKey || 'heal_fix_canary').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const healthPath = String(opts.healthPath || '/health');
+  const healthPath = String(opts.healthPath || '/health').replace(/['"\\`\r\n]/g, '');
   const pollMs = Math.max(5000, Number(opts.pollMs) || 15000);
   const ttlSec = Math.max(30, Number(opts.ttlSec) || 60);
 
@@ -154,8 +220,9 @@ function startHealWatchdog({ flagStore, getMetrics, checkHealth, flagKey = '${fl
   let consecutiveFails = 0;
   const timer = setInterval(async () => {
     try {
-      const m = await getMetrics(); // { errorRate, baselineErrorRate, p95Ms, baselineP95Ms, latencySourceAvailable }
-      const healthy = await checkHealth('${healthPath}');
+      const m = await getMetrics(); // { errorRate (percent 0-100), baselineErrorRate (percent), p95Ms, baselineP95Ms, latencySourceAvailable }
+      let healthy = false;
+      try { healthy = !!(await checkHealth('${healthPath}')); } catch { healthy = false; }
       consecutiveFails = healthy ? 0 : consecutiveFails + 1;
       const errSpike = (m.baselineErrorRate > 0 && m.errorRate >= m.baselineErrorRate * 2) || (m.errorRate - m.baselineErrorRate >= 1.0);
       const latSpike = m.latencySourceAvailable !== false && m.baselineP95Ms > 0 && m.p95Ms > m.baselineP95Ms * 1.3;

@@ -268,9 +268,9 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForSelector('#queueBar', { state: 'hidden' });
     await win.waitForFunction(() => !document.querySelector('.msg-user .send-now'), null, { timeout: 5000 });
 
-    // Enter: delivered to the running agent at its next step (like Claude Code).
+    // Alt+Enter: delivered to the running agent at its next step (steer).
     await win.fill('#input', 'Steer: also check README');
-    await win.keyboard.press('Enter');
+    await win.keyboard.press('Alt+Enter');
     await win.waitForFunction(() => /Delivered to the agent/.test(document.querySelector('#threads')?.textContent || ''), null, { timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     assert.ok(bodies.some((b) => b.includes('[User steering] Steer: also check README')), 'the model got the steering');
@@ -618,6 +618,25 @@ test('predict-ready renders a non-blocking Ghost Prediction Card and Esc/Dismiss
   await win.waitForSelector('.ghost-predict-card', { state: 'detached', timeout: 5000 });
 });
 
+test('dark theme sets color-scheme dark and keeps native select/option popups dark', async () => {
+  await win.keyboard.press('Control+,');
+  await win.waitForSelector('.settings-page', { state: 'visible' });
+  const styles = await win.evaluate(() => {
+    const sel = document.querySelector('.settings-page select');
+    const opt = sel?.querySelector('option');
+    return {
+      rootScheme: getComputedStyle(document.documentElement).colorScheme,
+      selBg: sel ? getComputedStyle(sel).backgroundColor : '',
+      optBg: opt ? getComputedStyle(opt).backgroundColor : '',
+    };
+  });
+  assert.equal(styles.rootScheme, 'dark');
+  assert.notEqual(styles.selBg, 'rgb(255, 255, 255)');
+  assert.notEqual(styles.optBg, 'rgb(255, 255, 255)');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 });
+});
+
 test('the user data stays in the test folder, and the page logged no errors', async () => {
   assert.ok(!fs.existsSync(path.join(os.homedir(), '.drops', 'ui-test-marker')));
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));
@@ -637,4 +656,49 @@ test('in a narrow window (sidebar and Settings menu hidden), Escape still closes
     await win.keyboard.press('Escape');
     await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 });
   } finally { await fitDesktop(); }
+});
+
+test('foreground/background split: sending a message mid-run backgrounds the running task, answers immediately, and notifies on completion', async () => {
+  const http = require('node:http');
+  const srv = http.createServer((req, res) => {
+    let body = ''; req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest', details: { parameter_size: '4B' } }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      const parsed = JSON.parse(body || '{}');
+      const lastUser = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+      if (lastUser.includes('Quick foreground question')) {
+        return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+      }
+      setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Long background task finished cleanly.' }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n'), 2500);
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const proj = path.join(tmp, 'proj-split');
+  fs.mkdirSync(proj, { recursive: true });
+  try {
+    await win.evaluate(async ({ url, projDir }) => {
+      await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [projDir], autoVerify: false, completionAudit: false });
+      await setProject(projDir); await reloadModels(); await newSession();
+      document.querySelector('#modelSel').value = 'ollama:fake:latest'; syncPills();
+    }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
+
+    // Start a long task
+    await win.fill('#input', 'Long running background task');
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
+
+    // Send a new message mid-run -> backgrounds the long task and gets an immediate foreground answer
+    await win.fill('#input', 'Quick foreground question');
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
+
+    // Wait for the background job to finish and show its completion notification card
+    await win.waitForSelector('.bg-notify-card.bg-done', { state: 'visible', timeout: 15000 });
+    assert.match(await win.textContent('.bg-notify-card.bg-done .bg-notify-summary'), /Long background task finished cleanly/);
+  } finally {
+    srv.close();
+  }
 });

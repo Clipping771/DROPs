@@ -305,6 +305,7 @@ class TaskManager {
       this._scheduleIndexFlush();
     } catch (e) {
       console.error('TaskManager: saveTask failed:', e.message);
+      if (isNew) throw e;
     }
   }
 
@@ -355,6 +356,12 @@ class TaskManager {
     opts = {},
     idempotency_key = null,
   }) {
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      throw new Error('Task prompt must be a non-empty string.');
+    }
+    if (prompt.length > 200_000) {
+      throw new Error('Task prompt exceeds maximum length (200,000 chars).');
+    }
     this._ensureLoaded();
     // Idempotency check: O(1) lookup, avoid duplicate execution
     if (idempotency_key) {
@@ -416,6 +423,20 @@ class TaskManager {
         this.emitTaskEvent(task.task_id, 'steered', { text: task.prompt });
         return { task, queued: false, steered: true };
       }
+    }
+
+    if (isRunning && action === 'split' && typeof this.deps.detachToBackground === 'function') {
+      const splitInfo = await this.deps.detachToBackground(sid);
+      this.startTask(task);
+      return {
+        task,
+        queued: false,
+        split: true,
+        backgroundSessionId: splitInfo.bgId,
+        backgroundSession: splitInfo.bgSession,
+        foregroundSession: splitInfo.fgSession,
+        backgroundTaskId: splitInfo.taskId,
+      };
     }
 
     if (isRunning && !concurrent) {
@@ -518,13 +539,37 @@ class TaskManager {
         task.completed_at = Date.now();
         this.emitTaskEvent(taskId, task.status, { task_id: taskId, error: task.error_info });
       } finally {
+        const curSid = task.session_id;
         if (agent._currentTaskId === taskId) agent._currentTaskId = null;
         this.activeTasks.delete(taskId);
+        let summary = '';
+        try {
+          const msgs = agent?.data?.messages || [];
+          for (let i = msgs.length - 1; i >= 0; i--) {
+            if (msgs[i].role === 'assistant') {
+              const c = msgs[i].content;
+              const txt = typeof c === 'string' ? c : (Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join(' ') : '');
+              if (txt.trim()) { summary = txt.replace(/\s+/g, ' ').trim().slice(0, 140); break; }
+            }
+          }
+        } catch { /* ignore */ }
+        if (summary) {
+          task.summary = summary;
+          if (task.isBackground && agent?.data) agent.data.backgroundSummary = summary;
+        }
         this.saveTask(task);
-        this.notifySession(sid, 'task-ended', { task_id: taskId, status: task.status, error: task.error_info });
+        this.notifySession(curSid, 'task-ended', {
+          task_id: taskId,
+          session_id: curSid,
+          status: task.status,
+          error: task.error_info,
+          isBackground: !!task.isBackground,
+          title: task.title,
+          summary,
+        });
 
         // Process next item in queue for this session
-        this.drainQueue(sid);
+        this.drainQueue(curSid);
       }
     })();
 
@@ -640,6 +685,11 @@ class TaskManager {
     }
     if (!removedIds.size) return 0;
     for (const id of removedIds) {
+      try {
+        fs.unlinkSync(path.join(this._dir, `${id}.json`));
+      } catch (e) {
+        if (e?.code !== 'ENOENT') continue;
+      }
       const entry = this._indexById.get(id);
       if (entry?.idempotency_key && this._idempotencyByKey.get(entry.idempotency_key) === id) {
         this._idempotencyByKey.delete(entry.idempotency_key);
@@ -650,7 +700,6 @@ class TaskManager {
       this.eventLogs.delete(id);
       this.seqCounters.delete(id);
       this.subscribers.delete(id);
-      try { fs.unlinkSync(path.join(this._dir, `${id}.json`)); } catch { /* ignore */ }
     }
     this._indexDirty = true;
     this.flush();

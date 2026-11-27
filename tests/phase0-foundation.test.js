@@ -100,6 +100,7 @@ test('heal-watchdog: RedisTtlFlagStore sends RESP SET EX / GET / EXPIRE / DEL an
       else if (cmd === 'GET') { const v = kv.get(key); sock.write(v ? `$${v.length}\r\n${v}\r\n` : '$-1\r\n'); }
       else if (cmd === 'EXPIRE') { sock.write(kv.has(key) ? ':1\r\n' : ':0\r\n'); }
       else if (cmd === 'DEL') { kv.delete(key); sock.write(':1\r\n'); }
+      else if (cmd === 'EVAL') { sock.write('-ERR unknown command EVAL\r\n'); }
       else sock.write('+OK\r\n');
     });
   });

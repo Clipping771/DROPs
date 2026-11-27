@@ -771,7 +771,7 @@ async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) 
 }
 // Credentials, and files that make code run by themselves (git and Husky hooks, DROPs/Claude hooks and
 // settings, VS Code tasks, CI workflows): an edit always asks, in every mode.
-const SENSITIVE_FILE = /(^|\/)(\.env(\.[^/]+)?|\.npmrc|\.mcp\.json|\.git\/(config|hooks\/.*)|\.husky\/.+|\.(drops|h2o|claude)\/(hooks\.json|settings(\.local)?\.json)|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|id_rsa|id_ed25519|.*\.(pem|key|pfx|p12))$/i;
+const SENSITIVE_FILE = /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|secrets\.ya?ml|\.aws\/credentials|\.ssh\/config|\.git\/(config|hooks\/.*)|\.husky\/.+|\.(drops|h2o|claude)\/(hooks\.json|settings(\.local)?\.json)|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i;
 const isSensitiveFile = (rel) => SENSITIVE_FILE.test(String(rel || '').replace(/\\/g, '/'));
 
 // --- instant diagnostics after every edit ---
@@ -850,7 +850,7 @@ async function typecheckTs(abs, root) {
   try { fs.mkdirSync(cacheDir, { recursive: true }); } catch { /* ignore */ }
   if (!tsRunning.has(root)) {
     tsRunning.set(root, runCheck(process.execPath, [tscJs, '--noEmit', '--pretty', 'false', '-p', root, '--incremental', '--tsBuildInfoFile', path.join(cacheDir, 'tsbuildinfo')], { ELECTRON_RUN_AS_NODE: '1' }, 90000)
-      .finally(() => setTimeout(() => tsRunning.delete(root), 0)));
+      .finally(() => tsRunning.delete(root)));
   }
   const r = await tsRunning.get(root);
   if (!r) return '\nDiagnostics: type check timed out (skipped).';
@@ -994,7 +994,7 @@ async function prepare(ctx, name, input) {
           }
           const lines = buf.toString('utf8').replace(/\r\n/g, '\n').split('\n');
           const start = Math.max(1, input.offset || 1);
-          const lim = Math.min(input.limit || 2000, 5000);
+          const lim = Math.min(Math.max(1, input.limit || 2000), 5000);
           const slice = lines.slice(start - 1, start - 1 + lim);
           ctx.readFiles.set(abs, st.mtimeMs);
           let out = slice.map((l, i) => `${String(start + i).padStart(6)}\t${l.length > 2000 ? l.slice(0, 2000) + '…' : l}`).join('\n');
@@ -1013,6 +1013,7 @@ async function prepare(ctx, name, input) {
           ents.sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name));
           const heavy = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.venv', 'target', 'obj']);
           const out = ents.slice(0, 1000).map((e) => e.isDirectory() ? `${e.name}/${heavy.has(e.name) ? '  (skipped by search)' : ''}` : e.name);
+          if (ents.length > 1000) out.push(`[${ents.length - 1000} more entries not shown]`);
           return out.join('\n') || '[empty directory]';
         },
       };
@@ -1054,10 +1055,13 @@ async function prepare(ctx, name, input) {
             } catch { return null; }
           };
           const BATCH = 32;
+          const deadline = Date.now() + 30_000;
+          let timedOut = false;
           let batch = [], batchAt = -1;
           for (let fi = 0; fi < files.length; fi++) {
             const f = files[fi];
             if (ctx.signal?.aborted) break;
+            if (Date.now() > deadline) { timedOut = true; break; }
             if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(readText)); }
             const text = batch[fi - batchAt];
             if (text == null || !re.test(text)) continue;
@@ -1076,6 +1080,10 @@ async function prepare(ctx, name, input) {
               }
             }
             if (matches >= 300) { out.push('[match limit reached — narrow the search]'); break; }
+          }
+          if (timedOut) {
+            if (mode === 'files') hitFiles.push('[search timed out after 30s — narrow the path or glob]');
+            else out.push('[search timed out after 30s — narrow the path or glob]');
           }
           if (mode === 'files') return hitFiles.length ? hitFiles.join('\n') : 'No matches.';
           return out.length ? trunc(out.join('\n')) : 'No matches.';
@@ -1099,6 +1107,8 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
+          const cur = await fsp.readFile(abs, 'utf8').catch(() => null);
+          if (cur !== orig) throw new Error(`${rel} changed on disk while waiting for approval — re-read and try again.`);
           await ctx.snapshot(abs);
           await fsp.mkdir(path.dirname(abs), { recursive: true });
           await atomicWrite(abs, content, ctx.root);
@@ -1158,9 +1168,29 @@ async function prepare(ctx, name, input) {
         }
       }
       const summary = prepared.map((p) => p.rel).join(', ');
+      const combinedPreview = prepared.length === 1
+        ? prepared[0].preview
+        : {
+            path: summary,
+            added: prepared.reduce((s, p) => s + (p.preview.added || 0), 0),
+            removed: prepared.reduce((s, p) => s + (p.preview.removed || 0), 0),
+            hunks: prepared.flatMap((p) => [
+              { header: `*** ${p.rel} ***`, lines: [] },
+              ...(p.preview.hunks || []),
+            ]),
+            isNew: false,
+            truncated: prepared.some((p) => p.preview.truncated),
+          };
       return {
-        kind: 'edit', summary, files: prepared.map((p) => p.rel), preview: prepared[0].preview, abs: prepared[0].abs,
+        kind: 'edit', summary, files: prepared.map((p) => p.rel), preview: combinedPreview, abs: prepared[0].abs,
         run: async () => {
+          for (const p of prepared) {
+            const freshAbs = resolveInRoot(root, p.rel);
+            if (p.kind !== 'add') {
+              const cur = await fsp.readFile(freshAbs, 'utf8').catch(() => null);
+              if (cur !== p.orig) throw new Error(`${p.rel} changed on disk since patch was prepared. Re-read and retry.`);
+            }
+          }
           const diags = [];
           for (const p of prepared) {
             await ctx.snapshot(p.abs);
@@ -1244,6 +1274,7 @@ async function prepare(ctx, name, input) {
       const mem = require('./brand').memoryFile(root);
       const abs = path.join(root, mem);
       const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
+      checkFresh(ctx, abs, mem, orig !== null);
       const base = orig ?? '# Project notes for DROPs\n';
       const decision = input.kind === 'decision';
       const section = decision ? '## Decisions' : '## Memory';
@@ -1282,7 +1313,7 @@ async function prepare(ctx, name, input) {
           const p = ctx.procs.get(input.id);
           if (!p) throw new Error(`No process ${input.id}. Known: ${ctx.procs.list().map((x) => x.id).join(', ') || 'none'}`);
           const lines = stripAnsi(p.output).split('\n');
-          const n = Math.min(input.lines || 80, 1000);
+          const n = Math.min(Math.max(1, input.lines || 80), 1000);
           return `[${p.running ? 'running' : `exited, code ${p.code}`}] ${p.command}\n` + trunc(lines.slice(-n).join('\n'));
         },
       };
@@ -1321,9 +1352,14 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: `delete ${rel}`, abs,
         run: async () => {
-          await ctx.snapshot(abs);
-          await fsp.rm(abs);
-          ctx.readFiles.delete(abs);
+          const absRun = resolveInRoot(ctx.root, input.path);
+          const stRun = await fsp.lstat(absRun).catch(() => null);
+          if (!stRun || stRun.isSymbolicLink() || stRun.mtimeMs !== st.mtimeMs) {
+            throw new Error(`${rel} changed on disk while waiting for approval.`);
+          }
+          await ctx.snapshot(absRun);
+          await fsp.rm(absRun);
+          ctx.readFiles.delete(absRun);
           try { require('./codegraph').invalidateGraph(ctx.root); } catch { /* ignore */ }
           ctx.onChange(rel, { added: 0, removed: 1, hunks: [] });
           return `Deleted ${rel}.`;
@@ -1340,12 +1376,18 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: `${fromRel} → ${toRel}`, abs: dst,
         run: async () => {
-          await ctx.snapshot(src);
-          if (fs.existsSync(dst)) await ctx.snapshot(dst);
-          await fsp.mkdir(path.dirname(dst), { recursive: true });
-          await fsp.rename(src, dst);
-          ctx.readFiles.delete(src);
-          await markWritten(ctx, dst);
+          const srcRun = resolveInRoot(ctx.root, input.from);
+          const dstRun = resolveInRoot(ctx.root, input.to);
+          const stRun = await fsp.lstat(srcRun).catch(() => null);
+          if (!stRun || stRun.isSymbolicLink() || stRun.mtimeMs !== st.mtimeMs) {
+            throw new Error(`${fromRel} changed on disk while waiting for approval.`);
+          }
+          await ctx.snapshot(srcRun);
+          if (fs.existsSync(dstRun)) await ctx.snapshot(dstRun);
+          await fsp.mkdir(path.dirname(dstRun), { recursive: true });
+          await fsp.rename(srcRun, dstRun);
+          ctx.readFiles.delete(srcRun);
+          await markWritten(ctx, dstRun);
           ctx.onChange(toRel, { added: 1, removed: 0, hunks: [] });
           return `Moved ${fromRel} to ${toRel}.`;
         },
@@ -1427,7 +1469,7 @@ async function prepare(ctx, name, input) {
           const type = r.headers.get('content-type') || '';
           let text = await r.text();
           if (/html/i.test(type)) text = htmlToText(text);
-          const max = Math.min(input.max_chars || 30000, 100000);
+          const max = Math.min(Math.max(1, input.max_chars || 30000), 100000);
           return `HTTP ${r.status} ${type}\n\n` + (text.length > max ? text.slice(0, max) + `\n\n[truncated, ${text.length} chars total]` : text);
         },
       };

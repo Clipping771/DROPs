@@ -8,8 +8,14 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 const { SSEClientTransport } = require('@modelcontextprotocol/sdk/client/sse.js');
 
+const crypto = require('crypto');
 const safe = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
-const toolName = (server, tool) => `mcp__${safe(server)}__${safe(tool)}`.slice(0, 64);
+function toolName(server, tool) {
+  const full = `mcp__${safe(server)}__${safe(tool)}`;
+  if (full.length <= 64) return full;
+  const hash = crypto.createHash('sha256').update(`${server}\0${tool}`).digest('hex').slice(0, 6);
+  return `${full.slice(0, 57)}_${hash}`;
+}
 
 function matchGlob(pattern, name) {
   const esc = String(pattern || '').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
@@ -26,7 +32,14 @@ function toolAllowed(name, cfg = {}) {
 
 // Reads `{ "mcpServers": { ... } }` from a project's .mcp.json, if present.
 function projectServers(root) {
-  try { return JSON.parse(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8').replace(/^\uFEFF/, '')).mcpServers || {}; } catch { return {}; }
+  const f = path.join(root, '.mcp.json');
+  if (!fs.existsSync(f)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')).mcpServers || {};
+  } catch (e) {
+    console.warn(`MCP: ignoring malformed ${f}: ${e.message}`);
+    return {};
+  }
 }
 
 const SENSITIVE_REDIRECT_HEADER = /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)$/i;
@@ -180,9 +193,10 @@ class McpManager {
   async connect(name, cfg) {
     const entry = { name, config: cfg, client: null, tools: [], status: 'connecting', error: null };
     this.servers.set(name, entry);
+    let client = null;
+    let transport = null;
     try {
-      const client = new Client({ name: 'drops', version: '2.0.0' });
-      let transport;
+      client = new Client({ name: 'drops', version: '2.0.0' });
       if (cfg.url) {
         const url = new URL(cfg.url);
         if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('MCP server URL must use http or https.');
@@ -202,6 +216,8 @@ class McpManager {
       } while (cursor);
       Object.assign(entry, { client, tools, status: 'connected' });
     } catch (e) {
+      try { await client?.close?.(); } catch { /* ignore */ }
+      try { await transport?.close?.(); } catch { /* ignore */ }
       Object.assign(entry, { status: 'error', error: e.message || String(e) });
     }
     return entry;
@@ -249,15 +265,19 @@ class McpManager {
     const hit = this.find(fullName);
     if (!hit) throw new Error(`MCP tool ${fullName} is not available (server disconnected?).`);
     const r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, { signal, timeout: 180000 });
+    const images = [];
     const parts = (r.content || []).map((c) => {
       if (c.type === 'text') return c.text;
-      if (c.type === 'resource') return c.resource?.text ?? `[resource ${c.resource?.uri}]`;
+      if (c.type === 'resource') return c.resource?.text ?? (c.resource?.blob ? `[resource ${c.resource?.uri} (${c.resource?.mimeType || 'binary'})]` : `[resource ${c.resource?.uri}]`);
       if (c.type === 'resource_link') return `[resource ${c.uri}]`;
-      if (c.type === 'image') return `[image ${c.mimeType}]`;
+      if (c.type === 'image') {
+        if (c.data && c.mimeType) images.push({ type: 'image', media_type: c.mimeType, data: c.data, _toolImage: true });
+        return `[image ${c.mimeType}]`;
+      }
       return `[${c.type}]`;
     });
     if (r.structuredContent && !parts.length) parts.push(JSON.stringify(r.structuredContent, null, 2));
-    return { text: parts.join('\n') || '(empty result)', isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
+    return { text: parts.join('\n') || '(empty result)', ...(images.length ? { images } : {}), isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
   }
 
   status() {
@@ -273,14 +293,13 @@ function withTimeout(p, ms, what) {
 // ---- Trust for a project's own .mcp.json ----------------------------------------------------------
 // A cloned repository can name local programs to start. They run only after the user trusted this exact
 // project and this exact configuration; any change to the file asks again.
-const crypto = require('crypto');
 function trustFile() {
   const brand = require('./brand');
   if (brand.env('MCP_TRUST_FILE')) return brand.env('MCP_TRUST_FILE');
   if (process.env.NODE_TEST_CONTEXT) return path.join(require('os').tmpdir(), `drops-mcp-trust-test-${process.pid}.json`);
   return path.join(brand.homeDir(), 'mcp-trust.json');
 }
-const trustKey = (root) => path.resolve(root).toLowerCase();
+const trustKey = (root) => (process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root));
 const configHash = (servers) => crypto.createHash('sha256').update(JSON.stringify(servers)).digest('hex');
 function loadTrust() { try { return JSON.parse(fs.readFileSync(trustFile(), 'utf8')); } catch { return {}; } }
 function isProjectTrusted(root, servers) { return !!root && loadTrust()[trustKey(root)] === configHash(servers); }

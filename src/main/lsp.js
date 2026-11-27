@@ -131,8 +131,17 @@ class LspClient {
     this.initPromise = (async () => {
       const cmd = this.spawnOpts.cmd || this.spec.cmd;
       const args = this.spawnOpts.args || this.spec.args || [];
-      this._usedShell = process.platform === 'win32' && !this.spawnOpts.cmd;
-      this.proc = spawn(cmd, args, {
+      let resolvedCmd = cmd;
+      if (process.platform === 'win32' && !this.spawnOpts.cmd) {
+        try {
+          const { execFileSync } = require('child_process');
+          const found = execFileSync('where.exe', [cmd], { cwd: require('os').tmpdir(), encoding: 'utf8', windowsHide: true, timeout: 3000 });
+          const first = found.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+          if (first) resolvedCmd = first;
+        } catch { /* fall back to cmd */ }
+      }
+      this._usedShell = process.platform === 'win32' && !this.spawnOpts.cmd && /\.(cmd|bat)$/i.test(resolvedCmd);
+      this.proc = spawn(resolvedCmd, args, {
         cwd: this.root,
         shell: this._usedShell,
         windowsHide: true,

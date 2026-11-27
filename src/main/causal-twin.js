@@ -81,7 +81,7 @@ class SelfHealingMonitor {
       return existing;
     }
     const ticket = {
-      id: `heal_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `heal_${now.toString(36)}_${require('crypto').randomBytes(4).toString('hex')}`,
       signature,
       source,
       message: msg,

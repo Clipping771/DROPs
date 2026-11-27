@@ -64,12 +64,17 @@ async function ensureServer(projectDir) {
       const secHeaders = {
         'X-Content-Type-Options': 'nosniff',
         'Cross-Origin-Resource-Policy': 'same-origin',
+        'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* ws://localhost:* http://localhost:*;",
       };
       const deny = (code, msg) => {
         res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', ...secHeaders });
         res.end(msg);
       };
       if (req.method !== 'GET' && req.method !== 'HEAD') { deny(405, 'Method Not Allowed'); return; }
+      if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') {
+        deny(403, 'Forbidden');
+        return;
+      }
       const host = String(req.headers.host || '').toLowerCase();
       const portStr = String(state.port);
       if (host !== `127.0.0.1:${portStr}` && host !== `localhost:${portStr}` && host !== `[::1]:${portStr}`) {

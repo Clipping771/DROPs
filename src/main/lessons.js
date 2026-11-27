@@ -153,7 +153,7 @@ function add(text, source = 'agent', context = '') {
  * Governance: a lesson the loop inferred by itself (source 'auto') stays pending until the same mistake
  * happens again (count >= 2); one the agent wrote after fixing its own mistake is active at once.
  */
-const isActive = (l) => !l.disabled && (l.source === 'agent' || (l.count || 1) >= 2);
+const isActive = (l) => !l.disabled && (l.source === 'user' || (l.count || 1) >= 2);
 function list() {
   return load().sort((a, b) => score(b) - score(a)).map((l) => ({
     ...l,

@@ -78,27 +78,6 @@ function escapeControlCharsInJsonStrings(str) {
   return out;
 }
 
-function closeTruncatedJson(str) {
-  const stack = [];
-  let inStr = false;
-  let esc = false;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (esc) { esc = false; continue; }
-    if (ch === '\\' && inStr) { esc = true; continue; }
-    if (ch === '"') { inStr = !inStr; continue; }
-    if (!inStr) {
-      if (ch === '{') stack.push('}');
-      else if (ch === '[') stack.push(']');
-      else if ((ch === '}' || ch === ']') && stack[stack.length - 1] === ch) stack.pop();
-    }
-  }
-  let res = str;
-  if (inStr) res += '"';
-  while (stack.length) res += stack.pop();
-  return res;
-}
-
 function parseToolJson(raw) {
   if (!raw || typeof raw !== 'string' || !raw.trim()) return {};
   try {
@@ -110,8 +89,7 @@ function parseToolJson(raw) {
       .replace(/,\s*([}\]])/g, '$1');
     try { return JSON.parse(cleaned); } catch { /* continue repair */ }
     const escaped = escapeControlCharsInJsonStrings(cleaned).replace(/,\s*([}\]])/g, '$1');
-    try { return JSON.parse(escaped); } catch { /* try closing truncated brackets */ }
-    return JSON.parse(closeTruncatedJson(escaped));
+    return JSON.parse(escaped);
   }
 }
 

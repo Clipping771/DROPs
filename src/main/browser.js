@@ -259,7 +259,11 @@ class BrowserSession {
       if (/ERR_ABORTED|NS_BINDING_ABORTED|cancelled/i.test(q.failure()?.errorText || '')) return;
       if (['document', 'fetch', 'xhr', 'script'].includes(q.resourceType())) this.pushEvent(`request failed: ${q.method()} ${q.url().slice(0, 160)} (${q.failure()?.errorText || 'error'})`);
     });
-    this.page.on('dialog', (d) => { this.pushEvent(`dialog (${d.type()}): ${d.message().slice(0, 200)} → accepted`); d.accept().catch(() => {}); });
+    this.page.on('dialog', (d) => {
+      const dismiss = d.type() === 'confirm' || d.type() === 'prompt' || d.type() === 'beforeunload';
+      this.pushEvent(`dialog (${d.type()}): ${d.message().slice(0, 200)} → ${dismiss ? 'dismissed' : 'accepted'}`);
+      (dismiss ? d.dismiss() : d.accept()).catch(() => {});
+    });
     this.page.on('load', () => { this.page?.title().then((t) => { this._lastTitle = t || ''; }).catch(() => {}); });
     return this.page;
   }

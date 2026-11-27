@@ -10,7 +10,7 @@ const ATTACK_PROBES = [
     id: 'command_injection',
     severity: 'high',
     vector: 'Shell / Command Injection',
-    re: /\b(?:exec|execSync|spawn|spawnSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+|[^,)]*shell\s*:\s*true)/,
+    re: /\b(?:exec|execSync|spawn|spawnSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+|[\s\S]{0,160}?\bshell\s*:\s*true\b)/,
     detail: 'Dynamic command string or shell:true detected; prefer execFile/execFileSync with argument array.',
   },
   {

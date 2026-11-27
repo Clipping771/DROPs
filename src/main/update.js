@@ -14,7 +14,16 @@ function compare(a, b) {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   if (x[3] === y[3]) return 0;
   if (!x[3]) return 1; if (!y[3]) return -1;
-  return x[3] < y[3] ? -1 : 1;
+  const xa = String(x[3]).split('.'), ya = String(y[3]).split('.');
+  for (let i = 0; i < Math.max(xa.length, ya.length); i++) {
+    if (xa[i] === undefined) return -1;
+    if (ya[i] === undefined) return 1;
+    const xn = /^\d+$/.test(xa[i]), yn = /^\d+$/.test(ya[i]);
+    if (xn && yn) { const d = Number(xa[i]) - Number(ya[i]); if (d !== 0) return d < 0 ? -1 : 1; }
+    else if (xn !== yn) return xn ? -1 : 1;
+    else if (xa[i] !== ya[i]) return xa[i] < ya[i] ? -1 : 1;
+  }
+  return 0;
 }
 
 function getJson(url, timeout = 10_000) {

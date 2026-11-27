@@ -67,6 +67,7 @@ function loadHooks(projectDir, settings = {}) {
 function matches(h, toolName) {
   if (!h.matcher || h.matcher === '*') return true;
   if (!toolName) return false;
+  if (/(\([^)]*[+*][^)]*\)\s*[+*?{]|\*\+|\+\*)/.test(h.matcher)) return h.matcher === toolName;
   try { return new RegExp(`^(?:${h.matcher})$`).test(toolName); } catch { return h.matcher === toolName; }
 }
 
@@ -103,7 +104,9 @@ async function runHooks(list, event, payload, { cwd, signal, toolName } = {}) {
     const r = await runCommand(h, { event, ...payload }, { cwd, signal });
     const stdout = String(r.stdout || '').trim(), stderr = String(r.stderr || '').trim();
     let json = null;
-    if (stdout.startsWith('{')) { try { json = JSON.parse(stdout); } catch { /* plain text */ } }
+    if (stdout.startsWith('{')) {
+      try { json = JSON.parse(stdout); } catch { res.notes.push(redactText(`Hook "${h.command}" emitted invalid JSON.`)); }
+    }
     if (r.code === 2 || json?.decision === 'block') {
       res.blocked = true;
       res.reason = redactText(json?.reason || stderr || stdout || `blocked by hook: ${h.command}`).slice(0, 4000);

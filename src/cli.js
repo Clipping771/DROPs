@@ -50,7 +50,10 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    const next = () => argv[++i];
+    const next = () => {
+      if (i + 1 >= argv.length) { console.error(`Missing value for ${a}`); process.exit(2); }
+      return argv[++i];
+    };
     if (a === '-h' || a === '--help') o.help = true;
     else if (a === '-p' || a === '--project') o.project = path.resolve(next());
     else if (a === '-m' || a === '--model') o.model = next();
@@ -63,15 +66,15 @@ function parseArgs(argv) {
     else if (a === '--ship') { o.ship = true; o.autonomous = true; }
     else if (a === '--ship-check') o.shipCheck = true;
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
-    else if (a === '--max-cost') o.maxCost = Number(next());
+    else if (a === '--max-cost') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-cost'); process.exit(2); } o.maxCost = v; }
     else if (a === '--fallback') o.fallback = next();
     else if (a === '--fusion') {
       o.fusion = true;
       if (o.model === 'auto') o.model = 'fusion';
       if (argv[i + 1] && !argv[i + 1].startsWith('-') && argv[i + 1].includes(',')) o.fusionModels = next().split(',').map((x) => x.trim()).filter(Boolean);
     }
-    else if (a === '--max-steps') o.maxSteps = Number(next());
-    else if (a === '--timeout') o.timeout = Number(next());
+    else if (a === '--max-steps') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-steps'); process.exit(2); } o.maxSteps = v; }
+    else if (a === '--timeout') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --timeout'); process.exit(2); } o.timeout = v; }
     else if (a === '--mcp-config') o.mcpConfig = path.resolve(next());
     else if (a === '--lang') o.lang = next();
     else if (a === '--json') o.json = true;

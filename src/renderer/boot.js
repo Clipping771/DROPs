@@ -282,19 +282,27 @@ async function init() {
       if (e.key === 'Enter' || e.key === 'Tab') { pickPop(Pop.idx); e.preventDefault(); return; }
       if (e.key === 'Escape') { closePop(); e.preventDefault(); e.stopPropagation(); return; }
     }
-    // While the agent works (like Claude Code): the send key delivers the message now, at the agent's
-    // next step; Ctrl+Enter (or Alt+Enter) queues it for after the current task.
+    // While the agent works: Enter backgrounds the current turn and starts a fresh foreground turn;
+    // Ctrl+Enter queues for later; Alt+Enter steers the running turn.
     if (e.key === 'Enter' && !e.shiftKey && currentView()?.busy) {
-      const queue = sendWithCtrl() ? e.altKey : (e.ctrlKey || e.altKey);
+      const queue = sendWithCtrl() ? e.altKey : e.ctrlKey;
+      const steer = !sendWithCtrl() && e.altKey;
       const sendKey = sendWithCtrl() ? e.ctrlKey : !e.ctrlKey && !e.altKey;
-      if (queue || sendKey) { e.preventDefault(); send(queue ? 'queue' : 'steer'); return; }
+      if (queue) { e.preventDefault(); send('queue'); return; }
+      if (steer) { e.preventDefault(); send('steer'); return; }
+      if (sendKey) { e.preventDefault(); send('split'); return; }
     }
     if (e.key === 'Enter' && !e.shiftKey && (sendWithCtrl() ? e.ctrlKey : !e.ctrlKey)) { e.preventDefault(); send(); }
-    if (e.key === 'Tab' && e.shiftKey) {
-      e.preventDefault();
-      const modes = ['plan', 'ask', 'auto-edit', 'yolo'];
-      setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]); persistOpts();
-    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    if ($('.modal-backdrop') || $('.palette-backdrop')) return;
+    const ae = document.activeElement;
+    if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+    e.preventDefault();
+    const modes = ['plan', 'ask', 'auto-edit', 'spec', 'yolo'];
+    setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]);
+    persistOpts();
   });
   t.addEventListener('blur', () => setTimeout(closePop, 150));
   t.addEventListener('paste', (e) => {
@@ -413,7 +421,7 @@ async function init() {
       toast(r.ok ? (r.models ? `Ollama started — ${r.models} local model${r.models > 1 ? 's' : ''} available` : 'Ollama started, but no models yet — run: ollama pull qwen3') : r.error);
       return;
     }
-    if (sel.value.startsWith('__')) { sel.value = lastModel; syncPills(); return; }
+    if (sel.value.startsWith('__')) { sel.value = lastModel; syncPills(); toast('Select an available model (or add an API key in Settings).'); return; }
     lastModel = sel.value;
     persistOpts();
   };
@@ -443,7 +451,10 @@ async function init() {
     else if (e.ctrlKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
     else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
     else if (e.ctrlKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'l') { e.preventDefault(); $('#input').focus(); }
+    else if (e.ctrlKey && !e.shiftKey && k === 'l') {
+      if (e.target?.closest?.('#termHost, #termBody, .xterm')) return;
+      e.preventDefault(); $('#input').focus();
+    }
     else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
       if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
         document.body.classList.remove('menu-open', 'details-open');

@@ -196,7 +196,8 @@ function dependents(g, file, depth = 3) {
 function cycles(g, limit = 10) {
   const out = [], state = new Map(), stack = [];
   const seenKey = new Set();
-  const visit = (f) => {
+  const visit = (f, depth = 0) => {
+    if (depth > 30) return;
     state.set(f, 1); stack.push(f);
     for (const d of g.imports.get(f) || []) {
       if (out.length >= limit) break;
@@ -204,7 +205,7 @@ function cycles(g, limit = 10) {
         const cyc = stack.slice(stack.indexOf(d));
         const key = [...cyc].sort().join('|');
         if (!seenKey.has(key)) { seenKey.add(key); out.push(cyc); }
-      } else if (!state.has(d)) visit(d);
+      } else if (!state.has(d)) visit(d, depth + 1);
     }
     stack.pop(); state.set(f, 2);
   };
@@ -792,7 +793,8 @@ function buildWorkspaceGraph(roots = [], opts = {}) {
     const txt = primary.text.get(f) || '';
     if (!txt) continue;
     for (const [repoName, subInfo] of repoByName) {
-      const re = new RegExp(`['"](?:@${repoName}/|${repoName}/|(?:\\.\\./)+${repoName}/)([^'"]+)['"]`, 'g');
+      const escRepo = repoName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`['"](?:@${escRepo}/|${escRepo}/|(?:\\.\\./)+${escRepo}/)([^'"]+)['"]`, 'g');
       let m;
       while ((m = re.exec(txt)) !== null) {
         const rawTarget = m[1];

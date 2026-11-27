@@ -26,7 +26,8 @@ function parsePages(spec, total) {
     const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
     if (!m) throw new Error(`Invalid pages "${spec}". Use forms like "3", "1-5" or "2,4,7-9".`);
     const a = Number(m[1]), b = Number(m[2] || m[1]);
-    for (let p = Math.min(a, b); p <= Math.max(a, b) && set.size <= MAX_PDF_PAGES; p++) if (p >= 1 && p <= total) set.add(p);
+    const lo = Math.max(1, Math.min(a, b)), hi = Math.min(total, Math.max(a, b));
+    for (let p = lo; p <= hi && set.size <= MAX_PDF_PAGES; p++) set.add(p);
   }
   const pages = [...set].sort((x, y) => x - y);
   if (pages.length > MAX_PDF_PAGES) throw new Error(`At most ${MAX_PDF_PAGES} pages per read.`);

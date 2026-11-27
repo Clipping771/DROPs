@@ -128,7 +128,11 @@ function renderMd(el, text, final) {
     if (m && S.project && (m[1].includes('/') || m[1].includes('\\') || FILE_EXT.test(m[1]))) {
       c.style.cursor = 'pointer';
       c.title = 'Open in editor';
-      c.onclick = () => Editor.openFile(m[1], Number(m[2]) || 0);
+      c.tabIndex = 0;
+      c.setAttribute('role', 'link');
+      const openRef = () => Editor.openFile(m[1], Number(m[2]) || 0);
+      c.onclick = openRef;
+      c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRef(); } };
     }
   });
 }
@@ -829,10 +833,17 @@ function onEvent(ev) {
         const t = u.querySelector('.tag');
         if (t) t.innerHTML = icon('x', 'xs') + 'Cancelled — not sent';
       }
+      if (ev.type === 'task-ended' && (ev.isBackground || v.data?.isBackground) && S.current !== ev.sessionId) {
+        showBgDoneCard(ev);
+      }
       Panels.renderTasks?.();
       if (cur) renderQueue();
       break;
     }
+    case 'agent-split':
+      Panels.renderSessions?.();
+      Panels.renderTasks?.();
+      break;
     case 'iteration-start':
       if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v, true);
       v.blocks.clear();
@@ -1360,8 +1371,9 @@ function openPlanModal(v, plan) {
     }
   }
 
+  const release = typeof trapFocus === 'function' ? trapFocus(modal) : () => {};
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+  const close = () => { document.removeEventListener('keydown', onKey, true); release(); ov.remove(); };
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   $('.pm-close', modal).onclick = close;
@@ -1373,9 +1385,11 @@ function openPlanModal(v, plan) {
     const inp = $('#input');
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
-  $('.pm-proceed', modal).onclick = () => {
+  $('.pm-proceed', modal).onclick = async () => {
     close();
-    if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
+    await api?.approveSpec?.(v.id).catch(() => {});
+    v.data.specApproved = true;
+    if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
   };
   ov.appendChild(modal);
@@ -2025,6 +2039,9 @@ function showPermission(v, ev) {
   const always = h('button', 'btn sm', ev.kind === 'edit' ? 'Allow all edits' : ev.kind === 'mcp' ? 'Always allow this server' : ev.kind === 'fetch' ? 'Always allow this site' : ev.kind === 'search' ? 'Always allow web search' : 'Allow all commands');
   const fb = h('input'); fb.placeholder = 'Or tell DROPs what to do instead…';
   const deny = h('button', 'btn sm', 'Deny');
+  const instruct = h('button', 'btn sm', 'Tell DROPs instead');
+  instruct.hidden = true;
+  fb.oninput = () => { instruct.hidden = !fb.value.trim(); };
   const answer = (decision) => {
     api.permission(v.id, ev.reqId, decision, fb.value.trim());
     p.remove(); v.waiting.delete(ev.toolId); Panels.markSession(v);
@@ -2035,15 +2052,73 @@ function showPermission(v, ev) {
   if (alwaysPrefix) alwaysPrefix.onclick = () => answer('always-prefix');
   always.onclick = () => answer('always');
   deny.onclick = () => answer('deny');
+  instruct.onclick = () => answer('deny');
   fb.onkeydown = (e) => { if (e.key === 'Enter') answer('deny'); };
   if (ev.dangerous || ev.kind === 'computer' || ev.kind === 'schedule') always.hidden = true;
-  btns.append(deny, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
+  btns.append(deny, instruct, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
   p.append(fb, btns);
   c.el.appendChild(p);
   autoScroll(v, true);
   if (S.current === v.id && !$('#input').value) allow.focus();
-  if (S.current !== v.id) toast(`“${v.data.title}” is waiting for your approval`);
+  if (S.current !== v.id) {
+    showBgApprovalCard(v, ev, what, answer);
+  }
   if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs needs approval', { body: `${v.data.title}: ${ev.kind === 'shell' ? ev.input.command : ev.summary}`.slice(0, 140) });
+}
+
+function getBgNotifyStack() {
+  let stack = $('#bgNotifyStack');
+  if (!stack) {
+    stack = h('div', 'bg-notify-stack');
+    stack.id = 'bgNotifyStack';
+    document.body.appendChild(stack);
+  }
+  return stack;
+}
+
+function showBgApprovalCard(v, ev, whatHtml, answer) {
+  const stack = getBgNotifyStack();
+  const card = h('div', 'bg-notify-card bg-approval');
+  card.dataset.reqId = ev.reqId;
+  card.innerHTML = `
+    <div class="bg-notify-head">
+      <span class="task-status-pill running">Background approval</span>
+      <span class="bg-notify-title"></span>
+    </div>
+    <div class="bg-notify-summary">${whatHtml}</div>
+    <div class="bg-notify-actions">
+      <button type="button" class="btn sm ghost bg-deny">Deny</button>
+      <button type="button" class="btn sm ghost bg-open">Open</button>
+      <button type="button" class="btn sm primary bg-allow">Allow</button>
+    </div>
+  `;
+  $('.bg-notify-title', card).textContent = v.data?.title || 'Background task';
+  $('.bg-allow', card).onclick = () => { card.remove(); answer('allow'); };
+  $('.bg-deny', card).onclick = () => { card.remove(); answer('deny'); };
+  $('.bg-open', card).onclick = () => { openSession(v.id); };
+  stack.appendChild(card);
+}
+
+function showBgDoneCard(ev) {
+  const stack = getBgNotifyStack();
+  const card = h('div', 'bg-notify-card bg-done');
+  const ok = ev.status === 'completed';
+  card.innerHTML = `
+    <div class="bg-notify-head">
+      <span class="task-status-pill ${ok ? 'completed' : 'failed'}">${ok ? 'Background done' : esc(ev.status || 'Ended')}</span>
+      <span class="bg-notify-title"></span>
+    </div>
+    <div class="bg-notify-summary"></div>
+    <div class="bg-notify-actions">
+      <button type="button" class="btn sm ghost bg-dismiss">Dismiss</button>
+      <button type="button" class="btn sm primary bg-open">Open</button>
+    </div>
+  `;
+  $('.bg-notify-title', card).textContent = ev.title || 'Background job';
+  $('.bg-notify-summary', card).textContent = ev.summary || ev.error || 'Finished.';
+  $('.bg-dismiss', card).onclick = () => card.remove();
+  $('.bg-open', card).onclick = () => { card.remove(); openSession(ev.sessionId); };
+  stack.appendChild(card);
 }
 
 // ---------- sessions ----------
@@ -2153,6 +2228,7 @@ function syncPills() {
 }
 const MODES = {
   plan: { label: 'Plan', icon: 'list', desc: 'Read only. Investigates and proposes a plan for you to approve.' },
+  spec: { label: 'Spec-First', icon: 'list', desc: 'Requires saving and approving a plan before editing files.' },
   ask: { label: 'Ask', icon: 'shield', desc: 'Asks before every file change and command.' },
   'auto-edit': { label: 'Auto-edit', icon: 'pencil', desc: 'Edits files on its own, asks before commands.' },
   yolo: { label: 'Full auto', icon: 'zap', desc: 'Runs everything on its own. Destructive commands still ask.' },
@@ -2571,6 +2647,12 @@ const SLASH = [
   { k: '/spec', d: 'Switch to Spec-First mandatory workflow', run: () => { setMode('spec'); persistOpts(); toast('Spec-First mode: plan & approval required before edits'); } },
   { k: '/wiki', d: 'Generate Codebase Architecture Wiki (.drops/wiki/ARCHITECTURE.md)', run: async () => {
     if (!S.project || !api?.wikiGenerate) return;
+    const mode = currentOpts().mode;
+    const v = currentView();
+    if (mode === 'plan' || mode === 'review' || (mode === 'spec' && !v?.data?.specApproved)) {
+      toast('Switch out of Plan/Review/Spec mode before generating the wiki.');
+      return;
+    }
     toast('Generating Codebase Wiki…');
     try {
       const r = await api.wikiGenerate(S.project);
@@ -2582,6 +2664,13 @@ const SLASH = [
   } },
   { k: '/verify', d: 'Run automated build verification (lint/typecheck/test/build)', run: async () => {
     if (!S.project || !api?.verifyBuild) return;
+    const mode = currentOpts().mode;
+    const v = currentView();
+    if (mode === 'plan' || mode === 'review' || (mode === 'spec' && !v?.data?.specApproved)) {
+      toast('Switch out of Plan/Review/Spec mode before running build verification.');
+      return;
+    }
+    if (mode === 'ask' && !(await confirmBox('Run build verification?', 'This will execute the project’s lint, typecheck, test, or build scripts.', 'Run'))) return;
     toast('Running build verification…');
     try {
       const r = await api.verifyBuild(S.project, { runs: 1 });
@@ -2628,18 +2717,18 @@ function allSlash() {
 async function loadCustomCommands() { try { S.customCommands = await api.listCommands(S.project); } catch { S.customCommands = []; } }
 function sendText(text) { $('#input').value = text; send(); }
 
-async function send(action = 'queue') {
+async function send(action = 'split') {
   const t = $('#input');
   const text = t.value.trim();
   if (!text && !S.attachments.length) return;
   if (typeof closePop === 'function') closePop();
   const selModel = $('#modelSel').value || '';
   const isLocal = /^(ollama|lmstudio):/.test(selModel) || (selModel === 'auto' && (S.settings.ollamaEnabled || S.settings.lmstudioEnabled));
-  if (!S.settings.hasKey && !isLocal) { Panels.openSettings('providers'); return; }
+  if (!S.settings.hasKey && !isLocal) { toast('Add an API key in Settings before sending a message.'); Panels.openSettings('providers'); return; }
   if (!S.project) { await pickProject(); if (!S.project) return; }
   const word = text.split(/\s/)[0];
   const cmd = word.startsWith('/') ? allSlash().find((c) => c.k === word) : null;
-  if (cmd && !S.attachments.length) { t.value = ''; autosize(); updateComposer(); cmd.run(text.slice(word.length).trim()); return; }
+  if (cmd) { if (S.attachments.length) { S.attachments.splice(0); renderAttachments(); } t.value = ''; autosize(); updateComposer(); cmd.run(text.slice(word.length).trim()); return; }
   let v = currentView();
   if (!v) { await newSession(); v = currentView(); if (!v) return; }
   const images = S.attachments.splice(0);
@@ -2647,7 +2736,7 @@ async function send(action = 'queue') {
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
 }
-async function doSend(v, text, images, action = 'queue') {
+async function doSend(v, text, images, action = 'split') {
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
     document.body.classList.remove('is-home');
@@ -2655,7 +2744,43 @@ async function doSend(v, text, images, action = 'queue') {
   }
   renderMissionBar(v);
   const isRunning = v.busy;
+  const isSplit = isRunning && action === 'split';
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }
+  const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
+  if (isSplit) {
+    const r = await api.send(v.id, text, opts, images, { action: 'split' });
+    if (r?.split) {
+      const fgId = r.foregroundSession?.id || v.id;
+      const bgId = r.backgroundSessionId;
+      v.id = bgId;
+      v.data = r.backgroundSession;
+      v.busy = true;
+      v.el.hidden = true;
+      S.views.delete(fgId);
+      S.views.set(bgId, v);
+
+      const fgView = makeView(r.foregroundSession);
+      fgView.el.hidden = false;
+      fgView.busy = true;
+      fgView.started = Date.now();
+      S.current = fgView.id;
+      Object.assign(fgView.data, opts);
+      fgView.data.messages.push({ role: 'user', content: text });
+      const u = appendUser(fgView, text, null, images);
+      u.classList.add('pending');
+      setWorking(fgView, true, 'Thinking');
+      autoScroll(fgView, true);
+      updateComposer();
+      toast('Previous task moved to background — answering your message now');
+      Panels.renderSessions?.();
+      Panels.renderTasks?.();
+      return;
+    }
+    if (r?.error) {
+      onEvent({ sessionId: v.id, type: 'error', message: r.error });
+    }
+    return;
+  }
   let tagText = null;
   if (isRunning) {
     tagText = action === 'steer' ? 'Steering — delivered at next step' : 'Queued — runs after current task';
@@ -2673,7 +2798,6 @@ async function doSend(v, text, images, action = 'queue') {
   autoScroll(v, true);
   if (!isRunning) { v.busy = true; v.started = Date.now(); setWorking(v, true, 'Thinking'); }
   updateComposer();
-  const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
   Object.assign(v.data, opts);
   if (!isRunning) v.data.messages.push({ role: 'user', content: text });
   const r = await api.send(v.id, text, opts, images, { action });
@@ -2742,8 +2866,13 @@ async function compactNow() {
 }
 async function exportSession(format = 'md') {
   const v = currentView(); if (!v) { toast('Open a session first'); return; }
-  const p = await api.exportSession(v.id, format);
-  if (p) toast('Exported to ' + baseName(p));
+  try {
+    const p = await api.exportSession(v.id, format);
+    if (p) toast('Exported to ' + baseName(p));
+    else toast('Export cancelled');
+  } catch (e) {
+    toast(`Export failed: ${e?.message || e}`);
+  }
 }
 async function importSession() {
   const r = await api.importSession();
@@ -2851,7 +2980,8 @@ function confirmBox(title, text, okLabel = 'Continue') {
     document.addEventListener('keydown', onEsc, true);
     no.onclick = () => done(false); $('.modal-close', m).onclick = () => done(false);
     yes.onclick = () => done(true); o.onclick = (e) => { if (e.target === o) done(false); };
-    yes.focus();
+    if (/delete|discard|revert|remove|clear|reset/i.test(String(okLabel || ''))) no.focus();
+    else yes.focus();
   });
 }
 let toastTimer;

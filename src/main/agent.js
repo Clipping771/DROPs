@@ -246,7 +246,10 @@ class AgentSession {
       const root = this.data.projectDir;
       const docs = [];
       for (const m of String(task).matchAll(/\b([\w./-]+\.(?:md|txt))\b/g)) {
-        try { docs.push(`## ${m[1]}\n${fs.readFileSync(path.join(root, m[1]), 'utf8').slice(0, 14000)}`); } catch { /* not a file */ }
+        try {
+          const docAbs = tools.resolveInRoot(root, m[1]);
+          docs.push(`## ${m[1]}\n${fs.readFileSync(docAbs, 'utf8').slice(0, 14000)}`);
+        } catch { /* not a file or outside root */ }
         if (docs.length >= 2) break;
       }
       const files = [];
@@ -690,9 +693,10 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     // Per-task budget.
     const u0 = { ...this.data.usage };
     const budgetHit = () => {
-      const u = this.data.usage;
-      if (s.maxCostPerTask > 0 && u.cost - u0.cost > s.maxCostPerTask) return `Budget limit reached: this task has cost $${(u.cost - u0.cost).toFixed(2)} (limit $${s.maxCostPerTask}).`;
-      const tok = (x) => x.input + x.output + x.cacheRead + x.cacheWrite;
+      const u = this.data.usage || {};
+      const costDelta = (Number(u.cost) || 0) - (Number(u0.cost) || 0);
+      if (s.maxCostPerTask > 0 && costDelta > s.maxCostPerTask) return `Budget limit reached: this task has cost $${costDelta.toFixed(2)} (limit $${s.maxCostPerTask}).`;
+      const tok = (x) => (Number(x?.input) || 0) + (Number(x?.output) || 0) + (Number(x?.cacheRead) || 0) + (Number(x?.cacheWrite) || 0);
       if (s.maxTokensPerTask > 0 && tok(u) - tok(u0) > s.maxTokensPerTask) return `Token budget reached: this task used ${tok(u) - tok(u0)} tokens (limit ${s.maxTokensPerTask}).`;
       return null;
     };
@@ -1050,7 +1054,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
     // The folder as this turn left it: a rewind leaves alone whatever changed after this (the user's edits).
     const endTurn = this.data.turns[this.data.turns.length - 1];
-    if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; });
+    if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; }).catch(() => null);
     const stoppedByUser = !!this.abort?.signal?.aborted;
     if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
@@ -1374,6 +1378,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     }
     if (u.name === 'generate_wiki') {
       meta.summary = 'Codebase Wiki'; this.emit('tool-start', { id: u.id, name: 'generate_wiki', input: u.input, summary: meta.summary });
+      const mode = this.data.mode;
+      const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
+      if (isPlanMode(mode) || isReviewMode(mode) || specLocked) {
+        return fail('Read-only / Spec-First mode blocks writing ARCHITECTURE.md.');
+      }
       try {
         const extraRoots = this.settings()?.extraRootsByProject?.[this.data.projectDir] || [];
         const res = require('./wiki').generateCodebaseWiki(this.data.projectDir, { extraRoots });
@@ -1392,6 +1401,16 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       const runs = Math.max(1, Math.min(5, Number(u.input?.runs) || 1));
       meta.summary = runs > 1 ? `verify (${runs}x)` : 'verify build';
       this.emit('tool-start', { id: u.id, name: 'verify_build', input: u.input, summary: meta.summary });
+      const mode = this.data.mode;
+      const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
+      if (isPlanMode(mode) || isReviewMode(mode) || specLocked) return fail('Read-only / Spec-First mode blocks running project build scripts.');
+      if (mode === 'ask' && !this.alwaysAllow.has('shell')) {
+        meta.status = 'waiting';
+        const r = await this.askPermission(u, { kind: 'shell', summary: meta.summary }, false);
+        if (r.decision === 'deny') return fail('The user denied running build verification.');
+        if (r.decision === 'always') this.alwaysAllow.add('shell');
+        this.emit('tool-running', { id: u.id });
+      }
       try {
         const res = await require('./verify').runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null });
         const lines = (res.stages || []).map((s) => `${s.failed === 0 ? 'PASS' : 'FAIL'} ${s.name} (${s.passed}/${runs} passed)`);
@@ -2206,7 +2225,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const signal = leadCtx.signal;
     const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     step('mode: edit');
-    const NO_WORKER = new Set(['task', 'ask_user', 'todo_write']);
+    const NO_WORKER = new Set(['task', 'ask_user', 'todo_write', 'run_workflow', 'swarm']);
     const defs = this.toolDefs(opts.model).filter((d) => !NO_WORKER.has(d.name));
     const system = `${this.systemPrompt(opts.model, prompt)}\n\n# You are an edit sub-agent\nA lead agent gave you the brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Do exactly this part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
     const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
@@ -2369,7 +2388,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           }
           return { idx: i + 1, wt, verified, errs, verifyOut };
         } finally {
-          sub.dispose();
+          await sub.dispose();
         }
       }));
       const winner = outcomes.find((o) => o.verified);
@@ -2436,7 +2455,11 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (!hit) return fail(`MCP tool ${u.name} is not available — its server is not connected.`);
     const trusted = !!hit.server.config.trust;
     const mode = this.data.mode;
-    if (isPlanMode(mode) && !trusted) return fail('Plan mode is on: MCP tools from untrusted servers are not allowed. Present your plan instead.');
+    const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
+    const isReadOnlyMcp = hit.tool?.annotations?.readOnlyHint === true;
+    if ((isPlanMode(mode) || isReviewMode(mode) || specLocked) && !isReadOnlyMcp) {
+      return fail(`${specLocked ? 'Spec-First' : isPlanMode(mode) ? 'Plan' : 'Review'} mode is read-only: non-readOnly MCP tool ${label} is blocked.`);
+    }
     const permKey = 'mcp:' + hit.server.name;
     if (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey)) {
       meta.status = 'waiting';
@@ -2518,6 +2541,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const taskText = taskMsg ? (typeof taskMsg.content === 'string' ? taskMsg.content : (taskMsg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n')).trim() : '';
     const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${taskText.slice(0, 8000)}` : ''}${stateNote}`;
     this.data.archive.push(...head.filter((m) => !m._summary && !m._summaryAck));
+    if (this.data.archive.length > 400) this.data.archive = this.data.archive.slice(-400);
     const summaryMsg = { role: 'user', content: [{ type: 'text', text: `${SUMMARY_PREFIX}\n\n${summary}${pinned}` }], _summary: true };
     // In a turn the kept tail starts with an assistant message, so no acknowledgement goes in between.
     this.data.messages = inTurn
@@ -2586,6 +2610,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     }
     this.data.messages.length = t.msgIndex;
     turns.length = turnIndex;
+    this._executedToolIds.clear();
     this.rebuildChanges();
     this.readFiles.clear();
     this.save(true);

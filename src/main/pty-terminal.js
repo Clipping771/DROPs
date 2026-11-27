@@ -232,7 +232,7 @@ class PtyTerminalManager {
     child.stderr?.on('error', () => {});
     child.stdout?.on('data', onPipeChunk);
     child.stderr?.on('data', onPipeChunk);
-    child.on('close', (code) => handleExit(code ?? 0));
+    child.on('close', (code, sig) => handleExit(code ?? (sig ? 1 : 0)));
     child.on('error', () => handleExit(1));
 
     return {

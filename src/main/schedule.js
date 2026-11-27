@@ -52,6 +52,11 @@ function normalize(input, defaults = {}) {
   if (!s.prompt) throw new Error('A scheduled task needs a prompt: what DROPs should do.');
   if (!s.name) s.name = s.prompt.replace(/\s+/g, ' ').slice(0, 50);
   if (!s.projectDir) throw new Error('A scheduled task needs a project folder.');
+  const resolvedProj = require('path').resolve(String(s.projectDir));
+  if (!require('fs').existsSync(resolvedProj) || !require('fs').statSync(resolvedProj).isDirectory()) {
+    throw new Error('Scheduled task project folder does not exist.');
+  }
+  s.projectDir = resolvedProj;
   s.repeat = REPEATS.includes(s.repeat) ? s.repeat : 'daily';
   if (!/^\d{1,2}:\d{2}$/.test(String(s.time || ''))) s.time = '09:00';
   if (s.repeat === 'once') {
@@ -62,7 +67,7 @@ function normalize(input, defaults = {}) {
   if (s.repeat === 'weekly') s.weekday = Number.isInteger(+s.weekday) ? ((+s.weekday % 7) + 7) % 7 : 1;
   s.id = s.id || crypto.randomBytes(6).toString('hex');
   s.enabled = s.enabled !== false;
-  s.mode = ['plan', 'ask', 'auto-edit', 'yolo'].includes(s.mode) ? s.mode : 'auto-edit';
+  s.mode = ['plan', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
   s.nextRun = nextRun(s);
   if (s.repeat === 'once' && !s.nextRun) throw new Error('That time has already passed.');
   return s;
@@ -89,7 +94,13 @@ class Scheduler {
         const nextAt = nextRun(s, now + 1000);
         s.lastRun = now; s.nextRun = nextAt;
         if (!nextAt) s.enabled = false;
-        try { await this.deps.run(s); s.lastError = null; } catch (e) { s.lastError = String(e.message || e).slice(0, 200); }
+        try {
+          await Promise.race([
+            this.deps.run(s),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('Scheduled run timed out (15m).')), 15 * 60_000)),
+          ]);
+          s.lastError = null;
+        } catch (e) { s.lastError = String(e.message || e).slice(0, 200); }
         updates.set(s.id, { prevNextRun: prevNext, lastRun: now, nextRun: nextAt, lastError: s.lastError ?? null });
       }
       if (updates.size) {

@@ -543,7 +543,8 @@ function cooldownMs(e) {
 // errors are not retried here: they go to the fallback chain.
 const RETRY_DELAYS = [2000, 6000];
 function retryAfterMs(e) {
-  const raw = e?.retryAfterMs ?? e?.headers?.['retry-after'] ?? e?.response?.headers?.['retry-after'];
+  const getH = (h, k) => (h && typeof h.get === 'function' ? h.get(k) : h?.[k]);
+  const raw = e?.retryAfterMs ?? getH(e?.headers, 'retry-after') ?? getH(e?.response?.headers, 'retry-after');
   if (raw == null || raw === '') return null;
   const num = Number(raw);
   if (Number.isFinite(num) && num >= 0) return Math.min(30_000, Math.round(num * (e?.retryAfterMs != null ? 1 : 1000)));

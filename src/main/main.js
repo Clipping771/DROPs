@@ -131,7 +131,7 @@ async function runSchedule(s) {
   const st = store.getSettings();
   await taskManager.submitTask({
     session_id: data.id, workspace_id: s.projectDir, prompt: s.prompt, images: [],
-    opts: { model: s.model || st.defaultModel || 'auto', effort: s.effort || st.effort || 'high', mode: s.mode || 'auto-edit' },
+    opts: { model: s.model || st.defaultModel || 'auto', effort: s.effort || st.effort || 'high', mode: s.mode || 'ask' },
   }, { action: 'queue' });
 }
 const scheduler = new schedule.Scheduler({ list: () => store.getSettings().schedules || [], save: writeSchedules, run: runSchedule });
@@ -186,10 +186,60 @@ function getAgent(id) {
   return a;
 }
 
+function detachSessionToBackground(sid) {
+  const runningAgent = agents.get(sid);
+  if (!runningAgent) throw new Error(`Session ${sid} is not active.`);
+  const bgId = require('crypto').randomUUID();
+  runningAgent.data.id = bgId;
+  runningAgent.data.isBackground = true;
+  runningAgent.data.parentSessionId = sid;
+  agents.delete(sid);
+  agents.set(bgId, runningAgent);
+  store.saveSession(runningAgent.data);
+
+  let bgTaskId = runningAgent._currentTaskId || null;
+  for (const active of taskManager.activeTasks.values()) {
+    if (active.task.session_id === sid && active.task.status === 'running') {
+      active.task.session_id = bgId;
+      active.task.isBackground = true;
+      bgTaskId = active.task.task_id;
+      taskManager.saveTask(active.task);
+    }
+  }
+
+  const fgData = store.newSession(runningAgent.data.projectDir, {
+    model: runningAgent.data.model,
+    effort: runningAgent.data.effort,
+    mode: runningAgent.data.mode,
+  });
+  // Preserve the original foreground session ID so the active chat tab stays mounted at sid.
+  try { store.deleteSession?.(fgData.id); } catch { /* ignore */ }
+  fgData.id = sid;
+  store.saveSession(fgData);
+  const fgAgent = new AgentSession(fgData, deps);
+  registerAgent(sid, fgAgent);
+
+  const payload = {
+    bgId,
+    bgSession: forRenderer(runningAgent.data, { busy: runningAgent.busy }),
+    fgSession: forRenderer(fgData, { busy: false }),
+    taskId: bgTaskId,
+  };
+  deps.send(sid, 'agent-split', {
+    foregroundSessionId: sid,
+    backgroundSessionId: bgId,
+    backgroundSession: payload.bgSession,
+    foregroundSession: payload.fgSession,
+    taskId: bgTaskId,
+  });
+  return payload;
+}
+
 const taskManager = getTaskManager({
   getAgent,
   sendEvent: (id, type, p) => deps.send(id, type, p),
   store,
+  detachToBackground: detachSessionToBackground,
 });
 
 // ---------- theme ----------
@@ -543,13 +593,14 @@ const OLLAMA_HINT = {
   empty: 'Ollama is running but has no models — run: ollama pull qwen3',
 };
 
+const withTimeoutFallback = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]).catch(() => fallback);
 handle('app:info', async () => {
   const s = store.getSettings();
   const claude = Object.entries(providers.CLAUDE).map(([id, m]) => ({ id, label: m.label, provider: 'Claude' }));
-  const gem = (await getGeminiModels()).map((m) => ({ ...m, provider: 'Gemini' }));
-  const local = (await getOllamaModels()).map((m) => ({ ...m, provider: 'Local (Ollama)' }));
+  const gem = (await withTimeoutFallback(getGeminiModels(), 4000, [])).map((m) => ({ ...m, provider: 'Gemini' }));
+  const local = (await withTimeoutFallback(getOllamaModels(), 4000, [])).map((m) => ({ ...m, provider: 'Local (Ollama)' }));
   const hasRealLocal = local.some((m) => m.id && !m.id.startsWith('__'));
-  const other = await getOaiModels(s);
+  const other = await withTimeoutFallback(getOaiModels(s), 4000, []);
   const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__'));
   const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal || hasRealOai) ? [
     { id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' },
@@ -743,7 +794,11 @@ handle('project:removeExtraRoot', (root, target) => {
   store.setSettings({ extraRootsByProject: map });
   return { primary: p, extra: map[p] || [] };
 });
-handle('theme:set', (mode) => { store.setSettings({ theme: mode }); return applyTheme(mode); });
+handle('theme:set', (mode) => {
+  const valid = ['system', 'light', 'dark'].includes(mode) ? mode : 'dark';
+  store.setSettings({ theme: valid });
+  return applyTheme(valid);
+});
 handle('settings:testKey', async (provider) => {
   try {
     if (provider === 'gemini') {
@@ -1124,7 +1179,11 @@ handle('session:export', async (id, format = 'md') => {
   const [label, ext, fn] = kinds[format] || kinds.md;
   const r = await dialog.showSaveDialog(win, { title: `Export — ${label}`, defaultPath: `${name}${format === 'json' ? '.drops' : ''}.${ext}`, filters: [{ name: label, extensions: [ext] }] });
   if (r.canceled) return null;
-  fs.writeFileSync(r.filePath, fn(a.data));
+  try {
+    fs.writeFileSync(r.filePath, fn(a.data));
+  } catch (e) {
+    return { error: e.message || 'Export failed.' };
+  }
   if (format === 'html') shell.openExternal(require('url').pathToFileURL(r.filePath).href);
   return r.filePath;
 });
@@ -1165,6 +1224,19 @@ handle('task:queue', (sessionId) => taskManager.queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => taskManager.queuedFor(sessionId));
 handle('task:runNow', (taskId) => taskManager.runQueuedNow(taskId));
 handle('agent:permission', (id, reqId, decision, feedback) => { getAgent(id)?.respond(reqId, decision, feedback); return true; });
+handle('agent:bringToForeground', (bgId) => {
+  const bg = getAgent(bgId);
+  if (!bg) return { error: 'Background session not found.' };
+  bg.data.isBackground = false;
+  store.saveSession(bg.data);
+  for (const active of taskManager.activeTasks.values()) {
+    if (active.task.session_id === bgId) {
+      active.task.isBackground = false;
+      taskManager.saveTask(active.task);
+    }
+  }
+  return { session: forRenderer(bg.data, { busy: bg.busy }) };
+});
 handle('agent:rewind', async (id, turnIndex) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found.' };
@@ -1592,7 +1664,12 @@ handle('update:install', async () => {
     const safeName = path.basename(String(inst.name || 'DROPs-Setup.exe')).replace(/[^\w .()-]/g, '_').replace(/^\.+/, '_');
     const dest = path.join(dir, safeName);
     const r = await update.downloadInstaller(inst, dest, { requireSignature: true, onProgress: (p) => { if (win && !win.isDestroyed()) win.webContents.send('update:progress', p); } });
-    require('child_process').spawn(r.path, [], { detached: true, stdio: 'ignore', windowsHide: false, env: require('./shell').scrubEnv() }).unref();
+    const instChild = require('child_process').spawn(r.path, [], { detached: true, stdio: 'ignore', windowsHide: false, env: require('./shell').scrubEnv() });
+    await new Promise((resolve, reject) => {
+      instChild.once('error', reject);
+      instChild.once('spawn', resolve);
+    });
+    instChild.unref();
     quitting = true;
     setTimeout(() => app.quit(), 500);
     return { ok: true, verified: r.verified };

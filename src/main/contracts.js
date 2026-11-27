@@ -42,7 +42,7 @@ function parseContracts(projectDir) {
         continue;
       }
       if (!inSection) continue;
-      const m = line.match(/^\s*[-*]\s+(.+)$/);
+      const m = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/);
       if (m && m[1].trim()) {
         contracts.push({ text: m[1].trim(), source: path.basename(abs) });
       }
@@ -108,7 +108,7 @@ const BUILTIN_PROBES = [
     matchContract: (t) => /\b(hardcoded\s*secrets?|api\s*keys?|private\s*keys?|tokens?)\b/i.test(t) && /\b(never|no|avoid|forbid|must\s*not|don'?t)\b/i.test(t),
     checkFile: (rel, content) => {
       if (isTestFile(rel)) return [];
-      return findMatchingLines(content, /(?:sk-ant-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----)/);
+      return findMatchingLines(content, /(?:sk-(?:ant|proj)-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----)/);
     },
     reason: 'Potential hardcoded secret or private key detected.',
   },
@@ -124,12 +124,14 @@ const BUILTIN_PROBES = [
   },
 ];
 
+const isUnsafeRegex = (pat) => /(\([^)]*[+*][^)]*\)\s*[+*?{]|\*\+|\+\*)/.test(pat);
+
 /** Compiles a single plain-English contract string into an executable probe (or advisory-only if non-deterministic). */
 function compileContract(contractText) {
   const text = String(contractText || '').trim();
   // Explicit pattern contract: `forbid /regex/` or `must match /regex/`
   const forbidMatch = text.match(/forbid\s+\/(.+?)\/([gimsuy]*)/i);
-  if (forbidMatch) {
+  if (forbidMatch && !isUnsafeRegex(forbidMatch[1])) {
     try {
       const re = new RegExp(forbidMatch[1], forbidMatch[2].replace(/[gy]/g, ''));
       return {
@@ -141,7 +143,7 @@ function compileContract(contractText) {
     } catch { /* fall through */ }
   }
   const requireMatch = text.match(/must\s+match\s+\/(.+?)\/([gimsuy]*)/i);
-  if (requireMatch) {
+  if (requireMatch && !isUnsafeRegex(requireMatch[1])) {
     try {
       const re = new RegExp(requireMatch[1], requireMatch[2].replace(/[gy]/g, ''));
       return {

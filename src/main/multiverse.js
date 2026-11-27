@@ -14,10 +14,14 @@ const execFileAsync = promisify(execFile);
 
 function runVerifyCommand(cwd, command, timeoutMs = 60_000) {
   if (!command) return Promise.resolve({ ok: true, code: 0, output: '' });
+  const shell = require('./shell');
+  if (shell.assessCommand(command, cwd).dangerous) {
+    return Promise.resolve({ ok: false, code: 1, output: 'Refused dangerous verifyCommand.' });
+  }
   const isWin = process.platform === 'win32';
   const bin = isWin ? 'cmd.exe' : 'sh';
   const args = isWin ? ['/d', '/s', '/c', command] : ['-c', command];
-  return execFileAsync(bin, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
+  return execFileAsync(bin, args, { cwd, env: shell.scrubEnv(), timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
     .then(({ stdout, stderr }) => ({ ok: true, code: 0, output: `${stdout || ''}\n${stderr || ''}`.trim() }))
     .catch((err) => ({
       ok: false,
@@ -118,10 +122,11 @@ async function runMultiverse(projectDir, candidates = [], { verifyCommand = '', 
     let promoted = false;
 
     if (keepWinner && winner && !winner.error && winner.changedFiles.length) {
+      const { resolveInRoot } = require('./tools');
       for (const rel of winner.changedFiles) {
-        const src = path.join(winner.worktreeDir, rel);
-        const dst = path.join(projectDir, rel);
-        if (fs.existsSync(src)) {
+        const src = resolveInRoot(winner.worktreeDir, rel);
+        const dst = resolveInRoot(projectDir, rel);
+        if (fs.existsSync(src) && !fs.lstatSync(src).isSymbolicLink()) {
           fs.mkdirSync(path.dirname(dst), { recursive: true });
           fs.copyFileSync(src, dst);
         } else if (fs.existsSync(dst)) {

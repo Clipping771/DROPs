@@ -54,7 +54,16 @@ function recordSnapshot(projectDir, {
       diffSummary: shell.redact(String(diffSummary || '').slice(0, 2000)).text,
       testStatus: String(testStatus || 'unknown'),
       redTeamScore: typeof redTeamScore === 'number' ? redTeamScore : null,
-      screenshotPath: String(screenshotPath || '').slice(0, 300),
+      screenshotPath: (() => {
+        const raw = String(screenshotPath || '').trim().slice(0, 300);
+        if (!raw) return '';
+        try {
+          const { resolveInRoot } = require('./tools');
+          return resolveInRoot(projectDir, raw);
+        } catch {
+          return '';
+        }
+      })(),
     };
     list.push(snap);
     saveList(projectDir, list);

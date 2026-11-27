@@ -33,7 +33,7 @@ const RULES = [
 ];
 
 function scan(root, { area = 'all', max = 80 } = {}) {
-  const files = fg.sync(['**/*.{js,jsx,ts,tsx,mjs,cjs,vue,svelte,py,php,rb,go,java,cs,env,json,yml,yaml}', '**/.env*'], { cwd: root, ignore: IGNORE, onlyFiles: true, dot: true, suppressErrors: true, deep: 14 }).slice(0, 6000);
+  const files = fg.sync(['**/*.{js,jsx,ts,tsx,mjs,cjs,vue,svelte,py,php,rb,go,java,cs,env,json,yml,yaml}', '**/.env*'], { cwd: root, ignore: IGNORE, onlyFiles: true, dot: true, suppressErrors: true, deep: 14 }).slice(0, 20000);
   const findings = [];
   const big = [];
   for (const rel of files) {

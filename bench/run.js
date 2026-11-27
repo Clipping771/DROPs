@@ -62,21 +62,25 @@ function categorizeFailure(row) {
 /** Prepares a SWE-bench / dataset task workspace from a local path or GitHub repo+commit. */
 function prepareDatasetRepo(task, dir) {
   if (!task?.repo) return;
+  if (/^file:\/\//i.test(task.repo)) throw new Error('Refusing file:// dataset repo URL.');
   if (fs.existsSync(task.repo)) {
     fs.cpSync(task.repo, dir, { recursive: true });
     return;
   }
+  const { execFileSync } = require('child_process');
   const url = /^https?:\/\//i.test(task.repo) ? task.repo : `https://github.com/${task.repo}.git`;
-  execSync(`git clone ${task.baseCommit ? '' : '--depth 1 '}"${url}" "${dir}"`, { stdio: 'pipe', timeout: 180000 });
-  if (task.baseCommit) execSync(`git checkout "${task.baseCommit}"`, { cwd: dir, stdio: 'pipe', timeout: 60000 });
+  const cloneArgs = ['clone', ...(task.baseCommit ? [] : ['--depth', '1']), '--', url, dir];
+  execFileSync('git', cloneArgs, { stdio: 'pipe', timeout: 180000 });
+  if (task.baseCommit) execFileSync('git', ['checkout', String(task.baseCommit)], { cwd: dir, stdio: 'pipe', timeout: 60000 });
 }
 
 /** Applies an optional SWE-bench test_patch before running the verification command. */
 function gradeDatasetTask(task, dir) {
   if (task.testPatch) {
+    const { execFileSync } = require('child_process');
     const patchFile = path.join(dir, '.drops-test.patch');
     fs.writeFileSync(patchFile, task.testPatch, 'utf8');
-    try { execSync(`git apply "${patchFile}"`, { cwd: dir, stdio: 'pipe', timeout: 30000 }); }
+    try { execFileSync('git', ['apply', patchFile], { cwd: dir, stdio: 'pipe', timeout: 30000 }); }
     finally { try { fs.unlinkSync(patchFile); } catch { /* ignore */ } }
   }
   return check(dir, task.check || 'npm test');

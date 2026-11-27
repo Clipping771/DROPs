@@ -3,9 +3,9 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-function git(root, args, { maxBuffer = 20 * 1024 * 1024, input } = {}) {
+function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
+    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, timeout, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
@@ -18,7 +18,7 @@ async function status(root) {
     const out = await git(root, ['status', '--porcelain=v1', '-b', '-uall']);
     const lines = out.split('\n').filter(Boolean);
     const head = lines.shift() || '';
-    const m = head.match(/^## (?:No commits yet on )?([^.\s]+)(?:\.\.\.(\S+))?(?: \[(?:ahead (\d+))?(?:, )?(?:behind (\d+))?\])?/);
+    const m = head.match(/^## (?:No commits yet on )?(\S+?)(?:\.\.\.(\S+))?(?: \[(?:ahead (\d+))?(?:, )?(?:behind (\d+))?\])?$/);
     const files = lines.map((l) => {
       const x = l[0], y = l[1];
       let p = l.slice(3);
@@ -33,11 +33,21 @@ async function status(root) {
   }
 }
 
+function resolveInRepo(root, rel) {
+  const base = path.resolve(String(root || ''));
+  const target = path.resolve(base, String(rel || ''));
+  if (target === base || !target.startsWith(base + path.sep)) {
+    throw new Error(`Path "${rel}" is outside the repository root.`);
+  }
+  return { abs: target, rel: path.relative(base, target).replace(/\\/g, '/') };
+}
+
 async function fileVersions(root, rel) {
+  const safe = resolveInRepo(root, rel);
   let original = '';
-  try { original = await git(root, ['show', `HEAD:${rel.replace(/\\/g, '/')}`]); } catch { original = ''; }
+  try { original = await git(root, ['show', `HEAD:${safe.rel}`]); } catch { original = ''; }
   let modified = '';
-  try { modified = fs.readFileSync(path.resolve(root, rel), 'utf8'); } catch { modified = ''; }
+  try { modified = fs.readFileSync(safe.abs, 'utf8'); } catch { modified = ''; }
   return { original, modified };
 }
 
@@ -59,7 +69,7 @@ async function diffText(root, limit = 60000) {
 async function secretUntracked(root) {
   const { isSensitiveFile } = require('./tools');
   const st = await status(root);
-  return (st.files || []).filter((f) => f.status === 'untracked' && /(^|\/)(\.env(\.[^/]+)?|\.npmrc|id_rsa|id_ed25519|[^/]*\.(pem|key|pfx|p12))$/i.test(f.path) && isSensitiveFile(f.path)).map((f) => f.path);
+  return (st.files || []).filter((f) => f.status === 'untracked' && isSensitiveFile(f.path)).map((f) => f.path);
 }
 
 async function commit(root, message) {
@@ -79,26 +89,29 @@ async function commit(root, message) {
 
 async function stage(root, rel) {
   if (!rel) return git(root, ['add', '-A']);
-  return git(root, ['add', '--', rel.replace(/\\/g, '/')]);
+  const safe = resolveInRepo(root, rel);
+  return git(root, ['add', '--', safe.rel]);
 }
 
 async function unstage(root, rel) {
-  const args = rel ? ['reset', 'HEAD', '--', rel.replace(/\\/g, '/')] : ['reset', 'HEAD'];
+  const safe = rel ? resolveInRepo(root, rel) : null;
+  const args = safe ? ['reset', 'HEAD', '--', safe.rel] : ['reset', 'HEAD'];
   try {
     return await git(root, args);
   } catch (e) {
     // Unborn repository (no HEAD yet): remove from index with git rm --cached
-    const target = rel ? [rel.replace(/\\/g, '/')] : ['.'];
+    const target = safe ? [safe.rel] : ['.'];
     return git(root, ['rm', '--cached', '-r', '--ignore-unmatch', '--', ...target]).catch(() => { throw e; });
   }
 }
 
 async function discard(root, rel) {
   if (!rel) throw new Error('A file path is required to discard changes.');
-  const normRel = rel.replace(/\\/g, '/');
+  const safe = resolveInRepo(root, rel);
+  const normRel = safe.rel;
   const st = await status(root);
   const entry = (st.files || []).find((f) => f.path.replace(/\\/g, '/') === normRel);
-  const abs = path.resolve(root, rel);
+  const abs = safe.abs;
   if (!entry || entry.status === 'untracked') {
     fs.rmSync(abs, { force: true });
     return true;

@@ -20,7 +20,8 @@ function runShell(cwd, command, timeoutMs = 45_000) {
   const isWin = process.platform === 'win32';
   const bin = isWin ? 'cmd.exe' : 'sh';
   const args = isWin ? ['/d', '/s', '/c', command] : ['-c', command];
-  return execFileAsync(bin, args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
+  const env = require('./shell').scrubEnv();
+  return execFileAsync(bin, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
     .then(() => ({ ok: true }))
     .catch(() => ({ ok: false }));
 }
@@ -47,7 +48,8 @@ async function probeMutation(projectDir, opts = {}) {
   if (!relFile || !target || !verifyCommand) {
     return { skipped: true, caught: false, reason: 'No mutation target/command provided' };
   }
-  const srcAbs = path.join(projectDir, relFile);
+  const { resolveInRoot } = require('./tools');
+  const srcAbs = resolveInRoot(projectDir, relFile);
   if (!fs.existsSync(srcAbs)) {
     return { skipped: true, caught: false, reason: `Target not found: ${relFile}` };
   }
@@ -57,10 +59,7 @@ async function probeMutation(projectDir, opts = {}) {
       recursive: true,
       filter: (s) => !/node_modules|\.git[\\/]|dist[\\/]/.test(s),
     });
-    if (fs.existsSync(path.join(projectDir, 'node_modules')) && !fs.existsSync(path.join(tmpDir, 'node_modules'))) {
-      try { fs.symlinkSync(path.join(projectDir, 'node_modules'), path.join(tmpDir, 'node_modules'), 'junction'); } catch { /* optional */ }
-    }
-    const mutAbs = path.join(tmpDir, relFile);
+    const mutAbs = resolveInRoot(tmpDir, relFile);
     const orig = fs.readFileSync(mutAbs, 'utf8');
     if (!orig.includes(target)) {
       return { skipped: true, caught: false, reason: 'Target snippet not found in file' };

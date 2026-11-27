@@ -158,8 +158,15 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       if (stalled && !signal?.aborted) throw makeStallErr();
       // Some compatible APIs reject optional fields: retry once without them.
       if (e?.status === 400 && (params.stream_options || params.reasoning_effort) && !signal?.aborted) {
-        compat[pid] = { noUsage: true, noEffort: true };
-        delete params.stream_options; delete params.reasoning_effort;
+        const msg = String(e?.message || '');
+        const dropEffort = /reasoning_effort/i.test(msg);
+        const dropUsage = /stream_options|include_usage/i.test(msg) || !dropEffort;
+        compat[pid] = {
+          noUsage: !!compat[pid]?.noUsage || dropUsage,
+          noEffort: !!compat[pid]?.noEffort || dropEffort,
+        };
+        if (compat[pid].noUsage) delete params.stream_options;
+        if (compat[pid].noEffort) delete params.reasoning_effort;
         bumpStall();
         stream = await c.chat.completions.create(params, { signal: reqCtrl.signal });
       } else throw e;
@@ -251,7 +258,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
 // streamed yet (a retry after partial output would show it twice). A daily cap is not worth waiting for.
 const RETRY_WAITS_S = [20, 40, 60, 60];
 const RETRYABLE = new Set([429, 500, 502, 503]);
-const isDailyCap = (e) => /per[- ]day|daily|free-models-per-day|free pool|used up|resets at|quota|credits?/i.test(String(e?.message || '') + JSON.stringify(e?.error || ''));
+const isDailyCap = (e) => /per[- ]day|daily|free-models-per-day|free pool|used up|resets at|insufficient_quota|exceeded your current quota|credits?/i.test(String(e?.message || '') + JSON.stringify(e?.error || ''));
 const waitFor = (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(new Error('aborted'));
   const t = setTimeout(() => { signal?.removeEventListener?.('abort', on); resolve(undefined); }, ms);

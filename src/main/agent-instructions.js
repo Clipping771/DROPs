@@ -48,9 +48,10 @@ function readProjectInstructions(root) {
   } catch { /* not present */ }
   for (const name of ['DROPs.md', 'H2O.md', 'FORGE.md', 'AGENTS.md', 'CLAUDE.md', '.drops/instructions.md', '.h2o/instructions.md', '.cursorrules']) {
     try {
-      const t = fs.readFileSync(path.join(root, name), 'utf8');
+      const p = tools.resolveInRoot(root, name);
+      const t = fs.readFileSync(p, 'utf8');
       if (t.trim()) out.push(`## From ${name}\n${t.trim().slice(0, 40000)}`);
-    } catch { /* not present */ }
+    } catch { /* not present or symlink outside root */ }
   }
   // Nested subfolder AGENTS.md hierarchy (closest/deepest instructions win over parent defaults).
   try {
@@ -59,19 +60,24 @@ function readProjectInstructions(root) {
       cwd: root,
       ignore: [...(tools.IGNORE || ['node_modules/**', '.git/**']), 'AGENTS.md'],
       onlyFiles: true,
+      followSymbolicLinks: false,
       suppressErrors: true,
     }).sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)).slice(0, 8);
     for (const rel of nested) {
-      const t = fs.readFileSync(path.join(root, rel), 'utf8').trim();
+      const p = tools.resolveInRoot(root, rel);
+      const t = fs.readFileSync(p, 'utf8').trim();
       if (t) out.push(`## Subfolder ${rel}\n${t.slice(0, 6000)}`);
     }
   } catch { /* no nested AGENTS.md */ }
-  // Team rules: every .md file in .drops/rules/ (or the older .h2o/rules/), committed to the repo and shared by the team.
+  // Team rules: every .md file in .drops/rules/ (or the older .h2o/rules/), committed to the repo and shared by the team (capped at 60KB total).
   try {
     const dir = brand.PROJECT_DIRS.map((d) => path.join(root, d, 'rules')).find((d) => fs.existsSync(d)) || path.join(root, '.drops', 'rules');
+    let rulesBytes = 0;
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) {
-      const t = fs.readFileSync(path.join(dir, f), 'utf8').trim();
-      if (t) out.push(`## Team rule: ${f}\n${t.slice(0, 20000)}`);
+      if (rulesBytes >= 60_000) break;
+      const p = tools.resolveInRoot(root, path.relative(root, path.join(dir, f)));
+      const t = fs.readFileSync(p, 'utf8').trim().slice(0, Math.min(20_000, 60_000 - rulesBytes));
+      if (t) { out.push(`## Team rule: ${f}\n${t}`); rulesBytes += t.length; }
     }
   } catch { /* no rules folder */ }
   return out.join('\n\n');

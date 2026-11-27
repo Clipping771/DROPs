@@ -115,7 +115,7 @@ const SCHEDULE_DEF = {
       id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' },
       repeat: { type: 'string', enum: ['once', 'hourly', 'daily', 'weekdays', 'weekly'] },
       time: { type: 'string' }, weekday: { type: 'integer' }, at: { type: 'string' },
-      mode: { type: 'string', enum: ['ask', 'auto-edit', 'yolo'] },
+      mode: { type: 'string', enum: ['ask', 'auto-edit', 'spec'] },
     },
     required: ['action'],
   },
@@ -199,12 +199,14 @@ const WORKFLOW_DEF = {
     properties: {
       stages: {
         type: 'array',
+        maxItems: 10,
         items: {
           type: 'object',
           properties: {
             name: { type: 'string' },
             tasks: {
               type: 'array',
+              maxItems: 20,
               items: {
                 type: 'object',
                 properties: {

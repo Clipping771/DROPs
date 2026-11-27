@@ -54,6 +54,7 @@ window.SettingsUI = (() => {
     o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Settings');
     const m = o;
     m.innerHTML = `
+      <div class="set-window">
       <nav class="set-nav">
         <h1>${icon('settings')}Settings</h1>
         <input class="input sm" id="setSearch" placeholder="Search settings…" autocomplete="off">
@@ -67,7 +68,7 @@ window.SettingsUI = (() => {
           <div class="set-card"><div class="set-sub">New sessions</div>
             ${setItem('Default model', 'Used for new sessions. "Auto" picks the cheapest model that fits each request.', '<select class="select" id="setModel"></select>')}
             ${setItem('Default reasoning effort', 'Higher effort thinks longer: better on hard problems, slower and more expensive.', selectOf('setEffort', S.info.efforts.map((e) => [e, e])))}
-            ${setItem('Default permission mode', 'Plan: read only. Ask: approve every change. Auto-edit: edits apply, commands ask. Full auto: everything runs, destructive commands still ask.', selectOf('setMode', [['plan', 'Plan'], ['ask', 'Ask'], ['auto-edit', 'Auto-edit'], ['yolo', 'Full auto']]))}
+            ${setItem('Default permission mode', 'Plan: read only. Ask: approve every change. Auto-edit: edits apply, commands ask. Full auto: everything runs, destructive commands still ask.', selectOf('setMode', [['plan', 'Plan'], ['spec', 'Spec-First'], ['ask', 'Ask'], ['auto-edit', 'Auto-edit'], ['yolo', 'Full auto']]))}
           </div>
           <div class="set-card"><div class="set-sub">Behaviour</div>
             ${setItem('Open the last project on startup', 'Reopen the folder you worked in last time.', tgl('setRestore'))}
@@ -128,6 +129,13 @@ window.SettingsUI = (() => {
             ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
             ${setItem('After-edit command', 'Runs after every file the agent changes, e.g. a formatter or linter. <code>{file}</code> is the changed file. Its output goes back to the agent. Leave empty to turn off.', '<input class="input" id="setAfterEdit" placeholder="npx prettier --write {file}" spellcheck="false">')}
           </div>
+          <div class="set-card"><div class="set-sub">Automation & Autonomy</div>
+            ${setItem('Spec-First workflow', 'Require a saved implementation plan & approval before editing files.', tgl('setSpecFirst'))}
+            ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
+            ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
+            ${setItem('Milestone commits', 'Automatically commit verified checkpoints after green test runs.', tgl('setMilestoneCommit'))}
+            ${setItem('Fusion routing', 'Blend multiple providers for planning, editing, and verification.', tgl('setFusionRouting'))}
+          </div>
           <div class="set-card"><div class="set-sub">Language & learning</div>
             ${setItem('Interface language', 'Language of DROPs menus, tabs and buttons.', selectOf('setUiLang', [['en', 'English'], ['bn', 'বাংলা (Bengali)']]))}
             ${setItem('Explanations language', 'The agent explains its work in this language; code stays as it is.', selectOf('setLang', LANGS))}
@@ -180,6 +188,7 @@ window.SettingsUI = (() => {
         <div class="set-empty" id="setEmpty" hidden>No settings match your search.</div>
         </div></div>
         <div class="set-foot"><span class="dirty-note" id="setDirty"></span><div class="grow"></div><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="saveSettings">Save changes</button></div>
+      </div>
       </div>`;
     document.body.appendChild(o);
     const release = trapFocus(o);
@@ -189,10 +198,10 @@ window.SettingsUI = (() => {
 
     const onEsc = (e) => {
       if (e.key === 'Escape' && document.body.contains(o) && !document.querySelector('.overlay')) {
-        e.preventDefault(); e.stopPropagation(); close();
+        e.preventDefault(); e.stopPropagation(); forceClose();
       }
     };
-    const close = () => {
+    const forceClose = () => {
       document.removeEventListener('keydown', onEsc, true);
       offMcp(); offProg();
       release();
@@ -201,11 +210,24 @@ window.SettingsUI = (() => {
       applyAppearance(S.settings);
       $('#input')?.focus();
     };
+    const close = async () => {
+      const dirty = !!$('#setDirty', m)?.textContent;
+      if (dirty && typeof confirmBox === 'function') {
+        const ok = await confirmBox('Discard unsaved settings changes?', 'Your edits in Settings have not been saved yet.');
+        if (!ok) return;
+      }
+      forceClose();
+    };
     document.addEventListener('keydown', onEsc, true);
     $$('[data-close]', m).forEach((b) => (b.onclick = close));
     const closeTop = $('#closeSettingsTop', m); if (closeTop) closeTop.onclick = close;
 
-    const markDirty = () => { $('#setDirty', m).textContent = 'Unsaved changes'; };
+    let formDirty = false;
+    const markDirty = (fromTheme = false) => {
+      if (!fromTheme) formDirty = true;
+      const themeDirty = theme !== (s.theme || 'dark');
+      $('#setDirty', m).textContent = (formDirty || themeDirty) ? 'Unsaved changes' : '';
+    };
 
     // Clean single-section tabbed view (or all matching sections when searching)
     const navTo = (k) => {
@@ -244,9 +266,9 @@ window.SettingsUI = (() => {
       scroller.scrollTop = 0;
     };
     $('#setSearch', m).addEventListener('input', (e) => filter(e.target.value));
-    scroller.addEventListener('input', markDirty);
-    scroller.addEventListener('change', markDirty);
-    scroller.addEventListener('click', (e) => { if (e.target.closest('.toggle')) markDirty(); });
+    scroller.addEventListener('input', () => markDirty(false));
+    scroller.addEventListener('change', () => markDirty(false));
+    scroller.addEventListener('click', (e) => { if (e.target.closest('.toggle')) markDirty(false); });
 
     navTo(activeTab);
 
@@ -260,7 +282,12 @@ window.SettingsUI = (() => {
     const val = (id, v) => { $(id, m).value = v ?? ''; };
     val('#setEffort', s.effort); val('#setMode', s.mode); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en'); val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
-    val('#setOllamaUrl', s.ollamaUrl || 'http://localhost:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
+    val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
+    val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
+    val('#setHealLevel', s.healLevel || 'H1');
+    if (s.specFirst) $('#setSpecFirst', m).classList.add('on');
+    if (s.milestoneCommit) $('#setMilestoneCommit', m).classList.add('on');
+    if (s.fusionRouting) $('#setFusionRouting', m).classList.add('on');
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
@@ -317,7 +344,7 @@ window.SettingsUI = (() => {
     $$('#themePick button', m).forEach((b) => (b.onclick = () => {
       theme = b.dataset.t;
       paintTheme();
-      markDirty();
+      markDirty(true);
       const preview = theme === 'system' ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
       applyThemeAttr(preview);
     }));
@@ -379,15 +406,18 @@ window.SettingsUI = (() => {
     let providerCatalog = [];
     const testSdkKey = async (provider, inp, st) => {
       const k = inp?.value.trim();
+      const prevHas = provider === 'gemini' ? !!S.settings?.hasGemini : !!S.settings?.hasAnthropic;
       if (k) S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: k } : { apiKey: k });
       st.className = 'prov-status'; st.textContent = 'Testing…';
       const r = await api.testKey(provider);
       st.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
       st.textContent = r.ok ? `Connected — ${r.detail}.` : r.error;
       if (r.ok) { if (inp) { inp.value = ''; inp.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
+      else if (k && !prevHas) { S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: '' } : { apiKey: '' }); }
     };
     const testProvider = async (pid, input, status, extra = {}) => {
       const k = input?.value.trim();
+      const prevHas = !!S.settings?.providers?.[pid]?.hasKey;
       const patch = { ...extra };
       if (k) patch.providerKeys = { [pid]: k };
       if (Object.keys(patch).length) S.settings = await api.setSettings(patch);
@@ -396,6 +426,7 @@ window.SettingsUI = (() => {
       status.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
       status.textContent = r.ok ? `Connected — ${r.detail}` : r.error;
       if (r.ok) { if (input) { input.value = ''; input.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
+      else if (k && !prevHas) { S.settings = await api.setSettings({ providerKeys: { [pid]: '' } }); }
     };
 
     const renderDynamicProviders = async () => {
@@ -553,7 +584,14 @@ window.SettingsUI = (() => {
       const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
       const patch = { customProviders: next };
       if (apiKey) patch.providerKeys = { [id]: apiKey };
-      S.settings = await api.setSettings(patch);
+      try {
+        S.settings = await api.setSettings(patch);
+      } catch (e) {
+        const msg = (e?.message || 'Failed to save settings').replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
+        $('#setDirty', m).textContent = msg;
+        toast(msg);
+        return;
+      }
       st.className = 'prov-status'; st.textContent = 'Testing…';
       const r = await api.providerTest(id);
       if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
@@ -637,7 +675,13 @@ window.SettingsUI = (() => {
         autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
-        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://localhost:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
+        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
+        specFirst: $('#setSpecFirst', m).classList.contains('on'),
+        predictEnabled: $('#setPredictLevel', m).value !== 'off',
+        predictLevel: $('#setPredictLevel', m).value === 'off' ? 'L1' : $('#setPredictLevel', m).value,
+        healLevel: $('#setHealLevel', m).value || 'H1',
+        milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
+        fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
         mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
@@ -650,7 +694,14 @@ window.SettingsUI = (() => {
       patch.lmstudioEnabled = lmTog.classList.contains('on'); patch.lmstudioUrl = $('#setLmUrl', m).value.trim() || 'http://127.0.0.1:1234/v1';
       const a = $('#setAnthropic', m)?.value.trim(); if (a) patch.apiKey = a;
       const g = $('#setGemini', m)?.value.trim(); if (g) patch.geminiKey = g;
-      S.settings = await api.setSettings(patch);
+      try {
+        S.settings = await api.setSettings(patch);
+      } catch (e) {
+        const msg = (e?.message || 'Failed to save settings').replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
+        $('#setDirty', m).textContent = msg;
+        toast(msg);
+        return;
+      }
       await setTheme(theme);
       applyAppearance(S.settings); applySendKey(); loadCustomCommands(); window.applyI18n?.(S.settings.uiLanguage || 'en');
       await reloadModels();

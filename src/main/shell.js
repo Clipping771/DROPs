@@ -36,7 +36,7 @@ function sandboxLimitArgs() {
   const env = require('./brand').env;
   return ['--memory', env('SANDBOX_MEMORY') || '4g', '--cpus', env('SANDBOX_CPUS') || '2', '--pids-limit', env('SANDBOX_PIDS') || '1024'];
 }
-const SENSITIVE_ENV_RE = /(?:^(?:DROPS|H2O)_|(?:^|_)(?:API_?KEY|AUTH_?TOKEN|ACCESS_?TOKEN|REFRESH_?TOKEN|BOT_?TOKEN|SECRET(?:_?KEY)?|PRIVATE_?KEY|PASSWORD|PASSWD)$|^(?:AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|HF_TOKEN|SLACK_TOKEN)$)/i;
+const SENSITIVE_ENV_RE = /(?:^(?:DROPS|H2O)_|(?:^|_)(?:API_?KEY|AUTH_?TOKEN|ACCESS_?TOKEN|REFRESH_?TOKEN|BOT_?TOKEN|TOKEN|KEY|SECRET(?:_?KEY)?|PRIVATE_?KEY|PASSWORD|PASSWD|DSN|COOKIE)$|^(?:AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|HF_TOKEN|SLACK_TOKEN|DATABASE_URL|REDIS_URL)$)/i;
 /**
  * Returns a copy of `base` (default `process.env`) with API keys, tokens, and internal DROPs/H2O secrets removed.
  * @param {Record<string, string | undefined>} [extra]
@@ -69,7 +69,7 @@ function docker(args, timeout = 120000) {
 class Sandbox {
   constructor(root, { image = 'node:22-bookworm', network = true } = {}) {
     this.root = root; this.image = image; this.network = network;
-    this.name = 'drops-' + crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 12);
+    this.name = 'drops-' + crypto.createHash('sha1').update(`${root.toLowerCase()}:${image}`).digest('hex').slice(0, 12);
     this.ready = null;
   }
   ensure() {
@@ -257,8 +257,11 @@ const DANGEROUS = [
   /\.\s*Delete\s*\(\s*(?:true|\$true)?\s*\)/i,
   /(?:^|[;|&(\s])[&.]\s*(?:\$\w+|\()/i,
   /\b(?:Invoke-Command|icm)\b/i,
+  // Download-then-execute across command chains, privileged docker mounts, or recursive chmod outside project
+  /\b(?:curl|wget)\b[^\n]*(?:;|&&|\|\|)[^\n]*\b(?:sh|bash|zsh|pwsh|powershell|node|python3?)\b/i,
+  /\bdocker\s+run\b[^\n]*(?:--privileged\b|-v\s+\/:)/i,
 ];
-const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~]|[A-Za-z]:[\\/])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
+const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bchmod\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~]|[A-Za-z]:[\\/])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
 
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(cmd, root) {
@@ -300,7 +303,7 @@ function assessCommand(cmd, root) {
 }
 
 // Read-only commands that may run without asking in "ask" mode.
-const SAFE = /^\s*(git\s+(status|diff|log|show|branch|remote -v|rev-parse)|Get-ChildItem|Get-Content|Get-Location|Select-String|ls|dir|pwd|cat|type|head|tail|wc|where(\.exe)?|which|Test-Path|node\s+(-v|--version)|npm\s+(-v|--version|ls|list)|python3?\s+--version|dotnet\s+--(info|version)|go\s+version|cargo\s+--version)\b[^;|&>`$^\r]*$/i;
+const SAFE = /^\s*(git\s+(status|diff|log|show|branch|remote -v|rev-parse)|Get-ChildItem|Get-Content|Get-Location|Select-String|ls|dir|pwd|cat|type|head|tail|wc|where(\.exe)?|which|Test-Path|node\s+(-v|--version)|npm\s+(-v|--version|ls|list)|python3?\s+--version|dotnet\s+--(info|version)|go\s+version|cargo\s+--version)\b[^;|&>`$^\r`]*$/i;
 // `git diff/log --output=<file>` writes a file; `git branch -d/-D/-m/...` changes branches.
 const SAFE_EXCEPT = /--output\b|\bgit\s+branch\b[^\n]*\s(-[dDmMcCfu]\b|--(delete|move|copy|force|set-upstream-to|unset-upstream)\b)/;
 // Even read-only commands must ask before touching parent/home/absolute paths or sensitive files.
