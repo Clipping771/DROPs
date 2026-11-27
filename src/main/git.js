@@ -74,7 +74,7 @@ async function fileVersions(root, rel) {
   let original = '';
   try { original = await git(root, ['show', `HEAD:${safe.rel}`]); } catch { original = ''; }
   let modified = '';
-  try { modified = fs.readFileSync(safe.abs, 'utf8'); } catch { modified = ''; }
+  try { modified = fs.readFileSync(resolveInRepo(root, safe.rel).abs, 'utf8'); } catch { modified = ''; }
   return { original, modified };
 }
 
@@ -117,17 +117,17 @@ async function commit(root, message) {
 async function stage(root, rel) {
   if (!rel) return git(root, ['add', '-A']);
   const safe = resolveInRepo(root, rel);
-  return git(root, ['add', '--', safe.rel]);
+  return git(root, ['add', '--', resolveInRepo(root, safe.rel).rel]);
 }
 
 async function unstage(root, rel) {
   const safe = rel ? resolveInRepo(root, rel) : null;
-  const args = safe ? ['reset', 'HEAD', '--', safe.rel] : ['reset', 'HEAD'];
+  const args = safe ? ['reset', 'HEAD', '--', resolveInRepo(root, safe.rel).rel] : ['reset', 'HEAD'];
   try {
     return await git(root, args);
   } catch (e) {
     // Unborn repository (no HEAD yet): remove from index with git rm --cached
-    const target = safe ? [safe.rel] : ['.'];
+    const target = safe ? [resolveInRepo(root, safe.rel).rel] : ['.'];
     return git(root, ['rm', '--cached', '-r', '--ignore-unmatch', '--', ...target]).catch(() => { throw e; });
   }
 }
@@ -138,17 +138,18 @@ async function discard(root, rel) {
   const normRel = safe.rel;
   const st = await status(root);
   const entry = (st.files || []).find((f) => f.path.replace(/\\/g, '/') === normRel);
-  const abs = safe.abs;
   if (!entry || entry.status === 'untracked') {
-    fs.rmSync(abs, { recursive: true, force: true });
+    const fresh = resolveInRepo(root, normRel);
+    fs.rmSync(fresh.abs, { recursive: true, force: true });
     return true;
   }
   if (entry.staged) await unstage(root, normRel).catch(() => {});
   if (entry.status === 'added') {
-    fs.rmSync(abs, { recursive: true, force: true });
+    const fresh = resolveInRepo(root, normRel);
+    fs.rmSync(fresh.abs, { recursive: true, force: true });
     return true;
   }
-  await git(root, ['checkout', '--', normRel]);
+  await git(root, ['checkout', '--', resolveInRepo(root, normRel).rel]);
   return true;
 }
 
@@ -320,13 +321,18 @@ async function worktreeFork(wt, label = 'fork') {
   for (const f of st.files || []) {
     const rel = f.path;
     if (isSensitiveFile(rel)) continue;
-    const srcAbs = path.resolve(wt.worktree, rel);
-    const dstAbs = path.resolve(forked.worktree, rel);
+    const srcSafe = resolveInRepo(wt.worktree, rel);
+    const dstSafe = resolveInRepo(forked.worktree, rel);
     if (f.status === 'deleted') {
-      fs.rmSync(dstAbs, { force: true });
-    } else if (fs.existsSync(srcAbs)) {
-      fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
-      fs.copyFileSync(srcAbs, dstAbs);
+      fs.rmSync(resolveInRepo(forked.worktree, dstSafe.rel).abs, { force: true });
+    } else if (fs.existsSync(srcSafe.abs)) {
+      const freshDst = resolveInRepo(forked.worktree, dstSafe.rel);
+      fs.mkdirSync(path.dirname(freshDst.abs), { recursive: true });
+      const freshSrc = resolveInRepo(wt.worktree, srcSafe.rel);
+      const finalDst = resolveInRepo(forked.worktree, dstSafe.rel);
+      if (fs.existsSync(freshSrc.abs) && !fs.lstatSync(freshSrc.abs).isSymbolicLink()) {
+        fs.copyFileSync(freshSrc.abs, finalDst.abs);
+      }
     }
   }
   return forked;

@@ -142,7 +142,19 @@ function writeJson(file, data, { pretty = false, backup = false } = {}) {
  * @param {{ timeoutMs?: number, staleMs?: number }} [opts]
  * @returns {T}
  */
+const activeFileLocks = new Map();
+
 function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } = {}) {
+  const lockKey = path.resolve(targetFile);
+  const depth = activeFileLocks.get(lockKey) || 0;
+  if (depth > 0) {
+    activeFileLocks.set(lockKey, depth + 1);
+    try {
+      return fn();
+    } finally {
+      activeFileLocks.set(lockKey, depth);
+    }
+  }
   fs.mkdirSync(path.dirname(targetFile), { recursive: true });
   const lockFile = `${targetFile}.lock`;
   const start = Date.now();
@@ -155,7 +167,7 @@ function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } 
       acquired = true;
       break;
     } catch (e) {
-      if (e.code !== 'EEXIST') break;
+      if (e.code !== 'EEXIST') throw e;
       try {
         const st = fs.statSync(lockFile);
         if (Date.now() - st.mtimeMs > staleMs) {
@@ -163,13 +175,17 @@ function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } 
           continue;
         }
       } catch { continue; }
-      if (Date.now() - start >= timeoutMs) break;
+      if (Date.now() - start >= timeoutMs) {
+        throw new Error(`Timed out waiting for lock on ${path.basename(targetFile)}`);
+      }
       sleep(10 + Math.floor(Math.random() * 15));
     }
   }
+  activeFileLocks.set(lockKey, 1);
   try {
     return fn();
   } finally {
+    activeFileLocks.delete(lockKey);
     if (acquired) {
       try { fs.unlinkSync(lockFile); } catch { /* ignore */ }
     }
@@ -614,23 +630,32 @@ function isExistingDir(p) {
   if (!p || typeof p !== 'string') return false;
   try { return fs.existsSync(p) && fs.statSync(p).isDirectory(); } catch { return false; }
 }
+function hasUnreadableOsKey(field) {
+  if (safeStorage) return false;
+  const raw = getSettingsRaw();
+  return typeof raw[field] === 'string' && raw[field].startsWith('enc:');
+}
 function pruneMissingProjects() {
-  const s = getSettingsRaw();
-  const prevRecent = Array.isArray(s.recentProjects) ? s.recentProjects : [];
-  const nextRecent = prevRecent.filter(isExistingDir);
-  let nextLast = s.lastProject;
-  if (nextLast && !isExistingDir(nextLast)) nextLast = nextRecent[0] || null;
-  if (nextRecent.length !== prevRecent.length || nextLast !== s.lastProject) {
-    s.recentProjects = nextRecent;
-    s.lastProject = nextLast;
-    writeSettingsFile(s);
-  }
+  withFileLockSync(settingsFile(), () => {
+    const s = getSettingsRaw();
+    const prevRecent = Array.isArray(s.recentProjects) ? s.recentProjects : [];
+    const nextRecent = prevRecent.filter(isExistingDir);
+    let nextLast = s.lastProject;
+    if (nextLast && !isExistingDir(nextLast)) nextLast = nextRecent[0] || null;
+    if (nextRecent.length !== prevRecent.length || nextLast !== s.lastProject) {
+      s.recentProjects = nextRecent;
+      s.lastProject = nextLast;
+      writeSettingsFile(s);
+    }
+  });
 }
 function addRecentProject(p) {
-  const s = getSettingsRaw();
-  s.recentProjects = [p, ...s.recentProjects.filter((x) => x !== p && isExistingDir(x))].slice(0, 8);
-  s.lastProject = p;
-  writeSettingsFile(s);
+  withFileLockSync(settingsFile(), () => {
+    const s = getSettingsRaw();
+    s.recentProjects = [p, ...s.recentProjects.filter((x) => x !== p && isExistingDir(x))].slice(0, 8);
+    s.lastProject = p;
+    writeSettingsFile(s);
+  });
 }
 
 function newSession(projectDir, opts = {}) {
@@ -907,4 +932,4 @@ function recordModelOutcome({ model, category = '', passed, cost = 0, seconds = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, addRecentProject, newSession, saveSession, loadSession, deleteSession, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, newSession, saveSession, loadSession, deleteSession, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

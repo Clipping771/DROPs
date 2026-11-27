@@ -269,12 +269,23 @@ class McpManager {
     if (!hit) throw new Error(`MCP tool ${fullName} is not available (server disconnected?).`);
     const r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, { signal, timeout: 180000 });
     const images = [];
+    let imageBytes = 0;
+    const MAX_MCP_IMAGES = 4;
+    const MAX_MCP_IMAGE_BYTES = 2 * 1024 * 1024;
     const parts = (r.content || []).map((c) => {
       if (c.type === 'text') return c.text;
       if (c.type === 'resource') return c.resource?.text ?? (c.resource?.blob ? `[resource ${c.resource?.uri} (${c.resource?.mimeType || 'binary'})]` : `[resource ${c.resource?.uri}]`);
       if (c.type === 'resource_link') return `[resource ${c.uri}]`;
       if (c.type === 'image') {
-        if (c.data && c.mimeType) images.push({ type: 'image', media_type: c.mimeType, data: c.data, _toolImage: true });
+        if (c.data && c.mimeType) {
+          const sz = String(c.data).length;
+          if (images.length < MAX_MCP_IMAGES && imageBytes + sz <= MAX_MCP_IMAGE_BYTES) {
+            imageBytes += sz;
+            images.push({ type: 'image', media_type: c.mimeType, data: c.data, _toolImage: true });
+            return `[image ${c.mimeType}]`;
+          }
+          return `[image ${c.mimeType} omitted: exceeded size/count limit]`;
+        }
         return `[image ${c.mimeType}]`;
       }
       return `[${c.type}]`;

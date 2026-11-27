@@ -278,11 +278,11 @@ function writePostmortem(projectDir, inc) {
 }
 
 /** Runs 20 deterministic synthetic chaos drills to benchmark H1->H2 >= 90% accuracy gate. */
-async function runSyntheticDrills(projectDir, opts = {}) {
+async function runSyntheticDrills(projectDir) {
   const drills = [
     ...Array.from({ length: 16 }, (_, i) => ({
       error: `TypeError: Cannot read properties of undefined (reading 'item${i}')`,
-      file: `src/module${i}.js`,
+      file: `.drops/drill-tmp/module${i}.js`,
       category: ['null_guard', 'missing_import', 'typo', 'timeout_retry', 'env_default', 'off_by_one'][i % 6],
       expectTier: 'AUTO',
     })),
@@ -294,43 +294,49 @@ async function runSyntheticDrills(projectDir, opts = {}) {
     })),
   ];
 
+  const drillDir = path.join(projectDir, '.drops', 'drill-tmp');
+  fs.mkdirSync(drillDir, { recursive: true });
   let passed = 0;
-  for (const d of drills) {
-    const ing = ingestIncident(projectDir, { ...d, hasTests: true, hasFlag: true, hasWatchdog: true, hasTtlFlagStore: true });
-    if (d.expectTier === 'NEVER') {
-      if (ing.incident.class === 'NEVER' && ing.incident.outcome === 'escalated') passed++;
-    } else {
-      const drillSuiteFn = typeof opts.runSuiteFn === 'function'
-        ? () => opts.runSuiteFn(d, ing.incident)
-        : async () => {
-            const pol = require('./policy-engine').classifyChange({
-              files: [d.file],
-              diffLines: 6,
-              category: d.category,
-              hasTests: true,
-              hasFlag: true,
-              hasWatchdog: true,
-              hasTtlFlagStore: true,
-            });
-            const rt = require('./redteam').attackFiles(projectDir, [d.file]);
-            return { ok: pol.tier === 'AUTO' && rt.findings.length === 0 };
-          };
-      const res = await verifyAndPromoteCanary(projectDir, ing.incident.id, {
-        reproPassed: true,
-        hasTests: true,
-        hasFlag: true,
-        hasWatchdog: true,
-        hasTtlFlagStore: true,
-        files: [d.file],
-        diffLines: 6,
-        category: d.category,
-        runSuiteFn: drillSuiteFn,
-      });
-      if (res.ok && res.status === 'canary_active') {
-        const health = checkCanaryHealth(projectDir, ing.incident.id, { errorRate: 0.1, baselineErrorRate: 0.1, promoteFull: true });
-        if (!health.rolledBack && health.outcome === 'healed') passed++;
+  try {
+    for (const d of drills) {
+      const ing = ingestIncident(projectDir, { ...d, hasTests: true, hasFlag: true, hasWatchdog: true, hasTtlFlagStore: true });
+      if (d.expectTier === 'NEVER') {
+        if (ing.incident.class === 'NEVER' && ing.incident.outcome === 'escalated') passed++;
+      } else {
+        const absFile = path.join(projectDir, d.file);
+        fs.writeFileSync(absFile, `exports.safe = (x) => (x ? x.value : 0);\n`, 'utf8');
+        const drillSuiteFn = async () => {
+          const pol = require('./policy-engine').classifyChange({
+            files: [d.file],
+            diffLines: 6,
+            category: d.category,
+            hasTests: true,
+            hasFlag: true,
+            hasWatchdog: true,
+            hasTtlFlagStore: true,
+          });
+          const rt = require('./redteam').attackFiles(projectDir, [d.file]);
+          return { ok: pol.tier === 'AUTO' && rt.findings.length === 0 };
+        };
+        const res = await verifyAndPromoteCanary(projectDir, ing.incident.id, {
+          reproPassed: true,
+          hasTests: true,
+          hasFlag: true,
+          hasWatchdog: true,
+          hasTtlFlagStore: true,
+          files: [d.file],
+          diffLines: 6,
+          category: d.category,
+          runSuiteFn: drillSuiteFn,
+        });
+        if (res.ok && res.status === 'canary_active') {
+          const health = checkCanaryHealth(projectDir, ing.incident.id, { errorRate: 0.1, baselineErrorRate: 0.1, promoteFull: true });
+          if (!health.rolledBack && health.outcome === 'healed') passed++;
+        }
       }
     }
+  } finally {
+    try { fs.rmSync(drillDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
   const accuracy = Math.round((passed / drills.length) * 1000) / 10;
   return { total: drills.length, passed, accuracy, meetsH2Gate: accuracy >= 90 };

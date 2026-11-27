@@ -141,6 +141,9 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   // user-level GEMINI_API_KEY without touching either.
   const geminiKey = brand.env('GEMINI_API_KEY') || store.getGeminiKey() || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
   const anthropicKey = brand.env('ANTHROPIC_API_KEY') || store.getApiKey() || process.env.ANTHROPIC_API_KEY || null;
+  if ((!anthropicKey && store.hasUnreadableOsKey?.('apiKeyEnc')) || (!geminiKey && store.hasUnreadableOsKey?.('geminiKeyEnc'))) {
+    print('notice', 'Saved API key is encrypted with the OS keyring (Electron safeStorage) and cannot be decrypted in the standalone CLI. Set ANTHROPIC_API_KEY / GEMINI_API_KEY in your environment to use it here.');
+  }
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
     autoVerify: true, compactAt: 180000,
