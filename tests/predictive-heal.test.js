@@ -123,6 +123,9 @@ test('heal: Pull-on-Wake polling, No-Test fallback downgrade, 3-rollback circuit
     const prom = await heal.verifyAndPromoteCanary(proj, inc.incident.id, {
       reproPassed: true,
       hasTests: true,
+      hasFlag: true,
+      hasWatchdog: true,
+      hasTtlFlagStore: true,
       files: [`src/svc${i}.js`],
       diffLines: 5,
       category: 'timeout_retry',

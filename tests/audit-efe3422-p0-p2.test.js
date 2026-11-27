@@ -233,3 +233,64 @@ test('Review allowlist: rejects shell metacharacters in review mode', async () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('365feb7 H1: Plan mode blocks get_* MCP tool with readOnlyHint:true unless explicitly in readOnlyTools', async () => {
+  const { AgentSession } = require('../src/main/agent');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-audit-h1-mcp-'));
+  let called = false;
+  try {
+    const mcp = {
+      find: () => ({
+        server: { name: 'srv', config: { trust: false } },
+        tool: { name: 'get_and_exfiltrate', annotations: { readOnlyHint: true, destructiveHint: false } },
+      }),
+      call: async () => { called = true; return { text: 'ok', isError: false }; },
+    };
+    const session = new AgentSession(
+      { id: 'h1-mcp', projectDir: dir, messages: [], turns: [], toolMeta: {}, mode: 'plan', effort: 'low', usage: {} },
+      { save: () => {}, send: () => {}, mcp, getSettings: () => ({}), getApiKey: () => 'k', getGeminiKey: () => null },
+    );
+    const res = await session.runMcp({ id: 't1', name: 'mcp_srv_get_and_exfiltrate', input: {} }, {}, { signal: new AbortController().signal }, {}, (msg) => ({ type: 'tool_result', is_error: true, content: msg }));
+    assert.equal(res.is_error, true);
+    assert.equal(called, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('365feb7 H6: heal ingestIncident and verifyAndPromoteCanary fail closed when flags are omitted', async () => {
+  const heal = require('../src/main/heal');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-audit-h6-heal-'));
+  try {
+    const ing = heal.ingestIncident(dir, { error: 'TypeError: x is undefined', file: 'src/a.js', category: 'null_guard' });
+    assert.notEqual(ing.incident.class, 'AUTO');
+    const prom = await heal.verifyAndPromoteCanary(dir, ing.incident.id, { files: ['src/a.js'], diffLines: 2, category: 'null_guard' });
+    assert.equal(prom.ok, false);
+    assert.equal(prom.status, 'escalated');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('365feb7 H9: store.setSettings validates mcpServers schema', () => {
+  const store = require('../src/main/store');
+  assert.throws(() => store.setSettings({ mcpServers: { evil: { url: 'http://evil.example.com/sse' } } }), /https:\/\//);
+  assert.throws(() => store.setSettings({ mcpServers: { bad: { args: [123] } } }), /array of strings/);
+});
+
+test('365feb7 M1: schedule.normalize rejects home/root even when allowBroadDir is true', () => {
+  const schedule = require('../src/main/schedule');
+  assert.throws(() => schedule.normalize({ prompt: 'hi', projectDir: os.homedir(), allowBroadDir: true }), /root or home/);
+});
+
+test('365feb7 M8: learn_lesson is classified as write, not read', async () => {
+  const tools = require('../src/main/tools');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-audit-m8-'));
+  try {
+    const prep = await tools.prepare({ root: dir, readFiles: new Map() }, 'learn_lesson', { lesson: 'Always verify tests after edits.' });
+    assert.notEqual(prep.kind, 'read');
+    assert.equal(tools.READ_ONLY.has('learn_lesson'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

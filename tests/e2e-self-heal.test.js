@@ -43,6 +43,9 @@ test('Step 1 & 2: 20 synthetic chaos drills pass (>=90%) and rollback completes 
   const prom = await heal.verifyAndPromoteCanary(proj, inc.incident.id, {
     reproPassed: true,
     hasTests: true,
+    hasFlag: true,
+    hasWatchdog: true,
+    hasTtlFlagStore: true,
     files: ['src/discount.js'],
     diffLines: 5,
     category: 'null_guard',
@@ -151,7 +154,7 @@ test('Step 3: Live mini app + Sentry error collector + Redis-style TTL flag stor
   assert.equal(polled.ingested, 1);
   const state = heal.loadState(appDir);
   const inc = state.incidents[0];
-  assert.equal(inc.class, 'AUTO');
+  assert.equal(inc.class, 'REVIEW');
 
   // 4. Patch the file with minimal null guard + verify G1-G5 gates + activate Canary behind TTL Flag
   fs.writeFileSync(cartPath, `exports.calcDiscount = (item) => {\n  if (!item || typeof item.price !== 'number') return 0;\n  return item.price * 0.9;\n};\n`, 'utf8');
@@ -161,6 +164,9 @@ test('Step 3: Live mini app + Sentry error collector + Redis-style TTL flag stor
   const canary = await heal.verifyAndPromoteCanary(appDir, inc.id, {
     reproPassed: true,
     hasTests: true,
+    hasFlag: true,
+    hasWatchdog: true,
+    hasTtlFlagStore: true,
     files: ['src/cart.js'],
     diffLines: 2,
     category: 'null_guard',

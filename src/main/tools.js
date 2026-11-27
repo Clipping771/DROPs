@@ -267,7 +267,7 @@ const TOOL_DEFS = [
   },
 ];
 
-const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'todo_write', 'save_plan', 'process_output', 'stop_process', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
+const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol', 'remember']);
 const EXPLORE_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'fetch_url', 'code_search']);
 
@@ -844,7 +844,8 @@ async function diagnose(abs, content, root) {
 // Project-aware TypeScript type check (incremental). Reports errors in the edited file first.
 const tsRunning = new Map();
 async function typecheckTs(abs, root) {
-  const tscJs = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  let tscJs = '';
+  try { tscJs = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin', 'tsc'); } catch { return ''; }
   if (!fs.existsSync(tscJs) || !fs.existsSync(path.join(root, 'tsconfig.json'))) return '';
   const cacheDir = path.join(root, 'node_modules', '.cache', 'drops');
   try { fs.mkdirSync(cacheDir, { recursive: true }); } catch { /* ignore */ }
@@ -1091,10 +1092,10 @@ async function prepare(ctx, name, input) {
       };
     }
     case 'learn_lesson':
-      return { kind: 'read', summary: String(input.lesson || '').slice(0, 80), run: async () => { const l = require('./lessons').add(input.lesson, 'agent'); return l.count > 1 ? `Lesson already known (now seen ${l.count}×).` : 'Lesson saved; it will be in every future session.'; } };
+      return { kind: 'write', summary: String(input.lesson || '').slice(0, 80), run: async () => { const l = require('./lessons').add(input.lesson, 'agent'); return l.count > 1 ? `Lesson already known (now seen ${l.count}×).` : 'Lesson saved; it will be in every future session.'; } };
 
     case 'todo_write':
-      return { kind: 'read', summary: `${input.todos.length} tasks`, run: async () => { ctx.onTodos(input.todos); return 'Plan updated.'; } };
+      return { kind: 'write', summary: `${input.todos.length} tasks`, run: async () => { ctx.onTodos(input.todos); return 'Plan updated.'; } };
 
     case 'write_file': {
       const abs = resolveInRoot(root, input.path);
@@ -1319,7 +1320,7 @@ async function prepare(ctx, name, input) {
       };
     }
     case 'stop_process': {
-      return { kind: 'read', summary: input.id, run: async () => (ctx.procs.stop(input.id) ? `Stopped ${input.id}.` : `No running process ${input.id}.`) };
+      return { kind: 'shell', summary: input.id, run: async () => (ctx.procs.stop(input.id) ? `Stopped ${input.id}.` : `No running process ${input.id}.`) };
     }
     case 'send_process_input': {
       return {

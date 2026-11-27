@@ -195,7 +195,11 @@ function writeSettingsFile(data) { writeJson(settingsFile(), data, { backup: tru
 function getSettingsRaw() {
   const saved = readSettingsFile();
   // "en" was the old default, not a choice: it becomes "auto" once (an explicit choice made later stays).
-  if (saved.responseLanguage === 'en' && !saved.languageMigrated) { saved.responseLanguage = 'auto'; saved.languageMigrated = true; }
+  if (saved.responseLanguage === 'en' && !saved.languageMigrated) {
+    saved.responseLanguage = 'auto';
+    saved.languageMigrated = true;
+    try { writeSettingsFile(saved); } catch { /* read-only fallback */ }
+  }
   return { ...DEFAULTS, ...saved };
 }
 const geminiEnv = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
@@ -333,48 +337,45 @@ async function encryptAsync(v) {
 }
 /** Asks the OS key store once (after the app is ready) and decrypts every saved key into memory. */
 async function init() {
-  if (!safeStorage?.isAsyncEncryptionAvailable) return;
-  // Asking the OS key store can wait on the user (the macOS keychain may ask for permission), so it is
-  // asked at start only when there is a saved key to open or a plain-text key file to move in. Otherwise
-  // it is asked the first time a key is saved.
   const pre = getSettingsRaw();
   const anySaved = [pre.apiKeyEnc, pre.geminiKeyEnc, ...Object.values(pre.providerKeysEnc || {})].some((k) => String(k || '').startsWith('enc:'));
-  if (!anySaved && !plainKeyFile()) return;
-  asyncKeyStore = !!(await safeStorage.isAsyncEncryptionAvailable());
-  if (!asyncKeyStore) return;
+  const legacy = plainKeyFile();
+  if (!anySaved && !legacy) return;
+  asyncKeyStore = safeStorage?.isAsyncEncryptionAvailable ? !!(await safeStorage.isAsyncEncryptionAvailable()) : false;
   const s = getSettingsRaw();
   const updates = {};
   let providerUpdates = null;
-  const open = async (enc, field, provId) => {
-    if (!enc || !enc.startsWith('enc:') || decrypted.has(enc)) return enc;
-    try {
-      const r = await safeStorage.decryptStringAsync(Buffer.from(enc.slice(4), 'base64'));
-      cacheDecrypted(enc, r.result);
-      // The OS rotated its key: store the value again under the new one.
-      if (r.shouldReEncrypt) {
-        const next = await encryptAsync(r.result);
-        if (provId) {
-          providerUpdates = providerUpdates || {};
-          providerUpdates[provId] = { prev: enc, next };
-        } else {
-          updates[field] = { prev: enc, next };
+  if (asyncKeyStore) {
+    const open = async (enc, field, provId) => {
+      if (!enc || !enc.startsWith('enc:') || decrypted.has(enc)) return enc;
+      try {
+        const r = await safeStorage.decryptStringAsync(Buffer.from(enc.slice(4), 'base64'));
+        cacheDecrypted(enc, r.result);
+        // The OS rotated its key: store the value again under the new one.
+        if (r.shouldReEncrypt) {
+          const next = await encryptAsync(r.result);
+          if (provId) {
+            providerUpdates = providerUpdates || {};
+            providerUpdates[provId] = { prev: enc, next };
+          } else {
+            updates[field] = { prev: enc, next };
+          }
+          return next;
         }
-        return next;
-      }
-    } catch { /* unreadable here (another account or machine): treated as missing */ }
-    return enc;
-  };
-  await open(s.apiKeyEnc, 'apiKeyEnc');
-  await open(s.geminiKeyEnc, 'geminiKeyEnc');
-  for (const id of Object.keys(s.providerKeysEnc || {})) await open(s.providerKeysEnc[id], null, id);
+      } catch { /* unreadable here (another account or machine): treated as missing */ }
+      return enc;
+    };
+    await open(s.apiKeyEnc, 'apiKeyEnc');
+    await open(s.geminiKeyEnc, 'geminiKeyEnc');
+    for (const id of Object.keys(s.providerKeysEnc || {})) await open(s.providerKeysEnc[id], null, id);
+  }
   // An OpenRouter key kept in a plain-text file (~/.h2o/openrouter.key, an older way to give the key) is
-  // copied into the encrypted store, so the file can be deleted. Settings keeps warning while it exists.
-  const legacy = plainKeyFile();
+  // migrated into the encrypted store (OS keyring or local AES-GCM) so the plain-text file can be deleted.
   if (legacy && !(s.providerKeysEnc || {}).openrouter) {
     try {
       const k = fs.readFileSync(legacy, 'utf8').trim();
       if (k) {
-        const next = await encryptAsync(k);
+        const next = asyncKeyStore ? await encryptAsync(k) : encrypt(k);
         providerUpdates = providerUpdates || {};
         providerUpdates.openrouter = { prev: undefined, next };
       }
@@ -406,24 +407,7 @@ function plainKeyFile() {
   const f = require('./brand').env('USER_DIR') ? path.join(require('./brand').env('USER_DIR'), 'openrouter.key') : path.join(os.homedir(), '.h2o', 'openrouter.key');
   return fs.existsSync(f) ? f : null;
 }
-let cachedOsCryptKey;
-function getOsCryptKey() {
-  if (cachedOsCryptKey !== undefined) return cachedOsCryptKey;
-  cachedOsCryptKey = null;
-  try {
-    if (process.platform !== 'win32') return null;
-    const localState = JSON.parse(fs.readFileSync(path.join(dir(), 'Local State'), 'utf8'));
-    const b64 = localState?.os_crypt?.encrypted_key;
-    if (!b64) return null;
-    const raw = Buffer.from(b64, 'base64');
-    if (raw.subarray(0, 5).toString('ascii') !== 'DPAPI') return null;
-    const dpapiB64 = raw.subarray(5).toString('base64');
-    const ps = `Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String('${dpapiB64}'), $null, 'CurrentUser'))`;
-    const keyB64 = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8', env: require('./shell').scrubEnv() }).trim();
-    if (keyB64) cachedOsCryptKey = Buffer.from(keyB64, 'base64');
-  } catch { cachedOsCryptKey = null; }
-  return cachedOsCryptKey;
-}
+// L10: Never extract the Electron DPAPI master key via PowerShell; rely on safeStorage or local AES-GCM.
 // A key that can no longer be decrypted (e.g. data copied from another Windows account)
 // is treated as missing, so the app keeps working and asks for it again.
 // Decrypting goes through the OS key store; the same stored value always gives the same key.
@@ -461,14 +445,7 @@ const decryptRaw = (enc) => {
     }
     if (!enc.startsWith('enc:')) return buf.toString();
     // In the app every saved key was decrypted by init; this is the fallback before init and in the CLI.
-    if (safeStorage && !(process.platform === 'win32' && buf.subarray(0, 3).toString('ascii') === 'v10') && (asyncKeyStore ?? (!safeStorage.isAsyncEncryptionAvailable && safeStorage.isEncryptionAvailable?.()))) return safeStorage.decryptString(buf);
-    if (buf.subarray(0, 3).toString('ascii') === 'v10') {
-      const masterKey = getOsCryptKey();
-      if (!masterKey) return null;
-      const decipher = crypto.createDecipheriv('aes-256-gcm', masterKey, buf.subarray(3, 15));
-      decipher.setAuthTag(buf.subarray(buf.length - 16));
-      return Buffer.concat([decipher.update(buf.subarray(15, buf.length - 16)), decipher.final()]).toString('utf8');
-    }
+    if (safeStorage && (asyncKeyStore ?? (!safeStorage.isAsyncEncryptionAvailable && safeStorage.isEncryptionAvailable?.()))) return safeStorage.decryptString(buf);
     return null;
   } catch { return null; }
 };
@@ -500,79 +477,111 @@ const SETTABLE_KEYS = new Set([
   'autoEscalation',
 ]);
 
-function setSettings(patch, enc = {}, { internal = false } = {}) {
-  const s = getSettingsRaw();
-  const {
-    apiKey, geminiKey, providerKeys,
-    apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p,
-    ...rest
-  } = patch || {};
-  if (!internal) delete rest.trustedSkillHashes;
-  const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
-  for (const [k, v] of Object.entries(rest)) {
-    const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
-    if (!allowed) {
-      throw new Error(`Disallowed or unknown setting key: "${k}"`);
+function validateMcpServers(mcpServers) {
+  if (typeof mcpServers !== 'object' || mcpServers === null || Array.isArray(mcpServers)) {
+    throw new Error('mcpServers must be an object mapping server names to configurations.');
+  }
+  for (const [name, cfg] of Object.entries(mcpServers)) {
+    if (!name || typeof name !== 'string') throw new Error('MCP server name must be a non-empty string.');
+    if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+      throw new Error(`MCP server "${name}" configuration must be an object.`);
     }
-    if ((typeof DEFAULTS[k] === 'boolean' || EXTRA_BOOL_KEYS.has(k)) && typeof v !== 'boolean') {
-      throw new Error(`Setting "${k}" must be a boolean.`);
+    if (cfg.command !== undefined && (typeof cfg.command !== 'string' || !cfg.command.trim())) {
+      throw new Error(`MCP server "${name}" command must be a non-empty string.`);
     }
-    if ((typeof DEFAULTS[k] === 'number' || k === 'scheduleAnswerMinutes') && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
-      throw new Error(`Setting "${k}" must be a non-negative finite number.`);
+    if (cfg.args !== undefined && (!Array.isArray(cfg.args) || cfg.args.some((a) => typeof a !== 'string'))) {
+      throw new Error(`MCP server "${name}" args must be an array of strings.`);
     }
-  }
-  if (rest.maxSteps !== undefined && rest.maxSteps > 2000) {
-    throw new Error('maxSteps cannot exceed 2000.');
-  }
-  if (rest.recentProjects !== undefined && (!Array.isArray(rest.recentProjects) || rest.recentProjects.some((p) => typeof p !== 'string'))) {
-    throw new Error('recentProjects must be an array of folder paths.');
-  }
-  if (rest.ollamaUrl !== undefined && rest.ollamaUrl !== '' && !isValidProviderUrl(rest.ollamaUrl)) {
-    throw new Error('Ollama URL must use https:// (or http:// for localhost only).');
-  }
-  if (rest.lmstudioUrl !== undefined && rest.lmstudioUrl !== '' && !isValidProviderUrl(rest.lmstudioUrl)) {
-    throw new Error('LM Studio URL must use https:// (or http:// for localhost only).');
-  }
-  if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
-    rest.theme = 'dark';
-  }
-  if (rest.mode !== undefined && !['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo'].includes(rest.mode)) {
-    throw new Error(`Invalid default mode: "${rest.mode}"`);
-  }
-  if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {
-    throw new Error('Custom provider base URL must use https:// (or http:// for localhost only).');
-  }
-  if (Array.isArray(rest.customProviders)) {
-    for (const cp of rest.customProviders) {
-      if (cp?.baseURL && !isValidProviderUrl(cp.baseURL)) {
-        throw new Error(`Provider "${cp.label || cp.id}" base URL must use https:// (or http:// for localhost only).`);
+    if (cfg.url !== undefined && cfg.url !== '' && !isValidProviderUrl(cfg.url)) {
+      throw new Error(`MCP server "${name}" url must use https:// (or http:// for localhost only).`);
+    }
+    if (cfg.env !== undefined) {
+      if (typeof cfg.env !== 'object' || cfg.env === null || Array.isArray(cfg.env) || Object.values(cfg.env).some((v) => typeof v !== 'string')) {
+        throw new Error(`MCP server "${name}" env must be an object with string values.`);
       }
     }
-  }
-  Object.assign(s, rest);
-  if (providerKeys) {
-    s.providerKeysEnc = { ...(s.providerKeysEnc || {}) };
-    for (const [id, k] of Object.entries(providerKeys)) {
-      const prev = s.providerKeysEnc[id];
-      const next = k ? enc.providerKeys?.[id] || encrypt(k) : null;
-      if (prev && prev !== next) uncacheDecrypted(prev);
-      if (next) s.providerKeysEnc[id] = next; else delete s.providerKeysEnc[id];
+    if (cfg.readOnlyTools !== undefined && (!Array.isArray(cfg.readOnlyTools) || cfg.readOnlyTools.some((t) => typeof t !== 'string'))) {
+      throw new Error(`MCP server "${name}" readOnlyTools must be an array of strings.`);
     }
   }
-  if (apiKey !== undefined) {
-    const prev = s.apiKeyEnc;
-    const next = apiKey ? enc.apiKey || encrypt(apiKey) : null;
-    if (prev && prev !== next) uncacheDecrypted(prev);
-    s.apiKeyEnc = next;
-  }
-  if (geminiKey !== undefined) {
-    const prev = s.geminiKeyEnc;
-    const next = geminiKey ? enc.geminiKey || encrypt(geminiKey) : null;
-    if (prev && prev !== next) uncacheDecrypted(prev);
-    s.geminiKeyEnc = next;
-  }
-  writeSettingsFile(s);
-  return getSettings();
+}
+
+function setSettings(patch, enc = {}, { internal = false } = {}) {
+  return withFileLockSync(settingsFile(), () => {
+    const s = getSettingsRaw();
+    const {
+      apiKey, geminiKey, providerKeys,
+      apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p,
+      ...rest
+    } = patch || {};
+    if (!internal) delete rest.trustedSkillHashes;
+    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
+    for (const [k, v] of Object.entries(rest)) {
+      const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
+      if (!allowed) {
+        throw new Error(`Disallowed or unknown setting key: "${k}"`);
+      }
+      if ((typeof DEFAULTS[k] === 'boolean' || EXTRA_BOOL_KEYS.has(k)) && typeof v !== 'boolean') {
+        throw new Error(`Setting "${k}" must be a boolean.`);
+      }
+      if ((typeof DEFAULTS[k] === 'number' || k === 'scheduleAnswerMinutes') && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
+        throw new Error(`Setting "${k}" must be a non-negative finite number.`);
+      }
+    }
+    if (rest.mcpServers !== undefined) validateMcpServers(rest.mcpServers);
+    if (rest.maxSteps !== undefined && rest.maxSteps > 2000) {
+      throw new Error('maxSteps cannot exceed 2000.');
+    }
+    if (rest.recentProjects !== undefined && (!Array.isArray(rest.recentProjects) || rest.recentProjects.some((p) => typeof p !== 'string'))) {
+      throw new Error('recentProjects must be an array of folder paths.');
+    }
+    if (rest.ollamaUrl !== undefined && rest.ollamaUrl !== '' && !isValidProviderUrl(rest.ollamaUrl)) {
+      throw new Error('Ollama URL must use https:// (or http:// for localhost only).');
+    }
+    if (rest.lmstudioUrl !== undefined && rest.lmstudioUrl !== '' && !isValidProviderUrl(rest.lmstudioUrl)) {
+      throw new Error('LM Studio URL must use https:// (or http:// for localhost only).');
+    }
+    if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
+      rest.theme = 'dark';
+    }
+    if (rest.mode !== undefined && !['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo'].includes(rest.mode)) {
+      throw new Error(`Invalid default mode: "${rest.mode}"`);
+    }
+    if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {
+      throw new Error('Custom provider base URL must use https:// (or http:// for localhost only).');
+    }
+    if (Array.isArray(rest.customProviders)) {
+      for (const cp of rest.customProviders) {
+        if (cp?.baseURL && !isValidProviderUrl(cp.baseURL)) {
+          throw new Error(`Provider "${cp.label || cp.id}" base URL must use https:// (or http:// for localhost only).`);
+        }
+      }
+    }
+    Object.assign(s, rest);
+    if (providerKeys) {
+      s.providerKeysEnc = { ...(s.providerKeysEnc || {}) };
+      for (const [id, k] of Object.entries(providerKeys)) {
+        const prev = s.providerKeysEnc[id];
+        const next = k ? enc.providerKeys?.[id] || encrypt(k) : null;
+        if (prev && prev !== next) uncacheDecrypted(prev);
+        if (next) s.providerKeysEnc[id] = next; else delete s.providerKeysEnc[id];
+      }
+    }
+    if (apiKey !== undefined) {
+      const prev = s.apiKeyEnc;
+      const next = apiKey ? enc.apiKey || encrypt(apiKey) : null;
+      if (prev && prev !== next) uncacheDecrypted(prev);
+      s.apiKeyEnc = next;
+    }
+    if (geminiKey !== undefined) {
+      const prev = s.geminiKeyEnc;
+      const next = geminiKey ? enc.geminiKey || encrypt(geminiKey) : null;
+      if (prev && prev !== next) uncacheDecrypted(prev);
+      s.geminiKeyEnc = next;
+    }
+    writeSettingsFile(s);
+    return getSettings();
+  });
 }
 /** setSettings for the app: new keys are encrypted with the OS key store's asynchronous calls first. */
 async function setSettingsAsync(patch) {
@@ -599,15 +608,6 @@ function getProviderKey(id) {
   const { PROVIDERS } = require('./oai');
   const envKey = PROVIDERS[id]?.env ? process.env[PROVIDERS[id].env] || null : null;
   if (envKey) return envKey;
-  if (id === 'openrouter') {
-    const keyFile = plainKeyFile();
-    if (keyFile) {
-      try {
-        const k = fs.readFileSync(keyFile, 'utf8').trim();
-        if (k) return k;
-      } catch { }
-    }
-  }
   return null;
 }
 function isExistingDir(p) {

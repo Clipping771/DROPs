@@ -1039,6 +1039,7 @@ class AgentSession {
    * and persisting progress/session state so multi-hour runs can resume safely.
    */
   async maybeMilestoneCommit(run, summary) {
+    if (this.data.isBackground) return false;
     const s = this.deps.getSettings();
     const dir = this.data.projectDir;
     if (!(s.autonomousMode || s.milestoneCommit) || !dir || !run.edited || !run.milestoneDirty) return false;
@@ -1228,7 +1229,7 @@ class AgentSession {
       }
       results[i] = await this.runOne(u, ctx, opts, run);
     };
-    const DEDUP_READS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'fetch_url', 'code_search', 'impact', 'find_references', 'type_check']);
+    const DEDUP_READS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'code_search', 'impact', 'find_references']);
     const seenReads = new Map();
     const taskLimit = providers.providerOf(opts.model) === 'ollama' ? 1 : 3;
     let activeTasks = 0;
@@ -1426,7 +1427,7 @@ class AgentSession {
       const stages = u.input?.stages || verifyMod.detectVerificationStages(this.data.projectDir);
       const exactCmds = (Array.isArray(stages) ? stages : []).map((st) => st.cmd || st).filter(Boolean).join('; ') || meta.summary;
       const permKey = `verify:${exactCmds}`;
-      if (!this.alwaysAllow.has(permKey)) {
+      if (this.data.mode !== 'yolo' && !this.alwaysAllow.has(permKey)) {
         if (this.data.scheduleId) return fail('Scheduled runs cannot execute unapproved project verification scripts.');
         meta.status = 'waiting';
         const r = await this.askPermission(u, { kind: 'shell', summary: `Run project verification: ${exactCmds}` }, false);
@@ -1510,12 +1511,14 @@ class AgentSession {
       if (prep.kind === 'edit' && u.name !== 'remember' && (prep.files || [prep.summary]).some((f) => tools.isSensitiveFile(f))) {
         risk = { dangerous: true, reason: 'Modifies a sensitive configuration, credential, or git hook file.' };
       }
+      let isProjectVerifyCmd = false;
       if (isReviewMode(mode) && !isFetch) {
         if (prep.kind === 'edit') return fail(`[review mode] Blocked ${u.name} — review mode is read-only.`);
         const hasShellMeta = /[|><;&`$()]/.test(cmd);
-        const allowedInspection = prep.kind === 'shell' && !risk.dangerous && !hasShellMeta
-          && (tools.isSafeCommand(cmd) || /^\s*(npm\s+(test|run\s+(check|lint|typecheck))|node\s+--test|npx\s+tsc\s+--noEmit|pytest|python3?\s+-m\s+pytest)\b[^;|&>`$]*$/i.test(cmd));
-        if (!allowedInspection) return fail('[review mode] Blocked state-changing command — review mode is read-only.');
+        const isPureReadCmd = prep.kind === 'shell' && !risk.dangerous && !hasShellMeta && tools.isSafeCommand(cmd);
+        isProjectVerifyCmd = prep.kind === 'shell' && !risk.dangerous && !hasShellMeta
+          && /^\s*(npm\s+(test|run\s+(check|lint|typecheck))|node\s+--test|npx\s+tsc\s+--noEmit|pytest|python3?\s+-m\s+pytest)\b[^;|&>`$]*$/i.test(cmd);
+        if (!isPureReadCmd && !isProjectVerifyCmd) return fail('[review mode] Blocked state-changing command — review mode is read-only.');
       }
       // User rules from Settings → Safety: deny always blocks; allow skips the prompt (never for dangerous commands).
       const rules = prep.kind === 'shell' ? this.commandRules() : null;
@@ -1527,7 +1530,8 @@ class AgentSession {
       if (dangerous) ask = true;
       else if (mode === 'yolo') ask = false;
       else if (isFetch) ask = !this.alwaysAllow.has(prep.permKey) && (isReviewMode(mode) || mode !== 'yolo');
-      else if (isReviewMode(mode)) ask = false;
+      else if (isReviewMode(mode)) ask = isProjectVerifyCmd && !allowHit && !this.alwaysAllow.has('shell');
+      else if (u.name === 'todo_write') ask = false;
       else if (prep.kind === 'edit') ask = !isCodeAutoMode(mode) && !this.alwaysAllow.has('edit');
       else ask = !allowHit && !this.alwaysAllow.has('shell') && !((u.name === 'shell' || u.name === 'powershell') && tools.isSafeCommand(cmd));
       if (ask) {
@@ -1550,7 +1554,7 @@ class AgentSession {
                 const store = require('./store');
                 const cur = String(this.settings().allowCommands || '').trim();
                 const lines = shell.parseRules(cur);
-                if (!lines.includes(pat)) store.setSettings({ allowCommands: cur ? `${cur}\n${pat}` : pat });
+                if (!lines.includes(pat)) store.setSettings({ allowCommands: cur ? `${cur}\n${pat}` : pat }, {}, { internal: true });
               } catch { /* best effort */ }
             }
           }
@@ -2242,7 +2246,7 @@ class AgentSession {
       : `'${safeRel.replace(/'/g, "'\\''")}'`;
     const cmd = tpl.replace(/\{file\}/g, quoted);
     const permKey = `hook:${tpl}`;
-    if (!this.alwaysAllow.has(permKey)) {
+    if (this.data.mode !== 'yolo' && !this.alwaysAllow.has(permKey)) {
       if (this.data.scheduleId) return '\n[after-edit hook] Skipped in scheduled run (not pre-approved).';
       const rPerm = await this.askPermission({ id: `hook:${Date.now()}`, name: 'after_edit_hook', input: { command: cmd } }, { kind: 'shell', summary: `Run after-edit hook: ${cmd}` }, false);
       if (rPerm.decision === 'deny') return `\n[after-edit hook] Denied by user: \`${cmd}\``;
@@ -2397,7 +2401,7 @@ class AgentSession {
    * Test-Time Scaling (Best-of-N): spins up N isolated git worktrees, runs independent agent attempts
    * in parallel, verifies each with `verifyCmd`, merges the first passing solution, and cleans up.
    */
-  async runBestOfN(task, { n = 2, model, effort = 'low', verifyCmd, mode = 'yolo' } = {}) {
+  async runBestOfN(task, { n = 2, model, effort = 'low', verifyCmd, mode = 'auto-edit' } = {}) {
     const count = Math.max(1, Math.min(4, Number(n) || 2));
     const root = this.data.projectDir;
     if (!root) throw new Error('Best-of-N requires a git project directory.');
@@ -2500,10 +2504,7 @@ class AgentSession {
     const mode = this.data.mode;
     const specLocked = this.isSpecLocked();
     const allowRo = Array.isArray(hit.server.config.readOnlyTools) ? hit.server.config.readOnlyTools : null;
-    const safeRoName = /^(get|list|read|search|find|fetch|query|describe|inspect)[_-]/i.test(hit.tool?.name || '');
-    const isReadOnlyMcp = allowRo
-      ? allowRo.includes(hit.tool?.name)
-      : (hit.tool?.annotations?.readOnlyHint === true && hit.tool?.annotations?.destructiveHint !== true && safeRoName);
+    const isReadOnlyMcp = !!(allowRo && allowRo.includes(hit.tool?.name));
     if ((isPlanMode(mode) || isReviewMode(mode) || specLocked) && !isReadOnlyMcp) {
       return fail(`${specLocked ? 'Spec-First' : isPlanMode(mode) ? 'Plan' : 'Review'} mode is read-only: MCP tool ${label} is not in the verified read-only allowlist.`);
     }

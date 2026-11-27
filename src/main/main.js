@@ -1815,7 +1815,12 @@ handle('update:install', async () => {
 });
 handle('update:dismiss', (version) => { store.setSettings({ updateDismissed: String(version || '') }, {}, { internal: true }); return true; });
 handle('schedule:list', () => scheduleList());
-handle('schedule:save', (input) => { try { return saveSchedule(input || {}); } catch (e) { return { error: e.message }; } });
+handle('schedule:save', (input) => {
+  try {
+    const { allowBroadDir: _abd, ...safeInput } = (input && typeof input === 'object' ? input : {});
+    return saveSchedule(safeInput);
+  } catch (e) { return { error: e.message }; }
+});
 handle('schedule:delete', (id) => deleteSchedule(id));
 handle('schedule:runNow', async (id) => {
   const list = store.getSettings().schedules || [];

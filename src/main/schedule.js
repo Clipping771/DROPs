@@ -61,7 +61,7 @@ function normalize(input, defaults = {}) {
   const normProj = process.platform === 'win32' ? resolvedProj.toLowerCase() : resolvedProj;
   const normHome = process.platform === 'win32' ? pathMod.resolve(osMod.homedir()).toLowerCase() : pathMod.resolve(osMod.homedir());
   const normRoot = process.platform === 'win32' ? pathMod.parse(resolvedProj).root.toLowerCase() : pathMod.parse(resolvedProj).root;
-  if (!input.allowBroadDir && (normProj === normRoot || normProj === normHome)) {
+  if (normProj === normRoot || normProj === normHome) {
     throw new Error('Scheduled task project folder cannot be the filesystem root or home directory.');
   }
   s.projectDir = resolvedProj;

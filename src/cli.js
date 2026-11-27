@@ -31,6 +31,7 @@ Options:
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
       --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
       --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
+      --max-tokens <n>    Stop when this task has used more than n tokens (0 = unlimited)
       --timeout <sec>     Stop the run after <sec> seconds and clean up
       --mcp-config <file> JSON file with { "mcpServers": { ... } }
       --lang <code>       Language for explanations (e.g. bn for Bengali)
@@ -74,6 +75,7 @@ function parseArgs(argv) {
       if (argv[i + 1] && !argv[i + 1].startsWith('-') && argv[i + 1].includes(',')) o.fusionModels = next().split(',').map((x) => x.trim()).filter(Boolean);
     }
     else if (a === '--max-steps') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-steps'); process.exit(2); } o.maxSteps = v; }
+    else if (a === '--max-tokens') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-tokens'); process.exit(2); } o.maxTokens = v; }
     else if (a === '--timeout') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --timeout'); process.exit(2); } o.timeout = v; }
     else if (a === '--mcp-config') o.mcpConfig = path.resolve(next());
     else if (a === '--lang') o.lang = next();
@@ -96,22 +98,33 @@ const c = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
 function initSessionData(o) {
   if (o.resume) {
     const raw = JSON.parse(fs.readFileSync(o.resume, 'utf8').replace(/^\uFEFF/, ''));
-    if (!raw || !Array.isArray(raw.messages)) throw new Error(`Invalid session file: ${o.resume}`);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.messages)) {
+      throw new Error(`Invalid session file: ${o.resume}`);
+    }
+    const ALLOWED_MODES = new Set(['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo']);
+    const resumedDir = typeof raw.projectDir === 'string' && fs.existsSync(raw.projectDir) && fs.statSync(raw.projectDir).isDirectory()
+      ? raw.projectDir
+      : o.project;
+    const resumedMode = o.modeExplicit ? o.mode : (ALLOWED_MODES.has(raw.mode) ? raw.mode : o.mode);
     return {
-      ...raw,
-      id: raw.id || crypto.randomUUID(),
-      projectDir: raw.projectDir || o.project,
+      id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
+      title: typeof raw.title === 'string' ? raw.title : 'Resumed session',
+      projectDir: resumedDir,
+      created: Number.isFinite(raw.created) ? raw.created : Date.now(),
       updated: Date.now(),
-      model: o.model || raw.model,
-      effort: o.effort || raw.effort,
-      mode: o.modeExplicit ? o.mode : (raw.mode || o.mode),
-      archive: raw.archive || [],
-      compactions: raw.compactions || [],
-      turns: raw.turns || [],
-      toolMeta: raw.toolMeta || {},
-      todos: raw.todos || [],
-      changes: raw.changes || {},
-      usage: raw.usage || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+      model: o.model || (typeof raw.model === 'string' ? raw.model : 'auto'),
+      effort: o.effort || (typeof raw.effort === 'string' ? raw.effort : 'high'),
+      mode: resumedMode,
+      messages: raw.messages,
+      archive: Array.isArray(raw.archive) ? raw.archive : [],
+      compactions: Array.isArray(raw.compactions) ? raw.compactions : [],
+      turns: Array.isArray(raw.turns) ? raw.turns : [],
+      toolMeta: raw.toolMeta && typeof raw.toolMeta === 'object' && !Array.isArray(raw.toolMeta) ? raw.toolMeta : {},
+      todos: Array.isArray(raw.todos) ? raw.todos : [],
+      changes: raw.changes && typeof raw.changes === 'object' && !Array.isArray(raw.changes) ? raw.changes : {},
+      usage: raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage)
+        ? raw.usage
+        : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
     };
   }
   return {
@@ -228,8 +241,7 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
   if (timedOut && !result.errors.some((e) => /timeout/i.test(e))) result.errors.push('timeout');
   const last = [...data.messages].reverse().find((m) => m.role === 'assistant');
   const answer = (last?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  const verifyFailed = data.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('verification command FAILED'))
-    && !Object.values(data.toolMeta).slice(-3).some((t) => (t.name === 'shell' || t.name === 'powershell') && t.status === 'done');
+  const verifyFailed = Array.isArray(data.unresolvedIssues) && data.unresolvedIssues.length > 0;
   return {
     ok: !result.errors.length, answer, seconds: Math.round((Date.now() - t0) / 1000), usage: data.usage, tools: result.tools, toolErrors: result.toolErrors,
     changes: data.changes, errors: result.errors, notices: result.notices, models: [...result.models], verifyFailed, stoppedByLimit: result.stoppedByLimit, timedOut, session: data,
@@ -239,7 +251,7 @@ async function runHeadless(o, { print = () => {}, onEvent = null, signal = null 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help || (!o.task && !o.shipCheck)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
-  if (!fs.existsSync(o.project)) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
+  if (!fs.existsSync(o.project) || !fs.statSync(o.project).isDirectory()) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
   if (o.shipCheck) {
     const ship = require('./main/ship');
     const r = await ship.evaluateShipReadiness(o.project);

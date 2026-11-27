@@ -178,7 +178,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
         return { refused: 'Refused: QA check command cannot reference paths outside the project.' };
       }
       const permKey = `qa-cmd:${cmd}`;
-      if (!session.alwaysAllow?.has(permKey)) {
+      if (session.data?.mode !== 'yolo' && !session.alwaysAllow?.has(permKey)) {
         if (session.data?.scheduleId) {
           return { refused: 'Scheduled runs cannot execute unapproved project verification commands.' };
         }
@@ -197,6 +197,15 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const steps = Array.isArray(c.steps) ? c.steps.slice(0, 25) : [];
       check = `${steps.length} browser step(s)`;
       if (!steps.length || (!expect && !expectUrl)) return { refused: 'kind=browser needs steps and `expect` text (or `expect_url`) that the final page must show.' };
+      const permKey = `qa-browser:${JSON.stringify(steps).slice(0, 200)}`;
+      if (session.data?.mode !== 'yolo' && !session.alwaysAllow?.has(permKey)) {
+        if (session.data?.scheduleId) {
+          return { refused: 'Scheduled runs cannot execute unapproved QA browser checks.' };
+        }
+        const rPerm = await session.askPermission({ id: `${reqId}:qa-browser`, name: 'check_requirement', input: { steps } }, { kind: 'fetch', summary: `Run QA browser check: ${check}` }, false);
+        if (rPerm.decision === 'deny') return { refused: `Denied by user: ${check}` };
+        if (rPerm.decision === 'always') session.alwaysAllow?.add(permKey);
+      }
       const browser = require('./browser');
       const sb = session.procs.sandbox;
       const key = `${session.data.projectDir}::check::${reqId}::${Date.now()}`;
@@ -251,6 +260,12 @@ async function reverifyStale(session, ctx, run) {
   session.emit('notice', { message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
   let broken = 0;
   for (const r of stale) {
+    if (r.lastCheck?.kind === 'browser') {
+      r.status = 'stale';
+      r.evidence = { ...(r.evidence || {}), summary: 'Browser check requires manual re-verification after code changes.' };
+      broken++;
+      continue;
+    }
     r.status = 'stale';
     const res = await runCheckRequirement(session, { id: `refresh-${r.id}-${Date.now()}`, input: { ...r.lastCheck, id: r.id } }, {}, ctx, run).catch(() => null);
     if (r.status !== 'verified') broken++;

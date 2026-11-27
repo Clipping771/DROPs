@@ -529,7 +529,7 @@ test('P0-12: shell blocks prefix bypasses, -ec encoding, dot-sourcing, sensitive
     const badName = 'file$(node pwn.js).txt';
     fs.writeFileSync(path.join(dir, badName), 'x');
     const agent = new AgentSession(
-      makeSession(dir),
+      { ...makeSession(dir), mode: 'yolo' },
       makeDeps({
         getSettings: () => ({ afterEditCommand: 'node -e "console.log(process.argv[1])" {file}' }),
       }),

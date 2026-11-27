@@ -78,7 +78,7 @@ function scriptedAgent(script) {
   const notices = [];
   const data = { id: 's', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
   const agent = new AgentSession(data, {
-    send: (_id, type, p) => { if (type === 'notice') notices.push(p.message); },
+    send: (_id, type, p) => { if (type === 'notice') notices.push(p.message); if (type === 'permission') setImmediate(() => agent.respond(p.reqId, 'allow')); },
     save: () => {}, getSettings: () => ({ autoVerify: true }), getApiKey: () => 'x', getGeminiKey: () => 'x',
   });
   return { agent, data, notices, seen, dir, calls: () => i };
@@ -344,7 +344,7 @@ test('QA agent: independent checks from the spec alone are the only ones that ca
     return { content: st.tool ? [{ type: 'tool_use', id: 't' + i, name: st.tool, input: st.input }] : [{ type: 'text', text: st.text }], model: 'fake', stop_reason: st.tool ? 'tool_use' : 'end_turn', usage: {} };
   };
   const data = { id: 's', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
-  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: true, qaAgent: true, completionAudit: false, evidenceCheck: true }), getApiKey: () => 'x', getGeminiKey: () => 'x' });
+  const agent = new AgentSession(data, { send: (_id, t, p) => { if (t === 'permission') setImmediate(() => agent.respond(p.reqId, 'allow')); }, save: () => {}, getSettings: () => ({ autoVerify: true, qaAgent: true, completionAudit: false, evidenceCheck: true }), getApiKey: () => 'x', getGeminiKey: () => 'x' });
   try {
     await agent.send('Build the app in SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'auto-edit' });
     assert.equal(qaCalls, 1, 'the QA agent wrote the checks once');
@@ -575,6 +575,7 @@ test('per-edit diagnostics catch CSS/HTML syntax issues and runBestOfN merges fi
       n: 2,
       model: 'claude-opus-5-5',
       verifyCmd: 'node val.test.js',
+      mode: 'yolo',
     });
     assert.equal(res.ok, true, JSON.stringify({ res, val2: fs.readFileSync(path.join(dir, 'val.js'), 'utf8') }));
     assert.equal(res.winner, 2, JSON.stringify(res));

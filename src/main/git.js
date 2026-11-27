@@ -405,19 +405,24 @@ async function currentBlob(root, rel) {
 /** Puts rel back as it was in the snapshot (deletes it when it was not there). */
 async function restoreFromSnapshot(root, tree, rel) {
   const safe = resolveInRepo(root, rel);
-  const abs = safe.abs;
   const blob = await snapshotBlob(root, tree, safe.rel);
   if (!blob) {
+    const fresh = resolveInRepo(root, safe.rel);
     try {
-      if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) fs.unlinkSync(abs);
-      else fs.rmSync(abs, { force: true });
-    } catch { fs.rmSync(abs, { force: true }); }
+      if (fs.existsSync(fresh.abs) && fs.lstatSync(fresh.abs).isSymbolicLink()) fs.unlinkSync(fresh.abs);
+      else fs.rmSync(fresh.abs, { force: true });
+    } catch { fs.rmSync(fresh.abs, { force: true }); }
     return 'deleted';
   }
   // --filters applies the checkout conversions (line endings, filters), as `git checkout` would.
   const buf = await gitEnv(root, ['cat-file', '--filters', `${tree}:${treePath(safe.rel)}`], {}, { encoding: 'buffer' });
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  fs.writeFileSync(abs, buf);
+  const fresh = resolveInRepo(root, safe.rel);
+  fs.mkdirSync(path.dirname(fresh.abs), { recursive: true });
+  const freshWrite = resolveInRepo(root, safe.rel);
+  if (fs.existsSync(freshWrite.abs) && fs.lstatSync(freshWrite.abs).isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite symlink "${safe.rel}".`);
+  }
+  fs.writeFileSync(freshWrite.abs, buf);
   return 'restored';
 }
 

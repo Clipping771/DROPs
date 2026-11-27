@@ -280,7 +280,10 @@ class McpManager {
       return `[${c.type}]`;
     });
     if (r.structuredContent && !parts.length) parts.push(JSON.stringify(r.structuredContent, null, 2));
-    return { text: parts.join('\n') || '(empty result)', ...(images.length ? { images } : {}), isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
+    const joined = parts.join('\n') || '(empty result)';
+    const MAX_MCP_TEXT = 60000;
+    const text = joined.length > MAX_MCP_TEXT ? joined.slice(0, MAX_MCP_TEXT) + '\n…(truncated)' : joined;
+    return { text, ...(images.length ? { images } : {}), isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
   }
 
   status() {

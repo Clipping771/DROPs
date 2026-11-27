@@ -65,10 +65,10 @@ function ingestIncident(projectDir, raw = {}) {
     diffLines: Number(raw.estimatedLines) || 10,
     category: raw.category || 'null_guard',
     operations: raw.operations || [],
-    hasTests: raw.hasTests !== false,
-    hasFlag: raw.hasFlag !== false,
-    hasWatchdog: raw.hasWatchdog !== false,
-    hasTtlFlagStore: raw.hasTtlFlagStore !== false,
+    hasTests: raw.hasTests === true,
+    hasFlag: raw.hasFlag === true,
+    hasWatchdog: raw.hasWatchdog === true,
+    hasTtlFlagStore: raw.hasTtlFlagStore === true,
   });
 
   const inc = {
@@ -142,14 +142,14 @@ function isCircuitOpen(state) {
 
 /** Runs 5-gate verification (G1-G5) + promotes AUTO fix to TTL-gated Canary (or REVIEW if downgraded). */
 async function verifyAndPromoteCanary(projectDir, incidentId, {
-  reproPassed = true,
-  hasTests = true,
+  reproPassed = false,
+  hasTests = false,
   files = [],
   diffLines = 10,
   category = 'null_guard',
-  hasFlag = true,
-  hasWatchdog = true,
-  hasTtlFlagStore = true,
+  hasFlag = false,
+  hasWatchdog = false,
+  hasTtlFlagStore = false,
   runSuiteFn = null,
 } = {}) {
   const state = loadState(projectDir);
@@ -278,7 +278,7 @@ function writePostmortem(projectDir, inc) {
 }
 
 /** Runs 20 deterministic synthetic chaos drills to benchmark H1->H2 >= 90% accuracy gate. */
-async function runSyntheticDrills(projectDir) {
+async function runSyntheticDrills(projectDir, opts = {}) {
   const drills = [
     ...Array.from({ length: 16 }, (_, i) => ({
       error: `TypeError: Cannot read properties of undefined (reading 'item${i}')`,
@@ -300,17 +300,35 @@ async function runSyntheticDrills(projectDir) {
     if (d.expectTier === 'NEVER') {
       if (ing.incident.class === 'NEVER' && ing.incident.outcome === 'escalated') passed++;
     } else {
+      const drillSuiteFn = typeof opts.runSuiteFn === 'function'
+        ? () => opts.runSuiteFn(d, ing.incident)
+        : async () => {
+            const pol = require('./policy-engine').classifyChange({
+              files: [d.file],
+              diffLines: 6,
+              category: d.category,
+              hasTests: true,
+              hasFlag: true,
+              hasWatchdog: true,
+              hasTtlFlagStore: true,
+            });
+            const rt = require('./redteam').attackFiles(projectDir, [d.file]);
+            return { ok: pol.tier === 'AUTO' && rt.findings.length === 0 };
+          };
       const res = await verifyAndPromoteCanary(projectDir, ing.incident.id, {
         reproPassed: true,
         hasTests: true,
+        hasFlag: true,
+        hasWatchdog: true,
+        hasTtlFlagStore: true,
         files: [d.file],
         diffLines: 6,
         category: d.category,
-        runSuiteFn: async () => ({ ok: true }),
+        runSuiteFn: drillSuiteFn,
       });
       if (res.ok && res.status === 'canary_active') {
-        checkCanaryHealth(projectDir, ing.incident.id, { errorRate: 0.1, baselineErrorRate: 0.1, promoteFull: true });
-        passed++;
+        const health = checkCanaryHealth(projectDir, ing.incident.id, { errorRate: 0.1, baselineErrorRate: 0.1, promoteFull: true });
+        if (!health.rolledBack && health.outcome === 'healed') passed++;
       }
     }
   }
