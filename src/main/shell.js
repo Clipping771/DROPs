@@ -69,7 +69,7 @@ function docker(args, timeout = 120000) {
 class Sandbox {
   constructor(root, { image = 'node:22-bookworm', network = true } = {}) {
     this.root = root; this.image = image; this.network = network;
-    this.name = 'drops-' + crypto.createHash('sha1').update(`${root.toLowerCase()}:${image}`).digest('hex').slice(0, 12);
+    this.name = 'drops-' + crypto.createHash('sha1').update(`${root.toLowerCase()}:${image}`).digest('hex').slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
     this.ready = null;
   }
   ensure() {

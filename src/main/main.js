@@ -838,17 +838,21 @@ function computePlanHash(plan) {
 handle('session:approveSpec', (sessionId) => {
   const s = agents.get(sessionId);
   if (s) {
+    const hash = computePlanHash(s.data.plan);
+    if (!hash) return { error: 'Save an implementation plan before approving.' };
     s.data.specApproved = true;
-    s.data.specApprovedHash = computePlanHash(s.data.plan);
+    s.data.specApprovedHash = hash;
     s.save();
-    return { ok: true, specApprovedHash: s.data.specApprovedHash };
+    return { ok: true, specApprovedHash: hash };
   }
   const d = store.loadSession(sessionId);
   if (!d) return { error: 'Session not found.' };
+  const hash = computePlanHash(d.plan);
+  if (!hash) return { error: 'Save an implementation plan before approving.' };
   d.specApproved = true;
-  d.specApprovedHash = computePlanHash(d.plan);
+  d.specApprovedHash = hash;
   store.saveSession(d);
-  return { ok: true, specApprovedHash: d.specApprovedHash };
+  return { ok: true, specApprovedHash: hash };
 });
 handle('session:revokeSpec', (sessionId) => {
   const s = agents.get(sessionId);

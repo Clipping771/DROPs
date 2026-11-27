@@ -209,11 +209,14 @@ class McpManager {
       await withTimeout(client.connect(transport), 30000, 'connect');
       const tools = [];
       let cursor;
+      let pages = 0;
       do {
         const r = await withTimeout(client.listTools(cursor ? { cursor } : undefined), 20000, 'listTools');
         tools.push(...(r.tools || []));
         cursor = r.nextCursor;
+        if (++pages >= 20 || tools.length >= 500) break;
       } while (cursor);
+      if (tools.length > 500) tools.length = 500;
       Object.assign(entry, { client, tools, status: 'connected' });
     } catch (e) {
       try { await client?.close?.(); } catch { /* ignore */ }

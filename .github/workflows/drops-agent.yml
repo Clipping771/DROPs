@@ -14,7 +14,8 @@ permissions:
 jobs:
   drops-agent:
     if: >
-      (github.event_name == 'issues' && github.event.label.name == 'drops') ||
+      (github.event_name == 'issues' && github.event.label.name == 'drops' &&
+       contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) ||
       (github.event_name == 'issue_comment' &&
        startsWith(github.event.comment.body, '@drops ') &&
        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))

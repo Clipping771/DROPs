@@ -771,7 +771,7 @@ async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) 
 }
 // Credentials, and files that make code run by themselves (git and Husky hooks, DROPs/Claude hooks and
 // settings, VS Code tasks, CI workflows): an edit always asks, in every mode.
-const SENSITIVE_FILE = /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|secrets\.ya?ml|\.aws\/credentials|\.ssh\/config|\.git\/(config|hooks\/.*)|\.husky\/.+|\.(drops|h2o|claude)\/(hooks\.json|settings(\.local)?\.json)|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i;
+const SENSITIVE_FILE = /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|token\.json|.*service[-_]?account.*\.json|secrets\.ya?ml|\.aws\/credentials|\.git-credentials|\.netrc|\.ssh\/(config|id_[^/]+)|\.git\/(config|hooks\/.*)|\.husky\/.+|\.(drops|h2o|claude)\/(hooks\.json|settings(\.local)?\.json)|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i;
 const isSensitiveFile = (rel) => SENSITIVE_FILE.test(String(rel || '').replace(/\\/g, '/'));
 
 // --- instant diagnostics after every edit ---

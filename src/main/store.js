@@ -491,7 +491,6 @@ const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeSh
 const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', 'trustedSkillHashes']);
 const SETTABLE_KEYS = new Set([
   ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
-  'schedules',
   'scheduleAnswerMinutes',
   'completionAudit',
   'uiCheck',
@@ -509,17 +508,30 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     ...rest
   } = patch || {};
   if (!internal) delete rest.trustedSkillHashes;
+  const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
   for (const [k, v] of Object.entries(rest)) {
     const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
     if (!allowed) {
       throw new Error(`Disallowed or unknown setting key: "${k}"`);
     }
-    if (typeof DEFAULTS[k] === 'boolean' && typeof v !== 'boolean') {
+    if ((typeof DEFAULTS[k] === 'boolean' || EXTRA_BOOL_KEYS.has(k)) && typeof v !== 'boolean') {
       throw new Error(`Setting "${k}" must be a boolean.`);
     }
-    if (typeof DEFAULTS[k] === 'number' && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
+    if ((typeof DEFAULTS[k] === 'number' || k === 'scheduleAnswerMinutes') && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
       throw new Error(`Setting "${k}" must be a non-negative finite number.`);
     }
+  }
+  if (rest.maxSteps !== undefined && rest.maxSteps > 2000) {
+    throw new Error('maxSteps cannot exceed 2000.');
+  }
+  if (rest.recentProjects !== undefined && (!Array.isArray(rest.recentProjects) || rest.recentProjects.some((p) => typeof p !== 'string'))) {
+    throw new Error('recentProjects must be an array of folder paths.');
+  }
+  if (rest.ollamaUrl !== undefined && rest.ollamaUrl !== '' && !isValidProviderUrl(rest.ollamaUrl)) {
+    throw new Error('Ollama URL must use https:// (or http:// for localhost only).');
+  }
+  if (rest.lmstudioUrl !== undefined && rest.lmstudioUrl !== '' && !isValidProviderUrl(rest.lmstudioUrl)) {
+    throw new Error('LM Studio URL must use https:// (or http:// for localhost only).');
   }
   if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
     rest.theme = 'dark';

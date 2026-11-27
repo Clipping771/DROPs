@@ -140,12 +140,12 @@ async function discard(root, rel) {
   const entry = (st.files || []).find((f) => f.path.replace(/\\/g, '/') === normRel);
   const abs = safe.abs;
   if (!entry || entry.status === 'untracked') {
-    fs.rmSync(abs, { force: true });
+    fs.rmSync(abs, { recursive: true, force: true });
     return true;
   }
   if (entry.staged) await unstage(root, normRel).catch(() => {});
   if (entry.status === 'added') {
-    fs.rmSync(abs, { force: true });
+    fs.rmSync(abs, { recursive: true, force: true });
     return true;
   }
   await git(root, ['checkout', '--', normRel]);
@@ -315,9 +315,11 @@ async function worktreeFork(wt, label = 'fork') {
   const forked = await worktreeAdd(wt.dir || wt.worktree, label, wt.branch || 'HEAD');
   if (wt.base) forked.base = wt.base;
   // Replicate uncommitted modified/untracked files from source worktree (excluding .git).
+  const { isSensitiveFile } = require('./tools');
   const st = await status(wt.worktree);
   for (const f of st.files || []) {
     const rel = f.path;
+    if (isSensitiveFile(rel)) continue;
     const srcAbs = path.resolve(wt.worktree, rel);
     const dstAbs = path.resolve(forked.worktree, rel);
     if (f.status === 'deleted') {
@@ -333,7 +335,14 @@ async function worktreeFork(wt, label = 'fork') {
 // Commits pending work on the worktree branch, then merges it into the base branch of the main checkout.
 async function worktreeMerge(wt, message) {
   const st = await status(wt.worktree);
-  if (st.files?.length) { await git(wt.worktree, ['add', '-A']); await git(wt.worktree, ['commit', '-m', message || `DROPs: ${wt.branch}`]); }
+  if (st.files?.length) {
+    const secrets = await secretUntracked(wt.worktree);
+    if (secrets.length) {
+      throw new Error(`Not merged: ${secrets.slice(0, 5).join(', ')} looks like a secret (keys or credentials). Remove or .gitignore it first.`);
+    }
+    await git(wt.worktree, ['add', '-A']);
+    await git(wt.worktree, ['commit', '-m', message || `DROPs: ${wt.branch}`]);
+  }
   const mainBranch = await currentBranch(wt.repo);
   if (mainBranch !== wt.base) throw new Error(`The main checkout is on "${mainBranch}", not "${wt.base}". Switch it back to "${wt.base}" first.`);
   const dirty = await status(wt.repo);

@@ -110,9 +110,14 @@ function ingestIncident(projectDir, raw = {}) {
 async function pollRemoteErrors(projectDir, opts = {}) {
   const { url = '', token = '', fetchFn = globalThis.fetch } = opts;
   if (!url || typeof fetchFn !== 'function') return { polled: 0, ingested: 0 };
+  if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url)) {
+    throw new Error('Remote error polling requires an https:// URL (or http://localhost).');
+  }
   const res = await fetchFn(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) throw new Error(`Error poll failed (${res.status})`);
-  const items = await res.json();
+  const rawBody = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
+  if (rawBody.length > 2 * 1024 * 1024) throw new Error('Remote error poll response exceeded 2 MB limit.');
+  const items = JSON.parse(rawBody);
   const list = Array.isArray(items) ? items : (Array.isArray(items?.issues) ? items.issues : []);
   let ingested = 0;
   for (const item of list.slice(0, 25)) {
@@ -237,8 +242,8 @@ function checkCanaryHealth(projectDir, incidentId, metrics = {}) {
     return { rolledBack: true, reason, circuitOpen: state.circuitOpen };
   }
 
-  flagStore.renewLease(inc.flagKey, 60);
-  if (metrics.promoteFull) {
+  const renewed = flagStore.renewLease(inc.flagKey, 60);
+  if (renewed?.ok !== false && metrics.promoteFull) {
     inc.outcome = 'healed';
     inc.mttrMinutes = Math.max(1, Math.round((Date.now() - inc.firstSeenAt) / 60_000));
     state.stats.healed += 1;

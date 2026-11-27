@@ -98,10 +98,9 @@ class AgentSession {
     const mode = this.data?.mode;
     const specRequired = mode === 'spec' || !!this.settings?.()?.specFirst;
     if (!specRequired) return false;
-    if (!this.data?.specApproved) return true;
     const curHash = planHash(this.data?.plan);
-    if (curHash && this.data.specApprovedHash && curHash !== this.data.specApprovedHash) return true;
-    return false;
+    if (!this.data?.specApproved || !this.data?.specApprovedHash || !curHash) return true;
+    return curHash !== this.data.specApprovedHash;
   }
   constructor(data, deps) {
     this.data = data;
@@ -1400,8 +1399,7 @@ class AgentSession {
     if (u.name === 'generate_wiki') {
       meta.summary = 'Codebase Wiki'; this.emit('tool-start', { id: u.id, name: 'generate_wiki', input: u.input, summary: meta.summary });
       const mode = this.data.mode;
-      const specLocked = (mode === 'spec' || (this.settings().specFirst && !this.data.specApproved)) && !this.data.specApproved;
-      if (isPlanMode(mode) || isReviewMode(mode) || specLocked) {
+      if (isPlanMode(mode) || isReviewMode(mode) || this.isSpecLocked()) {
         return fail('Read-only / Spec-First mode blocks writing ARCHITECTURE.md.');
       }
       try {
@@ -1506,7 +1504,7 @@ class AgentSession {
       }
       const cmd = u.input.command || '';
       let risk = prep.kind === 'shell' && !this.procs.sandbox ? shell.assessCommand(cmd, this.data.projectDir) : prep.kind === 'shell' ? shell.assessCommand(cmd, null) : { dangerous: false };
-      if (prep.kind === 'shell' && this.data.isBackground && /\bgit\s+(reset|checkout|clean|rebase|merge|cherry-pick|push|commit|restore)\b/i.test(cmd)) {
+      if (prep.kind === 'shell' && this.data.isBackground && /\bgit(?:\.exe)?\b[^\n]*(?:\b|-)(reset|checkout|clean|rebase|merge|cherry-pick|push|commit|restore|add|rm|mv|stash|worktree|branch\s+-[dD]|pull|fetch|apply)\b/i.test(cmd)) {
         risk = { dangerous: true, reason: 'Mutating git operation from a background session sharing the working tree.' };
       }
       if (prep.kind === 'edit' && u.name !== 'remember' && (prep.files || [prep.summary]).some((f) => tools.isSensitiveFile(f))) {
@@ -1528,7 +1526,7 @@ class AgentSession {
       let ask;
       if (dangerous) ask = true;
       else if (mode === 'yolo') ask = false;
-      else if (isFetch) ask = !this.alwaysAllow.has(prep.permKey);
+      else if (isFetch) ask = !this.alwaysAllow.has(prep.permKey) && (isReviewMode(mode) || mode !== 'yolo');
       else if (isReviewMode(mode)) ask = false;
       else if (prep.kind === 'edit') ask = !isCodeAutoMode(mode) && !this.alwaysAllow.has('edit');
       else ask = !allowHit && !this.alwaysAllow.has('shell') && !((u.name === 'shell' || u.name === 'powershell') && tools.isSafeCommand(cmd));
@@ -1777,6 +1775,7 @@ class AgentSession {
     const browser = require('./browser');
     if (!browser.available()) return done('Desktop app testing is not available: playwright-core is not installed.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot run an app.', false);
+    if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
     let input = u.input;
     if (action === 'launch') {
       let dir;
@@ -1837,6 +1836,7 @@ class AgentSession {
     if (!api) return done('Scheduled tasks are available in the DROPs app only.', false);
     if (a === 'list') return done(this.scheduleText(api.list()), true);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot change scheduled tasks.', false);
+    if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
     if (a === 'delete') {
       const s = api.list().find((x) => x.id === u.input.id);
       if (!s) return done(`No scheduled task with id "${u.input.id}". ${this.scheduleText(api.list())}`, false);
@@ -1849,13 +1849,13 @@ class AgentSession {
     let s;
     try {
       // Check it first (a bad time is reported before asking the user).
-      s = require('./schedule').normalize({ ...u.input, id: undefined, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      s = require('./schedule').normalize({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
     } catch (e) { return done(e.message, false); }
     const when = require('./schedule').describe(s);
     const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} in this project (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
     if (r.decision === 'deny') return done(`The user did not schedule it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
     try {
-      const saved = api.save({ ...u.input, id: undefined, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      const saved = api.save({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
       return done(`Scheduled "${saved.name}" (${saved.when}), id ${saved.id}. Next run: ${new Date(saved.nextRun).toLocaleString()}. The user can see and change it in the Tasks panel.`, true);
     } catch (e) { return done(e.message, false); }
   }
@@ -1927,6 +1927,7 @@ class AgentSession {
     if (process.platform !== 'win32') return done('Computer use works on Windows only for now.', false);
     if (this.settings()?.computerUse === false) return done('Computer use is turned off in Settings. Tell the user they can turn it on there.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot use apps.', false);
+    if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
     if (!this.desktop) {
       const { Desktop } = require('./desktop');
       // Every question goes to the user in every mode, full auto included.
@@ -1979,6 +1980,7 @@ class AgentSession {
     const done = (text, ok = true) => { meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }) }; };
     if (!cmd) return done('Give the failing command.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot run commands.', false);
+    if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
     if ((this.procs.sandbox ? shell.assessCommand(cmd, null) : shell.assessCommand(cmd, this.data.projectDir)).dangerous) return done('Refused: that command is flagged as dangerous.', false);
     // It runs a command several times and swaps files for a moment: outside full auto, ask first.
     if (this.data.mode !== 'yolo') {
@@ -2171,6 +2173,7 @@ class AgentSession {
     this.emit('tool-start', { id: u.id, name: 'generate_image', input: u.input, summary: rel });
     const failImg = (msg) => { meta.status = 'error'; meta.output = msg; this.emit('tool-end', { id: u.id, ok: false, output: msg }); return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg }; };
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return failImg('Read-only mode blocks writing generated images.');
+    if (this.isSpecLocked()) return failImg('Spec-First workflow is active: get user approval for your plan first.');
     const key = this.deps.getGeminiKey?.();
     if (!key) return failImg('generate_image requires a Gemini API key in Settings → API keys & providers.');
     try {
@@ -2470,7 +2473,8 @@ class AgentSession {
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, done);
       if (this.data.scheduleId) {
-        const mins = Number(this.settings().scheduleAnswerMinutes) || 30;
+        const rawMins = this.settings().scheduleAnswerMinutes;
+        const mins = rawMins !== undefined && rawMins !== null && rawMins !== '' && Number.isFinite(Number(rawMins)) ? Math.max(0, Number(rawMins)) : 30;
         timer = setTimeout(() => {
           if (this.pending.get(reqId) !== done) return;
           this.pending.delete(reqId);
