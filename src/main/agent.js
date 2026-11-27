@@ -608,6 +608,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       status: 'running',
     };
     this.emit('turn-start', { turnIndex: this.data.turns.length - 1, title: this.data.title });
+    try { require('./event-bus').emitEvent('session.turn_start', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { turnIndex: this.data.turns.length - 1, mode: this.data.mode } }); } catch { /* best-effort audit */ }
     this.emit('status', { busy: true });
     this.save(true);
 
@@ -1099,6 +1100,23 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     this.save(true);
     this.emit('status', { busy: false });
     this.emit('done', { aborted: stoppedByUser });
+    try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
+    if (!stoppedByUser && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
+      try {
+        const hotspots = require('./heal').getHotspotFiles(this.data.projectDir);
+        const lastUser = [...(this.data.turns || [])].pop()?.text || '';
+        const preds = require('./predict').suggestNext({
+          projectDir: this.data.projectDir,
+          sessionId: this.data.id,
+          lastUserText: lastUser,
+          editedFiles: Object.keys(this.data.changes || {}),
+          plan: this.data.plan || null,
+          level: this.settings().predictLevel || 'L1',
+          hotspots,
+        });
+        if (preds.length) this.emit('predict-ready', { prediction: preds[0], alternatives: preds.slice(1) });
+      } catch { /* predictive suggestions are best-effort */ }
+    }
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
     if (this.steerQueue.length && stoppedByUser) {
@@ -1658,6 +1676,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
         ...(actionCheckpointId ? { checkpointId: actionCheckpointId } : {}),
         ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
       });
+      try { require('./event-bus').emitEvent('session.tool_end', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { tool: u.name, kind: prep.kind, ok: !isError, files: editedPaths.slice(0, 10) } }); } catch { /* best-effort audit */ }
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(isError ? { is_error: true } : {}), ...(images ? { _images: images } : {}) };
     } catch (e) { return fail(e.message); }
     });

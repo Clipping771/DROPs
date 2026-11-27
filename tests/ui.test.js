@@ -597,6 +597,27 @@ test('writing a markdown file renders a Document Card and opens side-by-side Mar
   await win.click('#edClose');
 });
 
+test('predict-ready renders a non-blocking Ghost Prediction Card and Esc/Dismiss closes it', async () => {
+  await win.evaluate(() => {
+    const sid = S.current;
+    onEvent({
+      sessionId: sid,
+      type: 'predict-ready',
+      prediction: {
+        id: 'pred_ui_1',
+        patternId: 'route_to_test',
+        task: 'Add unit tests for the new API route',
+        rationale: ['codegraph-gap: missing test file'],
+        confidence: 0.88,
+      },
+    });
+  });
+  await win.waitForSelector('.ghost-predict-card', { state: 'visible', timeout: 5000 });
+  assert.match(await win.textContent('.ghost-predict-card .gp-task'), /Add unit tests/);
+  await win.click('.ghost-predict-card .gp-dismiss');
+  await win.waitForSelector('.ghost-predict-card', { state: 'detached', timeout: 5000 });
+});
+
 test('the user data stays in the test folder, and the page logged no errors', async () => {
   assert.ok(!fs.existsSync(path.join(os.homedir(), '.drops', 'ui-test-marker')));
   const dataDir = await app.evaluate(({ app: a }) => a.getPath('userData'));

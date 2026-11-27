@@ -1024,6 +1024,10 @@ function onEvent(ev) {
       if (cur) { Panels.renderPlan(); renderMissionBar(v); }
       break;
     }
+    case 'predict-ready': {
+      if (ev.prediction) renderGhostPrediction(v, ev.prediction);
+      break;
+    }
     case 'chapter': {
       place(v, chapterEl(ev.id, ev.title, ev.summary));
       v.group = null;
@@ -1475,6 +1479,47 @@ function renderCrashRecoveryBanner(v) {
     await api?.clearActiveRun?.(v.id).catch(() => {});
   };
   v.el.prepend(ban);
+}
+
+function renderGhostPrediction(v, pred) {
+  v?.el?.querySelectorAll('.ghost-predict-card')?.forEach((x) => x.remove());
+  if (!v || !pred?.task) return;
+  const card = h('div', 'ghost-predict-card');
+  card.tabIndex = 0;
+  const pct = Math.round((Number(pred.confidence) || 0) * 100);
+  const why = (pred.rationale || [])[0] || 'Predicted next step from session context';
+  card.innerHTML = `
+    <div class="gp-head">
+      <span class="gp-badge">${icon('sparkles', 'xs')} Next (${pct}%)</span>
+      <span class="gp-why muted"></span>
+      <div class="gp-acts">
+        <button type="button" class="btn primary sm gp-accept">Accept</button>
+        <button type="button" class="btn ghost sm gp-edit">Edit</button>
+        <button type="button" class="btn ghost sm gp-dismiss" title="Dismiss (Esc)">Dismiss</button>
+      </div>
+    </div>
+    <div class="gp-task"></div>
+  `;
+  $('.gp-why', card).textContent = why;
+  $('.gp-task', card).textContent = pred.task;
+  const dismiss = async () => {
+    card.remove();
+    await api?.predictOutcome?.(S.project, { sessionId: v.id, predictionId: pred.id, patternId: pred.patternId, outcome: 'dismissed' }).catch(() => {});
+  };
+  $('.gp-accept', card).onclick = async () => {
+    card.remove();
+    await api?.predictOutcome?.(S.project, { sessionId: v.id, predictionId: pred.id, patternId: pred.patternId, outcome: 'accepted' }).catch(() => {});
+    sendText(pred.task);
+  };
+  $('.gp-edit', card).onclick = async () => {
+    card.remove();
+    await api?.predictOutcome?.(S.project, { sessionId: v.id, predictionId: pred.id, patternId: pred.patternId, outcome: 'edited' }).catch(() => {});
+    const inp = $('#input');
+    if (inp) { inp.value = pred.task; inp.focus(); }
+  };
+  $('.gp-dismiss', card).onclick = dismiss;
+  card.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };
+  place(v, card);
 }
 
 function renderDocArtifact(v, info) {
@@ -2543,6 +2588,21 @@ const SLASH = [
       const passed = (r.stages || []).filter((s) => s.failed === 0).length;
       toast(r.ok ? `All ${passed} verification stages passed` : `Verification failed (${passed}/${(r.stages || []).length} passed)`);
     } catch (e) { toast(`Verify failed: ${e.message || e}`); }
+  } },
+  { k: '/predict', d: 'Show predictive next-step suggestion', run: async () => {
+    const v = currentView();
+    if (!S.project || !v || !api?.predictSuggest) return;
+    const preds = await api.predictSuggest(S.project, { sessionId: v.id, editedFiles: Object.keys(v.data?.changes || {}), plan: v.data?.plan || null });
+    if (preds?.[0]) renderGhostPrediction(v, preds[0]);
+    else toast('No high-confidence next-step prediction right now.');
+  } },
+  { k: '/heal', d: 'Run Self-Healing chaos drills & view health metrics', run: async () => {
+    if (!S.project || !api?.healRunDrills) return;
+    toast('Running Self-Healing incident drills…');
+    try {
+      const r = await api.healRunDrills(S.project);
+      toast(`Self-Healing Drills: ${r.passed}/${r.total} passed (${r.accuracy}%)`);
+    } catch (e) { toast(`Heal drills failed: ${e.message || e}`); }
   } },
   { k: '/compact', d: 'Summarize the conversation to free context', run: () => compactNow() },
   { k: '/pr', d: 'Open a pull request for this work', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then: if I am on the default branch, create a new branch named after the change. Commit the work with a clear message, push the branch, and open a pull request with gh pr create (a short title, and a body that says what changed, why, and how it was verified). Then run gh pr checks and report the PR link and the state of each check. Do not merge.') },

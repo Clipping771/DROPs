@@ -670,6 +670,21 @@ handle('wiki:generate', (root) => {
   return require('./wiki').generateCodebaseWiki(p, { extraRoots });
 });
 handle('verify:build', (root, opts = {}) => require('./verify').runBuildVerification(projectRoot(root || currentProject), opts || {}));
+handle('events:query', (opts = {}) => require('./event-bus').queryEvents(opts || {}));
+handle('policy:classify', (input = {}) => require('./policy-engine').classifyChange(input || {}));
+handle('watchdog:template', (opts = {}) => require('./heal-watchdog').generateWatchdogTemplate(opts || {}));
+handle('predict:suggest', (root, opts = {}) => require('./predict').suggestNext({ projectDir: projectRoot(root || currentProject), ...(opts || {}) }));
+handle('predict:outcome', (root, info = {}) => require('./predict').recordOutcome(projectRoot(root || currentProject), info || {}));
+handle('predict:metrics', (root) => require('./predict').getPredictMetrics(projectRoot(root || currentProject)));
+handle('predict:reset', (root) => require('./predict').resetProfile(projectRoot(root || currentProject)));
+handle('heal:list', (root) => require('./heal').loadState(projectRoot(root || currentProject)));
+handle('heal:ingest', (root, raw = {}) => require('./heal').ingestIncident(projectRoot(root || currentProject), raw || {}));
+handle('heal:poll', (root, opts = {}) => require('./heal').pollRemoteErrors(projectRoot(root || currentProject), opts || {}));
+handle('heal:verifyCanary', (root, id, opts = {}) => require('./heal').verifyAndPromoteCanary(projectRoot(root || currentProject), id, opts || {}));
+handle('heal:checkCanary', (root, id, metrics = {}) => require('./heal').checkCanaryHealth(projectRoot(root || currentProject), id, metrics || {}));
+handle('heal:resetCircuit', (root) => require('./heal').resetCircuitBreaker(projectRoot(root || currentProject)));
+handle('heal:runDrills', (root) => require('./heal').runSyntheticDrills(projectRoot(root || currentProject)));
+handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(root || currentProject)));
 handle('skills:trust', (filePath, sha256) => {
   if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
   const s = store.getSettings();
