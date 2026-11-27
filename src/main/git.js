@@ -15,19 +15,29 @@ function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input
 
 async function status(root) {
   try {
-    const out = await git(root, ['status', '--porcelain=v1', '-b', '-uall']);
+    const out = await git(root, ['status', '--porcelain=v1', '-b', '-unormal']);
     const lines = out.split('\n').filter(Boolean);
     const head = lines.shift() || '';
     const m = head.match(/^## (?:No commits yet on )?(\S+?)(?:\.\.\.(\S+))?(?: \[(?:ahead (\d+))?(?:, )?(?:behind (\d+))?\])?$/);
-    const files = lines.map((l) => {
+    const allFiles = lines.map((l) => {
       const x = l[0], y = l[1];
       let p = l.slice(3);
       if (p.includes(' -> ')) p = p.split(' -> ')[1];
       p = p.replace(/^"|"$/g, '');
       const st = x === '?' ? 'untracked' : (x === 'A' || y === 'A') ? 'added' : (x === 'D' || y === 'D') ? 'deleted' : (x === 'R') ? 'renamed' : 'modified';
       return { path: p, status: st, staged: x !== ' ' && x !== '?' };
-    });
-    return { isRepo: true, branch: m?.[1] || 'HEAD', upstream: m?.[2] || null, ahead: Number(m?.[3] || 0), behind: Number(m?.[4] || 0), files };
+    }).filter((f) => !(f.status === 'untracked' && /^(?:node_modules|\.git|__pycache__|\.venv|\.next|\.cache)(?:\/|$)/.test(f.path)));
+    const totalFiles = allFiles.length;
+    const files = totalFiles > 1000 ? allFiles.slice(0, 1000) : allFiles;
+    const [remRes, nameRes, emailRes] = await Promise.allSettled([
+      git(root, ['remote']),
+      git(root, ['config', 'user.name']),
+      git(root, ['config', 'user.email']),
+    ]);
+    const hasRemote = remRes.status === 'fulfilled' && Boolean(remRes.value.trim());
+    const hasIdentity = nameRes.status === 'fulfilled' && Boolean(nameRes.value.trim())
+      && emailRes.status === 'fulfilled' && Boolean(emailRes.value.trim());
+    return { isRepo: true, branch: m?.[1] || 'HEAD', upstream: m?.[2] || null, ahead: Number(m?.[3] || 0), behind: Number(m?.[4] || 0), hasRemote, hasIdentity, files };
   } catch (e) {
     return { isRepo: false, error: (e.stderr || e.message || '').split('\n')[0] };
   }

@@ -352,27 +352,16 @@ class AgentSession {
       s.explainMode ? `# Teaching mode is ON\nThe user is learning. After each meaningful change, explain briefly and plainly: what you changed, why it was needed, and the concept behind it (1-3 sentences, no jargon without a short definition). In the final report, add a "What you can learn from this" section with 2-4 bullet points.` : '',
       `# Project profile (auto-detected)\n${profile.text}${profile.verify.length ? `\n- Likely verification commands: ${profile.verify.map((v) => '`' + v + '`').join(', ')}` : ''}`,
       `# Operating procedure
-1. Understand first. For anything non-trivial, find the relevant code with grep/glob/read_file before changing it. Before changing a shared file, function, API route or database model, run \`impact\` on it to see what depends on it, and run the tests it lists afterwards. For broad questions or large codebases, delegate parallel investigations with the \`task\` tool (several calls in one turn) so file dumps stay out of your context.
-2. Plan. For work with 3+ steps, write a todo list with todo_write and update it immediately whenever you finish a step or start the next one (mark completed right after a step finishes, with only the active step in_progress — never leave an earlier step spinning while editing later files). For multi-file or architectural tasks, call \`save_plan\` first to pin your goal, target files, steps and verification command so they stay in context across compactions.
-3. Make minimal, surgical, idiomatic changes that match the surrounding style. Before editing a file, read any local modules it imports/calls (to verify exact return shapes and signatures) and inspect every function in the target file so related bugs (off-by-one, missing \`await\`, swallowed errors, capacity/boundary checks) are fixed together. When fixing shared-state or collection bugs, ALWAYS make a defensive copy of caller-passed mutable inputs (\`list(x)\`, \`[...x]\`, \`{ ...x }\`) so mutating the instance never mutates the caller's object, guard empty/null/0/negative/over-capacity cases, and test every one of those edge cases. Use \`apply_patch\` for coordinated multi-file edits in one atomic call, \`edit_file\` / \`multi_edit\` for single-file edits (read files first), and \`write_file\` only for new files or full rewrites. Use \`lsp_query\` when you need compiler-exact definitions, references, hover types, or diagnostics. Never leave placeholders like "// rest of code here".
-4. Every edit reports instant diagnostics (syntax checks). If they show an error, fix it immediately.
-5. Verify for real: run the project's type-checker, tests, linter or build with \`shell\`, read the output, and fix failures. Even if the project has no test suite, run an inline check via \`shell\` (e.g. \`node -e "..."\` or \`python -c "..."\`) that imports and exercises the changed functions across normal inputs, edge cases (invalid arguments, missing dependencies, malformed formats, stream flush/EOF, post-close/dispose rejection), and error propagation. Never rely on non-standard runtime flags like \`global.gc()\` in tests; verify cleanup deterministically via counters/APIs/mocks. For servers/watchers use start_process + process_output (never block \`shell\` on a command that does not exit), and stop_process when done.
-6. Batch independent read-only calls in parallel in a single turn — it is much faster.
-7. If a tool call is denied or fails twice the same way, change approach instead of retrying. If truly blocked on a decision that is the user's, ask with \`ask_user\` (offer concrete options) instead of guessing.
-8. Record durable project knowledge (build/test commands, conventions, gotchas) with \`remember\` when you discover it, and design decisions with \`remember\` kind "decision" plus why. Memory and lessons are hints from the past: check them against the current code before relying on them. When you make a mistake and find the fix (a wrong assumption, a command that does not exist, a framework pitfall, stopping too early), record one short, general rule with \`learn_lesson\` so you never repeat it in any project.
-9. In a long task, call \`mark_chapter\` when the work moves to a clearly different phase (two to six times, never for every step).
-10. Before finishing work that adds logins, forms, APIs or database code, run \`audit\` and fix every high finding (confirm each in the code first).
-11. Never run destructive or irreversible operations (deleting data, force-push, publishing, dropping databases) unless the user explicitly asked.
-12. Finish with a short report (see "How to talk to the user"). Never claim tests pass unless you ran them.`,
+1. Understand first: locate relevant code with grep/glob/read_file before editing. Use \`impact\` before changing shared APIs/schemas, and \`task\` for parallel codebase searches.
+2. Plan thoroughly: for multi-step or full-app builds, write a complete \`todo_write\` plan covering every module, route, schema, UI view, and check, and call \`save_plan\` so it survives compaction. Mark steps \`completed\` only when actually implemented and verified.
+3. Build completely, never shortcuts: implement EVERY requested feature end-to-end with real business logic, persistence/API wiring, error handling, and polished UI. NEVER leave placeholders, stub handlers, mock/hardcoded data, or half-built pages ("// TODO", "coming soon").
+4. Edit cleanly: read target files and local imports before editing, preserve style, guard edge cases (null/empty/0/bounds), and use \`edit_file\` / \`multi_edit\` / \`apply_patch\` (or \`write_file\` for new files). Fix instant syntax/type diagnostics immediately.
+5. Verify end-to-end: run real tests, linter, type-checker, and build via \`shell\`. For web apps, start the server (\`start_process\`) and verify real user flows in \`browser\` (render, clicks, API responses, zero console/network errors). For auth/APIs/DB code, run \`audit\` and fix high findings.
+6. Batch independent read-only calls in parallel. Never run destructive/irreversible actions unless explicitly asked. Never claim checks pass unless you ran them.`,
       `# How to talk to the user
-The user sees each tool call as a compact step, so do not narrate tool output back to them.
-- Before a batch of tool calls, write one short sentence (under 20 words) saying what you are about to do, e.g. "Reading the router and its tests to find where the redirect happens." Skip it for trivial follow-up calls.
-- When you learn something that changes the plan, say it in one sentence.
-- Final answer: start with the outcome in one or two plain sentences (what is now true). Then, only if useful, a few short bullets: what changed (\`path:line\`), how it was verified (command and result), and anything not done or risky. No headings for short answers, no filler ("Great question", "I hope this helps"), no repeating the question.
-- Answer questions directly; give the explanation after the answer, not before.
-- If you could not finish or verify something, say so plainly at the top.
-- Write for the person, not for another engineer: no process ids, pipes, ports or internal mechanics unless they asked or must act on it. Short sentences, plain words.
-- In a turn where you changed files or ran commands, call \`wrap_up\` last (recap + 2-3 plausible, reasonable next-step recommendation buttons in the user's language, plus a short question when a decision is needed), then write the final message.`,
+- Before a batch of tool calls, write one brief line (under 15 words) stating what you are checking or changing (skip for trivial follow-ups).
+- Final answer: lead with the outcome in 1-2 plain sentences, then concise bullets only if useful (\`path:line\`, verification command & result, any caveats). No filler, no repeating the question, no internal IDs/ports unless needed.
+- Answer direct questions first, explain after. In turns that edited files or ran commands, call \`wrap_up\` at the end with 2-3 logical next-step buttons, then write your final message.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.`,
       isPlanMode(this.data.mode)
         ? `# PLAN MODE IS ON\nFirst inspect the relevant files and call sites with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`). Then call \`save_plan\` with a concrete, senior-engineer plan: \`goal\`, \`architecture\` (state/data flow & design choices), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\`, and exact \`verification\` checks. Do not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
@@ -858,7 +847,9 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
               msg = `[DROPs web contract guard] Your edited web files have integration issues:\n- ${webIssues.join('\n- ')}\nFix these mismatches and re-verify before finishing.`;
               this.emit('notice', { message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
             } else if (run.edited && !run.verifiedAfterEdit) {
-              if (!(run.nudges >= 1 && /\b(cannot verify|impossible to verify|environment)\b/i.test(replyText))) {
+              const impossible = /\b(cannot verify|can't verify|unable to verify|impossible to verify|verification (?:is )?impossible|no (?:source |project )?files|have been deleted|environment)\b/i.test(replyText);
+              const repeated = run.nudges >= 1 && run.lastNudgeReply && replyText.trim().toLowerCase() === run.lastNudgeReply;
+              if (!(run.nudges >= 1 && (impossible || repeated))) {
                 msg = `[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`;
                 this.emit('notice', { message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
                 this.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
@@ -925,7 +916,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             // Completion audit: an independent reviewer call judges whether the whole task is done,
             // from the task, the project's files and the final answer — not from the agent's wording.
             if (!msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
-              && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo'))) {
+              && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)))) {
               run.audits = (run.audits || 0) + 1;
               const verdict = await this.auditCompletion(text, replyText, providers.criticModelFor(opts.model, s), signal);
               if (verdict && verdict.done === false && verdict.remaining.length) {
@@ -936,6 +927,7 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
             }
             if (msg) {
               run.nudges++;
+              run.lastNudgeReply = replyText.trim().toLowerCase();
               if (run.nudges >= 2) run.escalate('verification guard still failing');
               this.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }] });
               continue;
@@ -1079,23 +1071,25 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     const stoppedByUser = !!this.abort?.signal?.aborted;
     if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
-        const changedFiles = Object.keys(endTurn.files);
-        const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
-        const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
-        const snap = require('./timeline').recordSnapshot(this.data.projectDir, {
-          sessionId: this.data.id,
-          label: this.data.title || 'Agent turn',
-          changedFiles,
-          testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
-          redTeamScore: rt.score,
-        });
-        this.emit('verify-scorecard', {
-          redTeamScore: rt.score,
-          redTeamFindings: rt.findings.length,
-          contractViolations: cRes.violations.length,
-          changedCount: changedFiles.length,
-          snapshotId: snap?.id || '',
-        });
+        const changedFiles = Object.keys(endTurn.files).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
+        if (changedFiles.length) {
+          const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
+          const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
+          const snap = require('./timeline').recordSnapshot(this.data.projectDir, {
+            sessionId: this.data.id,
+            label: this.data.title || 'Agent turn',
+            changedFiles,
+            testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
+            redTeamScore: rt.score,
+          });
+          this.emit('verify-scorecard', {
+            redTeamScore: rt.score,
+            redTeamFindings: rt.findings.length,
+            contractViolations: cRes.violations.length,
+            changedCount: changedFiles.length,
+            snapshotId: snap?.id || '',
+          });
+        }
       } catch { /* timeline snapshot is best-effort */ }
     }
     // A task on a requirements document always ends with the plain count, whatever the agent said.
@@ -1127,20 +1121,26 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     this.emit('done', { aborted: stoppedByUser });
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
     if (!stoppedByUser && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
-      try {
-        const hotspots = require('./heal').getHotspotFiles(this.data.projectDir);
-        const lastUser = [...(this.data.turns || [])].pop()?.text || '';
-        const preds = require('./predict').suggestNext({
-          projectDir: this.data.projectDir,
-          sessionId: this.data.id,
-          lastUserText: lastUser,
-          editedFiles: Object.keys(this.data.changes || {}),
-          plan: this.data.plan || null,
-          level: this.settings().predictLevel || 'L1',
-          hotspots,
+      const lastUser = [...(this.data.turns || [])].pop()?.text || '';
+      const edited = Object.keys(this.data.changes || {}).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
+      const isCleanup = /\b(delete|remove|wipe|clean\s*up|clear\s+all)\b/i.test(lastUser) && edited.length === 0;
+      if (!isCleanup && (edited.length > 0 || fs.existsSync(path.join(this.data.projectDir, 'package.json')))) {
+        setImmediate(() => {
+          try {
+            const hotspots = require('./heal').getHotspotFiles(this.data.projectDir);
+            const preds = require('./predict').suggestNext({
+              projectDir: this.data.projectDir,
+              sessionId: this.data.id,
+              lastUserText: lastUser,
+              editedFiles: edited,
+              plan: this.data.plan || null,
+              level: this.settings().predictLevel || 'L1',
+              hotspots,
+            });
+            if (preds.length) this.emit('predict-ready', { prediction: preds[0], alternatives: preds.slice(1) });
+          } catch { /* predictive suggestions are best-effort */ }
         });
-        if (preds.length) this.emit('predict-ready', { prediction: preds[0], alternatives: preds.slice(1) });
-      } catch { /* predictive suggestions are best-effort */ }
+      }
     }
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
@@ -2302,11 +2302,14 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
           results.push({ ...r, tool_use_id: c.id });
         }
         if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
+        if (run.uiDirty) leadRun.uiDirty = true;
+        leadRun.toolCalls = (leadRun.toolCalls || 0) + (run.toolCalls || 0);
         messages.push({ role: 'user', content: [...results, ...images] });
       }
       throw new Error('Edit sub-agent hit its 40-step limit without a report.');
     } catch (e) {
       if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
+      if (run.uiDirty) leadRun.uiDirty = true;
       const msg = signal.aborted ? 'Stopped by user.' : `Edit sub-agent failed: ${providers.friendlyError(e, opts.model).message}${run.edited ? ' (it had already changed files: check them)' : ''}`;
       meta.status = 'error'; meta.output = msg;
       this.emit('tool-end', { id: u.id, ok: false, output: msg });
@@ -2562,8 +2565,13 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
     if (reason === 'manual') cut = msgs.length;
     else if (inTurn) {
       cut = Math.max(0, msgs.length - IN_TURN_KEEP);
-      while (cut < msgs.length && msgs[cut].role !== 'assistant') cut++;
-      if (cut >= msgs.length) return false;
+      let back = cut;
+      while (back > 1 && msgs[back].role !== 'assistant') back--;
+      if (msgs[back]?.role === 'assistant') cut = back;
+      else {
+        while (cut < msgs.length && msgs[cut].role !== 'assistant') cut++;
+        if (cut >= msgs.length) return false;
+      }
     } else cut = lastTurn?.msgIndex ?? msgs.length;
     if (cut <= 2) return false;
     const head = msgs.slice(0, cut);
@@ -2589,8 +2597,8 @@ The user sees each tool call as a compact step, so do not narrate tool output ba
       : [summaryMsg, { role: 'assistant', content: [{ type: 'text', text: 'Understood. I have the context from the summary and will continue from there.' }], _summaryAck: true }, ...tail];
     const offset = inTurn ? 1 : 2;
     for (const t of this.data.turns) t.msgIndex = t.msgIndex == null || t.msgIndex < cut ? null : t.msgIndex - cut + offset;
-    // The running turn still owns its file snapshot: rewinding it now starts from the summary.
-    if (inTurn && lastTurn) lastTurn.msgIndex = 0;
+    // The running turn still owns its file snapshot; keep msgIndex null so rewind does not wipe the summary.
+    if (inTurn && lastTurn) lastTurn.msgIndex = null;
     this.data.compactions.push({ at: Date.now(), summary, archived: head.length, reason: inTurn ? 'auto-in-turn' : reason });
     this.data.usage.context = Math.round((summaryMsg.content[0].text.length + ctxEngine.transcriptText(tail).length) / 4);
     this.save(true);

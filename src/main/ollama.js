@@ -32,18 +32,17 @@ async function listModels(baseUrl) {
   const r = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(4000) });
   if (!r.ok) throw new Error(`Ollama responded ${r.status}`);
   const { models = [] } = await r.json();
-  const out = [];
-  for (const m of models) {
+  const out = await Promise.all(models.map(async (m) => {
     let tools = null;
     try {
-      const s = await (await fetch(`${baseUrl}/api/show`, { method: 'POST', body: JSON.stringify({ model: m.name }), signal: AbortSignal.timeout(4000) })).json();
+      const s = await (await fetch(`${baseUrl}/api/show`, { method: 'POST', body: JSON.stringify({ model: m.name }), signal: AbortSignal.timeout(1200) })).json();
       tools = Array.isArray(s.capabilities) ? s.capabilities.includes('tools') : null;
     } catch { /* older Ollama */ }
     const cloud = isCloud(m.name);
     const ps = String(m.details?.parameter_size || '').match(/^([\d.]+)\s*([BM])/i);
     const params = ps ? Number(ps[1]) / (ps[2].toUpperCase() === 'M' ? 1000 : 1) : null; // billions
-    out.push({ id: 'ollama:' + m.name, label: `${m.name}${m.details?.parameter_size ? ` (${m.details.parameter_size})` : ''}${cloud ? ' — cloud, needs Ollama credits' : ''}${tools === false ? ' — no tool support' : ''}`, tools, cloud, params });
-  }
+    return { id: 'ollama:' + m.name, label: `${m.name}${m.details?.parameter_size ? ` (${m.details.parameter_size})` : ''}${cloud ? ' — cloud, needs Ollama credits' : ''}${tools === false ? ' — no tool support' : ''}`, tools, cloud, params };
+  }));
   // Local models first; cloud models (paid) last.
   out.sort((a, b) => a.cloud - b.cloud);
   return out;
@@ -328,6 +327,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
   } finally {
     clearTimeout(stallTimer);
     signal?.removeEventListener?.('abort', onParentAbort);
+    try { reqCtrl.abort(); } catch { /* ignore */ }
   }
 }
 

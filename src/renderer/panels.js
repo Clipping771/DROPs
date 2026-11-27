@@ -38,6 +38,12 @@ const Panels = (() => {
     else if (view === 'sessions') renderSessions(false);
     else if (view === 'search') setTimeout(() => $('#searchQuery')?.focus(), 20);
   }
+  if (!window.__dropsFocusTreeWired) {
+    window.__dropsFocusTreeWired = true;
+    window.addEventListener('focus', () => {
+      if (S.project && showSide.last === 'explorer' && isSideVisible()) loadTree();
+    });
+  }
   let searchWired = false;
   function wireSearchView() {
     if (searchWired) return;
@@ -168,6 +174,7 @@ const Panels = (() => {
     return `${Math.floor(d / 30)}mo`;
   }
 
+  const expanded = new Set();
   let sessionsSeq = 0;
   async function renderSessions(refetch = true) {
     const seq = ++sessionsSeq;
@@ -246,10 +253,12 @@ const Panels = (() => {
     const frag = document.createDocumentFragment();
     // Every project with its sessions, the open project first (like a workspace sidebar).
     // Merge live in-memory title/cost/updated from S.views so active sessions never display stale "New session".
-    const mergedSessions = S.sessions.map((s) => {
-      const live = S.views.get(s.id)?.data;
-      return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost, pinned: live.pinned ?? s.pinned } : s;
-    });
+    const mergedSessions = S.sessions
+      .filter((s) => q || s.projectExists !== false)
+      .map((s) => {
+        const live = S.views.get(s.id)?.data;
+        return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost, pinned: live.pinned ?? s.pinned } : s;
+      });
     let all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
     if (sessionFilterMode === 'pinned') all = all.filter((s) => s.pinned);
     else if (sessionFilterMode === 'running') all = all.filter((s) => S.views.get(s.id)?.busy);
@@ -544,7 +553,7 @@ const Panels = (() => {
     const count = g?.isRepo ? g.files.length : 0;
     $('#scmCount').hidden = !count; $('#scmCount').textContent = count > 99 ? '99+' : count;
     $('#branchBtn').hidden = !g?.isRepo; $('#branchName').textContent = g?.branch || '';
-    if (!$('[data-side="scm"]').offsetParent && box.childElementCount) return;
+    if (!$('[data-side="scm"]').offsetParent) return;
     box.innerHTML = '';
     if (!S.project) { box.appendChild(h('div', 'empty', 'Open a folder to use source control.')); return; }
     if (!g?.isRepo) {
@@ -617,8 +626,8 @@ const Panels = (() => {
     const pushBtn = h('button', 'btn sm');
     pushBtn.type = 'button';
     pushBtn.innerHTML = `${icon('arrowUp', 'xs')}${ahead ? `Push ↑${ahead}` : 'Push'}`;
-    pushBtn.title = ahead ? `Push ${ahead} commit${ahead === 1 ? '' : 's'} to origin` : (!g.upstream ? `Publish branch ${g.branch} to origin` : 'Branch is up to date with origin');
-    pushBtn.disabled = ahead === 0 && Boolean(g.upstream);
+    pushBtn.title = !g.hasRemote ? 'Connect a GitHub remote first' : (ahead ? `Push ${ahead} commit${ahead === 1 ? '' : 's'} to origin` : (!g.upstream ? `Publish branch ${g.branch} to origin` : 'Branch is up to date with origin'));
+    pushBtn.disabled = !g.hasRemote || (ahead === 0 && Boolean(g.upstream));
     pushBtn.onclick = async () => {
       pushBtn.disabled = true;
       pushBtn.textContent = 'Pushing…';
@@ -630,10 +639,46 @@ const Panels = (() => {
     const prBtn = h('button', 'btn sm pr-launch grow');
     prBtn.type = 'button';
     prBtn.innerHTML = `${icon('git', 'xs')}One-Click PR`;
-    prBtn.title = 'Auto-branch, AI summary, push & open GitHub PR (Shift+Click for instant submit)';
+    prBtn.title = !g.hasRemote ? 'Connect a GitHub remote first' : 'Auto-branch, AI summary, push & open GitHub PR (Shift+Click for instant submit)';
+    prBtn.disabled = !g.hasRemote;
     prBtn.onclick = (e) => openPrLaunchpad({ instant: e.shiftKey });
     prRow.append(pushBtn, prBtn);
     top.append(brWrap, ta, row, prRow);
+    if (g.hasIdentity === false) {
+      const idCard = h('div', 'empty');
+      idCard.style.cssText = 'text-align:left;padding:8px 10px;margin-top:8px;border:1px solid var(--line);border-radius:8px;';
+      idCard.innerHTML = '<div style="font-size:12px;margin-bottom:6px;">Git name &amp; email not set for commits.</div>';
+      const setupBtn = h('button', 'btn sm', 'Set Git Identity');
+      setupBtn.onclick = async () => {
+        const name = await promptText('Git user.name', 'Your Name');
+        if (!name) return;
+        const email = await promptText('Git user.email', 'you@example.com');
+        if (!email) return;
+        const res = await api.gitSetIdentity?.(S.project, { name, email });
+        if (res?.error) toast(res.error); else { toast('Git identity saved'); refreshGit(); }
+      };
+      idCard.appendChild(setupBtn);
+      top.appendChild(idCard);
+    }
+    if (g.hasRemote === false) {
+      const remCard = h('div', 'empty');
+      remCard.style.cssText = 'text-align:left;padding:8px 10px;margin-top:8px;border:1px solid var(--line);border-radius:8px;';
+      remCard.innerHTML = '<div style="font-size:12px;margin-bottom:6px;">Local repository only — connect a GitHub URL to Push or open PRs.</div>';
+      const remBtn = h('button', 'btn sm', 'Connect Remote');
+      remBtn.onclick = async () => {
+        const url = await promptText('GitHub repository URL', 'https://github.com/user/repo.git');
+        if (!url) return;
+        const res = await api.gitSetRemote?.(S.project, url);
+        if (res?.error) toast(res.error); else { toast('Remote connected'); refreshGit(); }
+      };
+      remCard.appendChild(remBtn);
+      top.appendChild(remCard);
+    }
+    if (!count) {
+      const note = h('div', 'muted', 'No changes yet — edit or create a file to commit.');
+      note.style.cssText = 'font-size:11.5px;margin-top:6px;';
+      top.appendChild(note);
+    }
     box.appendChild(top);
 
     const resolveConflict = async (rel, choice) => {
@@ -688,14 +733,16 @@ const Panels = (() => {
       gh.innerHTML = `<span class="group-label">Staged (${stagedFiles.length})</span><span class="scm-group-acts"><button type="button" class="icon-btn" title="Unstage all">${icon('undo', 'xs')}</button></span>`;
       $('button', gh).onclick = async () => { await api.gitUnstage?.(S.project, ''); refreshGit(); };
       box.appendChild(gh);
-      for (const f of stagedFiles) box.appendChild(makeFileRow(f, true));
+      for (const f of stagedFiles.slice(0, 150)) box.appendChild(makeFileRow(f, true));
+      if (stagedFiles.length > 150) box.appendChild(h('div', 'muted', `Showing 150 of ${stagedFiles.length} staged files`));
     }
     if (unstagedFiles.length) {
       const gh = h('div', 'scm-group-head');
       gh.innerHTML = `<span class="group-label">Changes (${unstagedFiles.length})</span><span class="scm-group-acts"><button type="button" class="icon-btn" title="Stage all">${icon('plus', 'xs')}</button></span>`;
       $('button', gh).onclick = async () => { await api.gitStage?.(S.project, ''); refreshGit(); };
       box.appendChild(gh);
-      for (const f of unstagedFiles) box.appendChild(makeFileRow(f, false));
+      for (const f of unstagedFiles.slice(0, 150)) box.appendChild(makeFileRow(f, false));
+      if (unstagedFiles.length > 150) box.appendChild(h('div', 'muted', `Showing 150 of ${unstagedFiles.length} changed files`));
     }
     const log = await api.gitLog(S.project);
     if (log.length) {
@@ -1739,6 +1786,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const update = () => {
       const els = document.querySelectorAll('#planBody .bg-time');
       if (!els.length) { clearInterval(bgTimer); bgTimer = null; return; }
+      if ($('#planBody')?.hidden) return;
       for (const el of els) {
         const t0 = Number(el.dataset.start);
         if (!t0) { el.textContent = 'running'; continue; }
@@ -1956,7 +2004,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           entries.splice(to, 0, moved);
           termTabs.clear();
           for (const [k, v] of entries) termTabs.set(k, v);
-          renderTerminal();
+          renderProcs();
         }
         dragTermId = null;
       };
@@ -2802,8 +2850,8 @@ function fillModelSelect(sel) {
     sel.appendChild(g);
   }
 }
-async function reloadModels() {
-  S.info = await api.info();
+async function reloadModels(useExistingInfo = false) {
+  if (!useExistingInfo || !S.info) S.info = await api.info();
   const sel = $('#modelSel');
   const keep = sel.value;
   fillModelSelect(sel);

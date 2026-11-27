@@ -11,6 +11,7 @@ const clickable = (el, label) => {
   if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
   if (label && !el.getAttribute('aria-label')) el.setAttribute('aria-label', label);
   el.addEventListener('keydown', (e) => {
+    if (e.target !== el) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
   });
   return el;
@@ -303,7 +304,7 @@ function collectSessionSignals(v) {
 
 function renderMissionBar(v) {
   const bar = $('#missionBar');
-  if (!bar) return;
+  if (!bar || getComputedStyle(bar).display === 'none') return;
   if (!v || v.id !== S.current || S.lens === 'mission' || !$('#hero')?.hidden || (!v.data.messages.length && !v.busy)) {
     bar.hidden = true;
     return;
@@ -456,11 +457,11 @@ function renderHistory(v) {
         if (shots.length && v.lastCard) v.lastCard.setImages(shots);
         if (m._summary) { place(v, compactCard(texts[0]?.text || '')); group = null; return; }
         for (const t of texts) {
-          if (t.text.startsWith('[DROPs verification guard]')) { place(v, noticeEl('shield', 'Verification guard asked the agent to check its work')); continue; }
+          if (t.text.startsWith('[DROPs verification guard]') || t.text.startsWith('[DROPs web contract guard]')) continue;
           if (t.text.startsWith('[DROPs report]') || t.text.startsWith('[DROPs] The turn stopped early.')) continue;
-          // Other notes DROPs added for the agent are not the user's words: show them as a quiet line.
+          // Internal notes DROPs added for the agent are hidden from the chat thread.
           const note = /^\[DROPs (plan|evidence check|completion guard|completion audit)\]/.exec(t.text);
-          if (note) { place(v, noticeEl('shield', DROPS_NOTES[note[1]])); continue; }
+          if (note) continue;
           const steer = t.text.startsWith('[User steering] ');
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
           appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(mi) : null, imgs, steer ? 'Steered mid-run' : null);
@@ -886,10 +887,20 @@ function onEvent(ev) {
     case 'thinking-delta': {
       const r = v.blocks.get(ev.index); if (!r) break;
       r.text += ev.text;
-      const body = $('.think-body', r.el);
-      if (body) { body.textContent = r.text; body.scrollTop = body.scrollHeight; }
-      setThinkInfo(r.el, r.text, Math.round((Date.now() - (r.started || Date.now())) / 1000));
-      autoScroll(v);
+      if (!r.pending) {
+        r.pending = true;
+        requestAnimationFrame(() => {
+          r.pending = false;
+          const body = $('.think-body', r.el);
+          if (body) { body.textContent = r.text; body.scrollTop = body.scrollHeight; }
+          const now = performance.now();
+          if (!r.infoAt || now - r.infoAt >= 200) {
+            r.infoAt = now;
+            setThinkInfo(r.el, r.text, Math.round((Date.now() - (r.started || Date.now())) / 1000));
+          }
+          autoScroll(v);
+        });
+      }
       break;
     }
     case 'input-delta': { const r = v.blocks.get(ev.index); if (!r) break; r.text += ev.partial; if (r.card && r.type === 'tool_use') r.card.liveInput(ev.partial); break; }
@@ -1089,7 +1100,28 @@ function onEvent(ev) {
       break;
     }
     case 'usage': v.data.usage = ev.usage; if (cur) { Panels.renderUsage(); updateCtx(); Panels.renderStatus(); } break;
-    case 'notice': place(v, noticeEl('info', ev.message)); break;
+    case 'notice': {
+      const msg = String(ev.message || '');
+      if (/^(Verification guard|Completion guard|Evidence check|Completion audit):/i.test(msg)) break;
+      if (/(?:switching to|falling back to)\s+\S+/i.test(msg)) {
+        if (!v.switchNoticeEl || !v.switchNoticeEl.isConnected) {
+          v.switchNoticeCount = 1;
+          v.switchNoticeLog = [msg];
+          v.switchNoticeEl = noticeEl('info', msg);
+          v.switchNoticeEl.title = msg;
+          place(v, v.switchNoticeEl);
+        } else {
+          v.switchNoticeCount = (v.switchNoticeCount || 1) + 1;
+          v.switchNoticeLog = [...(v.switchNoticeLog || []), msg];
+          const span = v.switchNoticeEl.querySelector('span:last-child') || v.switchNoticeEl;
+          span.textContent = `${msg} (${v.switchNoticeCount}×)`;
+          v.switchNoticeEl.title = v.switchNoticeLog.join('\n');
+        }
+        break;
+      }
+      place(v, noticeEl('info', msg));
+      break;
+    }
     case 'auto-model': {
       v.autoModel = ev.model;
       place(v, noticeEl(ev.escalated ? 'zap' : 'cpu', ev.escalated ? `Auto escalated to ${ev.model} because ${ev.reason}` : `Auto picked ${ev.model} (${ev.reason})`));
@@ -1116,6 +1148,53 @@ function onEvent(ev) {
       break;
     }
     case 'steer-resend': { const u = $$('.msg-user .tag:not(.done)', v.el).pop()?.closest('.msg-user'); if (u) u.classList.add('pending'); break; }
+    case 'inline-start': {
+      if (!v.inlineReplies) v.inlineReplies = new Map();
+      let entry = v.inlineReplies.get(ev.replyId);
+      if (!entry) {
+        const pending = [...v.inlineReplies.entries()].find(([k]) => k.startsWith('pending_'));
+        if (pending) {
+          v.inlineReplies.delete(pending[0]);
+          entry = pending[1];
+          entry.wrap.dataset.inlineId = ev.replyId;
+          v.inlineReplies.set(ev.replyId, entry);
+        }
+      }
+      if (!entry) {
+        const wrap = h('div', 'msg msg-assistant inline-reply');
+        wrap.dataset.inlineId = ev.replyId;
+        const md = h('div', 'md cursor');
+        wrap.appendChild(md);
+        place(v, wrap);
+        entry = { wrap, md, text: '' };
+        v.inlineReplies.set(ev.replyId, entry);
+        autoScroll(v, true);
+      }
+      break;
+    }
+    case 'inline-delta': {
+      const entry = v.inlineReplies?.get(ev.replyId);
+      if (!entry) break;
+      entry.text += ev.text || '';
+      if (!entry.pending) {
+        entry.pending = true;
+        requestAnimationFrame(() => {
+          entry.pending = false;
+          if (entry.md.classList.contains('cursor')) renderMd(entry.md, entry.text, false);
+          autoScroll(v);
+        });
+      }
+      break;
+    }
+    case 'inline-done': {
+      const entry = v.inlineReplies?.get(ev.replyId);
+      if (!entry) break;
+      entry.md.classList.remove('cursor');
+      if (ev.error) renderMd(entry.md, `_${ev.error}_`, false);
+      else if (ev.text) renderMd(entry.md, ev.text, false);
+      autoScroll(v);
+      break;
+    }
     case 'compact-start': setWorking(v, true, 'Compacting context'); place(v, noticeEl('layers', `Compacting ${ev.messages} messages to free up context…`)); break;
     case 'compacted': {
       v.data.usage = ev.usage || v.data.usage;
@@ -1371,14 +1450,36 @@ function openPlanModal(v, plan) {
     }
   }
 
+  ov.appendChild(modal);
+  document.body.appendChild(ov);
   const release = typeof trapFocus === 'function' ? trapFocus(modal) : () => {};
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   const close = () => { document.removeEventListener('keydown', onKey, true); release(); ov.remove(); };
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-  $('.pm-close', modal).onclick = close;
-  $('.pm-copy', modal).onclick = async () => {
-    try { await navigator.clipboard.writeText(mdText); toast('Copied Markdown plan'); } catch { toast('Could not copy'); }
+  $('.pm-close', modal).onclick = (e) => { e.stopPropagation(); close(); };
+  const copyBtn = $('.pm-copy', modal);
+  copyBtn.onclick = async (e) => {
+    e.stopPropagation();
+    let ok = false;
+    try { await navigator.clipboard.writeText(mdText); ok = true; } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = mdText;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch { ok = false; }
+    }
+    if (ok) {
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = 'Copy MD'; }, 1400);
+      toast('Copied Markdown plan');
+    } else {
+      toast('Could not copy');
+    }
   };
   $('.pm-refine', modal).onclick = () => {
     close();
@@ -1397,8 +1498,6 @@ function openPlanModal(v, plan) {
     if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
     sendText('Proceed with the implementation plan.');
   };
-  ov.appendChild(modal);
-  document.body.appendChild(ov);
 }
 
 function renderPlanArtifact(v, plan) {
@@ -1514,17 +1613,17 @@ function renderGhostPrediction(v, pred) {
   const why = (pred.rationale || [])[0] || 'Predicted next step from session context';
   card.innerHTML = `
     <div class="gp-head">
-      <span class="gp-badge">${icon('sparkles', 'xs')} Next (${pct}%)</span>
-      <span class="gp-why muted"></span>
+      <span class="gp-badge">${icon('sparkles', 'xs')} Suggested next</span>
+      <span class="gp-conf" title="">${pct}%</span>
       <div class="gp-acts">
-        <button type="button" class="btn primary sm gp-accept">Accept</button>
-        <button type="button" class="btn ghost sm gp-edit">Edit</button>
-        <button type="button" class="btn ghost sm gp-dismiss" title="Dismiss (Esc)">Dismiss</button>
+        <button type="button" class="btn primary sm gp-accept">${icon('play', 'xs')} Run</button>
+        <button type="button" class="btn ghost sm gp-edit" title="Edit in composer">Edit</button>
+        <button type="button" class="icon-btn gp-dismiss" title="Dismiss (Esc)" aria-label="Dismiss suggestion">${icon('x', 'xs')}</button>
       </div>
     </div>
     <div class="gp-task"></div>
   `;
-  $('.gp-why', card).textContent = why;
+  $('.gp-conf', card).title = why;
   $('.gp-task', card).textContent = pred.task;
   const dismiss = async () => {
     card.remove();
@@ -1539,7 +1638,7 @@ function renderGhostPrediction(v, pred) {
     card.remove();
     await api?.predictOutcome?.(S.project, { sessionId: v.id, predictionId: pred.id, patternId: pred.patternId, outcome: 'edited' }).catch(() => {});
     const inp = $('#input');
-    if (inp) { inp.value = pred.task; inp.focus(); }
+    if (inp) { inp.value = pred.task; autosize?.(); updateComposer?.(); inp.focus(); }
   };
   $('.gp-dismiss', card).onclick = dismiss;
   card.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };
@@ -2202,11 +2301,13 @@ async function setProject(p, keepSession) {
   $('#projectName').textContent = baseName(p);
   $('#projectBtn').title = p;
   if (!keepSession) { const cur = currentView(); if (!cur || cur.data.projectDir !== p) S.current = null; }
-  await loadCustomCommands();
-  await Panels.loadTree();
-  await Panels.refreshGit();
-  await Panels.renderSessions(true);
   showCurrent();
+  await Promise.allSettled([
+    loadCustomCommands(),
+    Panels.loadTree(),
+    Panels.refreshGit(),
+    Panels.renderSessions(true),
+  ]);
 }
 async function pickProject() { const p = await api.openProject(); if (p) await setProject(p); }
 
@@ -2221,13 +2322,14 @@ function modelUsable(x) {
   return true; // local & configured OpenAI-compatible models
 }
 function usableModel(id) {
+  const models = S.info?.models || [];
   const ok = modelUsable;
-  const m = S.info.models.find((x) => x.id === id);
+  const m = models.find((x) => x.id === id);
   if (m && ok(m)) return id;
-  return (S.info.models.find(ok) || m || S.info.models[0]).id;
+  return (models.find(ok) || m || models[0])?.id || id || 'auto';
 }
 function syncPills() {
-  const m = S.info.models.find((x) => x.id === $('#modelSel').value);
+  const m = (S.info?.models || []).find((x) => x.id === $('#modelSel').value);
   $('#modelLabel').textContent = m ? m.label : $('#modelSel').value;
   $('#effortLabel').textContent = $('#effortSel').value;
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
@@ -2419,12 +2521,11 @@ function updateComposer() {
   $('#stopBtn').hidden = !busy;
   $('#sendBtn').hidden = busy && !hasText;
   $('#sendBtn').disabled = !hasText;
-  $('#sendBtn').title = busy ? 'Send now: the agent reads it at its next step (Enter) · Queue for after this task (Ctrl+Enter)' : 'Send (Enter)';
+  $('#sendBtn').title = busy ? 'Answer immediately in this chat (Enter) · Queue for later (Ctrl+Enter) · Steer (Alt+Enter)' : 'Send (Enter)';
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Type @ to tag files, / for commands';
   $('#input').placeholder = busy ? 'Enter to send now, Ctrl+Enter to queue for later' : askPh;
   updateSuggestStrip();
   updateCtxMentions();
-  renderQueue();
 }
 
 function updateCtxMentions() {
@@ -2728,7 +2829,8 @@ function allSlash() {
 async function loadCustomCommands() { try { S.customCommands = await api.listCommands(S.project); } catch { S.customCommands = []; } }
 function sendText(text) { $('#input').value = text; send(); }
 
-async function send(action = 'split') {
+async function send(action = 'inline') {
+  if (typeof action !== 'string') action = 'inline';
   const t = $('#input');
   const text = t.value.trim();
   if (!text && !S.attachments.length) return;
@@ -2747,7 +2849,8 @@ async function send(action = 'split') {
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
 }
-async function doSend(v, text, images, action = 'split') {
+async function doSend(v, text, images, action = 'inline') {
+  if (typeof action !== 'string') action = 'inline';
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
     document.body.classList.remove('is-home');
@@ -2755,9 +2858,36 @@ async function doSend(v, text, images, action = 'split') {
   }
   renderMissionBar(v);
   const isRunning = v.busy;
+  const isInline = isRunning && action === 'inline';
   const isSplit = isRunning && action === 'split';
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }
   const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
+  if (isInline) {
+    appendUser(v, text, null, images);
+    if (!v.inlineReplies) v.inlineReplies = new Map();
+    const tmpId = `pending_${Date.now()}`;
+    const wrap = h('div', 'msg msg-assistant inline-reply');
+    const md = h('div', 'md cursor');
+    wrap.appendChild(md);
+    place(v, wrap);
+    const entry = { wrap, md, text: '' };
+    v.inlineReplies.set(tmpId, entry);
+    autoScroll(v, true);
+    updateComposer();
+    const r = await api.send(v.id, text, opts, images, { action: 'inline' });
+    if (r?.replyId) {
+      if (v.inlineReplies.has(tmpId)) {
+        v.inlineReplies.delete(tmpId);
+        wrap.dataset.inlineId = r.replyId;
+        v.inlineReplies.set(r.replyId, entry);
+      }
+    } else if (r?.error) {
+      v.inlineReplies.delete(tmpId);
+      md.classList.remove('cursor');
+      renderMd(md, `_${r.error}_`, false);
+    }
+    return;
+  }
   if (isSplit) {
     const r = await api.send(v.id, text, opts, images, { action: 'split' });
     if (r?.split) {

@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld('drops', {
   gitCheckout: invoke('git:checkout'),
   gitMessage: invoke('git:message'),
   gitPush: invoke('git:push'),
+  gitSetIdentity: invoke('git:setIdentity'),
+  gitSetRemote: invoke('git:setRemote'),
   gitPrContext: invoke('git:prContext'),
   gitOneClickPr: invoke('git:oneClickPr'),
   openExternal: invoke('app:openExternal'),

@@ -92,8 +92,12 @@ function resolveConcreteModel(model, settings = {}) {
   if (pref === 'ollama' && settings.ollamaEnabled) return resolveAuto(settings, 1);
   if (settings.hasAnthropic || settings.hasGemini) return resolveAuto(settings, 1);
   const oaiProvs = settings.providers || {};
-  const enabledOai = Object.entries(oaiProvs).find(([, p]) => p && p.enabled);
-  if (enabledOai && /** @type {any} */ (settings).oaiDefaultModel) return /** @type {any} */ (settings).oaiDefaultModel;
+  const enabledOai = Object.entries(oaiProvs).find(([id, p]) => p && p.enabled && id !== 'lmstudio');
+  if (enabledOai) {
+    if (/** @type {any} */ (settings).oaiDefaultModel) return /** @type {any} */ (settings).oaiDefaultModel;
+    const cp = (settings.customProviders || []).find((x) => x?.id === enabledOai[0] && Array.isArray(x.models) && x.models.length);
+    if (cp) return `${cp.id}:${cp.models[0]}`;
+  }
   if (settings.ollamaEnabled && /** @type {any} */ (settings).ollamaDefaultModel) return /** @type {any} */ (settings).ollamaDefaultModel;
   return resolveAuto(settings, 1);
 }
@@ -535,7 +539,7 @@ function isCapacityError(e) {
     || /quota|rate.?limit|credits?|overloaded|busy|unavailable|cannot reach|ECONNREFUSED|timed? ?out|no response|stream stalled/i.test(msg);
 }
 function cooldownMs(e) {
-  return /daily|per.?day|credits?|\b402\b|quota/i.test(String(e?.message || e)) || e?.status === 402 ? 6 * 3600_000 : 2 * 60_000;
+  return /daily|per.?day|credits?|\b402\b|insufficient_quota|billing/i.test(String(e?.message || e)) || e?.status === 402 ? 6 * 3600_000 : 2 * 60_000;
 }
 
 // A short outage (overloaded, 5xx, dropped connection, a per-minute rate limit) should not end the turn.

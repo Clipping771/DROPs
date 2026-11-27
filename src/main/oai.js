@@ -57,20 +57,57 @@ const NON_CHAT = /embed|whisper|tts|audio|transcri|speech|dall-e|image|moderatio
 async function listModels(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);
   const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id: `${pid}:${id}`, label: id, created: 0 })) : [];
-  const c = client(pid, settings, getKey);
-  const out = [];
-  try {
+  const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
+  if (!baseURL) throw Object.assign(new Error('Set the base URL for the custom endpoint in Settings → Providers.'), { needsKey: true });
+  if (!apiKey) throw Object.assign(new Error(`No ${p?.label || 'Provider'} API key. Add it in Settings → Providers.`), { needsKey: true });
+  const OpenAICtor = /** @type {any} */ (openaiSdk());
+  const fetchFrom = async (url) => {
+    const c = new OpenAICtor({ apiKey, baseURL: url, defaultHeaders: headers, maxRetries: 0, timeout: 10_000 });
+    const list = [];
     for await (const m of c.models.list()) {
       const id = m.id;
-      if (NON_CHAT.test(id)) continue;
-      // OpenRouter tells us which models support tool calling.
+      if (!id || NON_CHAT.test(id)) continue;
       if (pid === 'openrouter' && Array.isArray(m.supported_parameters) && !m.supported_parameters.includes('tools')) continue;
-      out.push({ id: `${pid}:${id}`, label: m.name && pid === 'openrouter' ? m.name : id, created: m.created || 0 });
-      if (out.length > 400) break;
+      list.push({ id: `${pid}:${id}`, label: m.name && pid === 'openrouter' ? m.name : id, created: m.created || 0 });
+      if (list.length > 400) break;
+    }
+    if (!list.length) {
+      const rawRes = await fetch(`${url}/models`, {
+        headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(15000),
+      }).catch(() => null);
+      if (rawRes?.ok) {
+        const json = await rawRes.json().catch(() => null);
+        const arr = Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : (Array.isArray(json?.models) ? json.models : []));
+        for (const item of arr) {
+          const id = typeof item === 'string' ? item : (item?.id || item?.name || '');
+          if (!id || NON_CHAT.test(id)) continue;
+          list.push({ id: `${pid}:${id}`, label: item?.name || id, created: item?.created || 0 });
+          if (list.length > 400) break;
+        }
+      }
+    }
+    return list;
+  };
+  let out = [];
+  try {
+    out = await fetchFrom(baseURL);
+    if (!out.length && !/\/v\d+(?:beta)?$/i.test(baseURL)) {
+      const v1Out = await fetchFrom(`${baseURL}/v1`).catch(() => []);
+      if (v1Out.length) out = v1Out;
     }
   } catch (e) {
-    if (manual.length) return manual;
-    throw e;
+    if (e?.status === 404 && !/\/v\d+(?:beta)?$/i.test(baseURL)) {
+      try {
+        out = await fetchFrom(`${baseURL}/v1`);
+      } catch (e2) {
+        if (manual.length) return manual;
+        throw e2;
+      }
+    } else {
+      if (manual.length) return manual;
+      throw e;
+    }
   }
   const seen = new Set(out.map((x) => x.id));
   for (const m of manual) if (!seen.has(m.id)) out.unshift(m);
@@ -160,7 +197,8 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       if (e?.status === 400 && (params.stream_options || params.reasoning_effort) && !signal?.aborted) {
         const msg = String(e?.message || '');
         const dropEffort = /reasoning_effort/i.test(msg);
-        const dropUsage = /stream_options|include_usage/i.test(msg) || !dropEffort;
+        const dropUsage = /stream_options|include_usage/i.test(msg);
+        if (!dropEffort && !dropUsage) throw e;
         compat[pid] = {
           noUsage: !!compat[pid]?.noUsage || dropUsage,
           noEffort: !!compat[pid]?.noEffort || dropEffort,
@@ -300,7 +338,10 @@ function friendly(err, model, settings) {
   if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
   if (st === 429 && /daily limit for this model reached/.test(err.message || '')) return { message: err.message };
   if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.` };
-  if (st === 404) return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };
+  if (st === 404) {
+    if (bare(model) === '?') return { message: `${label}: /models endpoint was not found (404). Check the Base URL (e.g. add /v1) or enter model IDs manually.` };
+    return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };
+  }
   if (st === 400 && /tool|function/i.test(err.message || '')) return { message: `${label}: the model "${bare(model)}" does not support tool calling, which DROPs needs. Pick a different model.` };
   if (!st && /ECONNREFUSED|fetch failed|Connection error/i.test(err?.message || '')) return { message: `Cannot reach ${label}${p?.local ? ' — is the local server running?' : ''}.` };
   return null;

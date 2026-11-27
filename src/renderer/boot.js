@@ -135,17 +135,23 @@ async function checkForUpdatesNow() {
 async function init() {
   hydrateIcons();
   S.settings = await api.getSettings();
-  S.info = await api.info();
-  applyThemeAttr(S.info.theme || 'dark');
+  const bootModels = [{ id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' }];
+  if (S.settings.defaultModel && S.settings.defaultModel !== 'auto') {
+    const cleanLbl = S.settings.defaultModel.includes(':') ? S.settings.defaultModel.split(':').slice(1).join(':') : S.settings.defaultModel;
+    bootModels.push({ id: S.settings.defaultModel, label: cleanLbl, provider: 'Saved' });
+  }
+  S.info = S.info || {
+    models: bootModels,
+    efforts: ['low', 'medium', 'high'],
+    theme: S.settings.theme || 'dark',
+    platform: 'win32',
+  };
+  applyThemeAttr(S.settings.theme === 'light' ? 'light' : 'dark');
+  fillModelSelect($('#modelSel'));
+  if (S.settings.defaultModel) $('#modelSel').value = S.settings.defaultModel;
+  syncPills();
   applyAppearance(S.settings);
   applySendKey();
-  await reloadModels();
-  const eff = $('#effortSel');
-  for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; eff.appendChild(o); }
-  eff.value = S.settings.effort || 'high';
-  setMode(S.settings.mode || 'ask');
-  syncPills();
-
   api.onEvent(onEvent);
   api.onBrowserStream?.((ev) => onBrowserStream(ev));
   const resizer = $('#inspResize');
@@ -260,18 +266,20 @@ async function init() {
   // Screen readers: a button that shows only an icon gets its tooltip as its name, including buttons
   // added later (the UI is built on the fly).
   const nameIconButtons = (root) => {
+    if (root.matches?.('button[title]:not([aria-label]), [role="button"][title]:not([aria-label])') && !root.textContent.trim()) {
+      root.setAttribute('aria-label', root.getAttribute('title'));
+    }
     for (const b of root.querySelectorAll?.('button[title]:not([aria-label]), [role="button"][title]:not([aria-label])') || []) {
       if (!b.textContent.trim()) b.setAttribute('aria-label', b.getAttribute('title'));
     }
   };
   nameIconButtons(document);
-  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) nameIconButtons(n.parentElement || n); })
+  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) nameIconButtons(n); })
     .observe(document.body, { childList: true, subtree: true });
   api.onSchedule?.((ev) => { toast(`Scheduled task started: ${ev.name}`); Panels.renderSessions(); Panels.renderTasks(); });
   api.onTheme((t) => applyThemeAttr(t));
-  document.documentElement.dataset.platform = S.info.platform || 'win32';
-  S.mcp = await api.mcpStatus();
   api.onMcp((st) => { S.mcp = st; Panels.renderStatus(); });
+  api.mcpStatus().then((st) => { S.mcp = st; }).catch(() => {});
 
   const t = $('#input');
   t.addEventListener('input', () => { autosize(); updateComposer(); checkPop(); });
@@ -282,7 +290,7 @@ async function init() {
       if (e.key === 'Enter' || e.key === 'Tab') { pickPop(Pop.idx); e.preventDefault(); return; }
       if (e.key === 'Escape') { closePop(); e.preventDefault(); e.stopPropagation(); return; }
     }
-    // While the agent works: Enter backgrounds the current turn and starts a fresh foreground turn;
+    // While the agent works: Enter answers immediately in the same session;
     // Ctrl+Enter queues for later; Alt+Enter steers the running turn.
     if (e.key === 'Enter' && !e.shiftKey && currentView()?.busy) {
       const queue = sendWithCtrl() ? e.altKey : e.ctrlKey;
@@ -290,7 +298,7 @@ async function init() {
       const sendKey = sendWithCtrl() ? e.ctrlKey : !e.ctrlKey && !e.altKey;
       if (queue) { e.preventDefault(); send('queue'); return; }
       if (steer) { e.preventDefault(); send('steer'); return; }
-      if (sendKey) { e.preventDefault(); send('split'); return; }
+      if (sendKey) { e.preventDefault(); send('inline'); return; }
     }
     if (e.key === 'Enter' && !e.shiftKey && (sendWithCtrl() ? e.ctrlKey : !e.ctrlKey)) { e.preventDefault(); send(); }
   });
@@ -316,7 +324,7 @@ async function init() {
   $('#attachBtn').onclick = () => $('#fileInput').click();
   $('#fileInput').onchange = (e) => { [...e.target.files].forEach(addAttachedFile); e.target.value = ''; };
 
-  $('#sendBtn').onclick = send;
+  $('#sendBtn').onclick = () => send();
   (() => {
     const mic = $('#micBtn');
     if (!mic) return;
@@ -410,22 +418,23 @@ async function init() {
     if (badge) b.appendChild(badge);
     b.onclick = () => Panels.switchTab(b.dataset.tab);
   });
-  let lastModel = $('#modelSel').value, lastRefresh = 0;
   $('#modelSel').onchange = async () => {
     const sel = $('#modelSel');
+    const prev = sel.dataset.lastModel || sel.value;
     if (sel.value === '__ollama:stopped') {
-      sel.value = lastModel; syncPills();
+      sel.value = prev; syncPills();
       toast('Starting Ollama…');
       const r = await api.ollamaStart();
       await reloadModels();
       toast(r.ok ? (r.models ? `Ollama started — ${r.models} local model${r.models > 1 ? 's' : ''} available` : 'Ollama started, but no models yet — run: ollama pull qwen3') : r.error);
       return;
     }
-    if (sel.value.startsWith('__')) { sel.value = lastModel; syncPills(); toast('Select an available model (or add an API key in Settings).'); return; }
-    lastModel = sel.value;
+    if (sel.value.startsWith('__')) { sel.value = prev; syncPills(); toast('Select an available model (or add an API key in Settings).'); return; }
+    sel.dataset.lastModel = sel.value;
     persistOpts();
   };
   // Refresh the list when the window regains focus, so models from a just-started Ollama show up.
+  let lastRefresh = 0;
   window.addEventListener('focus', () => { if (Date.now() - lastRefresh > 4000) { lastRefresh = Date.now(); reloadModels(); } });
   $('#effortSel').onchange = persistOpts;
   $$('#modeSeg button').forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); persistOpts(); }));
@@ -436,23 +445,24 @@ async function init() {
 
   document.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && !e.shiftKey && k === 'k') {
+    const inTerm = !!e.target?.closest?.('#termHost, #termBody, .xterm');
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'k') {
       if (e.target?.closest?.('#editorPane')) return; // Inside Monaco editor, Ctrl+K opens Inline AI
       e.preventDefault(); Panels.openPalette();
     }
-    else if (e.ctrlKey && e.shiftKey && k === 'p') { e.preventDefault(); Panels.openPalette(); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'n') { e.preventDefault(); newSession(); }
-    else if (e.ctrlKey && k === ',') { e.preventDefault(); Panels.openSettings(); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'o') { e.preventDefault(); pickProject(); }
-    else if (e.ctrlKey && !e.shiftKey && k === '\\') { e.preventDefault(); if (S.split) setSplit(null); else openSplitPicker(); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'b') { e.preventDefault(); Panels.toggleSide(); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'j') { e.preventDefault(); toggleInspector(); }
-    else if (e.ctrlKey && e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
-    else if (e.ctrlKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
-    else if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
-    else if (e.ctrlKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
-    else if (e.ctrlKey && !e.shiftKey && k === 'l') {
-      if (e.target?.closest?.('#termHost, #termBody, .xterm')) return;
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'p') { e.preventDefault(); Panels.openPalette(); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'n') { if (!inTerm) { e.preventDefault(); newSession(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && k === ',') { e.preventDefault(); Panels.openSettings(); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'o') { if (!inTerm) { e.preventDefault(); pickProject(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === '\\') { if (!inTerm) { e.preventDefault(); if (S.split) setSplit(null); else openSplitPicker(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'b') { if (!inTerm) { e.preventDefault(); Panels.toggleSide(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'j') { if (!inTerm) { e.preventDefault(); toggleInspector(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'l') {
+      if (inTerm) return;
       e.preventDefault(); $('#input').focus();
     }
     else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
@@ -465,11 +475,35 @@ async function init() {
   });
 
   if (S.settings.lastProject && S.settings.restoreLastProject !== false) await setProject(S.settings.lastProject);
-  else { await Panels.loadTree(); await Panels.renderSessions(); showCurrent(); }
+  else { await Promise.all([Panels.loadTree(), Panels.renderSessions()]); showCurrent(); }
   Panels.renderStageHeader?.('browser');
   window.applyI18n?.(S.settings.uiLanguage || 'en');
   if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();
   t.focus();
+
+  // Load provider/model catalog once in background without blocking UI buttons.
+  S.info = await api.info();
+  document.documentElement.dataset.platform = S.info.platform || 'win32';
+  applyThemeAttr(S.info.theme || 'dark');
+  await reloadModels(true);
+  const desiredModel = currentView()?.data.model || S.settings.defaultModel;
+  if (desiredModel) {
+    const sel = $('#modelSel');
+    if (sel) {
+      sel.value = currentView() ? desiredModel : usableModel(desiredModel);
+      if (!sel.value) sel.value = usableModel(desiredModel);
+    }
+  }
+  const eff = $('#effortSel');
+  if (eff && !eff.options.length) {
+    for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; eff.appendChild(o); }
+  }
+  if (eff) eff.value = S.settings.effort || 'high';
+  setMode(S.settings.mode || 'ask');
+  syncPills();
 }
-init();
+init().catch((err) => {
+  console.error('DROPs init failed:', err);
+  try { toast?.(`Startup error: ${err?.message || err}`); } catch { /* ignore */ }
+});

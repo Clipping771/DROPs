@@ -109,7 +109,7 @@ const scheduleList = () => (store.getSettings().schedules || []).map((s) => {
     return { ...s, enabled: false, invalidReason: e.message, when: schedule.describe(s) };
   }
 });
-const writeSchedules = (list) => store.setSettings({ schedules: list.map(({ when, ...s }) => s) });
+const writeSchedules = (list) => store.setSettings({ schedules: list.map(({ when, ...s }) => s) }, {}, { internal: true });
 function saveSchedule(input) {
   return store.withFileLockSync(path.join(app.getPath('userData'), 'settings.json'), () => {
     const list = store.getSettings().schedules || [];
@@ -243,11 +243,70 @@ function detachSessionToBackground(sid) {
   return payload;
 }
 
+async function answerInlineInSession(sid, prompt, images = [], opts = {}) {
+  const a = getAgent(sid);
+  if (!a) return { error: 'Session not found' };
+  const replyId = `inl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const settings = store.getSettings();
+  const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
+  const todos = (a.data.todos || []).map((t) => `- [${t.status || 'pending'}] ${t.title || t.content || ''}`).join('\n');
+  const recent = (a.data.messages || []).slice(-6).map((m) => {
+    const role = m.role || 'user';
+    const raw = typeof m.content === 'string'
+      ? m.content
+      : Array.isArray(m.content)
+        ? m.content.map((b) => (b.type === 'text' ? b.text : b.type === 'tool_use' ? `[tool:${b.name}]` : b.type === 'tool_result' ? `[result:${String(b.content || '').slice(0, 180)}]` : '')).filter(Boolean).join(' ')
+        : '';
+    return `${role}: ${raw.slice(0, 500)}`;
+  }).join('\n');
+  const system = [
+    'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
+    'Do NOT start a new session or tell the user to wait. Give a direct, concise answer right away using the live session state below.',
+    'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
+    a.data.projectDir ? `Project: ${a.data.projectDir}` : '',
+    todos ? `Current task list:\n${todos}` : '',
+    recent ? `Recent session activity:\n${recent}` : '',
+  ].filter(Boolean).join('\n\n');
+  const userBlocks = [];
+  for (const img of images || []) {
+    if (img?.base64 && img?.mediaType) userBlocks.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } });
+  }
+  userBlocks.push({ type: 'text', text: prompt });
+
+  deps.send(sid, 'inline-start', { replyId, prompt });
+  Promise.resolve().then(async () => {
+    try {
+      const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
+      const res = await providers.callModel({
+        model: useModel,
+        system,
+        messages: [{ role: 'user', content: userBlocks }],
+        tools: [],
+        effort: eff,
+        signal: new AbortController().signal,
+        emit: (evName, payload) => {
+          if (evName === 'text-delta' && payload?.text) deps.send(sid, 'inline-delta', { replyId, text: payload.text });
+        },
+        deps,
+        state: { compat: false },
+        web: false,
+      });
+      const text = (res?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+      deps.send(sid, 'inline-done', { replyId, text });
+    } catch (err) {
+      const msg = providers.friendlyError(err, useModel)?.message || err?.message || String(err);
+      deps.send(sid, 'inline-done', { replyId, error: msg });
+    }
+  });
+  return { replyId };
+}
+
 const taskManager = getTaskManager({
   getAgent,
   sendEvent: (id, type, p) => deps.send(id, type, p),
   store,
   detachToBackground: detachSessionToBackground,
+  answerInline: answerInlineInSession,
 });
 
 // ---------- theme ----------
@@ -361,9 +420,13 @@ function createWindow() {
   const t = effectiveTheme();
   browser.setColorScheme(t);
   const bounds = savedBounds();
-  const stableIco = process.platform === 'win32' ? ensureStableWindowsIconPath() : null;
-  if (stableIco) healWindowsShortcuts(stableIco);
-  const winIcon = resolveWindowIcon();
+  let stableIco = null;
+  let winIcon = null;
+  try {
+    stableIco = process.platform === 'win32' ? ensureStableWindowsIconPath() : null;
+    if (stableIco) healWindowsShortcuts(stableIco);
+    winIcon = resolveWindowIcon();
+  } catch (e) { console.error('Window icon setup failed:', e); }
   win = new BrowserWindow({
     width: 1560, height: 960, ...bounds.rect, minWidth: 1100, minHeight: 640,
     backgroundColor: OVERLAY[t].color,
@@ -374,16 +437,19 @@ function createWindow() {
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
-  applyWindowsTaskbarDetails(win, stableIco, winIcon);
+  try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
   win.removeMenu();
-  win.once('ready-to-show', () => {
+  const revealWindow = () => {
+    if (!win || win.isDestroyed()) return;
     if (bounds.maximized) win.maximize();
     if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) {
-      applyWindowsTaskbarDetails(win, stableIco, winIcon);
-      win.show();
-      applyWindowsTaskbarDetails(win, stableIco, winIcon);
+      try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
+      if (!win.isVisible()) win.show();
+      win.focus();
     }
-  });
+  };
+  win.once('ready-to-show', revealWindow);
+  setTimeout(revealWindow, 1200).unref?.();
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
   win.on('close', (e) => {
@@ -393,7 +459,7 @@ function createWindow() {
     win.hide();
     ensureTray();
     if (!store.getSettings().trayNoticeShown) {
-      store.setSettings({ trayNoticeShown: true });
+      store.setSettings({ trayNoticeShown: true }, {}, { internal: true });
       notify('DROPs is still running', 'Your scheduled tasks keep running. Open or quit DROPs from its icon in the tray.');
     }
   });
@@ -446,16 +512,18 @@ function createWindow() {
   // DevTools on F12 is a developer aid: keep it in development, but not in a packaged build where it would
   // let anyone poke at the renderer's internals.
   win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'F12' && !app.isPackaged) win.webContents.toggleDevTools(); });
-  if (!themeListener) themeListener = nativeTheme.on('updated', () => { const th = applyTheme(store.getSettings().theme || 'dark'); win?.webContents.send('theme:changed', th); });
+  if (!themeListener) themeListener = nativeTheme.on('updated', () => { const th = applyTheme(store.getSettings().theme || 'dark'); if (win && !win.isDestroyed()) win.webContents.send('theme:changed', th); });
 }
 
 // ---------- window position, tray and notifications ----------
-let quitting = false, tray = null, themeListener = null, shutdownPromise = null, shutdownDone = false;
+let quitting = false, tray = null, themeListener = null, shutdownPromise = null, shutdownDone = false, dreamTimer = null;
 const startHidden = process.argv.includes('--hidden');
 function gracefulShutdown() {
   if (shutdownPromise) return shutdownPromise;
   quitting = true;
   try { require('./logger').info('app', 'Graceful shutdown initiated'); } catch { /* ignore */ }
+  try { if (dreamTimer) { clearInterval(dreamTimer); dreamTimer = null; } } catch { /* ignore */ }
+  try { scheduler.stop?.(); } catch { /* ignore */ }
   try { stopAllTerminals(); } catch { /* ignore */ }
   store.flushIndex?.();
   taskManager.flush?.();
@@ -497,7 +565,7 @@ function trackBounds(w) {
       if (w.isDestroyed() || w.isMinimized()) return;
       const maximized = w.isMaximized();
       const prev = store.getSettings().windowBounds || {};
-      store.setSettings({ windowBounds: maximized ? { ...prev, maximized } : { ...w.getBounds(), maximized } });
+      store.setSettings({ windowBounds: maximized ? { ...prev, maximized } : { ...w.getBounds(), maximized } }, {}, { internal: true });
     }, 600);
   };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) w.on(ev, save);
@@ -605,10 +673,14 @@ const withTimeoutFallback = (p, ms, fallback) => Promise.race([p, new Promise((r
 handle('app:info', async () => {
   const s = store.getSettings();
   const claude = Object.entries(providers.CLAUDE).map(([id, m]) => ({ id, label: m.label, provider: 'Claude' }));
-  const gem = (await withTimeoutFallback(getGeminiModels(), 4000, [])).map((m) => ({ ...m, provider: 'Gemini' }));
-  const local = (await withTimeoutFallback(getOllamaModels(), 4000, [])).map((m) => ({ ...m, provider: 'Local (Ollama)' }));
+  const [gemRaw, localRaw, other] = await Promise.all([
+    withTimeoutFallback(getGeminiModels(), 1500, []),
+    withTimeoutFallback(getOllamaModels(), 1500, []),
+    withTimeoutFallback(getOaiModels(s), 1500, []),
+  ]);
+  const gem = gemRaw.map((m) => ({ ...m, provider: 'Gemini' }));
+  const local = localRaw.map((m) => ({ ...m, provider: 'Local (Ollama)' }));
   const hasRealLocal = local.some((m) => m.id && !m.id.startsWith('__'));
-  const other = await withTimeoutFallback(getOaiModels(s), 4000, []);
   const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__'));
   const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal || hasRealOai) ? [
     { id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' },
@@ -650,7 +722,9 @@ async function getOaiModels(s) {
 }
 handle('provider:test', async (pid) => {
   const r = await oaiModelsFor(pid, store.getSettings(), true);
-  return r.error ? { ok: false, error: r.error } : { ok: true, detail: `${r.models.length} models available` };
+  if (r.error) return { ok: false, error: r.error };
+  if (!r.models.length) return { ok: true, detail: '0 models returned by /models — add model ID(s) manually in Models' };
+  return { ok: true, detail: `${r.models.length} models available` };
 });
 handle('provider:list', () => {
   const s = store.getSettings();
@@ -748,7 +822,7 @@ handle('skills:trust', (filePath, sha256) => {
   if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
   const s = store.getSettings();
   const next = { ...(s.trustedSkillHashes || {}), [path.resolve(String(filePath))]: String(sha256) };
-  store.setSettings({ trustedSkillHashes: next });
+  store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
   return { ok: true };
 });
 function computePlanHash(plan) {
@@ -889,12 +963,16 @@ handle('fs:list', async (root, rel) => {
   } catch { return []; }
 });
 handle('fs:read', async (root, rel) => {
-  const abs = resolveInRoot(projectRoot(root), rel);
-  const st = await fs.promises.stat(abs);
-  if (st.size > 5 * 1024 * 1024) return { error: 'File is larger than 5 MB.' };
-  const buf = await fs.promises.readFile(abs);
-  if (buf.subarray(0, 8000).includes(0)) return { error: 'Binary file.' };
-  return { content: buf.toString('utf8') };
+  try {
+    const abs = resolveInRoot(projectRoot(root), rel);
+    const st = await fs.promises.stat(abs);
+    if (st.size > 5 * 1024 * 1024) return { error: 'File is larger than 5 MB.' };
+    const buf = await fs.promises.readFile(abs);
+    if (buf.subarray(0, 8000).includes(0)) return { error: 'Binary file.' };
+    return { content: buf.toString('utf8') };
+  } catch (e) {
+    return { error: e?.code === 'ENOENT' ? 'File not found.' : (e?.message || 'Could not read file.'), notFound: e?.code === 'ENOENT' };
+  }
 });
 handle('fs:write', async (root, rel, content) => require('./tools').safeWriteFile(projectRoot(root), rel, content));
 const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms)$/i;
@@ -1437,6 +1515,27 @@ handle('git:push', async (root) => {
   try { return await git.push(projectRoot(root)); }
   catch (e) { return { error: (e.stderr || e.message).trim().slice(0, 500) }; }
 });
+handle('git:setIdentity', async (root, { name, email } = {}) => {
+  const r = projectRoot(root);
+  const n = String(name || '').trim().slice(0, 120);
+  const em = String(email || '').trim().slice(0, 160);
+  if (!n || !em) return { error: 'Name and email are required.' };
+  try {
+    await git.git(r, ['config', 'user.name', n]);
+    await git.git(r, ['config', 'user.email', em]);
+    return { ok: true };
+  } catch (e) { return { error: e.stderr || e.message || 'Could not set Git identity.' }; }
+});
+handle('git:setRemote', async (root, url) => {
+  const r = projectRoot(root);
+  const u = String(url || '').trim();
+  if (!/^https:\/\/\S+$|^git@[\w.-]+:\S+$/.test(u)) return { error: 'Enter a valid https:// or git@ repository URL.' };
+  try {
+    const existing = (await git.git(r, ['remote'])).split(/\r?\n/).filter(Boolean);
+    await git.git(r, ['remote', existing.includes('origin') ? 'set-url' : 'add', 'origin', u]);
+    return { ok: true };
+  } catch (e) { return { error: e.stderr || e.message || 'Could not set remote.' }; }
+});
 handle('app:openExternal', async (url) => {
   const u = String(url || '').trim();
   if (!/^https?:\/\//i.test(u)) return { error: 'Only http(s) URLs can be opened externally.' };
@@ -1611,7 +1710,7 @@ app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
 // Night-Shift Dream Mode: when a project is open and no agent is busy, consolidate lessons/contracts every 6h.
 app.whenReady().then(() => {
-  const timer = setInterval(() => {
+  dreamTimer = setInterval(() => {
     try {
       if (!currentProject || quitting) return;
       if ([...agents.values()].some((a) => a.busy)) return;
@@ -1621,7 +1720,7 @@ app.whenReady().then(() => {
       dream.runDreamCycle(currentProject, {}).catch(() => {});
     } catch { /* best-effort */ }
   }, 30 * 60_000);
-  timer.unref?.();
+  dreamTimer.unref?.();
 });
 
 // ---------- crash reports & structured diagnostics ----------
@@ -1634,7 +1733,7 @@ handle('crash:last', () => {
   const main = recent.find((r) => r.kind === 'unclean-exit') || recent[0];
   return { count: recent.length, kind: main.kind, message: main.message, at: main.at, previous: !!previousCrash };
 });
-handle('crash:seen', () => { store.setSettings({ crashSeenAt: Date.now() }); return true; });
+handle('crash:seen', () => { store.setSettings({ crashSeenAt: Date.now() }, {}, { internal: true }); return true; });
 handle('crash:openFolder', () => shell.openPath(crash.dir()));
 handle('crash:renderer', (info) => { crash.record('window-error', { message: String(info?.message || '').slice(0, 2000), stack: String(info?.stack || '').slice(0, 8000) }); return true; });
 handle('diagnostics:openLogs', async () => {
@@ -1710,7 +1809,7 @@ handle('update:install', async () => {
     return { ok: true, verified: r.verified };
   } catch (e) { return { ...manual, error: e.message }; } finally { installing = false; }
 });
-handle('update:dismiss', (version) => { store.setSettings({ updateDismissed: String(version || '') }); return true; });
+handle('update:dismiss', (version) => { store.setSettings({ updateDismissed: String(version || '') }, {}, { internal: true }); return true; });
 handle('schedule:list', () => scheduleList());
 handle('schedule:save', (input) => { try { return saveSchedule(input || {}); } catch (e) { return { error: e.message }; } });
 handle('schedule:delete', (id) => deleteSchedule(id));

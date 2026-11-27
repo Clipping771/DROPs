@@ -95,7 +95,6 @@ svg.i.xs { width: 13px; height: 13px; }
 .set-nav button.on svg.i {
   opacity: 1;
 }
-}
 
 /* Titlebar (§5 & §6) */
 .titlebar {
@@ -473,7 +472,7 @@ body.menu-open .sidebar {
   bottom: 12px;
   right: 0;
   width: 10px;
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize !important;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize !important;
   z-index: 10;
 }
 .side-resize::after {
@@ -493,7 +492,7 @@ body.menu-open .sidebar {
 }
 body.is-resizing-col,
 body.is-resizing-col * {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize !important;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize !important;
   user-select: none !important;
 }
 body.is-resizing-col webview {
@@ -842,7 +841,7 @@ body:not(.is-home) .stage-resize {
   display: block;
   width: 12px;
   margin: 0 -18px;
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M9 7L4 12l5 5M15 7l5 5-5 5' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23000000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4' stroke='%23f5f5f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize;
   position: relative;
   z-index: 12;
   flex-shrink: 0;
@@ -2173,15 +2172,18 @@ body:not(.is-home) #body.browser-wide .chat {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.plan-overlay { z-index: 1200; }
+.toast { z-index: 1400 !important; }
+.plan-overlay { z-index: 1200; -webkit-app-region: no-drag; }
 .plan-modal {
   width: min(820px, 92vw);
-  max-height: 86vh;
+  max-height: calc(100vh - 96px);
+  margin-top: 24px;
   display: flex;
   flex-direction: column;
   padding: 0 !important;
   overflow: hidden;
   border-radius: 16px;
+  -webkit-app-region: no-drag;
 }
 .plan-modal-head {
   display: flex;
@@ -2190,12 +2192,14 @@ body:not(.is-home) #body.browser-wide .chat {
   gap: 12px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--hairline);
+  -webkit-app-region: no-drag;
 }
 .pm-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pm-file-ic { display: inline-flex; color: var(--accent, #5b8cff); }
 .pm-title { font-size: 14px; font-weight: 600; }
 .pm-sub { font-size: 12px; }
-.pm-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pm-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; -webkit-app-region: no-drag; }
+.pm-acts button { -webkit-app-region: no-drag; cursor: pointer; }
 .plan-modal-body {
   flex: 1;
   overflow-y: auto;
@@ -2472,43 +2476,64 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .ghost-predict-card {
   border-radius: var(--r-card);
-  border: 1px dashed var(--hairline-2);
-  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   padding: 11px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 10px;
+}
+[data-theme="light"] .ghost-predict-card {
+  background: rgba(15, 23, 42, 0.025);
+  box-shadow: none;
 }
 .gp-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 .gp-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--accent, var(--text));
+  font-weight: 500;
+  color: var(--text-2);
 }
-.gp-why {
-  font-size: 11.5px;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.gp-conf {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-right: auto;
 }
 .gp-acts {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+}
+.gp-acts .gp-accept {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: var(--text);
+  color: var(--bg);
+  border-color: transparent;
+  font-weight: 500;
+}
+.gp-acts .gp-accept:hover {
+  opacity: 0.9;
 }
 .gp-task {
   font-size: 13px;
+  line-height: 1.45;
   color: var(--text);
 }
 

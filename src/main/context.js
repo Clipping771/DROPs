@@ -162,11 +162,11 @@ function transcriptText(messages, limit = 400_000) {
   for (const m of messages) {
     const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content || [];
     for (const b of blocks) {
-      if (b.type === 'text') parts.push(`${m.role.toUpperCase()}: ${redact(b.text)}`);
-      else if (b.type === 'tool_use') parts.push(`ASSISTANT called ${b.name}(${redact(JSON.stringify(b.input).slice(0, 600))})`);
+      if (b.type === 'text') parts.push(`${m.role.toUpperCase()}: ${redact(b.text).text}`);
+      else if (b.type === 'tool_use') parts.push(`ASSISTANT called ${b.name}(${redact(JSON.stringify(b.input).slice(0, 600)).text})`);
       else if (b.type === 'tool_result') {
         const t = typeof b.content === 'string' ? b.content : (b.content || []).map((c) => c.text || '').join('\n');
-        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${redact(t.slice(0, 1500))}`);
+        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${redact(t.slice(0, 1500)).text}`);
       } else if (b.type === 'image') parts.push(`${m.role.toUpperCase()}: [image]`);
     }
   }

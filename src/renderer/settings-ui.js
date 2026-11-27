@@ -285,9 +285,6 @@ window.SettingsUI = (() => {
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
-    if (s.specFirst) $('#setSpecFirst', m).classList.add('on');
-    if (s.milestoneCommit) $('#setMilestoneCommit', m).classList.add('on');
-    if (s.fusionRouting) $('#setFusionRouting', m).classList.add('on');
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
@@ -337,6 +334,7 @@ window.SettingsUI = (() => {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
       verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
       ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
+      specFirst: tog('#setSpecFirst', s.specFirst), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
 
     let theme = s.theme || 'dark';
@@ -489,20 +487,38 @@ window.SettingsUI = (() => {
       if (cur.customBaseUrl) {
         const st = cur.providers?.custom || {};
         const row = h('div', 'prov-row');
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml('setLegacyCustomKey', st.hasKey ? '•••••••• saved' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Remove custom endpoint">${icon('x', 'xs')}</button><small class="prov-status ${st.hasKey ? 'ok-text' : ''}">${st.hasKey ? 'Custom endpoint active' : 'No key'}</small>`;
+        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml('setLegacyCustomKey', st.hasKey ? '•••••••• saved' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm prov-test">Test</button><div class="prov-row-acts" style="display:flex;align-items:center;gap:2px;"><button type="button" class="icon-btn prov-edit" title="Edit custom endpoint">${icon('pencil', 'xs')}</button><button type="button" class="icon-btn prov-rm" title="Remove custom endpoint">${icon('x', 'xs')}</button></div><small class="prov-status ${st.hasKey ? 'ok-text' : ''}">${st.hasKey ? 'Custom endpoint active' : 'No key'}</small>`;
         $('b', row).textContent = cur.customLabel || 'Custom';
         $('.prov-name small', row).textContent = cur.customBaseUrl;
         const inp = $('input', row), status = $('.prov-status', row);
         provInputs.custom = inp;
-        $('.btn', row).onclick = () => testProvider('custom', inp, status);
-        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ customBaseUrl: '', providerKeys: { custom: '' } }); await reloadModels(); renderDynamicProviders(); };
+        $('.prov-test', row).onclick = () => testProvider('custom', inp, status);
+        $('.prov-edit', row).onclick = () => openEditCustomPanel({
+          id: '__legacy_custom__',
+          label: cur.customLabel || 'Custom',
+          baseURL: cur.customBaseUrl || '',
+          models: [],
+        });
+        $('.prov-rm', row).onclick = async () => {
+          const rmBtn = $('.prov-rm', row);
+          if (rmBtn) rmBtn.disabled = true;
+          try {
+            S.settings = await api.setSettings({ customBaseUrl: '', providerKeys: { custom: '' } });
+            renderDynamicProviders();
+            toast('Custom endpoint removed');
+            reloadModels().catch(() => {});
+          } catch (err) {
+            if (rmBtn) rmBtn.disabled = false;
+            toast(err?.message || 'Could not remove custom endpoint');
+          }
+        };
         box.appendChild(row);
       }
 
       for (const cp of cur.customProviders || []) {
         const st = cur.providers?.[cp.id] || {};
         const row = h('div', 'prov-row');
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${cp.id}`, st.hasKey ? '•••••••• saved — paste to replace' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Delete custom provider">${icon('x', 'xs')}</button><small class="prov-status ok-text"></small>`;
+        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${cp.id}`, st.hasKey ? '•••••••• saved — paste to replace' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm prov-test">Test</button><div class="prov-row-acts" style="display:flex;align-items:center;gap:2px;"><button type="button" class="icon-btn prov-edit" title="Edit provider (Name, Base URL, Models)">${icon('pencil', 'xs')}</button><button type="button" class="icon-btn prov-rm" title="Delete custom provider">${icon('x', 'xs')}</button></div><small class="prov-status ok-text"></small>`;
         $('b', row).textContent = cp.label || 'Custom';
         $('.prov-name small', row).textContent = cp.baseURL || '';
         const inp = $('input', row), status = $('.prov-status', row);
@@ -512,11 +528,21 @@ window.SettingsUI = (() => {
           S.settings = await api.setSettings({ providerKeys: { [cp.id]: '' } });
           await reloadModels(); renderDynamicProviders();
         });
-        $('.btn', row).onclick = () => testProvider(cp.id, inp, status);
+        $('.prov-test', row).onclick = () => testProvider(cp.id, inp, status);
+        $('.prov-edit', row).onclick = () => openEditCustomPanel(cp);
         $('.prov-rm', row).onclick = async () => {
-          const next = (S.settings.customProviders || []).filter((x) => x.id !== cp.id);
-          S.settings = await api.setSettings({ customProviders: next, providerKeys: { [cp.id]: '' } });
-          await reloadModels(); renderDynamicProviders();
+          const rmBtn = $('.prov-rm', row);
+          if (rmBtn) rmBtn.disabled = true;
+          try {
+            const next = (S.settings.customProviders || []).filter((x) => x.id !== cp.id);
+            S.settings = await api.setSettings({ customProviders: next, providerKeys: { [cp.id]: '' } });
+            renderDynamicProviders();
+            toast(`Removed ${cp.label || 'provider'}`);
+            reloadModels().catch(() => {});
+          } catch (err) {
+            if (rmBtn) rmBtn.disabled = false;
+            toast(err?.message || 'Could not delete provider');
+          }
         };
         box.appendChild(row);
       }
@@ -550,9 +576,51 @@ window.SettingsUI = (() => {
     };
 
     const addPanel = $('#addProviderPanel', m);
-    $('#addProviderBtn', m).onclick = () => { addPanel.hidden = !addPanel.hidden; if (!addPanel.hidden) ($('#addBuiltInFields', m).hidden ? $('#addCustomName', m) : $('#addBuiltInKey', m))?.focus(); };
-    $('#cancelAddProv', m).onclick = () => { addPanel.hidden = true; };
-    $('#cancelAddCustom', m).onclick = () => { addPanel.hidden = true; };
+    let editingProvId = null;
+    const resetAddCustomForm = () => {
+      editingProvId = null;
+      $('#addCustomName', m).value = '';
+      $('#addCustomUrl', m).value = '';
+      $('#addCustomKey', m).value = '';
+      $('#addCustomKey', m).placeholder = 'sk-... (optional for local servers)';
+      $('#addCustomModels', m).value = '';
+      $('#confirmAddCustom', m).textContent = 'Add Provider';
+      $('#addProvStatus', m).textContent = '';
+      const sel = $('#addProvPreset', m);
+      if (sel) sel.disabled = false;
+    };
+    const openEditCustomPanel = (cp) => {
+      editingProvId = cp.id;
+      const sel = $('#addProvPreset', m);
+      if (sel) {
+        sel.value = '__custom__';
+        sel.onchange?.();
+        sel.disabled = true;
+      }
+      $('#addBuiltInFields', m).hidden = true;
+      $('#addCustomFields', m).hidden = false;
+      $('#addCustomName', m).value = cp.label || '';
+      $('#addCustomUrl', m).value = cp.baseURL || '';
+      $('#addCustomKey', m).value = '';
+      $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
+      $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
+      $('#confirmAddCustom', m).textContent = 'Save Changes';
+      $('#addProvStatus', m).textContent = '';
+      addPanel.hidden = false;
+      addPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      $('#addCustomName', m)?.focus();
+    };
+    $('#addProviderBtn', m).onclick = () => {
+      if (editingProvId) {
+        resetAddCustomForm();
+        addPanel.hidden = false;
+      } else {
+        addPanel.hidden = !addPanel.hidden;
+      }
+      if (!addPanel.hidden) ($('#addBuiltInFields', m).hidden ? $('#addCustomName', m) : $('#addBuiltInKey', m))?.focus();
+    };
+    $('#cancelAddProv', m).onclick = () => { resetAddCustomForm(); addPanel.hidden = true; };
+    $('#cancelAddCustom', m).onclick = () => { resetAddCustomForm(); addPanel.hidden = true; };
     $('#confirmAddBuiltIn', m).onclick = async () => {
       const pid = $('#addProvPreset', m).value;
       const k = $('#addBuiltInKey', m).value.trim();
@@ -575,15 +643,26 @@ window.SettingsUI = (() => {
     };
     $('#confirmAddCustom', m).onclick = async () => {
       const label = $('#addCustomName', m).value.trim() || 'Custom';
-      const baseURL = $('#addCustomUrl', m).value.trim();
+      const baseURL = $('#addCustomUrl', m).value.trim().replace(/\/+$/, '');
       const apiKey = $('#addCustomKey', m).value.trim();
       const models = $('#addCustomModels', m).value.split(',').map((x) => x.trim()).filter(Boolean);
       const st = $('#addProvStatus', m);
       if (!baseURL) { st.className = 'prov-status err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
-      const id = `cp_${Date.now().toString(36)}`;
-      const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
-      const patch = { customProviders: next };
-      if (apiKey) patch.providerKeys = { [id]: apiKey };
+      const isEdit = Boolean(editingProvId);
+      const id = editingProvId === '__legacy_custom__' ? 'custom' : (editingProvId || `cp_${Date.now().toString(36)}`);
+      let patch;
+      if (editingProvId === '__legacy_custom__') {
+        patch = { customLabel: label, customBaseUrl: baseURL };
+        if (apiKey) patch.providerKeys = { custom: apiKey };
+      } else if (editingProvId) {
+        const next = (S.settings.customProviders || []).map((x) => (x.id === editingProvId ? { ...x, label, baseURL, models } : x));
+        patch = { customProviders: next };
+        if (apiKey) patch.providerKeys = { [editingProvId]: apiKey };
+      } else {
+        const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
+        patch = { customProviders: next };
+        if (apiKey) patch.providerKeys = { [id]: apiKey };
+      }
       try {
         S.settings = await api.setSettings(patch);
       } catch (e) {
@@ -592,10 +671,18 @@ window.SettingsUI = (() => {
         toast(msg);
         return;
       }
+      if (isEdit) {
+        resetAddCustomForm();
+        addPanel.hidden = true;
+        renderDynamicProviders();
+        toast(`Updated ${label}`);
+        reloadModels().catch(() => {});
+        return;
+      }
       st.className = 'prov-status'; st.textContent = 'Testing…';
       const r = await api.providerTest(id);
       if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
-      $('#addCustomName', m).value = ''; $('#addCustomUrl', m).value = ''; $('#addCustomKey', m).value = ''; $('#addCustomModels', m).value = '';
+      resetAddCustomForm();
       addPanel.hidden = true;
       await reloadModels();
       await renderDynamicProviders();
@@ -646,7 +733,7 @@ window.SettingsUI = (() => {
     };
 
     // About section utility buttons
-    $('#aboutLessonsBtn', m).onclick = () => { close(); if (typeof lessonsBox === 'function') lessonsBox(); };
+    $('#aboutLessonsBtn', m).onclick = async () => { await close(); if (!$('.settings-page') && typeof lessonsBox === 'function') lessonsBox(); };
     $('#aboutLogsBtn', m).onclick = () => api.diagnosticsOpenLogs?.();
     $('#aboutExportDiagBtn', m).onclick = async () => {
       const r = await api.diagnosticsExport?.();

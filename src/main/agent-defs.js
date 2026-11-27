@@ -141,14 +141,14 @@ const SAVE_PLAN_DEF = {
   input_schema: {
     type: 'object',
     properties: {
-      goal: { type: 'string', description: 'Clear 1-sentence summary of the target outcome' },
-      architecture: { type: 'string', description: 'Key design decisions, state/data flow, and how components interact' },
+      goal: { type: 'string', description: 'Clear summary of the target outcome, scope, and constraints' },
+      architecture: { type: 'string', description: 'Concrete architecture: data/DB schema, API endpoints/contracts, state & auth flow, and module boundaries' },
       files: { type: 'array', items: { type: 'string' }, description: 'Exact relative file paths to create or modify' },
-      steps: { type: 'array', items: { type: 'string' }, description: 'Concrete ordered steps naming exact symbols/APIs, behaviors, and edge-case guards' },
-      risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, regression risks, and how the plan handles them' },
-      verification: { type: 'string', description: 'Exact command(s), assertions, or browser checks to prove it works' },
+      steps: { type: 'array', items: { type: 'string' }, description: 'Detailed ordered steps naming exact files, functions/components, schemas, and edge-case handling (never vague 3-word bullets)' },
+      risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, security/concurrency/regression risks, and concrete mitigations' },
+      verification: { type: 'string', description: 'Exact test/lint/typecheck commands, API assertions, and browser UI flows to verify everything works' },
     },
-    required: ['goal', 'steps'],
+    required: ['goal', 'architecture', 'files', 'steps', 'risks', 'verification'],
   },
 };
 

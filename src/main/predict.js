@@ -98,26 +98,38 @@ function suggestNext(opts = {}) {
   let graph = null;
   try { graph = require('./codegraph').buildGraph(projectDir, { cache: true }); } catch { /* optional */ }
 
-  const contextText = [lastUserText, ...(editedFiles || []), dreamText].join('\n');
+  const existingEdited = (editedFiles || []).filter((f) => fs.existsSync(path.join(projectDir, f)));
+  const primaryFile = existingEdited[0] ? path.basename(existingEdited[0]) : '';
+  const allEditedAreTests = existingEdited.length > 0 && existingEdited.every((f) => /\.(test|spec)\./i.test(f));
+  const hasUiFile = existingEdited.some((f) => /\.(tsx|jsx|vue|svelte|html|css)$/i.test(f));
+  const contextText = [lastUserText, ...existingEdited, dreamText].join('\n');
   const planRemaining = Array.isArray(plan?.steps) ? plan.steps.join(' ') : '';
   const candidates = [];
 
   for (const pat of BUILTIN_PATTERNS) {
     if (dismissed.has(pat.id)) continue;
+    if (pat.category === 'unit_test' && allEditedAreTests) continue;
+    if (pat.id === 'component_to_style' && existingEdited.length > 0 && !hasUiFile) continue;
+
     const matchesSession = pat.trigger.test(contextText);
     const matchesSpec = planRemaining ? pat.trigger.test(planRemaining) : false;
 
     // Codegraph proof: e.g. edited file has no corresponding test file or has dependents
     let hasCodegraphProof = false;
-    if (graph && editedFiles?.length) {
-      hasCodegraphProof = editedFiles.some((f) => {
+    let dependentCount = 0;
+    if (graph && existingEdited.length) {
+      hasCodegraphProof = existingEdited.some((f) => {
         const base = path.basename(f).replace(/\.[^.]+$/, '');
         const hasTest = Array.from(graph.files || []).some((gf) => gf.includes(base) && /\.(test|spec)\./i.test(gf));
-        return pat.category === 'unit_test' ? !hasTest : (graph.importedBy?.get?.(f)?.size || 0) > 0;
+        const depSize = graph.importedBy?.get?.(f)?.size || 0;
+        if (depSize > dependentCount) dependentCount = depSize;
+        return pat.category === 'unit_test' ? !hasTest : depSize > 0;
       });
     }
 
     if (!matchesSession && !matchesSpec && !hasCodegraphProof) continue;
+    // Avoid noisy generic code suggestions on pure Q&A turns with no edited files or pending plan.
+    if (!existingEdited.length && !matchesSpec && !hasCodegraphProof && pat.id !== 'pr_to_verify') continue;
 
     const pState = profile.patterns[pat.id] || { weight: pat.baseWeight, accepted: 0, dismissed: 0, shown: 0 };
     const acceptRate = pState.shown > 0 ? pState.accepted / pState.shown : 0.6;
@@ -131,20 +143,29 @@ function suggestNext(opts = {}) {
 
     if (confidence < (thresholds.show ?? 0.60)) continue;
 
-    const isHotspot = Array.isArray(hotspots) && editedFiles?.some((f) => hotspots.includes(f));
+    const isHotspot = Array.isArray(hotspots) && existingEdited.some((f) => hotspots.includes(f));
     const rationale = [
       matchesSession ? `session-signal: matched "${pat.id}"` : null,
-      hasCodegraphProof ? 'codegraph-gap: missing test or high-centrality module' : null,
+      hasCodegraphProof ? (pat.category === 'unit_test' ? `codegraph-gap: no test found for ${primaryFile || 'edited file'}` : `codegraph-impact: ${dependentCount} dependent file(s)`) : null,
       matchesSpec ? 'spec-match: aligns with pending plan step' : null,
       isHotspot ? 'heal-hotspot: module had recent production incidents' : null,
     ].filter(Boolean);
+
+    let taskText = pat.task;
+    if (primaryFile) {
+      if (pat.id === 'fix_to_regression') taskText = `Write a regression test for ${primaryFile} covering this bug fix`;
+      else if (pat.id === 'func_to_unit_test') taskText = `Add unit tests for ${primaryFile}`;
+      else if (pat.id === 'api_to_types' && dependentCount > 0) taskText = `Verify types across ${dependentCount} dependent file(s) of ${primaryFile}`;
+      else if (pat.id === 'component_to_style') taskText = `Refine responsive layout & theme tokens in ${primaryFile}`;
+    }
+    if (isHotspot && pat.category === 'unit_test') taskText = `${taskText} (hotspot module)`;
 
     candidates.push({
       id: `pred_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
       patternId: pat.id,
       category: pat.category,
       sessionId,
-      task: isHotspot && pat.category === 'unit_test' ? `${pat.task} (hotspot module)` : pat.task,
+      task: taskText,
       rationale,
       signals: [
         ...(matchesSession ? ['session-sequence'] : []),
@@ -154,7 +175,7 @@ function suggestNext(opts = {}) {
       ],
       confidence,
       level: confidence >= (thresholds.speculate ?? 0.85) && (level === 'L2' || level === 'L3') ? level : 'L1',
-      filesTouched: editedFiles.slice(0, 3),
+      filesTouched: existingEdited.slice(0, 3),
       expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
       outcome: null,
     });
@@ -207,6 +228,7 @@ function recordOutcome(projectDir, info) {
     if (info.sessionId) {
       if (!sessionDismissed.has(info.sessionId)) sessionDismissed.set(info.sessionId, new Set());
       sessionDismissed.get(info.sessionId).add(info.patternId);
+      while (sessionDismissed.size > 100) sessionDismissed.delete(sessionDismissed.keys().next().value);
     }
   } else if (info.outcome === 'expired') {
     profile.stats.expired += 1;

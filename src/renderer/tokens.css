@@ -244,6 +244,7 @@ select {
   margin-top: -130px;
   border: 1px dotted var(--orb-halo-stroke);
   animation: orb-spin var(--dur-halo-outer) linear infinite;
+  will-change: transform;
 }
 
 .droplet-halo-inner {
@@ -253,6 +254,7 @@ select {
   margin-top: -100px;
   border: 1px solid var(--hairline);
   animation: orb-spin-rev var(--dur-halo-inner) linear infinite;
+  will-change: transform;
 }
 
 .droplet-halo-dot {
@@ -271,6 +273,7 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  will-change: transform;
 }
 
 .droplet-orb.is-hero .droplet-svg-wrap {

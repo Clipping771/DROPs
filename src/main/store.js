@@ -83,6 +83,8 @@ const DEFAULTS = {
   customLabel: 'Custom',
   lmstudioEnabled: false,
   lmstudioUrl: 'http://127.0.0.1:1234/v1',
+  oaiDefaultModel: '',
+  ollamaDefaultModel: '',
 };
 
 function readJson(file, fallback) {
@@ -219,7 +221,12 @@ function getSettings() {
   // Without an OS key store (e.g. Linux with no keyring) keys are encrypted with a local key file instead
   // ("loc:"); legacy "raw:" values are plain base64. Either way the UI says the OS key store was not used.
   const stored = [apiKeyEnc, geminiKeyEnc, ...Object.values(providerKeysEnc || {})].filter(Boolean);
-  const keyStoreAvailable = !!(safeStorage && (asyncKeyStore !== null ? asyncKeyStore : safeStorage.isEncryptionAvailable?.()));
+  if (asyncKeyStore === null && safeStorage?.isAsyncEncryptionAvailable) {
+    safeStorage.isAsyncEncryptionAvailable().then((ok) => { asyncKeyStore = !!ok; }).catch(() => {});
+  }
+  const keyStoreAvailable = !!(safeStorage && (asyncKeyStore !== null
+    ? asyncKeyStore
+    : (safeStorage.isAsyncEncryptionAvailable ? (process.platform === 'win32' || process.platform === 'darwin') : safeStorage.isEncryptionAvailable?.())));
   return {
     ...pub,
     keyStoreAvailable,
@@ -310,7 +317,8 @@ function encryptLocal(v) {
   const ct = Buffer.concat([c.update(String(v), 'utf8'), c.final()]);
   return 'loc:' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
 }
-const encrypt = (v) => (safeStorage && (asyncKeyStore ?? safeStorage.isEncryptionAvailable?.())
+const canSyncSafeStorage = () => !!(safeStorage && (asyncKeyStore ?? (!safeStorage.isAsyncEncryptionAvailable && safeStorage.isEncryptionAvailable?.())));
+const encrypt = (v) => (canSyncSafeStorage()
   ? 'enc:' + safeStorage.encryptString(v).toString('base64')
   : encryptLocal(v));
 async function encryptAsync(v) {
@@ -453,7 +461,7 @@ const decryptRaw = (enc) => {
     }
     if (!enc.startsWith('enc:')) return buf.toString();
     // In the app every saved key was decrypted by init; this is the fallback before init and in the CLI.
-    if (safeStorage && !(process.platform === 'win32' && buf.subarray(0, 3).toString('ascii') === 'v10') && safeStorage.isEncryptionAvailable?.()) return safeStorage.decryptString(buf);
+    if (safeStorage && !(process.platform === 'win32' && buf.subarray(0, 3).toString('ascii') === 'v10') && (asyncKeyStore ?? (!safeStorage.isAsyncEncryptionAvailable && safeStorage.isEncryptionAvailable?.()))) return safeStorage.decryptString(buf);
     if (buf.subarray(0, 3).toString('ascii') === 'v10') {
       const masterKey = getOsCryptKey();
       if (!masterKey) return null;
@@ -479,6 +487,7 @@ function isValidProviderUrl(u) {
   }
 }
 
+const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeShown', 'updateDismissed', 'trustedSkillHashes', 'schedules']);
 const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', 'trustedSkillHashes']);
 const SETTABLE_KEYS = new Set([
   ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
@@ -492,15 +501,17 @@ const SETTABLE_KEYS = new Set([
   'autoEscalation',
 ]);
 
-function setSettings(patch, enc = {}) {
+function setSettings(patch, enc = {}, { internal = false } = {}) {
   const s = getSettingsRaw();
   const {
     apiKey, geminiKey, providerKeys,
-    apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p, trustedSkillHashes: _t,
+    apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p,
     ...rest
   } = patch || {};
+  if (!internal) delete rest.trustedSkillHashes;
   for (const [k, v] of Object.entries(rest)) {
-    if (!SETTABLE_KEYS.has(k)) {
+    const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
+    if (!allowed) {
       throw new Error(`Disallowed or unknown setting key: "${k}"`);
     }
     if (typeof DEFAULTS[k] === 'boolean' && typeof v !== 'boolean') {
@@ -587,9 +598,25 @@ function getProviderKey(id) {
   }
   return null;
 }
+function isExistingDir(p) {
+  if (!p || typeof p !== 'string') return false;
+  try { return fs.existsSync(p) && fs.statSync(p).isDirectory(); } catch { return false; }
+}
+function pruneMissingProjects() {
+  const s = getSettingsRaw();
+  const prevRecent = Array.isArray(s.recentProjects) ? s.recentProjects : [];
+  const nextRecent = prevRecent.filter(isExistingDir);
+  let nextLast = s.lastProject;
+  if (nextLast && !isExistingDir(nextLast)) nextLast = nextRecent[0] || null;
+  if (nextRecent.length !== prevRecent.length || nextLast !== s.lastProject) {
+    s.recentProjects = nextRecent;
+    s.lastProject = nextLast;
+    writeSettingsFile(s);
+  }
+}
 function addRecentProject(p) {
   const s = getSettingsRaw();
-  s.recentProjects = [p, ...s.recentProjects.filter((x) => x !== p)].slice(0, 8);
+  s.recentProjects = [p, ...s.recentProjects.filter((x) => x !== p && isExistingDir(x))].slice(0, 8);
   s.lastProject = p;
   writeSettingsFile(s);
 }
@@ -783,6 +810,7 @@ function deleteSession(id) {
   if (idx.entries[path.basename(sessionFile(id))]) { delete idx.entries[path.basename(sessionFile(id))]; writeIndexSoon(); }
 }
 function listSessions() {
+  pruneMissingProjects();
   let files = [];
   try { files = fs.readdirSync(sessionsDir()).filter((f) => f.endsWith('.json') && f !== '_index.json'); } catch { return []; }
   const idx = readIndex();
@@ -797,7 +825,8 @@ function listSessions() {
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };
       changed = true;
     }
-    out.push(e.summary);
+    const projectExists = !e.summary?.projectDir || isExistingDir(e.summary.projectDir);
+    out.push({ ...e.summary, projectExists });
   }
   for (const f of Object.keys(idx.entries)) if (!files.includes(f)) { delete idx.entries[f]; changed = true; }
   if (changed) writeIndexSoon();

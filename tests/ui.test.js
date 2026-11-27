@@ -658,7 +658,7 @@ test('in a narrow window (sidebar and Settings menu hidden), Escape still closes
   } finally { await fitDesktop(); }
 });
 
-test('foreground/background split: sending a message mid-run backgrounds the running task, answers immediately, and notifies on completion', async () => {
+test('in-session mid-run reply: sending a message mid-run stays in the same session, answers immediately, and lets the running task finish', async () => {
   const http = require('node:http');
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
@@ -685,19 +685,21 @@ test('foreground/background split: sending a message mid-run backgrounds the run
       document.querySelector('#modelSel').value = 'ollama:fake:latest'; syncPills();
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
 
+    const initialSid = await win.evaluate(() => S.current);
+
     // Start a long task
     await win.fill('#input', 'Long running background task');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
 
-    // Send a new message mid-run -> backgrounds the long task and gets an immediate foreground answer
+    // Send a new message mid-run -> stays in the SAME session and gets an immediate inline answer
     await win.fill('#input', 'Quick foreground question');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
+    assert.equal(await win.evaluate(() => S.current), initialSid, 'stays in the same session without creating another session');
 
-    // Wait for the background job to finish and show its completion notification card
-    await win.waitForSelector('.bg-notify-card.bg-done', { state: 'visible', timeout: 15000 });
-    assert.match(await win.textContent('.bg-notify-card.bg-done .bg-notify-summary'), /Long background task finished cleanly/);
+    // Wait for the running job to finish in the same session
+    await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
   } finally {
     srv.close();
   }

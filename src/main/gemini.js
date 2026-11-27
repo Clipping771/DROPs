@@ -131,12 +131,15 @@ function markStallCooldown(model, ttlMs = STALL_COOLDOWN_MS, now = Date.now()) {
 
 // Streams one turn, falling back to another model if the first can't serve it.
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
-  let chain = [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
+  const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
+  let chain = budgetMs === 0 ? [opts.model] : [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
   if (once === streamOnce) {
     const fresh = chain.filter((m) => !isDailyExhausted(m) && !isStallCooledDown(m));
-    if (fresh.length) chain = fresh;
+    if (!fresh.length) {
+      throw Object.assign(new Error('All Gemini models are temporarily cooled down or daily-exhausted.'), { status: 429 });
+    }
+    chain = fresh;
   }
-  const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
   const startedAt = Date.now();
   let lastErr;
   for (let round = 0; round <= waits.length; round++) {

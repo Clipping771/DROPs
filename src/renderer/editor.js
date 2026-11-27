@@ -197,7 +197,7 @@ const Editor = (() => {
         btn.type = 'button';
         btn.title = i < parts.length - 1 ? 'Show in Files sidebar' : `Copy ${t.rel}`;
         btn.onclick = () => {
-          if (i < parts.length - 1) $('.rail button[data-view="files"]')?.click();
+          if (i < parts.length - 1) Panels.showSide?.('explorer');
           else { navigator.clipboard.writeText(t.rel); toast(`Copied ${t.rel}`); }
         };
         pathEl.appendChild(btn);
@@ -630,7 +630,18 @@ const Editor = (() => {
     for (const t of [...tabs]) await reloadFile(t.rel);
   }
   function setTheme(t) { theme = t; if (monaco) monaco.editor.setTheme(t === 'dark' ? 'drops-dark' : 'drops-light'); }
-  function closeAll(force = true) { [...tabs].forEach((t) => { close(t, force); }); }
+  function closeAll(force = true) {
+    if (!force && tabs.some((t) => t.dirty)) { [...tabs].forEach((t) => close(t, false)); return; }
+    active = null;
+    for (const t of tabs) {
+      try { t.model?.dispose?.(); } catch { /* ignore */ }
+      try { t.original?.dispose?.(); } catch { /* ignore */ }
+      try { t.modified?.dispose?.(); } catch { /* ignore */ }
+    }
+    tabs.length = 0;
+    renderTabs();
+    hide();
+  }
 
   function showAiReviewBar(prevFullText, deltaInfo) {
     $('#edAiReview')?.remove();

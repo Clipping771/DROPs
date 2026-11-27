@@ -425,6 +425,23 @@ class TaskManager {
       }
     }
 
+    if (isRunning && action === 'inline' && typeof this.deps.answerInline === 'function') {
+      try {
+        const inlineInfo = await this.deps.answerInline(sid, task.prompt, task.images, task.opts);
+        task.status = STATUS.COMPLETED;
+        task.completed_at = Date.now();
+        task.execution_metadata.inline = true;
+        this.saveTask(task);
+        return { task, queued: false, inline: true, replyId: inlineInfo?.replyId };
+      } catch (err) {
+        task.status = STATUS.FAILED;
+        task.error_info = String(err?.message || err);
+        task.completed_at = Date.now();
+        this.saveTask(task);
+        throw err;
+      }
+    }
+
     if (isRunning && action === 'split' && typeof this.deps.detachToBackground === 'function') {
       const splitInfo = await this.deps.detachToBackground(sid);
       this.startTask(task);
@@ -498,15 +515,16 @@ class TaskManager {
     this.notifySession(sid, 'task-started', { task_id: taskId, title: task.title });
 
     const runPromise = (async () => {
-      const agent = this.deps.getAgent?.(sid);
-      if (!agent) {
-        throw new Error(`Session ${sid} not found.`);
-      }
-
-      // Associate task with agent for process tracking & safety
-      agent._currentTaskId = taskId;
-
+      let agent = null;
       try {
+        agent = this.deps.getAgent?.(sid);
+        if (!agent) {
+          throw new Error(`Session ${sid} not found.`);
+        }
+
+        // Associate task with agent for process tracking & safety
+        agent._currentTaskId = taskId;
+
         await agent.send(task.prompt, task.opts, task.images || [], {
           signal: abort.signal,
           abortController: abort, // so agent.stop() works for a task-run turn too
@@ -540,7 +558,7 @@ class TaskManager {
         this.emitTaskEvent(taskId, task.status, { task_id: taskId, error: task.error_info });
       } finally {
         const curSid = task.session_id;
-        if (agent._currentTaskId === taskId) agent._currentTaskId = null;
+        if (agent && agent._currentTaskId === taskId) agent._currentTaskId = null;
         this.activeTasks.delete(taskId);
         let summary = '';
         try {
@@ -557,16 +575,18 @@ class TaskManager {
           task.summary = summary;
           if (task.isBackground && agent?.data) agent.data.backgroundSummary = summary;
         }
-        this.saveTask(task);
-        this.notifySession(curSid, 'task-ended', {
-          task_id: taskId,
-          session_id: curSid,
-          status: task.status,
-          error: task.error_info,
-          isBackground: !!task.isBackground,
-          title: task.title,
-          summary,
-        });
+        try {
+          this.saveTask(task);
+          this.notifySession(curSid, 'task-ended', {
+            task_id: taskId,
+            session_id: curSid,
+            status: task.status,
+            error: task.error_info,
+            isBackground: !!task.isBackground,
+            title: task.title,
+            summary,
+          });
+        } catch { /* ensure queue always drains */ }
 
         // Process next item in queue for this session
         this.drainQueue(curSid);
