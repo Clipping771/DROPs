@@ -187,6 +187,8 @@ test('Step 3: Live mini app + Sentry error collector + Redis-style TTL flag stor
   assert.equal(healedRes.status, 200);
   const body = await healedRes.json();
   assert.equal(body.total, 0);
+  assert.equal(reqErrors, 1);
+  assert.ok(reqTotal >= 2);
 
   // Promote canary to healed & confirm postmortem .md written
   const finalCheck = heal.checkCanaryHealth(appDir, inc.id, { errorRate: 0, baselineErrorRate: 0, promoteFull: true });

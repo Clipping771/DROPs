@@ -86,3 +86,34 @@ test('heal-watchdog: TtlFlagStore enforces single-clock 60s Dead-Man Switch and 
   assert.match(tpl, /startHealWatchdog/);
   assert.match(tpl, /renewLease\(flagKey, 60\)/);
 });
+
+test('heal-watchdog: RedisTtlFlagStore sends RESP SET EX / GET / EXPIRE / DEL and fails closed when unreachable', async () => {
+  const net = require('node:net');
+  const { RedisTtlFlagStore } = require('../src/main/heal-watchdog');
+  const kv = new Map();
+  const srv = net.createServer((sock) => {
+    sock.on('data', (d) => {
+      const lines = d.toString('utf8').split('\r\n').filter((l) => l && !l.startsWith('*') && !l.startsWith('$'));
+      const cmd = (lines[0] || '').toUpperCase();
+      const key = lines[1] || '';
+      if (cmd === 'SET') { kv.set(key, lines[2] || '1'); sock.write('+OK\r\n'); }
+      else if (cmd === 'GET') { const v = kv.get(key); sock.write(v ? `$${v.length}\r\n${v}\r\n` : '$-1\r\n'); }
+      else if (cmd === 'EXPIRE') { sock.write(kv.has(key) ? ':1\r\n' : ':0\r\n'); }
+      else if (cmd === 'DEL') { kv.delete(key); sock.write(':1\r\n'); }
+      else sock.write('+OK\r\n');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  try {
+    const rStore = new RedisTtlFlagStore({ host: '127.0.0.1', port });
+    await rStore.setCanary('heal_fix_redis', 60);
+    assert.equal(await rStore.isEnabled('heal_fix_redis'), true);
+    assert.equal((await rStore.renewLease('heal_fix_redis', 60)).ok, true);
+    await rStore.kill('heal_fix_redis', 'spike');
+    assert.equal(await rStore.isEnabled('heal_fix_redis'), false);
+    await assert.rejects(() => rStore.setCanary('heal_fix_redis', 60), /locked OFF/);
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});

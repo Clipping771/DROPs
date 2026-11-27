@@ -70,6 +70,72 @@ class TtlFlagStore {
 }
 
 /**
+ * Zero-dependency Redis RESP TTL Flag Store adapter (`SET key 1 EX ttl`, `GET key`, `DEL key`).
+ * Uses Redis's own single-clock relative TTL for fail-closed Dead-Man's Switch across hosts.
+ */
+class RedisTtlFlagStore {
+  constructor({ host = '127.0.0.1', port = 6379, timeoutMs = 2000 } = {}) {
+    this.host = host;
+    this.port = port;
+    this.timeoutMs = timeoutMs;
+  }
+
+  _cmd(args) {
+    const net = require('net');
+    const payload = `*${args.length}\r\n` + args.map((a) => {
+      const s = String(a);
+      return `$${Buffer.byteLength(s)}\r\n${s}\r\n`;
+    }).join('');
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection({ host: this.host, port: this.port });
+      let buf = '';
+      const timer = setTimeout(() => { sock.destroy(); reject(new Error('Redis timeout')); }, this.timeoutMs);
+      sock.on('connect', () => sock.write(payload));
+      sock.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        if (buf.includes('\r\n')) {
+          clearTimeout(timer);
+          sock.end();
+          resolve(buf.trim());
+        }
+      });
+      sock.on('error', (err) => { clearTimeout(timer); reject(err); });
+    });
+  }
+
+  async setCanary(key, ttlSec = 60) {
+    const locked = await this._cmd(['GET', `${key}:locked`]).catch(() => '');
+    if (locked.includes('\n1')) throw new Error(`Flag "${key}" was rolled back and is locked OFF until human approval.`);
+    const sec = Math.max(5, Math.min(300, Number(ttlSec) || 60));
+    await this._cmd(['SET', String(key), '1', 'EX', String(sec)]);
+    return { key, enabled: true, ttlSec: sec };
+  }
+
+  async renewLease(key, ttlSec = 60) {
+    const cur = await this.isEnabled(key);
+    if (!cur) return { ok: false, enabled: false };
+    const sec = Math.max(5, Math.min(300, Number(ttlSec) || 60));
+    await this._cmd(['EXPIRE', String(key), String(sec)]);
+    return { ok: true, enabled: true };
+  }
+
+  async kill(key, reason = 'rollback_triggered') {
+    await this._cmd(['DEL', String(key)]);
+    await this._cmd(['SET', `${key}:locked`, '1', 'EX', '86400']);
+    return { key, enabled: false, lockedOff: true, reason };
+  }
+
+  async isEnabled(key) {
+    try {
+      const res = await this._cmd(['GET', String(key)]);
+      return res.includes('\n1');
+    } catch {
+      return false; // fail closed if Redis is unreachable
+    }
+  }
+}
+
+/**
  * Generates a drop-in server/edge watchdog module so canary health monitoring & 60s TTL lease
  * renewal run autonomously on the target app host even when the developer's laptop is closed.
  * @param {{ flagKey?: string, healthPath?: string, pollMs?: number, ttlSec?: number }} [opts]
@@ -110,4 +176,4 @@ module.exports = { startHealWatchdog };
 `;
 }
 
-module.exports = { TtlFlagStore, generateWatchdogTemplate };
+module.exports = { TtlFlagStore, RedisTtlFlagStore, generateWatchdogTemplate };
