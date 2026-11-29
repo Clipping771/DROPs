@@ -109,6 +109,8 @@
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', it.id === activeId ? 'true' : 'false');
       b.dataset.seg = it.id;
+      b.title = it.label;
+      b.setAttribute('aria-label', it.label);
       b.innerHTML = `${it.icon ? outlineIcon(it.icon, 16) : ''}<span></span>`;
       b.querySelector('span').textContent = it.label;
       b.onclick = () => {

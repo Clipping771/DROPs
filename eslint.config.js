@@ -20,12 +20,33 @@ module.exports = [
   },
   {
     // The window's scripts are classic scripts that share top-level names with each other.
+    // Cross-file globals are listed explicitly so `no-undef` and `no-redeclare` catch real bugs.
     files: ['src/renderer/**/*.js', 'src/shared/**/*.js'],
     languageOptions: {
       sourceType: 'script',
-      globals: { ...globals.browser, ...globals.node, marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', api: 'readonly' },
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+        marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', importScripts: 'readonly',
+        // Cross-file renderer globals (app.js, boot.js, components.js, editor.js, i18n.js, icons.js, panels.js, settings-ui.js)
+        $: 'readonly', $$: 'readonly', h: 'readonly', S: 'readonly', api: 'readonly', esc: 'readonly', toast: 'readonly', confirmBox: 'readonly', trapFocus: 'readonly', clickable: 'readonly', labelControls: 'readonly',
+        icon: 'readonly', hydrateIcons: 'readonly', Editor: 'readonly', Panels: 'readonly', SettingsUI: 'readonly', I18n: 'readonly',
+        addAttachedFile: 'readonly', addImageFile: 'readonly', allSlash: 'readonly', applyAppearance: 'readonly', applySendKey: 'readonly', applyThemeAttr: 'readonly', autosize: 'readonly', baseName: 'readonly',
+        checkForUpdatesNow: 'readonly', closePop: 'readonly', compactNow: 'readonly', contextMax: 'readonly', currentOpts: 'readonly', currentView: 'readonly',
+        exportSession: 'readonly', fillModelSelect: 'readonly', fmtCost: 'readonly', fmtTok: 'readonly', importSession: 'readonly', insertAtCursor: 'readonly',
+        lessonsBox: 'readonly', loadCustomCommands: 'readonly', makeView: 'readonly', modelUsable: 'readonly', newSession: 'readonly', newWorktreeSession: 'readonly',
+        'ensureBrowserStageOpen': 'readonly', 'onBrowserStream': 'readonly', onEvent: 'readonly', openOptsMenu: 'readonly', 'updateBrowserFrameUi': 'readonly', openSession: 'readonly', openSplitPicker: 'readonly', persistOpts: 'readonly', pickProject: 'readonly', promptText: 'readonly',
+        reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', sendText: 'readonly', sendWithCtrl: 'readonly',
+        setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly',
+        showCurrent: 'readonly', syncPills: 'readonly', taskMark: 'readonly', timeAgo: 'readonly', toggleInspector: 'readonly', toggleTheme: 'readonly',
+        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly',
+      },
     },
-    rules: { 'no-undef': 'off', 'no-unused-vars': 'off', 'no-redeclare': 'off' },
+    rules: {
+      'no-undef': 'error',
+      'no-redeclare': ['error', { builtinGlobals: false }],
+      'no-unused-vars': 'off',
+    },
   },
   {
     // These pass functions to a web page (page.evaluate), where browser names exist.

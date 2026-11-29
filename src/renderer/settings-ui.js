@@ -171,7 +171,7 @@ window.SettingsUI = (() => {
             ${setItem('Message text size', 'Size of chat messages and the message box.', selectOf('setChatSize', [['small', 'Small'], ['default', 'Default'], ['large', 'Large']]))}
             ${setItem('Conversation width', 'Wide uses more of large screens.', selectOf('setChatWidth', [['default', 'Standard'], ['wide', 'Wide']]))}
             ${setItem('Density', 'Compact fits more rows in lists and tool output.', selectOf('setDensity', [['default', 'Comfortable'], ['compact', 'Compact']]))}
-            ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
+            ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['mono', 'Monochrome (White / Black)'], ['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
           </div>
         </section>
         <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Available everywhere in DROPs.</p>
@@ -289,7 +289,7 @@ window.SettingsUI = (() => {
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
-    val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'ocean');
+    val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'mono');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 

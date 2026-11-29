@@ -128,3 +128,56 @@ test('save_plan: a plan carried out (files changed, task finished) is not pinned
     assert.doesNotMatch(system(), /Active Implementation Plan/);
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
+
+test('save_plan: persists rationale and goalAlignment analysis in markdown and system prompt', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-analysis-'));
+  const { agent, data, system } = run(dir, 's-plan-analysis', [
+    {
+      tool: 'save_plan',
+      input: {
+        goal: 'Add JWT refresh rotation',
+        rationale: 'Prevents replay attacks from leaked refresh tokens compared to static long-lived tokens.',
+        goalAlignment: 'Meets all goals: token rotation, revocation on reuse, and backward-compatible login.',
+        architecture: 'Store token family ID in Redis with single-use flag.',
+        files: ['src/auth/refresh.ts'],
+        steps: ['Implement rotateRefreshToken in src/auth/refresh.ts'],
+        risks: ['Concurrent refresh race condition mitigated via atomic Redis swap'],
+        verification: 'npm test -- auth',
+      },
+    },
+    { text: 'Analyzed plan saved.' },
+    { text: 'Executed.' },
+  ], 'JWT plan');
+  try {
+    await agent.send('plan jwt refresh', { model: 'claude-opus-5-5', effort: 'low', mode: 'plan' });
+    assert.match(data.plan.markdown, /## Why This Plan \(Rationale & Trade-offs\)/);
+    assert.match(data.plan.markdown, /## Goal Alignment & Completeness Check/);
+    await agent.send('execute', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(system(), /Rationale: Prevents replay attacks/);
+    assert.match(system(), /Goal Alignment: Meets all goals/);
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});
+
+test('weak-model scaffolding: prunes overlapping tools, prefetches mentioned files, and highlights Current Focus Step', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-weak-scaffold-'));
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/demo.js'), 'function greet(name) {\n  return `hi ${name}`;\n}\n');
+  const { agent, system } = run(dir, 's-weak', [
+    { tool: 'save_plan', input: { goal: 'Update greet', files: ['src/demo.js'], steps: ['Change greeting'], verification: 'node -e "ok"' } },
+    { tool: 'todo_write', input: { todos: [{ content: 'Update greet in src/demo.js', status: 'in_progress' }] } },
+    { text: 'Ready.' },
+    { text: 'Checked.' },
+  ], 'Weak scaffold');
+  try {
+    const weakDefs = agent.toolDefs('gpt-4o-mini').map((d) => d.name);
+    assert.ok(weakDefs.includes('edit_file') && weakDefs.includes('read_file') && weakDefs.includes('save_plan'));
+    assert.ok(!weakDefs.includes('multi_edit') && !weakDefs.includes('apply_patch') && !weakDefs.includes('code_search'));
+
+    await agent.send('inspect src/demo.js', { model: 'gpt-4o-mini', effort: 'low', mode: 'yolo' });
+    assert.match(system(), /# Prefetched Context \(mentioned files\)/);
+    assert.match(system(), /function greet\(name\)/);
+
+    await agent.send('next step', { model: 'gpt-4o-mini', effort: 'low', mode: 'yolo' });
+    assert.match(system(), /Current Focus Step: Update greet in src\/demo\.js/);
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});

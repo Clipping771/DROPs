@@ -277,6 +277,7 @@ async function init() {
   new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) nameIconButtons(n); })
     .observe(document.body, { childList: true, subtree: true });
   api.onSchedule?.((ev) => { toast(`Scheduled task started: ${ev.name}`); Panels.renderSessions(); Panels.renderTasks(); });
+  api.onBit?.((ev) => Panels.onBitEvent?.(ev));
   api.onTheme((t) => applyThemeAttr(t));
   api.onMcp((st) => { S.mcp = st; Panels.renderStatus(); });
   api.mcpStatus().then((st) => { S.mcp = st; }).catch(() => {});
@@ -352,12 +353,41 @@ async function init() {
       }
     };
   })();
-  $('#stopBtn').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
+  $('#stopBtn').onclick = () => {
+    const v = currentView();
+    if (!v || v.stopping) return;
+    v.stopping = true;
+    $('#stopBtn').disabled = true;
+    if (v.busy) setWorking(v, true, 'Stopping');
+    api.stop(v.id);
+    setTimeout(() => { if (v.stopping) { v.stopping = false; if (currentView()?.id === v.id) $('#stopBtn').disabled = false; } }, 2500);
+  };
   $('#newSessionBtn').onclick = newSession;
   $('#newWorktreeBtn').onclick = newWorktreeSession;
   $('#projectBtn').onclick = pickProject;
   $('#branchBtn').onclick = () => Panels.showSide('scm');
   $('#paletteBtn').onclick = () => Panels.openPalette();
+  (() => {
+    const moreBtn = $('#moreMenuBtn');
+    const moreMenu = $('#moreMenu');
+    if (!moreBtn || !moreMenu) return;
+    const closeMore = () => { moreMenu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); };
+    moreBtn.onclick = (e) => {
+      e.stopPropagation();
+      const next = !moreMenu.hidden;
+      moreMenu.hidden = next;
+      moreBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
+    };
+    moreMenu.addEventListener('click', (e) => {
+      if (e.target.closest('button')) setTimeout(closeMore, 0);
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!moreMenu.hidden && !e.target.closest('#moreMenu, #moreMenuBtn')) closeMore();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !moreMenu.hidden) { e.stopPropagation(); closeMore(); }
+    }, true);
+  })();
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
   const goHome = async () => {
     document.body.classList.remove('menu-open', 'details-open');
@@ -401,6 +431,7 @@ async function init() {
   t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
   if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
   if ($('#topSettingsBtn')) $('#topSettingsBtn').onclick = () => Panels.openSettings();
+  if ($('#homeSettingsBtn')) $('#homeSettingsBtn').onclick = () => Panels.openSettings();
   if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { document.body.classList.remove('menu-open'); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();

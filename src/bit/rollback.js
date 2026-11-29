@@ -1,0 +1,154 @@
+// @ts-check
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+function isGitRepo(rootDir) {
+  return fs.existsSync(path.join(rootDir, '.git'));
+}
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/**
+ * Create an isolated git worktree on a bit/ branch.
+ * @param {string} rootDir
+ * @param {string} branchName
+ * @param {string} worktreeDir
+ */
+function createWorktree(rootDir, branchName, worktreeDir) {
+  if (!isGitRepo(rootDir)) throw new Error('Not a git repository');
+  fs.mkdirSync(path.dirname(worktreeDir), { recursive: true });
+  const baseHead = git(rootDir, ['rev-parse', 'HEAD']);
+  git(rootDir, ['worktree', 'add', '-b', branchName, worktreeDir, baseHead]);
+  return { baseHead, branchName, worktreeDir };
+}
+
+/**
+ * Independently read modified/untracked files inside a worktree.
+ * @param {string} worktreeDir
+ * @returns {string[]}
+ */
+function readWorktreeChangedFiles(worktreeDir) {
+  const out = git(worktreeDir, ['status', '--porcelain']);
+  if (!out) return [];
+  return out.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).trim().replace(/^"|"$/g, '').replace(/\\/g, '/'));
+}
+
+/**
+ * Discard a worktree and optionally delete its temporary branch.
+ * @param {string} rootDir
+ * @param {string} worktreeDir
+ * @param {string|null} [branchName]
+ */
+function discardWorktree(rootDir, worktreeDir, branchName = null) {
+  if (!isGitRepo(rootDir)) return;
+  try { git(rootDir, ['worktree', 'remove', '--force', worktreeDir]); } catch {
+    try { fs.rmSync(worktreeDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { git(rootDir, ['worktree', 'prune']); } catch { /* ignore */ }
+  }
+  if (branchName) {
+    try { git(rootDir, ['branch', '-D', branchName]); } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Snapshot files before non-git apply and restore byte-for-byte on rollback.
+ * @param {string} rootDir
+ * @param {string[]} relFiles
+ * @param {string} snapDir
+ */
+function snapshotFiles(rootDir, relFiles, snapDir) {
+  fs.mkdirSync(snapDir, { recursive: true });
+  const manifest = [];
+  for (const rel of relFiles) {
+    const abs = path.join(rootDir, rel);
+    const existed = fs.existsSync(abs);
+    const snapFile = path.join(snapDir, rel.replace(/[/\\]/g, '__'));
+    if (existed) fs.copyFileSync(abs, snapFile);
+    manifest.push({ rel, existed, snapFile: existed ? snapFile : null });
+  }
+  fs.writeFileSync(path.join(snapDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  return { snapDir, manifest, autoApplyAvailable: false };
+}
+
+function restoreSnapshot(rootDir, snapDir) {
+  const manifestPath = path.join(snapDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) throw new Error('Snapshot manifest missing');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  for (const item of manifest) {
+    const abs = path.join(rootDir, item.rel);
+    if (item.existed && item.snapFile && fs.existsSync(item.snapFile)) {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.copyFileSync(item.snapFile, abs);
+    } else if (!item.existed && fs.existsSync(abs)) {
+      fs.rmSync(abs, { force: true });
+    }
+  }
+  return { restored: manifest.length };
+}
+
+/**
+ * Prepare rollback handle before applying a change.
+ * @param {{ rootDir: string, relFiles?: string[], snapDir?: string, branchName?: string }} opts
+ */
+async function prepareRollback(opts) {
+  if (isGitRepo(opts.rootDir)) {
+    const head = git(opts.rootDir, ['rev-parse', 'HEAD']);
+    return { kind: 'git', head, branchName: opts.branchName || null, ready: true };
+  }
+  const snap = snapshotFiles(opts.rootDir, opts.relFiles || [], opts.snapDir || path.join(opts.rootDir, '.bit', 'snapshots', String(Date.now())));
+  return { kind: 'snapshot', ...snap, ready: true };
+}
+
+/**
+ * Execute rollback using prepared handle.
+ * @param {{ rootDir: string, handle: any, worktreeDir?: string }} opts
+ */
+async function executeRollback({ rootDir, handle, worktreeDir }) {
+  if (!handle) throw new Error('Rollback handle required');
+  if (handle.kind === 'git') {
+    if (worktreeDir) discardWorktree(rootDir, worktreeDir, handle.branchName);
+    if (handle.commitSha) {
+      git(rootDir, ['revert', '--no-edit', handle.commitSha]);
+    } else if (!worktreeDir && handle.head) {
+      git(rootDir, ['reset', '--hard', handle.head]);
+    }
+    return { rolledBack: true, kind: 'git' };
+  }
+  restoreSnapshot(rootDir, handle.snapDir);
+  return { rolledBack: true, kind: 'snapshot' };
+}
+
+/**
+ * Chaos recovery: clean up any leftover incomplete worktrees from an interrupted pass.
+ * @param {string} rootDir
+ * @param {string} worktreesRoot
+ */
+function recoverIncompleteWorktrees(rootDir, worktreesRoot) {
+  if (!fs.existsSync(worktreesRoot)) return [];
+  const entries = fs.readdirSync(worktreesRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
+  const recovered = [];
+  for (const ent of entries) {
+    const wtDir = path.join(worktreesRoot, ent.name);
+    discardWorktree(rootDir, wtDir, `bit/${ent.name}`);
+    recovered.push(ent.name);
+  }
+  return recovered;
+}
+
+module.exports = {
+  isGitRepo,
+  git,
+  createWorktree,
+  readWorktreeChangedFiles,
+  discardWorktree,
+  snapshotFiles,
+  restoreSnapshot,
+  prepareRollback,
+  executeRollback,
+  recoverIncompleteWorktrees,
+};

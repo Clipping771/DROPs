@@ -13,6 +13,8 @@ function pwLoad() {
 const IDLE_MS = 10 * 60_000;
 const ACTION_TIMEOUT = 10_000;
 const MAX_BROWSER_EVENTS = 200;
+let errorSink = null;
+function setErrorSink(fn) { errorSink = typeof fn === 'function' ? fn : null; }
 const isErrorUrl = (url) => /^chrome-error:|^about:blank$/i.test(String(url || '').trim());
 
 // ---- which addresses the browser may reach ----
@@ -230,6 +232,9 @@ class BrowserSession {
   pushEvent(msg) {
     this.events.push(msg);
     while (this.events.length > MAX_BROWSER_EVENTS) this.events.shift();
+    if (errorSink && !/^dialog\b/i.test(msg)) {
+      try { errorSink(this.key, msg); } catch { /* ignore */ }
+    }
   }
 
   /** Listens to a page's console, errors, requests and dialogs (browser pages and app windows alike). */
@@ -388,7 +393,7 @@ async function snapshot(page, s, { full = false } = {}) {
       return (el.getAttribute('aria-label') || (l && l.textContent) || el.getAttribute('placeholder') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     };
     const items = [];
-    for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')) {
+    for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')])) {
       if (!visible(el) || items.length >= 70) continue;
       const tag = el.tagName.toLowerCase();
       const tid = el.getAttribute('data-testid');
@@ -402,7 +407,7 @@ async function snapshot(page, s, { full = false } = {}) {
       if (tag === 'select') d += ` options=[${[...el.options].slice(0, 8).map((o) => o.textContent.trim()).join(' | ')}]`;
       items.push(d);
     }
-    const alerts = [...document.querySelectorAll('[role="alert"], .error, [data-testid*="error"]')].filter(visible).map((e) => e.innerText.trim()).filter(Boolean).slice(0, 5);
+    const alerts = [...document.querySelectorAll('[role="alert"], .error, [data-testid*="error"]')].filter(visible).map((e) => /** @type {any} */ (e).innerText.trim()).filter(Boolean).slice(0, 5);
     // A test id rendered in two different places (e.g. a desktop and a mobile menu, one hidden) breaks
     // automated tests that expect one element. Repeats inside one list (rows) are normal.
     const byId = new Map();
@@ -414,7 +419,7 @@ async function snapshot(page, s, { full = false } = {}) {
     const layoutIssues = [];
     if (document.documentElement.scrollWidth > window.innerWidth + 1) layoutIssues.push('the page scrolls sideways at this width');
     const boxes = [];
-    for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"]')) {
+    for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"]')])) {
       if (!visible(el) || boxes.length >= 60) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4) continue;
@@ -453,12 +458,12 @@ async function snapshot(page, s, { full = false } = {}) {
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
-async function act(key, input, { mapUrl = (u) => u, signal } = {}) {
+async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
   if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
   return s.withLock(() => actInner(s, input, { mapUrl, signal }));
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal } = {}) {
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
@@ -585,7 +590,7 @@ async function fingerprint(page) {
   try {
     return page.url() + '|' + (await page.evaluate(() => {
       if (!document.body) return '';
-      const vals = [...document.querySelectorAll('input,select,textarea')].map((e) => (e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value)).join('\x1f');
+      const vals = /** @type {any[]} */ ([...document.querySelectorAll('input,select,textarea')]).map((e) => (e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value)).join('\x1f');
       return document.body.innerText + '|' + vals + '|' + document.querySelectorAll('[role="dialog"],dialog[open]').length;
     }));
   } catch { return page.url(); }
@@ -710,4 +715,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setColorScheme, streamControl, previewSync };
+module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync };

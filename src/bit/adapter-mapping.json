@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "verified": true,
+  "capturedFrom": "src/cli.js --help",
+  "operations": {
+    "observe": {
+      "status": "report-only",
+      "proposedCommand": null,
+      "proposedArgs": [],
+      "fallback": "report-only"
+    },
+    "propose-fix": {
+      "status": "mapped",
+      "proposedCommand": "node",
+      "proposedArgs": ["src/cli.js", "-p", "{worktree}", "--mode", "yolo", "--json", "--timeout", "{timeoutSeconds}", "{task}"],
+      "fallback": "report-only"
+    },
+    "verify": {
+      "status": "host-test-runner",
+      "proposedCommand": null,
+      "proposedArgs": [],
+      "fallback": "host-test-runner"
+    },
+    "apply": {
+      "status": "git-worktree-merge-after-approval",
+      "proposedCommand": null,
+      "proposedArgs": [],
+      "fallback": "git-worktree-merge-after-approval"
+    },
+    "rollback": {
+      "status": "git-revert",
+      "proposedCommand": null,
+      "proposedArgs": [],
+      "fallback": "git-revert"
+    }
+  }
+}

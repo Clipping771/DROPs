@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 
 class AsyncTaskQueue extends EventEmitter {
-  constructor({ concurrency = 1, runner } = {}) {
+  constructor({ concurrency = 1, runner = undefined } = {}) {
     super();
     this.concurrency = Math.max(1, Number(concurrency) || 1);
     this.runner = runner;
@@ -14,7 +14,7 @@ class AsyncTaskQueue extends EventEmitter {
     this.active = 0;
   }
 
-  enqueue({ projectDir, prompt, model = 'auto', effort = 'high', branch = null } = {}) {
+  enqueue({ projectDir = '', prompt = '', model = 'auto', effort = 'high', branch = null } = {}) {
     if (!projectDir || !prompt) throw new Error('projectDir and prompt are required.');
     const id = crypto.randomUUID().slice(0, 8);
     const job = {

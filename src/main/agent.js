@@ -46,7 +46,7 @@ const SUMMARY_PREFIX = '[Context summary of the earlier conversation — older m
 const IN_TURN_KEEP = 6;
 const IN_TURN_MIN_MESSAGES = 16;
 
-const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF } = require('./agent-defs');
+const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
 
 // Every request resends the whole history, so only the newest few images a tool read stay in it;
 // older ones become a short note (the agent can read the file again if it needs to).
@@ -80,6 +80,47 @@ function normalizeLockRoot(projectDir) {
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
 const isCodeAutoMode = (mode) => mode === 'auto-edit' || mode === 'code';
+const isCompactOrWeakModel = (model, ctxWin = 200_000) => Boolean(model) && (
+  providers.providerOf(model) === 'ollama'
+  || String(model).startsWith('lmstudio:')
+  || ctxWin <= 32_768
+  || /\b(mini|nano|haiku|flash|lite|small|3b|7b|8b|14b)\b/i.test(String(model))
+);
+
+/** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */
+function prefetchMentionedFiles(root, query) {
+  if (!root || !query) return '';
+  const matches = [...new Set(String(query).match(/(?:^|[\s`"'(])([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,8})(?=$|[\s`"'),.:;!?])/g) || [])]
+    .map((m) => m.replace(/^[\s`"'(]+/, ''))
+    .slice(0, 2);
+  const blocks = [];
+  for (const rel of matches) {
+    try {
+      const abs = tools.resolveInRoot(root, rel);
+      const st = fs.statSync(abs);
+      if (!st.isFile() || st.size === 0 || st.size > 32768) continue;
+      const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/).slice(0, 50);
+      const body = lines.map((l, idx) => `${idx + 1}\t${l}`).join('\n').slice(0, 1200);
+      blocks.push(`### ${rel}\n\`\`\`\n${body}\n\`\`\``);
+    } catch { /* ignore non-existent or out-of-root paths */ }
+  }
+  return blocks.length ? `# Prefetched Context (mentioned files)\n${blocks.join('\n\n')}` : '';
+}
+
+/** Read a short ±5-line code snippet around a failing file:line frame for immediate error context. */
+function readFrameSnippet(root, frame) {
+  const m = String(frame || '').match(/^(.+?):(\d+)(?::\d+)?$/);
+  if (!root || !m) return '';
+  try {
+    const abs = tools.resolveInRoot(root, m[1]);
+    const lineNo = Math.max(1, Number(m[2]));
+    const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+    const from = Math.max(0, lineNo - 6);
+    const to = Math.min(lines.length, lineNo + 5);
+    const snippet = lines.slice(from, to).map((l, idx) => `${from + idx + 1}${from + idx + 1 === lineNo ? ' >' : '  '}\t${l}`).join('\n');
+    return snippet ? `\n[DROPs] Code around ${m[1]}:${lineNo}:\n${snippet.slice(0, 700)}` : '';
+  } catch { return ''; }
+}
 
 function planHash(plan) {
   if (!plan || typeof plan !== 'object') return '';
@@ -327,8 +368,9 @@ class AgentSession {
     const root = this.data.projectDir;
     const day = new Date().toISOString().slice(0, 10);
     const profile = ctxEngine.projectProfile(root);
-    const isOllama = providers.providerOf(model) === 'ollama';
-    const map = ctxEngine.repoMap(root, isOllama ? 4000 : 14000, query);
+    const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
+    const isWeak = isCompactOrWeakModel(model, ctxWin);
+    const map = ctxEngine.repoMap(root, isWeak ? 4000 : 14000, query);
     const proj = readProjectInstructions(root);
     const gem = providers.providerOf(model) !== 'anthropic';
     const sandbox = this.procs.sandbox;
@@ -340,17 +382,35 @@ class AgentSession {
         ? `\`shell\` runs ${host.label} on ${osName} (use $env:VAR, ';' to chain, check $LASTEXITCODE${host.label.includes('5.1') ? '; no && / || in Windows PowerShell 5.1' : ''}).`
         : `\`shell\` runs ${host.label} on ${osName} (POSIX syntax).`;
     const mcp = this.deps.mcp?.status().filter((x) => x.status === 'connected') || [];
+    const recentProjs = (s.recentProjects || []).filter((p) => p && p !== root).slice(0, 6);
+    let siblingDirs = [];
+    try {
+      const parent = path.dirname(root);
+      if (parent && parent !== root) {
+        siblingDirs = fs.readdirSync(parent, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && !e.name.startsWith('.') && path.join(parent, e.name) !== root)
+          .slice(0, 8)
+          .map((e) => `${e.name} (${path.join(parent, e.name)})`);
+      }
+    } catch { /* ignore */ }
     const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);
     return [
       `You are DROPs, an elite autonomous software engineer working inside the user's project. You plan, read and search code, edit files, run commands, and verify your work end to end. You are precise, fast, and honest about what you did and did not verify.`,
-      `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Project root: ${root} (file tools take paths relative to it and cannot leave it)\n- Today: ${day}\n- Model: ${model}`,
+      `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Active project: ${path.basename(root)} (${root}) — file tools take paths relative to it and cannot leave it${recentProjs.length ? `\n- Other recent projects in DROPs: ${recentProjs.map((p) => `${path.basename(p)} (${p})`).join(', ')}` : ''}${siblingDirs.length ? `\n- Sibling folders next to active project: ${siblingDirs.join(', ')}` : ''}\n- Today: ${day}\n- Model: ${model}`,
       this.skillsSection(),
       mcp.length ? `# Connected MCP servers\n${mcp.map((m) => `- ${m.name}: tools ${m.tools.map((t) => '`' + t + '`').join(', ')} (exposed as mcp__${m.name}__<tool>)`).join('\n')}` : '',
       lang ? `# Language\nWrite all explanations, progress notes and the final report in ${lang}. Keep code, identifiers, file paths, commands and error messages in their original form.`
         : `# Language\nReply in the language AND the writing system of the user's latest message: English → English; Bangla, Hindi or Urdu typed in Latin letters (e.g. "kaj koro", "kya hai") → the same, in Latin letters; Bangla script → Bangla script; Devanagari → Devanagari; Arabic script → Arabic script; any other language → that language. Never switch writing systems inside an answer. Keep code, file names, commands and error messages as they are.`,
       s.explainMode ? `# Teaching mode is ON\nThe user is learning. After each meaningful change, explain briefly and plainly: what you changed, why it was needed, and the concept behind it (1-3 sentences, no jargon without a short definition). In the final report, add a "What you can learn from this" section with 2-4 bullet points.` : '',
       `# Project profile (auto-detected)\n${profile.text}${profile.verify.length ? `\n- Likely verification commands: ${profile.verify.map((v) => '`' + v + '`').join(', ')}` : ''}`,
-      `# Operating procedure
+      isWeak
+        ? `# Operating procedure
+1. Read target files first with \`read_file\` / \`grep\` before editing.
+2. For multi-step work, make a \`todo_write\` list and finish one step at a time.
+3. Implement completely (no TODOs or stubs). Use \`edit_file\` for existing files, \`write_file\` for new files.
+4. Always run tests/typecheck/build via \`shell\` after your final edit and fix any errors before replying.
+5. Never claim checks pass unless you ran them.`
+        : `# Operating procedure
 1. Understand first: locate relevant code with grep/glob/read_file before editing. Use \`impact\` before changing shared APIs/schemas, and \`task\` for parallel codebase searches.
 2. Plan thoroughly: for multi-step or full-app builds, write a complete \`todo_write\` plan covering every module, route, schema, UI view, and check, and call \`save_plan\` so it survives compaction. Mark steps \`completed\` only when actually implemented and verified.
 3. Build completely, never shortcuts: implement EVERY requested feature end-to-end with real business logic, persistence/API wiring, error handling, and polished UI. NEVER leave placeholders, stub handlers, mock/hardcoded data, or half-built pages ("// TODO", "coming soon").
@@ -359,20 +419,27 @@ class AgentSession {
 6. Batch independent read-only calls in parallel. Never run destructive/irreversible actions unless explicitly asked. Never claim checks pass unless you ran them.`,
       `# How to talk to the user
 - Before a batch of tool calls, write one brief line (under 15 words) stating what you are checking or changing (skip for trivial follow-ups).
-- Final answer: lead with the outcome in 1-2 plain sentences, then concise bullets only if useful (\`path:line\`, verification command & result, any caveats). No filler, no repeating the question, no internal IDs/ports unless needed.
-- Answer direct questions first, explain after. In turns that edited files or ran commands, call \`wrap_up\` at the end with 2-3 logical next-step buttons, then write your final message.`,
-      `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.`,
+- Final answer: lead with the outcome in 1-2 crisp sentences, then use clean, scannable Markdown — short \`###\` headings, **bold lead-ins**, nested bullets, and \`---\` dividers for multi-part explanations.
+- Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
+- Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
+      `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
+- Bit maintainer: after building a new app from scratch, you may offer \`install_bit\` (never install it automatically; it always asks the user for explicit approval).
+- Search scope: Always use \`grep\`/\`glob\` inside the active project first. Do NOT run full-drive/AppData recursive searches or query personal browser history/profiles unless truly necessary (they require explicit user approval). If the user asks about a different app (e.g. "Hisab") that is NOT in the active project, tell the user which project is currently open (${path.basename(root)}) and point out the matching recent/sibling project folder so they can switch to it.`,
       isPlanMode(this.data.mode)
-        ? `# PLAN MODE IS ON\nFirst inspect the relevant files and call sites with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`). Then call \`save_plan\` with a concrete, senior-engineer plan: \`goal\`, \`architecture\` (state/data flow & design choices), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\`, and exact \`verification\` checks. Do not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
+        ? `# PLAN MODE IS ON\nPerform a thorough, senior-engineer analysis before proposing changes:\n1. Inspect relevant files, call sites, and dependencies with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`).\n2. Analyze WHY this plan is needed (\`rationale\`: root problem, alternatives considered, and trade-offs) and verify WHETHER it meets every user goal (\`goalAlignment\`: requirement-by-requirement coverage, gaps, and acceptance criteria).\n3. Call \`save_plan\` with a well-organized plan containing: \`goal\`, \`rationale\`, \`goalAlignment\`, \`architecture\` (state/data flow, contracts, and impact), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\` with mitigations, and exact \`verification\` checks.\nDo not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
         : isReviewMode(this.data.mode)
           ? `# REVIEW MODE IS ON\nYou are in read-only code review mode. Inspect files, search code, and run non-destructive read/test checks, then provide a structured review with findings, severity, and file/line references. Do NOT modify, write, or delete any files.`
           : ((this.data.mode === 'spec' || (this.settings().specFirst && !this.data.specApproved))
-            ? `# SPEC-FIRST WORKFLOW IS ON\nBefore modifying any file or running state-changing commands, inspect the codebase with read-only tools and call \`save_plan\` with a complete specification (\`goal\`, \`architecture\`, \`files\`, \`steps\`, \`risks\`, \`verification\`). File edits are blocked until the user approves the specification.`
+            ? `# SPEC-FIRST WORKFLOW IS ON\nBefore modifying any file or running state-changing commands, inspect the codebase with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`) and call \`save_plan\` with a complete, analyzed specification (\`goal\`, \`rationale\`, \`goalAlignment\`, \`architecture\`, \`files\`, \`steps\`, \`risks\`, \`verification\`). File edits are blocked until the user approves the specification.`
             : ''),
       s.customInstructions ? `# User's global instructions\n${s.customInstructions}` : '',
       proj ? `# Project instructions (DROPs.md etc.)\n${proj}` : '',
       progressSection(root, this.data.id),
-      this.data.plan ? `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}` : '',
+      this.data.plan ? (() => {
+        const activeTodo = (this.data.todos || []).find((t) => t.status === 'in_progress') || (this.data.todos || []).find((t) => t.status === 'pending');
+        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
+      })() : '',
+      prefetchMentionedFiles(root, query),
       s.lessons !== false ? (() => {
         const ctx = { projectDir: root, query };
         this._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
@@ -386,15 +453,18 @@ class AgentSession {
   toolDefs(model) {
     const s = this.settings?.() || {};
     const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
-    const compactMode = Boolean(model) && (providers.providerOf(model) === 'ollama' || String(model).startsWith('lmstudio:') || ctxWin <= 32_768);
+    const compactMode = isCompactOrWeakModel(model, ctxWin);
     const usedTools = new Set();
     for (const m of this.data.messages) {
       if (Array.isArray(m.content)) {
         for (const b of m.content) if (b.type === 'tool_use' && b.name) usedTools.add(b.name);
       }
     }
-    const omitInCompact = new Set(['computer', 'app', 'generate_image', 'mark_chapter', 'schedule', 'swarm', 'run_workflow']);
-    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    const omitInCompact = new Set([
+      'computer', 'app', 'generate_image', 'mark_chapter', 'schedule', 'swarm', 'run_workflow',
+      'multi_edit', 'apply_patch', 'code_search', 'lsp_query', 'find_breaking_changes', 'generate_wiki', 'verify_build', 'install_bit',
+    ]);
+    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
     if (compactMode) {
       defs = defs.filter((d) => !omitInCompact.has(d.name) || usedTools.has(d.name));
     }
@@ -413,12 +483,12 @@ class AgentSession {
     };
     return defs.map((d) => {
       const props = d.input_schema?.properties;
-      if (!props) return { ...d, description: clip(d.description, 140) };
+      if (!props) return { ...d, description: clip(d.description, 240) };
       const compactProps = {};
       for (const [k, v] of Object.entries(props)) {
-        compactProps[k] = v?.description ? { ...v, description: clip(v.description, 80) } : v;
+        compactProps[k] = v?.description ? { ...v, description: clip(v.description, 120) } : v;
       }
-      return { ...d, description: clip(d.description, 140), input_schema: { ...d.input_schema, properties: compactProps } };
+      return { ...d, description: clip(d.description, 240), input_schema: { ...d.input_schema, properties: compactProps } };
     });
   }
 
@@ -571,6 +641,10 @@ class AgentSession {
     Object.assign(this.data, { model: opts.model, effort: opts.effort, mode: opts.mode });
     if (!this.data.title || this.data.title === 'New session') this.data.title = text.replace(/\s+/g, ' ').trim().slice(0, 64) || 'New session';
 
+    const corr = lessons.fromUserCorrection?.(text);
+    if (corr) {
+      try { lessons.add(corr, 'user', 'correction', { scope: 'project', projectDir: this.data.projectDir }); } catch { /* ignore */ }
+    }
     const mentioned = await this.expandMentions(text);
     const userBlocks = [...images, { type: 'text', text }];
     if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
@@ -583,7 +657,7 @@ class AgentSession {
       if (reqs.length) {
         this.data.requirements = mergeRequirements(this.data.requirements, reqs);
         if ((s.qaAgent === true || (s.qaAgent !== false && opts.mode === 'yolo')) && this.data.requirements.some((r) => !r.qa)) {
-          await this.writeQaChecks(reqs.doc, providers.criticModelFor(opts.model, s)).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+          await this.writeQaChecks(/** @type {any} */ (reqs).doc, providers.criticModelFor(opts.model, s)).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
         }
         this.emit('requirements', { requirements: this.data.requirements });
       }
@@ -790,7 +864,7 @@ class AgentSession {
           const hasText = message.content.some((b) => b.type === 'text' && b.text && b.text.trim());
           if ((uses.length || !hasText) && (run.maxTokenRetries || 0) < 2) {
             run.maxTokenRetries = (run.maxTokenRetries || 0) + 1;
-            opts = { ...opts, effort: 'low' };
+            opts = { ...opts, effort: run.maxTokenRetries >= 2 ? 'low' : 'medium' };
             const keep = message.content.filter((b) => b.type !== 'tool_use');
             this.data.messages.push({ role: 'assistant', content: keep.length ? keep : [{ type: 'text', text: '(hit token limit)' }] });
             const hint = uses.length
@@ -927,7 +1001,7 @@ class AgentSession {
             if (msg) {
               run.nudges++;
               run.lastNudgeReply = replyText.trim().toLowerCase();
-              if (run.nudges >= 2) run.escalate('verification guard still failing');
+              if (run.nudges >= 3) run.escalate('verification guard still failing');
               this.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }] });
               continue;
             }
@@ -962,7 +1036,7 @@ class AgentSession {
         const results = await this.runTools(uses, ctx, opts, run);
         if (run.fusion && !run.escalatedCrossFamily) {
           const exploreOnly = uses.length > 0 && uses.every((u) => tools.EXPLORE_TOOLS.has(u.name));
-          const phase = (run.debugMode || run.lastVerify === 'fail') ? 'debug' : (exploreOnly && !run.edited && !(run.errStreak > 0)) ? 'explore' : 'work';
+          const phase = (run.debugMode || run.lastVerify === 'fail') ? 'debug' : (exploreOnly && !run.edited && !(run.errStreak > 0) && (run.initialTier || 0) < 2) ? 'explore' : 'work';
           const phaseTier = phase === 'debug' ? 2 : Math.max(1, run.initialTier || 1);
           const nextModel = providers.selectFusionModel({
             phase, tier: phaseTier, currentModel: opts.model, triedModels: run.triedModels,
@@ -1107,7 +1181,12 @@ class AgentSession {
       }
     }
     if (this._injectedLessonTexts?.length && this.settings().lessons !== false) {
-      lessons.recordOutcome(this._injectedLessonTexts, { helped: !stoppedByUser && !this._turnHadContractOrToolError });
+      const curTurn = this.data.turns?.[this.data.turns.length - 1];
+      lessons.recordOutcome(this._injectedLessonTexts, {
+        helped: !stoppedByUser && !this._turnHadContractOrToolError,
+        errorText: curTurn?.error || '',
+        usedTools: [],
+      });
       this._injectedLessonTexts = [];
     }
     this._turnHadContractOrToolError = false;
@@ -1120,7 +1199,9 @@ class AgentSession {
     this.emit('status', { busy: false });
     this.emit('done', { aborted: stoppedByUser });
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
-    if (!stoppedByUser && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
+    const hadWrapUp = !!this._turnWrapUp;
+    this._turnWrapUp = false;
+    if (!stoppedByUser && !hadWrapUp && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
       const lastUser = [...(this.data.turns || [])].pop()?.text || '';
       const edited = Object.keys(this.data.changes || {}).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
       const isCleanup = /\b(delete|remove|wipe|clean\s*up|clear\s+all)\b/i.test(lastUser) && edited.length === 0;
@@ -1165,6 +1246,7 @@ class AgentSession {
       root: this.data.projectDir,
       turn,
       signal,
+      bitGuardrails: !!this.data.bitGuardrails,
       readFiles: this.readFiles,
       procs: this.procs,
       onTodos: (todos) => { this.data.todos = todos; this.emit('todos', { todos }); },
@@ -1324,7 +1406,7 @@ class AgentSession {
     if (u.name === 'swarm') return this.runSwarm(u, meta);
     if (u.name === 'run_workflow') return this.runWorkflow(u, meta, opts, ctx, run);
     if (u.name === 'generate_image') return this.runGenerateImage(u, meta, ctx);
-    if (u.name === 'wrap_up') return this.runWrapUp(u, meta);
+    if (u.name === 'wrap_up') return this.runWrapUp(u, meta, run);
     if (u.name === 'mark_chapter') {
       const title = String(u.input.title || '').trim().slice(0, 60) || 'Chapter';
       meta.summary = title; meta.status = 'done'; meta.output = 'Chapter marked.';
@@ -1357,6 +1439,8 @@ class AgentSession {
     if (u.name === 'save_plan') {
       const plan = {
         goal: String(u.input.goal || '').trim(),
+        rationale: String(u.input.rationale || '').trim(),
+        goalAlignment: String(u.input.goalAlignment || '').trim(),
         architecture: String(u.input.architecture || '').trim(),
         files: Array.isArray(u.input.files) ? u.input.files.map(String) : [],
         steps: Array.isArray(u.input.steps) ? u.input.steps.map(String) : [],
@@ -1366,6 +1450,8 @@ class AgentSession {
         updated: Date.now(),
       };
       const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal}`];
+      if (plan.rationale) mdSections.push(`## Why This Plan (Rationale & Trade-offs)\n${plan.rationale}`);
+      if (plan.goalAlignment) mdSections.push(`## Goal Alignment & Completeness Check\n${plan.goalAlignment}`);
       if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
       if (plan.files.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
       if (plan.steps.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
@@ -1396,6 +1482,43 @@ class AgentSession {
       meta.status = 'done'; meta.output = out;
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };
+    }
+    if (u.name === 'install_bit') {
+      meta.summary = 'Install Bit'; this.emit('tool-start', { id: u.id, name: 'install_bit', input: u.input, summary: meta.summary });
+      const mode = this.data.mode;
+      if (isPlanMode(mode) || isReviewMode(mode) || this.isSpecLocked()) {
+        return fail('Read-only / Spec-First mode blocks installing Bit.');
+      }
+      const r = await this.askPermission(
+        u,
+        { kind: 'install_bit', summary: 'Install Bit resident maintainer (src/bit/ + bit.config.json)' },
+        false,
+        'Installs Bit maintainer files into this project; requires explicit user approval'
+      );
+      if (r.decision === 'deny') {
+        meta.status = 'denied';
+        const msg = `The user denied installing Bit.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
+        meta.output = msg;
+        this.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+      }
+      this.emit('tool-running', { id: u.id });
+      try {
+        const profile = ctxEngine.projectProfile(this.data.projectDir);
+        const testCommand = String(u.input?.testCommand || profile.verify?.[0] || 'npm test');
+        const logFiles = Array.isArray(u.input?.logFiles) ? u.input.logFiles.map(String) : [];
+        const res = require('../bit/installer').installBitIntoProject(this.data.projectDir, {
+          approved: true,
+          testCommand,
+          logFiles,
+        });
+        const out = `Installed Bit in ${res.bitDir} (${res.createdConfig ? 'created bit.config.json' : 'kept existing bit.config.json'}).`;
+        meta.status = 'done'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: true, output: out });
+        return { type: 'tool_result', tool_use_id: u.id, content: out };
+      } catch (e) {
+        return fail(`Could not install Bit: ${e.message}`);
+      }
     }
     if (u.name === 'generate_wiki') {
       meta.summary = 'Codebase Wiki'; this.emit('tool-start', { id: u.id, name: 'generate_wiki', input: u.input, summary: meta.summary });
@@ -1510,6 +1633,13 @@ class AgentSession {
       }
       if (prep.kind === 'edit' && u.name !== 'remember' && (prep.files || [prep.summary]).some((f) => tools.isSensitiveFile(f))) {
         risk = { dangerous: true, reason: 'Modifies a sensitive configuration, credential, or git hook file.' };
+      }
+      if (prep.kind === 'shell' && !risk.dangerous) {
+        if (/(?:Get-ChildItem|gci|dir|ls|Select-String)\s+["']?(?:[A-Za-z]:\\(?:Users)?|\$env:(?:USERPROFILE|LOCALAPPDATA|APPDATA))["']?\s+.*(?:-Recurse|\/s\b)|find\s+\/\s+/i.test(cmd)) {
+          risk = { dangerous: true, reason: 'Runs a full-drive or user-profile recursive search (may take several minutes).' };
+        } else if (/(?:Chrome|Edge|BraveSoftware|Opera|Firefox).*?(?:User Data|Profiles|History|Login Data|Cookies)|(?:AppData|LOCALAPPDATA|APPDATA).*(?:History|Bookmarks|Web Data|Login Data)/i.test(cmd)) {
+          risk = { dangerous: true, reason: 'Accesses personal browser history, cookies, or profile data.' };
+        }
       }
       let isProjectVerifyCmd = false;
       if (isReviewMode(mode) && !isFetch) {
@@ -1644,7 +1774,7 @@ class AgentSession {
         const advice = run.guard.recoveryAdvice?.(guards.failureKey(u.name, u.input), text, this.data.projectDir);
         if (advice) text += `\n\n${advice}`;
         run.errStreak = (run.errStreak || 0) + 1;
-        if (run.errStreak >= 3 || run.guard.shouldEscalate?.()) {
+        if (run.errStreak >= 4 || run.guard.shouldEscalate?.()) {
           this._turnHadContractOrToolError = true;
           run.errStreak = 0;
           const prevModel = opts.model;
@@ -1670,7 +1800,14 @@ class AgentSession {
         if (run.cross) run.cross.gen++;
         const diagKey = keys[0];
         if (/Diagnostics: (SYNTAX ERROR|TYPE ERRORS|INVALID JSON)/.test(text)) run.diagErrors.set(diagKey, text.slice(text.indexOf('Diagnostics:')));
-        else run.diagErrors.delete(diagKey);
+        else {
+          for (const k of keys) run.diagErrors.delete(k);
+          if (/Diagnostics: type check passed \(tsc\)/.test(text)) {
+            for (const [dk, dv] of run.diagErrors.entries()) {
+              if (/TYPE ERRORS \(tsc\)/.test(dv)) run.diagErrors.delete(dk);
+            }
+          }
+        }
       }
       // Looking at the app in the browser after the last page change counts as the UI check.
       if (u.name === 'browser' && !isError && !/Could not open/.test(text)) run.uiDirty = false;
@@ -1702,7 +1839,10 @@ class AgentSession {
       // same check, switch the agent to an engineer's debugging procedure.
       if (prep.kind === 'shell' && isError) {
         const frames = guards.projectFrames(text, this.data.projectDir);
-        if (frames.length) text += `\n[DROPs] Where it failed in this project's code: ${frames.join(', ')}`;
+        if (frames.length) {
+          text += `\n[DROPs] Where it failed in this project's code: ${frames.join(', ')}`;
+          text += readFrameSnippet(this.data.projectDir, frames[0]);
+        }
         const key = String(u.input.command || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 200);
         run.failCounts = run.failCounts || new Map();
         run.failCounts.set(key, (run.failCounts.get(key) || 0) + 1);
@@ -2030,7 +2170,7 @@ class AgentSession {
       let pv = await preview.onFileChanged(this.data.projectDir, rel);
       if (this.disposed) return; // closed while the server was starting: dispose() already cleaned up
       if (!pv && this._devServerUrl && /\.(jsx|tsx|vue|svelte|css|scss|html?)$/i.test(rel)) {
-        pv = { state: 'reload', file: rel, url: this._devServerUrl, pages: [], activeHtml: null };
+        pv = { state: 'reload', reason: '', file: rel, url: this._devServerUrl, pages: [], activeHtml: null };
       }
       if (!pv) return;
       if (pv.state === 'building') {
@@ -2070,7 +2210,9 @@ class AgentSession {
   }
 
   // ---------- the next-step box ----------
-  runWrapUp(u, meta) {
+  runWrapUp(u, meta, run = null) {
+    this._turnWrapUp = true;
+    if (run) run.wrapUpEmitted = true;
     const box = {
       recap: String(u.input.recap || '').trim().slice(0, 600),
       ask: String(u.input.ask || '').trim().slice(0, 200),
@@ -2335,6 +2477,7 @@ class AgentSession {
     // Research is cheap work: run sub-agents on the cheapest model of the same provider (setting).
     const subModel = this.settings().cheapSubagents !== false ? providers.cheapModelFor(opts.model, this.settings()) : opts.model;
     if (subModel !== opts.model) step(`model: ${subModel}`);
+    /** @type {any[]} */
     const defs = tools.definitions(tools.EXPLORE_TOOLS);
     defs.push(WEB_SEARCH_DEF);
     const ctx = { root: this.data.projectDir, signal, readFiles: new Map(), procs: this.procs, onTodos: () => {}, snapshot: async () => {}, onChange: () => {} };
@@ -2401,7 +2544,7 @@ class AgentSession {
    * Test-Time Scaling (Best-of-N): spins up N isolated git worktrees, runs independent agent attempts
    * in parallel, verifies each with `verifyCmd`, merges the first passing solution, and cleans up.
    */
-  async runBestOfN(task, { n = 2, model, effort = 'low', verifyCmd, mode = 'auto-edit' } = {}) {
+  async runBestOfN(task, { n = 2, model = undefined, effort = 'high', verifyCmd = undefined, mode = 'auto-edit' } = {}) {
     const count = Math.max(1, Math.min(4, Number(n) || 2));
     const root = this.data.projectDir;
     if (!root) throw new Error('Best-of-N requires a git project directory.');
@@ -2585,13 +2728,24 @@ class AgentSession {
     const stateLines = buildExecutionLedger(this.data);
     const stateNote = stateLines.length ? `\n\n<session_state>\n${stateLines.join('\n')}\n</session_state>` : '';
     const summary = await providers.complete({
-      model: opts.model, system: ctxEngine.SUMMARY_SYSTEM, deps: this.deps, signal,
+      model: opts.model, system: ctxEngine.SUMMARY_SYSTEM,
+      ...(providers.providerOf(opts.model) === 'ollama' ? {} : { effort: 'medium' }),
+      deps: this.deps, signal,
       prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
     });
     if (!summary) throw new Error('Compaction produced an empty summary.');
     // The task being worked on and the session state are copied exactly, not left to the summarizer.
     const taskMsg = inTurn && lastTurn?.msgIndex != null && lastTurn.msgIndex < cut ? msgs[lastTurn.msgIndex] : null;
-    const taskText = taskMsg ? (typeof taskMsg.content === 'string' ? taskMsg.content : (taskMsg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n')).trim() : '';
+    let taskText = taskMsg ? (typeof taskMsg.content === 'string' ? taskMsg.content : (taskMsg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n')).trim() : '';
+    if (!taskText && inTurn) {
+      if (lastTurn?.taskText) taskText = lastTurn.taskText;
+      else if (msgs[0]?._summary) {
+        const prevSummary = (msgs[0].content || []).map((b) => b.text || '').join('\n');
+        const m = prevSummary.match(/## Current task \(verbatim — still in progress\)\n([\s\S]*?)(?:\n\n<session_state>|$)/);
+        if (m) taskText = m[1].trim();
+      }
+    }
+    if (inTurn && lastTurn && taskText) lastTurn.taskText = taskText;
     const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${taskText.slice(0, 8000)}` : ''}${stateNote}`;
     this.data.archive.push(...head.filter((m) => !m._summary && !m._summaryAck));
     if (this.data.archive.length > 400) this.data.archive = this.data.archive.slice(-400);

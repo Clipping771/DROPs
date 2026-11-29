@@ -158,7 +158,7 @@ async function inspectGitState(root, explicitBase) {
   };
 }
 
-async function inspectPrAndCi(root, { execGh } = {}) {
+async function inspectPrAndCi(root, { execGh = undefined } = {}) {
   const runner = execGh || ((args) => runCmd('gh', args, root));
   const ver = await runner(['--version']);
   if (!ver.ok) return { ghAvailable: false, authenticated: false, hasPr: false, pr: null, failingChecks: [], pendingChecks: [], passedChecks: [] };

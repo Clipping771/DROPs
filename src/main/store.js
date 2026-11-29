@@ -38,7 +38,7 @@ const DEFAULTS = {
   chatSize: 'default',
   chatWidth: 'standard',
   density: 'comfortable',
-  accent: 'blue',
+  accent: 'mono',
   // safety & hooks
   hooks: '',
   afterEditCommand: '',
@@ -910,7 +910,7 @@ function getModelStats() {
  * Records a completed task outcome into model-stats.json for historical model routing.
  * Updates both the global model key and an optional `<model>::<category>` key.
  */
-function recordModelOutcome({ model, category = '', passed, cost = 0, seconds = 0 } = {}) {
+function recordModelOutcome({ model = '', category = '', passed = false, cost = 0, seconds = 0 } = {}) {
   if (!model || model === 'auto' || model === 'fake') return;
   try {
     const f = modelStatsFile();

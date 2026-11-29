@@ -3,7 +3,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input } = {}) {
+function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, timeout, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
@@ -230,7 +230,7 @@ function slugifyBranch(text, prefix = 'feat') {
   return `${prefix}/${suffix}`;
 }
 
-async function push(root, { branch, setUpstream = true } = {}) {
+async function push(root, { branch = undefined, setUpstream = true } = {}) {
   const br = branch || await currentBranch(root);
   if (!br || br === 'HEAD') throw new Error('Cannot push from detached HEAD. Switch to or create a branch first.');
   const args = setUpstream ? ['push', '-u', 'origin', br] : ['push'];
@@ -258,7 +258,7 @@ async function prDiffContext(root, baseBranch, limit = 40000) {
   return combined.length > limit ? combined.slice(0, limit) + '\n…(diff truncated)' : combined;
 }
 
-function runGh(root, args, { input, timeout = 30_000 } = {}) {
+function runGh(root, args, { input = undefined, timeout = 30_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile('gh', args, {
       cwd: root,
@@ -270,6 +270,7 @@ function runGh(root, args, { input, timeout = 30_000 } = {}) {
     }, (err, stdout, stderr) => {
       if (err) {
         const msg = (stderr || err.message || 'gh command failed').trim();
+        /** @type {any} */
         const wrapped = new Error(msg);
         wrapped.stderr = stderr;
         return reject(wrapped);
@@ -280,7 +281,7 @@ function runGh(root, args, { input, timeout = 30_000 } = {}) {
   });
 }
 
-async function createPullRequest(root, { title, body = '', base, head, draft = false } = {}) {
+async function createPullRequest(root, { title = '', body = '', base = undefined, head = undefined, draft = false } = {}) {
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) throw new Error('A pull request title is required.');
   const args = ['pr', 'create', '--title', cleanTitle, '--body-file', '-'];
@@ -373,7 +374,7 @@ async function worktreeRemove(wt, deleteBranch = true) {
 const os = require('os');
 function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding, timeout, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
+    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: /** @type {BufferEncoding} */ (encoding), timeout, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });

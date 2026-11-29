@@ -244,6 +244,7 @@ async function main() {
         tokensIn: (u.input || 0) + (u.cacheRead || 0), tokensOut: u.output || 0, cost: u.cost || 0, costKnown: !u.costUnknown,
         tools: r?.tools || 0, toolErrors: r?.toolErrors || 0, verifyFailed: !!r?.verifyFailed, stoppedByLimit: !!r?.stoppedByLimit, models: r?.models || [], guardNudges: (r?.notices || []).filter((x) => /guard/i.test(x)).length,
         error: err || (r?.errors || [])[0] || null, failure: g.pass ? null : (g.out || '').split('\n').filter((l) => /not ok|Error|assert|FAIL/i.test(l)).slice(0, 3).join(' | '),
+        failureBucket: /** @type {string | null} */ (null),
       };
       row.failureBucket = isOutage ? 'provider_outage' : categorizeFailure(row);
       try {

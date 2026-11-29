@@ -149,7 +149,7 @@ async function ensureServer(projectDir) {
 
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
+      const addr = /** @type {import('net').AddressInfo} */ (server.address());
       state.server = server;
       state.port = addr.port;
       state.baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -272,7 +272,7 @@ async function closeProject(projectDir) {
   }
   if (st.server) {
     st.server.closeAllConnections?.();
-    await new Promise((resolve) => st.server.close(() => resolve()));
+    await /** @type {Promise<void>} */ (new Promise((resolve) => st.server.close(() => resolve())));
   }
 }
 

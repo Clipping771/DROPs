@@ -95,7 +95,7 @@ function runCommand(h, payload, { cwd, signal }) {
  * Runs every hook for an event (in order). Returns { blocked, reason, context, notes }.
  * `context` collects stdout for events that add context; `reason` is the first block's message.
  */
-async function runHooks(list, event, payload, { cwd, signal, toolName } = {}) {
+async function runHooks(list, event, payload, { cwd = undefined, signal = undefined, toolName = undefined } = {}) {
   const res = { blocked: false, reason: '', context: [], notes: [] };
   const redactText = (s) => {
     try { return require('./shell').redact(String(s || '')).text; } catch { return String(s || ''); }

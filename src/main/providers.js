@@ -217,9 +217,10 @@ function selectFusionModel({ phase = 'work', tier = 1, currentModel = '', triedM
   }
 
   // phase === 'work'
-  const reliable = candidates.filter((c) => c.tier >= Math.min(1, tier) && c.passRate !== null && c.passRate >= 0.8);
+  const minWorkTier = tier >= 2 ? 2 : Math.min(1, tier);
+  const reliable = candidates.filter((c) => c.tier >= minWorkTier && c.passRate !== null && c.passRate >= 0.8);
   if (reliable.length) {
-    reliable.sort((a, b) => a.cost - b.cost || (b.hist ?? 0) - (a.hist ?? 0));
+    reliable.sort((a, b) => (tier >= 2 ? (b.tier - a.tier || (b.hist ?? 0) - (a.hist ?? 0) || a.cost - b.cost) : (a.cost - b.cost || (b.hist ?? 0) - (a.hist ?? 0))));
     return reliable[0].model;
   }
   const atTier = candidates.filter((c) => c.tier === tier);
@@ -227,7 +228,7 @@ function selectFusionModel({ phase = 'work', tier = 1, currentModel = '', triedM
   const finalPool = workPool.length ? workPool : candidates;
   finalPool.sort((a, b) => {
     if (a.hist !== null && b.hist !== null && Math.abs(b.hist - a.hist) > 5) return b.hist - a.hist;
-    return a.cost - b.cost || b.tier - a.tier;
+    return tier >= 1 ? (b.tier - a.tier || a.cost - b.cost) : (a.cost - b.cost || b.tier - a.tier);
   });
   return finalPool[0].model;
 }
@@ -241,17 +242,18 @@ function selectOptimalModel({ prompt = '', category = '', settings = /** @type {
   const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;
   if (prov === 'ollama' && ollamaModel) return ollamaModel;
   const candidates = TIERS[prov] || TIERS.gemini;
+  const minIdx = tier >= 2 ? 1 : 0;
   const scored = candidates.map((m, idx) => {
     const key = category ? `${m}::${category}` : m;
     const s = stats[key] || stats[m];
     return { model: m, idx, score: scoreModelCandidate(s), passRate: s?.total ? (s.passed || 0) / s.total : null };
-  }).filter((x) => x.score !== null);
+  }).filter((x) => x.score !== null && x.idx >= minIdx);
   if (!scored.length) return resolveAuto(settings, tier);
-  // Prefer the cheapest tier that achieves >= 80% verified pass rate,
-  // or otherwise pick the highest cost-adjusted score.
-  const reliableCheap = scored.find((x) => (x.passRate || 0) >= 0.8);
-  if (reliableCheap) return reliableCheap.model;
-  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  // Prefer the cheapest tier within the task's minimum capability tier that achieves >= 80% verified pass rate,
+  // or otherwise pick the highest score.
+  const reliableAtTier = scored.find((x) => (x.passRate || 0) >= 0.8);
+  if (reliableAtTier) return reliableAtTier.model;
+  scored.sort((a, b) => b.score - a.score || b.idx - a.idx);
   return scored[0].model;
 }
 const cheapModelFor = (model, settings = {}) => {
@@ -563,6 +565,22 @@ function isTransientError(e) {
     || e?.code === 'ESTREAMSTALL'
     || /overloaded|temporarily|try again|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|terminated|timed? ?out|no response|stream stalled/i.test(msg);
 }
+/**
+ * Detects degenerate token repetition loops in streamed output (e.g. a 35–450 char block
+ * repeated 4+ times consecutively at the tail). Returns { repeated: true, prefixLen } or null.
+ */
+function detectRepetitionLoop(text) {
+  const s = String(text || '');
+  if (s.length < 160) return null;
+  const tail = s.slice(-2400);
+  const offset = s.length - tail.length;
+  const m = tail.match(/([\s\S]{35,450}?)\1{3,}$/);
+  if (!m) return null;
+  // Keep one copy of the repeated unit so the message stays readable, strip the rest.
+  const keepUpTo = offset + (m.index ?? 0) + m[1].length;
+  return { repeated: true, keepUpTo };
+}
+
 async function callWithRetry(opts) {
   const st = opts.deps?.getSettings?.() || {};
   const explicitDelays = Array.isArray(opts.retryDelays);
@@ -573,16 +591,44 @@ async function callWithRetry(opts) {
 
   for (let attempt = 0; ; attempt++) {
     let streamed = false;
+    let streamBuf = '';
+    let loopHit = null;
     const attemptStart = Date.now();
+    const loopAc = new AbortController();
+    const onParentAbort = () => loopAc.abort();
+    if (opts.signal?.aborted) loopAc.abort();
+    else opts.signal?.addEventListener?.('abort', onParentAbort, { once: true });
+
     const emit = (type, p) => {
+      if (loopHit) return;
       if (/delta|block-start/.test(type)) streamed = true;
+      if (type === 'text-delta' && p?.text) {
+        streamBuf += p.text;
+        if (streamBuf.length > 4000) streamBuf = streamBuf.slice(-3000);
+        const hit = detectRepetitionLoop(streamBuf);
+        if (hit) {
+          loopHit = hit;
+          opts.emit?.('notice', { message: `Stopped runaway repetition loop from ${opts.model}.` });
+          loopAc.abort();
+          return;
+        }
+      }
       opts.emit?.(type, p);
     };
     try {
-      const res = await callFn({ ...opts, emit });
+      const res = await callFn({ ...opts, signal: loopAc.signal, emit });
       recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart });
       return res;
     } catch (e) {
+      if (loopHit && !opts.signal?.aborted) {
+        const clean = streamBuf.slice(0, loopHit.keepUpTo).trimEnd();
+        return {
+          content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]` }],
+          model: opts.model,
+          stop_reason: 'end_turn',
+          usage: {},
+        };
+      }
       recordModelHealth(opts.model, { ok: false, latencyMs: Date.now() - attemptStart, err: e });
       if (streamed && e && typeof e === 'object') e.partialStream = true;
       const elapsed = Date.now() - startedAt;
@@ -605,6 +651,8 @@ async function callWithRetry(opts) {
         opts.signal?.addEventListener?.('abort', onAbort, { once: true });
       });
       if (opts.signal?.aborted) throw e;
+    } finally {
+      opts.signal?.removeEventListener?.('abort', onParentAbort);
     }
   }
 }
@@ -675,7 +723,7 @@ async function callOne(opts) {
 }
 
 // Plain, tool-less completion (summaries, commit messages). Returns text.
-async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort }) {
+async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort = undefined }) {
   const settings = deps?.getSettings?.() || {};
   const useModel = resolveConcreteModel(model, settings);
   const eff = effort !== undefined ? effort : (providerOf(useModel) === 'ollama' ? false : 'low');
@@ -701,4 +749,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

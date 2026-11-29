@@ -1,0 +1,8 @@
+{
+  "name": "bit-fixture-app",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "mini-lib": "^1.0.0"
+  }
+}

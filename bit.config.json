@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "enabled": true,
+  "approvers": ["owner"],
+  "wakeIntervalMinutes": 60,
+  "wakeOnAppStart": true,
+  "wakeOnLogError": true,
+  "passTimeoutMinutes": 10,
+  "model": {
+    "source": "drops",
+    "frontier": "gpt | claude | gemini",
+    "note": "same model setup as DROPs; no separate cheap/local model",
+    "maxInputTokensPerCall": 4000,
+    "temperature": 0
+  },
+  "drops": {
+    "cliPath": "TODO-CONFIRM",
+    "headless": true,
+    "timeoutSeconds": 600,
+    "worktreeRoot": ".bit/worktrees"
+  },
+  "host": {
+    "testCommand": "TODO-CONFIRM",
+    "logFiles": [],
+    "branchPrefix": "bit/"
+  },
+  "allowedActions": [
+    "observe",
+    "classify",
+    "propose",
+    "apply-template-fix",
+    "run-tests"
+  ],
+  "forbiddenActions": [
+    "payment",
+    "delete-production-data",
+    "message-customers",
+    "publish",
+    "change-own-policy"
+  ],
+  "approvalRequiredFor": [
+    "any-code-change",
+    "dependency-change",
+    "config-change",
+    "theme-change"
+  ],
+  "budget": {
+    "maxFixesPerDay": 3,
+    "maxProposalsPerDay": 10,
+    "maxTokensPerDay": 50000,
+    "maxCostPerDayUsd": 1.0
+  },
+  "circuitBreaker": {
+    "maxRollbacksPer24h": 3
+  },
+  "memory": {
+    "path": ".bit/memory/bit-memory.json",
+    "maxBytes": 524288,
+    "maxFixRecords": 500
+  },
+  "logging": {
+    "auditPath": ".bit/logs/bit-audit.jsonl",
+    "rotateAtBytes": 5242880
+  },
+  "killSwitchFile": ".bit/KILL"
+}

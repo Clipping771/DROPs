@@ -228,15 +228,27 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
   let child;
   try { child = await spawnShell(cmd, { cwd, sandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
-    let output = '', killed = null;
+    let output = '', killed = null, settled = false, abortTimer = null;
     const add = (d) => { const s = d.toString('utf8'); output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
     child.stdout.on('data', add);
     child.stderr.on('data', add);
     child.stdin.end();
+    const done = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(abortTimer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve({ code, output, killed });
+    };
     const timer = setTimeout(() => { killed = 'timeout'; killTree(child); }, timeoutMs);
-    const onAbort = () => { killed = 'aborted'; killTree(child); };
+    const onAbort = () => {
+      killed = 'aborted';
+      killTree(child);
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      abortTimer = setTimeout(() => done(-1), 250);
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
-    const done = (code) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve({ code, output, killed }); };
     child.on('close', (code) => done(code ?? -1));
     child.on('error', (e) => { output += String(e); done(-1); });
   });

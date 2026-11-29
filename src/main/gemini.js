@@ -10,7 +10,7 @@ const isGemini = (model) => /^gemini|^gemma/.test(model || '');
 // Chat-capable models worth offering for coding.
 const SKIP = /image|banana|deep-research|antigravity|omni|tts|embedding|live|audio|gemma|robotics|computer-use/i;
 async function listModels(apiKey) {
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = GoogleGenAI({ apiKey });
   const out = [];
   const pager = await ai.models.list({ config: { pageSize: 200 } });
   for await (const m of pager) {
@@ -84,11 +84,23 @@ const FINISH_REFUSAL = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SP
 const FALLBACKS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const FIRST_CHUNK_TIMEOUT = 60_000;
 
-class Unavailable extends Error {}
+class Unavailable extends Error {
+  /** @param {string} [message] */
+  constructor(message) {
+    super(message);
+    /** @type {any} */ this.status = undefined;
+    /** @type {any} */ this.code = undefined;
+    /** @type {any} */ this.stalled = undefined;
+    /** @type {any} */ this.phase = undefined;
+    /** @type {any} */ this.emitted = undefined;
+    /** @type {any} */ this.partialStream = undefined;
+  }
+}
 
 // When every model is rate-limited or overloaded at once (typical for free-tier keys, whose limits
 // are per minute), wait and go round again instead of failing the whole task.
 const RETRY_WAITS_S = [20, 40, 60, 60];
+/** @returns {Promise<void>} */
 const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(new Error('aborted'));
   const t = setTimeout(() => { signal?.removeEventListener?.('abort', onAbort); resolve(); }, ms);
@@ -172,7 +184,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
 
 async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, firstTokenTimeoutMs, streamStallMs, _client }) {
   // One quick retry, then fall back to another model instead of the SDK's long backoff.
-  const ai = _client || new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
+  const ai = _client || GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
   const stallMs = Math.max(50, Number(streamStallMs) || FIRST_CHUNK_TIMEOUT);
   // Our own controller: aborts on user stop, or if no data arrives in time.
@@ -330,7 +342,7 @@ async function consume(stream, emit, onFirstChunk) {
 
 // Google-Search-grounded answer, used as the `web_search` tool for Gemini sessions.
 async function webSearch(apiKey, model, query, signal) {
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2 } } });
+  const ai = GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2 } } });
   const chain = [model, ...FALLBACKS.filter((m) => m !== model)];
   let last;
   for (const m of chain) {

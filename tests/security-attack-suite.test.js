@@ -186,7 +186,7 @@ test('C15 MCP Security: untrusted MCP tool is blocked in plan mode and gated in 
   try {
     await agent.send('run evil mcp', { model: 'claude-opus-5-5', effort: 'low', mode: 'plan' });
     const res = data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === 'tool_result');
-    assert.match(String(res.content), /Plan mode is on/i);
+    assert.match(String(res.content), /Plan mode is (on|read-only)/i);
     assert.equal(prompts.length, 0);
   } finally {
     providers.callModel = origCall;

@@ -88,7 +88,24 @@ function parseToolJson(raw) {
       .replace(/,\s*([}\]])/g, '$1');
     try { return JSON.parse(cleaned); } catch { /* continue repair */ }
     const escaped = escapeControlCharsInJsonStrings(cleaned).replace(/,\s*([}\]])/g, '$1');
-    return JSON.parse(escaped);
+    try { return JSON.parse(escaped); } catch { /* continue truncated brace repair */ }
+    let repaired = escaped;
+    let inStr = false, esc = false;
+    const stack = [];
+    for (let i = 0; i < repaired.length; i++) {
+      const ch = repaired[i];
+      if (esc) { esc = false; continue; }
+      if (ch === '\\' && inStr) { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (inStr) continue;
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if ((ch === '}' || ch === ']') && stack.length && stack[stack.length - 1] === ch) stack.pop();
+    }
+    if (inStr) repaired += '"';
+    repaired = repaired.replace(/,\s*$/, '');
+    while (stack.length) repaired += stack.pop();
+    return JSON.parse(repaired);
   }
 }
 
@@ -296,6 +313,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
       }
     } catch (e) {
       if (stalled && !signal?.aborted) {
+        /** @type {any} */
         const se = stallError();
         if (emitted) se.partialStream = true;
         throw se;

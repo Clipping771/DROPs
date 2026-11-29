@@ -435,6 +435,111 @@ async function typeCheckAsync(root, targetFiles = null) {
     });
   });
 }
+/** Non-blocking multi-tool project check: TypeScript/JS, JSON syntax, ESLint, and Python syntax. */
+async function checkAllProblemsAsync(root) {
+  const { execFile } = require('child_process');
+  const fg = require('fast-glob');
+  const diags = [];
+  const checksRun = ['TS/JS'];
+
+  const tsPromise = typeCheckAsync(root).then((out) => {
+    const lines = String(out || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const hasHeader = /^TypeScript diagnostics \(\d+\):$/i.test(lines[0] || '');
+    const body = hasHeader ? lines.slice(1) : lines.filter((l) => /^(?:[A-Za-z]:)?[^:\n]+:\d+/.test(l) || /\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+/.test(l) || /^error\s+TS\d+/.test(l));
+    return body;
+  }).catch(() => []);
+
+  const jsonPromise = Promise.resolve().then(() => {
+    const errs = [];
+    let files = [];
+    try {
+      files = fg.sync('**/*.json', {
+        cwd: root, onlyFiles: true, suppressErrors: true, deep: 6,
+        ignore: ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/.next/**', '**/tsconfig*.json', '**/.vscode/**'],
+      }).slice(0, 80);
+    } catch { return errs; }
+    if (files.length) checksRun.push('JSON');
+    for (const rel of files) {
+      try {
+        const raw = fs.readFileSync(path.join(root, rel), 'utf8');
+        JSON.parse(raw);
+      } catch (e) {
+        const raw = (() => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return ''; } })();
+        const pos = Number(String(e.message || '').match(/position (\d+)/i)?.[1] || 0);
+        const line = pos > 0 ? raw.slice(0, pos).split('\n').length : (Number(String(e.message || '').match(/line (\d+)/i)?.[1]) || 1);
+        errs.push(`${rel}:${line} — [json] ${e.message}`);
+      }
+    }
+    return errs;
+  });
+
+  const eslintPromise = new Promise((resolve) => {
+    const eslintJs = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js');
+    const hasCfg = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', '.eslintrc', '.eslintrc.js', '.eslintrc.json', '.eslintrc.cjs']
+      .some((f) => fs.existsSync(path.join(root, f)));
+    if (!fs.existsSync(eslintJs) || !hasCfg) return resolve([]);
+    checksRun.push('ESLint');
+    execFile(process.execPath, [eslintJs, '--format', 'json', '--quiet', '.'], {
+      cwd: root, encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+      env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }),
+    }, (_err, stdout) => {
+      try {
+        const parsed = JSON.parse(String(stdout || '[]'));
+        const out = [];
+        for (const f of parsed) {
+          const rel = path.relative(root, f.filePath || '').replace(/\\/g, '/');
+          for (const m of f.messages || []) {
+            if (m.severity < 2) continue;
+            out.push(`${rel}:${m.line || 1} — [eslint] ${m.ruleId ? `${m.ruleId}: ` : ''}${m.message}`);
+            if (out.length >= 30) return resolve(out);
+          }
+        }
+        resolve(out);
+      } catch { resolve([]); }
+    });
+  });
+
+  const pyPromise = new Promise((resolve) => {
+    let pyFiles = [];
+    try {
+      pyFiles = fg.sync('**/*.py', {
+        cwd: root, onlyFiles: true, suppressErrors: true, deep: 6,
+        ignore: ['**/node_modules/**', '**/.git/**', '**/venv/**', '**/.venv/**', '**/__pycache__/**'],
+      }).slice(0, 30);
+    } catch { return resolve([]); }
+    if (!pyFiles.length) return resolve([]);
+    checksRun.push('Python');
+    const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+    execFile(pyBin, ['-m', 'py_compile', ...pyFiles], {
+      cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true, env: require('./shell').scrubEnv(),
+    }, (err, _stdout, stderr) => {
+      if (!err) return resolve([]);
+      const text = String(stderr || err.message || '');
+      const fileM = text.match(/File "([^"]+)", line (\d+)/);
+      const errLine = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || 'Python syntax error';
+      if (fileM) {
+        const rel = path.relative(root, path.resolve(root, fileM[1])).replace(/\\/g, '/');
+        return resolve([`${rel}:${fileM[2]} — [python] ${errLine}`]);
+      }
+      resolve([`${pyFiles[0]}:1 — [python] ${errLine}`]);
+    });
+  });
+
+  const results = await Promise.all([tsPromise, jsonPromise, eslintPromise, pyPromise]);
+  const seen = new Set();
+  for (const list of results) {
+    for (const d of list) {
+      if (seen.has(d)) continue;
+      seen.add(d);
+      diags.push(d);
+      if (diags.length >= 80) break;
+    }
+    if (diags.length >= 80) break;
+  }
+  return diags.length
+    ? `Project diagnostics (${diags.length}):\n${diags.join('\n')}`
+    : `No errors found across ${checksRun.join(', ')}.`;
+}
 /** Where a symbol (function, class, component, variable) is defined and used. */
 function symbolUses(g, name) {
   const re = new RegExp(`(^|[^\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
@@ -817,4 +922,4 @@ function buildWorkspaceGraph(roots = [], opts = {}) {
   };
 }
 
-module.exports = { buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };
+module.exports = { buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, checkAllProblemsAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

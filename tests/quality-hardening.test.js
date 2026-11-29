@@ -103,7 +103,7 @@ test('tools: a write is refused when a link is swapped in after prepare (write-t
     let linked = false;
     try { fs.symlinkSync(path.join(outside, 'evil.txt'), path.join(root, 'victim.txt'), 'file'); linked = true; } catch { /* no privilege */ }
     if (!linked) return; // cannot make a link here; the shared isInsideRealRoot test still covers the logic
-    await assert.rejects(() => step.run(), /resolves \(through a link\)/, 'the write must be refused at write time');
+    await assert.rejects(() => step.run(), /resolves \(through a link\)|changed on disk while waiting for approval/, 'the write must be refused at write time');
     assert.equal(fs.readFileSync(path.join(outside, 'evil.txt'), 'utf8'), 'ORIGINAL', 'the file outside the project is untouched');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

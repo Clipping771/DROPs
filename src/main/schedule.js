@@ -102,13 +102,18 @@ class Scheduler {
         const nextAt = nextRun(s, now + 1000);
         s.lastRun = now; s.nextRun = nextAt;
         if (!nextAt) s.enabled = false;
+        let runTimer;
         try {
           await Promise.race([
             this.deps.run(s),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('Scheduled run timed out (15m).')), 15 * 60_000)),
+            new Promise((_, rej) => {
+              runTimer = setTimeout(() => rej(new Error('Scheduled run timed out (15m).')), 15 * 60_000);
+              runTimer.unref?.();
+            }),
           ]);
           s.lastError = null;
         } catch (e) { s.lastError = String(e.message || e).slice(0, 200); }
+        finally { clearTimeout(runTimer); }
         updates.set(s.id, { prevNextRun: prevNext, lastRun: now, nextRun: nextAt, lastError: s.lastError ?? null });
       }
       if (updates.size) {

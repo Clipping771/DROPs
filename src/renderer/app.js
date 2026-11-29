@@ -83,6 +83,23 @@ DOMPurify.addHook('uponSanitizeElement', (node, data) => {
 function renderMd(el, text, final) {
   el.innerHTML = DOMPurify.sanitize(marked.parse(text || ''));
   el.querySelectorAll('a').forEach((a) => {
+    const href = a.getAttribute('href') || '';
+    if (/^file:\/\//i.test(href)) {
+      const cleanPath = decodeURIComponent(href.replace(/^file:\/\/\/?/i, '')).replace(/#L(\d+)(?:-L\d+)?$/i, ':$1');
+      const m = cleanPath.match(/^(.*?)(?::(\d+))?$/);
+      const filePath = (m?.[1] || cleanPath).replace(/^([a-zA-Z]:)/, '$1');
+      const lineNum = Number(m?.[2] || 0);
+      const extMatch = filePath.match(/\.([a-z0-9]+)$/i);
+      const rawExt = extMatch ? extMatch[1].toUpperCase().slice(0, 4) : 'FILE';
+      a.classList.add('md-file-ref');
+      a.dataset.ext = rawExt === 'JSON' ? '{}' : rawExt;
+      a.title = `Open ${filePath}${lineNum ? `:${lineNum}` : ''} in editor`;
+      a.onclick = (e) => {
+        e.preventDefault();
+        if (S.project && typeof Editor?.openFile === 'function') Editor.openFile(filePath, lineNum);
+      };
+      return;
+    }
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener noreferrer');
   });
@@ -127,8 +144,13 @@ function renderMd(el, text, final) {
     const raw = c.textContent.trim();
     const m = raw.match(/^([\w./\\-]+\.[\w-]+)(?::(\d+))?$/);
     if (m && S.project && (m[1].includes('/') || m[1].includes('\\') || FILE_EXT.test(m[1]))) {
+      const extMatch = m[1].match(/\.([a-z0-9]+)$/i);
+      const rawExt = extMatch ? extMatch[1].toUpperCase().slice(0, 4) : 'FILE';
+      const ext = rawExt === 'JSON' ? '{}' : rawExt;
+      c.classList.add('md-file-ref');
+      c.dataset.ext = ext;
       c.style.cursor = 'pointer';
-      c.title = 'Open in editor';
+      c.title = `Open ${raw} in editor`;
       c.tabIndex = 0;
       c.setAttribute('role', 'link');
       const openRef = () => Editor.openFile(m[1], Number(m[2]) || 0);
@@ -170,7 +192,11 @@ function makeView(data) {
   const el = h('div', 'thread');
   el.hidden = true;
   $('#threads').appendChild(el);
-  const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), working: null, lastWeb: null, turnStartCost: 0, procs: new Map() };
+  const lastM = data.messages?.[data.messages.length - 1];
+  const lastTxt = lastM && lastM.role === 'assistant' && Array.isArray(lastM.content)
+    ? lastM.content.map((b) => b.text || '').join(' ')
+    : '';
+  const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), pendingPrompts: [], working: null, lastWeb: null, turnStartCost: 0, procs: new Map(), lastAborted: lastTxt.includes(INTERRUPTED), lastError: lastTxt.includes(STOPPED_BY_ERROR) };
   for (const p of data.procs || []) v.procs.set(p.id, { ...p, out: '' });
   S.views.set(data.id, v);
   renderHistory(v);
@@ -437,6 +463,7 @@ function setLens(lens = 'default') {
   }
   renderMissionBar(currentView());
   updateFloatIsland();
+  renderApprovalDock();
   Panels.renderStatus?.();
 }
 
@@ -455,7 +482,7 @@ function renderHistory(v) {
         const imgs = blocks.filter((b) => b.type === 'image' && !b._toolImage);
         const shots = blocks.filter((b) => b.type === 'image' && b._toolImage);
         if (shots.length && v.lastCard) v.lastCard.setImages(shots);
-        if (m._summary) { place(v, compactCard(texts[0]?.text || '')); group = null; return; }
+        if (m._summary) { group = null; return; }
         for (const t of texts) {
           if (t.text.startsWith('[DROPs verification guard]') || t.text.startsWith('[DROPs web contract guard]')) continue;
           if (t.text.startsWith('[DROPs report]') || t.text.startsWith('[DROPs] The turn stopped early.')) continue;
@@ -509,20 +536,38 @@ function renderHistory(v) {
   if (d.messages.length) maybePlanCta(v);
 }
 
-function noticeEl(ic, text) { const n = h('div', 'notice'); n.innerHTML = icon(ic, 'xs') + esc(text); return n; }
-function compactCard(text) {
-  const d = h('details', 'compact-card');
-  const s = h('summary'); s.innerHTML = `${icon('layers', 'xs')} Earlier context was compacted into a summary — click to view`;
-  const body = h('div', 'md'); renderMd(body, text.replace(/^\[Context summary[^\]]*\]\s*/, ''), true);
-  d.append(s, body);
-  return d;
+function noticeEl(ic, text) {
+  const n = h('div', 'notice');
+  n.innerHTML = `${icon(ic, 'xs')}<span class="notice-txt">${esc(text)}</span>`;
+  return n;
+}
+function upsertNotice(v, key, ic, text) {
+  if (!v.coalescedNotices) v.coalescedNotices = new Map();
+  const prev = v.coalescedNotices.get(key);
+  if (prev && prev.el?.isConnected) {
+    prev.count += 1;
+    prev.log.push(text);
+    prev.el.innerHTML = `${icon(ic, 'xs')}<span class="notice-txt">${esc(`${text} (${prev.count}×)`)}</span>`;
+    prev.el.title = prev.log.join('\n');
+    return prev.el;
+  }
+  const el = noticeEl(ic, text);
+  el.title = text;
+  v.coalescedNotices.set(key, { el, count: 1, log: [text] });
+  return place(v, el);
 }
 
 function appendUser(v, text, turnIndex, images = [], tag = null) {
   const wrap = h('div', 'msg-user');
   if (images.length) {
     const im = h('div', 'imgs');
-    for (const b of images) { const i = h('img'); i.src = `data:${b.source.media_type};base64,${b.source.data}`; im.appendChild(i); }
+    for (const b of images) {
+      const i = h('img');
+      i.src = `data:${b.source.media_type};base64,${b.source.data}`;
+      i.title = 'Click to view or copy image';
+      i.onclick = () => openImageLightbox(i);
+      im.appendChild(i);
+    }
     wrap.appendChild(im);
   }
   wrap.appendChild(h('div', 'bubble', text));
@@ -539,6 +584,70 @@ function addRewind(v, wrap, turnIndex) {
   tools.append(r, c);
   wrap.prepend(tools);
 }
+
+async function copyImageElement(imgEl) {
+  if (!imgEl?.src) return false;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = imgEl.naturalWidth || imgEl.width || 1;
+    canvas.height = imgEl.naturalHeight || imgEl.height || 1;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(imgEl, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob || typeof ClipboardItem === 'undefined') throw new Error('ClipboardItem unavailable');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('Image copied');
+    return true;
+  } catch {
+    try {
+      await navigator.clipboard.writeText(imgEl.src);
+      toast('Image data URL copied');
+      return true;
+    } catch {
+      toast('Could not copy image');
+      return false;
+    }
+  }
+}
+
+function openImageLightbox(imgEl) {
+  $('.img-lightbox')?.remove();
+  const box = h('div', 'img-lightbox');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Image preview');
+  const full = h('img');
+  full.src = imgEl.src;
+  full.alt = imgEl.alt || 'Chat image';
+  const bar = h('div', 'img-lightbox-bar');
+  const copyBtn = h('button', 'btn primary sm');
+  copyBtn.type = 'button';
+  copyBtn.innerHTML = `${icon('copy', 'xs')} Copy image`;
+  copyBtn.onclick = () => copyImageElement(full);
+  const closeBtn = h('button', 'btn ghost sm');
+  closeBtn.type = 'button';
+  closeBtn.textContent = 'Close';
+  const close = () => { box.remove(); document.removeEventListener('keydown', onEsc, true); };
+  const onEsc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  closeBtn.onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  bar.append(copyBtn, closeBtn);
+  box.append(full, bar);
+  document.body.appendChild(box);
+  document.addEventListener('keydown', onEsc, true);
+}
+
+// Delegated click handler for images inside assistant markdown/tool outputs + reliable Ctrl+C copy in chat.
+document.addEventListener('click', (e) => {
+  const img = e.target?.closest?.('#threads .tool-shots img, #threads .md img');
+  if (img) openImageLightbox(img);
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+    if (e.target?.closest?.('input, textarea, [contenteditable], .monaco-editor, .xterm')) return;
+    const sel = window.getSelection?.()?.toString();
+    if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
+  }
+});
 
 // ---------- step groups ----------
 // Tool calls and thinking between two pieces of assistant text collapse into one line such as
@@ -989,7 +1098,7 @@ function onEvent(ev) {
         if (cur) Panels.refreshTreeMarks();
       }
       if (!c) break;
-      c.el.querySelector('.perm')?.remove();
+      removePendingPrompt(v, ev.id);
       c.setStatus(ev.denied ? 'denied' : ev.ok ? 'done' : 'error');
       if (c.name === 'task') { if (ev.ok) c.setReport(ev.output); else c.setOutput(ev.output); }
       else if (ev.diff && ev.ok) { c.body.querySelectorAll('.tool-out:not(.cmd)').forEach((x) => x.remove()); const note = (ev.output.match(/Diagnostics:[\s\S]*/) || [])[0]; if (note) c.setOutput(note); }
@@ -1087,13 +1196,19 @@ function onEvent(ev) {
       v.pendingWrapUp = { recap: ev.recap, ask: ev.ask, options: ev.options };
       break;
     }
-    case 'changes': v.data.changes = ev.changes; if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); } if (S.lens === 'mission') Panels.renderMissionDeck?.(); break;
+    case 'changes': v.data.changes = ev.changes; if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); if ($('#problemsBody') && !$('#problemsBody').hidden) Panels.renderProblems?.(); } if (S.lens === 'mission') Panels.renderMissionDeck?.(); break;
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
     case 'verify-scorecard': {
       const card = h('div', 'verify-pill');
-      const rt = h('span', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
-      const ct = h('span', `verify-pill-item ${ev.contractViolations ? 'warn' : 'ok'}`, ev.contractViolations ? `Contracts: ${ev.contractViolations} issue(s)` : 'Contracts: Clean');
-      const tm = h('span', 'verify-pill-item', `Saved ${ev.changedCount || 0} file(s)`);
+      const rt = h('button', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
+      rt.type = 'button'; rt.title = 'Inspect problems & security checks';
+      rt.onclick = () => Panels.switchTab?.('problems');
+      const ct = h('button', `verify-pill-item ${ev.contractViolations ? 'warn' : 'ok'}`, ev.contractViolations ? `Contracts: ${ev.contractViolations} issue(s)` : 'Contracts: Clean');
+      ct.type = 'button'; ct.title = 'Inspect problems & contracts';
+      ct.onclick = () => Panels.switchTab?.('problems');
+      const tm = h('button', 'verify-pill-item', `Saved ${ev.changedCount || 0} file(s)`);
+      tm.type = 'button'; tm.title = 'View changed files';
+      tm.onclick = () => Panels.switchTab?.('changes');
       card.append(rt, ct, tm);
       place(v, card);
       autoScroll(v);
@@ -1102,29 +1217,15 @@ function onEvent(ev) {
     case 'usage': v.data.usage = ev.usage; if (cur) { Panels.renderUsage(); updateCtx(); Panels.renderStatus(); } break;
     case 'notice': {
       const msg = String(ev.message || '');
-      if (/^(Verification guard|Completion guard|Evidence check|Completion audit):/i.test(msg)) break;
-      if (/(?:switching to|falling back to)\s+\S+/i.test(msg)) {
-        if (!v.switchNoticeEl || !v.switchNoticeEl.isConnected) {
-          v.switchNoticeCount = 1;
-          v.switchNoticeLog = [msg];
-          v.switchNoticeEl = noticeEl('info', msg);
-          v.switchNoticeEl.title = msg;
-          place(v, v.switchNoticeEl);
-        } else {
-          v.switchNoticeCount = (v.switchNoticeCount || 1) + 1;
-          v.switchNoticeLog = [...(v.switchNoticeLog || []), msg];
-          const span = v.switchNoticeEl.querySelector('span:last-child') || v.switchNoticeEl;
-          span.textContent = `${msg} (${v.switchNoticeCount}×)`;
-          v.switchNoticeEl.title = v.switchNoticeLog.join('\n');
-        }
-        break;
-      }
-      place(v, noticeEl('info', msg));
+      if (/^(Verification guard|Completion guard|Evidence check|Completion audit|Cross-file guard|Web contract guard|UI check|Loop guard|Debugging|Milestone checkpoint|Milestone commit):|^The same check failed twice:|^A tool call arrived malformed|^Output limit reached|^Context compaction failed/i.test(msg)) break;
+      const key = /(?:switching to|falling back to)\s+\S+/i.test(msg)
+        ? 'switch-notice'
+        : `notice:${msg.replace(/\d+/g, '#')}`;
+      upsertNotice(v, key, 'info', msg);
       break;
     }
     case 'auto-model': {
       v.autoModel = ev.model;
-      place(v, noticeEl(ev.escalated ? 'zap' : 'cpu', ev.escalated ? `Auto escalated to ${ev.model} because ${ev.reason}` : `Auto picked ${ev.model} (${ev.reason})`));
       if (cur) Panels.renderStatus();
       break;
     }
@@ -1192,19 +1293,23 @@ function onEvent(ev) {
       entry.md.classList.remove('cursor');
       if (ev.error) renderMd(entry.md, `_${ev.error}_`, false);
       else if (ev.text) renderMd(entry.md, ev.text, false);
+      if (v.busy) {
+        if (v.taskCard?.isConnected) place(v, v.taskCard);
+        setWorking(v, true, v.workLabel || 'Working');
+      }
       autoScroll(v);
       break;
     }
-    case 'compact-start': setWorking(v, true, 'Compacting context'); place(v, noticeEl('layers', `Compacting ${ev.messages} messages to free up context…`)); break;
+    case 'compact-start': setWorking(v, true, 'Compacting context'); break;
     case 'compacted': {
       v.data.usage = ev.usage || v.data.usage;
-      place(v, compactCard(ev.summary));
       if (cur) { updateCtx(); Panels.renderUsage(); }
       break;
     }
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
       v.lastError = true;
+      if (cur) Panels.renderStatus();
       const e = h('div', 'err-card');
       const row = h('div', 'err-card-row');
       row.innerHTML = icon('alert');
@@ -1247,8 +1352,8 @@ function onEvent(ev) {
         const mdParts = [];
         let prev = v.el.lastElementChild;
         while (prev && !prev.classList.contains('msg-user')) {
-          if (prev.classList.contains('assistant')) {
-            const txt = [...prev.querySelectorAll(':scope > .md')].map((m) => (m.innerText || m.textContent || '').trim()).filter(Boolean).join('\n\n');
+          if (prev.classList.contains('assistant') || prev.classList.contains('agent-turn-row') || prev.classList.contains('msg-assistant')) {
+            const txt = [...prev.querySelectorAll('.md')].map((m) => (m.innerText || m.textContent || '').trim()).filter(Boolean).join('\n\n');
             if (txt) mdParts.unshift(txt);
           }
           prev = prev.previousElementSibling;
@@ -1291,15 +1396,19 @@ function onEvent(ev) {
         f.appendChild(fork);
         place(v, f);
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
+        if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
         if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
         v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
+        if (!ev.aborted && S.bitPending && !S.bit?.installed) {
+          Panels.activateOrCheckBit?.({ fromArmed: true });
+        }
         if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs', { body: `${v.data.title} — finished`, silent: true });
       }
       Panels.markSession(v);
       Panels.renderSessions();
-      if (cur) { updateComposer(); Panels.refreshGitSoon(); Panels.renderPlan(); renderMissionBar(v); updateFloatIsland(); }
+      if (cur) { updateComposer(); Panels.renderStatus(); Panels.refreshGitSoon(); Panels.renderPlan(); renderMissionBar(v); updateFloatIsland(); }
       if (S.lens === 'mission') Panels.renderMissionDeck?.();
       break;
     }
@@ -1338,7 +1447,11 @@ window.taskMark = taskMark;
 
 function renderTaskCard(v) {
   const todos = v.data.todos || [];
-  if (!todos.length) { v.taskCard?.remove(); v.taskCard = null; return; }
+  if (!todos.length || (!v.busy && todos.every((t) => t.status === 'completed') && !v.taskCard)) {
+    v.taskCard?.remove();
+    v.taskCard = null;
+    return;
+  }
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
   const done = todos.filter((t) => t.status === 'completed').length;
   v.taskCard.innerHTML = '';
@@ -1350,7 +1463,7 @@ function renderTaskCard(v) {
     r.appendChild(h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content));
     v.taskCard.appendChild(r);
   }
-  place(v, v.taskCard); // moves it to the bottom of the thread, above the working indicator
+  if (v.busy) place(v, v.taskCard); // keep live checklist at bottom only while working
 }
 
 // ---------- chapters ----------
@@ -1398,6 +1511,8 @@ function renderToc(v) {
 function planToMarkdown(plan) {
   if (plan?.markdown) return plan.markdown;
   const sections = [`# Implementation Plan\n\n## Goal\n${plan?.goal || ''}`];
+  if (plan?.rationale) sections.push(`## Why This Plan (Rationale & Trade-offs)\n${plan.rationale}`);
+  if (plan?.goalAlignment) sections.push(`## Goal Alignment & Completeness Check\n${plan.goalAlignment}`);
   if (plan?.architecture) sections.push(`## Architecture & Design\n${plan.architecture}`);
   if (plan?.files?.length) sections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
   if (plan?.steps?.length) sections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
@@ -1432,23 +1547,11 @@ function openPlanModal(v, plan) {
       </div>
     </div>
     <div class="plan-modal-body md"></div>
-    ${plan.files?.length ? '<div class="plan-modal-files"><span class="pm-files-lbl">Open file:</span><div class="pa-files"></div></div>' : ''}
   `;
   $('.pm-title', modal).textContent = fileName;
   $('.pm-sub', modal).textContent = `Implementation Plan · ${metaText}`;
   const mdText = planToMarkdown(plan);
   renderMd($('.plan-modal-body', modal), mdText, true);
-
-  if (plan.files?.length) {
-    const fWrap = $('.pa-files', modal);
-    for (const f of plan.files) {
-      const chip = h('button', 'pa-file-chip t-mono', f);
-      chip.type = 'button';
-      chip.title = 'Open in editor';
-      chip.onclick = () => { close(); Editor.openFile(f); };
-      fWrap.appendChild(chip);
-    }
-  }
 
   ov.appendChild(modal);
   document.body.appendChild(ov);
@@ -1698,344 +1801,7 @@ function renderDocArtifact(v, info) {
   }
 }
 
-// ---------- live browser pane (Antigravity-style live CDP stream & stage) ----------
-function ensureBrowserStageOpen(v) {
-  if (S.lens === 'mission' || S.lens === 'focus' || S.userClosedInsp || S.userInspLock || v?._autoOpenedBrowser) {
-    const bd = $('#browserBadge');
-    if (bd && $('#browserBody')?.hidden) bd.hidden = false;
-    return;
-  }
-  if (v) v._autoOpenedBrowser = true;
-  const b = $('#body');
-  if (b?.classList.contains('no-insp') || (window.innerWidth <= 1280 && !b?.classList.contains('force-insp'))) {
-    if (typeof toggleInspector === 'function') toggleInspector();
-  }
-  if ($('#browserBody')?.hidden) Panels.switchTab('browser', { auto: true });
-}
-
-function updateBrowserFrameUi(f, v) {
-  const box = $('#browserBody');
-  const shell = box?.querySelector('.bp-shell');
-  if (!shell) return;
-  const img = $('.bp-shot', shell);
-  const prevImg = $('.bp-shot-prev', shell);
-  const empty = $('.bp-empty', shell);
-  const buildBox = $('.bp-building', shell);
-  const sweep = $('.bp-sweep', shell);
-  const livePill = $('.bp-live-pill', shell);
-  const pagesBar = $('.bp-pages', shell);
-  const addr = $('.bp-addr', shell);
-  const urlLbl = $('.bp-url', shell);
-  const tabTitle = $('.bp-tab-title', shell);
-  const stopFloat = $('.bp-stop-float', shell);
-  const stepsBox = $('.bp-steps-pop', shell);
-  if (stopFloat) stopFloat.hidden = !v?.busy;
-
-  const st = v?.previewStatus;
-  const isErr = !!(f?.errorPage || /^chrome-error:|^about:blank$/i.test(f?.url || ''));
-  if (sweep) sweep.hidden = !['writing', 'building', 'updating'].includes(st?.state);
-
-  if (pagesBar) {
-    const pages = v?.previewPages || [];
-    if (pages.length) {
-      pagesBar.hidden = false;
-      pagesBar.innerHTML = '';
-      for (const p of pages) {
-        const b = h('button', 'bp-page-tab');
-        b.type = 'button';
-        b.textContent = p.label;
-        b.title = p.rel;
-        if (f?.url === p.url || st?.url === p.url || st?.activeHtml === p.rel) b.classList.add('on');
-        b.onclick = async () => {
-          if (v) v._animateNextFrame = true;
-          try {
-            const next = await api.browserInteract?.(box._bp.key, 'open', { url: p.url });
-            const cv = currentView();
-            if (next && cv) {
-              cv.browserFrame = { ...next, step: `Preview ${p.label}`, livePreview: true, file: p.rel };
-              cv.previewStatus = { state: 'live', file: p.rel, url: p.url, activeHtml: p.rel, at: Date.now() };
-              cv._animateNextFrame = true;
-              updateBrowserFrameUi(cv.browserFrame, cv);
-            }
-          } catch (e) { toast(e.message || 'Preview error'); }
-        };
-        pagesBar.appendChild(b);
-      }
-    } else {
-      pagesBar.hidden = true;
-      pagesBar.innerHTML = '';
-    }
-  }
-
-  if (f?.data && !isErr) {
-    empty.hidden = true;
-    if (buildBox) buildBox.hidden = true;
-    const nextSrc = `data:image/jpeg;base64,${f.data}`;
-    if (v?._animateNextFrame) {
-      v._animateNextFrame = false;
-      if (prevImg && !img.hidden && img.src && img.src.startsWith('data:image/') && img.src !== nextSrc) {
-        prevImg.src = img.src;
-        prevImg.hidden = false;
-        clearTimeout(box._prevTimer);
-        box._prevTimer = setTimeout(() => { prevImg.hidden = true; }, 420);
-      }
-      img.hidden = false;
-      img.src = nextSrc;
-      img.classList.remove('reveal');
-      void img.offsetWidth;
-      img.classList.add('reveal');
-      if (livePill) {
-        const lbl = st?.file || f.file || (f.title || '').trim() || 'Live preview';
-        $('.bp-lp-t', livePill).textContent = `Live · ${lbl}`;
-        livePill.hidden = false;
-        clearTimeout(box._pillTimer);
-        box._pillTimer = setTimeout(() => { livePill.hidden = true; }, 2600);
-      }
-    } else {
-      img.hidden = false;
-      if (img.src !== nextSrc) img.src = nextSrc;
-    }
-    img.alt = f.title || 'Browser page';
-    if (document.activeElement !== addr) addr.value = f.url || '';
-    urlLbl.textContent = f.url || '';
-    tabTitle.textContent = (f.title || '').trim() || (() => { try { return new URL(f.url).hostname; } catch { return 'Browser'; } })();
-  } else {
-    img.hidden = true;
-    if (prevImg) prevImg.hidden = true;
-    if (livePill) livePill.hidden = true;
-    if (st && ['writing', 'building', 'updating', 'unreachable'].includes(st.state) && buildBox) {
-      empty.hidden = true;
-      buildBox.hidden = false;
-      $('.bp-build-title', buildBox).textContent = st.state === 'unreachable' ? 'Page could not be loaded' : 'Rendering live UI preview';
-      $('.bp-build-sub', buildBox).textContent = st.state === 'unreachable'
-        ? (st.url && !/^chrome-error:/i.test(st.url) ? st.url : 'Waiting for local live UI preview…')
-        : (st.file ? `Building ${st.file}…` : 'Preparing live preview…');
-      if (document.activeElement !== addr) addr.value = st.url && !/^chrome-error:/i.test(st.url) ? st.url : '';
-      urlLbl.textContent = st.url && !/^chrome-error:/i.test(st.url) ? st.url : '';
-      tabTitle.textContent = st.state === 'unreachable' ? 'Preview' : 'Live Preview';
-    } else {
-      if (buildBox) buildBox.hidden = true;
-      empty.hidden = false;
-      if (document.activeElement !== addr) addr.value = '';
-      urlLbl.textContent = '';
-      tabTitle.textContent = 'Live Browser';
-    }
-  }
-  if (stepsBox && !stepsBox.hidden) {
-    stepsBox.innerHTML = '';
-    const list = (v?.browserSteps || []).slice(-10).reverse();
-    if (!list.length) stepsBox.appendChild(h('div', 'empty', 'No recorded browser actions yet.'));
-    for (const s of list) {
-      const r = h('div', 'bp-row');
-      r.innerHTML = `<span class="bp-t"></span><span class="bp-u mono"></span>`;
-      $('.bp-t', r).textContent = s.step;
-      try { $('.bp-u', r).textContent = new URL(s.url).pathname; } catch { $('.bp-u', r).textContent = s.url; }
-      stepsBox.appendChild(r);
-    }
-  }
-}
-
-function renderBrowserPane(v, fresh) {
-  const box = $('#browserBody');
-  if (!box) return;
-  const badge = $('#browserBadge');
-  if (badge) badge.hidden = !(fresh && !$('#browserBody').offsetParent);
-  const key = v?.data?.projectDir || S.project || 'default';
-
-  let shell = box.querySelector('.bp-shell');
-  if (!shell) {
-    box.innerHTML = '';
-    shell = h('div', 'bp-shell');
-    shell.innerHTML = `
-      <div class="bp-chrome">
-        <div class="bp-tab-row">
-          <div class="bp-tab" title="Live headless Chromium stream">
-            <i class="bp-live-dot"></i>
-            <span class="bp-tab-title">Live Browser</span>
-          </div>
-          <span class="bp-url mono"></span>
-          <div class="bp-tab-acts">
-            <button type="button" class="icon-btn bp-hist-btn" title="Action history">${icon('history', 'xs')}</button>
-            <button type="button" class="icon-btn bp-ext-btn" title="Open in system browser">${icon('external', 'xs')}</button>
-            <button type="button" class="icon-btn bp-wide-btn" title="Expand browser stage">${icon('maximize', 'xs')}</button>
-          </div>
-        </div>
-        <div class="bp-nav">
-          <button type="button" class="icon-btn bp-btn" data-act="back" title="Back">←</button>
-          <button type="button" class="icon-btn bp-btn" data-act="forward" title="Forward">→</button>
-          <button type="button" class="icon-btn bp-btn" data-act="reload" title="Reload">↻</button>
-          <button type="button" class="icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" hidden>✕</button>
-          <input class="input sm bp-addr mono" type="text" placeholder="Enter URL (e.g. http://localhost:3000)" />
-        </div>
-        <div class="bp-pages" hidden></div>
-      </div>
-      <div class="bp-stage">
-        <div class="bp-sweep" hidden></div>
-        <div class="bp-empty">
-          ${icon('globe', 'sm')}
-          <div class="bp-empty-t">Live browser</div>
-          <p class="muted">Enter a URL above or ask DROPs to open your app.</p>
-          <div class="bp-quick-urls">
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:8080">localhost:8080</button>
-          </div>
-        </div>
-        <div class="bp-building" hidden>
-          <div class="bp-skel">
-            <div class="bp-sk-bar"></div>
-            <div class="bp-sk-hero"></div>
-            <div class="bp-sk-cols"><span></span><span></span></div>
-          </div>
-          <div class="bp-build-badge">
-            <i class="bp-build-dot"></i>
-            <div class="bp-build-txt"><b class="bp-build-title"></b><span class="bp-build-sub mono"></span></div>
-          </div>
-        </div>
-        <img class="bp-shot-prev" aria-hidden="true" hidden />
-        <img class="bp-shot interactive" draggable="false" tabindex="0" title="Live browser — click, drag, scroll or type directly" hidden />
-        <div class="bp-agent-cursor" hidden>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3l14 9-6.2 1.4L10 19.5z" fill="#6ea8fe" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/></svg>
-          <span class="bp-cur-label"></span>
-        </div>
-        <div class="bp-live-pill" hidden><i class="bp-lp-dot"></i><span class="bp-lp-t mono"></span></div>
-        <div class="bp-steps-pop" hidden></div>
-        <button type="button" class="bp-stop-float" hidden>${icon('square', 'xs')}<span>Stop</span></button>
-      </div>
-    `;
-    box.appendChild(shell);
-
-    const nav = $('.bp-nav', shell);
-    const stopBtn = $('.bp-stop', nav);
-    const addr = $('.bp-addr', nav);
-    const img = $('.bp-shot', shell);
-    const stage = $('.bp-stage', shell);
-    const stepsPop = $('.bp-steps-pop', shell);
-    box._bp = { key };
-
-    const runNav = async (action, payload = {}) => {
-      const showBusy = action !== 'move';
-      if (showBusy) { nav.classList.add('loading'); if (stopBtn) stopBtn.hidden = false; }
-      try {
-        const next = await api.browserInteract?.(box._bp.key, action, payload);
-        const cv = currentView();
-        if (next && cv) {
-          cv.browserFrame = { ...next, step: action };
-          updateBrowserFrameUi(cv.browserFrame, cv);
-        }
-      } catch (e) { toast(e.message || 'Browser error'); } finally {
-        if (showBusy) { nav.classList.remove('loading'); if (stopBtn) stopBtn.hidden = true; }
-      }
-    };
-
-    addr.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runNav('open', { url: addr.value }); } };
-    nav.querySelectorAll('.bp-btn').forEach((b) => (b.onclick = () => runNav(b.dataset.act)));
-    shell.querySelectorAll('.bp-q').forEach((b) => (b.onclick = () => { addr.value = b.dataset.url; runNav('open', { url: b.dataset.url }); }));
-    const wideBtn = $('.bp-wide-btn', shell);
-    wideBtn.onclick = () => {
-      const b = $('#body');
-      if (!b) return;
-      b.style.removeProperty('--insp-custom-w');
-      const wide = b.classList.toggle('browser-wide');
-      b.classList.toggle('browser-stage', wide);
-      if (wide) b.classList.remove('force-side');
-      wideBtn.classList.toggle('on', wide);
-      wideBtn.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
-      wideBtn.title = wide ? 'Restore browser width' : 'Expand browser stage';
-      wideBtn.setAttribute('aria-label', wideBtn.title);
-    };
-    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); else toast('Open or enter a URL first'); };
-    $('.bp-hist-btn', shell).onclick = () => { stepsPop.hidden = !stepsPop.hidden; updateBrowserFrameUi(currentView()?.browserFrame, currentView()); };
-    $('.bp-stop-float', shell).onclick = () => { const cv = currentView(); if (cv) api.stop(cv.id); };
-
-    let downPt = null, moveAt = 0;
-    img.onmousedown = (e) => {
-      img.focus();
-      const r = img.getBoundingClientRect();
-      if (r.width && r.height) downPt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, cx: e.clientX, cy: e.clientY };
-    };
-    img.onmouseup = (e) => {
-      const r = img.getBoundingClientRect();
-      if (!downPt || !r.width || !r.height) return;
-      const x2 = (e.clientX - r.left) / r.width, y2 = (e.clientY - r.top) / r.height;
-      const dist = Math.hypot(e.clientX - downPt.cx, e.clientY - downPt.cy);
-      const p = downPt; downPt = null;
-      if (dist > 6) runNav('drag', { x1: p.x, y1: p.y, x2, y2 });
-      else runNav('clickAt', { xRatio: x2, yRatio: y2 });
-    };
-    img.onmousemove = (e) => {
-      if (downPt) return;
-      const now = Date.now();
-      if (now - moveAt < 180) return;
-      moveAt = now;
-      const r = img.getBoundingClientRect();
-      if (r.width && r.height) api.browserInteract?.(box._bp.key, 'move', { xRatio: (e.clientX - r.left) / r.width, yRatio: (e.clientY - r.top) / r.height }).catch(() => { });
-    };
-    let wheelTimer = null, wheelDelta = 0;
-    img.onwheel = (e) => {
-      e.preventDefault();
-      wheelDelta += e.deltaY;
-      if (wheelTimer) return;
-      wheelTimer = setTimeout(() => {
-        const d = wheelDelta; wheelDelta = 0; wheelTimer = null;
-        runNav('scroll', { deltaY: d });
-      }, 90);
-    };
-    img.onkeydown = (e) => {
-      if (['Enter', 'Backspace', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-        e.preventDefault(); runNav('type', { key: e.key });
-      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault(); runNav('type', { text: e.key });
-      }
-    };
-
-    if (typeof ResizeObserver !== 'undefined') {
-      let rTimer = null;
-      new ResizeObserver((entries) => {
-        const rect = entries[0]?.contentRect;
-        if (!rect || rect.width < 220 || rect.height < 200 || box.hidden) return;
-        clearTimeout(rTimer);
-        rTimer = setTimeout(() => {
-          const w = Math.max(640, Math.round(rect.width * 1.15));
-          const h = Math.max(480, Math.round(rect.height * 1.15));
-          api.browserStream?.(box._bp.key, 'resize', { width: w, height: h }).then((r) => {
-            const cv = currentView();
-            if (r?.frame && cv && !box.hidden) { cv.browserFrame = { ...r.frame, step: cv.browserFrame?.step || 'live' }; updateBrowserFrameUi(cv.browserFrame, cv); }
-          }).catch(() => { });
-        }, 220);
-      }).observe(stage);
-    }
-  }
-  box._bp.key = key;
-  updateBrowserFrameUi(v?.browserFrame, v);
-}
-
-let browserCursorHideTimer = null;
-function onBrowserStream(ev) {
-  if (!ev) return;
-  const v = currentView();
-  const activeKey = v?.data?.projectDir || S.project || 'default';
-  if (ev.key && ev.key !== activeKey) return;
-  if (ev.type === 'frame' && v) {
-    v.browserFrame = { url: ev.url, title: ev.title, data: ev.data, step: v.browserFrame?.step || 'live' };
-    if ($('#browserBody') && !$('#browserBody').hidden) updateBrowserFrameUi(v.browserFrame, v);
-  } else if (ev.type === 'cursor') {
-    const curEl = $('#browserBody .bp-agent-cursor');
-    if (!curEl) return;
-    if (!ev.active) {
-      clearTimeout(browserCursorHideTimer);
-      browserCursorHideTimer = setTimeout(() => { curEl.hidden = true; }, 850);
-      return;
-    }
-    clearTimeout(browserCursorHideTimer);
-    curEl.hidden = false;
-    curEl.style.left = `${Math.max(2, Math.min(98, (ev.xRatio || 0.5) * 100))}%`;
-    curEl.style.top = `${Math.max(2, Math.min(98, (ev.yRatio || 0.5) * 100))}%`;
-    curEl.classList.toggle('flip-x', (ev.xRatio || 0.5) > 0.65);
-    curEl.classList.toggle('flip-y', (ev.yRatio || 0.5) > 0.82);
-    $('.bp-cur-label', curEl).textContent = ev.label || '';
-  }
-}
+// ---------- live browser pane (moved to browser-pane.js) ----------
 
 // ---------- split view: a second session beside the current one ----------
 function setSplit(id) {
@@ -2072,16 +1838,135 @@ async function openSplitPicker() {
   list.querySelector('button')?.focus();
 }
 
+function openPlanPreviewModal(v, box) {
+  const plan = v.data.plan;
+  const bg = h('div', 'overlay center');
+  bg.style.zIndex = '1300';
+  const mod = h('div', 'modal');
+  mod.style.width = 'min(700px, 94vw)';
+  const mh = h('div', 'modal-head');
+  mh.append(h('h2', '', 'Implementation Plan'));
+  const cl = h('button', 'icon-btn modal-close');
+  cl.innerHTML = icon('x');
+  const closeModal = () => {
+    document.removeEventListener('keydown', onEsc);
+    bg.remove();
+  };
+  const onEsc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
+  document.addEventListener('keydown', onEsc);
+  cl.onclick = closeModal;
+  mh.append(cl);
+  const body = h('div', 'modal-body');
+  body.style.cssText = 'max-height:68vh;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px';
+  if (plan) {
+    if (plan.goal) { const p = h('div', ''); p.innerHTML = `<strong>Goal:</strong> ${esc(plan.goal)}`; body.append(p); }
+    if (plan.rationale) { const p = h('div', 'muted'); p.innerHTML = `<strong>Why:</strong> ${esc(plan.rationale)}`; body.append(p); }
+    if (Array.isArray(plan.files) && plan.files.length) {
+      const f = h('div', 'muted'); f.textContent = `Files: ${plan.files.join(', ')}`; body.append(f);
+    }
+    if (Array.isArray(plan.steps) && plan.steps.length) {
+      const ul = h('ol', '');
+      ul.style.cssText = 'margin:4px 0;padding-left:20px;display:flex;flex-direction:column;gap:4px';
+      for (const s of plan.steps) ul.append(h('li', '', typeof s === 'string' ? s : (s.title || s.description || JSON.stringify(s))));
+      body.append(ul);
+    }
+    if (Array.isArray(plan.verification) && plan.verification.length) {
+      const vr = h('div', 'muted'); vr.textContent = `Verify: ${plan.verification.join(' · ')}`; body.append(vr);
+    }
+  } else {
+    const last = [...(v.data.messages || [])].reverse().find((m) => m.role === 'assistant');
+    const txt = (last?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n\n').trim();
+    const pre = h('div', 'md');
+    renderMd(pre, txt || 'No structured plan saved yet — see the assistant message above.', true);
+    body.append(pre);
+  }
+  const foot = h('div', '');
+  foot.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;padding:0 16px 14px';
+  const rej = h('button', 'btn ghost sm', 'Reject');
+  rej.onclick = async () => {
+    await api?.revokeSpec?.(v.id).catch(() => {});
+    v.data.specApproved = false;
+    box?.remove();
+    bg.remove();
+    toast('Plan rejected — tell DROPs what to change');
+  };
+  const go = h('button', 'btn primary sm');
+  go.innerHTML = icon('play', 'xs') + 'Approve & execute';
+  go.onclick = async () => {
+    bg.remove();
+    await approveAndRunPlan(v, box);
+  };
+  foot.append(rej, go);
+  mod.append(mh, body, foot);
+  bg.append(mod);
+  bg.onclick = (e) => { if (e.target === bg) closeModal(); };
+  document.body.appendChild(bg);
+}
+
+async function approveAndRunPlan(v, box) {
+  const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
+  if (res?.error) { toast(`Could not approve spec: ${res.error}`); return; }
+  v.data.specApproved = true;
+  v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
+  if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts(); }
+  box?.remove();
+  doSend(v, 'The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.', []);
+}
+
 function maybePlanCta(v) {
   v.el.querySelector('.plan-cta')?.remove();
   const last = v.data.messages[v.data.messages.length - 1];
   if (v.data.mode !== 'plan' || !last || last.role !== 'assistant' || v.busy) return;
   const box = h('div', 'plan-cta');
-  box.innerHTML = `${icon('list', 'sm')}<span class="grow">Plan ready. Approve it to let DROPs implement and verify it.</span>`;
+  const label = v.data.plan?.goal ? `Plan ready: ${v.data.plan.goal.slice(0, 90)}` : 'Plan ready. Review, approve, or reject before DROPs edits files.';
+  box.innerHTML = `${icon('list', 'sm')}<span class="grow"></span>`;
+  $('.grow', box).textContent = label;
+  const viewBtn = h('button', 'btn ghost sm', 'View plan');
+  viewBtn.onclick = () => openPlanPreviewModal(v, box);
+  const rejBtn = h('button', 'btn ghost sm', 'Reject');
+  rejBtn.onclick = async () => {
+    await api?.revokeSpec?.(v.id).catch(() => {});
+    v.data.specApproved = false;
+    box.remove();
+    toast('Plan rejected — tell DROPs what to change');
+  };
   const go = h('button', 'btn primary sm'); go.innerHTML = icon('play', 'xs') + 'Approve & execute';
-  go.onclick = () => { setMode('auto-edit'); persistOpts(); box.remove(); doSend(v, 'The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.', []); };
-  box.appendChild(go);
+  go.onclick = () => approveAndRunPlan(v, box);
+  box.append(viewBtn, rejBtn, go);
   place(v, box);
+}
+
+function renderApprovalDock() {
+  const dock = $('#approvalDock');
+  if (!dock) return;
+  const v = currentView();
+  dock.innerHTML = '';
+  const items = v?.pendingPrompts;
+  if (!v || !items?.length || S.lens === 'mission') {
+    dock.hidden = true;
+    return;
+  }
+  dock.hidden = false;
+  for (const it of items) dock.appendChild(it.el);
+}
+
+function pushPendingPrompt(v, item) {
+  v.pendingPrompts = v.pendingPrompts || [];
+  v.pendingPrompts = v.pendingPrompts.filter((x) => x.toolId !== item.toolId);
+  v.pendingPrompts.push(item);
+  if (S.current === v.id) renderApprovalDock();
+}
+
+function removePendingPrompt(v, toolId) {
+  if (!v) return;
+  if (v.pendingPrompts?.length) {
+    v.pendingPrompts = v.pendingPrompts.filter((x) => {
+      if (x.toolId === toolId) { x.el.remove(); return false; }
+      return true;
+    });
+  }
+  v.tools.get(toolId)?.el.querySelector('.perm')?.remove();
+  if (S.current === v.id) renderApprovalDock();
 }
 
 // The agent asked the user a question (ask_user): option buttons plus a free-text answer.
@@ -2099,7 +1984,8 @@ function showQuestion(v, ev) {
   const btns = h('div', 'btns');
   const answer = (text) => {
     api.permission(v.id, ev.reqId, text ? 'answer' : 'skip', text || '');
-    p.remove(); v.waiting.delete(ev.toolId); Panels.markSession(v);
+    removePendingPrompt(v, ev.toolId);
+    v.waiting.delete(ev.toolId); Panels.markSession(v);
     c.setStatus('running'); setWorking(v, true, 'Working');
   };
   const selected = new Set();
@@ -2125,7 +2011,7 @@ function showQuestion(v, ev) {
   btns.append(skip, send);
   if (opts.children.length) p.appendChild(opts);
   p.append(fb, btns);
-  c.el.appendChild(p);
+  pushPendingPrompt(v, { el: p, toolId: ev.toolId, reqId: ev.reqId, kind: 'question' });
   autoScroll(v, true);
   if (S.current === v.id) (opts.firstChild || fb).focus();
   if (S.current !== v.id) toast(`“${v.data.title}” has a question for you`);
@@ -2141,7 +2027,8 @@ function showPermission(v, ev) {
   const p = h('div', 'perm');
   const what = ev.kind === 'shell' ? 'Run this command?' : ev.kind === 'mcp' ? `Call MCP tool <b>${esc(ev.summary)}</b>?` : ev.kind === 'fetch' ? `Fetch <b>${esc(ev.summary)}</b>?` : ev.kind === 'search' ? `Search the web for <b>${esc(ev.summary)}</b>?` : (ev.kind === 'computer' || ev.kind === 'schedule') ? `<b>${esc(String(ev.summary).replace(/[.?]$/, ''))}</b>?` : ev.diff?.isNew ? `Create <b>${esc(ev.summary)}</b>?` : `Apply this change to <b>${esc(ev.summary)}</b>?`;
   p.classList.toggle('risky', !!ev.dangerous);
-  p.innerHTML = `<div class="q"><span class="q-label">Approval needed</span><span class="q-t">${what}</span></div>${ev.dangerous ? `<div class="perm-note">${icon('alert', 'xs')}<span>${esc(ev.reason || 'This action may be destructive or irreversible.')}</span></div>` : ''}`;
+  const cmdPreview = ev.kind === 'shell' && ev.input?.command ? `<code class="perm-cmd">${esc(String(ev.input.command).trim())}</code>` : '';
+  p.innerHTML = `<div class="q"><span class="q-label">Approval needed</span><span class="q-t">${what}</span></div>${cmdPreview}${ev.dangerous ? `<div class="perm-note">${icon('alert', 'xs')}<span>${esc(ev.reason || 'This action may be destructive or irreversible.')}</span></div>` : ''}`;
   const btns = h('div', 'btns');
   const allow = h('button', 'btn primary sm', 'Allow');
   const alwaysPrefix = (!ev.dangerous && ev.kind === 'shell' && ev.commandPrefix) ? h('button', 'btn sm', `Allow "${ev.commandPrefix}"`) : null;
@@ -2153,7 +2040,8 @@ function showPermission(v, ev) {
   fb.oninput = () => { instruct.hidden = !fb.value.trim(); };
   const answer = (decision) => {
     api.permission(v.id, ev.reqId, decision, fb.value.trim());
-    p.remove(); v.waiting.delete(ev.toolId); Panels.markSession(v);
+    removePendingPrompt(v, ev.toolId);
+    v.waiting.delete(ev.toolId); Panels.markSession(v);
     c.setStatus(decision === 'deny' ? 'denied' : 'running');
     if (decision !== 'deny') setWorking(v, true, 'Working');
   };
@@ -2166,7 +2054,7 @@ function showPermission(v, ev) {
   if (ev.dangerous || ev.kind === 'computer' || ev.kind === 'schedule') always.hidden = true;
   btns.append(deny, instruct, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
   p.append(fb, btns);
-  c.el.appendChild(p);
+  pushPendingPrompt(v, { el: p, toolId: ev.toolId, reqId: ev.reqId, kind: 'permission' });
   autoScroll(v, true);
   if (S.current === v.id && !$('#input').value) allow.focus();
   if (S.current !== v.id) {
@@ -2283,7 +2171,7 @@ function showCurrent() {
   $('#effortSel').value = d.effort || 'high';
   setMode(d.mode || 'ask');
   syncPills(); updateComposer(); updateCtx();
-  renderMissionBar(v); updateFloatIsland();
+  renderMissionBar(v); updateFloatIsland(); renderApprovalDock();
   renderCrashRecoveryBanner(v);
   Panels.renderSessions(); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
@@ -2339,12 +2227,20 @@ function syncPills() {
   if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
-  plan: { label: 'Plan', icon: 'list', desc: 'Read only. Investigates and proposes a plan for you to approve.' },
-  review: { label: 'Review', icon: 'search', desc: 'Read-only code review. Inspects files and runs safe test checks.' },
-  spec: { label: 'Spec-First', icon: 'list', desc: 'Requires saving and approving a plan before editing files.' },
-  ask: { label: 'Ask', icon: 'shield', desc: 'Asks before every file change and command.' },
-  'auto-edit': { label: 'Auto-edit', icon: 'pencil', desc: 'Edits files on its own, asks before commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Runs everything on its own. Destructive commands still ask.' },
+  plan: { label: 'Plan', icon: 'list', group: 'READ ONLY', desc: 'Investigates and proposes a plan. Changes nothing.' },
+  review: { label: 'Review', icon: 'search', group: 'READ ONLY', desc: 'Inspects files and runs checks. Never edits.' },
+  spec: { label: 'Spec-First', icon: 'fileCheck', group: 'ASK FIRST', desc: 'You save and approve a plan before any edits.' },
+  ask: { label: 'Ask', icon: 'shield', group: 'ASK FIRST', desc: 'Asks before every file change and command.' },
+  'auto-edit': { label: 'Auto-edit', icon: 'pencil', group: 'AUTONOMOUS', desc: 'Edits files on its own, asks before commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', group: 'AUTONOMOUS', desc: 'Runs everything on its own. Destructive commands still ask.' },
+};
+const MODE_GROUPS = ['READ ONLY', 'ASK FIRST', 'AUTONOMOUS'];
+const EFFORT_DESCS = {
+  low: 'Fastest, minimal reasoning',
+  medium: 'Balanced speed and depth',
+  high: 'Deeper analysis for harder tasks',
+  xhigh: 'Thorough multi-step reasoning',
+  max: 'Maximum reasoning depth',
 };
 function setMode(mode) {
   $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
@@ -2475,21 +2371,86 @@ function openModelMenu(anchor) {
   setTimeout(() => document.addEventListener('mousedown', close), 0);
 }
 window.openModelMenu = openModelMenu;
-// One small menu for the permission mode and the reasoning effort.
+// Permission mode grid + reasoning effort slider popover.
 function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
   const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
-  const menu = h('div', 'opts-menu');
+  const menu = h('div', 'opts-menu opts-panel');
   menu.setAttribute('role', 'menu');
   const o = currentOpts();
-  menu.innerHTML = `<div class="om-title">Permission mode</div>${Object.entries(MODES).map(([k, m]) => `<button class="om-row${k === o.mode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === o.mode}">${icon(m.icon, 'sm')}<span class="om-text"><b>${m.label}</b><small>${m.desc}</small></span>${k === o.mode ? icon('check', 'sm om-check') : ''}</button>`).join('')}
-    <div class="om-title">Reasoning effort</div><div class="om-effort">${[...$('#effortSel').options].map((x) => `<button data-effort="${x.value}" class="${x.value === o.effort ? 'on' : ''}">${x.value}</button>`).join('')}</div>
-    <div class="om-foot">Shift+Tab changes the mode</div>`;
-  $$('[data-mode]', menu).forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
-  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => { $('#effortSel').value = b.dataset.effort; setMode(currentOpts().mode); persistOpts(); closeOptsMenu(); $('#input').focus(); }));
-  $('.composer-wrap').appendChild(menu);
-  const r = btn.getBoundingClientRect(), w = $('.composer-wrap').getBoundingClientRect();
-  menu.style.left = Math.max(8, r.left - w.left) + 'px';
+  const efforts = [...$('#effortSel').options].map((x) => x.value);
+  const effIdx = Math.max(0, efforts.indexOf(o.effort));
+  const effPct = efforts.length > 1 ? (effIdx / (efforts.length - 1)) * 100 : 0;
+
+  const groupsHtml = MODE_GROUPS.map((grp) => {
+    const items = Object.entries(MODES).filter(([, m]) => m.group === grp);
+    return `<div class="perm-group">
+      <div class="perm-group-title">${grp}</div>
+      <div class="perm-grid">${items.map(([k, m]) => `
+        <button type="button" class="perm-card${k === o.mode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === o.mode}">
+          <div class="perm-card-top">
+            <span class="perm-icon-box">${icon(m.icon, 'sm')}</span>
+            ${k === o.mode ? `<span class="perm-check">${icon('check', 'sm')}</span>` : ''}
+          </div>
+          <div class="perm-card-title">${m.label}</div>
+          <div class="perm-card-desc">${m.desc}</div>
+        </button>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+
+  menu.innerHTML = `
+    <div class="perm-section">
+      <div class="perm-head">Permission mode</div>
+      ${groupsHtml}
+    </div>
+    <div class="effort-section">
+      <div class="effort-head">
+        <span class="effort-title">Reasoning effort</span>
+        <span class="effort-sub" id="effortSub">${EFFORT_DESCS[o.effort] || ''}</span>
+      </div>
+      <div class="effort-slider" role="radiogroup" aria-label="Reasoning effort">
+        <div class="effort-track" style="left:calc(50% / ${efforts.length || 1});right:calc(50% / ${efforts.length || 1})"><div class="effort-fill" style="width:${effPct}%"></div></div>
+        <div class="effort-steps" style="grid-template-columns:repeat(${efforts.length || 1},1fr)">${efforts.map((ev, idx) => {
+          const st = idx < effIdx ? ' passed' : idx === effIdx ? ' on' : '';
+          const label = ev.charAt(0).toUpperCase() + ev.slice(1);
+          return `<button type="button" class="effort-step${st}" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}">
+            <span class="effort-dot"></span>
+            <span class="effort-lbl">${label}</span>
+          </button>`;
+        }).join('')}</div>
+      </div>
+    </div>`;
+
+  $$('[data-mode]', menu).forEach((b) => (b.onclick = () => {
+    setMode(b.dataset.mode);
+    persistOpts();
+    closeOptsMenu();
+    $('#input').focus();
+  }));
+  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => {
+    const val = b.dataset.effort;
+    $('#effortSel').value = val;
+    setMode(currentOpts().mode);
+    persistOpts();
+    const idx = Math.max(0, efforts.indexOf(val));
+    const pct = efforts.length > 1 ? (idx / (efforts.length - 1)) * 100 : 0;
+    const fill = $('.effort-fill', menu);
+    if (fill) fill.style.width = `${pct}%`;
+    const sub = $('#effortSub', menu);
+    if (sub) sub.textContent = EFFORT_DESCS[val] || '';
+    $$('[data-effort]', menu).forEach((el, i) => {
+      el.classList.toggle('passed', i < idx);
+      el.classList.toggle('on', i === idx);
+      el.setAttribute('aria-checked', String(i === idx));
+    });
+  }));
+
+  const wrap = $('.composer-wrap');
+  wrap.appendChild(menu);
+  const r = btn.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+  const maxLeft = Math.max(8, w.width - menu.offsetWidth - 8);
+  menu.style.left = Math.min(maxLeft, Math.max(8, r.left - w.left)) + 'px';
   btn.setAttribute('aria-expanded', 'true');
   setTimeout(() => document.addEventListener('mousedown', outsideOpts), 0);
   document.addEventListener('keydown', escOpts, true);
@@ -2518,7 +2479,9 @@ function updateComposer() {
   const hasText = !!$('#input').value.trim() || S.attachments.length > 0;
   $('#composerRotator')?.classList.toggle('is-hidden', !!$('#input').value.length);
   $('#composer').classList.toggle('is-busy', busy);
+  if (!busy && v) v.stopping = false;
   $('#stopBtn').hidden = !busy;
+  $('#stopBtn').disabled = !!(busy && v?.stopping);
   $('#sendBtn').hidden = busy && !hasText;
   $('#sendBtn').disabled = !hasText;
   $('#sendBtn').title = busy ? 'Answer immediately in this chat (Enter) · Queue for later (Ctrl+Enter) · Steer (Alt+Enter)' : 'Send (Enter)';
@@ -2849,8 +2812,21 @@ async function send(action = 'inline') {
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
 }
+/** Returns true when a mid-run message asks to fix, change, build, or inspect files/bugs (needs tools, not text-only inline reply). */
+function isActionableMidRunRequest(text, images = []) {
+  if (Array.isArray(images) && images.length > 0) return true;
+  const s = String(text || '').trim().toLowerCase();
+  if (!s) return false;
+  if (/\b(fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|implement|write|remove|delete|refactor|rename|install|run|test|deploy|commit|push|revert|undo|stop|cancel)\b/.test(s)) return true;
+  if (/\b(thik\s*koro|fix\s*koro|solve\s*koro|baniye\s*dao|banao|add\s*koro|change\s*koro|update\s*koro|remove\s*koro|delete\s*koro|run\s*koro|test\s*koro|check\s*koro|dekho\s*to)\b/.test(s)) return true;
+  if (/\b(failed to fetch|not working|doesn'?t work|broken|crashed?|exception|kaj korche na|kaaj korche na|error (hocche|asche|docche))\b/.test(s)) return true;
+  return false;
+}
 async function doSend(v, text, images, action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
+  if (v.busy && action === 'inline' && isActionableMidRunRequest(text, images)) {
+    action = 'queue';
+  }
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
     document.body.classList.remove('is-home');

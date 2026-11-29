@@ -1,0 +1,116 @@
+// @ts-check
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { POLICY_CLASSES } = require('./types');
+const { isSuppressed } = require('./memory-store');
+const { findMatchingTemplate } = require('./templates');
+const { invokeDrops } = require('./drops-adapter');
+
+/**
+ * Load open proposals from .bit/proposals/ to dedupe by findingFingerprint.
+ * @param {string} proposalsDir
+ * @returns {import('./types').Proposal[]}
+ */
+function loadProposals(proposalsDir) {
+  if (!fs.existsSync(proposalsDir)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(proposalsDir)) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(proposalsDir, name), 'utf8'));
+      if (p && p.proposalId) out.push(p);
+    } catch { /* ignore */ }
+  }
+  return out;
+}
+
+function saveProposal(proposalsDir, proposal) {
+  fs.mkdirSync(proposalsDir, { recursive: true });
+  fs.writeFileSync(path.join(proposalsDir, `${proposal.proposalId}.json`), JSON.stringify(proposal, null, 2), 'utf8');
+}
+
+/**
+ * Plan a Proposal for a Finding: template match first, otherwise DROPs CLI (or report-only).
+ * Deduplicates against open proposals with the same fingerprint.
+ * @param {{ finding: import('./types').Finding, rootDir: string, config: any, memory: any, proposalsDir?: string, worktreeDir?: string, dryRun?: boolean }} opts
+ */
+async function planProposal({ finding, rootDir, config, memory, proposalsDir, worktreeDir, dryRun = false }) {
+  const pDir = proposalsDir || path.join(rootDir, '.bit', 'proposals');
+  if (isSuppressed(memory, finding.fingerprint)) {
+    return { skipped: true, reason: 'suppressed (3 consecutive failures)' };
+  }
+
+  const existing = loadProposals(pDir).find((p) => p.findingFingerprint === finding.fingerprint && p.status === 'pending');
+  if (existing) {
+    existing.diffSummary = existing.diffSummary || finding.summary;
+    saveProposal(pDir, existing);
+    return { skipped: false, deduplicated: true, proposal: existing };
+  }
+
+  const tpl = findMatchingTemplate(finding);
+  const proposalId = `bit-${Date.now().toString(36)}-${finding.fingerprint.slice(7, 13)}`;
+  const propDir = path.join(pDir, proposalId);
+
+  /** @type {import('./types').Proposal} */
+  const proposal = {
+    proposalId,
+    findingFingerprint: finding.fingerprint,
+    source: tpl ? 'template' : 'report-only',
+    templateId: tpl ? tpl.id : null,
+    action: tpl ? 'apply-template-fix' : 'propose',
+    policyClass: tpl ? POLICY_CLASSES.REVIEW : POLICY_CLASSES.AUTO,
+    filesChanged: [],
+    diffSummary: finding.summary,
+    tests: { ran: false, passed: 0, failed: 0 },
+    status: 'pending',
+    actor: null,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!tpl && config?.drops?.cliPath && config.drops.cliPath !== 'TODO-CONFIRM' && !dryRun) {
+    const wt = worktreeDir || path.join(rootDir, config.drops.worktreeRoot || '.bit/worktrees', proposalId);
+    const res = await invokeDrops({
+      cliPath: config.drops.cliPath,
+      proposalDir: propDir,
+      worktreeDir: wt,
+      timeoutSeconds: config.drops.timeoutSeconds || 600,
+      inputPayload: {
+        schemaVersion: 1,
+        proposalId,
+        operation: 'propose-fix',
+        finding: {
+          kind: finding.kind,
+          fingerprint: finding.fingerprint,
+          severity: finding.severity,
+          summary: finding.summary,
+          evidence: finding.evidence,
+        },
+        constraints: {
+          branchPrefix: config.host?.branchPrefix || 'bit/',
+          maxFilesChanged: 5,
+          forbidden: config.forbiddenActions || [],
+        },
+        worktree: wt,
+      },
+    });
+    if (res.ok && res.output) {
+      proposal.source = 'drops';
+      proposal.action = 'drops-code-change';
+      proposal.policyClass = POLICY_CLASSES.REVIEW;
+      proposal.filesChanged = Array.isArray(res.output.filesChanged) ? res.output.filesChanged : [];
+      proposal.diffSummary = String(res.output.diffSummary || res.output.summary || finding.summary).slice(0, 1000);
+      if (res.output.tests) proposal.tests = res.output.tests;
+    } else if (res.status === 'refused') {
+      proposal.source = 'drops';
+      proposal.status = 'refused';
+      proposal.diffSummary = res.error || 'Refused by DROPs';
+    }
+  }
+
+  saveProposal(pDir, proposal);
+  return { skipped: false, deduplicated: false, proposal };
+}
+
+module.exports = { planProposal, loadProposals, saveProposal };

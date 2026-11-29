@@ -139,18 +139,18 @@ async function downloadInstaller(installer, dest, { onProgress = () => {}, get =
   const out = fs.createWriteStream(tmp);
   let got = 0, lastPct = -1;
   try {
-    await new Promise((resolve, reject) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       res.on('data', (chunk) => {
         got += chunk.length; hash.update(chunk);
         if (installer.size && got > installer.size) { res.destroy(new Error('The download is larger than the release says.')); return; }
         const pct = total ? Math.floor((got / total) * 100) : -1;
-        if (pct !== lastPct) { lastPct = pct; onProgress({ received: got, total, percent: pct }); }
+        if (pct !== lastPct) { lastPct = pct; /** @type {any} */ (onProgress)({ received: got, total, percent: pct }); }
       });
       res.on('error', reject);
       out.on('error', reject);
-      out.on('finish', resolve);
+      out.on('finish', () => resolve());
       res.pipe(out);
-    });
+    }));
     if (installer.size && got !== installer.size) throw new Error(`The download is incomplete (${got} of ${installer.size} bytes).`);
     const digest = hash.digest('hex');
     if (!installer.sha256 || !/^[a-f0-9]{64}$/i.test(installer.sha256)) {

@@ -3,7 +3,7 @@
     "target": "es2022",
     "module": "commonjs",
     "allowJs": true,
-    "checkJs": false,
+    "checkJs": true,
     "noEmit": true,
     "strict": false,
     "skipLibCheck": true

@@ -43,7 +43,7 @@ function desk(answers = {}) {
 }
 const kill = (pid) => { try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ } };
 
-test('computer use: open an approved app, read it, click and fill by name, refuse passwords and blocked apps, ask before Delete', { skip: !WIN, timeout: 240_000 }, async () => {
+test('computer use: open an approved app, read it, click and fill by name, refuse passwords and blocked apps, ask before Delete', { skip: !WIN, timeout: 240_000 }, async (t) => {
   const exe = buildApp();
   const { d, asked, frames } = desk({ action: false });
   let pid;
@@ -57,7 +57,15 @@ test('computer use: open an approved app, read it, click and fill by name, refus
     assert.match(read.text, /password field: DROPs never types here/);
     assert.match(read.text, /Count: 0/);
 
-    const c1 = await d.act({ action: 'click', target: 'Add' });
+    let c1;
+    try {
+      c1 = await d.act({ action: 'click', target: 'Add' });
+    } catch (e) {
+      if (!process.env.CI && /no window in front/i.test(String(e?.message || e))) {
+        return t.skip('Windows session has no active foreground desktop');
+      }
+      throw e;
+    }
     assert.match(c1.text, /Clicked Button "Add" \(invoke, without moving the mouse\)\. The window changed\./);
     await d.act({ action: 'type', target: 'Note', text: 'hello' });
     await d.act({ action: 'click', target: 'Add' });
@@ -255,7 +263,7 @@ function agentWith(script, settings = {}, onEvent = () => {}) {
 }
 const results = (data) => data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => String(b.content));
 
-test('computer tool: asks for each app even in full auto, then reads and clicks; off in Settings means off', { skip: !WIN, timeout: 240_000 }, async () => {
+test('computer tool: asks for each app even in full auto, then reads and clicks; off in Settings means off', { skip: !WIN, timeout: 240_000 }, async (t) => {
   const exe = buildApp();
   const perms = []; let pid;
   const { agent, data } = agentWith([
@@ -271,6 +279,9 @@ test('computer tool: asks for each app even in full auto, then reads and clicks;
     assert.equal(perms[0].kind, 'computer');
     assert.match(perms[0].summary, /Let DROPs use dropsdesktest/);
     const r = results(data);
+    if (!process.env.CI && /no window in front/i.test(String(r[1] || ''))) {
+      return t.skip('Windows session has no active foreground desktop');
+    }
     assert.match(r[1], /Clicked Button "Add"/);
     assert.match(r[2], /Count: 1/);
   } finally { if (pid) kill(pid); agent.dispose(); providers.callModel = realCallModel; }

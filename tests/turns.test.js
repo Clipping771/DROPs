@@ -320,7 +320,31 @@ test('a single long task that outgrows the context is compacted inside the turn,
       for (const r of results) assert.ok(ids.has(r.tool_use_id), `tool result ${r.tool_use_id} keeps its call`);
     }
     assert.ok(!events.some((e) => e.type === 'error'), 'no errors');
-    assert.equal(data.turns[0].msgIndex, 0, 'the running turn stays rewindable');
+    assert.equal(data.turns[0].msgIndex, null, 'compacted running turn clears msgIndex so rewind does not wipe the summary');
     assert.equal(data.messages[data.messages.length - 1].role, 'assistant');
   } finally { agent.dispose(); providers.callModel = realCallModel; providers.complete = realComplete; }
+});
+
+test('streaming repetition loop guard aborts runaway repeated text and trims the repeated tail', async () => {
+  const { callWithRetry, detectRepetitionLoop } = require('../src/main/providers');
+  const unit = 'Ami clearly assert korchi: ei sentence ta bar bar repeat hobe na. ';
+  assert.equal(detectRepetitionLoop(unit.repeat(2)), null);
+  assert.ok(detectRepetitionLoop(unit.repeat(4)));
+
+  const notices = [];
+  let aborted = false;
+  const res = await callWithRetry({
+    model: 'fake-loop-model',
+    emit: (type, p) => { if (type === 'notice') notices.push(p.message); },
+    _callOne: async ({ signal, emit }) => {
+      for (let i = 0; i < 20; i++) {
+        if (signal.aborted) { aborted = true; throw new Error('aborted'); }
+        emit('text-delta', { index: 0, text: unit });
+      }
+      return { content: [{ type: 'text', text: unit.repeat(20) }], stop_reason: 'end_turn', usage: {} };
+    },
+  });
+  assert.equal(aborted, true, 'stream should be aborted once 4x repetition is detected');
+  assert.ok(notices.some((n) => /repetition loop/i.test(n)));
+  assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });

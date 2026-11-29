@@ -135,7 +135,7 @@ function initSessionData(o) {
 }
 
 // Runs one task to completion. Used by the CLI and by the benchmark runner.
-async function runHeadless(o, { print = () => {}, onEvent = null, signal = null } = {}) {
+async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ (() => {}), onEvent = null, signal = null } = {}) {
   // Order: a key passed for this run (DROPS_*_API_KEY, or the older H2O_*_API_KEY) → the key saved in
   // DROPs Settings → the usual environment variable. The DROPS_ variables let scripts override a stale saved key or a stale
   // user-level GEMINI_API_KEY without touching either.

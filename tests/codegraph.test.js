@@ -171,3 +171,16 @@ test('codegraph.typeCheck supports .ts extension imports without tsconfig.json',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('codegraph.checkAllProblemsAsync detects JSON syntax errors alongside TS/JS checks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-all-prob-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'ok.ts'), 'export const x: number = 1;\n');
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{\n  "a": 1,\n}\n');
+    const out = await cg.checkAllProblemsAsync(dir);
+    assert.match(out, /Project diagnostics/);
+    assert.match(out, /broken\.json:\d+ — \[json\]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

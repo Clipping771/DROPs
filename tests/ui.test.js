@@ -107,6 +107,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     await win.click(`#stageTabs button[data-seg="${st}"]`);
     assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
   }
+  await win.click('#moreMenuBtn');
   await win.click('#inspToggle');
   await win.waitForSelector('#inspTabs', { state: 'visible' });
   for (const tab of ['tasks', 'problems', 'usage', 'plan']) {
@@ -114,10 +115,11 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     assert.ok(await win.$eval(`#inspTabs button[data-tab="${tab}"]`, (b) => b.classList.contains('on')), `${tab} details tab is selected`);
   }
   await win.keyboard.press('Escape');
+  await win.click('#moreMenuBtn');
   await win.click('#homeBtn');
   await win.waitForSelector('#hero', { state: 'visible' });
 
-  await win.click('#topSettingsBtn');
+  await win.click('#homeSettingsBtn');
   await win.waitForSelector('.settings-page', { state: 'visible' });
   await win.click('.settings-page [data-nav="appearance"]');
   await win.click('#themePick button[data-t="light"]');
@@ -698,9 +700,92 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
     assert.equal(await win.evaluate(() => S.current), initialSid, 'stays in the same session without creating another session');
 
+    // Send an actionable bug-fix request mid-run -> automatically queued for the tool-enabled agent (NOT answered text-only inline)
+    await win.fill('#input', 'failed to fetch docce keno account create e ..fix this shit');
+    await win.keyboard.press('Enter');
+    await win.waitForSelector('#queueBar .queue-item', { state: 'visible', timeout: 5000 });
+    assert.match(await win.textContent('#queueBar'), /fix this shit/);
+    await win.click('#queueBar .q-cancel');
+    await win.waitForSelector('#queueBar', { state: 'hidden', timeout: 5000 });
+
     // Wait for the running job to finish in the same session
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
   } finally {
     srv.close();
   }
+});
+
+test('permission mode panel shows all 6 modes in 3 groups, selects Review without fallback, and updates reasoning effort slider', async () => {
+  const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';
+  await win.click(trigger);
+  await win.waitForSelector('.opts-menu.opts-panel', { state: 'visible', timeout: 5000 });
+  const groups = await win.$$eval('.opts-panel .perm-group-title', (els) => els.map((e) => e.textContent.trim()));
+  assert.deepEqual(groups, ['READ ONLY', 'ASK FIRST', 'AUTONOMOUS']);
+  const modes = await win.$$eval('.opts-panel .perm-card', (els) => els.map((e) => e.dataset.mode));
+  assert.deepEqual(modes, ['plan', 'review', 'spec', 'ask', 'auto-edit', 'yolo']);
+
+  // Click effort step "medium" and verify slider subtitle & active state update live
+  await win.click('.opts-panel [data-effort="medium"]');
+  assert.equal(await win.textContent('#effortSub'), 'Balanced speed and depth');
+  assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
+
+  // Click "Review" and verify it persists as 'review' (does not silently fall back to 'ask')
+  await win.click('.opts-panel [data-mode="review"]');
+  await win.waitForSelector('.opts-menu.opts-panel', { state: 'detached', timeout: 5000 });
+  assert.equal(await win.textContent('#optsLabel'), 'Review · medium');
+  assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
+  await win.evaluate(() => { setMode('ask'); persistOpts(); });
+});
+
+test('chat text is selectable and clicking a chat image opens the lightbox with Copy image', async () => {
+  const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  await win.evaluate((b64) => {
+    const v = currentView();
+    if (!v) return;
+    appendUser(v, 'Selectable chat text', null, [{ source: { type: 'base64', media_type: 'image/png', data: b64 } }]);
+  }, pngB64);
+
+  const userSelect = await win.evaluate(() => {
+    const b = document.querySelector('#threads .msg-user .bubble');
+    return b ? getComputedStyle(b).userSelect : '';
+  });
+  assert.equal(userSelect, 'text');
+
+  await win.click('#threads .msg-user .imgs img');
+  await win.waitForSelector('.img-lightbox', { state: 'visible', timeout: 5000 });
+  assert.match(await win.textContent('.img-lightbox'), /Copy image/);
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.img-lightbox', { state: 'detached', timeout: 5000 });
+});
+
+test('one-click Enable Bit button in top titlebar arms while busy and activates Bit when idle', async () => {
+  const proj = path.join(tmp, 'proj-bit-click');
+  fs.mkdirSync(proj, { recursive: true });
+  await win.evaluate(async (projDir) => {
+    await window.drops.setSettings({ recentProjects: [projDir] });
+    await setProject(projDir);
+    await newSession();
+    document.body.classList.remove('is-home');
+    if ($('#hero')) $('#hero').hidden = true;
+    Panels.renderBitTopBtn();
+  }, proj);
+
+  const bitBtn = win.locator('#bitTopBtn');
+  await bitBtn.waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await bitBtn.textContent(), 'Enable Bit');
+
+  // If clicked while a task is still running, it arms instead of interrupting the build
+  await win.evaluate(() => { const v = currentView(); if (v) v.busy = true; });
+  await bitBtn.click();
+  assert.equal(await bitBtn.textContent(), 'Bit Armed');
+  assert.equal(fs.existsSync(path.join(proj, 'bit.config.json')), false, 'not installed prematurely while busy');
+
+  // Cancel arming, mark idle, and click again -> installs & activates Bit immediately
+  await bitBtn.click();
+  assert.equal(await bitBtn.textContent(), 'Enable Bit');
+  await win.evaluate(() => { const v = currentView(); if (v) v.busy = false; });
+  await bitBtn.click();
+  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 5000 });
+  assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
+  assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
 });

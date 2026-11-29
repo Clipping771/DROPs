@@ -21,7 +21,7 @@ test('store: DEFAULTS includes UI & safety keys and setSettings strips encrypted
   assert.equal(s.chatSize, 'default');
   assert.equal(s.chatWidth, 'standard');
   assert.equal(s.density, 'comfortable');
-  assert.equal(s.accent, 'blue');
+  assert.equal(s.accent, 'mono');
 
   // Attempt to inject raw plaintext key directly via apiKeyEnc -> stripped!
   const updated = store.setSettings({ apiKeyEnc: 'raw:c2VjcmV0', theme: 'invalid-theme' });

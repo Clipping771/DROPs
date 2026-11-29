@@ -123,7 +123,7 @@ const SCHEDULE_DEF = {
 
 const WRAP_UP_DEF = {
   name: 'wrap_up',
-  description: 'Fill the "next step" box the user sees at the end of your turn. Call it once, as your last tool call, in every turn where you changed files or ran commands; skip it for a short answer or a question. recap: two or three short sentences in the user\'s language saying what is now true and what is not done or not verified. ask: optional short question when a decision is needed or to invite the next step. options: always provide 2-3 plausible, context-aware next-step recommendations in the user\'s language (1-5 words each, your best recommendation first). After calling it, write your final message as usual.',
+  description: 'Fill the optional "next step" box when a genuine user decision or branching choice is needed at the end of your turn; skip it for routine edits, short answers, or when your final message already wraps up. recap: one or two short sentences in the user\'s language saying what is now true and what is not done or not verified. ask: optional short question when a decision is needed. options: 2-3 context-aware choices in the user\'s language (1-5 words each, best choice first). After calling it, write your final message as usual.',
   input_schema: {
     type: 'object',
     properties: {
@@ -137,18 +137,20 @@ const WRAP_UP_DEF = {
 
 const SAVE_PLAN_DEF = {
   name: 'save_plan',
-  description: 'Record a detailed, senior-engineer implementation plan for multi-file or complex tasks. Before calling this, inspect the codebase with read_file / code_search / find_references so every file path, symbol name, data flow, and verification check is concrete and accurate — never write vague generic steps.',
+  description: 'Record a complete, senior-engineer implementation plan with full analysis. Before calling this, inspect the codebase with read_file / code_search / find_references / impact so every file path, symbol name, data flow, and verification check is concrete and accurate. Include why this plan is chosen (rationale & trade-offs) and explicitly verify whether the plan meets every user goal (goalAlignment).',
   input_schema: {
     type: 'object',
     properties: {
       goal: { type: 'string', description: 'Clear summary of the target outcome, scope, and constraints' },
-      architecture: { type: 'string', description: 'Concrete architecture: data/DB schema, API endpoints/contracts, state & auth flow, and module boundaries' },
+      rationale: { type: 'string', description: 'Why this plan: root problem being solved, motivation, alternatives considered, and why this approach was chosen' },
+      goalAlignment: { type: 'string', description: 'Completeness & goal-coverage analysis: map each user requirement/goal to the planned steps and files, confirming whether the plan fully meets all goals and noting any assumptions or out-of-scope items' },
+      architecture: { type: 'string', description: 'Concrete architecture: data/DB schema, API endpoints/contracts, state & auth flow, module boundaries, and dependency/impact analysis' },
       files: { type: 'array', items: { type: 'string' }, description: 'Exact relative file paths to create or modify' },
       steps: { type: 'array', items: { type: 'string' }, description: 'Detailed ordered steps naming exact files, functions/components, schemas, and edge-case handling (never vague 3-word bullets)' },
       risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, security/concurrency/regression risks, and concrete mitigations' },
       verification: { type: 'string', description: 'Exact test/lint/typecheck commands, API assertions, and browser UI flows to verify everything works' },
     },
-    required: ['goal', 'architecture', 'files', 'steps', 'risks', 'verification'],
+    required: ['goal', 'files', 'steps', 'verification'],
   },
 };
 
@@ -288,7 +290,19 @@ const VERIFY_BUILD_DEF = {
   },
 };
 
-const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF];
+const INSTALL_BIT_DEF = {
+  name: 'install_bit',
+  description: 'Install Bit (in-app resident maintainer under src/bit/ and bit.config.json) into this DROPs-built project. NEVER install automatically: this tool always asks the user for explicit approval first.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      testCommand: { type: 'string', description: 'Host app test command (auto-detected if omitted)' },
+      logFiles: { type: 'array', items: { type: 'string' }, description: 'Optional relative log file paths to watch' },
+    },
+  },
+};
+
+const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF };
+module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF };

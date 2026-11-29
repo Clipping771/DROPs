@@ -12,24 +12,33 @@
 <body class="is-home">
   <div id="app">
     <header class="titlebar">
-      <button type="button" class="ui-icon-btn" id="menuBtn" title="Menu" aria-label="Open menu"><span data-icon="menu"></span></button>
+      <button type="button" class="ui-icon-btn" id="menuBtn" title="Menu (Ctrl+B)" aria-label="Open menu"><span data-icon="menu"></span></button>
       <button type="button" class="ui-text-btn brand" id="brandHomeBtn" title="Home / New chat"><span>DROPs</span></button>
       <span class="tb-slash">/</span>
       <button class="ui-text-btn tb-proj" id="projectBtn" title="Switch project (Ctrl+O)"><span id="projectName">No project</span></button>
       <span class="tb-slash tb-sess-sep">/</span>
       <div class="tb-title-wrap"><div class="tb-title" id="sessionTitle"></div><div class="toc" id="toc" hidden></div></div>
-      <button class="tb-btn" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span id="branchName"></span></button>
-      <div class="lens-seg" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
-        <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
-        <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
-      </div>
       <div id="statusRight" class="tb-status-right"></div>
-      <button type="button" class="ui-icon-btn" id="homeBtn" title="Home / New chat" aria-label="Go to home"><span data-icon="home"></span></button>
+      <button type="button" class="tb-bit-btn" id="bitTopBtn" title="Activate Bit maintainer for this project" hidden><span data-icon="bot" class="xs"></span><span id="bitTopLabel">Enable Bit</span></button>
       <button class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
-      <button class="ui-icon-btn" id="topSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
-      <button class="ui-icon-btn" id="inspToggle" title="Session details" aria-label="Session details"><span data-icon="panelRight"></span></button>
+      <button type="button" class="ui-icon-btn" id="homeSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
+      <button type="button" class="ui-icon-btn tb-more-btn" id="moreMenuBtn" title="More actions" aria-label="More actions" aria-expanded="false"><span data-icon="more"></span></button>
+      <div class="tb-more-menu" id="moreMenu" role="menu" hidden>
+        <button type="button" class="tb-menu-item" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Branch: <span id="branchName"></span></span></button>
+        <div class="tb-menu-item tb-menu-lens" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
+          <span data-icon="grid" class="sm"></span><span class="tb-menu-lbl">Workspaces</span>
+          <span class="tb-menu-lens-btns">
+            <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
+            <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
+            <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
+            <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
+          </span>
+        </div>
+        <button type="button" class="tb-menu-item" id="inspToggle" title="Session details" aria-label="Session details"><span data-icon="details" class="sm"></span><span class="tb-menu-lbl">Details</span></button>
+        <button type="button" class="tb-menu-item" id="homeBtn" title="Home / New chat" aria-label="Go to home"><span data-icon="home" class="sm"></span><span class="tb-menu-lbl">Home</span></button>
+        <div class="tb-menu-sep"></div>
+        <button type="button" class="tb-menu-item" id="topSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings" class="sm"></span><span class="tb-menu-lbl">Settings</span><kbd>Ctrl+,</kbd></button>
+      </div>
     </header>
 
     <div class="body" id="body">
@@ -112,6 +121,7 @@
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
           <div class="float-island" id="floatIsland" role="status" hidden></div>
+          <div class="approval-dock" id="approvalDock" hidden></div>
           <div class="queue-bar" id="queueBar" hidden></div>
           <div class="suggest-strip" id="suggestStrip" role="toolbar" aria-label="Quick @ mentions and / commands" hidden>
             <button type="button" class="suggest-chip" data-insert="@" data-i18n="chipFile">@file</button>
@@ -145,7 +155,7 @@
               <label class="pill" title="Model"><span class="v" id="modelLabel"></span><span data-icon="chevronDown" class="xs"></span><select id="modelSel"></select></label>
               <button class="pill" id="optsBtn" title="Permission mode and reasoning effort (Shift+Tab changes the mode)" aria-haspopup="menu"><span data-icon="shield" class="sm"></span><span class="v" id="optsLabel"></span><span data-icon="chevronDown" class="xs"></span></button>
               <div id="modeSeg" hidden>
-                <button data-mode="plan">Plan</button><button data-mode="spec">Spec-First</button><button data-mode="ask">Ask</button><button data-mode="auto-edit">Auto-edit</button><button data-mode="yolo">Full auto</button>
+                <button data-mode="plan">Plan</button><button data-mode="review">Review</button><button data-mode="spec">Spec-First</button><button data-mode="ask">Ask</button><button data-mode="auto-edit">Auto-edit</button><button data-mode="yolo">Full auto</button>
               </div>
               <select id="effortSel" hidden></select><span id="effortLabel" hidden></span>
               <div class="grow"></div>
@@ -219,6 +229,7 @@
   <script src="components.js"></script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
+  <script src="browser-pane.js"></script>
   <script src="settings-ui.js"></script>
   <script src="panels.js"></script>
   <script src="editor.js"></script>

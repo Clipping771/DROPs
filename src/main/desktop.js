@@ -132,7 +132,7 @@ class Helper {
     this.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true, env: require('./shell').scrubEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     let err = '';
     this.proc.stderr.on('data', (d) => { if (err.length < 8192) err += String(d).slice(0, 8192 - err.length); });
-    this.ready = new Promise((resolve, reject) => {
+    this.ready = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       const t = setTimeout(() => { this.stop(); reject(new Error('The desktop helper did not start in time.')); }, 60_000);
       this.onReady = () => {
         clearTimeout(t);
@@ -150,7 +150,7 @@ class Helper {
         const e = new Error(`The desktop helper stopped (${code}). ${err.trim().split('\n').slice(0, 3).join(' ')}`.trim());
         reject(e); for (const w of this.wait.values()) w.reject(e); this.wait.clear(); this.proc = null; this.ready = null;
       });
-    });
+    }));
     this.proc.stdout.on('data', (d) => {
       this.buf += d;
       let i;
@@ -269,7 +269,7 @@ class Stop extends Error {}
  * resume(reason) — each returns true or false. `onFrame({data,title,step})` feeds the live pane.
  */
 class Desktop {
-  constructor({ gate, onFrame, ownPids = [process.pid], helper, debug = false } = {}) {
+  constructor({ gate = undefined, onFrame = undefined, ownPids = [process.pid], helper = undefined, debug = false } = {}) {
     this.gate = gate; this.onFrame = onFrame || (() => {});
     this.ownPids = new Set(ownPids); this.h = helper || new Helper();
     this.allowed = new Set(); this.target = null; this.lastShot = null;
@@ -359,6 +359,7 @@ class Desktop {
     } else if (triggered) {
       this.clearCursorState();
       if (!(await this.gate.resume('You moved the mouse.'))) {
+        /** @type {any} */
         const err = new Stop('Stopped: the user moved the mouse and took over.');
         err.cursorDiag = diag;
         throw err;

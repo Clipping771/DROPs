@@ -148,13 +148,13 @@ class LspClient {
         env: require('./shell').scrubEnv(),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
-      await new Promise((resolve, reject) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
         const onErr = (e) => reject(e.code === 'ENOENT'
           ? new Error(`Language server "${cmd}" not found. Install it with: ${this.spec.installHint || cmd}`)
           : e);
         this.proc.once('error', onErr);
         this.proc.once('spawn', () => { this.proc.off('error', onErr); resolve(); });
-      });
+      }));
       this.proc.stdout.on('data', (d) => this.onData(d));
       this.proc.on('exit', () => {
         for (const p of this.pending.values()) p.reject(new Error('LSP server exited.'));
@@ -286,7 +286,7 @@ function formatDiagnostics(root, absPath, diags) {
 
 const pools = new Map(); // root -> Map<serverId, LspClient>
 
-async function queryLsp(root, { action, file, line = 1, character = 1, spawnOpts } = {}) {
+async function queryLsp(root, { action = '', file = '', line = 1, character = 1, spawnOpts = undefined } = {}) {
   const absRoot = path.resolve(root);
   if (action === 'status') {
     return `Supported LSP languages: ${Object.keys(SERVERS).join(', ')}.`;

@@ -22,12 +22,18 @@ test('schedule: next run for every repeat', () => {
 });
 
 test('schedule: a schedule needs a prompt and a project; a past one-off is refused', () => {
-  assert.throws(() => normalize({ projectDir: 'x' }), /needs a prompt/);
-  assert.throws(() => normalize({ prompt: 'p' }), /project folder/);
-  assert.throws(() => normalize({ prompt: 'p', projectDir: 'x', repeat: 'once', at: Date.now() - 1000 }), /already passed/);
-  const s = normalize({ prompt: 'Run the tests and report', projectDir: 'x', repeat: 'bogus', time: '7am', mode: 'weird' });
-  assert.equal(s.repeat, 'daily'); assert.equal(s.time, '09:00'); assert.equal(s.mode, 'auto-edit'); assert.equal(s.name, 'Run the tests and report');
-  assert.ok(s.nextRun > Date.now() && s.id);
+  const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sched-norm-'));
+  try {
+    assert.throws(() => normalize({ projectDir: projDir }), /needs a prompt/);
+    assert.throws(() => normalize({ prompt: 'p' }), /project folder/);
+    assert.throws(() => normalize({ prompt: 'p', projectDir: 'nonexistent-folder-xyz' }), /does not exist/);
+    assert.throws(() => normalize({ prompt: 'p', projectDir: projDir, repeat: 'once', at: Date.now() - 1000 }), /already passed/);
+    const s = normalize({ prompt: 'Run the tests and report', projectDir: projDir, repeat: 'bogus', time: '7am', mode: 'weird' });
+    assert.equal(s.repeat, 'daily'); assert.equal(s.time, '09:00'); assert.equal(s.mode, 'ask'); assert.equal(s.name, 'Run the tests and report');
+    assert.ok(s.nextRun > Date.now() && s.id);
+  } finally {
+    fs.rmSync(projDir, { recursive: true, force: true });
+  }
 });
 
 test('scheduler: runs a due task once (a missed run is caught up once), moves it on, and switches a one-off off', async () => {
@@ -68,9 +74,10 @@ test('schedule tool: creating asks the user even in full auto; denied means noth
       return { content: st.tool ? [{ type: 'tool_use', id: 't' + i, name: st.tool, input: st.input }] : [{ type: 'text', text: st.text }], stop_reason: st.tool ? 'tool_use' : 'end_turn', usage: {} };
     };
     const perms = [];
-    const data = { id: 's', title: 'x', projectDir: os.tmpdir(), messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: {} };
+    const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sched-tool-'));
+    const data = { id: 's', title: 'x', projectDir: projDir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: {} };
     const agent = new AgentSession(data, { schedules, send: (_id, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, answer)); } }, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false }), getApiKey: () => 'x', getGeminiKey: () => '' });
-    try { await agent.send('every weekday at 9 run the tests', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' }); } finally { agent.dispose(); providers.callModel = real; }
+    try { await agent.send('every weekday at 9 run the tests', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' }); } finally { await agent.dispose(); providers.callModel = real; fs.rmSync(projDir, { recursive: true, force: true }); }
     const r = data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => String(b.content));
     return { perms, r };
   };

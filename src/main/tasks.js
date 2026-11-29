@@ -386,7 +386,7 @@ class TaskManager {
       images,
       opts: { ...opts },
       status: STATUS.PENDING,
-      progress: { percent: 0, step: 0, maxSteps: opts.maxSteps || 250, currentAction: 'Pending' },
+      progress: { percent: 0, step: 0, maxSteps: /** @type {any} */ (opts).maxSteps || 250, currentAction: 'Pending' },
       created_at: Date.now(),
       started_at: null,
       completed_at: null,
@@ -405,6 +405,15 @@ class TaskManager {
   async submitTask(taskParams, { action = 'queue', concurrent = false, front = false } = {}) {
     const task = this.createTask(taskParams);
     const sid = task.session_id;
+    const isActionableMidRunRequest = (prompt, images = []) => {
+      if (Array.isArray(images) && images.length > 0) return true;
+      const s = String(prompt || '').trim().toLowerCase();
+      if (!s) return false;
+      if (/\b(fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|implement|write|remove|delete|refactor|rename|install|run|test|deploy|commit|push|revert|undo|stop|cancel)\b/.test(s)) return true;
+      if (/\b(thik\s*koro|fix\s*koro|solve\s*koro|baniye\s*dao|banao|add\s*koro|change\s*koro|update\s*koro|remove\s*koro|delete\s*koro|run\s*koro|test\s*koro|check\s*koro|dekho\s*to)\b/.test(s)) return true;
+      if (/\b(failed to fetch|not working|doesn'?t work|broken|crashed?|exception|kaj korche na|kaaj korche na|error (hocche|asche|docche))\b/.test(s)) return true;
+      return false;
+    };
 
     if (!this.queues.has(sid)) this.queues.set(sid, []);
     const queue = this.queues.get(sid);
@@ -425,7 +434,7 @@ class TaskManager {
       }
     }
 
-    if (isRunning && action === 'inline' && typeof this.deps.answerInline === 'function') {
+    if (isRunning && action === 'inline' && !isActionableMidRunRequest(task.prompt, task.images) && typeof this.deps.answerInline === 'function') {
       try {
         const inlineInfo = await this.deps.answerInline(sid, task.prompt, task.images, task.opts);
         task.status = STATUS.COMPLETED;

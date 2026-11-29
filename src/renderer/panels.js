@@ -542,9 +542,354 @@ const Panels = (() => {
   // ---------- source control ----------
   let gitTimer = null;
   function refreshGitSoon() { clearTimeout(gitTimer); gitTimer = setTimeout(refreshGit, 700); }
+  let bitCheckInFlight = false;
+  function renderBitTopBtn() {
+    const btn = $('#bitTopBtn');
+    const lbl = $('#bitTopLabel');
+    if (!btn || !lbl) return;
+    if (!S.project) { btn.hidden = true; return; }
+    btn.hidden = false;
+    const on = !!S.bit?.installed;
+    const st = S.bit?.state || 'SLEEPING';
+    const waiting = Number(S.bit?.waitingProposals || 0);
+    const armed = !on && !!S.bitPending;
+    const warn = on && (st === 'WAITING_APPROVAL' || st === 'PAUSED');
+    const err = on && st === 'KILLED';
+    btn.classList.toggle('on', on && !warn && !err);
+    btn.classList.toggle('armed', armed || warn);
+    btn.classList.toggle('err', err);
+    if (!on) {
+      lbl.textContent = armed ? 'Bit Armed' : 'Enable Bit';
+      btn.title = armed
+        ? 'Bit armed — will activate automatically when the current task finishes (click to cancel)'
+        : 'Click to activate Bit maintainer for this project';
+    } else if (st === 'KILLED') {
+      lbl.textContent = 'Bit Killed';
+      btn.title = 'Bit kill switch active — click to inspect status';
+    } else if (st === 'PAUSED') {
+      lbl.textContent = 'Bit Paused';
+      btn.title = 'Bit maintainer paused — click to run health check';
+    } else if (st === 'WAITING_APPROVAL') {
+      lbl.textContent = waiting > 0 ? `Bit: ${waiting} Pending` : 'Bit Pending';
+      btn.title = 'Bit has proposals waiting for approval — click to run check';
+    } else {
+      lbl.textContent = 'Bit Active';
+      btn.title = 'Bit maintainer active — click to run health check';
+    }
+    btn.onclick = () => activateOrCheckBit();
+  }
+  function formatBitEventMessage(ev) {
+    if (!ev) return '';
+    if (ev.kind === 'state') {
+      const extra = ev.waitingProposals ? ` (${ev.waitingProposals} pending)` : '';
+      return `Bit state: ${ev.prevState} → ${ev.state}${extra}`;
+    }
+    if (ev.kind === 'installed') return `Bit activated (${ev.state || 'SLEEPING'})`;
+    if (ev.kind === 'uninstalled') return 'Bit removed from project';
+    if (ev.kind === 'fix-start') return `Bit diagnosing & fixing ${ev.summary || ev.issueKind || 'error'}…`;
+    if (ev.kind === 'fix-applied') return `Bit fixed ${ev.issueKind || 'issue'}: ${ev.summary || 'verified'}`;
+    if (ev.kind === 'fix-failed') return `Bit could not auto-fix ${ev.issueKind || 'issue'}${ev.error ? `: ${ev.error}` : ''}`;
+    if (ev.kind === 'activity') {
+      const d = ev.details || {};
+      switch (ev.event) {
+        case 'wake': return `Bit woke up (${d.trigger || 'auto'})`;
+        case 'finding': return `Bit found issue: ${d.kind || 'finding'}`;
+        case 'proposal': return `Bit created proposal${ev.proposalId ? ` ${ev.proposalId}` : ''}`;
+        case 'apply': return `Bit applied fix${ev.proposalId ? ` ${ev.proposalId}` : ''}`;
+        case 'rollback': return `Bit rolled back${ev.proposalId ? ` ${ev.proposalId}` : ''}${d.error ? `: ${d.error}` : ''}`;
+        case 'paused-circuit-breaker': return 'Bit paused (circuit breaker tripped)';
+        case 'kill-check': return `Bit stopped (${d.reason || 'kill switch'})`;
+        case 'config-invalid': return 'Bit paused (invalid bit.config.json)';
+        case 'chaos-recovery': return 'Bit recovered incomplete worktrees';
+        case 'sleep': return `Bit finished (${d.findings ?? 0} findings, ${d.proposals ?? 0} proposals)`;
+        default: return `Bit: ${ev.event}`;
+      }
+    }
+    return '';
+  }
+  function notifyBit(msg) {
+    if (!msg) return;
+    toast(msg);
+    if (!document.hasFocus() && S.settings?.notifyApproval !== false && typeof Notification === 'function') {
+      try { new Notification('DROPs Bit', { body: msg, silent: true }); } catch { /* ignore */ }
+    }
+  }
+  async function onBitEvent(ev) {
+    if (!ev) return;
+    if (ev.project && S.project && ev.project !== S.project) return;
+    const suppressUiCheckDup = bitCheckInFlight && ev.kind === 'activity' && (ev.event === 'wake' || ev.event === 'sleep');
+    if (!suppressUiCheckDup) notifyBit(formatBitEventMessage(ev));
+    await refreshBit();
+    if (ev.kind === 'fix-applied' || (ev.kind === 'activity' && ev.event === 'apply')) loadTree();
+    renderStatus();
+  }
+  async function refreshBit() {
+    if (!S.project) { S.bit = null; S.bitPending = false; renderBitTopBtn(); return; }
+    S.bit = await api.bitStatus?.(S.project).catch(() => S.bit);
+    if (S.bit?.installed) S.bitPending = false;
+    renderBitTopBtn();
+  }
+  async function activateOrCheckBit({ fromArmed = false } = {}) {
+    if (!S.project) { toast('Open a project folder first'); return; }
+    const busy = !!currentView()?.busy;
+    if (!S.bit?.installed) {
+      if (busy && !fromArmed) {
+        S.bitPending = !S.bitPending;
+        renderBitTopBtn();
+        toast(S.bitPending ? 'Bit armed — will activate automatically once this task finishes' : 'Bit activation cancelled');
+        return;
+      }
+      S.bitPending = false;
+      const res = await api.bitInstall?.(S.project);
+      if (!res?.ok) { renderBitTopBtn(); toast(res?.error || 'Could not activate Bit'); return; }
+      await refreshBit();
+      loadTree();
+      renderStatus();
+      toast(`Bit activated for ${baseName(S.project)}`);
+      return;
+    }
+    bitCheckInFlight = true;
+    try {
+      await openBitControlCenter((S.bit?.waitingProposals || 0) > 0 || S.bit?.state === 'WAITING_APPROVAL' ? 'proposals' : 'overview');
+    } finally {
+      bitCheckInFlight = false;
+    }
+  }
+  async function openBitControlCenter(initialTab = 'overview') {
+    let tab = initialTab;
+    const bg = h('div', 'overlay center');
+    bg.style.zIndex = '1300';
+    const mod = h('div', 'modal bit-modal');
+    const mh = h('div', 'modal-head');
+    mh.append(h('h2', '', 'Bit Maintainer'));
+    const cl = h('button', 'icon-btn modal-close');
+    cl.innerHTML = icon('x');
+    const closeModal = () => {
+      document.removeEventListener('keydown', onEsc);
+      bg.remove();
+    };
+    const onEsc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
+    document.addEventListener('keydown', onEsc);
+    cl.onclick = closeModal;
+    mh.append(cl);
+
+    const tabsEl = h('div', 'bit-tabs');
+    const body = h('div', 'modal-body');
+    body.style.cssText = 'max-height:66vh;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:16px 20px';
+    const foot = h('div', 'modal-foot');
+
+    const render = async () => {
+      const data = await api.bitDetails?.(S.project).catch(() => null);
+      if (!data?.installed) { closeModal(); toast('Bit is not installed in this project'); return; }
+      const st = data.status || {};
+      const dash = data.dashboard || {};
+      const proposals = data.proposals || [];
+      const pending = proposals.filter((p) => p.status === 'pending');
+
+      tabsEl.innerHTML = '';
+      const tabDefs = [
+        ['overview', 'Overview & Plan'],
+        ['proposals', `Proposals (${pending.length})`],
+        ['activity', 'Activity & Memory'],
+        ['radar', 'Radar & Playbook'],
+      ];
+      for (const [id, label] of tabDefs) {
+        const b = h('button', `bit-tab${tab === id ? ' on' : ''}`, label);
+        b.onclick = () => { tab = id; render(); };
+        tabsEl.append(b);
+      }
+
+      body.innerHTML = '';
+      if (tab === 'overview') {
+        const grid = h('div', 'bit-grid');
+        const stats = [
+          ['State', st.state || 'SLEEPING'],
+          ['Fixes Today', `${dash.daily?.fixesApplied ?? 0} / ${data.budget?.maxFixesPerDay ?? 3}`],
+          ['Pending', String(pending.length)],
+          ['Inbox Plans', String((data.inbox || []).length)],
+        ];
+        for (const [k, v] of stats) {
+          const card = h('div', 'bit-stat');
+          card.append(h('div', 'bit-stat-k', k), h('div', 'bit-stat-v', v));
+          grid.append(card);
+        }
+        body.append(grid);
+
+        const verSec = h('div', 'bit-sec');
+        verSec.append(h('div', 'bit-sec-h', 'Verification Profile'));
+        if (!(data.verifySteps || []).length) {
+          verSec.append(h('div', 'muted', 'No automated test/typecheck/build detected (propose-only mode).'));
+        } else {
+          for (const s of data.verifySteps) {
+            const r = h('div', 'bit-row');
+            r.append(h('span', '', `${s.name}: ${s.cmd}`), h('span', 'bit-badge', s.required !== false ? 'required' : 'optional'));
+            verSec.append(r);
+          }
+        }
+        body.append(verSec);
+
+        const planSec = h('div', 'bit-sec');
+        planSec.append(h('div', 'bit-sec-h', 'Planned Work & Queue'));
+        const qItems = data.queue || [];
+        const inboxItems = data.inbox || [];
+        const testPlan = data.testPlan || [];
+        if (!qItems.length && !inboxItems.length && !testPlan.length) {
+          planSec.append(h('div', 'muted', 'Nothing queued right now — monitoring browser & terminal errors live.'));
+        } else {
+          for (const q of qItems.slice(0, 5)) {
+            const r = h('div', 'bit-row');
+            r.append(h('span', '', `[Queue] ${q.kind}: ${String(q.text || '').slice(0, 80)}`), h('span', 'bit-badge', `P${q.priority}`));
+            planSec.append(r);
+          }
+          for (const inb of inboxItems.slice(0, 5)) {
+            const r = h('div', 'bit-row');
+            r.append(h('span', '', `[Inbox] ${inb.title}`), h('span', 'bit-badge', inb.category || inb.status));
+            planSec.append(r);
+          }
+          for (const tp of testPlan.slice(0, 4)) {
+            const r = h('div', 'bit-row');
+            r.append(h('span', '', `[Test Plan] Add tests for ${tp.sourceFile}`), h('span', 'bit-badge', 'suggested'));
+            planSec.append(r);
+          }
+        }
+        body.append(planSec);
+      } else if (tab === 'proposals') {
+        if (!proposals.length) {
+          body.append(h('div', 'muted', 'No proposals yet. Bit creates proposals when errors occur.'));
+        } else {
+          for (const p of [...proposals].reverse().slice(0, 12)) {
+            const card = h('div', 'bit-sec');
+            const top = h('div', 'bit-row');
+            top.style.borderTop = '0';
+            top.append(h('strong', '', p.proposalId), h('span', 'bit-badge', `${p.status} · ${p.verificationLevel || 'UNVERIFIED'} · risk ${p.riskScore ?? '—'}/100`));
+            card.append(top, h('div', '', p.diffSummary || p.action));
+            if (p.pendingReason) card.append(h('div', 'muted', p.pendingReason));
+            if (p.filesChanged?.length) card.append(h('div', 'muted', `Files: ${p.filesChanged.join(', ')}`));
+            if (p.patch) {
+              const pre = h('pre', '');
+              pre.style.cssText = 'max-height:150px;overflow:auto;font-size:11.5px;padding:8px;border-radius:6px;background:var(--bg)';
+              pre.textContent = p.patch;
+              card.append(pre);
+            }
+            if (p.status === 'pending') {
+              const acts = h('div', '');
+              acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+              const rej = h('button', 'btn ghost sm', 'Reject');
+              rej.onclick = async () => {
+                await api.bitDecide?.(S.project, { proposalId: p.proposalId, decision: 'reject', reason: 'Rejected from Control Center' });
+                await refreshBit();
+                render();
+              };
+              const app = h('button', 'btn primary sm', p.patch ? 'Approve & Apply' : 'Approve & Fix');
+              app.onclick = async () => {
+                const r = await api.bitDecide?.(S.project, { proposalId: p.proposalId, decision: 'approve' });
+                toast(r?.ok ? `Approved ${p.proposalId} (${r.status})` : (r?.error || 'Approve failed'));
+                await refreshBit();
+                loadTree();
+                render();
+              };
+              acts.append(rej, app);
+              card.append(acts);
+            }
+            body.append(card);
+          }
+        }
+      } else if (tab === 'activity') {
+        const audSec = h('div', 'bit-sec');
+        audSec.append(h('div', 'bit-sec-h', 'Recent Activity'));
+        const tail = st.auditTail || [];
+        if (!tail.length) audSec.append(h('div', 'muted', 'No audit events yet.'));
+        for (const a of [...tail].reverse()) {
+          const r = h('div', 'bit-row');
+          r.append(h('span', '', `${a.event}${a.proposalId ? ` (${a.proposalId})` : ''}`), h('span', 'bit-badge', (a.timestamp || '').slice(11, 19)));
+          audSec.append(r);
+        }
+        body.append(audSec);
+
+        const memSec = h('div', 'bit-sec');
+        memSec.append(h('div', 'bit-sec-h', 'Learned Fingerprints & Suppressions'));
+        const topFps = st.memorySummary?.topFingerprints || [];
+        const supList = data.suppressed || [];
+        if (!topFps.length && !supList.length) memSec.append(h('div', 'muted', 'No memory records yet.'));
+        for (const f of topFps) {
+          const r = h('div', 'bit-row');
+          r.append(h('span', '', `${f.kind} (${f.fingerprint.slice(0, 16)}…)`), h('span', 'bit-badge', `${Math.round((f.confidence || 0) * 100)}%`));
+          memSec.append(r);
+        }
+        for (const s of supList) {
+          const r = h('div', 'bit-row');
+          r.append(h('span', '', `Suppressed: ${s.kind} (${s.consecutiveFailures} fails)`));
+          const btn = h('button', 'btn ghost sm', 'Unsuppress');
+          btn.onclick = async () => { await api.bitUnsuppress?.(S.project, s.fingerprint); render(); };
+          r.append(btn);
+          memSec.append(r);
+        }
+        body.append(memSec);
+      } else if (tab === 'radar') {
+        const radSec = h('div', 'bit-sec');
+        radSec.append(h('div', 'bit-sec-h', 'Radar Report'));
+        if (!data.radar) {
+          radSec.append(h('div', 'muted', 'No Radar scan run yet. Click "Scan Radar" below to check OSV vulnerabilities.'));
+        } else {
+          radSec.append(h('div', '', `Total items: ${data.radar.total} · Security: ${(data.radar.securityPatches || []).length} · Feature ideas: ${(data.radar.featureIdeas || []).length}`));
+        }
+        const scanBtn = h('button', 'btn ghost sm', 'Scan OSV & Radar');
+        scanBtn.style.alignSelf = 'flex-start';
+        scanBtn.onclick = async () => { toast('Scanning OSV & Radar…'); await api.bitRadar?.(S.project); render(); };
+        radSec.append(scanBtn);
+        body.append(radSec);
+
+        const pbSec = h('div', 'bit-sec');
+        pbSec.append(h('div', 'bit-sec-h', 'Project Playbook'));
+        const rules = [...(data.playbook?.rejectionRules || []), ...(data.playbook?.conventions || [])];
+        if (!rules.length) pbSec.append(h('div', 'muted', 'No playbook rules recorded yet.'));
+        for (const rule of rules.slice(0, 8)) {
+          const txt = typeof rule === 'string' ? rule : rule.text;
+          pbSec.append(h('div', 'bit-row', txt));
+        }
+        body.append(pbSec);
+      }
+
+      foot.innerHTML = '';
+      const docBtn = h('button', 'btn ghost sm', 'Doctor');
+      docBtn.onclick = async () => {
+        const d = await api.bitDoctor?.(S.project);
+        const bad = (d?.checks || []).filter((c) => !c.ok).map((c) => c.name);
+        toast(d?.ok ? `Bit Doctor: all ${d.checks.length} checks healthy` : `Bit Doctor issues: ${bad.join(', ')}`);
+      };
+      const killBtn = h('button', 'btn ghost sm', st.state === 'KILLED' ? 'Resume Bit' : 'Kill Switch');
+      killBtn.onclick = async () => {
+        if (st.state === 'KILLED') await api.bitResume?.(S.project);
+        else await api.bitKill?.(S.project);
+        await refreshBit();
+        render();
+      };
+      const checkBtn = h('button', 'btn primary sm', 'Run Check Now');
+      checkBtn.onclick = async () => {
+        const r = await api.bitCheck?.(S.project);
+        await refreshBit();
+        toast(r?.ok ? `Bit (${r.state}): ${r.findings} findings, ${r.proposals} proposals` : (r?.error || 'Check failed'));
+        render();
+      };
+      foot.append(docBtn, killBtn, checkBtn);
+    };
+
+    mod.append(mh, tabsEl, body, foot);
+    bg.append(mod);
+    bg.onclick = (e) => { if (e.target === bg) closeModal(); };
+    document.body.appendChild(bg);
+    await render();
+  }
   async function refreshGit() {
-    if (!S.project) { S.git = null; renderScm(); renderStatus(); return; }
-    S.git = await api.gitStatus(S.project).catch(() => S.git);
+    if (!S.project) { S.git = null; S.bit = null; S.bitPending = false; renderBitTopBtn(); renderScm(); renderStatus(); return; }
+    const [gitRes, bitRes] = await Promise.all([
+      api.gitStatus(S.project).catch(() => S.git),
+      api.bitStatus?.(S.project).catch(() => S.bit),
+    ]);
+    S.git = gitRes;
+    S.bit = bitRes;
+    if (S.bit?.installed) S.bitPending = false;
+    renderBitTopBtn();
     renderScm(); renderStatus();
   }
   async function renderScm() {
@@ -1047,6 +1392,35 @@ const Panels = (() => {
     if (!meta) return;
     meta.innerHTML = '';
     const v = currentView();
+    const mkWideBtn = () => {
+      const b = h('button', 'ui-icon-btn stage-act-btn stage-wide-btn');
+      b.type = 'button';
+      const sync = () => {
+        const wide = !!$('#body')?.classList.contains('browser-wide');
+        b.classList.toggle('on', wide);
+        b.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
+        b.title = activeStage === 'browser' ? 'Expand browser stage' : (wide ? 'Restore panel width' : 'Expand panel');
+        b.setAttribute('aria-label', wide ? 'Restore panel width' : 'Expand panel');
+      };
+      sync();
+      b.onclick = () => {
+        const body = $('#body');
+        if (!body) return;
+        body.style.removeProperty('--insp-custom-w');
+        const wide = body.classList.toggle('browser-wide');
+        body.classList.toggle('browser-stage', wide);
+        if (wide) body.classList.remove('force-side');
+        const wb = $('#browserBody .bp-wide-btn');
+        if (wb) {
+          wb.classList.toggle('on', wide);
+          wb.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
+          wb.title = wide ? 'Restore browser width' : 'Expand browser stage';
+          wb.setAttribute('aria-label', wb.title);
+        }
+        sync();
+      };
+      return b;
+    };
     if (activeStage === 'browser') {
       const mkBtn = (ic, label, sel) => {
         const b = h('button', 'ui-icon-btn stage-act-btn');
@@ -1080,7 +1454,7 @@ const Panels = (() => {
         mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]'),
         mkBtn('history', 'Action history', '#browserBody .bp-hist-btn'),
         mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
-        mkBtn('maximize', 'Expand browser stage', '#browserBody .bp-wide-btn')
+        mkWideBtn()
       );
     } else if (activeStage === 'changes') {
       const ch = v?.data.changes || {};
@@ -1088,8 +1462,13 @@ const Panels = (() => {
       if (keys.length) {
         let a = 0, d = 0;
         for (const k of keys) { a += Number(ch[k].added) || 0; d += Number(ch[k].removed) || 0; }
-        meta.textContent = `${keys.length} file${keys.length === 1 ? '' : 's'} · +${a} -${d}`;
+        const sum = h('span', 'stage-changes-sum');
+        sum.textContent = `${keys.length} file${keys.length === 1 ? '' : 's'} · +${a} -${d}`;
+        meta.appendChild(sum);
       }
+      meta.appendChild(mkWideBtn());
+    } else {
+      meta.appendChild(mkWideBtn());
     }
   }
 
@@ -1148,9 +1527,9 @@ const Panels = (() => {
     if (!box) return;
     box.innerHTML = '';
     const head = h('div', 'prob-head');
-    const summary = h('span', 'muted', S.project ? 'TypeScript / JS diagnostics' : 'Open a project first.');
+    const summary = h('span', 'muted', S.project ? 'Project diagnostics (TS/JS, JSON, Lint)' : 'Open a project first.');
     const acts = h('div', 'prob-head-acts');
-    const sendAllBtn = h('button', 'btn sm primary', 'Send to Agent');
+    const sendAllBtn = h('button', 'btn sm primary', 'Fix All');
     sendAllBtn.hidden = true;
     const btn = h('button', 'btn sm', 'Run Check');
     acts.append(sendAllBtn, btn);
@@ -1162,7 +1541,7 @@ const Panels = (() => {
     const sendToAgent = (items) => {
       if (!items.length) return;
       const body = items.slice(0, 25).join('\n');
-      const prompt = `Fix these TypeScript / JS diagnostics found in the Problems panel and verify the fix:\n\n\`\`\`\n${body}\n\`\`\``;
+      const prompt = `Fix these diagnostics found in the Problems panel and verify the fix:\n\n\`\`\`\n${body}\n\`\`\``;
       sendText(prompt);
     };
     sendAllBtn.onclick = () => sendToAgent(lastDiags);
@@ -1174,9 +1553,10 @@ const Panels = (() => {
       summary.textContent = 'Checking project…';
       list.innerHTML = '';
       try {
-        const out = String(await api.typeCheck(S.project).catch((e) => `Type check failed: ${e.message}`));
+        const checker = api.checkAllProblems || api.typeCheck;
+        const out = String(await checker(S.project).catch((e) => `Project check failed: ${e.message}`));
         const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        const hasHeader = /^TypeScript diagnostics \(\d+\):$/i.test(lines[0] || '');
+        const hasHeader = /^(?:TypeScript|Project) diagnostics \(\d+\):$/i.test(lines[0] || '');
         const bodyLines = hasHeader ? lines.slice(1) : lines;
         const diags = hasHeader
           ? bodyLines
@@ -1193,7 +1573,7 @@ const Panels = (() => {
         summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
         sendAllBtn.hidden = !diags.length;
         if (!diags.length) {
-          list.appendChild(h('p', 'empty', lines[0] || 'No TypeScript/JS problems found.'));
+          list.appendChild(h('p', 'empty', lines[0] || 'No errors found.'));
           return;
         }
         for (const d of diags) {
@@ -1608,18 +1988,27 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     v('#schPrompt').focus();
   }
 
+  let lastPlanSig = '';
   function renderPlan() {
-    const box = $('#planBody'); box.innerHTML = '';
+    const box = $('#planBody');
     const v = currentView();
     const todos = v?.data.todos || [];
+    const sig = JSON.stringify([v?.id, v?.data.plan?.goal, todos, Object.keys(v?.data.changes || {}), (v?.data.requirements || []).length, v?.busy]);
+    if (sig === lastPlanSig && box.childElementCount > 0) return;
+    lastPlanSig = sig;
+    box.innerHTML = '';
     box.appendChild(overviewPanel());
     if (v?.data.plan?.goal) {
       const p = v.data.plan;
       const card = h('div', 'plan-artifact-card');
       card.innerHTML = `<div class="pa-head"><span class="pa-badge">${icon('list', 'xs')} Active Plan</span><button class="btn primary sm pa-proceed">Proceed</button></div><div class="pa-goal"></div>`;
       $('.pa-goal', card).textContent = p.goal;
-      $('.pa-proceed', card).onclick = () => {
-        if (typeof setMode === 'function' && currentOpts().mode === 'plan') { setMode('auto-edit'); persistOpts?.(); }
+      $('.pa-proceed', card).onclick = async () => {
+        const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
+        if (res?.error) { toast(`Could not approve spec: ${res.error}`); return; }
+        v.data.specApproved = true;
+        v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
+        if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
         sendText('Proceed with the implementation plan.');
       };
       box.appendChild(card);
@@ -1694,9 +2083,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const UI = window.DROPsUI;
       if (!UI?.DiffView) return;
       try {
+        const targetRoot = v?.data.worktree?.dir || S.project;
         const [baseRes, curRes] = await Promise.all([
           api.baseline(v.id, file).catch(() => ({ content: '' })),
-          S.project ? api.readFile(S.project, file).catch(() => ({ content: '' })) : Promise.resolve({ content: '' }),
+          targetRoot ? api.readFile(targetRoot, file).catch(() => ({ content: '' })) : Promise.resolve({ content: '' }),
         ]);
         const baseStr = typeof baseRes === 'string' ? baseRes : (baseRes?.content ?? '');
         const curStr = typeof curRes === 'string' ? curRes : (curRes?.content ?? '');
@@ -1705,9 +2095,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         if (window.DiffHunks?.computeHunks) {
           const hunks = window.DiffHunks.computeHunks(baseStr, curStr);
           for (const hk of hunks) {
-            for (const ln of hk.lines || []) {
+            let oLn = hk.origStart || 1;
+            let mLn = hk.modStart || 1;
+            for (const rawLine of String(hk.preview || '').split('\n')) {
               if (diffLines.length >= 180) { truncated = true; break; }
-              diffLines.push({ ln: ln.modLine || ln.origLine || 1, type: ln.type === 'add' ? 'add' : ln.type === 'del' ? 'del' : 'ctx', text: ln.text || '' });
+              const prefix = rawLine[0];
+              const text = rawLine.slice(1);
+              if (prefix === '+') diffLines.push({ ln: mLn++, type: 'add', text });
+              else if (prefix === '-') diffLines.push({ ln: oLn++, type: 'del', text });
+              else { diffLines.push({ ln: mLn++, type: 'ctx', text }); oLn++; }
             }
             if (truncated) break;
           }
@@ -2195,7 +2591,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
                   : hasMsgs
                     ? 'Done'
                     : 'Idle';
-        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText }));
+        const modelTag = currentOpts().model === 'auto' && v.autoModel ? ` · ${v.autoModel}` : '';
+        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText + modelTag }));
       }
     }
     const pill = $('#stageOverlayPill');
@@ -2225,6 +2622,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;
     if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => openSettings('tools'), mcpOn < S.mcp.length ? 'warn' : '');
     if (S.settings?.sandbox) item(`${icon('box')}Sandbox`, 'Commands run inside Docker', () => openSettings('safety'));
+    if (S.project) {
+      const bitOn = !!S.bit?.installed;
+      item(`${icon('bot')}${bitOn ? 'Bit: Active' : 'Enable Bit'}`, bitOn ? 'Bit resident maintainer active — click to run check' : 'Click to activate Bit maintainer in this project', activateOrCheckBit, bitOn ? 'ok' : '');
+    }
     if (S.settings?.responseLanguage && !['en', 'auto'].includes(S.settings.responseLanguage)) item(`${icon('languages')}${esc(S.settings.responseLanguage.toUpperCase())}${S.settings.explainMode ? ' · teach' : ''}`, 'Explanation language', () => openSettings('agent'));
     if (u) item(`${fmtTok(u.context)} ctx · ${u.costUnknown && !u.cost ? fmtTok(u.input + u.cacheRead + u.output) + ' tok' : fmtCost(u.cost)}`, 'Usage', () => switchTab('usage'));
     const LENS_NAMES = { default: 'IDE', focus: 'Focus', studio: 'Studio', mission: 'Mission' };
@@ -2792,7 +3193,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
 })();
 window.Panels = Panels;
 
@@ -2812,7 +3213,7 @@ function applyAppearance(s = {}) {
   d.chatSize = s.chatSize || 'default';
   d.chatWidth = s.chatWidth || 'default';
   d.density = s.density || 'default';
-  d.accent = s.accent || 'ocean';
+  d.accent = (!s.accent || s.accent === 'blue') ? 'mono' : s.accent;
 }
 const sendWithCtrl = () => S.settings?.sendKey === 'ctrl-enter';
 function applySendKey() {

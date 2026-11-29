@@ -1,20 +1,19 @@
 // @ts-check
-// Lessons v2: Contextual, utility-scored self-learning + Diff-Taste distillation.
-// Stores learned rules, causal utility stats (helped vs ignored), project/stack context tags,
-// and coding-style preferences distilled from the user's hunk-level diff Accept/Reject decisions.
+// Lessons v3: Scoped, conflict-aware, expiring, attributed self-learning + Diff-Taste distillation.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const MAX_LESSONS = 80;
-const MAX_TEXT = 300;
-const PROMPT_BUDGET = 3500; // characters of lessons put into the system prompt
-const TASTE_BUDGET = 700;
+const MAX_TEXT = 500;
+const PROMPT_BUDGET = 3500;
+const TASTE_BUDGET = 800;
+const TOOL_MISSING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const NEGATION_RE = /\b(do not|don't|never|avoid|not|no|stop|without|skip|instead of|na|korbe na|korba na)\b/i;
 
 function file() {
   const brand = require('./brand');
   if (brand.env('LESSONS_FILE')) return brand.env('LESSONS_FILE');
-  // Test runs never touch the user's real lessons.
   if (process.env.NODE_TEST_CONTEXT) return path.join(os.tmpdir(), `drops-lessons-test-${process.pid}.json`);
   return path.join(brand.homeDir(), 'lessons.json');
 }
@@ -22,13 +21,13 @@ function file() {
 function loadStore() {
   try {
     const f = file();
-    if (!fs.existsSync(f)) return { version: 2, lessons: [], taste: {} };
-    const data = require('./store').readJsonWithBackup(f, { version: 2, lessons: [], taste: {} });
+    if (!fs.existsSync(f)) return { version: 3, lessons: [], taste: {} };
+    const data = require('./store').readJsonWithBackup(f, { version: 3, lessons: [], taste: {} });
     const lessons = Array.isArray(data?.lessons) ? data.lessons.filter((l) => l && typeof l.text === 'string') : [];
     const taste = data?.taste && typeof data.taste === 'object' && !Array.isArray(data.taste) ? data.taste : {};
-    return { version: 2, lessons, taste };
+    return { version: 3, lessons, taste };
   } catch {
-    return { version: 2, lessons: [], taste: {} };
+    return { version: 3, lessons: [], taste: {} };
   }
 }
 
@@ -38,20 +37,38 @@ function load() {
 
 function saveStore(lessons, taste) {
   const curTaste = taste !== undefined ? taste : loadStore().taste;
-  require('./store').writeJson(file(), { version: 2, lessons, taste: curTaste || {} }, { pretty: true, backup: true });
+  require('./store').writeJson(file(), { version: 3, lessons, taste: curTaste || {} }, { pretty: true, backup: true });
 }
 
-/** Words that identify a lesson, so near-duplicates merge instead of piling up. */
+function polarityOf(text) {
+  return NEGATION_RE.test(String(text || '')) ? -1 : 1;
+}
+
 function keyOf(text) {
-  const stop = new Set(['the', 'a', 'an', 'to', 'of', 'in', 'and', 'or', 'is', 'are', 'it', 'for', 'on', 'with', 'use', 'do', 'not', 'be', 'when', 'before', 'instead', 'that', 'this']);
+  const stop = new Set(['the', 'a', 'an', 'to', 'of', 'in', 'and', 'or', 'is', 'are', 'it', 'for', 'on', 'with', 'use', 'do', 'not', 'be', 'when', 'before', 'instead', 'that', 'this', 'never', 'avoid', 'always']);
   return [...new Set(String(text).toLowerCase().replace(/[^a-z0-9_\-\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w)))].sort();
 }
 
-function similar(a, b) {
+function overlapRatio(a, b) {
   const A = new Set(a), B = new Set(b);
-  if (!A.size || !B.size) return false;
-  let both = 0; for (const w of A) if (B.has(w)) both++;
-  return both / Math.min(A.size, B.size) >= 0.7;
+  if (!A.size || !B.size) return 0;
+  let both = 0;
+  for (const w of A) if (B.has(w)) both++;
+  return both / Math.min(A.size, B.size);
+}
+
+/**
+ * True only when two lessons share >= 70% keywords AND have matching polarity
+ * (never merges opposite-meaning rules like "use X" vs "do not use X").
+ */
+function similar(a, b, textA = '', textB = '') {
+  if (textA && textB && polarityOf(textA) !== polarityOf(textB)) return false;
+  return overlapRatio(a, b) >= 0.7;
+}
+
+function isConflicting(textA, textB) {
+  if (polarityOf(textA) === polarityOf(textB)) return false;
+  return overlapRatio(keyOf(textA), keyOf(textB)) >= 0.6;
 }
 
 /** @type {Array<[string, RegExp]>} */
@@ -65,7 +82,7 @@ const STACK_PATTERNS = [
   ['docker', /\b(docker|container|sandbox|fuser|apt-get)\b/i],
   ['git', /\b(git|worktree|branch|commit|rebase|diff)\b/i],
   ['browser', /\b(playwright|chromium|browser|dom|css|html)\b/i],
-  ['win32', /\b(windows|win32|powershell|cmd|conpty|icacls|ntfs)\b/i],
+  ['win32', /\b(windows|win32|powershell|cmd|conpty|icacls|ntfs|cp1252|utf-8)\b/i],
 ];
 
 function extractTags(text, context = '') {
@@ -98,22 +115,24 @@ function detectProjectTags(projectDir) {
   return tags;
 }
 
-/** Score for ordering and pruning: combines frequency, recency, and causal utility. */
 const score = (l) => {
+  if (l.pinned) return 1000 + (l.helpedCount || 0);
   const helped = l.helpedCount || 0;
   const ignored = l.ignoredCount || 0;
-  const utilityBoost = helped * 2.5 - Math.min(ignored, 8) * 0.75;
-  return (l.count || 1) * 2
-    + (l.source === 'agent' ? 1 : 0)
-    + utilityBoost
-    + Math.max(0, 30 - (Date.now() - (l.last || 0)) / 86_400_000) / 10;
+  const ageDays = Math.max(0, (Date.now() - (l.last || 0)) / 86_400_000);
+  const decay = Math.max(0, 30 - ageDays) / 10;
+  const utilityBoost = (helped - ignored) * 2.0;
+  return (l.count || 1) * 2 + (l.source === 'agent' || l.source === 'user' ? 1 : 0) + utilityBoost + decay;
 };
 
 /**
- * Record a lesson; a near-duplicate bumps the existing one instead. Returns the stored lesson.
- * `source` is 'agent' (the model's own words) or 'auto' (an event the loop detected).
+ * Record a lesson with polarity-safe merge, conflict detection, scoping, and optional expiry.
+ * @param {string} text
+ * @param {string} [source]
+ * @param {string} [context]
+ * @param {{ scope?: 'global'|'project'|'language', projectDir?: string, pinned?: boolean, expiresAt?: number|null }} [opts]
  */
-function add(text, source = 'agent', context = '') {
+function add(text, source = 'agent', context = '', opts = {}) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
   if (clean.length < 12) throw new Error('A lesson needs a short, specific sentence (what to do or avoid, and when).');
   return require('./store').withFileLockSync(file(), () => {
@@ -122,17 +141,36 @@ function add(text, source = 'agent', context = '') {
     const key = keyOf(clean);
     const now = Date.now();
     const newTags = extractTags(clean, context);
-    let hit = lessons.find((l) => similar(keyOf(l.text), key));
+    const scope = opts.scope || (opts.projectDir ? 'project' : (newTags.length ? 'language' : 'global'));
+    const expiresAt = opts.expiresAt !== undefined
+      ? opts.expiresAt
+      : (source === 'auto' && /is not installed in the/i.test(clean) ? now + TOOL_MISSING_TTL_MS : null);
+
+    // Conflict detection: supersede older opposite-polarity lessons on the same topic
+    for (const existing of lessons) {
+      if (isConflicting(existing.text, clean)) {
+        existing.disabled = true;
+        existing.conflictNote = `Superseded by: ${clean.slice(0, 100)}`;
+      }
+    }
+
+    let hit = lessons.find((l) => (!opts.projectDir || !l.projectDir || l.projectDir === opts.projectDir) && similar(keyOf(l.text), key, l.text, clean));
     if (hit) {
       hit.count = (hit.count || 1) + 1;
       hit.last = now;
+      hit.disabled = false;
+      if (expiresAt) hit.expiresAt = expiresAt;
       hit.tags = [...new Set([...(Array.isArray(hit.tags) ? hit.tags : []), ...newTags])];
-      // The agent's own wording is usually more specific than an automatic note: prefer it.
-      if (source === 'agent' && hit.source === 'auto') { hit.text = clean; hit.source = 'agent'; }
+      if ((source === 'agent' || source === 'user') && hit.source === 'auto') { hit.text = clean; hit.source = source; }
     } else {
       hit = {
         text: clean,
         source,
+        scope,
+        projectDir: opts.projectDir || '',
+        pinned: Boolean(opts.pinned),
+        disabled: false,
+        expiresAt,
         context: String(context || '').slice(0, 80),
         tags: newTags,
         count: 1,
@@ -149,15 +187,15 @@ function add(text, source = 'agent', context = '') {
   });
 }
 
-/**
- * Governance: a lesson the loop inferred by itself (source 'auto') stays pending until the same mistake
- * happens again (count >= 2); one the agent wrote after fixing its own mistake is active at once.
- */
-const isActive = (l) => !l.disabled && (l.source === 'user' || (l.count || 1) >= 2);
+const isExpired = (l, now = Date.now()) => Boolean(l.expiresAt && now > l.expiresAt);
+const isActive = (l, now = Date.now()) => !l.disabled && !isExpired(l, now) && (l.source === 'agent' || l.source === 'user' || (l.count || 1) >= 2);
+
 function list() {
+  const now = Date.now();
   return load().sort((a, b) => score(b) - score(a)).map((l) => ({
     ...l,
-    active: isActive(l),
+    expired: isExpired(l, now),
+    active: isActive(l, now),
     lowUtility: (l.ignoredCount || 0) >= 5 && (l.helpedCount || 0) === 0,
   }));
 }
@@ -172,8 +210,46 @@ function remove(text) {
   });
 }
 
-/** Records whether injected lessons correlated with a clean run or repeated failure. */
-function recordOutcome(injectedTexts, { helped = true } = {}) {
+function togglePin(text) {
+  return require('./store').withFileLockSync(file(), () => {
+    const storeState = loadStore();
+    const hit = storeState.lessons.find((l) => l.text === text);
+    if (hit) { hit.pinned = !hit.pinned; saveStore(storeState.lessons, storeState.taste); }
+    return list();
+  });
+}
+
+function toggleDisable(text) {
+  return require('./store').withFileLockSync(file(), () => {
+    const storeState = loadStore();
+    const hit = storeState.lessons.find((l) => l.text === text);
+    if (hit) { hit.disabled = !hit.disabled; saveStore(storeState.lessons, storeState.taste); }
+    return list();
+  });
+}
+
+function exportLessons() {
+  return JSON.stringify(loadStore(), null, 2);
+}
+
+function importLessons(rawJson) {
+  const parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+  const incoming = Array.isArray(parsed?.lessons) ? parsed.lessons : [];
+  let added = 0;
+  for (const l of incoming) {
+    if (l?.text && String(l.text).trim().length >= 12) {
+      add(l.text, l.source || 'user', l.context || 'import', { scope: l.scope, projectDir: l.projectDir, pinned: l.pinned });
+      added += 1;
+    }
+  }
+  return { added, list: list() };
+}
+
+/**
+ * Per-lesson attribution: when a turn fails, only blame lessons whose tags/keywords
+ * overlap with the failed tool/error context instead of blaming every injected lesson.
+ */
+function recordOutcome(injectedTexts, { helped = true, errorText = '', usedTools = [] } = {}) {
   const listTexts = Array.isArray(injectedTexts) ? injectedTexts.filter(Boolean) : [];
   if (!listTexts.length) return;
   try {
@@ -181,18 +257,27 @@ function recordOutcome(injectedTexts, { helped = true } = {}) {
       const storeState = loadStore();
       let changed = false;
       const set = new Set(listTexts);
+      const errTokens = new Set([...keyOf(errorText), ...extractTags(errorText), ...usedTools.map((t) => String(t).toLowerCase())]);
       for (const l of storeState.lessons) {
         if (!set.has(l.text)) continue;
-        if (helped) l.helpedCount = (l.helpedCount || 0) + 1;
-        else l.ignoredCount = (l.ignoredCount || 0) + 1;
-        changed = true;
+        if (helped) {
+          l.helpedCount = (l.helpedCount || 0) + 1;
+          changed = true;
+        } else {
+          const lTokens = [...keyOf(l.text), ...(l.tags || [])];
+          const related = !errTokens.size || lTokens.some((tok) => errTokens.has(tok));
+          if (related) {
+            l.ignoredCount = (l.ignoredCount || 0) + 1;
+            changed = true;
+          }
+        }
       }
       if (changed) saveStore(storeState.lessons, storeState.taste);
     });
   } catch { /* best-effort */ }
 }
 
-// --- Diff-Taste Distillation ---
+// --- Diff-Taste Distillation (8 signals, min sample threshold = 3) ---
 const TASTE_SIGNALS = [
   {
     id: 'debug_logs',
@@ -218,15 +303,36 @@ const TASTE_SIGNALS = [
     preferAccept: 'Prefer small, surgical hunks over broad rewrites.',
     preferReject: null,
   },
+  {
+    id: 'async_await',
+    match: (lines) => lines.some((l) => /\basync\b.*\bawait\b|\bawait\s+/.test(l)),
+    preferAccept: 'Prefer clean async/await over nested .then() chains.',
+    preferReject: 'Avoid unnecessary async wrappers when synchronous code works.',
+  },
+  {
+    id: 'type_annotations',
+    match: (lines) => lines.some((l) => /@param|@returns|:\s*(?:string|number|boolean|Record<)/.test(l)),
+    preferAccept: 'Include explicit type annotations or JSDoc types on new helpers.',
+    preferReject: 'Avoid verbose type boilerplate when inference is clear.',
+  },
+  {
+    id: 'unit_tests',
+    match: (lines) => lines.some((l) => /\b(?:test|it)\s*\(|assert\./.test(l)),
+    preferAccept: 'Add focused unit tests alongside bug fixes or new behavior.',
+    preferReject: null,
+  },
+  {
+    id: 'early_returns',
+    match: (lines) => lines.some((l) => /^\s*if\s*\([^)]+\)\s*return\b/.test(l)),
+    preferAccept: 'Use shallow nesting and early returns for guard clauses.',
+    preferReject: null,
+  },
 ];
 
-/** Extracts and stores coding-style preferences from hunk-level Accept/Reject decisions. */
 function recordDiffDecision({ rel = '', action = 'accept', hunk = null } = {}) {
   if (!hunk || !Array.isArray(hunk.lines)) return null;
   if (action !== 'accept' && action !== 'reject') return null;
-  const changedLines = hunk.lines
-    .filter((l) => l && (l.type === 'add' || l.type === 'del'))
-    .map((l) => String(l.text || ''));
+  const changedLines = hunk.lines.filter((l) => l && (l.type === 'add' || l.type === 'del')).map((l) => String(l.text || ''));
   if (!changedLines.length) return null;
 
   const addedLines = hunk.lines.filter((l) => l && l.type === 'add').map((l) => String(l.text || ''));
@@ -250,75 +356,73 @@ function recordDiffDecision({ rel = '', action = 'accept', hunk = null } = {}) {
   });
 }
 
-/** Returns distilled natural-language coding-style rules learned from hunk decisions. */
-function tasteRules() {
+function tasteRules(minSamples = 3) {
   const { taste } = loadStore();
   const out = [];
   for (const sig of TASTE_SIGNALS) {
-    const stat = taste?.[sig.id];
-    if (!stat) continue;
-    const total = (stat.accept || 0) + (stat.reject || 0);
-    if (total < 3) continue;
-    const acceptRatio = (stat.accept || 0) / total;
-    if (acceptRatio >= 0.75 && sig.preferAccept) {
-      out.push({ id: sig.id, rule: sig.preferAccept, confidence: Math.round(acceptRatio * 100), total });
-    } else if (acceptRatio <= 0.25 && sig.preferReject) {
-      out.push({ id: sig.id, rule: sig.preferReject, confidence: Math.round((1 - acceptRatio) * 100), total });
+    const st = taste[sig.id];
+    if (!st) continue;
+    const total = (st.accept || 0) + (st.reject || 0);
+    if (total < minSamples) continue;
+    const accRate = (st.accept || 0) / total;
+    if (accRate >= 0.7 && sig.preferAccept) {
+      out.push({ id: sig.id, rule: sig.preferAccept, confidence: Math.round(accRate * 100), total });
+    } else if (accRate <= 0.3 && sig.preferReject) {
+      out.push({ id: sig.id, rule: sig.preferReject, confidence: Math.round((1 - accRate) * 100), total });
     }
   }
   return out;
 }
 
-/** Lessons repeated 3+ times that are strong candidates to synthesize into reusable skills. */
 function skillCandidates(minCount = 3) {
-  return load()
-    .filter((l) => isActive(l) && (l.count || 1) >= minCount)
-    .sort((a, b) => score(b) - score(a))
-    .map((l) => ({ text: l.text, count: l.count, tags: l.tags || extractTags(l.text, l.context) }));
+  return load().filter((l) => isActive(l) && (l.count || 1) >= minCount).sort((a, b) => score(b) - score(a));
 }
 
-function relevanceBoost(lesson, projectTags, queryTokens) {
+function relevanceInfo(lesson, projectTags, queryTokens) {
+  const reasons = [];
+  if (lesson.pinned) reasons.push('pinned');
+  const tags = Array.isArray(lesson.tags) ? lesson.tags : [];
   let boost = 0;
-  const lTags = Array.isArray(lesson.tags) && lesson.tags.length ? lesson.tags : extractTags(lesson.text, lesson.context);
-  if (projectTags.size && lTags.length) {
-    let matches = 0;
-    for (const t of lTags) if (projectTags.has(t)) matches++;
-    boost += matches * 3;
-    // Slight penalty if the lesson belongs strictly to a different OS/language stack.
-    if (matches === 0 && (lTags.includes('python') || lTags.includes('rust') || lTags.includes('go'))) boost -= 1.5;
+  for (const t of tags) {
+    if (projectTags.has(t)) { boost += 3; reasons.push(`stack:${t}`); }
   }
-  if (queryTokens.size) {
-    const lKeys = keyOf(lesson.text);
-    for (const k of lKeys) if (queryTokens.has(k)) boost += 2;
-  }
-  return boost;
+  const lTokens = keyOf(lesson.text);
+  let qHits = 0;
+  for (const tok of lTokens) if (queryTokens.has(tok)) qHits++;
+  if (qHits) { boost += Math.min(qHits, 4) * 2; reasons.push('query match'); }
+  if ((lesson.helpedCount || 0) > (lesson.ignoredCount || 0)) reasons.push('high utility');
+  return { boost, reasons };
 }
 
-/**
- * Selects the most relevant lessons and distilled diff-taste preferences for the system prompt.
- * Calling with no arguments remains 100% compatible with legacy callers.
- */
 function selectForPrompt(ctx = {}) {
   const storeState = loadStore();
-  const active = storeState.lessons.filter(isActive);
+  const now = Date.now();
+  const active = storeState.lessons.filter((l) => {
+    if (!isActive(l, now)) return false;
+    if (l.scope === 'project' && l.projectDir && ctx?.projectDir && l.projectDir !== ctx.projectDir) return false;
+    return true;
+  });
   const projectTags = detectProjectTags(ctx?.projectDir);
   const queryTokens = new Set(keyOf(ctx?.query || ''));
-  const ranked = [...active].sort((a, b) => (
-    (score(b) + relevanceBoost(b, projectTags, queryTokens))
-    - (score(a) + relevanceBoost(a, projectTags, queryTokens))
-  ));
+  const ranked = active
+    .map((l) => {
+      const rel = relevanceInfo(l, projectTags, queryTokens);
+      return { lesson: l, totalScore: score(l) + rel.boost, reasons: rel.reasons };
+    })
+    .sort((a, b) => b.totalScore - a.totalScore);
+
   const selected = [];
   let used = 0;
-  for (const l of ranked) {
+  for (const item of ranked) {
+    const l = item.lesson;
     const line = `- ${l.text}${(l.count || 1) > 1 ? ` (seen ${l.count}×)` : ''}`;
     if (used + line.length > PROMPT_BUDGET) break;
-    selected.push(l);
+    selected.push({ ...l, whyInjected: item.reasons.length ? item.reasons.join(', ') : 'general' });
     used += line.length;
   }
   return selected;
 }
 
-/** The lessons section of the system prompt: active lessons + distilled coding taste. */
 function promptSection(ctx = {}) {
   const selected = selectForPrompt(ctx);
   const parts = [];
@@ -343,13 +447,42 @@ function promptSection(ctx = {}) {
   return parts.join('\n\n');
 }
 
-/** Lessons the loop can infer from a tool result without asking the model. */
+/**
+ * Infer auto-lessons from tool failures (command not found, permissions, encoding, timeouts, npm/pip install).
+ * Transient network blips (ECONNRESET/ENOTFOUND) are ignored so one offline glitch never becomes a permanent rule.
+ */
 function fromToolResult(name, input, output, sandboxed) {
   const out = String(output || '');
   if (!/^(shell|powershell)$/.test(name)) return null;
+  if (/\b(?:ECONNRESET|ENOTFOUND|EAI_AGAIN)\b/i.test(out)) return null;
+
   const m = out.match(/(?:^|\n)(?:bash: )?(?:line \d+: )?([A-Za-z0-9_.-]+): (?:command )?not found/);
   if (m && !/^(npm|node|npx)$/.test(m[1])) {
     return `\`${m[1]}\` is not installed in the ${sandboxed ? 'Docker sandbox' : 'shell'}; do not rely on it, use a command that exists (or install it first).`;
+  }
+  if (/\b(?:EACCES|permission denied)\b/i.test(out)) {
+    return 'Avoid commands targeting protected/system paths without permissions; stay inside the project root.';
+  }
+  if (/UnicodeEncodeError|cp1252|charmap codec can't encode/i.test(out)) {
+    return 'On Windows, set PYTHONIOENCODING=utf-8 or pass UTF-8 encoding explicitly when reading/printing non-ASCII text.';
+  }
+  if (/\[command timed out and was stopped\]|\bETIMEDOUT\b/i.test(out)) {
+    return 'Avoid broad recursive shell commands that time out; target specific project directories or use grep/glob.';
+  }
+  if (/\bERESOLVE\b|npm ERR!|pip.*(?:ResolutionImpossible|Could not find a version)/i.test(out)) {
+    return 'Check package compatibility or lockfile constraints before installing/upgrading dependencies.';
+  }
+  return null;
+}
+
+/**
+ * Detect explicit user corrections ("na, evabe na", "don't do X", "always use Y") and distill a rule.
+ */
+function fromUserCorrection(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length < 15 || clean.length > 260) return null;
+  if (/^(?:no,\s*|na,\s*|don'?t\b|never\b|stop\b|always\b|instead\b|evabe na\b|korbe na\b)/i.test(clean)) {
+    return clean;
   }
   return null;
 }
@@ -360,6 +493,10 @@ module.exports = {
   add,
   list,
   remove,
+  togglePin,
+  toggleDisable,
+  exportLessons,
+  importLessons,
   isActive,
   promptSection,
   selectForPrompt,
@@ -370,6 +507,8 @@ module.exports = {
   extractTags,
   detectProjectTags,
   fromToolResult,
+  fromUserCorrection,
+  isConflicting,
   keyOf,
   similar,
 };
