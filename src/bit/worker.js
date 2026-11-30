@@ -20,13 +20,40 @@ function readWorkerStatus(rootDir) {
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'not-started' : 'unreadable' };
   }
-  if (!state || typeof state !== 'object') return { status: 'unreadable' };
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return { status: 'unreadable' };
   if (state.status === 'stopped') return state;
   const age = Date.now() - Date.parse(state.heartbeatAt);
   if (!Number.isFinite(age) || age > heartbeatMs * 3 || !isPidAlive(state.pid)) {
     return { ...state, status: 'stale' };
   }
   return state;
+}
+
+function workerHealth(rootDir, now = Date.now()) {
+  const state = readWorkerStatus(rootDir);
+  const unhealthy = (reason) => ({ healthy: false, reason, status: state.status });
+  if (state.status !== 'waiting' && state.status !== 'checking') return unhealthy('Worker is not making scheduled progress.');
+  let config;
+  try {
+    const loaded = loadConfig(rootDir);
+    if (!loaded.valid) return unhealthy('Invalid Bit configuration.');
+    config = loaded.config;
+  } catch { return unhealthy('Bit configuration could not be read.'); }
+  const stop = require('./killswitch').checkKillSwitch(rootDir, config);
+  if (stop.disabled || stop.killed) return unhealthy('Bit monitoring is disabled or stopped.');
+  const intervalMs = Math.min(2_147_483_647, config.wakeIntervalMinutes * 60_000);
+  const maxPassMs = config.passTimeoutMinutes * 60_000;
+  const lastSuccess = Date.parse(state.lastSuccessAt);
+  if (!Number.isFinite(lastSuccess) || now < lastSuccess || now - lastSuccess > intervalMs + maxPassMs + 2 * heartbeatMs) {
+    return unhealthy('No recent successful observation pass.');
+  }
+  if (state.status === 'checking') {
+    const started = Date.parse(state.checkStartedAt);
+    if (!Number.isFinite(started) || now < started || now - started > maxPassMs) return unhealthy('Observation pass exceeded its time budget.');
+  } else if (state.lastResult?.reason || state.lastError) {
+    return unhealthy('Last observation pass did not complete successfully.');
+  }
+  return { healthy: true, reason: null, status: state.status };
 }
 
 function sampleHost(rootDir) {
@@ -54,6 +81,7 @@ async function runWorker(rootDir, signal) {
     status: 'running',
     startedAt: new Date().toISOString(),
     heartbeatAt: null,
+    checkStartedAt: null,
     lastSuccessAt: previous.lastSuccessAt || null,
     lastResult: previous.lastResult || null,
     lastError: null,
@@ -73,6 +101,7 @@ async function runWorker(rootDir, signal) {
   try {
     while (!signal.aborted) {
       state.status = 'checking';
+      state.checkStartedAt = new Date().toISOString();
       state.nextCheckAt = null;
       publish();
       let delayMs;
@@ -89,6 +118,7 @@ async function runWorker(rootDir, signal) {
           findings: result.findings.length,
           incidents: result.incidents?.length ?? 0,
           serviceHealth: result.serviceHealth ?? null,
+          telemetry: result.telemetry ?? [],
           reason: result.reason ? scrubText(result.reason).slice(0, 500) : null,
         };
         if (!result.reason) state.lastSuccessAt = new Date().toISOString();
@@ -116,4 +146,4 @@ async function runWorker(rootDir, signal) {
   }
 }
 
-module.exports = { readWorkerStatus, runWorker };
+module.exports = { readWorkerStatus, workerHealth, runWorker };

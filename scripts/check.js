@@ -9,7 +9,7 @@ function walkJs(dir) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) out.push(...walkJs(p));
-    else if (ent.name.endsWith('.js')) out.push(p);
+    else if (/\.[cm]?js$/.test(ent.name)) out.push(p);
   }
   return out;
 }

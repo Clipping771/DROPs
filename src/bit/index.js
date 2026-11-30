@@ -148,6 +148,15 @@ async function wake(opts = {}) {
         });
       }
     }
+    const telemetry = opts.observeOnly ? await require('./telemetry').observePrometheus(cfg) : [];
+    for (const check of telemetry) {
+      if (check.status === 'ok') continue;
+      observations.push({
+        source: 'prometheus',
+        text: `ERROR telemetry ${check.name} ${check.status === 'breached' ? 'exceeded its threshold' : 'is unavailable'}`,
+        rawLineCount: 1,
+      });
+    }
     if (!observations.length && !cfg.maintenance) {
       log('sleep', { details: { reason: 'no new observations' } });
       appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit' });
@@ -181,7 +190,7 @@ async function wake(opts = {}) {
       }
       saveMemory(memPath, memory);
       appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit', details: { incidents: incidents.length } });
-      return { state: BIT_STATES.SLEEPING, findings, proposals: [], incidents, serviceHealth };
+      return { state: BIT_STATES.SLEEPING, findings, proposals: [], incidents, serviceHealth, telemetry };
     }
 
     if (!findings.length) {

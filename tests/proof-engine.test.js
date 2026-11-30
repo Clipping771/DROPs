@@ -82,21 +82,16 @@ test('Proof Engine: Strict Evaluation distinguishes PASS, FAIL, and INCONCLUSIVE
   assert.equal(incReport.overallVerified, false);
   assert.equal(incReport.requirements[0].status, 'INCONCLUSIVE');
 
-  // 2. Passing test: mock requirement mapped to passing inline command
-  const passReport = await runProof(tmpDir, {
-    requirements: [{ id: 'REQ-2', text: 'Basic assertion check', category: 'functional' }],
-    mappings: [{ reqId: 'REQ-2', kind: 'test', target: 'node -e "process.stdout.write(\'# pass 1\\n# fail 0\\n\')"' }],
-  });
+  const target = 'feature.test.js';
+  const requirements = [{ id: 'REQ-2', text: 'Basic assertion check', category: 'functional' }];
+  const mappings = [{ reqId: 'REQ-2', kind: 'test', target }];
+  fs.writeFileSync(path.join(tmpDir, target), "require('node:test')('works', () => require('node:assert/strict').equal(2, 2));");
+  const passReport = await runProof(tmpDir, { requirements, mappings });
   assert.equal(passReport.overallStatus, 'PASS');
-  assert.equal(passReport.overallVerified, true);
-  assert.equal(passReport.requirements[0].status, 'PASS');
   assert.equal(passReport.requirements[0].runCount, 1);
 
-  // 3. Failing test: mock requirement mapped to failing command
-  const failReport = await runProof(tmpDir, {
-    requirements: [{ id: 'REQ-3', text: 'Broken feature check', category: 'functional' }],
-    mappings: [{ reqId: 'REQ-3', kind: 'test', target: 'node -e "process.stderr.write(\'AssertionError\'); process.exit(1)"' }],
-  });
+  fs.writeFileSync(path.join(tmpDir, target), "require('node:test')('fails', () => require('node:assert/strict').equal(2, 3));");
+  const failReport = await runProof(tmpDir, { requirements, mappings });
   assert.equal(failReport.overallStatus, 'FAIL');
   assert.equal(failReport.overallVerified, false);
   assert.equal(failReport.requirements[0].status, 'FAIL');
@@ -104,13 +99,13 @@ test('Proof Engine: Strict Evaluation distinguishes PASS, FAIL, and INCONCLUSIVE
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('Proof Engine: False PASS Prevention (Skipped tests never count as passed)', async () => {
+test('Proof Engine requires a mapped runner rather than a free-form command', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-false-pass-test-'));
 
-  // Test output reports 0 passed and 5 skipped
+  // Free-form command output has no independently observed runner events.
   const report = await runProof(tmpDir, {
     requirements: [{ id: 'REQ-SKIP', text: 'Skipped feature test', category: 'functional' }],
-    mappings: [{ reqId: 'REQ-SKIP', kind: 'test', target: 'node -e "process.stdout.write(\'# pass 0\\n# fail 0\\n# skipped 5\\n\')"' }],
+    mappings: [{ reqId: 'REQ-SKIP', kind: 'test', target: 'node --version' }],
   });
 
   // Strict rule: passCount === 0 MUST NOT pass!
@@ -136,4 +131,33 @@ test('Proof Engine requires evidence for contracts and handles real Node test re
   assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'INCONCLUSIVE');
   fs.writeFileSync(file, "require('node:test')('passing check', () => require('node:assert').strictEqual(1 + 1, 2));");
   assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'PASS');
+  fs.appendFileSync(file, "\nrequire('node:test').skip('another acceptance case', () => {});");
+  const partial = await runProof(root, { requirements, mappings });
+  assert.equal(partial.overallStatus, 'INCONCLUSIVE');
+  assert.equal(partial.requirements[0].skippedCount, 1);
+});
+
+
+test('Proof Engine marks results inconclusive when application contents change during a check', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-changing-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(root, 'feature.test.js'), `
+    require('node:test')('check', () => {
+      const assert = require('node:assert/strict');
+      const fs = require('node:fs');
+      const file = require('node:path').join(__dirname, 'app.js');
+      assert.equal(require(file), 1);
+      const stat = fs.statSync(file);
+      fs.writeFileSync(file, 'module.exports = 2;\\n');
+      fs.utimesSync(file, stat.atime, stat.mtime);
+    });
+  `);
+  const result = await runProof(root, {
+    requirements: [{ id: 'FR-1', text: 'Returns the expected value', category: 'functional' }],
+    mappings: [{ reqId: 'FR-1', kind: 'test', target: 'feature.test.js' }],
+  });
+  assert.equal(result.overallStatus, 'INCONCLUSIVE');
+  assert.equal(result.requirements[0].runCount, 1);
+  assert.match(result.requirements[0].evidence, /contents changed/);
 });

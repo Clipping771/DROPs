@@ -641,12 +641,15 @@ const Panels = (() => {
         return;
       }
       S.bitPending = false;
-      const res = await api.bitInstall?.(S.project);
+      const project = S.project;
+      const res = await api.bitInstall?.(project);
+      if (S.project !== project) return;
       if (!res?.ok) { renderBitTopBtn(); toast(res?.error || 'Could not activate Bit'); return; }
       await refreshBit();
       loadTree();
       renderStatus();
-      toast(`Bit activated for ${baseName(S.project)}`);
+      if (fromArmed) toast(`Bit activated for ${baseName(S.project)}`);
+      else await openBitControlCenter('setup');
       return;
     }
     bitCheckInFlight = true;
@@ -819,6 +822,8 @@ const Panels = (() => {
     const body = h('div', 'modal-body');
     body.style.cssText = 'max-height:66vh;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:16px 20px';
     const foot = h('div', 'modal-foot');
+    let setupAction = '';
+    let setupError = '';
 
     const render = async () => {
       const generation = ++request;
@@ -834,6 +839,7 @@ const Panels = (() => {
 
       tabsEl.innerHTML = '';
       const tabDefs = [
+        ['setup', 'Setup & Verification'],
         ['incidents', `Incidents (${data.incidents?.length || 0})`],
         ['overview', 'Overview & Plan'],
         ['proposals', `Proposals (${pending.length})`],
@@ -852,6 +858,102 @@ const Panels = (() => {
       }
 
       body.innerHTML = '';
+      body.classList.toggle('bit-setup', tab === 'setup');
+      if (tab === 'setup') {
+        const setup = data.setup || {};
+        const record = setup.verification;
+        const worker = st.worker || {};
+        const paused = st.state === 'KILLED' || st.state === 'PAUSED';
+        const checks = h('section', 'bit-sec');
+        checks.append(h('h3', '', 'Project verification'));
+        const checkLabel = { passed: 'Passed', failed: 'Failed', inconclusive: 'Inconclusive', stale: 'Stale' };
+        const row = (label, text, target) => {
+          const item = h('div', 'bit-row');
+          item.append(h('strong', '', label), h('span', '', String(text)));
+          target.append(item);
+        };
+        row('Project test command', setup.command || 'Configure host.testCommand', checks);
+        row('Result', setupAction === 'verification' ? 'Running…' : checkLabel[record?.status] || 'Awaiting first check', checks);
+        if (record) {
+          row('Recorded test counts', `${record.passed} passed · ${record.failed} failed${record.skipped === null ? '' : ` · ${record.skipped} skipped`}`, checks);
+          if (record.checkedAt) row('Checked', new Date(record.checkedAt).toLocaleString(), checks);
+          if (record.reason) checks.append(h('p', 'muted', record.reason));
+          if (record.output) {
+            const detail = h('details', 'bit-inc-check');
+            detail.append(h('summary', '', record.status === 'failed' ? 'Review failed test output' : 'View test output'), h('pre', 'bit-inc-patch', record.output));
+            checks.append(detail);
+          }
+        }
+        const verify = h('button', 'btn primary sm', record ? 'Run project check again' : 'Run first check');
+        verify.type = 'button';
+        verify.disabled = !setup.command || !st.configValid || paused || Boolean(setupAction);
+        const runSetup = async (action, invoke) => {
+          setupAction = action;
+          setupError = '';
+          await render();
+          try {
+            const result = await invoke();
+            if (!result?.ok) setupError = result?.error || 'Bit could not complete the check.';
+          } catch (error) { setupError = error.message; }
+          finally {
+            setupAction = '';
+            if (bg.isConnected) await render();
+          }
+        };
+        verify.onclick = () => runSetup('verification', () => api.bitVerifyProject(project, setup.command));
+        checks.append(verify);
+
+        const ownership = h('section', 'bit-sec');
+        ownership.append(h('h3', '', 'Handover and monitoring'));
+        row('Handover', setupAction === 'handover' ? 'Verifying…' : setup.handover?.accepted ? 'Accepted' : data.maintenanceEnabled ? 'Awaiting acceptance' : 'Maintenance setup required', ownership);
+        if (setup.handover?.accepted) row('Accepted revision', setup.handover.revision, ownership);
+        const workerLabels = {
+          'not-started': 'Not started', checking: 'Checking now', waiting: 'Waiting for the next check',
+          retrying: 'Retrying after an error', stopped: 'Stopped', stale: 'Heartbeat stale', unreadable: 'Status unavailable',
+        };
+        row('Standalone worker', workerLabels[worker.status] || worker.status || 'Not started', ownership);
+        if (worker.lastSuccessAt) row('Last successful observation', new Date(worker.lastSuccessAt).toLocaleString(), ownership);
+        if (worker.lastError || worker.lastResult?.reason) {
+          ownership.append(h('p', 'muted', worker.lastError || worker.lastResult.reason));
+        }
+        row('Watched logs', setup.logs?.length ? setup.logs.join(', ') : 'None configured', ownership);
+        row('HTTP monitoring', setup.healthUrl || 'Optional · disabled', ownership);
+        if (setup.handoverReady && !setup.handover?.accepted) {
+          row('Handover smoke command', setup.smokeCommand, ownership);
+          const accept = h('button', 'btn ghost sm', 'Verify and accept handover');
+          accept.type = 'button';
+          accept.disabled = paused || !st.configValid || Boolean(setupAction);
+          accept.onclick = () => runSetup('handover', () => api.bitAcceptHandover(project, setup.command, setup.smokeCommand));
+          ownership.append(accept);
+        }
+
+        const next = h('section', 'bit-sec');
+        next.append(h('h3', '', 'Next step'));
+        const guidance = paused ? 'Resume Bit to continue.'
+          : !st.configValid ? 'Review and correct the Bit configuration.'
+          : !setup.command ? 'Set a project test command in Bit settings.'
+          : !record || record.status === 'stale' ? 'Run the project check on the current files.'
+          : record.status !== 'passed' ? 'Review the test output, then run the check again.'
+          : !data.maintenanceEnabled ? 'Enable incident maintenance in bit.config.json to configure verified repairs.'
+          : !setup.handover?.accepted ? setup.handoverReady ? 'Verify and accept the prepared handover.'
+            : 'Prepare a Brain-to-Bit handover for this project.'
+          : !['checking', 'waiting'].includes(worker.status) ? 'Start the standalone worker from this project when you are ready for continuous monitoring.'
+            : 'Review incidents as they arrive.';
+        next.append(h('p', '', guidance));
+        if (setup.handover?.accepted && !['checking', 'waiting'].includes(worker.status)) {
+          next.append(h('code', '', 'node src/bit/cli.js worker'));
+        }
+        const edit = h('button', 'btn ghost sm', 'Open Bit configuration');
+        edit.type = 'button';
+        edit.onclick = () => { closeModal(); Editor.openFile('bit.config.json'); };
+        next.append(edit);
+        if (setupError) {
+          const error = h('p', '', setupError);
+          error.setAttribute('role', 'alert');
+          body.append(error);
+        }
+        body.append(checks, ownership, next);
+      }
       if (tab === 'incidents') renderBitIncidents(body, project, data);
       if (tab === 'overview') {
         const grid = h('div', 'bit-grid');
@@ -862,6 +964,9 @@ const Panels = (() => {
           ['Pending', String(pending.length)],
           ['Inbox Plans', String((data.inbox || []).length)],
         ];
+        if (dash.repairMetrics?.completedIncidents) {
+          stats.push(['Verified repairs', `${dash.repairMetrics.verifiedIncidents} / ${dash.repairMetrics.completedIncidents}`]);
+        }
         for (const [k, v] of stats) {
           const card = h('div', 'bit-stat');
           card.append(h('div', 'bit-stat-k', k), h('div', 'bit-stat-v', v));
@@ -1018,7 +1123,9 @@ const Panels = (() => {
         await refreshBit();
         render();
       };
-      const checkBtn = h('button', 'btn primary sm', 'Run Check Now');
+      const refreshBtn = h('button', 'btn ghost sm', 'Refresh status');
+      refreshBtn.onclick = () => render();
+      const checkBtn = h('button', 'btn ghost sm', 'Scan for incidents');
       checkBtn.onclick = async () => {
         checkBtn.disabled = true;
         checkBtn.textContent = 'Checking…';
@@ -1029,11 +1136,11 @@ const Panels = (() => {
         } catch (error) { toast(error.message); }
         finally {
           checkBtn.disabled = false;
-          checkBtn.textContent = 'Run Check Now';
+          checkBtn.textContent = 'Scan for incidents';
           if (bg.isConnected) await render();
         }
       };
-      foot.append(docBtn, killBtn, checkBtn);
+      foot.append(docBtn, killBtn, refreshBtn, checkBtn);
     };
 
     mod.append(mh, tabsEl, body, foot);

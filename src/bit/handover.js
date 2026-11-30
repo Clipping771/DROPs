@@ -4,17 +4,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { git } = require('./rollback');
 const { loadConfig } = require('./config');
 const { atomicWriteFile } = require('./reliability');
 const { acquireLock, releaseLock } = require('./waker');
-const { parseTestCounts, runHostTests } = require('./test-runner');
+const { runNodeTests, runHostTests } = require('./test-runner');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const policyDigest = (config) => digest(JSON.stringify(config));
-const run = promisify(execFile);
 const manifestName = 'handover.json';
 const receiptName = 'handover-accepted.json';
 
@@ -97,18 +94,17 @@ async function acceptHandover(root) {
       || requirements.some((req) => req.status !== 'PASS' || !(req.runCount > 0))) {
       throw new Error('Handover requires passing evidence for each requirement.');
     }
-    const env = { ...process.env };
-    delete env.NODE_TEST_CONTEXT;
     for (const req of requirements) {
       const file = trackedFile(root, revision, req.test);
       if (!/\.(?:test|spec)\.[cm]?js$/.test(file)) throw new Error('Use a committed Node test file.');
-      const { stdout } = await run(process.execPath, ['--test', '--test-reporter=tap', '--', file], { cwd: root, env, timeout: 45_000 });
-      const counts = parseTestCounts(stdout, 0);
-      if (counts.passed < 1 || counts.failed) throw new Error(`Bit could not independently verify ${req.id}.`);
+      const result = await runNodeTests(root, [file], 45_000);
+      if (!result.completed || result.exitCode !== 0 || result.passed < 1 || result.failed || result.skipped || result.cancelled) {
+        throw new Error(`Bit could not independently verify ${req.id}.`);
+      }
     }
     for (const command of [config.host.testCommand, config.maintenance.smokeCommand]) {
       const check = await runHostTests({ cwd: root, testCommand: command });
-      if (!check.ran || check.exitCode !== 0 || check.failed || check.passed < 1) {
+      if (!check.completed || check.cancelled || check.exitCode !== 0 || check.failed || check.passed < 1) {
         throw new Error('Independent host tests or smoke check did not pass.');
       }
     }

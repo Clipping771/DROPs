@@ -477,6 +477,23 @@ function createBitController(ctx) {
   handle('bit:inbox', (root) => {
     try { return require('../bit/maintenance').listInboxTasks(projectRoot(root || getCurrentProject())); } catch (e) { return { error: e.message }; }
   });
+  const verificationFile = (root) => path.join(root, '.bit', 'desktop-verification.json');
+
+  function selectedTest(config) {
+    const command = config.host?.testCommand;
+    return typeof command === 'string' && command.trim() && command !== 'TODO-CONFIRM' ? command : null;
+  }
+
+  function readVerification(root, command) {
+    try {
+      const record = JSON.parse(fs.readFileSync(verificationFile(root), 'utf8'));
+      if (record.command !== command) return null;
+      if (record.status === 'inconclusive' && !record.fingerprint) return record;
+      const current = require('./agent-evidence').sourceFingerprint(root);
+      return current && record.fingerprint === current ? record : { ...record, status: 'stale' };
+    } catch { return null; }
+  }
+
   handle('bit:details', (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
@@ -488,6 +505,15 @@ function createBitController(ctx) {
         installed: true,
         status: st,
         maintenanceEnabled: Boolean(cfg.maintenance),
+        setup: {
+          command: selectedTest(cfg),
+          smokeCommand: cfg.maintenance?.smokeCommand || null,
+          logs: Array.isArray(cfg.host?.logFiles) ? cfg.host.logFiles : [],
+          healthUrl: cfg.maintenance?.monitorHealth ? cfg.maintenance.healthUrl : null,
+          handover: cfg.maintenance ? require('../bit/handover').handoverStatus(p, cfg) : null,
+          handoverReady: Boolean(cfg.maintenance) && fs.existsSync(path.join(p, '.bit', 'handover.json')),
+          verification: readVerification(p, selectedTest(cfg)),
+        },
         incidents: cfg.maintenance ? require('../bit/incident-maintenance').listIncidents(p) : [],
         budget: cfg.budget || {},
         verifySteps: cfg.verify?.steps || [],
@@ -646,6 +672,53 @@ function createBitController(ctx) {
       }
       return { ok: true, ...res, status: st };
     } catch (e) { return { ok: false, error: e.message }; }
+  });
+  const verificationRunning = new Set();
+  handle('bit:verify-project', async (root, approvedCommand) => {
+    let p;
+    let acquired = false;
+    try {
+      p = projectRoot(getCurrentProject());
+      if (p !== projectRoot(root) || !isBitInstalledIn(p)) throw new Error('Open the Bit project before starting verification.');
+      const { valid, config } = require('../bit/config').loadConfig(p);
+      const command = selectedTest(config);
+      if (!valid || !command || command !== approvedCommand) throw new Error('The project test command changed. Refresh Bit and review it again.');
+      if (require('../bit/killswitch').isKilled(p, config) || config.enabled === false) throw new Error('Resume Bit before running verification.');
+      if (require('./shell').assessCommand(command, p).dangerous) throw new Error('This test command requires review in a trusted terminal.');
+      if (verificationRunning.has(p)) throw new Error('Project verification is already running.');
+      verificationRunning.add(p);
+      acquired = true;
+      const before = require('./agent-evidence').sourceFingerprint(p);
+      const r = await require('../bit/test-runner').runHostTests({ cwd: p, testCommand: command });
+      const after = require('./agent-evidence').sourceFingerprint(p);
+      const unchanged = Boolean(before && before === after);
+      const status = !unchanged || !r.completed || r.cancelled ? 'inconclusive'
+        : r.exitCode !== 0 || r.failed > 0 ? 'failed'
+          : r.passed > 0 && !r.skipped ? 'passed' : 'inconclusive';
+      const record = {
+        command, status, fingerprint: unchanged ? after : null, checkedAt: new Date().toISOString(), passed: r.passed, failed: r.failed,
+        skipped: r.skipped ?? null, output: require('../bit/scrub').scrubText(r.output).slice(-4000),
+        reason: unchanged ? null : 'Project files changed during the check or could not be fingerprinted.',
+      };
+      require('../bit/reliability').atomicWriteFile(verificationFile(p), JSON.stringify(record));
+      return { ok: true, record };
+    } catch (error) { return { ok: false, error: error.message }; }
+    finally { if (acquired) verificationRunning.delete(p); }
+  });
+  handle('bit:accept-handover', async (root, approvedCommand, approvedSmoke) => {
+    try {
+      const p = projectRoot(getCurrentProject());
+      if (p !== projectRoot(root) || !isBitInstalledIn(p)) throw new Error('Open the Bit project before accepting handover.');
+      const { valid, config } = require('../bit/config').loadConfig(p);
+      if (!valid || selectedTest(config) !== approvedCommand || config.maintenance?.smokeCommand !== approvedSmoke) {
+        throw new Error('The handover commands changed. Refresh Bit and review them again.');
+      }
+      if (require('../bit/killswitch').isKilled(p, config) || config.enabled === false) throw new Error('Resume Bit before accepting handover.');
+      if ([approvedCommand, approvedSmoke].some((cmd) => require('./shell').assessCommand(cmd, p).dangerous)) {
+        throw new Error('Review the handover commands in a trusted terminal.');
+      }
+      return { ok: true, result: await require('../bit/handover').acceptHandover(p) };
+    } catch (error) { return { ok: false, error: error.message }; }
   });
   handle('bit:check', async (root) => {
     try {

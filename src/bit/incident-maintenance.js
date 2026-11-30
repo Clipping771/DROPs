@@ -12,6 +12,7 @@ const { auditFinalDiff, computeDiffRiskScore } = require('./guardrails');
 const { createBitPrPayload } = require('./maintenance');
 const { checkKillSwitch } = require('./killswitch');
 const { loadConfig } = require('./config');
+const { policyDigest } = require('./handover');
 const { acquireLock, releaseLock } = require('./waker');
 const { runHostTests } = require('./test-runner');
 const { invokeDropsOnce } = require('./drops-adapter');
@@ -36,10 +37,20 @@ function saveIncident(rootDir, incident) {
   atomicWriteFile(path.join(incidentsDir(rootDir), `${incident.id}.json`), JSON.stringify(incident, null, 2));
 }
 
-const recordResult = ({ ran, passed, failed, exitCode, output }) => ({
-  ran, passed, failed, exitCode, excerpt: scrubText(output).slice(-2000),
+const recordResult = ({ ran, completed, source, passed, failed, exitCode, cancelled = 0, skipped = 0, output }) => ({
+  ran, completed, source, passed, failed, exitCode, cancelled, skipped, excerpt: scrubText(output).slice(-2000),
 });
-const green = (result) => result.ran && result.exitCode === 0 && result.passed > 0 && result.failed === 0;
+const green = (result) => result.completed && !result.cancelled && result.exitCode === 0 && result.passed > 0 && result.failed === 0;
+
+const verificationStages = ['before', 'after', 'tests', 'smoke'];
+function assertCompletedRepairChecks(incident) {
+  for (const name of verificationStages) {
+    const check = incident.checks?.[name];
+    const valid = name === 'before' ? check?.failed > 0 && check.exitCode !== 0 : check && green(check);
+    if (!check?.completed || check.cancelled || !valid) throw new Error(`The incident does not have a valid ${name} result.`);
+  }
+}
+
 
 /** Call under the Bit wake lock. Interrupted attempts require explicit operator retry. */
 async function processMaintenance({ rootDir, cfg, findings, logPositions = new Map(), commitObservations = () => {}, approvedBy, canRun, retryId, memory, saveMemory, nowMs = Date.now() }) {
@@ -53,7 +64,7 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
   }
   for (const finding of findings) {
     const id = incidentId(finding.fingerprint);
-    const incident = byId.get(id) || { id, status: 'awaiting-approval', attempts: 0, occurrences: 0 };
+    const incident = byId.get(id) || { id, status: 'awaiting-approval', attempts: 0, occurrences: 0, firstSeenAt: new Date(nowMs).toISOString() };
     const position = logPositions.get(finding);
     if (position) {
       const previous = incident.logPositions?.[position.source];
@@ -83,7 +94,11 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
     && (!cfg.maintenance.requireHandover || require('./handover').handoverStatus(rootDir, cfg).accepted)
     && classifyAction('drops-code-change', cfg) === 'REVIEW'
     && classifyAction('run-tests', cfg) === 'REVIEW';
-  if (!authorized) return [...byId.values()];
+  const notify = () => require('./notifier').deliverIncidentAlerts(rootDir, cfg, byId.values(), nowMs);
+  if (!authorized) {
+    await notify();
+    return [...byId.values()];
+  }
 
   const incident = retryId ? byId.get(retryId) : [...byId.values()].find((item) => item.status === 'awaiting-approval');
   const canRetry = incident && (['blocked', 'interrupted'].includes(incident.status)
@@ -96,6 +111,7 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
     saveMemory();
     await verifyIncident(rootDir, cfg, incident, memory, saveMemory);
   }
+  await notify();
   return [...byId.values()];
 }
 
@@ -114,10 +130,17 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
   delete incident.candidateTree;
   delete incident.review;
   delete incident.deployment;
+  delete incident.verificationPolicyDigest;
+  delete incident.verifiedAt;
   saveIncident(rootDir, incident);
   let created = false;
+  const verifiedPolicy = policyDigest(cfg);
   const assertEnabled = () => {
-    const state = checkKillSwitch(rootDir, cfg);
+    const current = loadConfig(rootDir);
+    if (!current.valid || policyDigest(current.config) !== verifiedPolicy) {
+      throw new Error('Bit maintenance policy changed during verification.');
+    }
+    const state = checkKillSwitch(rootDir, current.config);
     if (state.disabled || state.killed) throw new Error(state.reason);
   };
   const run = (testCommand) => runHostTests({ testCommand, cwd: worktree });
@@ -128,12 +151,23 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     incident.baseCommit = createWorktree(rootDir, branchName, worktree).baseHead;
     created = true;
 
-    const before = await run(cfg.maintenance.reproCommand);
-    incident.checks.before = recordResult(before);
-    if (!before.ran || before.exitCode === 0 || before.failed < 1) {
-      throw new Error('The baseline reproduction did not report a failing test.');
+    const repetitions = cfg.maintenance.reproRuns ?? 2;
+    const baselineRuns = [];
+    incident.reproduction = { baseline: baselineRuns, candidate: [] };
+    for (let round = 0; round < repetitions; round++) {
+      assertEnabled();
+      const check = await run(cfg.maintenance.reproCommand);
+      const evidence = recordResult(check);
+      baselineRuns.push(evidence);
+      incident.checks.before = evidence;
+      if (!check.completed || check.cancelled || check.exitCode === 0 || check.failed < 1) {
+        throw new Error('The baseline reproduction did not consistently report a failing test.');
+      }
+      if (round && (check.passed !== baselineRuns[0].passed || check.failed !== baselineRuns[0].failed || (check.skipped ?? 0) !== baselineRuns[0].skipped)) {
+        throw new Error('The baseline reproduction reported inconsistent test counts.');
+      }
+      if (git(worktree, ['status', '--porcelain'])) throw new Error('Baseline verification modified the worktree.');
     }
-    if (git(worktree, ['status', '--porcelain'])) throw new Error('Baseline verification modified the worktree.');
 
     assertEnabled();
     const cliPath = cfg.drops.cliPath;
@@ -177,15 +211,24 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     for (const [name, command] of Object.entries({
       after: cfg.maintenance.reproCommand, tests: cfg.host.testCommand, smoke: cfg.maintenance.smokeCommand,
     })) {
-      assertEnabled();
-      const check = await run(command);
-      incident.checks[name] = recordResult(check);
-      if (!green(check)) throw new Error(`${name} check did not report passing tests.`);
+      const runs = name === 'after' ? repetitions : 1;
+      for (let round = 0; round < runs; round++) {
+        assertEnabled();
+        const check = await run(command);
+        const evidence = recordResult(check);
+        if (name === 'after') incident.reproduction.candidate.push(evidence);
+        incident.checks[name] = evidence;
+        if (!green(check)) throw new Error(`${name} check did not report passing tests.`);
+        if (name === 'after' && (check.passed !== baselineRuns[0].passed + baselineRuns[0].failed ||
+            (check.skipped ?? 0) !== (baselineRuns[0].skipped ?? 0))) {
+          throw new Error('Candidate reproduction did not execute the same number of cases as the baseline.');
+        }
+        if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
+          throw new Error('Verification modified the candidate patch or base.');
+        }
+      }
     }
     assertEnabled();
-    if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
-      throw new Error('Verification modified the candidate patch or base.');
-    }
     const artifact = path.join(dir, 'fix.patch');
     atomicWriteFile(artifact, patch);
     incident.patch = path.relative(rootDir, artifact);
@@ -203,7 +246,10 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     incident.review.branch = branchName;
     incident.review.body += `\n\nBase commit: ${incident.baseCommit}\nPatch SHA-256: ${incident.patchSha256}\n\n`
       + Object.entries(incident.checks).map(([name, check]) => `- ${name}: ${check.passed} passed, ${check.failed} failed (exit ${check.exitCode})`).join('\n');
+    assertEnabled();
+    incident.verificationPolicyDigest = verifiedPolicy;
     incident.status = 'verified';
+    incident.verifiedAt = new Date().toISOString();
   } catch (error) {
     incident.status = 'blocked';
     incident.reason = scrubText(String(error?.message || error)).slice(0, 1000);
@@ -269,4 +315,4 @@ async function recordDeploymentHealth(rootDir, incident, revision, url, nowMs) {
   return deployment;
 }
 
-module.exports = { listIncidents, saveIncident, processMaintenance, checkDeployment, probeHealth };
+module.exports = { verificationStages, assertCompletedRepairChecks, listIncidents, saveIncident, processMaintenance, checkDeployment, probeHealth };

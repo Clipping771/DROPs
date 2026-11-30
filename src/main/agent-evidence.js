@@ -1,6 +1,7 @@
 // @ts-check
 // Evidence-based completion helpers and spec parsing for AgentSession.
 const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
@@ -19,17 +20,31 @@ function unprovenClaimNote(messages, ok, total, open = []) {
   return `[DROPs] Not proven: only ${ok} of ${total} requirements passed a check that DROPs ran itself${open.length ? ` (not verified: ${open.slice(0, 12).join(', ')}${open.length > 12 ? ', …' : ''})` : ''}. Treat the claims above as unverified until those checks pass.`;
 }
 
-/** A cheap fingerprint of the project's source files (path, size, modified time). Any change, by an
- *  edit tool or by a command, gives a different value. Installed packages and build output are ignored. */
+/** Content fingerprint for the monitored source files. Return null if the scan cannot finish within its bounds. */
 function sourceFingerprint(root) {
   try {
     const entries = fg.sync('**/*', {
-      cwd: root, onlyFiles: true, stats: true, dot: true, suppressErrors: true, deep: 12,
-      ignore: ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.h2o/**', '**/*.log', '**/.turbo/**'],
+      cwd: root, onlyFiles: true, stats: true, dot: true, suppressErrors: false, followSymbolicLinks: false,
+      ignore: ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.bit/**', '**/.h2o/**', '**/*.log', '**/.turbo/**'],
     });
-    const h = crypto.createHash('sha1');
-    for (const e of entries.sort((x, y) => (x.path < y.path ? -1 : 1)).slice(0, 20000)) h.update(`${e.path}|${e.stats?.size}|${Math.round(e.stats?.mtimeMs || 0)}\n`);
-    return h.digest('hex').slice(0, 16);
+    if (entries.length > 20_000) return null;
+    const h = crypto.createHash('sha256');
+    let bytes = 0;
+    for (const entry of entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
+      const file = path.join(root, entry.path);
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) {
+        h.update(JSON.stringify([entry.path, 'link', fs.readlinkSync(file)]));
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      bytes += stat.size;
+      if (bytes > 128 * 1024 * 1024) return null;
+      const content = fs.readFileSync(file);
+      if (content.length !== stat.size) return null;
+      h.update(JSON.stringify([entry.path, content.length])).update(content);
+    }
+    return h.digest('hex');
   } catch { return null; }
 }
 

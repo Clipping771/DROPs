@@ -60,7 +60,7 @@ function validateConfig(raw) {
   if (!Number.isFinite(cfg.wakeIntervalMinutes) || cfg.wakeIntervalMinutes < 15) {
     errors.push('wakeIntervalMinutes must be a number >= 15');
   }
-  if (typeof cfg.passTimeoutMinutes !== 'number' || cfg.passTimeoutMinutes <= 0) {
+  if (!Number.isFinite(cfg.passTimeoutMinutes) || cfg.passTimeoutMinutes <= 0) {
     errors.push('passTimeoutMinutes must be a positive number');
   }
 
@@ -109,11 +109,55 @@ function validateConfig(raw) {
     reportOnlyReasons.push('drops.cliPath is TODO-CONFIRM (report-only)');
   }
 
+  if (cfg.notifications?.incidentAlerts !== undefined) {
+    checkKeys(cfg.notifications.incidentAlerts, new Set(['channel', 'urlEnv', 'routingKeyEnv']), 'notifications.incidentAlerts', errors);
+    const alerts = cfg.notifications.incidentAlerts;
+    if (!['slack', 'webhook', 'pagerduty'].includes(alerts?.channel)) errors.push('notifications.incidentAlerts.channel must be slack, webhook, or pagerduty');
+    const envName = (name) => typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+    if (alerts?.channel === 'pagerduty' ? !envName(alerts.routingKeyEnv) : !envName(alerts?.urlEnv)) {
+      errors.push('Configure the incident alert credential as an environment variable name.');
+    }
+    if (!cfg.maintenance) errors.push('Incident alerts require the maintenance incident pipeline.');
+  }
+
   if ('maintenance' in cfg) {
-    checkKeys(cfg.maintenance, new Set(['reproCommand', 'smokeCommand', 'healthUrl', 'github', 'monitorHealth', 'watchDeployment', 'requireHandover']), 'maintenance', errors);
+    checkKeys(cfg.maintenance, new Set(['reproCommand', 'reproRuns', 'smokeCommand', 'healthUrl', 'github', 'monitorHealth', 'watchDeployment', 'requireHandover', 'rollout', 'prometheus']), 'maintenance', errors);
     for (const key of ['reproCommand', 'smokeCommand']) {
       if (typeof cfg.maintenance?.[key] !== 'string' || !cfg.maintenance[key].trim()) {
         errors.push(`maintenance.${key} must be a non-empty command`);
+      }
+    }
+    if (cfg.maintenance?.reproRuns !== undefined &&
+        (!Number.isInteger(cfg.maintenance.reproRuns) || cfg.maintenance.reproRuns < 2 || cfg.maintenance.reproRuns > 5)) {
+      errors.push('maintenance.reproRuns must be an integer from 2 to 5');
+    }
+    if (cfg.maintenance?.prometheus !== undefined) {
+      const source = cfg.maintenance.prometheus;
+      checkKeys(source, new Set(['url', 'tokenEnv', 'checks']), 'maintenance.prometheus', errors);
+      try {
+        const url = new URL(source.url);
+        const loopback = ['127.0.0.1', '[::1]'].includes(url.hostname);
+        if (url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/api/v1/query')
+            || (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:'))) throw new Error('Invalid URL');
+      } catch { errors.push('Prometheus needs an HTTPS or HTTP loopback /api/v1/query URL'); }
+      if (source?.tokenEnv !== undefined && (typeof source.tokenEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(source.tokenEnv))) {
+        errors.push('Prometheus tokenEnv must be an environment variable name');
+      }
+      if (!Array.isArray(source?.checks) || source.checks.length < 1 || source.checks.length > 5 ||
+          source.checks.some((check) => typeof check?.name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(check.name)
+            || typeof check.query !== 'string' || !check.query.trim() || check.query.length > 512 || !Number.isFinite(check.above)) ||
+          new Set(source.checks.map((check) => check.name)).size !== source.checks.length) {
+        errors.push('Prometheus needs one to five uniquely named checks with a query and a finite above threshold');
+      }
+    }
+    if (cfg.maintenance?.rollout !== undefined) {
+      const rollout = cfg.maintenance.rollout;
+      checkKeys(rollout, new Set(['adapterEnv', 'probeDelayMs']), 'maintenance.rollout', errors);
+      if (typeof rollout?.adapterEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(rollout.adapterEnv) || !cfg.maintenance.healthUrl) {
+        errors.push('maintenance.rollout needs a healthUrl and a valid adapterEnv name');
+      }
+      if (rollout?.probeDelayMs !== undefined && (!Number.isInteger(rollout.probeDelayMs) || rollout.probeDelayMs < 0 || rollout.probeDelayMs > 30_000)) {
+        errors.push('maintenance.rollout.probeDelayMs must be an integer from 0 to 30000');
       }
     }
     if (cfg.maintenance?.healthUrl !== undefined) {

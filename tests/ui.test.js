@@ -770,6 +770,9 @@ test('chat text is selectable and clicking a chat image opens the lightbox with 
 test('one-click Enable Bit button in top titlebar arms while busy and activates Bit when idle', async () => {
   const proj = path.join(tmp, 'proj-bit-click');
   fs.mkdirSync(proj, { recursive: true });
+  fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: 'node --test smoke.test.js' } }));
+  const smokeFile = path.join(proj, 'smoke.test.js');
+  fs.writeFileSync(smokeFile, "require('node:test')('fixture works', () => require('node:assert/strict').equal(1, 1));");
   await win.evaluate(async (projDir) => {
     await window.drops.setSettings({ recentProjects: [projDir] });
     await setProject(projDir);
@@ -797,6 +800,40 @@ test('one-click Enable Bit button in top titlebar arms while busy and activates 
   await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 5000 });
   assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
   assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
+  const dialog = win.getByRole('dialog', { name: 'Bit Maintainer' });
+  await dialog.getByRole('heading', { name: 'Project verification' }).waitFor();
+  await dialog.getByText('npm test', { exact: true }).waitFor();
+  await dialog.getByText('Maintenance setup required', { exact: true }).waitFor();
+  await dialog.getByText('Not started', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Run first check' }).click();
+  await dialog.getByText(/1 passed · 0 failed/).waitFor();
+  fs.writeFileSync(smokeFile, "require('node:test')('fixture fails', () => require('node:assert/strict').equal(1, 2));");
+  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
+  await dialog.getByText('Stale', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Run project check again' }).click();
+  await dialog.getByText(/0 passed · 1 failed/).waitFor();
+  await dialog.getByText('Review failed test output', { exact: true }).click();
+  await dialog.getByText(/fixture fails/, { exact: false }).waitFor();
+
+  fs.writeFileSync(smokeFile, "require('node:test')('fixture works', () => require('node:assert/strict').equal(1, 1));");
+  const configPath = path.join(proj, 'bit.config.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  config.drops.cliPath = path.resolve(__dirname, '../src/cli.js');
+  config.maintenance = { reproCommand: 'npm test', smokeCommand: 'npm test' };
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  const { execFileSync } = require('node:child_process');
+  const git = (...args) => execFileSync('git', args, { cwd: proj, stdio: 'pipe' });
+  git('init');
+  git('add', '.');
+  git('-c', 'user.name=UI Test', '-c', 'user.email=ui@example.test', 'commit', '-m', 'Handover project');
+  const plan = path.join(tmp, 'bit-ui-handover.json');
+  fs.writeFileSync(plan, JSON.stringify({ requirements: [{ id: 'fixture', text: 'Fixture passes', test: 'smoke.test.js' }] }));
+  execFileSync(process.execPath, [config.drops.cliPath, '--project', proj, '--handover', plan], { stdio: 'pipe' });
+  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
+  await dialog.getByRole('button', { name: 'Verify and accept handover' }).click();
+  await dialog.getByText('Accepted', { exact: true }).waitFor();
+  await dialog.getByText('Not started', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Close Bit Maintainer' }).click();
 });
 
 test('Bit Incidents renders before and after evidence and rejects a changed patch', async () => {

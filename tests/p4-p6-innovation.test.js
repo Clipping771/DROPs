@@ -14,10 +14,11 @@ const { generatePostmortem } = require('../src/main/postmortem');
 test('P4 Proof Engine: validates static & test verification layers', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-test-'));
 
-  // Run on clean directory with valid requirement
+  fs.writeFileSync(path.join(tmpDir, 'baseline.test.js'),
+    "require('node:test')('baseline', () => require('node:assert/strict').equal(1 + 1, 2));");
   const res = await verifyProof(tmpDir, {
     requirements: [{ id: 'REQ-BASE', text: 'Baseline check', category: 'functional' }],
-    mappings: [{ reqId: 'REQ-BASE', kind: 'test', target: 'node -e "process.stdout.write(\'# pass 1\\n\')"' }],
+    mappings: [{ reqId: 'REQ-BASE', kind: 'test', target: 'baseline.test.js' }],
   });
   assert.equal(res.overallStatus, 'PASS');
   assert.equal(res.overallVerified, true);

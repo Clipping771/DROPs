@@ -1,5 +1,4 @@
 // True Language Server Protocol (LSP) client over JSON-RPC stdio.
-// Connects to typescript-language-server, pyright-langserver, gopls, or rust-analyzer
 // for compiler-exact definitions, references, hover types, and diagnostics.
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -34,6 +33,27 @@ const SERVERS = {
     args: [],
     installHint: 'rustup component add rust-analyzer',
     langId: () => 'rust',
+  },
+  java: {
+    exts: new Set(['.java']),
+    cmd: 'jdtls',
+    args: [],
+    installHint: 'Install Eclipse JDT LS and put its jdtls launcher on PATH',
+    langId: () => 'java',
+  },
+  csharp: {
+    exts: new Set(['.cs']),
+    cmd: 'csharp-ls',
+    args: [],
+    installHint: 'dotnet tool install --global csharp-ls',
+    langId: () => 'csharp',
+  },
+  php: {
+    exts: new Set(['.php']),
+    cmd: 'intelephense',
+    args: ['--stdio'],
+    installHint: 'npm install -g intelephense',
+    langId: () => 'php',
   },
 };
 
@@ -130,7 +150,9 @@ class LspClient {
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
       const cmd = this.spawnOpts.cmd || this.spec.cmd;
-      const args = this.spawnOpts.args || this.spec.args || [];
+      const args = this.spawnOpts.args || (this.spec.id === 'java'
+        ? ['-data', path.join(require('node:os').tmpdir(), 'drops-jdtls-' + require('node:crypto').createHash('sha256').update(this.root).digest('hex'))]
+        : this.spec.args || []);
       let resolvedCmd = cmd;
       if (process.platform === 'win32' && !this.spawnOpts.cmd) {
         try {

@@ -60,6 +60,20 @@ if (require.main === module) {
     });
   } else if (cmd === 'worker-status') {
     console.log(JSON.stringify(require('./worker').readWorkerStatus(process.cwd()), null, 2));
+  } else if (cmd === 'worker-health') {
+    const health = require('./worker').workerHealth(process.cwd());
+    console.log(JSON.stringify(health, null, 2));
+    if (!health.healthy) process.exitCode = 1;
+  } else if (cmd === 'db-backup' || cmd === 'db-restore-drill') {
+    const { backupDatabase, drillDatabase } = require('./database-recovery');
+    const [engine, id] = process.argv.slice(3);
+    const operation = cmd === 'db-backup' ? backupDatabase : drillDatabase;
+    operation(process.cwd(), engine, id).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
   } else if (cmd === 'sqlite-backup' || cmd === 'sqlite-restore-drill') {
     const { backupSqlite, drillSqliteRestore } = require('./sqlite-recovery');
     const run = cmd === 'sqlite-backup' ? backupSqlite : drillSqliteRestore;
@@ -69,6 +83,8 @@ if (require.main === module) {
       console.error(error.message);
       process.exitCode = 1;
     });
+  } else if (cmd === 'metrics') {
+    console.log(JSON.stringify(require('./notifier').repairMetrics(process.cwd()), null, 2));
   } else if (cmd === 'incidents') {
     console.log(JSON.stringify(require('./incident-maintenance').listIncidents(process.cwd()), null, 2));
   } else if (cmd === 'accept-handover') {
@@ -86,6 +102,16 @@ if (require.main === module) {
       console.error(error.message);
       process.exitCode = 1;
     }
+  } else if (cmd === 'rollout' || cmd === 'rollout-recover') {
+    const [actor, id, revision] = process.argv.slice(3);
+    require('./rollout').runRollout(process.cwd(), { actor, id, revision, recover: cmd === 'rollout-recover' }).then((result) => {
+      const { adapter, policy, ...publicResult } = result;
+      console.log(JSON.stringify(publicResult, null, 2));
+      if (cmd === 'rollout' && result.status !== 'deployed') process.exitCode = 1;
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
   } else if (cmd === 'deploy-check') {
     require('./incident-maintenance').checkDeployment(process.cwd(), process.argv[3], process.argv[4]).then((result) => {
       console.log(JSON.stringify(result, null, 2));

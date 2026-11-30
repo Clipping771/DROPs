@@ -3,10 +3,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync, execFileSync } = require('child_process');
+const { execSync } = require('child_process');
 const contracts = require('./contracts');
 const codegraph = require('./codegraph');
 const neverAgain = require('./never-again');
+const { sourceFingerprint } = require('./agent-evidence');
+const { runNodeTests } = require('../bit/test-runner');
 const { detectVerifyProfile } = require('../bit/verifier');
 
 /**
@@ -261,6 +263,7 @@ async function runProof(rootDir, opts = {}) {
   const changedFiles = opts.changedFiles || [];
   const timeoutMs = opts.timeoutMs || 45000;
 
+  const fingerprint = sourceFingerprint(rootDir);
   const evidences = [];
   const regressions = [];
 
@@ -284,17 +287,19 @@ async function runProof(rootDir, opts = {}) {
 
   // Execute each requirement's verification mapping
   for (const req of requirements) {
-    const map = mappings.find((m) => m.reqId === req.id);
-    if (!map) {
+    const matching = mappings.filter((m) => m.reqId === req.id);
+    if (matching.length !== 1) {
       evidences.push({
         reqId: req.id,
         text: req.text,
         status: 'INCONCLUSIVE',
-        evidence: 'No test or validation mapping defined for this requirement.',
+        evidence: matching.length ? 'Multiple mappings were provided for this requirement.'
+          : 'No test or validation mapping defined for this requirement.',
       });
       continue;
     }
 
+    const [map] = matching;
     if (map.kind === 'contract') {
       // Contract / Invariant validation
       const violation = inv.contractViolations.find((v) => v.toLowerCase().includes(req.text.toLowerCase()));
@@ -316,75 +321,47 @@ async function runProof(rootDir, opts = {}) {
       continue;
     }
 
-    if (map.kind === 'test') {
-      const target = map.target;
-      const isTestFile = /\.(?:test|spec)\.[cm]?js$/.test(target);
-      const cmd = isTestFile ? `node --test --test-reporter=tap ${target}` : target;
-
+    if (map.kind === 'test' && typeof map.target === 'string' && /\.(?:test|spec)\.[cm]?js$/.test(map.target)) {
       try {
-        const env = { ...process.env };
-        delete env.NODE_TEST_CONTEXT;
-        const options = { cwd: rootDir, env, stdio: /** @type {const} */ ('pipe'), timeout: timeoutMs };
-        const out = (isTestFile
-          ? execFileSync(process.execPath, ['--test', '--test-reporter=tap', '--', target], options)
-          : execSync(cmd, options)).toString();
-        
-        // Strict verification rule: check for skipped tests or zero tests
-        const passMatch = out.match(/^(?:#|ℹ) pass\s+(\d+)\s*$/m) || out.match(/(\d+)\s+passing/i);
-        const failMatch = out.match(/^(?:#|ℹ) fail\s+(\d+)\s*$/m) || out.match(/(\d+)\s+failing/i);
-        const skipMatch = out.match(/^(?:#|ℹ) skipped\s+(\d+)\s*$/m);
-
-        const passCount = passMatch ? Number(passMatch[1]) : 0;
-        const failCount = failMatch ? Number(failMatch[1]) : 0;
-        const skipCount = skipMatch ? Number(skipMatch[1]) : 0;
-
-        if (failCount > 0) {
-          evidences.push({
-            reqId: req.id,
-            text: req.text,
-            status: 'FAIL',
-            command: cmd,
-            exitCode: 1,
-            runCount: passCount,
-            skippedCount: skipCount,
-            evidence: `Test failed (${failCount} failure${failCount > 1 ? 's' : ''}): ${out.slice(-300).trim()}`,
-          });
-        } else if (passCount === 0) {
-          // No actual tests executed -> INCONCLUSIVE (Never treat skipped or empty run as pass)
-          evidences.push({
-            reqId: req.id,
-            text: req.text,
-            status: 'INCONCLUSIVE',
-            command: cmd,
-            runCount: 0,
-            evidence: 'Test command succeeded but zero passing tests were detected.',
-          });
-        } else {
-          evidences.push({
-            reqId: req.id,
-            text: req.text,
-            status: 'PASS',
-            command: cmd,
-            exitCode: 0,
-            runCount: passCount,
-            skippedCount: skipCount,
-            evidence: `Test passed (${passCount} passing tests).`,
-          });
+        const root = fs.realpathSync(rootDir);
+        const file = fs.realpathSync(path.resolve(root, map.target));
+        const rel = path.relative(root, file);
+        if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.statSync(file).isFile()) {
+          throw new Error('Mapped test must be a regular file in the project.');
         }
-      } catch (err) {
-        const errOut = err.stdout ? err.stdout.toString() : (err.stderr ? err.stderr.toString() : err.message);
+        const before = fs.readFileSync(file);
+        const result = await runNodeTests(root, [rel], timeoutMs);
+        const unchanged = before.equals(fs.readFileSync(file));
+        const passed = unchanged && result.completed && result.exitCode === 0 && result.passed > 0
+          && result.failed === 0 && !result.cancelled && !result.skipped;
+        const failed = unchanged && result.completed && (result.failed > 0 || result.exitCode !== 0);
         evidences.push({
-          reqId: req.id,
-          text: req.text,
-          status: 'FAIL',
-          command: cmd,
-          exitCode: err.status || 1,
-          evidence: `Test execution failed with error: ${errOut.slice(-300).trim()}`,
+          reqId: req.id, text: req.text, status: passed ? 'PASS' : failed ? 'FAIL' : 'INCONCLUSIVE',
+          command: `node --test -- ${JSON.stringify(rel)}`,
+          exitCode: result.exitCode, runCount: result.passed, skippedCount: result.skipped,
+          evidence: !unchanged ? 'The mapped test changed during verification.'
+            : !result.completed ? 'The runner did not report completed execution.'
+            : `Node runner recorded ${result.passed} passed, ${result.failed} failed, ${result.skipped} skipped or todo, and ${result.cancelled} cancelled.`,
         });
+      } catch {
+        evidences.push({ reqId: req.id, text: req.text, status: 'INCONCLUSIVE', evidence: 'The mapped test could not be verified as a stable project file.' });
       }
+      continue;
     }
+
+    evidences.push({
+      reqId: req.id, text: req.text, status: 'INCONCLUSIVE',
+      evidence: 'This mapping needs an executable, project-local Node test file for passing evidence.',
+    });
   }
 
+  if (!fingerprint || fingerprint !== sourceFingerprint(rootDir)) {
+    for (const evidence of evidences) {
+      if (evidence.status !== 'PASS') continue;
+      evidence.status = 'INCONCLUSIVE';
+      evidence.evidence = 'Project contents changed or could not be fingerprinted during verification.';
+    }
+  }
   const failed = inv.contractViolations.length > 0 || inv.neverAgainViolations.length > 0 || regressions.length > 0;
   const { overallStatus, passCount } = summarizeProof(evidences.map((e) => e.status), failed);
   const durationMs = Date.now() - startTime;

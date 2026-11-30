@@ -811,3 +811,15 @@ test('a cost cap rejects an unpriced provider before attempting a request', asyn
     deps: { getSettings: () => ({ maxCostPerTask: 1 }) },
   }), /Cost budget cannot be enforced because pricing/);
 });
+
+test('LSP selects Java, C# and PHP language server profiles', () => {
+  const { serverForFile } = require('../src/main/lsp');
+  for (const [file, languageId, cmd] of [
+    ['App.java', 'java', 'jdtls'],
+    ['App.cs', 'csharp', 'csharp-ls'],
+    ['app.php', 'php', 'intelephense'],
+  ]) {
+    assert.equal(serverForFile(file).languageId, languageId);
+    assert.equal(serverForFile(file).cmd, cmd);
+  }
+});

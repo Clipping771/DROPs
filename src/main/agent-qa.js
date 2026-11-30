@@ -120,12 +120,22 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   }
 
   if (run) run.checkCalls = (run.checkCalls || 0) + 1;
+  const beforeFingerprint = sourceFingerprint(session.data.projectDir);
   const results = [];
   for (const c of checks) {
     const r = await runOneCheck(session, c, req.id, ctx, run);
     if (r.refused) return finish(r.refused, false);
     results.push({ ...r, label: c.label, negative: !!c.negative });
     if (!r.passed && !c.negative) break; // the main check failed: attacks add nothing yet
+  }
+  const fingerprint = sourceFingerprint(session.data.projectDir);
+  if (!beforeFingerprint || beforeFingerprint !== fingerprint) {
+    req.status = 'stale';
+    req.lastCheck = asked;
+    req.evidence = { ...(req.evidence || {}), passed: false, summary: 'Project contents changed or could not be fingerprinted during verification.' };
+    session.emit('requirements', { requirements: reqs });
+    session.save();
+    return finish(`${req.id} verification is inconclusive. Project contents changed or could not be fingerprinted during the check.`, false);
   }
   const passed = results.every((r) => r.passed) && results.length === checks.length;
   const first = results[0];
@@ -137,7 +147,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
     summary: (results.find((r) => !r.passed) || first).detail.split('\n')[0].slice(0, 200), at: Date.now(),
     attacks: results.filter((r) => r.negative).map((r) => ({ label: r.label.slice(0, 120), passed: r.passed })),
     // The code this proof belongs to: a later change makes it stale and DROPs re-checks it.
-    fingerprint: sourceFingerprint(session.data.projectDir), files: run.editedFiles ? [...run.editedFiles].slice(0, 30) : [],
+    fingerprint, files: run.editedFiles ? [...run.editedFiles].slice(0, 30) : [],
   };
   session.emit('requirements', { requirements: reqs });
   session.save();
@@ -257,14 +267,14 @@ async function runOneCheck(session, c, reqId, ctx, run) {
 async function reverifyStale(session, ctx, run) {
   const reqs = session.data.requirements || [];
   const fp = sourceFingerprint(session.data.projectDir);
-  const stale = reqs.filter((r) => r.status === 'verified' && r.evidence?.fingerprint && r.evidence.fingerprint !== fp && r.lastCheck);
+  const stale = reqs.filter((r) => r.status === 'verified' && (!fp || r.evidence?.fingerprint !== fp));
   if (!stale.length) return 0;
   session.emit('notice', { message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
   let broken = 0;
   for (const r of stale) {
-    if (r.lastCheck?.kind === 'browser') {
+    if (!r.lastCheck || r.lastCheck.kind === 'browser') {
       r.status = 'stale';
-      r.evidence = { ...(r.evidence || {}), summary: 'Browser check requires manual re-verification after code changes.' };
+      r.evidence = { ...(r.evidence || {}), passed: false, summary: 'Evidence requires a fresh check after project changes.' };
       broken++;
       continue;
     }

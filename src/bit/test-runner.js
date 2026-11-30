@@ -1,7 +1,37 @@
 // @ts-check
 'use strict';
 
-const { exec } = require('child_process');
+const { exec, execFile } = require('node:child_process');
+const path = require('node:path');
+
+async function runNodeTests(cwd, files, timeoutMs = 120_000) {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_OPTIONS;
+  if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+  const reporter = path.join(__dirname, 'node-test-reporter.cjs');
+  const args = ['--test', '--test-reporter', reporter, ...(files.length ? ['--', ...files] : [])];
+  return await new Promise((resolve) => {
+    execFile(process.execPath, args, { cwd, env, timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+      let report;
+      try { report = JSON.parse(stdout); } catch { /* no completed runner report */ }
+      const summary = report?.counts;
+      const exitCode = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+      const completed = (!error || (typeof error.code === 'number' && !error.killed && !error.signal))
+        && ['tests', 'passed', 'failed', 'skipped', 'todo', 'cancelled']
+          .every((key) => Number.isSafeInteger(summary?.[key]) && summary[key] >= 0);
+      resolve({
+        ran: true, completed, exitCode, source: 'node-test-events',
+        passed: completed ? summary.passed : 0, failed: completed ? summary.failed : 0,
+        skipped: completed ? summary.skipped + summary.todo : 0,
+        cancelled: completed ? summary.cancelled : 0,
+        output: completed
+          ? [...(Array.isArray(report.failures) ? report.failures : []), JSON.stringify(summary)].join('\n')
+          : String(stderr || error?.message || '').trim(),
+      });
+    });
+  });
+}
 
 /**
  * Parse pass/fail counts from common test runner outputs (node --test TAP, jest, vitest, generic).
@@ -28,11 +58,16 @@ function parseTestCounts(output, exitCode) {
 /**
  * Run host.testCommand inside the isolated worktree directory.
  * @param {{ testCommand: string, cwd: string, timeoutMs?: number }} opts
- * @returns {Promise<{ ran: boolean, passed: number, failed: number, exitCode: number, output: string }>}
+ * @returns {Promise<{ ran: boolean, completed: boolean, source: string, passed: number, failed: number, cancelled?: number, skipped?: number, exitCode: number, output: string }>}
  */
 async function runHostTests({ testCommand, cwd, timeoutMs = 120_000 }) {
   if (!testCommand || testCommand === 'TODO-CONFIRM') {
-    return { ran: false, passed: 0, failed: 0, exitCode: -1, output: 'No host.testCommand configured' };
+    return { ran: false, completed: false, source: 'reported-counts', passed: 0, failed: 0, exitCode: -1, output: 'No host.testCommand configured' };
+  }
+  const direct = /^node[ \t]+--test((?:[ \t]+[\w./-]+)*)[ \t]*$/.exec(testCommand.trim());
+  if (direct) {
+    const files = direct[1].trim().split(/[ \t]+/).filter(Boolean);
+    if (files.every((file) => !file.startsWith('-'))) return runNodeTests(cwd, files, timeoutMs);
   }
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
@@ -40,10 +75,12 @@ async function runHostTests({ testCommand, cwd, timeoutMs = 120_000 }) {
     exec(testCommand, { cwd, env, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
       const output = `${stdout || ''}\n${stderr || ''}`.trim();
       const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-      const counts = parseTestCounts(output, exitCode);
-      resolve({ ran: true, ...counts, exitCode, output });
+      const counts = parseTestCounts(output, 0);
+      const completed = (!err || (typeof err.code === 'number' && !err.killed && !err.signal))
+        && counts.passed + counts.failed > 0;
+      resolve({ ran: true, completed, source: 'reported-counts', ...counts, exitCode, output });
     });
   });
 }
 
-module.exports = { runHostTests, parseTestCounts };
+module.exports = { runHostTests, parseTestCounts, runNodeTests };

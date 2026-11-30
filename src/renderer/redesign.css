@@ -3404,3 +3404,10 @@ body:not(.is-home) #body.browser-wide .chat {
 .bit-inc-patch { white-space: pre; border: 1px solid var(--hairline); border-radius: 8px; }
 .bit-inc-deployment { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; border-top: 1px solid var(--hairline); padding-top: 10px; font-size: 12px; }
 .bit-inc-deployment p { flex-basis: 100%; }
+
+/* Bit setup keeps paths, commands, and evidence readable at narrow widths. */
+.bit-setup h3 { margin: 0 0 8px; font-size: 14px; }
+.bit-setup .bit-sec > .btn { margin-top: 10px; align-self: flex-start; }
+.bit-setup .bit-row { align-items: baseline; gap: 12px; }
+.bit-setup .bit-row > span { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+.bit-setup p, .bit-setup code { overflow-wrap: anywhere; }

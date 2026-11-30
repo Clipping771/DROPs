@@ -7,9 +7,10 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { loadConfig } = require('./config');
+const { policyDigest } = require('./handover');
 const { checkKillSwitch } = require('./killswitch');
 const { acquireLock, releaseLock } = require('./waker');
-const { listIncidents, saveIncident } = require('./incident-maintenance');
+const { listIncidents, saveIncident, verificationStages, assertCompletedRepairChecks } = require('./incident-maintenance');
 const { discardWorktree } = require('./rollback');
 
 const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -45,13 +46,10 @@ function openIncidentPr(rootDir, id, { git = (cwd, args) => run('git', cwd, args
     if (incident?.status !== 'verified' || !sha.test(incident.baseCommit) || !sha.test(incident.candidateTree)) {
       throw new Error('The incident needs a verified patch and candidate tree.');
     }
-    const stages = ['before', 'after', 'tests', 'smoke'];
-    for (const name of stages) {
-      const check = incident.checks?.[name];
-      const validCheck = name === 'before' ? check?.failed > 0 && check.exitCode !== 0
-        : check?.passed > 0 && check.failed === 0 && check.exitCode === 0;
-      if (!check?.ran || !validCheck) throw new Error(`The incident does not have a valid ${name} result.`);
+    if (incident.verificationPolicyDigest !== policyDigest(config)) {
+      throw new Error('The incident evidence must be verified under the current Bit policy before publication.');
     }
+    assertCompletedRepairChecks(incident);
     const branch = `bit/incident-${id}`;
     if (base === branch) throw new Error('The incident branch cannot also be the base branch.');
     const ref = `refs/heads/${branch}`;
@@ -108,7 +106,7 @@ function openIncidentPr(rootDir, id, { git = (cwd, args) => run('git', cwd, args
     const body = [
       `Verified Bit incident \`${id}\``,
       `Base commit: \`${incident.baseCommit}\``,
-      ...stages.map((name) => {
+      ...verificationStages.map((name) => {
         const check = incident.checks[name];
         return `- ${name}: ${Number(check.passed)} passed, ${Number(check.failed)} failed`;
       }),

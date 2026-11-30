@@ -220,6 +220,8 @@ test('Bit maintenance verifies HTTP regressions through the CLI boundary and sur
   assert.equal(verified.status, 'verified', verified.reason);
   assert.equal(verified.attempts, 2);
   assert.equal(verified.baseCommit, base);
+  assert.deepEqual(verified.reproduction.baseline.map((result) => result.failed), [1, 1]);
+  assert.deepEqual(verified.reproduction.candidate.map((result) => result.passed), [1, 1]);
   assert.deepEqual(Object.values(verified.checks).map((check) => [check.passed, check.failed]), [[0, 1], [1, 0], [1, 0], [1, 0]]);
   git(root, ['apply', '--check', verified.patch]);
   assert.match(verified.review.body, /before: 0 passed, 1 failed/);
@@ -298,10 +300,11 @@ test('verified Bit patch yields one draft PR and recovers a lost create response
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, 'fix.patch');
   fs.writeFileSync(file, patch);
-  const green = { ran: true, passed: 1, failed: 0, exitCode: 0 };
-  saveIncident(root, { id, status: 'verified', baseCommit, candidateTree,
+  const { policyDigest } = require('../../src/bit/handover');
+  const green = { ran: true, completed: true, passed: 1, failed: 0, exitCode: 0 };
+  saveIncident(root, { id, status: 'verified', baseCommit, candidateTree, verificationPolicyDigest: policyDigest(config),
     patchSha256: require('node:crypto').createHash('sha256').update(patch).digest('hex'),
-    checks: { before: { ran: true, passed: 0, failed: 1, exitCode: 1 }, after: green, tests: green, smoke: green },
+    checks: { before: { ran: true, completed: true, passed: 0, failed: 1, exitCode: 1 }, after: green, tests: green, smoke: green },
   });
 
   let actor = 'other-user';
@@ -328,6 +331,9 @@ test('verified Bit patch yields one draft PR and recovers a lost create response
   assert.throws(() => openIncidentPr(root, id, deps), /not an approved/);
   assert.equal(pushes, 0);
   actor = 'owner';
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify({ ...config, budget: { ...config.budget, maxCostPerDayUsd: 0 } }));
+  assert.throws(() => openIncidentPr(root, id, deps), /current Bit policy/);
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
   fs.appendFileSync(file, 'tampering');
   assert.throws(() => openIncidentPr(root, id, deps), /patch changed/);
   assert.equal(pushes, 0);
@@ -446,6 +452,17 @@ test('standalone Bit worker resumes after a crash and admits only one replacemen
   const initial = await waitForStatus((state) => state.status === 'waiting');
   assert.equal(initial.lastResult.findings, 1);
   assert.ok(initial.host.totalMemoryBytes > 0);
+  assert.equal(spawnSync(process.execPath, [cli, 'worker-health'], { cwd: root }).status, 0);
+  const { workerHealth } = require('../../src/bit/worker');
+  const justAfterBudget = Date.parse(initial.lastSuccessAt) + (config.wakeIntervalMinutes + config.passTimeoutMinutes + 1) * 60_000;
+  assert.equal(workerHealth(root, justAfterBudget).healthy, false);
+  const stateFile = path.join(root, '.bit', 'worker.json');
+  fs.writeFileSync(stateFile, JSON.stringify({
+    ...initial, status: 'checking',
+    checkStartedAt: new Date(Date.now() - (config.passTimeoutMinutes + 1) * 60_000).toISOString(),
+  }));
+  assert.match(workerHealth(root).reason, /exceeded its time budget/);
+  fs.writeFileSync(stateFile, JSON.stringify(initial));
   assert.equal(listIncidents(root)[0].attempts, 0);
   const duplicate = spawnSync(process.execPath, [cli, 'worker'], { cwd: root, encoding: 'utf8', timeout: 3000 });
   assert.equal(duplicate.status, 1);
@@ -454,6 +471,7 @@ test('standalone Bit worker resumes after a crash and admits only one replacemen
   first.child.kill('SIGKILL');
   await first.exited;
   assert.equal(readWorkerStatus(root).status, 'stale');
+  assert.equal(spawnSync(process.execPath, [cli, 'worker-health'], { cwd: root }).status, 1);
   const contenders = [start(), start(), start(), start()];
   const recovered = await waitForStatus((state) => state.status === 'waiting' && state.pid !== initial.pid);
   assert.equal(recovered.lastResult.findings, 0);
@@ -551,4 +569,123 @@ test('Bit checkpoints logs after the incident is saved and monitors service heal
   assert.equal(healthIncident.status, 'awaiting-approval');
   assert.equal(healthIncident.attempts, 0);
   assert.deepEqual(seenMethods, ['HEAD', 'HEAD']);
+});
+
+test('Bit routes Prometheus threshold incidents through a retrying, deduplicated webhook', async (t) => {
+  const root = tmpDir('bit-observe-alert-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const requests = [];
+  let alertStatus = 503;
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      requests.push(JSON.parse(body));
+      res.writeHead(alertStatus).end();
+    } else {
+      assert.equal(new URL(req.url, 'http://fixture').searchParams.get('query'), 'fixture_latency_seconds');
+      res.end(JSON.stringify({ status: 'success', data: { resultType: 'scalar', result: [Date.now() / 1000, '0.7'] } }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.drops.cliPath = '/unused/drops-cli';
+  config.host.testCommand = 'node --test';
+  config.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test', prometheus: {
+    url: base + '/api/v1/query', checks: [{ name: 'latency', query: 'fixture_latency_seconds', above: 0.5 }],
+  } };
+  const urlEnv = 'BIT_FIXTURE_ALERT_URL';
+  config.notifications = { incidentAlerts: { channel: 'webhook', urlEnv } };
+  process.env[urlEnv] = base + '/alert';
+  t.after(() => { delete process.env[urlEnv]; });
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  const { wake } = require('../../src/bit');
+  const nowMs = Date.now();
+  const observe = (offset) => wake({ rootDir: root, observeOnly: true, nowMs: nowMs + offset });
+  const first = await observe(0);
+  assert.equal(first.telemetry[0].status, 'breached');
+  assert.equal(first.incidents[0].alertDelivery.error, 'HTTP 503');
+  await observe(1000);
+  assert.equal(requests.length, 1);
+  alertStatus = 200;
+  const retry = await observe(61_000);
+  assert.ok(retry.incidents[0].alertDelivery.sentAt);
+  await observe(122_000);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.deepEqual(Object.keys(requests[0]).sort(), ['idempotencyKey', 'incidentId', 'kind', 'title']);
+  assert.equal(require('../../src/bit/notifier').repairMetrics(root).verifiedShare, null);
+});
+
+test('Bit rolls an unhealthy release back through a local compare-and-swap adapter', async (t) => {
+  const fixture = tmpDir('bit-rollout-');
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const root = path.join(fixture, 'app');
+  fs.mkdirSync(root);
+  const activeFile = path.join(fixture, 'active');
+  let candidateStatus = 503;
+  let revision;
+  const server = http.createServer((req, res) => {
+    const active = fs.readFileSync(activeFile, 'utf8');
+    res.writeHead(active === revision ? candidateStatus : 200, { 'X-DROPs-Revision': active }).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  const adapterEnv = 'BIT_FIXTURE_RELEASE_ADAPTER';
+  config.drops.cliPath = '/unused/drops-cli';
+  config.host.testCommand = 'node --test';
+  config.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test',
+    healthUrl: `http://127.0.0.1:${server.address().port}/health`, rollout: { adapterEnv, probeDelayMs: 0 } };
+  const configFile = path.join(root, 'bit.config.json');
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  const adapter = path.join(fixture, 'adapter.cjs');
+  fs.writeFileSync(adapter, `
+    const fs = require('node:fs');
+    const file = ${JSON.stringify(activeFile)};
+    const [expected, desired] = process.argv.slice(2);
+    if (fs.readFileSync(file, 'utf8') !== expected) process.exit(1);
+    fs.writeFileSync(file, desired);
+  `);
+  process.env[adapterEnv] = adapter;
+  t.after(() => { delete process.env[adapterEnv]; });
+  const { git } = require('../../src/bit/rollback');
+  git(root, ['init']);
+  git(root, ['config', 'user.name', 'Fixture']);
+  git(root, ['config', 'user.email', 'fixture@example.test']);
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+  const app = path.join(root, 'app.js');
+  fs.writeFileSync(app, 'module.exports = 1;\n');
+  git(root, ['add', '.']);
+  git(root, ['commit', '-m', 'base']);
+  const baseline = git(root, ['rev-parse', 'HEAD']);
+  fs.writeFileSync(activeFile, baseline);
+  fs.writeFileSync(app, 'module.exports = 2;\n');
+  git(root, ['add', 'app.js']);
+  git(root, ['commit', '-m', 'verified fixture']);
+  revision = git(root, ['rev-parse', 'HEAD']);
+  const id = 'b'.repeat(64);
+  const { saveIncident } = require('../../src/bit/incident-maintenance');
+  const { policyDigest } = require('../../src/bit/handover');
+  const { runRollout } = require('../../src/bit/rollout');
+  const candidateTree = git(root, ['rev-parse', 'HEAD^{tree}']);
+  const green = { completed: true, failed: 0, passed: 1, exitCode: 0 };
+  saveIncident(root, { id, status: 'verified', attempts: 1, candidateTree,
+    verificationPolicyDigest: policyDigest(config),
+    checks: { before: { completed: true, failed: 1, passed: 0, exitCode: 1 }, after: green, tests: green, smoke: green } });
+  await assert.rejects(runRollout(root, { actor: 'unknown', id, revision }), /approved operator/);
+  const rollback = await runRollout(root, { actor: 'owner', id, revision });
+  assert.equal(rollback.status, 'rolled-back');
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), baseline);
+  const rolloutFile = path.join(root, '.bit', 'rollout.json');
+  fs.writeFileSync(rolloutFile, JSON.stringify({ ...rollback, status: 'deploying' }));
+  fs.writeFileSync(activeFile, revision);
+  assert.equal((await runRollout(root, { actor: 'owner', recover: true })).status, 'rolled-back');
+  candidateStatus = 200;
+  assert.equal((await runRollout(root, { actor: 'owner', id, revision })).status, 'deployed');
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), revision);
+  assert.equal(require('../../src/bit/notifier').repairMetrics(root).verifiedShare, 1);
 });
