@@ -745,11 +745,13 @@ test('permission picker exposes four permission profiles and preserves legacy se
   const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';
   await win.click(trigger);
   await win.waitForSelector('.opts-menu.opts-panel', { state: 'visible', timeout: 5000 });
-  const groups = await win.$$eval('.opts-panel .perm-group-title', (els) => els.map((e) => e.textContent.trim()));
-  assert.deepEqual(groups, ['READ ONLY', 'WORKSPACE']);
-  const modes = await win.$$eval('.opts-panel .perm-card', (els) => els.map((e) => e.dataset.mode));
+  const options = win.getByRole('menuitemradio');
+  const modes = await options.evaluateAll((els) => els.map((e) => e.dataset.mode));
   assert.deepEqual(modes, ['plan', 'sandbox', 'auto-review', 'yolo']);
-  assert.deepEqual(await win.locator('.perm-card-title').allTextContents(), ['Read only', 'Sandbox', 'Auto review', 'Full auto']);
+  const labels = ['Read only', 'Sandbox', 'Auto review', 'Full auto'];
+  const boxes = await Promise.all(labels.map((name) => win.getByRole('menuitemradio', { name, exact: true }).boundingBox()));
+  assert.ok(boxes.every((box) => box && box.x === boxes[0].x && box.width === boxes[0].width));
+  assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
 
   // Click effort step "medium" and verify slider subtitle & active state update live
   await win.click('.opts-panel [data-effort="medium"]');

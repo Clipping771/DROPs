@@ -2262,12 +2262,11 @@ function syncPills() {
   if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
-  plan: { label: 'Read only', icon: 'search', group: 'READ ONLY', desc: 'Read project files and make a plan.' },
-  sandbox: { label: 'Sandbox', icon: 'shield', group: 'WORKSPACE', desc: 'Use Docker for project commands and keep the usual approval prompts.' },
-  'auto-review': { label: 'Auto review', icon: 'fileCheck', group: 'WORKSPACE', desc: 'Approve standard checks inside Docker automatically and decline risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', group: 'WORKSPACE', desc: 'Edit files and run routine commands automatically. Ask before risky actions.' },
+  plan: { label: 'Read only', icon: 'search', desc: 'Inspect project files and plan changes.' },
+  sandbox: { label: 'Sandbox', icon: 'shield', desc: 'Run commands in Docker with approval prompts.' },
+  'auto-review': { label: 'Auto review', icon: 'fileCheck', desc: 'Approve routine Docker checks and block risky commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run routine commands. Ask before risky actions.' },
 };
-const MODE_GROUPS = ['READ ONLY', 'WORKSPACE'];
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
   medium: 'Balanced speed and depth',
@@ -2404,7 +2403,7 @@ function openModelMenu(anchor) {
   setTimeout(() => document.addEventListener('mousedown', close), 0);
 }
 window.openModelMenu = openModelMenu;
-// Permission mode grid + reasoning effort slider popover.
+// Permission mode and reasoning effort popover.
 function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
   const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
@@ -2416,27 +2415,20 @@ function openOptsMenu(anchor) {
   const effPct = efforts.length > 1 ? (effIdx / (efforts.length - 1)) * 100 : 0;
 
   const selectedMode = ['review', 'spec'].includes(o.mode) ? 'plan' : o.mode;
-  const groupsHtml = MODE_GROUPS.map((grp) => {
-    const items = Object.entries(MODES).filter(([, m]) => m.group === grp);
-    return `<div class="perm-group">
-      <div class="perm-group-title">${grp}</div>
-      <div class="perm-grid">${items.map(([k, m]) => `
-        <button type="button" class="perm-card${k === selectedMode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === selectedMode}">
-          <div class="perm-card-top">
-            <span class="perm-icon-box">${icon(m.icon, 'sm')}</span>
-            ${k === selectedMode ? `<span class="perm-check">${icon('check', 'sm')}</span>` : ''}
-          </div>
-          <div class="perm-card-title">${m.label}</div>
-          <div class="perm-card-desc">${m.desc}</div>
-        </button>`).join('')}
-      </div>
-    </div>`;
-  }).join('');
+  const modesHtml = Object.entries(MODES).map(([k, m]) => `
+    <button type="button" class="perm-option${k === selectedMode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === selectedMode}" aria-labelledby="permission-label-${k}" aria-describedby="permission-desc-${k}">
+      <span class="perm-option-icon" aria-hidden="true">${icon(m.icon, 'sm')}</span>
+      <span class="perm-option-copy">
+        <span class="perm-option-title" id="permission-label-${k}">${m.label}</span>
+        <span class="perm-option-desc" id="permission-desc-${k}">${m.desc}</span>
+      </span>
+      <span class="perm-check" aria-hidden="true">${k === selectedMode ? icon('check', 'sm') : ''}</span>
+    </button>`).join('');
 
   menu.innerHTML = `
     <div class="perm-section">
       <div class="perm-head">Permission mode</div>
-      ${groupsHtml}
+      <div class="perm-options">${modesHtml}</div>
     </div>
     <div class="effort-section">
       <div class="effort-head">
