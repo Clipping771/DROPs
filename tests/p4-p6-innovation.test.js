@@ -14,11 +14,14 @@ const { generatePostmortem } = require('../src/main/postmortem');
 test('P4 Proof Engine: validates static & test verification layers', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-test-'));
 
-  // Run on an empty clean temp dir with no failing package scripts
-  const res = await verifyProof(tmpDir);
-  assert.ok(res.ok);
-  assert.equal(res.status, 'pass');
-  assert.ok(res.passedLayers.length > 0);
+  // Run on clean directory with valid requirement
+  const res = await verifyProof(tmpDir, {
+    requirements: [{ id: 'REQ-BASE', text: 'Baseline check', category: 'functional' }],
+    mappings: [{ reqId: 'REQ-BASE', kind: 'test', target: 'node -e "process.stdout.write(\'# pass 1\\n\')"' }],
+  });
+  assert.equal(res.overallStatus, 'PASS');
+  assert.equal(res.overallVerified, true);
+  assert.ok(res.requirements.length > 0);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
