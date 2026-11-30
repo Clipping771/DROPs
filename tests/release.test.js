@@ -253,9 +253,9 @@ test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of n
   const electronTests = extractTests(pkg.scripts?.['test:electron']);
   const desktopTests = extractTests(pkg.scripts?.['test:desktop']);
 
-  assert.equal(allTests.length, 46, 'npm test must keep all 46 test files');
+  assert.equal(allTests.length, 47, 'npm test must keep all 47 test files');
   assert.equal(new Set(allTests).size, allTests.length, 'npm test must have zero duplicate entries');
-  assert.equal(ciTests.length, 44, 'test:ci must cover the 44 non-Electron, non-desktop test files');
+  assert.equal(ciTests.length, 45, 'test:ci must cover the 45 non-Electron, non-desktop test files');
   assert.equal(new Set(ciTests).size, ciTests.length, 'test:ci must have zero duplicate entries');
   assert.deepEqual(electronTests, ['tests/app.test.js'], 'test:electron must run tests/app.test.js');
   assert.deepEqual(desktopTests, ['tests/desktop.test.js'], 'test:desktop must run tests/desktop.test.js');
