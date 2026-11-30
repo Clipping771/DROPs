@@ -68,7 +68,7 @@ window.SettingsUI = (() => {
           <div class="set-card"><div class="set-sub">New sessions</div>
             ${setItem('Default model', 'Used for new sessions. "Auto" picks the cheapest model that fits each request.', '<select class="select" id="setModel"></select>')}
             ${setItem('Default reasoning effort', 'Higher effort thinks longer: better on hard problems, slower and more expensive.', selectOf('setEffort', S.info.efforts.map((e) => [e, e])))}
-            ${setItem('Default permission mode', 'Plan: read only. Review: read-only review. Spec-First: approve plan before edits. Ask: approve every change. Auto-edit: edits apply, commands ask. Full auto: everything runs, destructive commands still ask.', selectOf('setMode', [['plan', 'Plan'], ['review', 'Review'], ['spec', 'Spec-First'], ['ask', 'Ask'], ['auto-edit', 'Auto-edit'], ['yolo', 'Full auto']]))}
+            ${setItem('Default permission profile', 'Choose how DROPs handles project edits and commands.', selectOf('setMode', [['plan', 'Read only'], ['sandbox', 'Sandbox'], ['auto-review', 'Auto review'], ['yolo', 'Full auto']]))}
           </div>
           <div class="set-card"><div class="set-sub">Behaviour</div>
             ${setItem('Open the last project on startup', 'Reopen the folder you worked in last time.', tgl('setRestore'))}
@@ -280,7 +280,14 @@ window.SettingsUI = (() => {
     fillModelSelect(sel);
     sel.value = usableModel(s.defaultModel);
     const val = (id, v) => { $(id, m).value = v ?? ''; };
-    val('#setEffort', s.effort); val('#setMode', s.mode); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
+    val('#setEffort', s.effort); const profiles = $('#setMode', m);
+    if (!['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode)) {
+      const saved = h('option', '', 'Previous setting');
+      saved.value = '';
+      saved.hidden = true;
+      profiles.prepend(saved);
+    }
+    val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en'); val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
@@ -758,7 +765,7 @@ window.SettingsUI = (() => {
       const num = (id, d, min = 0) => Math.max(min, Number($(id, m).value) || d);
       const patch = {
         theme,
-        defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value,
+        defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
         autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),

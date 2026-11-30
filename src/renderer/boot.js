@@ -285,6 +285,7 @@ async function init() {
   const t = $('#input');
   t.addEventListener('input', () => { autosize(); updateComposer(); checkPop(); });
   t.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
     if (Pop.open) {
       if (e.key === 'ArrowDown') { Pop.idx = (Pop.idx + 1) % Pop.items.length; drawPop(); $('#popup .opt.on')?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); return; }
       if (e.key === 'ArrowUp') { Pop.idx = (Pop.idx - 1 + Pop.items.length) % Pop.items.length; drawPop(); $('#popup .opt.on')?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); return; }
@@ -309,7 +310,7 @@ async function init() {
     const ae = document.activeElement;
     if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae instanceof HTMLElement && ae.isContentEditable))) return;
     e.preventDefault();
-    const modes = ['plan', 'review', 'ask', 'auto-edit', 'spec', 'yolo'];
+    const modes = ['plan', 'sandbox', 'auto-review', 'yolo'];
     setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]);
     persistOpts();
   });

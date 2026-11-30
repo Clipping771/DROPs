@@ -823,3 +823,62 @@ test('LSP selects Java, C# and PHP language server profiles', () => {
     assert.equal(serverForFile(file).cmd, cmd);
   }
 });
+
+test('build verification blocks execution when its Docker sandbox cannot start', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-verify-sandbox-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node mark.js' } }));
+  const marker = path.join(root, 'ran-on-host');
+  fs.writeFileSync(path.join(root, 'mark.js'), "require('node:fs').writeFileSync('ran-on-host', 'unexpected');");
+  const { Sandbox } = require('../src/main/shell');
+  const sandbox = new Sandbox(root);
+  sandbox.ensure = async () => { throw new Error('Fixture Docker unavailable'); };
+  const result = await require('../src/main/verify').runBuildVerification(root, { sandbox, stages: ['test'] });
+  assert.equal(result.ok, false);
+  assert.match(result.stages[0].lastOutput, /Fixture Docker unavailable/);
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('isolated permission profiles fail closed and Auto review approves checks only in Docker', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-profile-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const providers = require('../src/main/providers');
+  const shell = require('../src/main/shell');
+  const { AgentSession } = require('../src/main/agent');
+  let ready = false;
+  const executed = [];
+  let calls = 0;
+  t.mock.method(shell.Sandbox.prototype, 'ensure', async function () {
+    assert.equal(this.network, false);
+    if (!ready) throw new Error('Fixture Docker unavailable');
+  });
+  t.mock.method(shell.Sandbox.prototype, 'destroy', async () => {});
+  t.mock.method(shell, 'run', async (command, opts) => {
+    assert.ok(opts.sandbox instanceof shell.Sandbox);
+    assert.equal(opts.sandbox.network, false);
+    executed.push(command);
+    return { code: 0, output: 'fixture checks passed' };
+  });
+  t.mock.method(providers, 'callModel', async () => ++calls === 1
+    ? { content: [{ type: 'tool_use', id: 'check', name: 'shell', input: { command: 'npm test' } }], stop_reason: 'tool_use', usage: {} }
+    : { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage: {} });
+  const session = new AgentSession({
+    id: 'profile-fixture', title: 'Fixture', projectDir: root, messages: [],
+    archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: {},
+  }, {
+    send: () => {}, save: () => {}, getApiKey: () => 'fixture',
+    getSettings: () => ({ sandbox: false, sandboxNetwork: true, autoVerify: false, shellCheckpoints: false }),
+  });
+  t.after(() => session.dispose());
+  t.mock.method(session, 'askPermission', async () => { throw new Error('The approved fixture should never prompt'); });
+  for (const mode of ['sandbox', 'auto-review']) {
+    const failed = await session.send('Run project checks', { mode, model: 'claude-opus-5-5' });
+    assert.match(failed.error, /Fixture Docker unavailable/);
+  }
+  assert.deepStrictEqual(executed, []);
+  assert.equal(calls, 0);
+  ready = true;
+  const result = await session.send('Run project checks', { mode: 'auto-review', model: 'claude-opus-5-5' });
+  assert.equal(result.error, null);
+  assert.deepStrictEqual(executed, ['npm test']);
+});

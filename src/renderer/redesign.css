@@ -3411,3 +3411,6 @@ body:not(.is-home) #body.browser-wide .chat {
 .bit-setup .bit-row { align-items: baseline; gap: 12px; }
 .bit-setup .bit-row > span { min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .bit-setup p, .bit-setup code { overflow-wrap: anywhere; }
+
+.busy-chat-shortcuts { margin: 6px 0 0; color: var(--text-2); font-size: 11px; text-align: center; }
+.busy-chat-shortcuts[hidden] { display: none; }

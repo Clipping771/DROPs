@@ -80,6 +80,8 @@ function normalizeLockRoot(projectDir) {
 
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
+const requiresSandbox = (mode) => mode === 'sandbox' || mode === 'auto-review';
+const sandboxCheck = /^(?:npm test|npm run (?:check|lint|typecheck|test|build)|node --test)$/;
 const isCodeAutoMode = (mode) => mode === 'auto-edit' || mode === 'code';
 const isCompactOrWeakModel = (model, ctxWin = 200_000) => Boolean(model) && (
   providers.providerOf(model) === 'ollama'
@@ -519,7 +521,7 @@ class AgentSession {
   }
 
   // ---------- steering ----------
-  steer(text, images = []) {
+  steer(text, images = [], taskId = null) {
     if (!this.busy) return false;
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
@@ -531,19 +533,19 @@ class AgentSession {
           this.emit('permission-expired', { reqId, toolId: reqId.replace(/:(perm|ask)$/, '') });
         }
       }
-      this.emit('steer-queued', { text });
-      this.emit('steer-delivered', { count: 1 });
-      if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images });
+      this.emit('steer-queued', { text, taskId });
+      this.emit('steer-delivered', { count: 1, taskIds: [taskId] });
+      if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });
       return true;
     }
-    this.steerQueue.push({ text, images });
-    this.emit('steer-queued', { text });
+    this.steerQueue.push({ text, images, taskId });
+    this.emit('steer-queued', { text, taskId });
     return true;
   }
   takeSteering() {
     if (!this.steerQueue.length) return [];
     const items = this.steerQueue.splice(0);
-    this.emit('steer-delivered', { count: items.length });
+    this.emit('steer-delivered', { count: items.length, taskIds: items.map((i) => i.taskId) });
     const blocks = [];
     for (const it of items) {
       for (const img of it.images || []) blocks.push(img);
@@ -683,7 +685,8 @@ class AgentSession {
     }
     // Hooks: SessionStart (first request) and UserPromptSubmit add context or block the request.
     let hookBlock = null;
-    const hookList = await this.prepareHooks(signal).catch((e) => { this.emit('notice', { message: `Hooks: ${e.message}` }); return []; });
+    if (requiresSandbox(opts.mode)) this.activeHooks = [];
+    const hookList = requiresSandbox(opts.mode) ? [] : await this.prepareHooks(signal).catch((e) => { this.emit('notice', { message: `Hooks: ${e.message}` }); return []; });
     if (hookList.length) {
       const hk = require('./hooks');
       const opt = { cwd: this.data.projectDir, signal };
@@ -804,9 +807,10 @@ class AgentSession {
       return null;
     };
 
-    // Docker sandbox (optional).
-    if (s.sandbox) {
-      const cfg = { image: s.sandboxImage || 'node:22-bookworm', network: s.sandboxNetwork !== false };
+    // Both isolated profiles require Docker. A startup failure stops the turn here.
+    const isolated = requiresSandbox(opts.mode);
+    if (isolated || s.sandbox) {
+      const cfg = { image: s.sandboxImage || 'node:22-bookworm', network: !isolated && s.sandboxNetwork !== false };
       const cur = this.procs.sandbox;
       if (!cur || cur.image !== cfg.image || cur.network !== cfg.network) this.procs.sandbox = new shell.Sandbox(this.data.projectDir, cfg);
       this.emit('notice', { message: `Sandbox: commands run inside Docker (${cfg.image})…` });
@@ -1267,15 +1271,16 @@ class AgentSession {
     // it becomes the next message.
     if (this.steerQueue.length && stoppedByUser) {
       const items = this.steerQueue.splice(0);
-      this.emit('steer-returned', { text: items.map((i) => i.text).join('\n\n') });
+      this.emit('steer-returned', { text: items.map((i) => i.text).join('\n\n'), taskIds: items.map((i) => i.taskId) });
     } else if (this.steerQueue.length) {
       const items = this.steerQueue.splice(0);
       const text = items.map((i) => i.text).join('\n\n');
       const images = items.flatMap((i) => i.images || []);
-      this.emit('steer-resend', { text });
+      const taskIds = items.map((i) => i.taskId);
+      this.emit('steer-resend', { text, taskIds });
       // In the app the task queue runs it next (a direct send() here would race the queue's next task,
       // and the loser's "Agent is busy" used to drop the user's message without a word).
-      const fail = (e) => this.emit('steer-returned', { text, error: String(e?.message || e) });
+      const fail = (e) => this.emit('steer-returned', { text, taskIds, error: String(e?.message || e) });
       if (this.deps.resend) Promise.resolve().then(() => this.deps.resend(this.data.id, text, opts, images)).catch(fail);
       else setTimeout(() => this.send(text, opts, images).catch(fail), 50);
     }
@@ -1440,6 +1445,11 @@ class AgentSession {
       return fail(blocked, true);
     }
 
+    if (requiresSandbox(this.data.mode)
+        && (isMcp || ['app', 'computer', 'lsp_query', 'run_workflow'].includes(u.name)
+          || (u.name === 'task' && u.input.mode === 'edit'))) {
+      return fail('This tool requires a host integration and is unavailable in this sandbox profile.', true);
+    }
     if (u.name === 'task') return u.input.mode === 'edit' ? this.runWorker(u, meta, opts, ctx, run) : this.runTask(u, meta, opts);
     if (u.name === 'web_search') return this.runWebSearch(u, meta, opts, ctx.signal);
     if (u.name === 'ask_user') return this.runAskUser(u, meta);
@@ -1620,7 +1630,7 @@ class AgentSession {
         this.emit('tool-running', { id: u.id });
       }
       try {
-        const res = await verifyMod.runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null });
+        const res = await verifyMod.runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null, sandbox: this.procs.sandbox, signal: ctx.signal });
         const lines = (res.stages || []).map((s) => `${s.failed === 0 ? 'PASS' : 'FAIL'} ${s.name} (${s.passed}/${runs} passed)`);
         if (res.flaky?.length) lines.push(`Flaky stages detected: ${res.flaky.join(', ')}`);
         const out = lines.join('\n') || res.error || 'Verification complete.';
@@ -1718,7 +1728,19 @@ class AgentSession {
       const allowHit = rules && !risk.dangerous && shell.matchRule(rules.allow, cmd);
       const dangerous = risk.dangerous;
       let ask;
+      const sandbox = this.procs.sandbox;
+      const autoCheck = mode === 'auto-review' && u.name === 'shell' && prep.kind === 'shell'
+        && sandbox instanceof shell.Sandbox && !sandbox.network && sandboxCheck.test(cmd.trim()) && !dangerous;
+      if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
+        return fail('The selected permission profile requires Docker. Command blocked.');
+      }
+      if (dangerous && mode === 'auto-review') return fail(`Auto review declined: ${risk.reason || 'risky operation'}.`, true);
+      if (autoCheck) {
+        try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
+        this.emit('notice', { message: 'Auto review approved a verification command inside Docker.' });
+      }
       if (dangerous) ask = true;
+      else if (autoCheck) ask = false;
       else if (mode === 'yolo') ask = false;
       else if (isFetch) ask = !this.alwaysAllow.has(prep.permKey) && (isReviewMode(mode) || mode !== 'yolo');
       else if (isReviewMode(mode)) ask = isProjectVerifyCmd && !allowHit && !this.alwaysAllow.has('shell');
@@ -1726,7 +1748,7 @@ class AgentSession {
       else if (prep.kind === 'edit') ask = !isCodeAutoMode(mode) && !this.alwaysAllow.has('edit');
       else ask = !allowHit && !this.alwaysAllow.has('shell') && !((u.name === 'shell' || u.name === 'powershell') && tools.isSafeCommand(cmd));
       const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';
-      if (ask && exactKey && this.approvedCommands.has(exactKey)) ask = false;
+      if (ask && !dangerous && exactKey && this.approvedCommands.has(exactKey)) ask = false;
       if (ask) {
         meta.status = 'waiting';
         const r = await this.askPermission(u, prep, dangerous, risk.reason);

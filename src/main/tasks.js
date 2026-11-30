@@ -430,7 +430,7 @@ class TaskManager {
       // Steer active agent safely at turn boundary
       const agent = this.deps.getAgent?.(sid);
       if (agent && agent.busy) {
-        agent.steer(task.prompt, task.images);
+        agent.steer(task.prompt, task.images, task.task_id);
         task.status = STATUS.COMPLETED;
         task.completed_at = Date.now();
         task.execution_metadata.steered = true;
@@ -648,7 +648,7 @@ class TaskManager {
       delete task.restored;
       const agent = this.deps.getAgent?.(sid);
       if (this.isSessionRunning(sid) && agent?.busy) {
-        agent.steer(task.prompt, task.images);
+        agent.steer(task.prompt, task.images, task.task_id);
         task.status = STATUS.COMPLETED;
         task.completed_at = Date.now();
         task.execution_metadata = { ...(task.execution_metadata || {}), steered: true };

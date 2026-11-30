@@ -580,7 +580,7 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
       rest.theme = 'dark';
     }
-    if (rest.mode !== undefined && !['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo'].includes(rest.mode)) {
+    if (rest.mode !== undefined && !['plan', 'sandbox', 'auto-review', 'yolo', 'spec', 'ask', 'auto-edit', 'review'].includes(rest.mode)) {
       throw new Error(`Invalid default mode: "${rest.mode}"`);
     }
     if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {

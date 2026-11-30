@@ -139,7 +139,7 @@
                 <span>Find and fix the bugs in this project</span>
                 <span>Explain how this codebase works</span>
               </div>
-              <textarea id="input" rows="1" aria-label="Message to DROPs" placeholder="Type @ to tag files, / for commands"></textarea>
+              <textarea id="input" rows="1" aria-label="Message to DROPs" aria-describedby="busyChatShortcuts" placeholder="Type @ to tag files, / for commands"></textarea>
             </div>
             <div class="composer-bar">
               <div class="plus-wrap">
@@ -155,7 +155,7 @@
               <label class="pill" title="Model"><span class="v" id="modelLabel"></span><span data-icon="chevronDown" class="xs"></span><select id="modelSel"></select></label>
               <button class="pill" id="optsBtn" title="Permission mode and reasoning effort (Shift+Tab changes the mode)" aria-haspopup="menu"><span data-icon="shield" class="sm"></span><span class="v" id="optsLabel"></span><span data-icon="chevronDown" class="xs"></span></button>
               <div id="modeSeg" hidden>
-                <button data-mode="plan">Plan</button><button data-mode="review">Review</button><button data-mode="spec">Spec-First</button><button data-mode="ask">Ask</button><button data-mode="auto-edit">Auto-edit</button><button data-mode="yolo">Full auto</button>
+                <button data-mode="plan">Read only</button><button data-mode="sandbox">Sandbox</button><button data-mode="auto-review">Auto review</button><button data-mode="review">Review</button><button data-mode="spec">Spec-First</button><button data-mode="ask">Ask</button><button data-mode="auto-edit">Auto-edit</button><button data-mode="yolo">Full auto</button>
               </div>
               <select id="effortSel" hidden></select><span id="effortLabel" hidden></span>
               <div class="grow"></div>
@@ -165,6 +165,7 @@
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
           </div>
+          <p class="busy-chat-shortcuts" id="busyChatShortcuts" hidden></p>
           <div class="home-pickers" id="homePickers">
             <button type="button" class="ui-text-btn" id="homeModelBtn">Auto · cost-optimized</button>
             <span class="hp-dot" aria-hidden="true">·</span>

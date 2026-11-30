@@ -826,7 +826,20 @@ handle('wiki:generate', (root) => {
   const extraRoots = store.getSettings().extraRootsByProject?.[p] || [];
   return require('./wiki').generateCodebaseWiki(p, { extraRoots });
 });
-handle('verify:build', (root, opts = {}) => require('./verify').runBuildVerification(projectRoot(root || currentProject), opts || {}));
+handle('verify:build', async (root, opts = {}) => {
+  const project = projectRoot(root || currentProject);
+  const settings = store.getSettings();
+  const sandbox = settings.sandbox ? new (require('./shell').Sandbox)(project, {
+    image: settings.sandboxImage || 'node:22-bookworm',
+    network: settings.sandboxNetwork !== false,
+  }) : null;
+  const { runs, stages, timeoutMs } = opts || {};
+  try {
+    return await require('./verify').runBuildVerification(project, { runs, stages, timeoutMs, sandbox });
+  } finally {
+    if (sandbox?.ready) await sandbox.destroy();
+  }
+});
 handle('events:query', (opts = {}) => require('./event-bus').queryEvents(opts || {}));
 handle('policy:classify', (input = {}) => require('./policy-engine').classifyChange(input || {}));
 handle('watchdog:template', (opts = {}) => require('./heal-watchdog').generateWatchdogTemplate(opts || {}));

@@ -18,7 +18,7 @@ Options:
   -p, --project <dir>     Project folder (default: current directory)
   -m, --model <id>        auto | claude-opus-5-5 | gemini-4-hydrogen | ollama:<name> … (default: auto)
   -e, --effort <level>    low | medium | high | xhigh | max (default: high)
-      --mode <mode>       plan | architect | review | code | auto-edit | yolo | ask (default: ask). Approval requests require an interactive terminal.
+      --mode <mode>       plan | sandbox | auto-review | yolo | ask (default: ask). Approval requests require an interactive terminal.
       --allow-dangerous   Allow commands DROPs classifies as destructive (use only in throwaway environments)
       --sandbox [image]   Run shell commands inside a Docker container (default image node:22-bookworm)
       --sandbox-network   Allow network access inside the Docker sandbox
@@ -104,7 +104,7 @@ function initSessionData(o) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.messages)) {
       throw new Error(`Invalid session file: ${o.resume}`);
     }
-    const ALLOWED_MODES = new Set(['plan', 'spec', 'ask', 'auto-edit', 'review', 'yolo']);
+    const ALLOWED_MODES = new Set(['plan', 'sandbox', 'auto-review', 'spec', 'ask', 'auto-edit', 'review', 'yolo']);
     const resumedDir = typeof raw.projectDir === 'string' && fs.existsSync(raw.projectDir) && fs.statSync(raw.projectDir).isDirectory()
       ? raw.projectDir
       : o.project;

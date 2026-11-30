@@ -35,7 +35,7 @@ The CLI defaults to Ask mode. Actions requiring approval prompt in an interactiv
 | Context bloat | Parallel **sub-agents** with their own context. |
 
 ## Safety
-- **4 permission modes** (Plan, Ask, Auto-edit, Full auto). Destructive commands always ask, and so do commands that write outside the project or send secrets over the network.
+- **Desktop permission profiles** offer Read only for inspection, Sandbox for Docker-isolated commands with standard approvals, Auto review for automatic approval of standard verification inside Docker, and Full auto for routine work with confirmation on sensitive actions. Sandbox and Auto review require Docker and disable container network access. Risky commands are declined by Auto review. Legacy sessions keep their saved permissions.
 - **Docker sandbox** (optional): shell commands and dev servers run in a container with only the project mounted. Network can be turned off.
 - **Secret shield**: API keys, tokens, private keys and JWTs in tool output are masked before they reach the model or the UI.
 - Keys are stored with the OS key store (DPAPI on Windows).
@@ -131,3 +131,15 @@ The `db-backup <postgres|mysql>` command takes a local logical snapshot and reco
 
 - PostgreSQL requires `pg_dump`, `pg_restore`, and `psql` on PATH. Use `BIT_POSTGRES_SOURCE_DATABASE`, `BIT_POSTGRES_SOURCE_SERVICE`, `BIT_POSTGRES_DRILL_DATABASE`, and `BIT_POSTGRES_DRILL_SERVICE`. Define services with `PGSERVICEFILE` and configure credentials using `PGPASSFILE` or your standard client configuration.
 - MySQL requires compatible MySQL `mysql` and `mysqldump` clients on PATH. Use `BIT_MYSQL_SOURCE_DATABASE`, `BIT_MYSQL_DRILL_DATABASE`, and the absolute paths in `BIT_MYSQL_SOURCE_OPTIONS_FILE` and `BIT_MYSQL_DRILL_OPTIONS_FILE` for client connection settings. The transaction-consistent dump requires transactional tables.
+
+### Off-site backup and observation history
+
+Configure `offsite.bucket` and optionally `offsite.prefix` for an S3 bucket you control. With AWS CLI v2 authenticated, run `backup-upload <sqlite|postgres|mysql> <backup-id>` from the target project. Upload uses server-side encryption and conditional writes. A retry may reuse objects with identical bytes. On a recovery host with the same Bit config, run `backup-download <engine> <backup-id>`. Bit verifies the snapshot and receipt before importing it. Run the database's restore drill separately to verify the restored data.
+
+The worker records successful and unsuccessful passes per UTC day in `.bit/observation-history.json`. Use `monitoring-history` to inspect up to 90 recorded days and the longest interval between successful passes. Keep this file on durable storage and supervise the worker externally when running a production soak.
+
+Optional `observability.sentry` uses `org`, `project`, and `tokenEnv` to check unresolved errors. `observability.datadog` uses a US Datadog monitor ID in `monitor` plus `apiKeyEnv` and `appKeyEnv`. `observability.cloudwatch.alarm` uses the configured AWS CLI region and credentials to read a named alarm. Connector results record state, with credentials and raw provider payloads excluded.
+
+For Kubernetes, use `scripts/bit-kubernetes-rollout.js` as the external rollout adapter. Set `BIT_KUBE_CONTEXT`, `BIT_KUBE_NAMESPACE`, `BIT_KUBE_DEPLOYMENT`, `BIT_KUBE_CONTAINER` and the absolute `BIT_KUBE_ARTIFACTS` JSON path. The trusted build pipeline supplies a Git revision to immutable image digest map for the candidate and rollback releases. Set the deployment pod template's `drops.dev/revision` annotation to the active revision. The adapter checks that annotation and the Kubernetes resource version before swapping the image, then waits for rollout readiness.
+
+An approved operator can run `dependency-patch <approver>` in a trusted npm project that allows `dependency-patch` and `run-tests` in its Bit policy. Bit audits production dependencies, asks npm for a compatible lockfile-only update, installs with lifecycle scripts disabled, checks advisories again, and runs the configured project tests. A successful candidate is saved as a patch and verification receipt under `.bit/dependency-repairs/`. Review and publish that patch through your regular release process.

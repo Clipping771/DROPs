@@ -1230,7 +1230,18 @@ function onEvent(ev) {
       break;
     }
     case 'model-switched': v.data.model = ev.model; if (cur) { $('#modelSel').value = ev.model; syncPills(); } toast(`Switched to ${ev.model}`); break;
-    case 'steer-queued': break;
+    case 'steer-queued': {
+      if (!ev.taskId) break;
+      const existing = v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.taskId)}"]`);
+      const tag = existing?.querySelector('.tag') || $('.msg-user:not([data-task]) .tag.steer:not(.done)', v.el);
+      if (tag && !tag.classList.contains('done')) {
+        tag.closest('.msg-user').dataset.task = ev.taskId;
+        tag.classList.add('steer');
+        tag.setAttribute('role', 'status');
+        tag.innerHTML = icon('zap', 'xs') + 'Waiting for the next agent step';
+      }
+      break;
+    }
     case 'permission-expired': {
       // The agent no longer waits on this prompt (stopped, timed out, or answered by a typed message):
       // a card left on screen would take clicks that do nothing.
@@ -1240,24 +1251,34 @@ function onEvent(ev) {
       $$('.bg-approval').forEach((c) => { if (c.dataset.reqId === ev.reqId) c.remove(); });
       break;
     }
-    case 'steer-delivered': $$('.msg-user .tag.steer:not(.done)', v.el).forEach((t) => { t.classList.add('done'); t.innerHTML = icon('check', 'xs') + 'Delivered to the agent'; }); break;
-    case 'steer-returned': {
-      // Stop came before the agent read these: put them back in the box instead of losing them.
-      $$('.msg-user .tag.steer:not(.done)', v.el).forEach((t) => { t.innerHTML = icon('undo', 'xs') + 'Not delivered — back in the message box'; t.classList.add('done'); });
-      if (cur) { const t = $('#input'); t.value = (t.value.trim() ? t.value.trim() + '\n\n' : '') + ev.text; autosize(); updateComposer(); t.focus(); }
-      toast(ev.error ? 'Your message could not be sent: it is back in the box' : 'Stopped before the agent read your message: it is back in the box');
+    case 'steer-delivered':
+    case 'steer-returned':
+    case 'steer-resend': {
+      const ids = new Set(ev.taskIds || []);
+      for (const tag of $$('.msg-user .tag.steer:not(.done)', v.el)) {
+        if (!ids.has(tag.closest('.msg-user').dataset.task)) continue;
+        if (ev.type === 'steer-delivered') {
+          tag.classList.add('done');
+          tag.innerHTML = icon('check', 'xs') + 'Delivered to the agent';
+        } else if (ev.type === 'steer-resend') {
+          tag.innerHTML = icon('list', 'xs') + 'Queued for the next turn';
+        } else {
+          tag.classList.add('done');
+          tag.innerHTML = icon('undo', 'xs') + 'Returned to the message box';
+        }
+      }
+      if (ev.type === 'steer-returned') {
+        if (cur) { const t = $('#input'); t.value = (t.value.trim() ? t.value.trim() + '\n\n' : '') + ev.text; autosize(); updateComposer(); t.focus(); }
+        toast(ev.error ? 'Your message could not be sent: it is back in the box' : 'Stopped before the agent read your message: it is back in the box');
+      }
       break;
     }
     case 'queue-updated': {
-      // A queued message sent to the running agent now: its bubble says so, then Delivered.
       const u = ev.steeredTask && v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.steeredTask)}"]`);
-      const t = u?.querySelector('.tag');
-      if (t) { t.classList.add('steer'); t.innerHTML = icon('zap', 'xs') + 'Steering — delivered at next step'; }
       u?.querySelector('.send-now')?.remove();
       renderQueue();
       break;
     }
-    case 'steer-resend': { const u = $$('.msg-user .tag:not(.done)', v.el).pop()?.closest('.msg-user'); if (u) u.classList.add('pending'); break; }
     case 'inline-start': {
       if (!v.inlineReplies) v.inlineReplies = new Map();
       let entry = v.inlineReplies.get(ev.replyId);
@@ -2235,20 +2256,18 @@ function syncPills() {
   $('#modelLabel').textContent = m ? m.label : $('#modelSel').value;
   $('#effortLabel').textContent = $('#effortSel').value;
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
-  $('#optsLabel').textContent = `${MODES[mode]?.label || mode} · ${$('#effortSel').value}`;
+  $('#optsLabel').textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
   const hm = $('#homeModelBtn');
   if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
-  plan: { label: 'Plan', icon: 'list', group: 'READ ONLY', desc: 'Investigates and proposes a plan. Changes nothing.' },
-  review: { label: 'Review', icon: 'search', group: 'READ ONLY', desc: 'Inspects files and runs checks. Never edits.' },
-  spec: { label: 'Spec-First', icon: 'fileCheck', group: 'ASK FIRST', desc: 'You save and approve a plan before any edits.' },
-  ask: { label: 'Ask', icon: 'shield', group: 'ASK FIRST', desc: 'Asks before every file change and command.' },
-  'auto-edit': { label: 'Auto-edit', icon: 'pencil', group: 'AUTONOMOUS', desc: 'Edits files on its own, asks before commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', group: 'AUTONOMOUS', desc: 'Runs everything on its own. Destructive commands still ask.' },
+  plan: { label: 'Read only', icon: 'search', group: 'READ ONLY', desc: 'Read project files and make a plan.' },
+  sandbox: { label: 'Sandbox', icon: 'shield', group: 'WORKSPACE', desc: 'Use Docker for project commands and keep the usual approval prompts.' },
+  'auto-review': { label: 'Auto review', icon: 'fileCheck', group: 'WORKSPACE', desc: 'Approve standard checks inside Docker automatically and decline risky commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', group: 'WORKSPACE', desc: 'Edit files and run routine commands automatically. Ask before risky actions.' },
 };
-const MODE_GROUPS = ['READ ONLY', 'ASK FIRST', 'AUTONOMOUS'];
+const MODE_GROUPS = ['READ ONLY', 'WORKSPACE'];
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
   medium: 'Balanced speed and depth',
@@ -2262,7 +2281,7 @@ function setMode(mode) {
   const hmd = $('#homeModeBtn');
   if (hmd) {
     const eff = $('#effortSel')?.value || S.settings?.effort || 'high';
-    hmd.textContent = `${mode.charAt(0).toUpperCase() + mode.slice(1)} · ${eff}`;
+    hmd.textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${eff}`;
   }
 }
 function openModelMenu(anchor) {
@@ -2396,15 +2415,16 @@ function openOptsMenu(anchor) {
   const effIdx = Math.max(0, efforts.indexOf(o.effort));
   const effPct = efforts.length > 1 ? (effIdx / (efforts.length - 1)) * 100 : 0;
 
+  const selectedMode = ['review', 'spec'].includes(o.mode) ? 'plan' : o.mode;
   const groupsHtml = MODE_GROUPS.map((grp) => {
     const items = Object.entries(MODES).filter(([, m]) => m.group === grp);
     return `<div class="perm-group">
       <div class="perm-group-title">${grp}</div>
       <div class="perm-grid">${items.map(([k, m]) => `
-        <button type="button" class="perm-card${k === o.mode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === o.mode}">
+        <button type="button" class="perm-card${k === selectedMode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === selectedMode}">
           <div class="perm-card-top">
             <span class="perm-icon-box">${icon(m.icon, 'sm')}</span>
-            ${k === o.mode ? `<span class="perm-check">${icon('check', 'sm')}</span>` : ''}
+            ${k === selectedMode ? `<span class="perm-check">${icon('check', 'sm')}</span>` : ''}
           </div>
           <div class="perm-card-title">${m.label}</div>
           <div class="perm-card-desc">${m.desc}</div>
@@ -2498,9 +2518,15 @@ function updateComposer() {
   $('#stopBtn').disabled = !!(busy && v?.stopping);
   $('#sendBtn').hidden = busy && !hasText;
   $('#sendBtn').disabled = !hasText;
-  $('#sendBtn').title = busy ? 'Answer immediately in this chat (Enter) · Queue for later (Ctrl+Enter) · Steer (Alt+Enter)' : 'Send (Enter)';
+  const sendKey = sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
+  const queueKey = sendWithCtrl() ? 'Alt+Enter' : 'Ctrl+Enter';
+  const shortcuts = $('#busyChatShortcuts');
+  const hint = `${sendKey} send in this chat · ${queueKey} queue for later${sendWithCtrl() ? '' : ' · Alt+Enter steer current task'}`;
+  shortcuts.hidden = !busy;
+  if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
+  $('#sendBtn').title = busy ? `Send in this chat (${sendKey})` : `Send (${sendKey})`;
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Type @ to tag files, / for commands';
-  $('#input').placeholder = busy ? 'Enter to send now, Ctrl+Enter to queue for later' : askPh;
+  $('#input').placeholder = busy ? `${sendKey} to send now, ${queueKey} to queue for later` : askPh;
   updateSuggestStrip();
   updateCtxMentions();
 }
@@ -2641,7 +2667,7 @@ async function renderQueue() {
     $('.q-text', row).textContent = it.prompt.replace(/\s+/g, ' ').slice(0, 140);
     $('.q-note', row).textContent = it.restored ? 'waiting since the app restarted' : '';
     $('.q-run', row).textContent = v.busy ? 'Tell agent now' : 'Run now';
-    $('.q-run', row).onclick = async () => { const r = await api.taskRunNow(it.task_id); if (r?.error) toast(r.error); else if (r?.steered) toast('Delivered to the agent at its next step'); renderQueue(); };
+    $('.q-run', row).onclick = async () => { const r = await api.taskRunNow(it.task_id); if (r?.error) toast(r.error); else if (r?.steered) toast('Moved to the current task'); renderQueue(); };
     $('.q-cancel', row).onclick = async () => {
       await api.taskCancel(it.task_id);
       const u = v.el.querySelector(`.msg-user[data-task="${CSS.escape(it.task_id)}"]`);
@@ -2734,8 +2760,7 @@ const SLASH = [
   { k: '/test', d: 'Run the tests and fix failures', run: () => sendText('Run the project\'s test suite (find the right command first). If anything fails, diagnose the root cause and fix it, then re-run until green. Report what you changed.') },
   { k: '/fix', d: 'Build/type-check and fix all errors', run: () => sendText('Run the project\'s build and type-checker/linter, then fix every error and warning you find. Re-run until clean. Report what you changed.') },
   { k: '/explain', d: 'Explain how this codebase works', run: () => sendText('Explain how this codebase works: architecture, main modules and how they interact, data flow, entry points and where to start reading. Use sub-agents to explore in parallel. No changes.') },
-  { k: '/plan', d: 'Switch to Plan mode', run: () => { setMode('plan'); persistOpts(); toast('Plan mode: read-only until you approve'); } },
-  { k: '/spec', d: 'Switch to Spec-First mandatory workflow', run: () => { setMode('spec'); persistOpts(); toast('Spec-First mode: plan & approval required before edits'); } },
+  { k: '/plan', d: 'Inspect the project and prepare a plan', run: () => { setMode('plan'); persistOpts(); toast('Plan mode: read-only until you approve'); } },
   { k: '/wiki', d: 'Generate Codebase Architecture Wiki (.drops/wiki/ARCHITECTURE.md)', run: async () => {
     if (!S.project || !api?.wikiGenerate) return;
     const mode = currentOpts().mode;
@@ -2759,6 +2784,10 @@ const SLASH = [
     const v = currentView();
     if (mode === 'plan' || mode === 'review' || (mode === 'spec' && !v?.data?.specApproved)) {
       toast('Switch out of Plan/Review/Spec mode before running build verification.');
+      return;
+    }
+    if (mode === 'sandbox' || mode === 'auto-review') {
+      sendText('Run the project build verification inside the selected Docker sandbox and report the results.');
       return;
     }
     if (mode === 'ask' && !(await confirmBox('Run build verification?', 'This will execute the project’s lint, typecheck, test, or build scripts.', 'Run'))) return;
@@ -2916,10 +2945,14 @@ async function doSend(v, text, images, action = 'inline') {
   }
   let tagText = null;
   if (isRunning) {
-    tagText = action === 'steer' ? 'Steering — delivered at next step' : 'Queued — runs after current task';
+    tagText = action === 'steer' ? 'Waiting for the next agent step' : 'Queued — runs after current task';
   }
   const u = appendUser(v, text, null, images, tagText);
-  if (isRunning && action === 'steer') u.querySelector('.tag')?.classList.add('steer');
+  if (isRunning && action === 'steer') {
+    const tag = u.querySelector('.tag');
+    tag?.classList.add('steer');
+    tag?.setAttribute('role', 'status');
+  }
   if (!isRunning) u.classList.add('pending');
   // Be honest once per session: a small local model is the main limit on how well the agent works.
   const pickedModel = v.id === S.current ? $('#modelSel').value : v.data.model;
@@ -2945,7 +2978,7 @@ async function doSend(v, text, images, action = 'inline') {
     toast(`Message queued (#${r.position})`);
     Panels.renderTasks?.();
   } else if (r?.steered) {
-    toast('Steering instruction delivered');
+    if (r.task?.task_id) u.dataset.task = r.task.task_id;
     Panels.renderTasks?.();
   } else if (r?.error) {
     v.busy = false; setWorking(v, false); onEvent({ sessionId: v.id, type: 'error', message: r.error }); updateComposer();

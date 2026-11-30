@@ -689,3 +689,176 @@ test('Bit rolls an unhealthy release back through a local compare-and-swap adapt
   assert.equal(fs.readFileSync(activeFile, 'utf8'), revision);
   assert.equal(require('../../src/bit/notifier').repairMetrics(root).verifiedShare, 1);
 });
+
+test('external telemetry normalizes Sentry, Datadog and CloudWatch states without retaining payloads', async (t) => {
+  const env = { BIT_SENTRY_FIXTURE: 'sentry-fixture', BIT_DATADOG_FIXTURE: 'api-fixture', BIT_DATADOG_APP_FIXTURE: 'app-fixture' };
+  Object.assign(process.env, env);
+  t.after(() => Object.keys(env).forEach((name) => delete process.env[name]));
+  const { observeExternal } = require('../../src/bit/telemetry');
+  const config = { observability: {
+    sentry: { org: 'fixture', project: 'app', tokenEnv: 'BIT_SENTRY_FIXTURE' },
+    datadog: { monitor: 7, apiKeyEnv: 'BIT_DATADOG_FIXTURE', appKeyEnv: 'BIT_DATADOG_APP_FIXTURE' },
+    cloudwatch: { alarm: 'fixture-alarm' },
+  } };
+  const requested = [];
+  const observations = await observeExternal(config, {
+    request: async (url, opts) => {
+      const host = new URL(url).hostname;
+      requested.push(host);
+      assert.equal(opts.redirect, 'error');
+      if (host === 'sentry.io') {
+        assert.match(opts.headers.authorization, /^Bearer /);
+        return Response.json([{ title: 'sensitive fixture' }]);
+      }
+      assert.equal(opts.headers['DD-API-KEY'], env.BIT_DATADOG_FIXTURE);
+      return Response.json({ overall_state: 'OK' });
+    },
+    readAlarms: async (alarm) => ({ CompositeAlarms: [{ AlarmName: alarm, StateValue: 'INSUFFICIENT_DATA' }] }),
+  });
+  assert.deepEqual(requested.sort(), ['api.datadoghq.com', 'sentry.io']);
+  assert.deepEqual(observations, [
+    { name: 'sentry', status: 'breached' }, { name: 'datadog', status: 'ok' }, { name: 'cloudwatch', status: 'unavailable' },
+  ]);
+});
+
+test('off-site backup resumes partial publication and refuses a corrupt download', async (t) => {
+  const { createHash } = require('node:crypto');
+  const root = tmpDir('bit-offsite-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.offsite = { bucket: 'fixture-backups', prefix: 'app/bit' };
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const folder = path.join(root, '.bit', 'backups', 'sqlite', id);
+  fs.mkdirSync(folder, { recursive: true });
+  const content = Buffer.from('fixture snapshot bytes');
+  fs.writeFileSync(path.join(folder, 'snapshot.sqlite'), content);
+  const sha = createHash('sha256').update(content).digest('hex');
+  fs.writeFileSync(path.join(folder, 'receipt.json'), JSON.stringify({ id, bytes: content.length, sha256: sha }));
+  const remote = new Map();
+  let failManifest = true;
+  const run = async (args) => {
+    const key = args[args.indexOf('--key') + 1];
+    if (args[0] === 'put-object') {
+      assert.equal(args[args.indexOf('--server-side-encryption') + 1], 'AES256');
+      assert.equal(args[args.indexOf('--if-none-match') + 1], '*');
+      if (remote.has(key) || (failManifest && key.endsWith('receipt.json'))) throw new Error('fixture upload refused');
+      remote.set(key, fs.readFileSync(args[args.indexOf('--body') + 1]));
+    } else {
+      if (!remote.has(key)) throw new Error('fixture object missing');
+      fs.writeFileSync(args.at(-1), remote.get(key));
+    }
+  };
+  const { transferBackup } = require('../../src/bit/offsite');
+  await assert.rejects(transferBackup(root, 'upload', 'sqlite', id, run), /upload refused/);
+  failManifest = false;
+  assert.equal((await transferBackup(root, 'upload', 'sqlite', id, run)).sha256, sha);
+  fs.rmSync(folder, { recursive: true });
+  const snapshotKey = `app/bit/sqlite/${id}/snapshot`;
+  remote.set(snapshotKey, Buffer.from('corrupt backup data'));
+  await assert.rejects(transferBackup(root, 'download', 'sqlite', id, run), /integrity verification/);
+  assert.equal(fs.existsSync(folder), false);
+  remote.set(snapshotKey, content);
+  assert.equal((await transferBackup(root, 'download', 'sqlite', id, run)).status, 'downloaded');
+  assert.deepEqual(fs.readFileSync(path.join(folder, 'snapshot.sqlite')), content);
+});
+
+test('monitoring history distinguishes failed observations and records the gap across days', (t) => {
+  const root = tmpDir('bit-observation-history-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { recordObservationPass, monitoringHistory } = require('../../src/bit/monitoring-history');
+  const day = Date.UTC(2026, 10, 1);
+  recordObservationPass(root, true, day);
+  recordObservationPass(root, false, day + 600_000);
+  recordObservationPass(root, true, day + 2 * 86_400_000);
+  const report = monitoringHistory(root);
+  assert.deepEqual(report.days, [{ day: '2026-11-01', successful: 1, unsuccessful: 1 },
+    { day: '2026-11-03', successful: 1, unsuccessful: 0 }]);
+  assert.equal(report.longestGapMs, 2 * 86_400_000);
+});
+
+test('Kubernetes adapter requires the expected revision and updates one container by immutable digest', (t) => {
+  const root = tmpDir('bit-kube-fixture-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const baseline = '1'.repeat(40);
+  const candidate = '2'.repeat(40);
+  const artifacts = path.join(root, 'images.json');
+  const digest = 'registry.example/app@sha256:' + 'a'.repeat(64);
+  const oldDigest = 'registry.example/app@sha256:' + 'b'.repeat(64);
+  fs.writeFileSync(artifacts, JSON.stringify({ [candidate]: digest, [baseline]: oldDigest }));
+  const env = { BIT_KUBE_CONTEXT: 'staging', BIT_KUBE_NAMESPACE: 'fixture',
+    BIT_KUBE_DEPLOYMENT: 'app', BIT_KUBE_CONTAINER: 'web', BIT_KUBE_ARTIFACTS: artifacts };
+  let active = baseline;
+  let patches = 0;
+  const invoke = (command, args) => {
+    assert.equal(command, 'kubectl');
+    assert.deepEqual(args.slice(0, 4), ['--context', 'staging', '--namespace', 'fixture']);
+    if (args.includes('get')) return JSON.stringify({ metadata: { resourceVersion: '15' }, spec: {
+      template: { metadata: { annotations: { 'drops.dev/revision': active } }, spec: { containers: [{ name: 'web' }] } },
+    } });
+    if (args.includes('patch')) {
+      patches++;
+      const patch = JSON.parse(args.at(-1));
+      assert.equal(patch[0].value, '15');
+      assert.equal(patch[1].value, active);
+      assert.equal(patch[3].value, active === baseline ? digest : oldDigest);
+      active = patch[4].value;
+    }
+    if (args.includes('status') && active === candidate) throw new Error('Candidate readiness failed');
+    return '';
+  };
+  const { run } = require('../../scripts/bit-kubernetes-rollout');
+  assert.throws(() => run(candidate, baseline, env, invoke), /differs/);
+  assert.equal(patches, 0);
+  assert.throws(() => run(baseline, candidate, env, invoke), /readiness failed/);
+  assert.equal(active, candidate);
+  run(candidate, baseline, env, invoke);
+  run(baseline, baseline, env, invoke);
+  assert.equal(patches, 2);
+  assert.equal(active, baseline);
+});
+
+test('npm dependency repair verifies a lockfile patch in isolation and rejects new advisories', async (t) => {
+  const root = tmpDir('bit-dependency-fixture-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.host.testCommand = 'node --test';
+  config.allowedActions.push('dependency-patch');
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"fixture"}');
+  fs.writeFileSync(path.join(root, 'package-lock.json'), '{"lockfileVersion":3,"fixture":"base"}\n');
+  const { git } = require('../../src/bit/rollback');
+  git(root, ['init']);
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture']);
+  let auditCalls = 0;
+  let introduce = true;
+  const deps = {
+    runNpm(cwd, args) {
+      assert.notEqual(cwd, root);
+      if (args[1] === 'fix') {
+        assert.ok(args.includes('--package-lock-only') && args.includes('--ignore-scripts') && args.includes('--no-force'));
+        fs.writeFileSync(path.join(cwd, 'package-lock.json'), '{"lockfileVersion":3,"fixture":"fixed"}\n');
+        return '';
+      }
+      if (args[0] === 'ci') {
+        assert.ok(args.includes('--ignore-scripts'));
+        return '';
+      }
+      const base = ++auditCalls % 2 === 1;
+      const vulnerabilities = base ? { fixture: { via: [{ source: 1 }, { source: 2 }] } }
+        : introduce ? { fixture: { via: [{ source: 3 }] } } : {};
+      return JSON.stringify({ auditReportVersion: 2, vulnerabilities });
+    },
+    testHost: async () => ({ completed: true, exitCode: 0, passed: 1, failed: 0 }),
+  };
+  const { prepareDependencyPatch } = require('../../src/bit/dependency-repair');
+  await assert.rejects(prepareDependencyPatch(root, 'unknown', deps), /approved operator/);
+  await assert.rejects(prepareDependencyPatch(root, 'owner', deps), /introducing new/);
+  introduce = false;
+  const verified = await prepareDependencyPatch(root, 'owner', deps);
+  assert.deepEqual([verified.status, verified.advisoriesBefore, verified.advisoriesAfter, verified.passingTests], ['verified', 2, 0, 1]);
+  assert.match(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'), /base/);
+  git(root, ['apply', '--check', path.join('.bit', 'dependency-repairs', verified.id, 'fix.patch')]);
+});

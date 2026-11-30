@@ -9,7 +9,7 @@ const TOP_KEYS = new Set([
   'wakeOnLogError', 'passTimeoutMinutes', 'model', 'drops', 'host',
   'allowedActions', 'forbiddenActions', 'approvalRequiredFor',
   'budget', 'circuitBreaker', 'memory', 'logging', 'killSwitchFile',
-  'verify', 'maintenance', 'trust', 'dryRunDays', 'installedAt', 'plugins', 'webhook', 'notifications',
+  'verify', 'maintenance', 'trust', 'dryRunDays', 'installedAt', 'plugins', 'webhook', 'notifications', 'offsite', 'observability',
 ]);
 
 const NESTED_KEYS = {
@@ -107,6 +107,40 @@ function validateConfig(raw) {
 
   if (cfg.drops?.cliPath === 'TODO-CONFIRM') {
     reportOnlyReasons.push('drops.cliPath is TODO-CONFIRM (report-only)');
+  }
+
+  if (cfg.observability !== undefined) {
+    const sources = cfg.observability;
+    checkKeys(sources, new Set(['sentry', 'datadog', 'cloudwatch']), 'observability', errors);
+    const slug = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+    const envName = (value) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+    if (!cfg.maintenance) errors.push('Observability connectors require maintenance configuration.');
+    if (sources?.sentry !== undefined) {
+      const v = sources.sentry;
+      checkKeys(v, new Set(['org', 'project', 'tokenEnv']), 'observability.sentry', errors);
+      if (!slug(v?.org) || !slug(v?.project) || !envName(v?.tokenEnv)) errors.push('Sentry needs org, project, and tokenEnv');
+    }
+    if (sources?.datadog !== undefined) {
+      const v = sources.datadog;
+      checkKeys(v, new Set(['monitor', 'apiKeyEnv', 'appKeyEnv']), 'observability.datadog', errors);
+      if (!Number.isSafeInteger(v?.monitor) || v.monitor < 1 || !envName(v.apiKeyEnv) || !envName(v.appKeyEnv)) errors.push('Datadog needs a positive monitor ID and key variable names');
+    }
+    if (sources?.cloudwatch !== undefined) {
+      const v = sources.cloudwatch;
+      checkKeys(v, new Set(['alarm']), 'observability.cloudwatch', errors);
+      if (typeof v?.alarm !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.:/ -]{0,254}$/.test(v.alarm)) errors.push('CloudWatch needs a valid alarm name');
+    }
+  }
+
+  if (cfg.offsite !== undefined) {
+    checkKeys(cfg.offsite, new Set(['bucket', 'prefix']), 'offsite', errors);
+    if (typeof cfg.offsite?.bucket !== 'string' || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(cfg.offsite.bucket)) {
+      errors.push('offsite.bucket must be a plain S3 bucket name');
+    }
+    if (cfg.offsite?.prefix !== undefined && (typeof cfg.offsite.prefix !== 'string' ||
+      !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(cfg.offsite.prefix) || cfg.offsite.prefix.length > 160)) {
+      errors.push('offsite.prefix must contain only plain folder names');
+    }
   }
 
   if (cfg.notifications?.incidentAlerts !== undefined) {

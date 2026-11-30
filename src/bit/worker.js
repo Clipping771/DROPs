@@ -85,6 +85,7 @@ async function runWorker(rootDir, signal) {
     lastSuccessAt: previous.lastSuccessAt || null,
     lastResult: previous.lastResult || null,
     lastError: null,
+    historyError: null,
     nextCheckAt: null,
     host: null,
   };
@@ -131,6 +132,13 @@ async function runWorker(rootDir, signal) {
         delayMs = Math.min(300_000, heartbeatMs * 2 ** Math.min(failures - 1, 6));
         state.lastError = scrubText(error.message).slice(0, 500);
         state.status = 'retrying';
+      }
+      try {
+        require('./monitoring-history').recordObservationPass(rootDir,
+          state.status === 'waiting' && !state.lastResult?.reason && !['KILLED', 'PAUSED'].includes(state.lastResult?.state));
+        state.historyError = null;
+      } catch {
+        state.historyError = 'Observation history could not be saved.';
       }
       state.nextCheckAt = new Date(Date.now() + delayMs).toISOString();
       publish();

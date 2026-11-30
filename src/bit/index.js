@@ -148,11 +148,14 @@ async function wake(opts = {}) {
         });
       }
     }
-    const telemetry = opts.observeOnly ? await require('./telemetry').observePrometheus(cfg) : [];
+    const observers = require('./telemetry');
+    const telemetry = opts.observeOnly
+      ? (await Promise.all([observers.observePrometheus(cfg), observers.observeExternal(cfg)])).flat()
+      : [];
     for (const check of telemetry) {
       if (check.status === 'ok') continue;
       observations.push({
-        source: 'prometheus',
+        source: 'telemetry',
         text: `ERROR telemetry ${check.name} ${check.status === 'breached' ? 'exceeded its threshold' : 'is unavailable'}`,
         rawLineCount: 1,
       });

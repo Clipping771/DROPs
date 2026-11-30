@@ -60,10 +60,28 @@ if (require.main === module) {
     });
   } else if (cmd === 'worker-status') {
     console.log(JSON.stringify(require('./worker').readWorkerStatus(process.cwd()), null, 2));
+  } else if (cmd === 'monitoring-history') {
+    try { console.log(JSON.stringify(require('./monitoring-history').monitoringHistory(process.cwd()), null, 2)); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
   } else if (cmd === 'worker-health') {
     const health = require('./worker').workerHealth(process.cwd());
     console.log(JSON.stringify(health, null, 2));
     if (!health.healthy) process.exitCode = 1;
+  } else if (cmd === 'dependency-patch') {
+    require('./dependency-repair').prepareDependencyPatch(process.cwd(), process.argv[3]).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (cmd === 'backup-upload' || cmd === 'backup-download') {
+    const [engine, id] = process.argv.slice(3);
+    require('./offsite').transferBackup(process.cwd(), cmd === 'backup-upload' ? 'upload' : 'download', engine, id).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
   } else if (cmd === 'db-backup' || cmd === 'db-restore-drill') {
     const { backupDatabase, drillDatabase } = require('./database-recovery');
     const [engine, id] = process.argv.slice(3);

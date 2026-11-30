@@ -75,7 +75,7 @@ function normalize(input, defaults = {}, { allowDue = false } = {}) {
   if (s.repeat === 'weekly') s.weekday = Number.isInteger(+s.weekday) ? ((+s.weekday % 7) + 7) % 7 : 1;
   s.id = s.id || crypto.randomBytes(6).toString('hex');
   s.enabled = s.enabled !== false;
-  s.mode = ['plan', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
+  s.mode = ['plan', 'sandbox', 'auto-review', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
   s.nextRun = nextRun(s);
   if (s.repeat === 'once' && !s.nextRun && !allowDue) throw new Error('That time has already passed.');
   return s;

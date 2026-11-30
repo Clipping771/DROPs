@@ -36,7 +36,7 @@ function detectVerificationStages(root) {
 /**
  * Runs build/test verification stages in `root`. Supports `runs > 1` for flake detection.
  * @param {string} root
- * @param {{ runs?: number, stages?: string[] | null, timeoutMs?: number }} [opts]
+ * @param {{ runs?: number, stages?: string[] | null, timeoutMs?: number, sandbox?: InstanceType<typeof import('./shell').Sandbox> | null, signal?: AbortSignal }} [opts]
  */
 async function runBuildVerification(root, opts = {}) {
   if (!root || !fs.existsSync(root)) throw new Error('Project root does not exist.');
@@ -55,7 +55,7 @@ async function runBuildVerification(root, opts = {}) {
 
   for (let r = 0; r < runs; r++) {
     for (const s of stages) {
-      const res = await shell.run(s.command, { cwd: root, timeoutMs });
+      const res = await shell.run(s.command, { cwd: root, timeoutMs, sandbox: opts.sandbox, signal: opts.signal });
       const stat = stageStats.get(s.name);
       stat.lastCode = res.code;
       stat.lastOutput = String(res.output || '').slice(-2000);

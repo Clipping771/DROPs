@@ -2223,7 +2223,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           <label id="schTimeL"><span id="schTimeLbl">Time</span><input class="input" id="schTime" type="time" value="09:00"></label>
           <label id="schDayL">Day<select class="input" id="schDay">${days.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></label>
           <label id="schAtL">Date and time<input class="input" id="schAt" type="datetime-local"></label>
-          <label>Permissions<select class="input" id="schMode"><option value="ask">Ask before changes</option><option value="auto-edit">Edits on its own</option><option value="yolo">Full auto</option></select></label>
+          <label>Permissions<select class="input" id="schMode"><option value="ask">Ask first</option><option value="sandbox">Sandbox</option><option value="auto-review">Auto review</option><option value="auto-edit">Auto edit</option></select></label>
         </div>
         <div class="sched-note">Runs in a new session of <b></b> with the model ${esc(s?.model || $('#modelSel').value || 'auto')}. Questions it asks wait for you in that session.</div>
       </div>`;
@@ -3400,7 +3400,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       ['Reconnect MCP servers', '', async () => { const st = await api.mcpReconnect(); toast(`MCP: ${st.filter((x) => x.status === 'connected').length}/${st.length} connected`); }, 'refresh'],
       ['Generate commit message', '/commit', () => generateCommitMessage(), 'sparkles'],
       ['Switch to Plan mode', '', () => { setMode('plan'); persistOpts(); }, 'list'],
-      ['Switch to Full auto mode', '', () => { setMode('yolo'); persistOpts(); }, 'zap'],
+      ['Switch to Full auto', '', () => { setMode('yolo'); persistOpts(); }, 'zap'],
       ['Check for updates', '', () => checkForUpdatesNow(), 'download'],
       ['Export diagnostics bundle…', '', async () => { const r = await api.diagnosticsExport?.(); if (r?.path) toast(`Exported diagnostics to ${baseName(r.path)}`); }, 'download'],
       ['Open logs folder', '', () => api.diagnosticsOpenLogs?.(), 'file'],

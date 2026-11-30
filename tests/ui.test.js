@@ -236,6 +236,9 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
 test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells it now; the sidebar and a live line show it working', async () => {
   const http = require('node:http');
   let calls = 0; const bodies = [];
+  let holdStep = false;
+  const heldSteps = [];
+  const releaseSteps = () => { holdStep = false; heldSteps.splice(0).forEach((complete) => complete()); };
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -245,9 +248,10 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       if (req.url !== '/api/chat') return res.end('{}');
       const n = ++calls; bodies.push(body);
       // Three slow tool steps, then an answer: time to type while it works.
-      setTimeout(() => res.end(JSON.stringify(n < 4
+      const complete = () => res.end(JSON.stringify(n < 4
         ? { message: { role: 'assistant', tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] }, done: true, prompt_eval_count: 5, eval_count: 5 }
-        : { message: { role: 'assistant', content: `Answer ${n}.` }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 1500);
+        : { message: { role: 'assistant', content: `Answer ${n}.` }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+      setTimeout(() => { if (holdStep) heldSteps.push(complete); else complete(); }, 1500);
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -263,6 +267,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.match(await win.getAttribute('#input', 'placeholder'), /Enter to send now, Ctrl\+Enter to queue for later/);
+    assert.match(await win.textContent('#busyChatShortcuts'), /Enter send in this chat · Ctrl\+Enter queue for later · Alt\+Enter steer current task/);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
@@ -280,16 +285,27 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => !document.querySelector('.msg-user .send-now'), null, { timeout: 5000 });
 
     // Alt+Enter: delivered to the running agent at its next step (steer).
+    holdStep = true;
     await win.fill('#input', 'Steer: also check README');
     await win.keyboard.press('Alt+Enter');
+    const steering = win.locator('.msg-user').filter({ hasText: 'Steer: also check README' });
+    await steering.getByRole('status').getByText('Waiting for the next agent step').waitFor();
+    await win.fill('#input', 'Promote: also check package scripts');
+    await win.keyboard.press('Control+Enter');
+    await win.locator('#queueBar .q-run').click();
+    const promoted = win.locator('.msg-user').filter({ hasText: 'Promote: also check package scripts' });
+    await promoted.getByRole('status').getByText('Waiting for the next agent step').waitFor();
+    releaseSteps();
+    await promoted.getByRole('status').getByText('Delivered to the agent').waitFor();
     await win.waitForFunction(() => /Delivered to the agent/.test(document.querySelector('#threads')?.textContent || ''), null, { timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     assert.ok(bodies.some((b) => b.includes('[User steering] Steer: also check README')), 'the model got the steering');
+    assert.ok(bodies.some((b) => b.includes('[User steering] Promote: also check package scripts')), 'the model got the promoted message');
     assert.ok(!bodies.some((b) => b.includes('Queued then cancelled')), 'the cancelled message never reached the model');
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
     assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
-  } finally { srv.close(); }
+  } finally { releaseSteps(); srv.close(); }
 });
 
 test('a turn shows a live task list, ends with a next-step box whose button replies, and offers Retry and Fork', async () => {
@@ -724,25 +740,29 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   }
 });
 
-test('permission mode panel shows all 6 modes in 3 groups, selects Review without fallback, and updates reasoning effort slider', async () => {
+test('permission picker exposes four permission profiles and preserves legacy sessions', async () => {
+  await win.evaluate(() => setMode('review'));
   const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';
   await win.click(trigger);
   await win.waitForSelector('.opts-menu.opts-panel', { state: 'visible', timeout: 5000 });
   const groups = await win.$$eval('.opts-panel .perm-group-title', (els) => els.map((e) => e.textContent.trim()));
-  assert.deepEqual(groups, ['READ ONLY', 'ASK FIRST', 'AUTONOMOUS']);
+  assert.deepEqual(groups, ['READ ONLY', 'WORKSPACE']);
   const modes = await win.$$eval('.opts-panel .perm-card', (els) => els.map((e) => e.dataset.mode));
-  assert.deepEqual(modes, ['plan', 'review', 'spec', 'ask', 'auto-edit', 'yolo']);
+  assert.deepEqual(modes, ['plan', 'sandbox', 'auto-review', 'yolo']);
+  assert.deepEqual(await win.locator('.perm-card-title').allTextContents(), ['Read only', 'Sandbox', 'Auto review', 'Full auto']);
 
   // Click effort step "medium" and verify slider subtitle & active state update live
   await win.click('.opts-panel [data-effort="medium"]');
   assert.equal(await win.textContent('#effortSub'), 'Balanced speed and depth');
   assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
 
-  // Click "Review" and verify it persists as 'review' (does not silently fall back to 'ask')
-  await win.click('.opts-panel [data-mode="review"]');
-  await win.waitForSelector('.opts-menu.opts-panel', { state: 'detached', timeout: 5000 });
-  assert.equal(await win.textContent('#optsLabel'), 'Review · medium');
+  assert.equal(await win.getAttribute('.opts-panel [data-mode="plan"]', 'aria-checked'), 'true');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
+  // Choosing Read only explicitly switches to its permission profile.
+  await win.click('.opts-panel [data-mode="plan"]');
+  await win.waitForSelector('.opts-menu.opts-panel', { state: 'detached', timeout: 5000 });
+  assert.equal(await win.textContent('#optsLabel'), 'Read only · medium');
+  assert.equal(await win.evaluate(() => currentOpts().mode), 'plan');
   await win.evaluate(() => { setMode('ask'); persistOpts(); });
 });
 
