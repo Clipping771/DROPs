@@ -3374,3 +3374,33 @@ body:not(.is-home) #body.browser-wide .chat {
 .bg-notify-title { font-size: 12px; font-weight: 600; color: var(--fg, #f5f5f7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bg-notify-summary { font-size: 12px; color: var(--fg-2, #a1a1aa); line-height: 1.4; }
 .bg-notify-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+
+.bit-modal .bit-tabs { flex-wrap: wrap; padding-inline: 16px; }
+.bit-inc-empty, .bit-inc-card {
+  border: 1px solid var(--hairline);
+  background: var(--fill-1);
+  border-radius: 12px;
+  padding: 16px;
+  min-width: 0;
+}
+.bit-inc-card { display: grid; gap: 12px; }
+.bit-inc-head, .bit-inc-actions { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.bit-inc-head { justify-content: space-between; }
+.bit-inc-head > div { min-width: 0; flex: 1 1 240px; }
+.bit-inc-card h3, .bit-inc-empty h3 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+.bit-inc-meta, .bit-inc-next, .bit-inc-feedback { font-size: 12px; color: var(--text-2); }
+.bit-inc-meta { margin-top: 4px; }
+.bit-inc-card p { margin: 0; overflow-wrap: anywhere; }
+.bit-inc-empty p { margin: 8px 0 0; }
+.bit-inc-feedback:empty { display: none; }
+.bit-inc-status[data-state="verified"], .bit-inc-check[data-result="passed"] strong { color: var(--ok, #4ba981); }
+.bit-inc-reason, .bit-inc-status[data-state="blocked"], .bit-inc-check[data-result="failed"] strong { color: var(--err, #d96d64); }
+.bit-inc-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; align-items: start; }
+.bit-inc-check { min-width: 0; border: 1px solid var(--hairline); border-radius: 8px; background: var(--fill-2); }
+.bit-inc-check summary { cursor: pointer; padding: 10px; font-size: 12px; }
+.bit-inc-check summary span { display: block; margin: 3px 0 0 13px; color: var(--text-2); }
+.bit-inc-output { max-height: 190px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; font-size: 11px; }
+.bit-inc-check > p { padding: 0 10px 10px; }
+.bit-inc-patch { white-space: pre; border: 1px solid var(--hairline); border-radius: 8px; }
+.bit-inc-deployment { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; border-top: 1px solid var(--hairline); padding-top: 10px; font-size: 12px; }
+.bit-inc-deployment p { flex-basis: 100%; }

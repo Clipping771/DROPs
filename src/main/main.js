@@ -507,6 +507,8 @@ function createWindow() {
       try {
         require('./pty-terminal');
         require('./logger');
+        const bitConfig = require('../../bit.config.json');
+        if (!require('../bit/config').validateConfig(bitConfig).valid) throw new Error('Invalid packaged Bit defaults');
         const title = win.webContents.getTitle();
         console.log(`DROPS_SMOKE_OK title=${JSON.stringify(title)}`);
         quitting = true;

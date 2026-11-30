@@ -14,10 +14,7 @@ function walkJs(dir) {
   return out;
 }
 
-for (const dir of ['src/main', 'src/renderer', 'src/shared']) {
+for (const dir of ['src', 'scripts']) {
   for (const f of walkJs(dir)) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });
-}
-for (const extra of ['src/cli.js', 'scripts/check.js']) {
-  if (fs.existsSync(extra)) execFileSync(process.execPath, ['--check', extra], { stdio: 'inherit' });
 }
 console.log('All files OK');

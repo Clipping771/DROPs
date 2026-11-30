@@ -264,3 +264,16 @@ test('Phase 3 circuit breaker: 3 rollbacks in 24h trips breaker and blocks 4th a
   assert.equal(gate.allowed, false);
   assert.ok(gate.reasons.some((r) => /Circuit breaker tripped/i.test(r)));
 });
+
+test('Bit watcher reads a replacement log of the same size', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-bit-rotation-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, 'app.log');
+  const scan = () => collectObservations({ rootDir: dir, logFiles: ['app.log'] });
+  fs.writeFileSync(log, 'ERROR first\n');
+  assert.equal(scan().length, 1);
+  fs.renameSync(log, path.join(dir, 'app.old.log'));
+  fs.writeFileSync(log, 'ERROR other\n');
+  assert.deepEqual(scan().map((item) => item.text), ['ERROR other']);
+  assert.equal(scan().length, 0);
+});

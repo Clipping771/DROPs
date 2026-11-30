@@ -225,3 +225,19 @@ test('buildExecutionLedger preserves unresolvedIssues alongside todos, changes, 
   assert.match(joined, /Key implementation decisions:\n- Use JWT with short TTL/);
   assert.match(joined, /Unresolved issues:\n- npm test: AssertionError expected 200 got 401/);
 });
+
+test('runtime QA refuses zero-test and all-skipped reports', async (t) => {
+  const { runOneCheck } = require('../src/main/agent-qa');
+  const shell = require('../src/main/shell');
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-empty-qa-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  let output;
+  t.mock.method(shell, 'run', async () => ({ code: 0, output }));
+  const session = { data: { projectDir: workspace, mode: 'yolo' }, procs: {} };
+  const ctx = { signal: new AbortController().signal };
+  for (const [report, passed] of [['ℹ tests 0\nℹ pass 0', false], ['# tests 1\n# pass 0\n# skipped 1', false], ['# tests 1\n# pass 1', true]]) {
+    output = report;
+    const res = await runOneCheck(session, { kind: 'command', command: 'node --test' }, 'REQ-1', ctx, {});
+    assert.equal(res.passed, passed);
+  }
+});

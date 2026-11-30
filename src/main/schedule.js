@@ -93,10 +93,13 @@ class Scheduler {
     if (this.busy) return; this.busy = true;
     try {
       const now = (this.deps.now || Date.now)();
-      const list = this.deps.list() || [];
+      const list = (this.deps.list() || []).map(({ id, nextRun }) => ({ id, nextRun }));
       /** @type {Map<string, { prevNextRun: number, lastRun: number, nextRun: number | null, lastError: string | null }>} */
       const updates = new Map();
-      for (const s of list) {
+      for (const candidate of list) {
+        const current = this.deps.list()?.find((item) => item.id === candidate.id);
+        if (!current || current.nextRun !== candidate.nextRun) continue;
+        const s = { ...current };
         if (s.enabled === false || !s.nextRun || s.nextRun > now) continue;
         const prevNext = s.nextRun;
         const nextAt = nextRun(s, now + 1000);
@@ -124,8 +127,10 @@ class Scheduler {
           const u = updates.get(item.id);
           if (!u) continue;
           item.lastRun = u.lastRun;
-          if (item.nextRun === u.prevNextRun || item.nextRun <= u.lastRun) item.nextRun = u.nextRun;
-          if (!u.nextRun) item.enabled = false;
+          if (item.nextRun === u.prevNextRun) {
+            item.nextRun = u.nextRun;
+            if (!u.nextRun) item.enabled = false;
+          }
           item.lastError = u.lastError;
         }
         this.deps.save(fresh);

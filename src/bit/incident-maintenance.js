@@ -1,0 +1,272 @@
+// @ts-check
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { atomicWriteFile } = require('./reliability');
+const { classifyAction } = require('./policy');
+const { createWorktree, discardWorktree, git, isGitRepo } = require('./rollback');
+const { auditFinalDiff, computeDiffRiskScore } = require('./guardrails');
+const { createBitPrPayload } = require('./maintenance');
+const { checkKillSwitch } = require('./killswitch');
+const { loadConfig } = require('./config');
+const { acquireLock, releaseLock } = require('./waker');
+const { runHostTests } = require('./test-runner');
+const { invokeDropsOnce } = require('./drops-adapter');
+const { scrubText } = require('./scrub');
+
+const incidentsDir = (rootDir) => path.join(rootDir, '.bit', 'incidents');
+const incidentId = (fingerprint) => createHash('sha256').update(fingerprint).digest('hex');
+
+function listIncidents(rootDir) {
+  const dir = incidentsDir(rootDir);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
+    .map((name) => {
+      const incident = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+      if (incident.id !== name.slice(0, -5)) throw new Error(`Invalid incident record: ${name}`);
+      return incident;
+    });
+}
+
+function saveIncident(rootDir, incident) {
+  atomicWriteFile(path.join(incidentsDir(rootDir), `${incident.id}.json`), JSON.stringify(incident, null, 2));
+}
+
+const recordResult = ({ ran, passed, failed, exitCode, output }) => ({
+  ran, passed, failed, exitCode, excerpt: scrubText(output).slice(-2000),
+});
+const green = (result) => result.ran && result.exitCode === 0 && result.passed > 0 && result.failed === 0;
+
+/** Call under the Bit wake lock. Interrupted attempts require explicit operator retry. */
+async function processMaintenance({ rootDir, cfg, findings, logPositions = new Map(), commitObservations = () => {}, approvedBy, canRun, retryId, memory, saveMemory, nowMs = Date.now() }) {
+  const byId = new Map(listIncidents(rootDir).map((incident) => [incident.id, incident]));
+  for (const incident of byId.values()) {
+    if (incident.status === 'running') {
+      incident.status = 'interrupted';
+      incident.reason = 'Previous attempt did not finish. Retry explicitly after reviewing it.';
+      saveIncident(rootDir, incident);
+    }
+  }
+  for (const finding of findings) {
+    const id = incidentId(finding.fingerprint);
+    const incident = byId.get(id) || { id, status: 'awaiting-approval', attempts: 0, occurrences: 0 };
+    const position = logPositions.get(finding);
+    if (position) {
+      const previous = incident.logPositions?.[position.source];
+      if (previous?.identity === position.identity && previous.offset >= position.offset) continue;
+      incident.logPositions = { ...incident.logPositions, [position.source]: { identity: position.identity, offset: position.offset } };
+    }
+    incident.occurrences++;
+    incident.finding = finding;
+    incident.lastSeenAt = new Date().toISOString();
+    saveIncident(rootDir, incident);
+    byId.set(id, incident);
+  }
+
+  commitObservations();
+
+  if (cfg.maintenance.watchDeployment && cfg.maintenance.healthUrl) {
+    const url = new URL(cfg.maintenance.healthUrl);
+    const intervalMs = cfg.wakeIntervalMinutes * 60_000;
+    const due = [...byId.values()]
+      .filter((item) => item.status === 'verified' && item.deployment?.healthUrl === url.href
+        && nowMs - Date.parse(item.deployment.checkedAt) >= intervalMs)
+      .sort((a, b) => Date.parse(a.deployment.checkedAt) - Date.parse(b.deployment.checkedAt))[0];
+    if (due) await recordDeploymentHealth(rootDir, due, due.deployment.revision, url, nowMs);
+  }
+
+  const authorized = canRun && cfg.approvers.includes(approvedBy)
+    && (!cfg.maintenance.requireHandover || require('./handover').handoverStatus(rootDir, cfg).accepted)
+    && classifyAction('drops-code-change', cfg) === 'REVIEW'
+    && classifyAction('run-tests', cfg) === 'REVIEW';
+  if (!authorized) return [...byId.values()];
+
+  const incident = retryId ? byId.get(retryId) : [...byId.values()].find((item) => item.status === 'awaiting-approval');
+  const canRetry = incident && (['blocked', 'interrupted'].includes(incident.status)
+    || (incident.status === 'verified' && !incident.pullRequest));
+  if (retryId && !canRetry) {
+    throw new Error('Retry requires a blocked, interrupted, or unpublished verified incident');
+  }
+  if (incident) {
+    memory.daily.proposalsCreated = (memory.daily.proposalsCreated || 0) + 1;
+    saveMemory();
+    await verifyIncident(rootDir, cfg, incident, memory, saveMemory);
+  }
+  return [...byId.values()];
+}
+
+async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
+  if (!isGitRepo(rootDir)) throw new Error('Bit maintenance requires a Git checkout');
+  const worktree = path.join(rootDir, '.bit', 'worktrees', `maintenance-${incident.id}`);
+  const branchName = `${cfg.host.branchPrefix || 'bit/'}maintenance-${incident.id}`;
+  const dir = path.join(incidentsDir(rootDir), incident.id);
+  const previousAttempts = incident.attempts;
+  incident.attempts++;
+  incident.status = 'running';
+  incident.reason = null;
+  incident.checks = {};
+  delete incident.patch;
+  delete incident.patchSha256;
+  delete incident.candidateTree;
+  delete incident.review;
+  delete incident.deployment;
+  saveIncident(rootDir, incident);
+  let created = false;
+  const assertEnabled = () => {
+    const state = checkKillSwitch(rootDir, cfg);
+    if (state.disabled || state.killed) throw new Error(state.reason);
+  };
+  const run = (testCommand) => runHostTests({ testCommand, cwd: worktree });
+  try {
+    assertEnabled();
+    // A previous attempt owns only this dedicated worktree and branch.
+    if (previousAttempts && fs.existsSync(worktree)) discardWorktree(rootDir, worktree, branchName);
+    incident.baseCommit = createWorktree(rootDir, branchName, worktree).baseHead;
+    created = true;
+
+    const before = await run(cfg.maintenance.reproCommand);
+    incident.checks.before = recordResult(before);
+    if (!before.ran || before.exitCode === 0 || before.failed < 1) {
+      throw new Error('The baseline reproduction did not report a failing test.');
+    }
+    if (git(worktree, ['status', '--porcelain'])) throw new Error('Baseline verification modified the worktree.');
+
+    assertEnabled();
+    const cliPath = cfg.drops.cliPath;
+    const result = await invokeDropsOnce({
+      cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,
+      proposalDir: dir,
+      worktreeDir: worktree,
+      timeoutSeconds: cfg.drops.timeoutSeconds,
+      worktreeInput: true,
+      extraArgs: ['--max-steps', '20', '--max-cost', String(cfg.budget.maxCostPerDayUsd - (memory.daily.costUsd || 0)), '--max-tokens', String(cfg.budget.maxTokensPerDay - (memory.daily.tokensUsed || 0))],
+      inputPayload: { finding: incident.finding, baseline: incident.checks.before, baseCommit: incident.baseCommit },
+    });
+    const usage = result.output?.usage;
+    if (usage) {
+      memory.daily.costUsd += Math.max(0, Number(usage.cost) || 0);
+      for (const field of ['input', 'output', 'cacheRead', 'cacheWrite']) {
+        memory.daily.tokensUsed += Math.max(0, Number(usage[field]) || 0);
+      }
+      saveMemory();
+    }
+    if (!result.ok || result.output?.ok === false) throw new Error(result.error || 'DROPs CLI reported an unsuccessful run.');
+    if (git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) throw new Error('DROPs changed the worktree HEAD.');
+
+    const stagedDiff = (args) => execFileSync('git', [
+      'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', ...args, incident.baseCommit,
+    ], { cwd: worktree, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 });
+    const capturePatch = () => {
+      git(worktree, ['add', '--all']);
+      return stagedDiff([]);
+    };
+    const patch = capturePatch();
+    const files = stagedDiff(['--name-only', '-z']).split('\0').filter(Boolean);
+    if (!patch || !files.length) throw new Error('DROPs produced no patch.');
+    const audit = auditFinalDiff({ diffText: patch, filesChanged: files });
+    const verificationFile = /(^|\/)(?:tests?|__tests__|\.github)\/|\.(?:test|spec)\.|(?:^|\/)(?:package(?:-lock)?\.json|[^/]*\.config\.[^/]+)$/i;
+    if (!audit.ok || audit.requiresDepApproval || files.some((file) => verificationFile.test(file))
+      || /^(?:new file mode (?!100644)|old mode |new mode |Binary files )/m.test(patch)) {
+      throw new Error('Patch changes protected files, verification inputs, file modes, or exceeds the diff policy.');
+    }
+
+    for (const [name, command] of Object.entries({
+      after: cfg.maintenance.reproCommand, tests: cfg.host.testCommand, smoke: cfg.maintenance.smokeCommand,
+    })) {
+      assertEnabled();
+      const check = await run(command);
+      incident.checks[name] = recordResult(check);
+      if (!green(check)) throw new Error(`${name} check did not report passing tests.`);
+    }
+    assertEnabled();
+    if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
+      throw new Error('Verification modified the candidate patch or base.');
+    }
+    const artifact = path.join(dir, 'fix.patch');
+    atomicWriteFile(artifact, patch);
+    incident.patch = path.relative(rootDir, artifact);
+    incident.files = files;
+    incident.candidateTree = git(worktree, ['write-tree']);
+    incident.patchSha256 = createHash('sha256').update(patch).digest('hex');
+    const verificationLevel = 'VERIFIED_REPRO';
+    const risk = computeDiffRiskScore({
+      filesChanged: files, linesChanged: audit.changedLines, verificationLevel, confidence: incident.finding.confidence, hasTests: true,
+    });
+    incident.review = createBitPrPayload({
+      proposalId: `maintenance-${incident.id}`, findingFingerprint: incident.finding.fingerprint,
+      diffSummary: scrubText(incident.finding.summary), filesChanged: files,
+    }, { kind: incident.finding.kind, rootCauseSummary: 'See the incident evidence and the reproduced failure.', verificationLevel, riskScore: risk.score });
+    incident.review.branch = branchName;
+    incident.review.body += `\n\nBase commit: ${incident.baseCommit}\nPatch SHA-256: ${incident.patchSha256}\n\n`
+      + Object.entries(incident.checks).map(([name, check]) => `- ${name}: ${check.passed} passed, ${check.failed} failed (exit ${check.exitCode})`).join('\n');
+    incident.status = 'verified';
+  } catch (error) {
+    incident.status = 'blocked';
+    incident.reason = scrubText(String(error?.message || error)).slice(0, 1000);
+  } finally {
+    if (created) discardWorktree(rootDir, worktree, branchName);
+    saveIncident(rootDir, incident);
+  }
+}
+
+// The operator supplies the exact deployment revision; the endpoint attests it in a response header.
+async function checkDeployment(rootDir, id, revision) {
+  if (typeof revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)) {
+    throw new Error('Use the full deployed Git commit SHA.');
+  }
+  const lockPath = path.join(rootDir, '.bit', 'bit.lock');
+  const lock = acquireLock(lockPath);
+  if (!lock.acquired) throw new Error(lock.reason || 'Bit is busy.');
+  try {
+    const { config, valid, errors } = loadConfig(rootDir);
+    if (!valid) throw new Error(errors.join('; '));
+    const switchState = checkKillSwitch(rootDir, config);
+    if (switchState.disabled || switchState.killed) throw new Error(switchState.reason);
+    const incident = listIncidents(rootDir).find((item) => item.id === id);
+    if (incident?.status !== 'verified' || !incident.candidateTree) {
+      throw new Error('Select an incident verified with a recorded candidate tree.');
+    }
+    if (!config.maintenance?.healthUrl) throw new Error('Configure maintenance.healthUrl first.');
+    if (git(rootDir, ['rev-parse', '--verify', `${revision}^{tree}`]) !== incident.candidateTree) {
+      throw new Error('The deployment commit does not match the verified candidate tree.');
+    }
+    return await recordDeploymentHealth(rootDir, incident, revision, new URL(config.maintenance.healthUrl), Date.now());
+  } finally {
+    releaseLock(lockPath);
+  }
+}
+
+async function probeHealth(url) {
+  const start = Date.now();
+  try {
+    const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(10_000), redirect: 'manual' });
+    return {
+      checkedAt: new Date().toISOString(),
+      durationMs: Date.now() - start,
+      httpStatus: response.status,
+      status: response.ok ? 'healthy' : 'unhealthy',
+      revision: response.headers.get('x-drops-revision'),
+    };
+  } catch {
+    return { checkedAt: new Date().toISOString(), durationMs: Date.now() - start, httpStatus: null, status: 'unreachable', revision: null };
+  }
+}
+
+async function recordDeploymentHealth(rootDir, incident, revision, url, nowMs) {
+  const result = await probeHealth(url);
+  const deployment = {
+    revision, healthUrl: url.href, checkedAt: new Date(nowMs).toISOString(), httpStatus: result.httpStatus,
+    status: result.status === 'unreachable' ? 'unreachable'
+      : result.revision !== revision ? 'version-mismatch'
+      : result.status === 'healthy' ? 'healthy' : 'regressed',
+  };
+  incident.deployment = deployment;
+  saveIncident(rootDir, incident);
+  return deployment;
+}
+
+module.exports = { listIncidents, saveIncident, processMaintenance, checkDeployment, probeHealth };

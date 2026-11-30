@@ -150,3 +150,405 @@ test('Phase D, E & G: Radar, Feedback/Playbook, Web-learning guard, Memory admin
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('Bit maintenance verifies HTTP regressions through the CLI boundary and survives wake retries', async (t) => {
+  const { wake } = require('../../src/bit');
+  const { git } = require('../../src/bit/rollback');
+  const { listIncidents, checkDeployment } = require('../../src/bit/incident-maintenance');
+  const root = tmpDir('bit-maintenance-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cli = path.join(root, 'fixture-cli.js');
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.drops.cliPath = cli;
+  config.host.testCommand = 'node --test health.test.js';
+  config.host.logFiles = ['runtime.log'];
+  config.maintenance = { reproCommand: config.host.testCommand, smokeCommand: config.host.testCommand };
+  config.allowedActions.push('drops-code-change');
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\nruntime.log\ninvocations\n');
+  fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = (req, res) => res.writeHead(500).end();\n');
+  fs.writeFileSync(path.join(root, 'health.test.js'), `
+    const {test} = require('node:test');
+    const assert = require('node:assert/strict');
+    const http = require('node:http');
+    test('health returns HTTP 200', async (t) => {
+      const server = http.createServer(require('./app'));
+      t.after(() => server.close());
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const res = await fetch('http://127.0.0.1:' + server.address().port);
+      assert.equal(res.status, 200);
+    });
+  `);
+  fs.writeFileSync(cli, `
+    const fs = require('node:fs');
+    const input = fs.readdirSync('.').find((name) => name.startsWith('.bit-incident-'));
+    if (!input || !JSON.parse(fs.readFileSync(input)).baseCommit) process.exit(2);
+    fs.appendFileSync(${JSON.stringify(path.join(root, 'invocations'))}, '1\\n');
+    fs.writeFileSync('app.js', 'module.exports = (req, res) => res.writeHead(404).end();\\n');
+    console.log(JSON.stringify({ok: true}));
+  `);
+  git(root, ['init']);
+  git(root, ['add', '--all']);
+  git(root, ['-c', 'user.name=Bit Fixture', '-c', 'user.email=bit@example.test', 'commit', '-m', 'fixture']);
+  const base = git(root, ['rev-parse', 'HEAD']);
+  const log = path.join(root, 'runtime.log');
+  fs.writeFileSync(log, 'ERROR HTTP 500 GET /health\nERROR HTTP 500 GET /health\n');
+
+  const observed = await wake({ rootDir: root });
+  assert.equal(observed.incidents.length, 1);
+  assert.equal(observed.incidents[0].occurrences, 2);
+  assert.equal(observed.incidents[0].status, 'awaiting-approval');
+  assert.equal(fs.existsSync(path.join(root, 'invocations')), false);
+
+  const denied = await wake({ rootDir: root, approvedBy: 'unknown' });
+  assert.equal(denied.incidents[0].attempts, 0);
+  const bad = await wake({ rootDir: root, approvedBy: 'owner' });
+  const id = bad.incidents[0].id;
+  assert.equal(bad.incidents[0].status, 'blocked');
+  assert.match(bad.incidents[0].reason, /after check/);
+  assert.equal(bad.incidents[0].checks.before.failed, 1);
+
+  const ledger = path.join(root, '.bit', 'incidents', id + '.json');
+  fs.writeFileSync(ledger, JSON.stringify({ ...listIncidents(root)[0], status: 'running' }));
+  const restarted = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(restarted.incidents[0].status, 'interrupted');
+  assert.equal(fs.readFileSync(path.join(root, 'invocations'), 'utf8'), '1\n');
+
+  fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace('writeHead(404)', 'writeHead(200)'));
+  const fixed = await wake({ rootDir: root, approvedBy: 'owner', retryIncidentId: id });
+  const verified = fixed.incidents[0];
+  assert.equal(verified.status, 'verified', verified.reason);
+  assert.equal(verified.attempts, 2);
+  assert.equal(verified.baseCommit, base);
+  assert.deepEqual(Object.values(verified.checks).map((check) => [check.passed, check.failed]), [[0, 1], [1, 0], [1, 0], [1, 0]]);
+  git(root, ['apply', '--check', verified.patch]);
+  assert.match(verified.review.body, /before: 0 passed, 1 failed/);
+  assert.match(verified.review.body, /smoke: 1 passed, 0 failed/);
+
+  fs.appendFileSync(log, 'ERROR HTTP 500 GET /health\n');
+  const duplicate = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(duplicate.incidents.length, 1);
+  assert.equal(duplicate.incidents[0].status, 'verified');
+  assert.equal(fs.readFileSync(path.join(root, 'invocations'), 'utf8'), '1\n1\n');
+  assert.match(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), /writeHead\(500\)/);
+  git(root, ['apply', verified.patch]);
+  git(root, ['add', 'app.js']);
+  git(root, ['-c', 'user.name=Bit Fixture', '-c', 'user.email=bit@example.test', 'commit', '-m', 'deploy the verified fix']);
+  const revision = git(root, ['rev-parse', 'HEAD']);
+  let servedRevision = base;
+  let responseStatus = 200;
+  const server = http.createServer((req, res) => res.writeHead(responseStatus, { 'X-DROPs-Revision': servedRevision }).end());
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  config.maintenance.healthUrl = `http://127.0.0.1:${server.address().port}/health`;
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  await assert.rejects(checkDeployment(root, id, base), /does not match/);
+  assert.equal((await checkDeployment(root, id, revision)).status, 'version-mismatch');
+  servedRevision = revision;
+  assert.equal((await checkDeployment(root, id, revision)).status, 'healthy');
+  responseStatus = 500;
+  assert.equal((await checkDeployment(root, id, revision)).status, 'regressed');
+  assert.equal(listIncidents(root)[0].deployment.httpStatus, 500);
+  config.maintenance.watchDeployment = true;
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  const nextWake = Date.now() + (config.wakeIntervalMinutes + 1) * 60_000;
+  responseStatus = 200;
+  await wake({ rootDir: root, nowMs: nextWake });
+  assert.equal(listIncidents(root)[0].deployment.status, 'healthy');
+  responseStatus = 500;
+  await wake({ rootDir: root, nowMs: nextWake + config.wakeIntervalMinutes * 60_000 });
+  assert.equal(listIncidents(root)[0].deployment.status, 'regressed');
+
+});
+
+test('verified Bit patch yields one draft PR and recovers a lost create response', (t) => {
+  const { git } = require('../../src/bit/rollback');
+  const { openIncidentPr } = require('../../src/bit/incident-publish');
+  const { saveIncident, listIncidents } = require('../../src/bit/incident-maintenance');
+  const fixture = tmpDir('bit-pr-');
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const root = path.join(fixture, 'app');
+  const remote = path.join(fixture, 'remote');
+  fs.mkdirSync(root);
+  fs.mkdirSync(remote);
+  git(remote, ['init', '--bare']);
+  git(root, ['init', '-b', 'main']);
+  git(root, ['config', 'user.name', 'Bit Test']);
+  git(root, ['config', 'user.email', 'bit@example.test']);
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  const repository = 'example/fixture';
+  config.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test', github: { repository, base: 'main' } };
+  config.drops.cliPath = 'drops';
+  config.host.testCommand = 'node --test';
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+  fs.writeFileSync(path.join(root, 'app.js'), 'const status = 500;\n');
+  git(root, ['add', '.']);
+  git(root, ['commit', '-m', 'base fixture']);
+  const baseCommit = git(root, ['rev-parse', 'HEAD']);
+  git(root, ['remote', 'add', 'origin', remote]);
+  git(root, ['push', 'origin', 'main']);
+  fs.writeFileSync(path.join(root, 'app.js'), 'const status = 200;\n');
+  git(root, ['add', 'app.js']);
+  const candidateTree = git(root, ['write-tree']);
+  const patch = git(root, ['diff', '--cached']) + '\n';
+  git(root, ['restore', '--staged', '--worktree', 'app.js']);
+  const id = 'a'.repeat(64);
+  const folder = path.join(root, '.bit', 'incidents', id);
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, 'fix.patch');
+  fs.writeFileSync(file, patch);
+  const green = { ran: true, passed: 1, failed: 0, exitCode: 0 };
+  saveIncident(root, { id, status: 'verified', baseCommit, candidateTree,
+    patchSha256: require('node:crypto').createHash('sha256').update(patch).digest('hex'),
+    checks: { before: { ran: true, passed: 0, failed: 1, exitCode: 1 }, after: green, tests: green, smoke: green },
+  });
+
+  let actor = 'other-user';
+  let creates = 0;
+  let pushes = 0;
+  const found = [];
+  const deps = {
+    git(cwd, args) {
+      if (args[0] === 'remote') return 'https://github.com/' + repository + '.git';
+      if (args.includes('push')) pushes++;
+      return git(cwd, args);
+    },
+    gh(_cwd, args) {
+      if (args[0] === 'api') return actor;
+      if (args[1] === 'list') return JSON.stringify(found);
+      assert.ok(args.includes('--draft'));
+      assert.match(args[args.indexOf('--body') + 1], /before: 0 passed, 1 failed/);
+      creates++;
+      const branch = args[args.indexOf('--head') + 1];
+      found.push({ number: 7, isCrossRepository: false, headRefOid: git(remote, ['rev-parse', 'refs/heads/' + branch]) });
+      throw new Error('Simulated lost create response');
+    },
+  };
+  assert.throws(() => openIncidentPr(root, id, deps), /not an approved/);
+  assert.equal(pushes, 0);
+  actor = 'owner';
+  fs.appendFileSync(file, 'tampering');
+  assert.throws(() => openIncidentPr(root, id, deps), /patch changed/);
+  assert.equal(pushes, 0);
+  fs.writeFileSync(file, patch);
+  const pr = openIncidentPr(root, id, deps);
+  assert.equal(pr.url, 'https://github.com/example/fixture/pull/7');
+  assert.deepEqual(openIncidentPr(root, id, deps), pr);
+  assert.equal(listIncidents(root)[0].pullRequest.number, 7);
+  assert.equal(creates, 1);
+  assert.equal(pushes, 1);
+  assert.equal(git(root, ['rev-parse', 'HEAD']), baseCommit);
+  assert.equal(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), 'const status = 500;\n');
+});
+
+test('Brain hands a Git-bound proof to standalone Bit and blocks stale policy', async (t) => {
+  const { git } = require('../../src/bit/rollback');
+  const { handoverStatus } = require('../../src/bit/handover');
+  const { wake } = require('../../src/bit');
+  const { execFileSync } = require('node:child_process');
+  const fixture = tmpDir('bit-handover-');
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const root = path.join(fixture, 'app');
+  fs.mkdirSync(root);
+  const repo = path.resolve(__dirname, '../..');
+  const config = JSON.parse(fs.readFileSync(path.join(repo, 'bit.config.json'), 'utf8'));
+  config.drops.cliPath = path.join(fixture, 'fixture-drops.js');
+  fs.writeFileSync(config.drops.cliPath, "require('node:fs').writeFileSync('app.js', 'module.exports = 200;\\n'); console.log(JSON.stringify({ok:true}));");
+  config.host.testCommand = 'node --test health.test.js';
+  config.host.logFiles = ['runtime.log'];
+  config.allowedActions.push('drops-code-change');
+  config.maintenance = { requireHandover: true, reproCommand: 'node --test repro.test.js', smokeCommand: config.host.testCommand };
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\nruntime.log\n');
+  fs.writeFileSync(path.join(root, 'runbook.md'), 'Check the health endpoint.\n');
+  fs.writeFileSync(path.join(root, 'health.test.js'), "require('node:test')('health', () => require('node:assert/strict').equal(200, 200));\n");
+  fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = 500;\n');
+  fs.writeFileSync(path.join(root, 'repro.test.js'), "require('node:test')('repro', () => require('node:assert/strict').equal(require('./app'), 200));\n");
+  fs.writeFileSync(path.join(root, 'empty.test.js'), "require('node:test').skip('disabled', () => {});\n");
+  git(root, ['init']);
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=Bit Fixture', '-c', 'user.email=bit@example.test', 'commit', '-m', 'app baseline']);
+  const revision = git(root, ['rev-parse', 'HEAD']);
+  fs.writeFileSync(path.join(root, 'runtime.log'), 'ERROR HTTP 500 GET /other\n');
+  const before = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(before.incidents[0].attempts, 0);
+  const plan = path.join(fixture, 'plan.json');
+  const writePlan = (file) => fs.writeFileSync(plan, JSON.stringify({
+    runbook: 'runbook.md', requirements: [{ id: 'health', text: 'The health endpoint responds', test: file }],
+  }));
+  const cli = (script, args) => execFileSync(process.execPath, [path.join(repo, script), ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  writePlan('empty.test.js');
+  assert.throws(() => cli('src/cli.js', ['--handover', plan]), /Handover blocked/);
+  assert.equal(handoverStatus(root, config).accepted, false);
+  writePlan('health.test.js');
+  const proof = JSON.parse(cli('src/cli.js', ['--handover', plan]));
+  assert.equal(proof.revision, revision);
+  assert.equal(proof.requirements[0].runCount, 1);
+  assert.equal(handoverStatus(root, config).accepted, false);
+  const accepted = JSON.parse(cli('src/bit/cli.js', ['accept-handover']));
+  assert.equal(accepted.accepted, true);
+  assert.equal(handoverStatus(root, config).accepted, true);
+  const repaired = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(repaired.incidents[0].status, 'verified', repaired.incidents[0].reason);
+  assert.equal(repaired.incidents[0].attempts, 1);
+  assert.match(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), /500/);
+
+  config.budget.maxFixesPerDay++;
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  assert.equal(handoverStatus(root, config).accepted, false);
+  const stale = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(stale.incidents[0].attempts, 1);
+  assert.equal(stale.incidents[0].status, 'verified');
+  assert.throws(() => cli('src/bit/cli.js', ['accept-handover']), /clean Git checkout/);
+});
+
+test('standalone Bit worker resumes after a crash and admits only one replacement', { skip: process.platform === 'win32' }, async (t) => {
+  const { spawn, spawnSync } = require('node:child_process');
+  const { once } = require('node:events');
+  const { setTimeout: delay } = require('node:timers/promises');
+  const { readWorkerStatus } = require('../../src/bit/worker');
+  const { listIncidents } = require('../../src/bit/incident-maintenance');
+  const root = tmpDir('bit-standalone-');
+  const cli = path.resolve(__dirname, '../../src/bit/cli.js');
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.drops.cliPath = '/unused/model-cli';
+  config.host.testCommand = 'node --test';
+  config.host.logFiles = ['runtime.log'];
+  config.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test' };
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, 'runtime.log'), 'ERROR HTTP 500 at /health\n');
+
+  const children = [];
+  const start = () => {
+    const child = spawn(process.execPath, [cli, 'worker'], { cwd: root, stdio: 'ignore' });
+    const exited = once(child, 'exit');
+    children.push({ child, exited });
+    return { child, exited };
+  };
+  t.after(async () => {
+    for (const { child, exited } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  async function waitForStatus(predicate) {
+    for (let i = 0; i < 200; i++) {
+      const state = readWorkerStatus(root);
+      if (predicate(state)) return state;
+      await delay(25);
+    }
+    assert.fail(JSON.stringify(readWorkerStatus(root)));
+  }
+
+  const first = start();
+  const initial = await waitForStatus((state) => state.status === 'waiting');
+  assert.equal(initial.lastResult.findings, 1);
+  assert.ok(initial.host.totalMemoryBytes > 0);
+  assert.equal(listIncidents(root)[0].attempts, 0);
+  const duplicate = spawnSync(process.execPath, [cli, 'worker'], { cwd: root, encoding: 'utf8', timeout: 3000 });
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /already running/);
+
+  first.child.kill('SIGKILL');
+  await first.exited;
+  assert.equal(readWorkerStatus(root).status, 'stale');
+  const contenders = [start(), start(), start(), start()];
+  const recovered = await waitForStatus((state) => state.status === 'waiting' && state.pid !== initial.pid);
+  assert.equal(recovered.lastResult.findings, 0);
+  assert.equal(listIncidents(root)[0].occurrences, 1);
+  const winner = contenders.find(({ child }) => child.pid === recovered.pid);
+  for (const attempt of contenders.filter((attempt) => attempt !== winner)) {
+    assert.deepEqual(await attempt.exited, [1, null]);
+  }
+
+  winner.child.kill('SIGTERM');
+  assert.deepEqual(await winner.exited, [0, null]);
+  assert.equal(readWorkerStatus(root).status, 'stopped');
+  fs.writeFileSync(path.join(root, '.bit', 'KILL'), '');
+  fs.appendFileSync(path.join(root, 'runtime.log'), 'ERROR HTTP 503 at /health\n');
+  const paused = start();
+  const killed = await waitForStatus((state) => state.lastResult?.state === 'KILLED');
+  assert.equal(killed.lastResult.findings, 0);
+  assert.equal(listIncidents(root).length, 1);
+  paused.child.kill('SIGTERM');
+  await paused.exited;
+});
+
+test('Bit backs up live SQLite WAL data, verifies a private restore, and rejects corrupt backups', async (t) => {
+  let sqlite;
+  try { sqlite = require('node:sqlite'); } catch { return t.skip('node:sqlite unavailable'); }
+  if (typeof sqlite.backup !== 'function') return t.skip('node:sqlite backup unavailable');
+
+  const { execFileSync } = require('node:child_process');
+  const root = tmpDir('bit-sqlite-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cli = path.resolve(__dirname, '../../src/bit/cli.js');
+  const config = path.resolve(__dirname, '../../bit.config.json');
+  fs.copyFileSync(config, path.join(root, 'bit.config.json'));
+  const db = new sqlite.DatabaseSync(path.join(root, 'app.sqlite'));
+  try {
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE jobs (name TEXT); INSERT INTO jobs VALUES ('committed');");
+    const run = (...args) => JSON.parse(execFileSync(process.execPath, ['--no-warnings', cli, ...args], { cwd: root, encoding: 'utf8' }));
+    const receipt = run('sqlite-backup', 'app.sqlite');
+    const dir = path.join(root, '.bit', 'backups', 'sqlite', receipt.id);
+    const file = path.join(dir, 'snapshot.sqlite');
+    db.exec("INSERT INTO jobs VALUES ('after backup');");
+    const snapshot = new sqlite.DatabaseSync(file, { readOnly: true });
+    try {
+      assert.deepEqual(snapshot.prepare('SELECT name FROM jobs').all().map((row) => row.name), ['committed']);
+    } finally { snapshot.close(); }
+    assert.equal(run('sqlite-restore-drill', receipt.id).status, 'PASS');
+    assert.equal(db.prepare('SELECT count(*) AS count FROM jobs').get().count, 2);
+    fs.appendFileSync(file, 'corruption');
+    assert.throws(() => run('sqlite-restore-drill', receipt.id), /checksum mismatch/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'restore-drill.json'), 'utf8')).status, 'FAIL');
+  } finally { db.close(); }
+});
+
+
+test('Bit checkpoints logs after the incident is saved and monitors service health before deployment registration', async (t) => {
+  const { wake } = require('../../src/bit');
+  const { listIncidents } = require('../../src/bit/incident-maintenance');
+  const root = tmpDir('bit-health-monitor-');
+  const runtimeLog = path.join(root, 'runtime.log');
+  let status = 200;
+  const seenMethods = [];
+  const server = http.createServer((req, res) => { seenMethods.push(req.method); res.writeHead(status).end(); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
+  config.drops.cliPath = '/unused/model-cli';
+  config.host.testCommand = 'node --test';
+  config.host.logFiles = ['runtime.log'];
+  config.maintenance = {
+    reproCommand: 'node --test', smokeCommand: 'node --test',
+    healthUrl: `http://127.0.0.1:${address.port}/health`, monitorHealth: true,
+  };
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(runtimeLog, 'ERROR HTTP 500 at /logs\n');
+  const observe = () => wake({ rootDir: root, trigger: 'worker', observeOnly: true, dryRun: true });
+  const first = await observe();
+  assert.equal(first.serviceHealth.status, 'healthy');
+  assert.equal(first.incidents[0].occurrences, 1);
+
+  // Simulate a crash after writing the incident and before committing its cursor.
+  fs.unlinkSync(path.join(root, '.bit', 'watcher-cursor.json'));
+  fs.appendFileSync(runtimeLog, 'ERROR HTTP 500 at /logs\n');
+  status = 503;
+  const second = await observe();
+  assert.equal(second.serviceHealth.status, 'unhealthy');
+  assert.equal(second.serviceHealth.httpStatus, 503);
+  const incidents = listIncidents(root);
+  assert.equal(incidents.find((item) => item.id === first.incidents[0].id).occurrences, 2);
+  const healthIncident = incidents.find((item) => /service health/.test(item.finding.summary));
+  assert.equal(healthIncident.status, 'awaiting-approval');
+  assert.equal(healthIncident.attempts, 0);
+  assert.deepEqual(seenMethods, ['HEAD', 'HEAD']);
+});

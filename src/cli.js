@@ -29,6 +29,7 @@ Options:
       --autonomous        Multi-hour autonomous mode (raises step limit to 2500, enables milestone git commits)
       --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
+      --handover <file>  Verify a committed application and prepare Bit's handover record
       --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
       --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
       --max-tokens <n>    Limit generated tokens per request and stop at the recorded task budget (0 = unlimited)
@@ -66,6 +67,7 @@ function parseArgs(argv) {
     else if (a === '--no-auto-commit') o.autoCommit = false;
     else if (a === '--ship') { o.ship = true; o.autonomous = true; }
     else if (a === '--ship-check') o.shipCheck = true;
+    else if (a === '--handover') o.handover = path.resolve(next());
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--sandbox-network') o.sandboxNetwork = true;
     else if (a === '--max-cost') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-cost'); process.exit(2); } o.maxCost = v; }
@@ -262,8 +264,18 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  if (o.help || (!o.task && !o.shipCheck)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.help || (!o.task && !o.shipCheck && !o.handover)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
   if (!fs.existsSync(o.project) || !fs.statSync(o.project).isDirectory()) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
+  if (o.handover) {
+    try {
+      const manifest = await require('./main/handover').prepareHandover(o.project, o.handover);
+      console.log(JSON.stringify(manifest, null, 2));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (o.shipCheck) {
     const ship = require('./main/ship');
     const r = await ship.evaluateShipReadiness(o.project);

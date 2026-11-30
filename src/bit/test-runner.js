@@ -15,7 +15,7 @@ function parseTestCounts(output, exitCode) {
   if (tapPass || tapFail) {
     return { passed: Number(tapPass?.[1] || 0), failed: Number(tapFail?.[1] || 0) };
   }
-  const okLines = (output.match(/^ok\s+\d+/gm) || []).length;
+  const okLines = (output.match(/^ok\s+\d+[^\r\n]*/gm) || []).filter((line) => !/#\s*(?:skip|todo)\b/i.test(line)).length;
   const notOkLines = (output.match(/^not ok\s+\d+/gm) || []).length;
   if (okLines || notOkLines) return { passed: okLines, failed: notOkLines };
 

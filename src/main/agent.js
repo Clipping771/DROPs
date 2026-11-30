@@ -811,7 +811,7 @@ class AgentSession {
       if (!cur || cur.image !== cfg.image || cur.network !== cfg.network) this.procs.sandbox = new shell.Sandbox(this.data.projectDir, cfg);
       this.emit('notice', { message: `Sandbox: commands run inside Docker (${cfg.image})…` });
       try { await this.procs.sandbox.ensure(); system = this.systemPrompt(opts.model, text); } catch (e) {
-        this.emit('error', { message: e.message }); this.sealTranscript(); this.finish(opts); return;
+        this.emit('error', { message: e.message }); this.sealTranscript(); this.finish(opts); return { error: e.message };
       }
     } else if (this.procs.sandbox) { this.procs.sandbox = null; system = this.systemPrompt(opts.model, text); }
 
@@ -819,10 +819,13 @@ class AgentSession {
       for (;;) {
         if (signal.aborted) throw new Error('aborted');
         run.steps++;
-        if (maxSteps > 0 && run.steps > maxSteps) { this.emit('error', { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` }); this.sealTranscript(); break; }
+        if (maxSteps > 0 && run.steps > maxSteps) {
+          runError = { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` };
+          this.emit('error', runError); this.sealTranscript(); break;
+        }
         onProgress({ step: run.steps, maxSteps, percent: maxSteps > 0 ? Math.min(100, Math.round((run.steps / maxSteps) * 100)) : 0 });
         const over = budgetHit();
-        if (over) { this.emit('error', { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` }); this.sealTranscript(); break; }
+        if (over) { runError = { message: over }; this.emit('error', { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` }); this.sealTranscript(); break; }
 
         if (this.data.usage.context > compactAt) {
           // Earlier turns go first; a single long task that alone outgrows the budget is compacted
@@ -875,6 +878,7 @@ class AgentSession {
         this.accountUsage(message.usage, message.model || opts.model);
         const exhausted = budgetHit();
         if (exhausted) {
+          runError = { message: exhausted };
           const textBlocks = message.content.filter((block) => block.type === 'text');
           if (textBlocks.length) this.data.messages.push({ role: 'assistant', content: textBlocks });
           this.emit('error', { message: exhausted });
@@ -885,7 +889,8 @@ class AgentSession {
 
         if (message.stop_reason === 'refusal') {
           const cat = message.stop_details?.category;
-          this.emit('error', { message: `The model declined to continue${cat ? ` (${cat})` : ''}. Try rephrasing.` });
+          runError = { message: `The model declined to continue${cat ? ` (${cat})` : ''}. Try rephrasing.` };
+          this.emit('error', runError);
           this.sealTranscript();
           break;
         }
@@ -906,7 +911,8 @@ class AgentSession {
             continue;
           }
           if (uses.length) {
-            this.emit('error', { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' });
+            runError = { message: 'Hit the output limit in the middle of a tool call. Ask the agent to continue in smaller steps.' };
+            this.emit('error', runError);
             const keep = message.content.filter((b) => b.type !== 'tool_use');
             if (keep.length) this.data.messages.push({ role: 'assistant', content: keep });
             this.sealTranscript();
@@ -1120,6 +1126,7 @@ class AgentSession {
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
       this.finish(opts);
+      return { error: runError?.message || null };
     } catch (err) {
       if (!signal?.aborted) {
         try { this.sealTranscript(`${STOPPED_BY_ERROR} ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); } catch { /* ignore */ }

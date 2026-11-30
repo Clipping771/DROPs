@@ -6,24 +6,28 @@ const path = require('path');
 const { scrubText } = require('./scrub');
 
 const MAX_EXCERPT = 2000;
+const MAX_READ_BYTES = 256 * 1024;
 const ERROR_LINE_RE = /(?:\b(?:ERROR|FAIL|FAILED|FATAL|Exception|AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ERR_MODULE_NOT_FOUND|Cannot find module|Cannot read propert|not ok|404|500|502|503|504|ECONNREFUSED|EADDRINUSE|ENOENT|EACCES|ETIMEDOUT|Unhandled(?:Promise)?Rejection|NEXT_NOT_FOUND|SQLITE_ERROR|PrismaClient|PostgresError|ZodError|ValidationError)\b|HTTP\s+[45]\d\d\b|Request failed|status(?:\s+code)?[:=]?\s*[45]\d\d|Hydration failed|Text content does not match|Access-Control-Allow-Origin|\bCORS\b|Invalid hook call|Rendered more hooks|Build failed|Module build failed|\bTS\d{4}:|console error:|page error:|request failed:)/i;
 
 function loadCursors(cursorFile) {
-  try { return JSON.parse(fs.readFileSync(cursorFile, 'utf8')); } catch { return {}; }
+  try {
+    const value = JSON.parse(fs.readFileSync(cursorFile, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
 }
 
 function saveCursors(cursorFile, cursors) {
   fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
-  fs.writeFileSync(cursorFile, JSON.stringify(cursors, null, 2), 'utf8');
+  require('./reliability').atomicWriteFile(cursorFile, JSON.stringify(cursors, null, 2));
 }
 
 /**
  * Collect new scrubbed observations from watched log files (using byte-offset cursors)
  * and optional test/dependency output.
- * @param {{ rootDir: string, logFiles?: string[], cursorFile?: string, testOutput?: string, depAuditOutput?: string }} opts
- * @returns {Array<{ source: string, text: string, rawLineCount: number }>}
+ * @param {{ rootDir: string, logFiles?: string[], cursorFile?: string, testOutput?: string, depAuditOutput?: string, onCheckpoint?: (commit: () => void) => void }} opts
+ * @returns {Array<{ source: string, text: string, rawLineCount: number, position?: { identity: string, offset: number } }>}
  */
-function collectObservations({ rootDir, logFiles = [], cursorFile, testOutput = '', depAuditOutput = '' }) {
+function collectObservations({ rootDir, logFiles = [], cursorFile, testOutput = '', depAuditOutput = '', onCheckpoint }) {
   const cFile = cursorFile || path.join(rootDir, '.bit', 'watcher-cursor.json');
   const cursors = loadCursors(cFile);
   const observations = [];
@@ -31,26 +35,40 @@ function collectObservations({ rootDir, logFiles = [], cursorFile, testOutput = 
 
   for (const rel of logFiles) {
     const abs = path.isAbsolute(rel) ? rel : path.join(rootDir, rel);
-    if (!fs.existsSync(abs)) continue;
-    const stat = fs.statSync(abs);
-    const prevOffset = Number(cursors[rel] || 0);
-    const startOffset = stat.size < prevOffset ? 0 : prevOffset;
-    if (stat.size === startOffset) continue;
-
-    const fd = fs.openSync(abs, 'r');
+    let fd;
+    try { fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK); } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
     try {
-      const len = stat.size - startOffset;
-      const buf = Buffer.alloc(len);
-      fs.readSync(fd, buf, 0, len, startOffset);
-      cursors[rel] = stat.size;
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) continue;
+      const identity = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+      const prior = cursors[rel];
+      const startOffset = prior?.identity === identity && prior.offset <= stat.size ? prior.offset : 0;
+      if (stat.size === startOffset) continue;
+      const buf = Buffer.alloc(Math.min(stat.size - startOffset, MAX_READ_BYTES));
+      const bytes = fs.readSync(fd, buf, 0, buf.length, startOffset);
+      if (!bytes) continue;
+      // Leave the partial final line for the next scan when possible.
+      const lastNewline = buf.subarray(0, bytes).lastIndexOf(10);
+      const consumed = startOffset + bytes < stat.size && lastNewline >= 0 ? lastNewline + 1 : bytes;
+      Object.defineProperty(cursors, rel, {
+        value: { identity, offset: startOffset + consumed }, enumerable: true, configurable: true,
+      });
       cursorsChanged = true;
 
-      const lines = buf.toString('utf8').split(/\r?\n/).filter((l) => l.trim() && ERROR_LINE_RE.test(l));
-      for (const line of lines) {
+      for (let start = 0; start < consumed;) {
+        const newline = buf.indexOf(10, start);
+        const end = newline < 0 || newline >= consumed ? consumed : newline + 1;
+        const line = buf.toString('utf8', start, newline >= start && newline < consumed ? newline : end).replace(/\r$/, '');
+        start = end;
+        if (!ERROR_LINE_RE.test(line)) continue;
         observations.push({
           source: `log:${rel}`,
           text: scrubText(line).slice(0, MAX_EXCERPT),
           rawLineCount: 1,
+          position: { identity, offset: startOffset + end },
         });
       }
     } finally {
@@ -58,7 +76,11 @@ function collectObservations({ rootDir, logFiles = [], cursorFile, testOutput = 
     }
   }
 
-  if (cursorsChanged) saveCursors(cFile, cursors);
+  if (cursorsChanged) {
+    const commit = () => saveCursors(cFile, cursors);
+    if (onCheckpoint) onCheckpoint(commit);
+    else commit();
+  }
 
   if (testOutput && ERROR_LINE_RE.test(testOutput)) {
     observations.push({

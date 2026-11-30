@@ -207,8 +207,13 @@ class BrowserSession {
   async launchApp(dir, { timeout = 60_000 } = {}) {
     if (!pwLoad()?._electron) throw new Error('Desktop app testing is not available (playwright-core with Electron support is missing).');
     const path = require('path'), os = require('os');
-    let exe;
-    try { exe = require(require.resolve('electron', { paths: [dir] })); } catch { throw new Error(`No Electron in ${dir}: run npm install there first (the app needs the "electron" package).`); }
+    let packageDir;
+    try {
+      packageDir = path.dirname(require.resolve('electron/package.json', { paths: [dir] }));
+    } catch { throw new Error(`No Electron in ${dir}: run npm install there first (the app needs the "electron" package).`); }
+    const binary = process.platform === 'win32' ? 'electron.exe'
+      : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron';
+    const exe = path.join(packageDir, 'dist', binary);
     if (typeof exe !== 'string' || !fs.existsSync(exe)) throw new Error('The electron package is installed but its program is missing: run npm install again.');
     await this.close();
     sessions.set(this.key, this);

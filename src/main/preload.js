@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld('drops', {
   bitInstall: invoke('bit:install'),
   bitCheck: invoke('bit:check'),
   bitDetails: invoke('bit:details'),
+  bitIncidentPatch: invoke('bit:incidentPatch'),
   bitDoctor: invoke('bit:doctor'),
   bitRadar: invoke('bit:radar'),
   bitKill: invoke('bit:kill'),

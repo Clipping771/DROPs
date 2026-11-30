@@ -345,6 +345,15 @@ class TaskManager {
   }
 
   // Create an independent task
+  reusableTask(key) {
+    const id = key && this._idempotencyByKey.get(key);
+    const existing = id && this._indexById.get(id);
+    if (existing && existing.status !== STATUS.FAILED && existing.status !== STATUS.CANCELLED) {
+      return this.getTask(id);
+    }
+    return null;
+  }
+
   createTask({
     session_id,
     conversation_id,
@@ -364,14 +373,8 @@ class TaskManager {
     }
     this._ensureLoaded();
     // Idempotency check: O(1) lookup, avoid duplicate execution
-    if (idempotency_key) {
-      const existingId = this._idempotencyByKey.get(idempotency_key);
-      const existing = existingId ? this._indexById.get(existingId) : null;
-      if (existing && existing.status !== STATUS.FAILED && existing.status !== STATUS.CANCELLED) {
-        const full = this.getTask(existing.task_id);
-        if (full) return full;
-      }
-    }
+    const existing = this.reusableTask(idempotency_key);
+    if (existing) return existing;
 
     const taskId = 'task_' + crypto.randomUUID();
     const task = {
@@ -403,6 +406,9 @@ class TaskManager {
   // Submit a task into the system. If session has an active running task,
   // queue it by default, unless action === 'steer' or concurrent === true.
   async submitTask(taskParams, { action = 'queue', concurrent = false, front = false } = {}) {
+    this._ensureLoaded();
+    const existing = this.reusableTask(taskParams.idempotency_key);
+    if (existing) return { task: existing, queued: existing.status === STATUS.QUEUED };
     const task = this.createTask(taskParams);
     const sid = task.session_id;
     const isActionableMidRunRequest = (prompt, images = []) => {
@@ -534,7 +540,7 @@ class TaskManager {
         // Associate task with agent for process tracking & safety
         agent._currentTaskId = taskId;
 
-        await agent.send(task.prompt, task.opts, task.images || [], {
+        const outcome = await agent.send(task.prompt, task.opts, task.images || [], {
           signal: abort.signal,
           abortController: abort, // so agent.stop() works for a task-run turn too
           taskId,
@@ -544,6 +550,7 @@ class TaskManager {
           },
         });
 
+        if (outcome?.error && !abort.signal.aborted) throw new Error(outcome.error);
         if (abort.signal.aborted) {
           task.status = STATUS.CANCELLED;
           task.completed_at = Date.now();

@@ -23,26 +23,31 @@ function installBitIntoProject(targetDir, opts = {}) {
   if (!targetDir) throw new Error('targetDir is required');
   const absTarget = path.resolve(targetDir);
   const bitDir = path.join(absTarget, 'src', 'bit');
-  fs.mkdirSync(bitDir, { recursive: true });
-  fs.cpSync(BIT_SRC_DIR, bitDir, { recursive: true });
-  // Ensure CommonJS works even when the host project has "type": "module" in package.json
-  fs.writeFileSync(path.join(bitDir, 'package.json'), '{\n  "type": "commonjs"\n}\n', 'utf8');
-
   const configPath = path.join(absTarget, 'bit.config.json');
-  let createdConfig = false;
-  if (!fs.existsSync(configPath) || opts.force) {
-    const baseCfg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'bit.config.json'), 'utf8'));
+  const createdConfig = !fs.existsSync(configPath) || Boolean(opts.force);
+  let baseCfg;
+  if (createdConfig) {
+    baseCfg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'bit.config.json'), 'utf8'));
     const verifyProfile = detectVerifyProfile(absTarget);
     const detectedTest = verifyProfile.steps.find((s) => s.name === 'test')?.cmd
       || verifyProfile.steps.find((s) => s.required)?.cmd
       || 'npm test';
-    baseCfg.drops.cliPath = opts.cliPath || DROPS_CLI_PATH;
+    // Standalone Node cannot execute files inside Electron's application archive.
+    const externalCli = !DROPS_CLI_PATH.split(path.sep).includes('app.asar') && fs.existsSync(DROPS_CLI_PATH);
+    baseCfg.drops.cliPath = opts.cliPath || (externalCli ? DROPS_CLI_PATH : baseCfg.drops.cliPath);
     baseCfg.host.testCommand = opts.testCommand || detectedTest;
     baseCfg.host.logFiles = Array.isArray(opts.logFiles) ? opts.logFiles : ['.bit/logs/runtime.log'];
     baseCfg.verify = verifyProfile;
     baseCfg.installedAt = new Date().toISOString();
-    fs.writeFileSync(configPath, JSON.stringify(baseCfg, null, 2) + '\n', 'utf8');
-    createdConfig = true;
+  }
+  if (path.resolve(BIT_SRC_DIR) !== bitDir) {
+    fs.mkdirSync(bitDir, { recursive: true });
+    fs.cpSync(BIT_SRC_DIR, bitDir, { recursive: true });
+    // Ensure CommonJS works even when the host project uses ES modules.
+    fs.writeFileSync(path.join(bitDir, 'package.json'), '{\n  "type": "commonjs"\n}\n', 'utf8');
+  }
+  if (createdConfig) {
+    require('./reliability').atomicWriteFile(configPath, JSON.stringify(baseCfg, null, 2) + '\n');
   }
   const runtimeLog = path.join(absTarget, '.bit', 'logs', 'runtime.log');
   if (!fs.existsSync(runtimeLog)) {

@@ -100,32 +100,55 @@
     return btn;
   }
 
-  /** @param {{items?: Array<{id: string, label: string, icon?: string}>, activeId?: string, onChange?: (id: string) => void}} options */
+  /** @param {{items?: Array<{id: string, label: string, icon?: string, panelId?: string}>, activeId?: string, onChange?: (id: string) => void}} options */
   function SegmentedControl({ items = [], activeId, onChange } = {}) {
     const nav = document.createElement('div');
     nav.className = 'ui-seg';
     nav.setAttribute('role', 'tablist');
+    const initial = items.some((item) => item.id === activeId) ? activeId : items[0]?.id;
     for (const it of items) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'ui-seg-btn' + (it.id === activeId ? ' is-on' : '');
+      b.className = 'ui-seg-btn' + (it.id === initial ? ' is-on' : '');
       b.setAttribute('role', 'tab');
-      b.setAttribute('aria-selected', it.id === activeId ? 'true' : 'false');
+      b.setAttribute('aria-selected', it.id === initial ? 'true' : 'false');
+      b.tabIndex = it.id === initial ? 0 : -1;
+      if (it.panelId) {
+        b.id = `${it.panelId}-tab`;
+        b.setAttribute('aria-controls', it.panelId);
+      }
       b.dataset.seg = it.id;
       b.title = it.label;
       b.setAttribute('aria-label', it.label);
       b.innerHTML = `${it.icon ? outlineIcon(it.icon, 16) : ''}<span></span>`;
       b.querySelector('span').textContent = it.label;
       b.onclick = () => {
-        for (const x of nav.querySelectorAll('.ui-seg-btn')) {
+        for (const x of nav.querySelectorAll('button.ui-seg-btn')) {
           const on = x === b;
           x.classList.toggle('is-on', on);
+          /** @type {HTMLButtonElement} */ (x).tabIndex = on ? 0 : -1;
           x.setAttribute('aria-selected', on ? 'true' : 'false');
         }
         onChange?.(it.id);
       };
       nav.appendChild(b);
     }
+    nav.addEventListener('keydown', (event) => {
+      const tabs = [...nav.querySelectorAll('button')];
+      const index = tabs.indexOf(/** @type {HTMLButtonElement} */ (event.target));
+      if (index === -1) return;
+      let next;
+      switch (event.key) {
+        case 'ArrowLeft': next = (index - 1 + tabs.length) % tabs.length; break;
+        case 'ArrowRight': next = (index + 1) % tabs.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = tabs.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      tabs[next].click();
+      tabs[next].focus();
+    });
     return nav;
   }
 

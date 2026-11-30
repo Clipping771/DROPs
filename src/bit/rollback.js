@@ -33,9 +33,10 @@ function createWorktree(rootDir, branchName, worktreeDir) {
  * @returns {string[]}
  */
 function readWorktreeChangedFiles(worktreeDir) {
-  const out = git(worktreeDir, ['status', '--porcelain']);
-  if (!out) return [];
-  return out.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).trim().replace(/^"|"$/g, '').replace(/\\/g, '/'));
+  const out = execFileSync('git', ['status', '--porcelain', '--no-renames', '--untracked-files=all', '-z'], {
+    cwd: worktreeDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return out.split('\0').filter(Boolean).map((line) => line.slice(3));
 }
 
 /**
@@ -67,7 +68,7 @@ function snapshotFiles(rootDir, relFiles, snapDir) {
   for (const rel of relFiles) {
     const abs = path.join(rootDir, rel);
     const existed = fs.existsSync(abs);
-    const snapFile = path.join(snapDir, rel.replace(/[/\\]/g, '__'));
+    const snapFile = path.join(snapDir, String(manifest.length));
     if (existed) fs.copyFileSync(abs, snapFile);
     manifest.push({ rel, existed, snapFile: existed ? snapFile : null });
   }
@@ -114,8 +115,8 @@ async function executeRollback({ rootDir, handle, worktreeDir }) {
     if (worktreeDir) discardWorktree(rootDir, worktreeDir, handle.branchName);
     if (handle.commitSha) {
       git(rootDir, ['revert', '--no-edit', handle.commitSha]);
-    } else if (!worktreeDir && handle.head) {
-      git(rootDir, ['reset', '--hard', handle.head]);
+    } else if (!worktreeDir) {
+      throw new Error('Git rollback requires an owned worktree or a recorded commit.');
     }
     return { rolledBack: true, kind: 'git' };
   }
@@ -127,17 +128,41 @@ async function executeRollback({ rootDir, handle, worktreeDir }) {
  * Chaos recovery: clean up any leftover incomplete worktrees from an interrupted pass.
  * @param {string} rootDir
  * @param {string} worktreesRoot
+ * @param {string} [branchPrefix]
  */
-function recoverIncompleteWorktrees(rootDir, worktreesRoot) {
-  if (!fs.existsSync(worktreesRoot)) return [];
-  const entries = fs.readdirSync(worktreesRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
+function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/') {
+  if (!isGitRepo(rootDir) || !fs.existsSync(worktreesRoot)) return [];
+  const owner = fs.realpathSync(worktreesRoot);
+  const registered = git(rootDir, ['worktree', 'list', '--porcelain', '-z']);
   const recovered = [];
-  for (const ent of entries) {
-    const wtDir = path.join(worktreesRoot, ent.name);
-    discardWorktree(rootDir, wtDir, `bit/${ent.name}`);
-    recovered.push(ent.name);
+  for (const record of registered.split('\0\0')) {
+    const [worktree, ...fields] = record.split('\0');
+    if (!worktree.startsWith('worktree ') || fields.some((field) => /^locked(?: |$)/.test(field))) continue;
+    const abs = worktree.slice('worktree '.length);
+    const name = path.basename(abs);
+    const branch = `${branchPrefix}${name}`;
+    if (!fields.includes(`branch refs/heads/${branch}`) || !fs.existsSync(abs)
+      || path.dirname(fs.realpathSync(abs)) !== owner || path.resolve(rootDir) === path.resolve(abs)) continue;
+    discardWorktree(rootDir, abs, branch);
+    recovered.push(name);
   }
   return recovered;
+}
+
+function templatePatch(worktree) {
+  return execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], {
+    cwd: worktree, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
+  if (!patch.length || git(rootDir, ['rev-parse', 'HEAD']) !== baseCommit
+      || git(rootDir, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', ...files])) {
+    throw new Error('The target revision or files changed during verification. Bit left the checkout intact.');
+  }
+  execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
+    cwd: rootDir, input: patch, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+  });
 }
 
 module.exports = {
@@ -151,4 +176,6 @@ module.exports = {
   prepareRollback,
   executeRollback,
   recoverIncompleteWorktrees,
+  templatePatch,
+  applyTemplatePatch,
 };

@@ -656,18 +656,159 @@ const Panels = (() => {
       bitCheckInFlight = false;
     }
   }
+  function renderBitIncidents(body, project, data) {
+    const states = {
+      'awaiting-approval': ['Awaiting approval', 'Run the approved maintenance command to prepare and test a candidate.'],
+      running: ['Verifying fix', 'Bit is running the configured checks. Refresh to see the latest result.'],
+      interrupted: ['Interrupted', 'Review the last attempt before retrying this incident.'],
+      blocked: ['Blocked', 'Review the failed check before retrying this incident.'],
+      verified: ['Verified', 'Review the patch and copy the PR summary when it is ready to share.'],
+    };
+    const handover = data.status?.handover;
+    if (handover) {
+      const notice = h('p', 'bit-inc-next', handover.accepted
+        ? `Brain handover verified · ${handover.revision.slice(0, 12)}`
+        : handover.reason);
+      body.append(notice);
+    }
+    const incidents = (data.incidents || []).slice().sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+    if (!incidents.length) {
+      const empty = h('section', 'bit-inc-empty');
+      empty.append(
+        h('h3', '', data.maintenanceEnabled ? 'No incidents yet' : 'Incident maintenance is off'),
+        h('p', 'muted', data.maintenanceEnabled
+          ? 'Run a check to collect incidents from the configured runtime logs.'
+          : 'Configure the maintenance checks and DROPs CLI in bit.config.json to collect and verify incidents.'),
+      );
+      body.append(empty);
+      return;
+    }
+
+    const labels = { before: 'Before the fix', after: 'After the fix', tests: 'Project tests', smoke: 'Smoke check' };
+    for (const item of incidents) {
+      const [label, instruction] = states[item.status] || ['Unknown state', 'Review the incident record.'];
+      const card = h('article', 'bit-inc-card');
+      const head = h('div', 'bit-inc-head');
+      const meta = h('div', 'bit-inc-meta', `${item.occurrences || 0} occurrences · ${item.attempts || 0} attempts`);
+      const title = h('h3', '', item.finding?.summary || 'Application incident');
+      const badge = h('span', 'bit-badge bit-inc-status', label);
+      badge.dataset.state = item.status;
+      const titleBlock = h('div');
+      titleBlock.append(title, meta);
+      head.append(titleBlock, badge);
+      card.append(head);
+      if (item.reason) card.append(h('p', 'bit-inc-reason', item.reason));
+      card.append(h('p', 'bit-inc-next', instruction));
+
+      const checks = h('div', 'bit-inc-checks');
+      for (const key of ['before', 'after', 'tests', 'smoke']) {
+        const result = item.checks?.[key];
+        const check = /** @type {HTMLDetailsElement} */ (h('details', 'bit-inc-check'));
+        const heading = h('summary');
+        const summary = result
+          ? `${result.failed} failed · ${result.passed} passed · exit ${result.exitCode}`
+          : 'Pending';
+        check.dataset.result = !result ? 'pending' : key === 'before' && result.failed > 0 && result.exitCode !== 0 ? 'reproduced'
+          : result.exitCode === 0 && result.passed > 0 && result.failed === 0 ? 'passed' : 'failed';
+        heading.append(h('strong', '', labels[key]), h('span', '', summary));
+        check.append(heading);
+        if (result?.excerpt) check.append(h('pre', 'bit-inc-output', result.excerpt));
+        else if (!result) check.append(h('p', 'muted', 'No check result recorded.'));
+        checks.append(check);
+      }
+      card.append(checks);
+      const pr = item.pullRequest;
+      if (Number.isSafeInteger(pr?.number) && pr.number > 0 && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(pr.repository)) {
+        const review = h('div', 'bit-inc-deployment');
+        const link = h('a', '', `Open draft PR #${pr.number}`);
+        link.href = `https://github.com/${pr.repository}/pull/${pr.number}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        review.append(link, h('span', 'muted', pr.repository));
+        card.append(review);
+      }
+      if (item.deployment) {
+        const labels = { healthy: 'Healthy', regressed: 'Regression detected', 'version-mismatch': 'Version mismatch', unreachable: 'Unreachable' };
+        const deployment = h('div', 'bit-inc-deployment');
+        deployment.append(h('strong', '', `Deployment: ${labels[item.deployment.status] || 'Unknown'}`));
+        if (item.deployment.httpStatus) deployment.append(h('span', '', `HTTP ${item.deployment.httpStatus}`));
+        if (item.deployment.reason) deployment.append(h('p', 'muted', item.deployment.reason));
+        card.append(deployment);
+      }
+
+      if (item.status === 'verified' && item.patch) {
+        const actions = h('div', 'bit-inc-actions');
+        const feedback = h('p', 'bit-inc-feedback');
+        feedback.setAttribute('role', 'status');
+        const patch = h('pre', 'bit-inc-output bit-inc-patch');
+        patch.hidden = true;
+        const show = h('button', 'btn sm', 'View patch');
+        show.type = 'button';
+        show.setAttribute('aria-expanded', 'false');
+        show.onclick = async () => {
+          if (!patch.hidden) {
+            patch.hidden = true;
+            show.textContent = 'View patch';
+            show.setAttribute('aria-expanded', 'false');
+            return;
+          }
+          show.disabled = true;
+          try {
+            const result = await api.bitIncidentPatch(project, item.id);
+            if (!result?.ok) throw new Error(result?.error || 'Could not load the patch.');
+            patch.textContent = result.patch;
+            patch.hidden = false;
+            show.textContent = 'Hide patch';
+            show.setAttribute('aria-expanded', 'true');
+            feedback.textContent = '';
+          } catch (error) {
+            feedback.textContent = error.message;
+          } finally {
+            show.disabled = false;
+          }
+        };
+        actions.append(show);
+        if (item.review?.body) {
+          const copy = h('button', 'btn primary sm', 'Copy PR summary');
+          copy.type = 'button';
+          copy.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(`# ${item.review.title}\n\n${item.review.body}`);
+              feedback.textContent = 'PR summary copied.';
+            } catch { feedback.textContent = 'Clipboard access failed.'; }
+          };
+          actions.append(copy);
+        }
+        card.append(actions, feedback, patch);
+      }
+      body.append(card);
+    }
+  }
+
   async function openBitControlCenter(initialTab = 'overview') {
     let tab = initialTab;
+    const project = S.project;
+    const opener = /** @type {HTMLElement} */ (document.activeElement);
+    let request = 0;
     const bg = h('div', 'overlay center');
     bg.style.zIndex = '1300';
     const mod = h('div', 'modal bit-modal');
     const mh = h('div', 'modal-head');
-    mh.append(h('h2', '', 'Bit Maintainer'));
+    const heading = h('h2', '', 'Bit Maintainer');
+    heading.id = 'bit-control-title';
+    mod.setAttribute('role', 'dialog');
+    mod.setAttribute('aria-modal', 'true');
+    mod.setAttribute('aria-labelledby', heading.id);
+    mh.append(heading);
     const cl = h('button', 'icon-btn modal-close');
     cl.innerHTML = icon('x');
+    cl.setAttribute('aria-label', 'Close Bit Maintainer');
+    const releaseFocus = trapFocus(mod);
     const closeModal = () => {
+      releaseFocus();
       document.removeEventListener('keydown', onEsc);
       bg.remove();
+      opener?.focus();
     };
     const onEsc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
     document.addEventListener('keydown', onEsc);
@@ -680,8 +821,12 @@ const Panels = (() => {
     const foot = h('div', 'modal-foot');
 
     const render = async () => {
-      const data = await api.bitDetails?.(S.project).catch(() => null);
-      if (!data?.installed) { closeModal(); toast('Bit is not installed in this project'); return; }
+      const generation = ++request;
+      const data = await api.bitDetails?.(project).catch((error) => ({ error: error.message }));
+      if (!bg.isConnected || generation !== request) return;
+      if (S.project !== project) { closeModal(); return; }
+      if (!data?.installed) { closeModal(); toast(data?.error || 'Bit is not installed in this project'); return; }
+      if (initialTab === 'overview' && generation === 1 && data.maintenanceEnabled) tab = 'incidents';
       const st = data.status || {};
       const dash = data.dashboard || {};
       const proposals = data.proposals || [];
@@ -689,6 +834,7 @@ const Panels = (() => {
 
       tabsEl.innerHTML = '';
       const tabDefs = [
+        ['incidents', `Incidents (${data.incidents?.length || 0})`],
         ['overview', 'Overview & Plan'],
         ['proposals', `Proposals (${pending.length})`],
         ['activity', 'Activity & Memory'],
@@ -696,15 +842,22 @@ const Panels = (() => {
       ];
       for (const [id, label] of tabDefs) {
         const b = h('button', `bit-tab${tab === id ? ' on' : ''}`, label);
-        b.onclick = () => { tab = id; render(); };
+        b.setAttribute('aria-pressed', id === tab ? 'true' : 'false');
+        b.onclick = async () => {
+          tab = id;
+          await render();
+          if (bg.isConnected) tabsEl.querySelector('[aria-pressed="true"]')?.focus();
+        };
         tabsEl.append(b);
       }
 
       body.innerHTML = '';
+      if (tab === 'incidents') renderBitIncidents(body, project, data);
       if (tab === 'overview') {
         const grid = h('div', 'bit-grid');
         const stats = [
           ['State', st.state || 'SLEEPING'],
+          ['Standalone Worker', st.worker?.status || 'not-started'],
           ['Fixes Today', `${dash.daily?.fixesApplied ?? 0} / ${data.budget?.maxFixesPerDay ?? 3}`],
           ['Pending', String(pending.length)],
           ['Inbox Plans', String((data.inbox || []).length)],
@@ -867,10 +1020,18 @@ const Panels = (() => {
       };
       const checkBtn = h('button', 'btn primary sm', 'Run Check Now');
       checkBtn.onclick = async () => {
-        const r = await api.bitCheck?.(S.project);
-        await refreshBit();
-        toast(r?.ok ? `Bit (${r.state}): ${r.findings} findings, ${r.proposals} proposals` : (r?.error || 'Check failed'));
-        render();
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Checking…';
+        try {
+          const r = await api.bitCheck?.(project);
+          if (S.project === project) await refreshBit();
+          toast(r?.ok ? `Bit found ${r.findings} observations` : (r?.error || 'Check failed'));
+        } catch (error) { toast(error.message); }
+        finally {
+          checkBtn.disabled = false;
+          checkBtn.textContent = 'Run Check Now';
+          if (bg.isConnected) await render();
+        }
       };
       foot.append(docBtn, killBtn, checkBtn);
     };
@@ -879,6 +1040,7 @@ const Panels = (() => {
     bg.append(mod);
     bg.onclick = (e) => { if (e.target === bg) closeModal(); };
     document.body.appendChild(bg);
+    cl.focus();
     await render();
   }
   async function refreshGit() {
@@ -1376,10 +1538,10 @@ const Panels = (() => {
       st.appendChild(UI.SegmentedControl({
         activeId: activeStage || 'browser',
         items: [
-          { id: 'browser', label: 'Preview', icon: 'globe' },
-          { id: 'map', label: 'Code map', icon: 'codeMap' },
-          { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-          { id: 'changes', label: 'Changes', icon: 'changes' },
+          { id: 'browser', label: 'Preview', icon: 'globe', panelId: 'browserBody' },
+          { id: 'map', label: 'Code map', icon: 'codeMap', panelId: 'mapBody' },
+          { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'termBody' },
+          { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'changesBody' },
         ],
         onChange: (id) => switchTab(id, { auto: false }),
       }));
@@ -1387,6 +1549,7 @@ const Panels = (() => {
       for (const b of st.querySelectorAll('.ui-seg-btn')) {
         const on = b.dataset.seg === activeStage;
         b.classList.toggle('is-on', on);
+        b.tabIndex = on ? 0 : -1;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       }
     }

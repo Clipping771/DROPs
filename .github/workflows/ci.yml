@@ -3,6 +3,7 @@
 name: DROPs Cross-Platform CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:

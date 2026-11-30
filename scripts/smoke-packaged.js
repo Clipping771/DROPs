@@ -10,6 +10,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 
 const CRITICAL_PATHS = [
+  'bit.config.json',
   'src/main/main.js',
   'src/main/pty-terminal.js',
   'src/main/logger.js',
@@ -46,7 +47,7 @@ function verifyPackagingConfig(root = ROOT) {
   }
 
   const files = Array.isArray(build.files) ? build.files : [];
-  for (const glob of ['src/**/*', 'node_modules/**/*', 'package.json']) {
+  for (const glob of ['src/**/*', 'node_modules/**/*', 'package.json', 'bit.config.json']) {
     if (!files.includes(glob)) {
       errors.push(`build.files is missing "${glob}"`);
     }

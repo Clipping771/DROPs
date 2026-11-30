@@ -155,8 +155,12 @@ class LspClient {
         this.proc.once('error', onErr);
         this.proc.once('spawn', () => { this.proc.off('error', onErr); resolve(); });
       }));
-      this.proc.stdout.on('data', (d) => this.onData(d));
-      this.proc.on('exit', () => {
+      const child = this.proc;
+      child.stderr.resume();
+      child.stdout.on('data', (d) => { if (this.proc === child) this.onData(d); });
+      child.on('exit', () => {
+        if (this.proc !== child) return;
+        this.buf = Buffer.alloc(0);
         for (const p of this.pending.values()) p.reject(new Error('LSP server exited.'));
         this.pending.clear();
         this.opened.clear();
@@ -181,6 +185,7 @@ class LspClient {
     try {
       await this.initPromise;
     } catch (e) {
+      await this.close();
       this.initPromise = null;
       throw e;
     }
@@ -248,6 +253,7 @@ class LspClient {
     await Promise.race([closed, new Promise((r) => setTimeout(r, 1500))]);
     this.opened.clear();
     this.diags.clear();
+    this.buf = Buffer.alloc(0);
     this.proc = null;
     this.initPromise = null;
   }

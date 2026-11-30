@@ -108,8 +108,11 @@ function readJsonWithBackup(file, fallback) {
 }
 function writeJson(file, data, { pretty = false, backup = false, privateFile = false } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeAtomicFile(file, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { backup, privateFile });
+}
+
+function writeAtomicFile(file, text, { backup = false, privateFile = false } = {}) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  const text = pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data);
   const fd = fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
   try {
     try {
@@ -367,6 +370,9 @@ async function encryptAsync(v) {
 }
 /** Asks the OS key store once (after the app is ready) and decrypts every saved key into memory. */
 async function init() {
+  for (const folder of [sessionsDir(), blobsDir()]) {
+    if (fs.existsSync(folder)) ensurePrivateDirectory(folder);
+  }
   const pre = getSettingsRaw();
   const anySaved = [pre.apiKeyEnc, pre.geminiKeyEnc, ...Object.values(pre.providerKeysEnc || {})].some((k) => String(k || '').startsWith('enc:'));
   const legacy = plainKeyFile();
@@ -740,6 +746,13 @@ function deleteCachedBlob(key) {
   blobHashes.delete(key);
   blobHashesBytes = Math.max(0, blobHashesBytes - (entry.bytes || 0));
 }
+function ensurePrivateDirectory(folder) {
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (!restrictFilePermissions(folder, { isDir: true })) {
+    throw new Error('Could not restrict access to the session storage directory.');
+  }
+}
+
 function putBlob(text) {
   const hit = blobHashes.get(text);
   const fKnown = hit ? blobFile(hit.hash) : null;
@@ -752,10 +765,8 @@ function putBlob(text) {
   const hash = crypto.createHash('sha256').update(text).digest('hex');
   const f = blobFile(hash);
   if (!fs.existsSync(f)) {
-    fs.mkdirSync(blobsDir(), { recursive: true });
-    const tmp = `${f}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, text, 'utf8');
-    try { fs.renameSync(tmp, f); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } throw e; }
+    ensurePrivateDirectory(blobsDir());
+    writeAtomicFile(f, text, { privateFile: true });
   }
   if (text.length <= MAX_CACHED_BLOB_LEN) {
     blobHashes.set(text, { hash, bytes: text.length });
@@ -849,7 +860,8 @@ function gcBlobs() {
 
 function saveSession(data) {
   const file = sessionFile(data.id);
-  writeJson(file, packSession(data));
+  ensurePrivateDirectory(sessionsDir());
+  writeJson(file, packSession(data), { privateFile: true });
   const idx = readIndex();
   idx.entries[path.basename(file)] = { stamp: fileStamp(file), summary: sessionSummary(data) };
   writeIndexSoon();

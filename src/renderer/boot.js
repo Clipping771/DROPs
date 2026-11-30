@@ -313,7 +313,9 @@ async function init() {
     setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]);
     persistOpts();
   });
-  t.addEventListener('blur', () => setTimeout(closePop, 150));
+  t.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement !== t) closePop();
+  }, 150));
   t.addEventListener('paste', (e) => {
     const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
     if (files.length) { e.preventDefault(); files.forEach(addImageFile); }

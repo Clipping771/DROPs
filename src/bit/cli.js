@@ -18,6 +18,8 @@ function runStatus(rootDir = process.cwd()) {
     `Approvers: ${Array.isArray(s.approvers) ? s.approvers.join(', ') : '(invalid)'}`,
     `Waiting proposals: ${s.waitingProposals}`,
   ];
+  lines.push(`Worker: ${s.worker.status}`);
+  if (s.handover) lines.push(s.handover.accepted ? `Handover accepted at revision ${s.handover.revision}` : s.handover.reason);
   if (s.memorySummary) {
     lines.push(`Memory: ${s.memorySummary.fixRecords} records, today fixes=${s.memorySummary.daily.fixesApplied}, proposals=${s.memorySummary.daily.proposalsCreated}`);
   }
@@ -43,6 +45,63 @@ if (require.main === module) {
     }).catch((e) => {
       console.error(e.message);
       process.exit(1);
+    });
+  } else if (cmd === 'worker') {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    require('./worker').runWorker(process.cwd(), controller.signal).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    }).finally(() => {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+    });
+  } else if (cmd === 'worker-status') {
+    console.log(JSON.stringify(require('./worker').readWorkerStatus(process.cwd()), null, 2));
+  } else if (cmd === 'sqlite-backup' || cmd === 'sqlite-restore-drill') {
+    const { backupSqlite, drillSqliteRestore } = require('./sqlite-recovery');
+    const run = cmd === 'sqlite-backup' ? backupSqlite : drillSqliteRestore;
+    run(process.cwd(), process.argv[3]).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (cmd === 'incidents') {
+    console.log(JSON.stringify(require('./incident-maintenance').listIncidents(process.cwd()), null, 2));
+  } else if (cmd === 'accept-handover') {
+    require('./handover').acceptHandover(process.cwd()).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (cmd === 'open-pr') {
+    try {
+      const result = require('./incident-publish').openIncidentPr(process.cwd(), process.argv[3]);
+      console.log(JSON.stringify(result, null, 2));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  } else if (cmd === 'deploy-check') {
+    require('./incident-maintenance').checkDeployment(process.cwd(), process.argv[3], process.argv[4]).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+      if (result.status !== 'healthy') process.exitCode = 1;
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (cmd === 'maintain') {
+    const approvedBy = process.argv[3];
+    wake({ rootDir: process.cwd(), trigger: 'maintenance', approvedBy, retryIncidentId: process.argv[4] }).then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+      if (result.reason || !result.incidents || result.incidents.some((incident) => ['blocked', 'interrupted'].includes(incident.status))) process.exitCode = 1;
+    }).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
     });
   } else if (cmd === 'doctor') {
     const doc = runBitDoctor(process.cwd());
@@ -71,10 +130,16 @@ if (require.main === module) {
     }
     process.exit(0);
   } else if (cmd === 'kill') {
-    const killFile = path.join(process.cwd(), '.bit', 'KILL');
+    const root = process.cwd();
+    const { valid, errors, config } = require('./config').loadConfig(root);
+    if (!valid) {
+      console.error(errors.join('; '));
+      process.exit(1);
+    }
+    const killFile = path.resolve(root, config.killSwitchFile);
     fs.mkdirSync(path.dirname(killFile), { recursive: true });
     fs.writeFileSync(killFile, `Killed via CLI at ${new Date().toISOString()}\n`, 'utf8');
-    console.log('Bit kill-switch activated (.bit/KILL).');
+    console.log(`Bit kill-switch activated (${config.killSwitchFile}).`);
     process.exit(0);
   } else if (cmd === 'install') {
     const approved = process.argv.includes('--approved');

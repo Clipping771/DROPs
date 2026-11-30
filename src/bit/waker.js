@@ -3,16 +3,17 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 
 const DEFAULT_STALE_MS = 30 * 60 * 1000;
 
 function isPidAlive(pid) {
-  if (!pid || typeof pid !== 'number' || pid <= 0) return false;
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error.code === 'EPERM';
   }
 }
 
@@ -28,35 +29,50 @@ function acquireLock(lockPath, opts = {}) {
   const now = opts.now ?? Date.now();
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
 
+  const denied = { acquired: false, reclaimedStale: false, reason: 'already running' };
+  const candidate = `${lockPath}.${pid}.${randomUUID()}.tmp`;
+  fs.writeFileSync(candidate, JSON.stringify({ pid, startedAt: now }), { flag: 'wx', mode: 0o600 });
   const tryCreate = () => {
-    const fd = fs.openSync(lockPath, 'wx');
     try {
-      fs.writeFileSync(fd, JSON.stringify({ pid, startedAt: now, heartbeatAt: now }), 'utf8');
-    } finally {
-      fs.closeSync(fd);
+      fs.linkSync(candidate, lockPath);
+      return true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      return false;
     }
+  };
+  const canReclaim = () => {
+    let existing;
+    try {
+      existing = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    const lastSeen = existing?.heartbeatAt || existing?.startedAt || fs.statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
+    return lastSeen !== undefined && now - lastSeen > staleMs && !isPidAlive(existing?.pid);
   };
 
   try {
-    tryCreate();
-    return { acquired: true, reclaimedStale: false };
-  } catch (e) {
-    if (e?.code !== 'EEXIST') throw e;
-    let existing = null;
-    try { existing = JSON.parse(fs.readFileSync(lockPath, 'utf8')); } catch { /* corrupt lock */ }
-    const lastSeen = existing?.heartbeatAt || existing?.startedAt || 0;
-    const age = lastSeen ? now - lastSeen : staleMs + 1;
-    const alive = existing?.pid ? isPidAlive(existing.pid) : false;
-    if (age > staleMs && !alive) {
-      try { fs.unlinkSync(lockPath); } catch { /* raced */ }
-      try {
-        tryCreate();
-        return { acquired: true, reclaimedStale: true };
-      } catch {
-        return { acquired: false, reclaimedStale: false, reason: 'already running' };
-      }
+    if (tryCreate()) return { acquired: true, reclaimedStale: false };
+    if (!canReclaim()) return denied;
+    const reclaimPath = `${lockPath}.reclaim`;
+    try {
+      fs.mkdirSync(reclaimPath);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      return denied;
     }
-    return { acquired: false, reclaimedStale: false, reason: 'already running' };
+    // Re-read under the reclaim guard so a second contender cannot unlink a replacement.
+    try {
+      if (!canReclaim()) return denied;
+      fs.unlinkSync(lockPath);
+      return tryCreate() ? { acquired: true, reclaimedStale: true } : denied;
+    } finally {
+      fs.rmdirSync(reclaimPath);
+    }
+  } finally {
+    fs.unlinkSync(candidate);
   }
 }
 
@@ -67,7 +83,7 @@ function startLockHeartbeat(lockPath, intervalMs = 5000) {
       const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
       if (cur && cur.pid === process.pid) {
         cur.heartbeatAt = Date.now();
-        fs.writeFileSync(lockPath, JSON.stringify(cur), 'utf8');
+        require('./reliability').atomicWriteFile(lockPath, JSON.stringify(cur));
       }
     } catch { /* ignore */ }
   }, Math.max(200, intervalMs));

@@ -275,3 +275,13 @@ test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of n
   assert.match(ciWf, /OpenInputDesktop/);
   assert.match(ciWf, /GetForegroundWindow/);
 });
+
+test('tagged releases run the reusable CI before building publishable artifacts', () => {
+  const workflows = path.join(__dirname, '..', '.github', 'workflows');
+  const ci = fs.readFileSync(path.join(workflows, 'ci.yml'), 'utf8');
+  const release = fs.readFileSync(path.join(workflows, 'release.yml'), 'utf8');
+  assert.match(ci, /on:\s+workflow_call:/);
+  assert.match(release, /quality:\s+uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.match(release, /build:\s+needs: quality/);
+  assert.match(release, /release:\s+needs: build/);
+});

@@ -184,7 +184,7 @@ class McpManager {
   async sync(configs = {}) {
     const wanted = new Map(Object.entries(configs).filter(([, c]) => c && !c.disabled));
     for (const [name, s] of this.servers) {
-      if (!wanted.has(name) || JSON.stringify(wanted.get(name)) !== JSON.stringify(s.config)) { await this.disconnect(name); }
+      if (s.status === 'error' || !wanted.has(name) || JSON.stringify(wanted.get(name)) !== JSON.stringify(s.config)) { await this.disconnect(name); }
     }
     await Promise.all([...wanted].map(([name, cfg]) => (this.servers.has(name) ? null : this.connect(name, cfg))));
     return this.status();

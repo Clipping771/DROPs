@@ -107,6 +107,15 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     await win.click(`#stageTabs button[data-seg="${st}"]`);
     assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
   }
+  await win.focus('#browserBody-tab');
+  await win.keyboard.press('ArrowRight');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'mapBody-tab');
+  assert.equal(await win.getAttribute('#mapBody-tab', 'aria-selected'), 'true');
+  assert.equal(await win.getAttribute('#browserBody-tab', 'tabindex'), '-1');
+  await win.keyboard.press('End');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'changesBody-tab');
+  await win.keyboard.press('Home');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
   await win.click('#moreMenuBtn');
   await win.click('#inspToggle');
   await win.waitForSelector('#inspTabs', { state: 'visible' });
@@ -788,4 +797,62 @@ test('one-click Enable Bit button in top titlebar arms while busy and activates 
   await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 5000 });
   assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
   assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
+});
+
+test('Bit Incidents renders before and after evidence and rejects a changed patch', async () => {
+  const proj = path.join(tmp, 'proj-bit-evidence');
+  const id = 'a'.repeat(64);
+  const ledger = path.join(proj, '.bit', 'incidents');
+  const patchDir = path.join(ledger, id);
+  fs.mkdirSync(patchDir, { recursive: true });
+  fs.mkdirSync(path.join(proj, 'src', 'bit'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'src', 'bit', 'index.js'), '');
+  const cfg = JSON.parse(fs.readFileSync(path.join(root, 'bit.config.json'), 'utf8'));
+  cfg.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test' };
+  cfg.host.testCommand = 'node --test';
+  cfg.drops.cliPath = 'drops';
+  cfg.wakeOnAppStart = false;
+  fs.writeFileSync(path.join(proj, 'bit.config.json'), JSON.stringify(cfg));
+  const patch = 'diff --git a/app.js b/app.js\n-500\n+200\n';
+  fs.writeFileSync(path.join(patchDir, 'fix.patch'), patch);
+  fs.writeFileSync(path.join(ledger, id + '.json'), JSON.stringify({
+    id, status: 'verified', occurrences: 3, attempts: 1, finding: { summary: 'HTTP 500 on /health' },
+    patch: `.bit/incidents/${id}/fix.patch`,
+    patchSha256: require('node:crypto').createHash('sha256').update(patch).digest('hex'),
+    review: { title: 'Fix health endpoint', body: 'Local evidence' },
+    pullRequest: { number: 7, repository: 'example/fixture' },
+    checks: {
+      before: { passed: 0, failed: 1, exitCode: 1, excerpt: 'Received 500' },
+      after: { passed: 1, failed: 0, exitCode: 0, excerpt: 'Received 200' },
+    },
+  }));
+  await win.evaluate(async (project) => {
+    await window.drops.setSettings({ recentProjects: [project] });
+    await setProject(project);
+    await Panels.refreshGit();
+    document.body.classList.remove('is-home');
+    Panels.renderBitTopBtn();
+  }, proj);
+  await win.locator('#bitTopBtn').click();
+  const dialog = win.getByRole('dialog', { name: 'Bit Maintainer' });
+  await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole('heading', { name: 'HTTP 500 on /health' }).waitFor({ timeout: 5000 });
+  assert.equal(await dialog.getByText('Verified', { exact: true }).count(), 1);
+  assert.equal(await dialog.getByRole('link', { name: 'Open draft PR #7' }).getAttribute('href'),
+    'https://github.com/example/fixture/pull/7');
+  await dialog.getByText('Before the fix', { exact: true }).click();
+  await dialog.getByText('After the fix', { exact: true }).click();
+  await dialog.getByText('Received 500', { exact: true }).waitFor();
+  await dialog.getByText('Received 200', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'View patch' }).click();
+  await dialog.locator('.bit-inc-patch').waitFor({ state: 'visible' });
+  assert.equal(await dialog.locator('.bit-inc-patch').textContent(), patch);
+  assert.equal(await dialog.getByRole('button', { name: 'Copy PR summary' }).count(), 1);
+  await dialog.getByRole('button', { name: 'Hide patch' }).click();
+  fs.appendFileSync(path.join(patchDir, 'fix.patch'), 'changed');
+  await dialog.getByRole('button', { name: 'View patch' }).click();
+  await dialog.getByText('The patch does not match the verified version.').waitFor();
+  assert.equal(await dialog.locator('.bit-inc-patch').isVisible(), false);
+  await win.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
 });

@@ -775,3 +775,39 @@ test('OpenRouter costOf & Python verification guard tuning', () => {
   assert.strictEqual(guards.isVerificationCommand('python -c "assert 1 == 1"'), true);
   assert.strictEqual(guards.isVerificationCommand('python -c "from cart import Cart; print(Cart())"', [], ['cart.py']), true);
 });
+
+test('MCP sync retries an unchanged failed connection', async (t) => {
+  const { McpManager } = require('../src/main/mcp');
+  const manager = new McpManager();
+  let attempts = 0;
+  t.mock.method(manager, 'connect', async (name, config) => {
+    manager.servers.set(name, { name, config, client: null, tools: [], status: ++attempts === 1 ? 'error' : 'connected' });
+  });
+  const config = { fixture: { command: 'fixture' } };
+  assert.equal((await manager.sync(config))[0].status, 'error');
+  assert.equal((await manager.sync(config))[0].status, 'connected');
+  assert.equal(attempts, 2);
+});
+
+test('LSP reaps the failed process before a retry', async (t) => {
+  const { LspClient } = require('../src/main/lsp');
+  const childProcesses = [];
+  const client = new LspClient(os.tmpdir(), { cmd: process.execPath }, { cmd: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] });
+  t.after(() => childProcesses.forEach((child) => child.kill()));
+  t.mock.method(client, 'request', async (method) => {
+    if (method === 'initialize') childProcesses.push(client.proc);
+    throw new Error('Simulated initialization failure');
+  });
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(client.ensureStarted(), /Simulated initialization failure/);
+    assert.ok(childProcesses[i].exitCode !== null || childProcesses[i].signalCode !== null);
+  }
+});
+
+test('a cost cap rejects an unpriced provider before attempting a request', async () => {
+  const { callModel } = require('../src/main/providers');
+  await assert.rejects(callModel({
+    model: 'openrouter:audit-model-without-pricing',
+    deps: { getSettings: () => ({ maxCostPerTask: 1 }) },
+  }), /Cost budget cannot be enforced because pricing/);
+});

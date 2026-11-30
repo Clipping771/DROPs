@@ -686,6 +686,9 @@ async function callModel(opts) {
 
 async function callOne(opts) {
   const st = opts.deps?.getSettings?.() || {};
+  if (st.maxCostPerTask > 0 && costOf(opts.model, {}) === null) {
+    throw Object.assign(new Error(`Cost budget cannot be enforced because pricing for ${opts.model} is unknown.`), { status: 400 });
+  }
   // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
   const innerRetryBudgetMs = opts._allowInnerRetry ? (opts.maxRetryBudgetMs ?? st.retryBudgetMs) : 0;
   if (providerOf(opts.model) === 'oai') {

@@ -46,6 +46,11 @@ test('Phase 4 adapter: parses success JSON, rejects non-zero exit, invalid JSON 
     assert.equal(r2.ok, false);
     assert.equal(r2.status, 'failed');
 
+    // A retry must not read a result left behind by an earlier invocation.
+    fs.writeFileSync(path.join(dir, 'p1', 'drops-out.json'), '{"status":"refused","error":"stale"}');
+    const fresh = await invokeDrops({ cliPath: okCli, proposalDir: path.join(dir, 'p1'), worktreeDir: wt, inputPayload: {} });
+    assert.equal(fresh.output.summary, 'ok');
+
     // 3. Invalid JSON with exit 0
     const badJsonCli = path.join(dir, 'bad-json.js');
     fs.writeFileSync(badJsonCli, 'console.log("not json");');
@@ -325,4 +330,36 @@ test('Phase 7 installer: installBitIntoProject requires explicit approval and in
     assert.equal(st.configValid, true);
     assert.equal(st.state, BIT_STATES.SLEEPING);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('Bit applies a verified template to Git without overwriting current work', async (t) => {
+  const { git } = require('../../src/bit/rollback');
+  async function run(withUserEdit) {
+    const root = tmpDir();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.cpSync(path.resolve(__dirname, 'fixture-app'), root, { recursive: true });
+    writeBaseConfig(root, { host: { testCommand: 'node --test app.test.js', logFiles: [], branchPrefix: 'bit/' } });
+    fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+    const app = path.join(root, 'src/app.js');
+    const fixed = fs.readFileSync(app, 'utf8');
+    const broken = fixed.replace('./lib/helpers', './wrong/helpers');
+    fs.writeFileSync(app, broken);
+    git(root, ['init']);
+    git(root, ['add', '.']);
+    git(root, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'Baseline']);
+    const userText = '// User edit\n' + broken;
+    if (withUserEdit) fs.writeFileSync(app, userText);
+    fs.appendFileSync(path.join(root, 'app.test.js'), '\n// Unrelated working tree edit\n');
+    const result = await wake({
+      rootDir: root,
+      testOutput: "Error: Cannot find module './wrong/helpers'",
+      approvedBy: 'owner',
+    });
+    assert.equal(result.proposals[0].status, withUserEdit ? 'rolled-back' : 'applied', fs.readFileSync(path.join(root, '.bit/logs/bit-audit.jsonl'), 'utf8'));
+    assert.equal(fs.readFileSync(app, 'utf8'), withUserEdit ? userText : fixed);
+    assert.match(fs.readFileSync(path.join(root, 'app.test.js'), 'utf8'), /Unrelated working tree edit/);
+  }
+  await run(false);
+  await run(true);
 });

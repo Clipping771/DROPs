@@ -318,27 +318,31 @@ test('TEST 8: Explicitly cancel a task -> only the targeted task is cancelled', 
 });
 
 test('TEST 9: Idempotency keys prevent duplicate execution', async () => {
-  const manager = new TaskManager({
-    getAgent: () => createFakeAgent('idem'),
-    sendEvent: () => {},
-  });
+  let calls = 0;
+  const manager = new TaskManager({ getAgent: () => ({ data: {}, send: async () => { calls++; } }) });
+  const params = { session_id: 'idem', workspace_id: os.tmpdir(), prompt: 'Read project status', idempotency_key: 'retry-key' };
+  const first = await manager.submitTask(params);
+  await manager.activeTasks.get(first.task.task_id)?.promise;
+  const second = await manager.submitTask(params);
+  await manager.activeTasks.get(second.task.task_id)?.promise;
+  assert.equal(first.task.task_id, second.task.task_id);
+  assert.equal(calls, 1);
+});
 
-  const task1 = manager.createTask({
-    session_id: 'idem',
-    workspace_id: os.tmpdir(),
-    prompt: 'Deploy app',
-    idempotency_key: 'deploy-v1-unique',
-  });
-
-  const task2 = manager.createTask({
-    session_id: 'idem',
-    workspace_id: os.tmpdir(),
-    prompt: 'Deploy app duplicate',
-    idempotency_key: 'deploy-v1-unique',
-  });
-
-  // Same task ID returned, avoiding duplicate task creation
-  assert.equal(task1.task_id, task2.task_id);
+test('a provider failure recorded by the agent marks the task failed', async (t) => {
+  const providers = require('../src/main/providers');
+  const { AgentSession } = require('../src/main/agent');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-task-error-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = require('../src/main/store').newSession(root, {});
+  const agent = new AgentSession(data, { getSettings: () => ({}), getApiKey: () => null, save: () => {}, send: () => {} });
+  t.after(() => agent.dispose());
+  t.mock.method(providers, 'callModel', async () => { throw Object.assign(new Error('Synthetic provider failure'), { status: 400 }); });
+  const manager = new TaskManager({ getAgent: () => agent });
+  const { task } = await manager.submitTask({ session_id: data.id, workspace_id: root, prompt: 'Read project status', opts: { mode: 'review', model: 'claude-opus-5-5' } });
+  await manager.activeTasks.get(task.task_id)?.promise;
+  assert.equal(task.status, STATUS.FAILED);
+  assert.match(task.error_info, /Synthetic provider failure/);
 });
 
 test('TEST 6: Disconnect frontend while task is running -> backend execution continues to completion', async () => {

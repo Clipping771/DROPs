@@ -487,6 +487,8 @@ function createBitController(ctx) {
       return {
         installed: true,
         status: st,
+        maintenanceEnabled: Boolean(cfg.maintenance),
+        incidents: cfg.maintenance ? require('../bit/incident-maintenance').listIncidents(p) : [],
         budget: cfg.budget || {},
         verifySteps: cfg.verify?.steps || [],
         dashboard: require('../bit/notifier').buildBitDashboard(p),
@@ -499,6 +501,26 @@ function createBitController(ctx) {
         radar: fs.existsSync(radarPath) ? JSON.parse(fs.readFileSync(radarPath, 'utf8')) : null,
       };
     } catch (e) { return { installed: false, error: e.message }; }
+  });
+  handle('bit:incidentPatch', (root, id) => {
+    try {
+      const p = projectRoot(getCurrentProject());
+      if (projectRoot(root) !== p || typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) {
+        throw new Error('Select the project and a valid incident.');
+      }
+      const incident = require('../bit/incident-maintenance').listIncidents(p).find((item) => item.id === id);
+      if (incident?.status !== 'verified') throw new Error('There is no verified patch for this incident.');
+      const file = path.join(p, '.bit', 'incidents', id, 'fix.patch');
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024 || !require('./tools').isInsideRealRoot(p, file)) {
+        throw new Error('The patch is outside the project or exceeds the size limit.');
+      }
+      const patch = fs.readFileSync(file, 'utf8');
+      if (require('node:crypto').createHash('sha256').update(patch).digest('hex') !== incident.patchSha256) {
+        throw new Error('The patch does not match the verified version.');
+      }
+      return { ok: true, patch };
+    } catch (error) { return { ok: false, error: error.message }; }
   });
   handle('bit:unsuppress', (root, fingerprint) => {
     try {

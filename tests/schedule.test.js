@@ -94,3 +94,20 @@ test('schedule tool: creating asks the user even in full auto; denied means noth
   assert.match(yes.r[1], /Morning tests" weekdays at 09:00/);
   assert.equal(store.length, 1);
 });
+
+test('scheduler skips a due job deleted while another job is running', async () => {
+  let jobs = ['first', 'second'].map((id) => ({ id, repeat: 'once', at: 100, nextRun: 100, enabled: true }));
+  const started = [];
+  const scheduler = new Scheduler({
+    now: () => 200,
+    list: () => structuredClone(jobs),
+    save: (list) => { jobs = list; },
+    run: async ({ id }) => {
+      started.push(id);
+      if (id === 'first') jobs = jobs.filter((job) => job.id !== 'second');
+    },
+  });
+  await scheduler.tick();
+  assert.deepEqual(started, ['first']);
+  assert.equal(jobs[0].enabled, false);
+});

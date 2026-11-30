@@ -190,9 +190,11 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       r.output = shell.redact(r.output || '').text;
       const out = shell.redact(shell.stripAnsi(r.output || '')).text;
       const found = !expect || out.includes(expect);
-      passed = r.code === 0 && found;
-      detail = `exit ${r.code}${expect ? `, expected text ${found ? 'found' : 'NOT found'}` : ''}\n${out.trim().slice(-1500)}`;
-      if (run.verify && guards.isVerificationCommand(cmd, run.verify, [...(run.editedFiles || [])])) { run.verifiedAfterEdit = true; run.lastVerify = r.code === 0 ? 'pass' : 'fail'; }
+      const emptySuite = /^\s*(?:(?:#|ℹ) (?:tests|pass)|Tests:)\s+0(?:\s|$)/m.test(out)
+        || /^\s*(?:no tests (?:found|ran|collected)\b|collected 0 items\b)/im.test(out);
+      passed = r.code === 0 && found && !emptySuite;
+      detail = `exit ${r.code}${emptySuite ? ', no passing tests' : ''}${expect ? `, expected text ${found ? 'found' : 'NOT found'}` : ''}\n${out.trim().slice(-1500)}`;
+      if (run.verify && guards.isVerificationCommand(cmd, run.verify, [...(run.editedFiles || [])])) { run.verifiedAfterEdit = true; run.lastVerify = passed ? 'pass' : 'fail'; }
     } else if (c.kind === 'browser') {
       const steps = Array.isArray(c.steps) ? c.steps.slice(0, 25) : [];
       check = `${steps.length} browser step(s)`;

@@ -1320,15 +1320,18 @@ function onEvent(ev) {
       v.lastError = true;
       if (cur) Panels.renderStatus();
       const e = h('div', 'err-card');
+      e.setAttribute('role', 'status');
       const row = h('div', 'err-card-row');
       row.innerHTML = icon('alert');
       row.append(h('span', 'grow err-summary', friendlyErrorSummary(ev.message)));
       const detailsBtn = h('button', 'ui-text-btn err-details-btn', 'Show details');
       detailsBtn.type = 'button';
+      detailsBtn.setAttribute('aria-expanded', 'false');
       const rawPre = h('pre', 'err-raw t-mono', ev.message || '');
       rawPre.hidden = true;
       detailsBtn.onclick = () => {
         rawPre.hidden = !rawPre.hidden;
+        detailsBtn.setAttribute('aria-expanded', String(!rawPre.hidden));
         detailsBtn.textContent = rawPre.hidden ? 'Show details' : 'Hide details';
       };
       row.appendChild(detailsBtn);

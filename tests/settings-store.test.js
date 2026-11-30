@@ -52,3 +52,20 @@ test('store refuses to save new keys when secure local storage is unavailable', 
   await assert.rejects(store.setSettingsAsync({ apiKey: 'synthetic-test-key' }), /secure storage is unavailable/);
   assert.equal(store.getSettings().plainKeysSaved, false);
 });
+
+test('desktop sessions and blobs have owner-only permissions', { skip: process.platform === 'win32' }, () => {
+  const store = require('../src/main/store');
+  const brand = require('../src/main/brand');
+  const session = store.newSession(tmp, {});
+  session.messages.push({ role: 'assistant', content: [{ type: 'tool_result', content: 'fixture'.repeat(700) }] });
+  store.saveSession(session);
+  const root = brand.appDataDir();
+  const sessions = path.join(root, 'sessions');
+  const blobs = path.join(sessions, 'blobs');
+  for (const folder of [sessions, blobs]) {
+    assert.equal(fs.statSync(folder).mode & 0o777, 0o700);
+  }
+  assert.equal(fs.statSync(path.join(sessions, `${session.id}.json`)).mode & 0o777, 0o600);
+  assert.ok(fs.readdirSync(blobs).some((name) => name.endsWith('.txt')));
+  for (const name of fs.readdirSync(blobs)) assert.equal(fs.statSync(path.join(blobs, name)).mode & 0o777, 0o600);
+});

@@ -74,6 +74,7 @@
     "files": [
       "src/**/*",
       "!src/renderer/gallery.html",
+      "bit.config.json",
       "node_modules/**/*",
       "package.json"
     ],

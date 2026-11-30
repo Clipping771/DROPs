@@ -9,7 +9,7 @@ const TOP_KEYS = new Set([
   'wakeOnLogError', 'passTimeoutMinutes', 'model', 'drops', 'host',
   'allowedActions', 'forbiddenActions', 'approvalRequiredFor',
   'budget', 'circuitBreaker', 'memory', 'logging', 'killSwitchFile',
-  'verify', 'trust', 'dryRunDays', 'installedAt', 'plugins', 'webhook', 'notifications',
+  'verify', 'maintenance', 'trust', 'dryRunDays', 'installedAt', 'plugins', 'webhook', 'notifications',
 ]);
 
 const NESTED_KEYS = {
@@ -57,7 +57,7 @@ function validateConfig(raw) {
     errors.push('approvers must contain only non-empty strings');
   }
 
-  if (typeof cfg.wakeIntervalMinutes !== 'number' || cfg.wakeIntervalMinutes < 15) {
+  if (!Number.isFinite(cfg.wakeIntervalMinutes) || cfg.wakeIntervalMinutes < 15) {
     errors.push('wakeIntervalMinutes must be a number >= 15');
   }
   if (typeof cfg.passTimeoutMinutes !== 'number' || cfg.passTimeoutMinutes <= 0) {
@@ -107,6 +107,50 @@ function validateConfig(raw) {
 
   if (cfg.drops?.cliPath === 'TODO-CONFIRM') {
     reportOnlyReasons.push('drops.cliPath is TODO-CONFIRM (report-only)');
+  }
+
+  if ('maintenance' in cfg) {
+    checkKeys(cfg.maintenance, new Set(['reproCommand', 'smokeCommand', 'healthUrl', 'github', 'monitorHealth', 'watchDeployment', 'requireHandover']), 'maintenance', errors);
+    for (const key of ['reproCommand', 'smokeCommand']) {
+      if (typeof cfg.maintenance?.[key] !== 'string' || !cfg.maintenance[key].trim()) {
+        errors.push(`maintenance.${key} must be a non-empty command`);
+      }
+    }
+    if (cfg.maintenance?.healthUrl !== undefined) {
+      try {
+        const url = new URL(cfg.maintenance.healthUrl);
+        if (url.username || url.password || url.hash || url.search ||
+          (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname)))) {
+          throw new Error('Invalid URL');
+        }
+      } catch { errors.push('maintenance.healthUrl must be HTTPS or an HTTP loopback fixture URL, with no credentials, query, or fragment'); }
+    }
+    if (cfg.maintenance?.requireHandover !== undefined && typeof cfg.maintenance.requireHandover !== 'boolean') {
+      errors.push('maintenance.requireHandover must be a boolean');
+    }
+    if (cfg.maintenance?.monitorHealth !== undefined &&
+        (typeof cfg.maintenance.monitorHealth !== 'boolean' || (cfg.maintenance.monitorHealth && !cfg.maintenance.healthUrl))) {
+      errors.push('maintenance.monitorHealth must be a boolean and requires maintenance.healthUrl when enabled');
+    }
+    if (cfg.maintenance?.watchDeployment !== undefined && typeof cfg.maintenance.watchDeployment !== 'boolean') {
+      errors.push('maintenance.watchDeployment must be a boolean');
+    }
+    if (cfg.maintenance?.github !== undefined) {
+      const github = cfg.maintenance.github;
+      checkKeys(github, new Set(['repository', 'base']), 'maintenance.github', errors);
+      if (typeof github?.repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(github.repository)) {
+        errors.push('maintenance.github.repository must be an owner/repository name');
+      }
+      if (typeof github?.base !== 'string' || !github.base.trim() || github.base.startsWith('-')) {
+        errors.push('maintenance.github.base must be a Git branch name');
+      }
+    }
+    if (typeof testCmd !== 'string' || !testCmd.trim() || testCmd === 'TODO-CONFIRM') {
+      errors.push('Maintenance needs host.testCommand');
+    }
+    if (typeof cfg.drops?.cliPath !== 'string' || !cfg.drops.cliPath.trim() || cfg.drops.cliPath === 'TODO-CONFIRM') {
+      errors.push('Maintenance needs drops.cliPath');
+    }
   }
 
   if (typeof cfg.killSwitchFile !== 'string' || !cfg.killSwitchFile.trim()) {

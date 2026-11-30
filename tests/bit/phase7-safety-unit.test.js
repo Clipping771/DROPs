@@ -126,7 +126,14 @@ test('integration 23: chaos recoverIncompleteWorktrees cleans leftover worktrees
     execFileSync('git', ['commit', '-m', 'init'], { cwd: gitDir, stdio: 'ignore' });
     const wtRoot = path.join(gitDir, '.bit', 'worktrees');
     createWorktree(gitDir, 'bit/crash1', path.join(wtRoot, 'crash1'));
+    const unrelated = path.join(wtRoot, 'user-data');
+    fs.mkdirSync(unrelated);
+    fs.writeFileSync(path.join(unrelated, 'notes.txt'), 'keep');
+    const userTree = path.join(wtRoot, 'user-work');
+    createWorktree(gitDir, 'feature/user-work', userTree);
     const rec = recoverIncompleteWorktrees(gitDir, wtRoot);
+    assert.equal(fs.readFileSync(path.join(unrelated, 'notes.txt'), 'utf8'), 'keep');
+    assert.ok(fs.existsSync(userTree));
     assert.deepEqual(rec, ['crash1']);
     assert.equal(fs.existsSync(path.join(wtRoot, 'crash1')), false);
   } finally { fs.rmSync(gitDir, { recursive: true, force: true }); }
