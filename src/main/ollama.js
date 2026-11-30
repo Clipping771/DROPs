@@ -209,13 +209,13 @@ function postNoTimeout(url, payload, signal) {
   });
 }
 
-async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, firstTokenTimeoutMs, streamStallMs }) {
+async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs }) {
   const baseUrl = fixUrl(rawUrl);
   const actualCtx = effectiveCtx(model, numCtx);
   const think = mapEffortToThink(model, effort);
   const body = {
     model: bare(model), stream: true, messages: toMessages(system, messages),
-    options: { num_ctx: actualCtx },
+    options: { num_ctx: actualCtx, ...(maxOutputTokens ? { num_predict: maxOutputTokens } : {}) },
     ...(think !== undefined ? { think } : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
   };

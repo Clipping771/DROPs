@@ -25,8 +25,9 @@ const Editor = (() => {
     if (monacoP) return monacoP;
     monacoP = new Promise((resolve, reject) => {
       window.MonacoEnvironment = { getWorker: () => new Worker('monaco-worker.js') };
-      window.require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
-      window.require(['vs/editor/editor.main'], () => {
+      const loader = /** @type {MonacoLoader} */ (/** @type {unknown} */ (window.require));
+      loader.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      loader(['vs/editor/editor.main'], () => {
         monaco = window.monaco;
         monaco.editor.defineTheme('drops-dark', {
           base: 'vs-dark',

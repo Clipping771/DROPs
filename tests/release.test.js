@@ -246,16 +246,19 @@ test('release workflow & smoke-packaged: release.yml is valid and smoke-packaged
 test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of npm test with zero duplicates or omissions', () => {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const extractTests = (cmd) => String(cmd || '').match(/tests\/[a-z0-9-]+\.test\.js/gi) || [];
+  const extractTests = (cmd) => String(cmd || '').match(/tests\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.test\.js/gi) || [];
 
   const allTests = extractTests(pkg.scripts?.test);
   const ciTests = extractTests(pkg.scripts?.['test:ci']);
   const electronTests = extractTests(pkg.scripts?.['test:electron']);
   const desktopTests = extractTests(pkg.scripts?.['test:desktop']);
 
-  assert.equal(allTests.length, 48, 'npm test must keep all 48 test files');
+  const uiTests = extractTests(pkg.scripts?.['test:ui']);
+  const discovered = fs.readdirSync(path.join(root, 'tests'), { recursive: true })
+    .filter((file) => file.endsWith('.test.js') && !file.split(path.sep).includes('fixture-app'))
+    .map((file) => `tests/${file.split(path.sep).join('/')}`);
+  assert.deepEqual([...allTests, ...uiTests].sort(), discovered.sort(), 'Every test file must have exactly one primary runner');
   assert.equal(new Set(allTests).size, allTests.length, 'npm test must have zero duplicate entries');
-  assert.equal(ciTests.length, 46, 'test:ci must cover the 46 non-Electron, non-desktop test files');
   assert.equal(new Set(ciTests).size, ciTests.length, 'test:ci must have zero duplicate entries');
   assert.deepEqual(electronTests, ['tests/app.test.js'], 'test:electron must run tests/app.test.js');
   assert.deepEqual(desktopTests, ['tests/desktop.test.js'], 'test:desktop must run tests/desktop.test.js');
@@ -266,6 +269,7 @@ test('CI test accounting: test:ci + test:electron + test:desktop cover 100% of n
   const ciWf = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ciWf, /npm run test:ci/);
   assert.match(ciWf, /npm run test:electron/);
+  assert.match(ciWf, /npm run test:ui/);
   assert.match(ciWf, /desktop-windows:/);
   assert.match(ciWf, /npm run test:desktop/);
   assert.match(ciWf, /OpenInputDesktop/);

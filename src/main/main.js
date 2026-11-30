@@ -103,8 +103,8 @@ const deps = {
 const schedule = require('./schedule');
 const scheduleList = () => (store.getSettings().schedules || []).map((s) => {
   try {
-    const norm = schedule.normalize(s, s);
-    return { ...norm, when: schedule.describe(norm) };
+    const norm = schedule.normalize(s, s, { allowDue: true });
+    return { ...norm, nextRun: Object.hasOwn(s, 'nextRun') ? s.nextRun : norm.nextRun, when: schedule.describe(norm) };
   } catch (e) {
     return { ...s, enabled: false, invalidReason: e.message, when: schedule.describe(s) };
   }
@@ -129,7 +129,7 @@ function deleteSchedule(id) {
 }
 /** Starts one scheduled task in a new session of its project. */
 async function runSchedule(raw) {
-  const s = schedule.normalize(raw, raw);
+  const s = schedule.normalize(raw, raw, { allowDue: true });
   if (!s.projectDir || !fs.existsSync(s.projectDir)) throw new Error('The project folder no longer exists.');
   const data = store.newSession(s.projectDir, {});
   data.title = `Scheduled: ${s.name}`; data.scheduleId = s.id;

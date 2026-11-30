@@ -182,7 +182,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });
 }
 
-async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, _client }) {
   // One quick retry, then fall back to another model instead of the SDK's long backoff.
   const ai = _client || GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
@@ -241,7 +241,7 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
         systemInstruction: system,
         ...(tools.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.input_schema })) }] } : {}),
         thinkingConfig: thinkingConfig(model, effort),
-        maxOutputTokens: 65536,
+        maxOutputTokens: Math.min(65536, maxOutputTokens),
         abortSignal: ac.signal,
       },
     });

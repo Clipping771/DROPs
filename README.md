@@ -11,6 +11,8 @@ node src/cli.js --help   # headless agent for scripts and CI
 npm run bench -- --model auto   # benchmark (needs an API key with quota)
 ```
 
+The CLI defaults to Ask mode. Actions requiring approval prompt in an interactive terminal and are denied in unattended runs. A CLI Docker sandbox has no network access unless you pass `--sandbox-network`.
+
 ## Models and cost
 - **Auto (cost-optimized):** each request starts on the cheapest tier that fits:
   - quick question → Haiku / Flash Lite

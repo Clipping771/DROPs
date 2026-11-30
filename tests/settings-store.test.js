@@ -37,3 +37,18 @@ test('store: rejects non-local http:// custom provider base URLs and allows http
   const okLocal = store.setSettings({ customBaseUrl: 'http://127.0.0.1:8080/v1' });
   assert.equal(okLocal.customBaseUrl, 'http://127.0.0.1:8080/v1');
 });
+
+
+test('store refuses to save new keys when secure local storage is unavailable', async (t) => {
+  const store = require('../src/main/store');
+  const oldAppData = process.env.APPDATA;
+  process.env.APPDATA = path.join(tmp, 'unavailable-keyring');
+  t.after(() => { process.env.APPDATA = oldAppData; });
+  const writeFile = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (typeof file === 'string' && path.basename(file) === '.key') throw new Error('Simulated key file failure');
+    return writeFile(file, ...args);
+  });
+  await assert.rejects(store.setSettingsAsync({ apiKey: 'synthetic-test-key' }), /secure storage is unavailable/);
+  assert.equal(store.getSettings().plainKeysSaved, false);
+});

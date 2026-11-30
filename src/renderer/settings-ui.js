@@ -416,6 +416,7 @@ window.SettingsUI = (() => {
     const testProvider = async (pid, input, status, extra = {}) => {
       const k = input?.value.trim();
       const prevHas = !!S.settings?.providers?.[pid]?.hasKey;
+      /** @type {{providerKeys?: Record<string, string>}} */
       const patch = { ...extra };
       if (k) patch.providerKeys = { [pid]: k };
       if (Object.keys(patch).length) S.settings = await api.setSettings(patch);

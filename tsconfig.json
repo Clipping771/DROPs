@@ -6,7 +6,9 @@
     "checkJs": true,
     "noEmit": true,
     "strict": false,
+    "strictBindCallApply": true,
+    "strictBuiltinIteratorReturn": true,
     "skipLibCheck": true
   },
-  "include": ["src/main/**/*.js", "bench/dashboard.js"]
+  "include": ["src/main/**/*.js", "src/bit/**/*.js", "src/cli.js", "src/renderer/**/*.js", "src/renderer/**/*.d.ts", "bench/dashboard.js"]
 }

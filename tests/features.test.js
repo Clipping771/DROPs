@@ -639,6 +639,40 @@ test('CLI: --jsonl and --resume parseArgs, initSessionData, and event streaming'
   }
 });
 
+test('CLI Ask mode requires approval and saves snapshots privately', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-cli-approval-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { parseArgs, runHeadless } = require('../src/cli');
+  const providers = require('../src/main/providers');
+  const save = path.join(dir, 'session.json');
+  const target = path.join(dir, 'note.txt');
+  const args = parseArgs(['-p', dir, '-m', 'claude-opus-5-5', '--save', save, 'Write a local note']);
+  assert.equal(args.mode, 'ask');
+
+  let calls = 0;
+  t.mock.method(providers, 'callModel', async () => {
+    const content = calls++ === 0
+      ? [{ type: 'tool_use', id: 'note', name: 'write_file', input: { path: 'note.txt', content: 'hello' } }]
+      : [{ type: 'text', text: 'Finished.' }];
+    return { content, model: 'fake', stop_reason: content[0].type === 'tool_use' ? 'tool_use' : 'end_turn', usage: {} };
+  });
+
+  await runHeadless(args);
+  assert.equal(fs.existsSync(target), false);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(save).mode & 0o777, 0o600);
+  assert.ok(Array.isArray(JSON.parse(fs.readFileSync(save, 'utf8')).messages));
+
+  calls = 0;
+  let approvals = 0;
+  await runHeadless(args, { approve: (request) => {
+    approvals++;
+    assert.equal(request.kind, 'edit');
+    return true;
+  } });
+  assert.equal(approvals, 1);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'hello');
+});
+
 test('LSP: JSON-RPC stdio client queries definition, references, hover, and diagnostics', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-lsp-'));
   const targetFile = path.join(dir, 'sample.ts');

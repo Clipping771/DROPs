@@ -31,7 +31,7 @@
   function DropletOrb({ size = 'hero', state = 'idle' } = {}) {
     const uid = ++orbUid;
     const isHero = size === 'hero';
-    const root = document.createElement('div');
+    const root = /** @type {HTMLDivElement & {setState(next: string): void}} */ (document.createElement('div'));
     root.className = `droplet-orb ${isHero ? 'is-hero' : 'is-mini'} state-${state}`;
 
     if (isHero) {
@@ -71,6 +71,7 @@
     return root;
   }
 
+  /** @param {{icon?: string, label?: string, onClick?: (event: MouseEvent) => void}} options */
   function IconButton({ icon, label, onClick } = {}) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -82,6 +83,7 @@
     return btn;
   }
 
+  /** @param {{text?: string, trailingIcon?: string, onClick?: (event: MouseEvent) => void}} options */
   function TextButton({ text, trailingIcon, onClick } = {}) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -98,6 +100,7 @@
     return btn;
   }
 
+  /** @param {{items?: Array<{id: string, label: string, icon?: string}>, activeId?: string, onChange?: (id: string) => void}} options */
   function SegmentedControl({ items = [], activeId, onChange } = {}) {
     const nav = document.createElement('div');
     nav.className = 'ui-seg';
@@ -142,6 +145,7 @@
     return row;
   }
 
+  /** @param {{name?: string, delta?: string, onClick?: (event: MouseEvent) => void}} options */
   function FileChip({ name = '', delta = '', onClick } = {}) {
     const btn = document.createElement('button');
     btn.type = 'button';

@@ -72,6 +72,30 @@ jobs:
           else
             node scripts/smoke-packaged.js --require-dist
           fi
+      - name: Require valid Windows installer signatures
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -File -Filter '*.exe')
+          if (!$installers.Count) { throw 'No Windows installers to verify' }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+            if ($signature.Status -ne 'Valid') {
+              throw "Invalid signature on $($installer.Name): $($signature.Status)"
+            }
+          }
+      - name: Require notarized macOS app
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifacts=()
+          while IFS= read -r artifact; do artifacts+=("$artifact"); done < <(find dist -type d -name '*.app' -prune)
+          test "${#artifacts[@]}" -gt 0
+          for artifact in "${artifacts[@]}"; do
+            codesign --verify --deep --strict "$artifact"
+            xcrun stapler validate "$artifact"
+          done
       - name: Upload build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -84,7 +108,7 @@ jobs:
             dist/*.zip
             dist/*.blockmap
             dist/latest*.yml
-          if-no-files-found: warn
+          if-no-files-found: error
 
   release:
     needs: build

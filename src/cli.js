@@ -18,11 +18,11 @@ Options:
   -p, --project <dir>     Project folder (default: current directory)
   -m, --model <id>        auto | claude-opus-5-5 | gemini-4-hydrogen | ollama:<name> … (default: auto)
   -e, --effort <level>    low | medium | high | xhigh | max (default: high)
-      --mode <mode>       plan | architect | review | code | auto-edit | yolo | ask (default: yolo). Destructive commands are always refused
-                          unless --allow-dangerous is given.
+      --mode <mode>       plan | architect | review | code | auto-edit | yolo | ask (default: ask). Approval requests require an interactive terminal.
       --allow-dangerous   Allow commands DROPs classifies as destructive (use only in throwaway environments)
       --sandbox [image]   Run shell commands inside a Docker container (default image node:22-bookworm)
-      --max-cost <usd>    Stop when this task has cost more than this
+      --sandbox-network   Allow network access inside the Docker sandbox
+      --max-cost <usd>    Stop after recorded cost reaches this amount (a request can exceed it)
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
       --fusion [m1,m2]    Cross-provider Fusion routing across families (explore → work → cross-family debug)
@@ -31,7 +31,7 @@ Options:
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
       --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
       --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
-      --max-tokens <n>    Stop when this task has used more than n tokens (0 = unlimited)
+      --max-tokens <n>    Limit generated tokens per request and stop at the recorded task budget (0 = unlimited)
       --timeout <sec>     Stop the run after <sec> seconds and clean up
       --mcp-config <file> JSON file with { "mcpServers": { ... } }
       --lang <code>       Language for explanations (e.g. bn for Bengali)
@@ -47,7 +47,7 @@ Exit codes: 0 done · 1 error · 2 finished but the last verification failed · 
 const SHIP_TASK = 'Run the full DROPs Ship workflow using the deterministic `ship_check` tool: (1) Call `ship_check` first to inspect git conflicts, `.drops/ship-policy.json` rules, and open GitHub PR/CI status. (2) Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch, and resolve any merge conflicts or conflict markers cleanly. (3) Fix every blocker and address policy warnings (update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally. (4) Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`), and fix any failing CI checks (`gh run view <id> --log-failed`) until green. (5) Run `ship_check` again; if `Auto-Approve: YES`, run `gh pr review --approve`. Report the PR URL, CI status, and final `ship_check` verdict. Do not merge unless explicitly asked.';
 
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'yolo', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false };
+  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'ask', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -67,6 +67,7 @@ function parseArgs(argv) {
     else if (a === '--ship') { o.ship = true; o.autonomous = true; }
     else if (a === '--ship-check') o.shipCheck = true;
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
+    else if (a === '--sandbox-network') o.sandboxNetwork = true;
     else if (a === '--max-cost') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-cost'); process.exit(2); } o.maxCost = v; }
     else if (a === '--fallback') o.fallback = next();
     else if (a === '--fusion') {
@@ -135,7 +136,7 @@ function initSessionData(o) {
 }
 
 // Runs one task to completion. Used by the CLI and by the benchmark runner.
-async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ (() => {}), onEvent = null, signal = null } = {}) {
+async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ (() => {}), onEvent = null, signal = null, approve = null } = {}) {
   // Order: a key passed for this run (DROPS_*_API_KEY, or the older H2O_*_API_KEY) → the key saved in
   // DROPs Settings → the usual environment variable. The DROPS_ variables let scripts override a stale saved key or a stale
   // user-level GEMINI_API_KEY without touching either.
@@ -153,7 +154,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
     ollamaEnabled: true,
     ollamaUrl: process.env.OLLAMA_HOST ? (/^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : `http://${process.env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434',
-    ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: true,
+    ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: o.sandboxNetwork === true,
     responseLanguage: o.lang || 'en', explainMode: false, customInstructions: '',
     // Models to try, in order, when the chosen one is out of quota or credit (e.g. free models elsewhere).
     fallbackModels: (o.fallback || brand.env('FALLBACK_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
@@ -181,11 +182,13 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const data = initSessionData(o);
   const result = { errors: [], notices: [], tools: 0, toolErrors: 0, models: new Set(), stoppedByLimit: false };
   let agent;
+  const approvalSignal = new AbortController();
+  let approvals = Promise.resolve();
   const deps = {
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
     getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || brand.env(`${String(id).toUpperCase()}_API_KEY`) || store.getProviderKey(id); },
-    save: () => { if (o.save) { try { fs.writeFileSync(o.save, JSON.stringify(data)); } catch { /* ignore mid-run save error */ } } },
+    save: () => { if (o.save) { try { store.writeJson(o.save, data, { privateFile: true }); } catch { /* the final save reports failures */ } } },
     send: (_id, type, p) => {
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {
         onEvent({ type, ...(p || {}), ts: Date.now() });
@@ -200,9 +203,14 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
         case 'permission': {
           // Computer use needs a person watching: headless runs never get it.
           if (p.kind === 'computer') { print('notice', 'Computer use refused: nobody is here to approve it (headless).'); setImmediate(() => agent.respond(p.reqId, 'deny', 'Computer use needs a person to approve it; it is not available in headless runs.')); break; }
-          const allow = !p.dangerous || o.allowDangerous;
-          if (!allow) print('error', `Refused destructive command: ${p.input?.command} (${p.reason || 'dangerous'}). Use --allow-dangerous to permit.`);
-          setImmediate(() => agent.respond(p.reqId, allow ? 'allow' : 'deny', allow ? '' : 'Destructive commands are not allowed in headless mode. Find a safer way.'));
+          const canAsk = approve && (!p.dangerous || o.allowDangerous);
+          approvals = approvals.then(async () => {
+            if (!canAsk || approvalSignal.signal.aborted) return false;
+            return approve(p, approvalSignal.signal);
+          }).catch(() => false).then((allowed) => {
+            if (!allowed) print('notice', 'Permission denied. This action requires explicit approval.');
+            agent.respond(p.reqId, allowed ? 'allow' : 'deny', allowed ? '' : 'Explicit approval was not granted.');
+          });
           break;
         }
         case 'question': {
@@ -220,15 +228,16 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const t0 = Date.now();
   const timeoutMs = Number(o.timeoutMs) > 0 ? Number(o.timeoutMs) : (Number(o.timeout) > 0 ? Number(o.timeout) * 1000 : 0);
   let timedOut = false;
-  const onAbort = () => agent.stop();
+  const onAbort = () => { approvalSignal.abort(); agent.stop(); };
   signal?.addEventListener?.('abort', onAbort, { once: true });
-  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; agent.stop(); }, timeoutMs) : null;
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; onAbort(); }, timeoutMs) : null;
   try {
     if (!signal?.aborted) {
       // The guard state lives inside send(); read the outcome from the transcript afterwards.
-      await agent.send(o.task, { model: o.model, effort: o.effort, mode: o.modeExplicit ? o.mode : 'yolo' });
+      await agent.send(o.task, { model: o.model, effort: o.effort, mode: o.mode || 'ask' });
     }
   } finally {
+    approvalSignal.abort();
     if (timer) clearTimeout(timer);
     signal?.removeEventListener?.('abort', onAbort);
     await Promise.race([
@@ -276,8 +285,18 @@ async function main() {
   process.on('SIGINT', onSig);
   process.on('SIGTERM', onSig);
   try {
-    const r = await runHeadless(o, { print, onEvent, signal: sigController.signal });
-    if (o.save) fs.writeFileSync(o.save, JSON.stringify(r.session, null, 2));
+    const approve = process.stdin.isTTY && process.stderr.isTTY && !o.json && !o.jsonl && !o.quiet
+      ? async (request, promptSignal) => {
+        const rl = require('node:readline/promises').createInterface({ input: process.stdin, output: process.stderr });
+        const summary = require('node:util').stripVTControlCharacters(String(request.summary || request.kind)).replace(/[\r\n]/g, ' ');
+        try {
+          const answer = await rl.question(`\nAllow ${summary}? [y/N] `, { signal: promptSignal });
+          return /^y(?:es)?$/i.test(answer.trim());
+        } finally { rl.close(); }
+      }
+      : null;
+    const r = await runHeadless(o, { print, onEvent, signal: sigController.signal, approve });
+    if (o.save) store.writeJson(o.save, r.session, { pretty: true, privateFile: true });
     if (o.jsonl) {
       onEvent({ type: 'done', ok: r.ok, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, stoppedByLimit: r.stoppedByLimit, ts: Date.now() });
     } else if (o.json) {

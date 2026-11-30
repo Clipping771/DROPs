@@ -106,11 +106,25 @@ function readJsonWithBackup(file, fallback) {
   }
   return fallback;
 }
-function writeJson(file, data, { pretty = false, backup = false } = {}) {
+function writeJson(file, data, { pretty = false, backup = false, privateFile = false } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const text = pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data);
-  fs.writeFileSync(tmp, text, 'utf8');
+  const fd = fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
+  try {
+    try {
+      if (privateFile && !restrictFilePermissions(tmp, { force: true })) {
+        throw new Error('Could not restrict permissions on the session file.');
+      }
+      fs.writeFileSync(fd, text, 'utf8');
+      if (privateFile) fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* preserve the original error */ }
+    throw error;
+  }
   if (backup && fs.existsSync(file)) {
     try {
       const existing = fs.readFileSync(file, 'utf8');
@@ -325,13 +339,13 @@ function localEncKey() {
       return null;
     }
     key = k;
-  } catch { /* no local key: fall back to base64 below */ }
+  } catch { /* secure local key storage is unavailable */ }
   localKeyCache = { file: f, key };
   return key;
 }
 function encryptLocal(v) {
   const k = localEncKey();
-  if (!k) return 'raw:' + Buffer.from(v).toString('base64');
+  if (!k) throw new Error('API key was not saved because secure storage is unavailable.');
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', k, iv);
   const ct = Buffer.concat([c.update(String(v), 'utf8'), c.final()]);

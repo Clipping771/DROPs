@@ -96,7 +96,7 @@ function applyI18n(lang) {
     if (!b || !label) return;
     const lbl = b.querySelector('.lbl');
     if (lbl) lbl.textContent = label;
-    b.title = label; b.setAttribute('aria-label', label);
+    b.setAttribute('title', label); b.setAttribute('aria-label', label);
   };
   setTabLabel('plan', dict.tabPlan);
   setTabLabel('tasks', dict.tabTasks);

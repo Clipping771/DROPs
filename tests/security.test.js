@@ -137,11 +137,15 @@ test('git: Commit refuses new secret files, and the diff sent for an AI commit m
   assert.match(await git.commit(d, 'second'), /second/);
 });
 
-test('fetch_url: the address is checked again when connecting (no DNS rebinding between check and connect)', async () => {
+test('fetch_url: the address is checked again when connecting (no DNS rebinding between check and connect)', async (t) => {
+  const dns = require('node:dns').promises;
   const { guardedLookup } = require('../src/main/tools');
+  const lookup = t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   const look = (host) => new Promise((resolve) => guardedLookup(host, {}, (err, addr) => resolve(err ? 'blocked' : addr)));
-  assert.equal(await look('localhost'), 'blocked');
-  assert.match(await look('example.com'), /^[\d.:a-f]+$/);
+  assert.equal(await look('example.com'), '93.184.216.34');
+  lookup.mock.mockImplementation(async () => [{ address: '127.0.0.1', family: 4 }]);
+  assert.equal(await look('example.com'), 'blocked');
+  assert.equal(lookup.mock.callCount(), 2);
 });
 
 test('shell: catches obfuscated dangerous commands (PowerShell backticks, CMD carets, empty quotes, base64 pipe)', () => {

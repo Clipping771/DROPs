@@ -638,12 +638,12 @@ function openImageLightbox(imgEl) {
 
 // Delegated click handler for images inside assistant markdown/tool outputs + reliable Ctrl+C copy in chat.
 document.addEventListener('click', (e) => {
-  const img = e.target?.closest?.('#threads .tool-shots img, #threads .md img');
+  const img = (/** @type {Element} */ (e.target))?.closest?.('#threads .tool-shots img, #threads .md img');
   if (img) openImageLightbox(img);
 });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
-    if (e.target?.closest?.('input, textarea, [contenteditable], .monaco-editor, .xterm')) return;
+    if ((/** @type {Element} */ (e.target))?.closest?.('input, textarea, [contenteditable], .monaco-editor, .xterm')) return;
     const sel = window.getSelection?.()?.toString();
     if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
   }
@@ -780,7 +780,7 @@ function toolCard(v, id, name, parent) {
   head.innerHTML = `<span class="ti">${icon(ic, 'sm')}</span><span class="tool-verb">${esc(verb)}</span><span class="tool-sum"></span><span class="tool-meta"></span><span class="tool-acts"></span><span class="tool-time"></span><span class="st running"></span>`;
   const body = h('div', 'tool-body');
   el.append(head, body);
-  head.onclick = (e) => { if (!e.target.closest('.tool-acts')) el.classList.toggle('collapsed'); };
+  head.onclick = (e) => { if (!(/** @type {Element} */ (e.target)).closest('.tool-acts')) el.classList.toggle('collapsed'); };
   el.dataset.name = name;
   el.classList.add('collapsed');
   (parent ? stepsHost(parent) : v.el).appendChild(el);
@@ -1508,7 +1508,7 @@ function renderToc(v) {
     tocOutsideBound = true;
     document.addEventListener('mousedown', (e) => {
       const l = $('#toc .toc-list');
-      if (l && !l.hidden && !e.target.closest('#toc')) l.hidden = true;
+      if (l && !l.hidden && !(/** @type {Element} */ (e.target)).closest('#toc')) l.hidden = true;
     });
     document.addEventListener('keydown', (e) => {
       const l = $('#toc .toc-list');
@@ -2378,7 +2378,7 @@ function openModelMenu(anchor) {
     menu.style.left = Math.max(8, r.left - w.left) + 'px';
   }
   setTimeout(() => searchInput.focus(), 0);
-  const close = (e) => { if (!e.target.closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
+  const close = (e) => { if (!(/** @type {Element} */ (e.target)).closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
   setTimeout(() => document.addEventListener('mousedown', close), 0);
 }
 window.openModelMenu = openModelMenu;
@@ -2473,7 +2473,7 @@ function closeOptsMenu() {
   document.removeEventListener('mousedown', outsideOpts);
   document.removeEventListener('keydown', escOpts, true);
 }
-function outsideOpts(e) { if (!e.target.closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
+function outsideOpts(e) { if (!(/** @type {Element} */ (e.target)).closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
 function escOpts(e) { if (e.key === 'Escape') { e.stopPropagation(); closeOptsMenu(); } }
 function currentOpts() { return { model: $('#modelSel').value, effort: $('#effortSel').value, mode: $('#modeSeg button.on')?.dataset.mode || 'ask' }; }
 function persistOpts() {
@@ -2597,22 +2597,24 @@ function updateSuggestStrip() {
       else if (e.key === 'End') { e.preventDefault(); list[list.length - 1]?.focus(); }
     });
     plusMenu.addEventListener('click', (e) => {
-      const item = e.target.closest('.plus-item');
+      const item = (/** @type {Element} */ (e.target)).closest('.plus-item');
       if (!item) return;
       closePlus(false);
-      if (item.dataset.insert) insertComposerTrigger(item.dataset.insert);
+      const insert = item.getAttribute('data-insert');
+      if (insert) insertComposerTrigger(insert);
     });
     document.addEventListener('click', (e) => {
-      if (!plusMenu.hidden && !e.target.closest('.plus-wrap')) closePlus(false);
+      if (!plusMenu.hidden && !(/** @type {Element} */ (e.target)).closest('.plus-wrap')) closePlus(false);
     });
   }
   if (strip && t) {
     strip.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.suggest-chip')) e.preventDefault();
+      if ((/** @type {Element} */ (e.target)).closest('.suggest-chip')) e.preventDefault();
     });
     strip.addEventListener('click', (e) => {
-      const chip = e.target.closest('.suggest-chip');
-      if (chip?.dataset.insert) insertComposerTrigger(chip.dataset.insert);
+      const chip = (/** @type {Element} */ (e.target)).closest('.suggest-chip');
+      const insert = chip?.getAttribute('data-insert');
+      if (insert) insertComposerTrigger(insert);
     });
     t.addEventListener('focus', updateSuggestStrip);
     t.addEventListener('blur', () => setTimeout(updateSuggestStrip, 0));

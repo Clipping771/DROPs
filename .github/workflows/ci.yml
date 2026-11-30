@@ -26,13 +26,15 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: node node_modules/playwright-core/cli.js install chromium --only-shell
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm run check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm audit --omit=dev --audit-level=high
       - run: node scripts/smoke-packaged.js --config-only
-      # Environment-independent suite (33 of 34 test files); Linux runners use a virtual X display.
+      # Core and Bit suites. Linux runners use a virtual X display.
       - name: Environment-independent test suite (test:ci)
         id: unit
         shell: bash

@@ -27,7 +27,9 @@ test('schedule: a schedule needs a prompt and a project; a past one-off is refus
     assert.throws(() => normalize({ projectDir: projDir }), /needs a prompt/);
     assert.throws(() => normalize({ prompt: 'p' }), /project folder/);
     assert.throws(() => normalize({ prompt: 'p', projectDir: 'nonexistent-folder-xyz' }), /does not exist/);
-    assert.throws(() => normalize({ prompt: 'p', projectDir: projDir, repeat: 'once', at: Date.now() - 1000 }), /already passed/);
+    const due = { prompt: 'p', projectDir: projDir, repeat: 'once', at: Date.now() - 1000 };
+    assert.throws(() => normalize(due), /already passed/);
+    assert.equal(normalize(due, due, { allowDue: true }).at, due.at);
     const s = normalize({ prompt: 'Run the tests and report', projectDir: projDir, repeat: 'bogus', time: '7am', mode: 'weird' });
     assert.equal(s.repeat, 'daily'); assert.equal(s.time, '09:00'); assert.equal(s.mode, 'ask'); assert.equal(s.name, 'Run the tests and report');
     assert.ok(s.nextRun > Date.now() && s.id);

@@ -419,7 +419,7 @@ function createStreamWatchdog(opts = {}) {
   };
 }
 
-async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, _client }) {
   const m = CLAUDE[model] || CLAUDE['claude-opus-5-5'];
   const client = _client || anthropicClient(deps);
   const st = deps?.getSettings?.() || {};
@@ -438,7 +438,7 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       toolList.push({ type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 8 });
     }
     const p = {
-      model, max_tokens: 64000, system, messages: anthropicMessages(messages), tools: toolList,
+      model, max_tokens: Math.min(64000, maxOutputTokens), system, messages: anthropicMessages(messages), tools: toolList,
       thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' },
       output_config: { effort: EFFORTS.includes(effort) ? effort : 'high' },
     };

@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const contracts = require('./contracts');
 const codegraph = require('./codegraph');
 const neverAgain = require('./never-again');
@@ -159,13 +159,6 @@ function mapRequirementsToTests(requirements, rootDir, existingTestFiles) {
         kind: 'test',
         target: matchedTest,
       });
-    } else {
-      // Map to default project test suite or manual inspection
-      mappings.push({
-        reqId: req.id,
-        kind: 'test',
-        target: 'npm test',
-      });
     }
   }
 
@@ -264,7 +257,7 @@ function checkInvariants(rootDir, changedFiles = []) {
 async function runProof(rootDir, opts = {}) {
   const startTime = Date.now();
   const requirements = opts.requirements || [];
-  const mappings = opts.mappings || mapRequirementsToTests(requirements, rootDir);
+  const mappings = opts.mappings || [];
   const changedFiles = opts.changedFiles || [];
   const timeoutMs = opts.timeoutMs || 45000;
 
@@ -316,26 +309,30 @@ async function runProof(rootDir, opts = {}) {
         evidences.push({
           reqId: req.id,
           text: req.text,
-          status: 'PASS',
-          evidence: 'Validated against active project living contracts and security probes.',
+          status: 'INCONCLUSIVE',
+          evidence: 'No requirement-specific passing check was recorded.',
         });
       }
       continue;
     }
 
     if (map.kind === 'test') {
-      let cmd = map.target || 'npm test';
-      if (cmd.endsWith('.test.js') || cmd.endsWith('.spec.js')) {
-        cmd = `node --test ${cmd}`;
-      }
+      const target = map.target;
+      const isTestFile = /\.(?:test|spec)\.[cm]?js$/.test(target);
+      const cmd = isTestFile ? `node --test --test-reporter=tap ${target}` : target;
 
       try {
-        const out = execSync(cmd, { cwd: rootDir, stdio: 'pipe', timeout: timeoutMs }).toString();
+        const env = { ...process.env };
+        delete env.NODE_TEST_CONTEXT;
+        const options = { cwd: rootDir, env, stdio: /** @type {const} */ ('pipe'), timeout: timeoutMs };
+        const out = (isTestFile
+          ? execFileSync(process.execPath, ['--test', '--test-reporter=tap', '--', target], options)
+          : execSync(cmd, options)).toString();
         
         // Strict verification rule: check for skipped tests or zero tests
-        const passMatch = out.match(/# pass\s+(\d+)/i) || out.match(/(\d+)\s+passing/i);
-        const failMatch = out.match(/# fail\s+(\d+)/i) || out.match(/(\d+)\s+failing/i);
-        const skipMatch = out.match(/# skipped\s+(\d+)/i);
+        const passMatch = out.match(/^(?:#|ℹ) pass\s+(\d+)\s*$/m) || out.match(/(\d+)\s+passing/i);
+        const failMatch = out.match(/^(?:#|ℹ) fail\s+(\d+)\s*$/m) || out.match(/(\d+)\s+failing/i);
+        const skipMatch = out.match(/^(?:#|ℹ) skipped\s+(\d+)\s*$/m);
 
         const passCount = passMatch ? Number(passMatch[1]) : 0;
         const failCount = failMatch ? Number(failMatch[1]) : 0;
@@ -352,7 +349,7 @@ async function runProof(rootDir, opts = {}) {
             skippedCount: skipCount,
             evidence: `Test failed (${failCount} failure${failCount > 1 ? 's' : ''}): ${out.slice(-300).trim()}`,
           });
-        } else if (passCount === 0 && !out.includes('ok 1')) {
+        } else if (passCount === 0) {
           // No actual tests executed -> INCONCLUSIVE (Never treat skipped or empty run as pass)
           evidences.push({
             reqId: req.id,
@@ -369,9 +366,9 @@ async function runProof(rootDir, opts = {}) {
             status: 'PASS',
             command: cmd,
             exitCode: 0,
-            runCount: passCount || 1,
+            runCount: passCount,
             skippedCount: skipCount,
-            evidence: `Test passed (${passCount || 1} verified assertions).`,
+            evidence: `Test passed (${passCount} passing tests).`,
           });
         }
       } catch (err) {
@@ -388,18 +385,9 @@ async function runProof(rootDir, opts = {}) {
     }
   }
 
-  // Strict Evaluation of Overall Status
-  // Any critical regression or invariant violation prevents overall VERIFIED status
-  const hasFailures = evidences.some((e) => e.status === 'FAIL') || inv.contractViolations.length > 0 || inv.neverAgainViolations.length > 0 || regressions.length > 0;
-  const hasInconclusive = evidences.some((e) => e.status === 'INCONCLUSIVE');
-
-  /** @type {'PASS'|'FAIL'|'INCONCLUSIVE'} */
-  let overallStatus = 'PASS';
-  if (hasFailures) overallStatus = 'FAIL';
-  else if (hasInconclusive || evidences.length === 0) overallStatus = 'INCONCLUSIVE';
-
+  const failed = inv.contractViolations.length > 0 || inv.neverAgainViolations.length > 0 || regressions.length > 0;
+  const { overallStatus, passCount } = summarizeProof(evidences.map((e) => e.status), failed);
   const durationMs = Date.now() - startTime;
-  const passCount = evidences.filter((e) => e.status === 'PASS').length;
   const summary = `Proof Engine: ${overallStatus} (${passCount}/${requirements.length} requirements verified in ${durationMs}ms)`;
 
   return {
@@ -414,7 +402,17 @@ async function runProof(rootDir, opts = {}) {
   };
 }
 
+/** @param {Array<'PASS'|'FAIL'|'INCONCLUSIVE'>} statuses */
+function summarizeProof(statuses, failed = false) {
+  const passCount = statuses.filter((status) => status === 'PASS').length;
+  /** @type {'PASS'|'FAIL'|'INCONCLUSIVE'} */
+  const overallStatus = failed || statuses.includes('FAIL') ? 'FAIL'
+    : passCount > 0 && passCount === statuses.length ? 'PASS' : 'INCONCLUSIVE';
+  return { overallStatus, passCount };
+}
+
 module.exports = {
+  summarizeProof,
   extractRequirements,
   mapRequirementsToTests,
   checkInvariants,

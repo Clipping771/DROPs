@@ -45,7 +45,7 @@ function isBitProtectedPath(relOrAbs, rootDir = '') {
     norm = path.relative(rootDir, relOrAbs).replace(/\\/g, '/');
   }
   norm = norm.replace(/^\.\//, '');
-  if (norm.startsWith('..') || path.isAbsolute(norm)) return true;
+  if (norm.startsWith('..') || path.posix.isAbsolute(norm) || path.win32.isAbsolute(norm)) return true;
   return FORBIDDEN_PATH_RES.some((re) => re.test(norm));
 }
 

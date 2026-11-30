@@ -142,7 +142,7 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, _client }) {
   const pid = providerId(model);
   const c = _client || client(pid, settings, getKey);
   let emitted = false;
@@ -153,6 +153,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   /** @type {any} */
   const params = {
     model: bare(model), stream: true, messages: toMessages(system, messages),
+    ...(maxOutputTokens ? { max_completion_tokens: maxOutputTokens } : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
   };
   const compat = (state.oaiCompat ||= {});
@@ -196,8 +197,10 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       // Some compatible APIs reject optional fields: retry once without them.
       if (e?.status === 400 && (params.stream_options || params.reasoning_effort) && !signal?.aborted) {
         const msg = String(e?.message || '');
-        const dropEffort = /reasoning_effort/i.test(msg);
-        const dropUsage = /stream_options|include_usage/i.test(msg);
+        const unspecified = /unsupported (?:field|parameter)|unknown (?:field|parameter)/i.test(msg);
+        const named = /reasoning_effort|stream_options|include_usage/i.test(msg);
+        const dropEffort = /reasoning_effort/i.test(msg) || (unspecified && !named && !!params.reasoning_effort);
+        const dropUsage = /stream_options|include_usage/i.test(msg) || (unspecified && !named && !!params.stream_options);
         if (!dropEffort && !dropUsage) throw e;
         compat[pid] = {
           noUsage: !!compat[pid]?.noUsage || dropUsage,

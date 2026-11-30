@@ -307,7 +307,7 @@ async function init() {
     if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
     if ($('.modal-backdrop') || $('.palette-backdrop')) return;
     const ae = document.activeElement;
-    if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+    if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae instanceof HTMLElement && ae.isContentEditable))) return;
     e.preventDefault();
     const modes = ['plan', 'review', 'ask', 'auto-edit', 'spec', 'yolo'];
     setMode(modes[(modes.indexOf(currentOpts().mode) + 1) % modes.length]);
@@ -379,10 +379,10 @@ async function init() {
       moreBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
     };
     moreMenu.addEventListener('click', (e) => {
-      if (e.target.closest('button')) setTimeout(closeMore, 0);
+      if ((/** @type {Element} */ (e.target)).closest('button')) setTimeout(closeMore, 0);
     });
     document.addEventListener('mousedown', (e) => {
-      if (!moreMenu.hidden && !e.target.closest('#moreMenu, #moreMenuBtn')) closeMore();
+      if (!moreMenu.hidden && !(/** @type {Element} */ (e.target)).closest('#moreMenu, #moreMenuBtn')) closeMore();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !moreMenu.hidden) { e.stopPropagation(); closeMore(); }
@@ -420,10 +420,10 @@ async function init() {
     toggleInspector();
   };
   document.addEventListener('mousedown', (e) => {
-    if (document.body.classList.contains('menu-open') && !e.target.closest('#sidebar, #menuBtn, .overlay')) {
+    if (document.body.classList.contains('menu-open') && !(/** @type {Element} */ (e.target)).closest('#sidebar, #menuBtn, .overlay')) {
       document.body.classList.remove('menu-open');
     }
-    if (document.body.classList.contains('details-open') && !e.target.closest('#inspector, #inspToggle, .overlay')) {
+    if (document.body.classList.contains('details-open') && !(/** @type {Element} */ (e.target)).closest('#inspector, #inspToggle, .overlay')) {
       document.body.classList.remove('details-open');
     }
   });
@@ -476,9 +476,9 @@ async function init() {
 
   document.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
-    const inTerm = !!e.target?.closest?.('#termHost, #termBody, .xterm');
+    const inTerm = !!(/** @type {Element} */ (e.target))?.closest?.('#termHost, #termBody, .xterm');
     if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'k') {
-      if (e.target?.closest?.('#editorPane')) return; // Inside Monaco editor, Ctrl+K opens Inline AI
+      if ((/** @type {Element} */ (e.target))?.closest?.('#editorPane')) return; // Inside Monaco editor, Ctrl+K opens Inline AI
       e.preventDefault(); Panels.openPalette();
     }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'p') { e.preventDefault(); Panels.openPalette(); }

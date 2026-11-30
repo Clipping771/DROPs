@@ -47,6 +47,28 @@ test('a model error is saved in the transcript as an error, never as "interrupte
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('the token budget caps generation and stops pending tool calls', async () => {
+  const { agent, data, events } = session({ maxTokensPerTask: 10 });
+  let maxOutputTokens;
+  providers.callModel = async (request) => {
+    maxOutputTokens = request.maxOutputTokens;
+    return {
+      content: [{ type: 'tool_use', id: 'budget', name: 'write_file', input: { path: 'budget.txt', content: 'hello' } }],
+      model: 'fake', stop_reason: 'tool_use', usage: { input_tokens: 9, output_tokens: 1 },
+    };
+  };
+  try {
+    await agent.send('Create budget.txt', opts);
+    assert.equal(maxOutputTokens, 10);
+    assert.equal(fs.existsSync(path.join(data.projectDir, 'budget.txt')), false);
+    assert.ok(events.some((e) => e.type === 'error' && /Token budget reached/.test(e.message)));
+  } finally {
+    agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(data.projectDir, { recursive: true, force: true });
+  }
+});
+
 test('a message typed while a tool runs joins the same user turn as the tool results', async () => {
   const { agent, data } = session();
   let calls = 0;

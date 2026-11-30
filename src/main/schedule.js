@@ -45,7 +45,7 @@ function describe(s) {
 }
 
 /** Checks and fills in a schedule from the UI or the agent. Throws a readable error. */
-function normalize(input, defaults = {}) {
+function normalize(input, defaults = {}, { allowDue = false } = {}) {
   const s = { ...defaults, ...input };
   s.name = String(s.name || '').trim().slice(0, 80);
   s.prompt = String(s.prompt || '').trim().slice(0, 20000);
@@ -77,7 +77,7 @@ function normalize(input, defaults = {}) {
   s.enabled = s.enabled !== false;
   s.mode = ['plan', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
   s.nextRun = nextRun(s);
-  if (s.repeat === 'once' && !s.nextRun) throw new Error('That time has already passed.');
+  if (s.repeat === 'once' && !s.nextRun && !allowDue) throw new Error('That time has already passed.');
   return s;
 }
 

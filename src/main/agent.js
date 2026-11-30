@@ -794,12 +794,13 @@ class AgentSession {
     };
     // Per-task budget.
     const u0 = { ...this.data.usage };
+    const tok = (usage) => (Number(usage?.input) || 0) + (Number(usage?.output) || 0) + (Number(usage?.cacheRead) || 0) + (Number(usage?.cacheWrite) || 0);
+    const tokensUsed = () => tok(this.data.usage) - tok(u0);
     const budgetHit = () => {
       const u = this.data.usage || {};
       const costDelta = (Number(u.cost) || 0) - (Number(u0.cost) || 0);
-      if (s.maxCostPerTask > 0 && costDelta > s.maxCostPerTask) return `Budget limit reached: this task has cost $${costDelta.toFixed(2)} (limit $${s.maxCostPerTask}).`;
-      const tok = (x) => (Number(x?.input) || 0) + (Number(x?.output) || 0) + (Number(x?.cacheRead) || 0) + (Number(x?.cacheWrite) || 0);
-      if (s.maxTokensPerTask > 0 && tok(u) - tok(u0) > s.maxTokensPerTask) return `Token budget reached: this task used ${tok(u) - tok(u0)} tokens (limit ${s.maxTokensPerTask}).`;
+      if (s.maxCostPerTask > 0 && costDelta >= s.maxCostPerTask) return `Budget limit reached: this task has cost $${costDelta.toFixed(2)} (limit $${s.maxCostPerTask}).`;
+      if (s.maxTokensPerTask > 0 && tokensUsed() >= s.maxTokensPerTask) return `Token budget reached: this task used ${tokensUsed()} tokens (limit ${s.maxTokensPerTask}).`;
       return null;
     };
 
@@ -847,6 +848,7 @@ class AgentSession {
           message = await providers.callModel({
             model: opts.model, system, messages: this.data.messages, tools: this.toolDefs(opts.model),
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
+            maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
           });
           jsonRetries = 0;
         } catch (err) {
@@ -871,6 +873,15 @@ class AgentSession {
           throw err;
         }
         this.accountUsage(message.usage, message.model || opts.model);
+        const exhausted = budgetHit();
+        if (exhausted) {
+          const textBlocks = message.content.filter((block) => block.type === 'text');
+          if (textBlocks.length) this.data.messages.push({ role: 'assistant', content: textBlocks });
+          this.emit('error', { message: exhausted });
+          this.sealTranscript();
+          break;
+        }
+
 
         if (message.stop_reason === 'refusal') {
           const cat = message.stop_details?.category;
@@ -1188,8 +1199,11 @@ class AgentSession {
     // A task on a requirements document always ends with the plain count, whatever the agent said.
     const reqs = this.data.requirements || [];
     if (reqs.length && this.settings().evidenceCheck !== false) {
-      const ok = verifiedCount(reqs);
-      this.data.evidenceSummary = { verified: ok, total: reqs.length, at: Date.now() };
+      // Reuse the proof verdict with results from approved runtime checks only.
+      const statuses = reqs.map((r) => r.status === 'verified' ? 'PASS' : r.status === 'failed' ? 'FAIL' : 'INCONCLUSIVE');
+      const proof = require('./proof-engine').summarizeProof(statuses);
+      const ok = proof.passCount;
+      this.data.evidenceSummary = { verified: ok, total: reqs.length, status: proof.overallStatus, at: Date.now() };
       const open = reqs.filter((r) => r.status !== 'verified').map((r) => r.id);
       this.emit('notice', { message: `Evidence: ${ok} of ${reqs.length} requirements verified by a check DROPs ran${open.length ? ` (not verified: ${open.slice(0, 15).join(', ')}${open.length > 15 ? ', …' : ''})` : ''}.` });
       const note = unprovenClaimNote(this.data.messages, ok, reqs.length, open);

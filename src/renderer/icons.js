@@ -94,5 +94,5 @@ function icon(name, cls = '') {
   return `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.file}</svg>`;
 }
 function hydrateIcons(root = document) {
-  root.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = icon(el.dataset.icon, el.className); });
+  root.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = icon(el.getAttribute('data-icon'), el.getAttribute('class')); });
 }

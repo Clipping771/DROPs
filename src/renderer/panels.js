@@ -6,11 +6,12 @@ const Panels = (() => {
     const sb = $('#sidebar');
     return !!sb && getComputedStyle(sb).display !== 'none' && sb.getBoundingClientRect().width > 20;
   }
+  let activeSideView;
   function showSide(view) {
     const body = $('#body');
     const active = $(`.rail button[data-view="${view}"]`);
     const wasVisible = isSideVisible();
-    if (active?.classList.contains('on') && wasVisible && view === showSide.last) {
+    if (active?.classList.contains('on') && wasVisible && view === activeSideView) {
       document.body.classList.remove('menu-open');
       body.classList.remove('force-side');
       body.classList.add('no-side');
@@ -32,7 +33,7 @@ const Panels = (() => {
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     $$('.side-view').forEach((s) => (s.hidden = s.dataset.side !== view));
-    showSide.last = view;
+    activeSideView = view;
     if (view === 'explorer') loadTree();
     else if (view === 'scm') refreshGit();
     else if (view === 'sessions') renderSessions(false);
@@ -41,7 +42,7 @@ const Panels = (() => {
   if (!window.__dropsFocusTreeWired) {
     window.__dropsFocusTreeWired = true;
     window.addEventListener('focus', () => {
-      if (S.project && showSide.last === 'explorer' && isSideVisible()) loadTree();
+      if (S.project && activeSideView === 'explorer' && isSideVisible()) loadTree();
     });
   }
   let searchWired = false;
@@ -206,7 +207,7 @@ const Panels = (() => {
       autoBtn.dataset.bound = '1';
       autoBtn.onclick = () => {
         document.body.classList.add('details-open');
-        document.querySelector('#inspTabs button[data-tab="tasks"]')?.click();
+        $('#inspTabs button[data-tab="tasks"]')?.click();
       };
     }
     const custBtn = $('#sideCustomizationsBtn');
@@ -892,6 +893,7 @@ const Panels = (() => {
     renderBitTopBtn();
     renderScm(); renderStatus();
   }
+  let commitDraft = '';
   async function renderScm() {
     const box = $('#scm');
     const g = S.git;
@@ -951,7 +953,7 @@ const Panels = (() => {
 
     const stagedFiles = (g.files || []).filter((f) => f.staged);
     const unstagedFiles = (g.files || []).filter((f) => !f.staged);
-    const ta = h('textarea', 'textarea'); ta.id = 'commitMsg'; ta.placeholder = 'Commit message'; ta.value = renderScm.draft || ''; ta.oninput = () => (renderScm.draft = ta.value);
+    const ta = h('textarea', 'textarea'); ta.id = 'commitMsg'; ta.placeholder = 'Commit message'; ta.value = commitDraft || ''; ta.oninput = () => (commitDraft = ta.value);
     const row = h('div', 'btn-row');
     const gen = h('button', 'btn sm'); gen.type = 'button'; gen.innerHTML = icon('sparkles', 'xs') + 'Generate'; gen.title = 'Write the message with AI from the diff'; gen.disabled = !count; gen.onclick = generateCommitMessage;
     const commitTargetCount = stagedFiles.length || count;
@@ -963,7 +965,7 @@ const Panels = (() => {
       if (!msg) { toast('Write or generate a commit message first'); ta.focus(); return; }
       commit.disabled = true;
       const r = await api.gitCommit(S.project, msg);
-      if (r.error) toast(r.error); else { toast('Committed: ' + r.summary); renderScm.draft = ''; }
+      if (r.error) toast(r.error); else { toast('Committed: ' + r.summary); commitDraft = ''; }
       refreshGit();
     };
     row.append(gen, commit);
@@ -1110,7 +1112,7 @@ const Panels = (() => {
     if (ta) { ta.value = 'Writing commit message…'; ta.disabled = true; }
     const r = await api.gitMessage(S.project, currentOpts().model);
     const t2 = $('#commitMsg');
-    if (t2) { t2.disabled = false; t2.value = r.message || ''; renderScm.draft = t2.value; }
+    if (t2) { t2.disabled = false; t2.value = r.message || ''; commitDraft = t2.value; }
     if (r.error) toast(r.error);
   }
 
@@ -1408,7 +1410,7 @@ const Panels = (() => {
         if (!body) return;
         body.style.removeProperty('--insp-custom-w');
         const wide = body.classList.toggle('browser-wide');
-        body.classList.toggle('browser-stage', wide);
+        body.classList.toggle('browser-stage', activeStage === 'browser' || wide);
         if (wide) body.classList.remove('force-side');
         const wb = $('#browserBody .bp-wide-btn');
         if (wb) {
@@ -1482,6 +1484,7 @@ const Panels = (() => {
         return;
       }
       S.activeStageTab = name;
+      $('#body').classList.toggle('browser-stage', name === 'browser');
       renderStageHeader(name);
       $$('#stageBody > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
       const pill = $('#stageOverlayPill');
@@ -2184,7 +2187,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       if (!els.length) { clearInterval(bgTimer); bgTimer = null; return; }
       if ($('#planBody')?.hidden) return;
       for (const el of els) {
-        const t0 = Number(el.dataset.start);
+        const t0 = Number(el.getAttribute('data-start'));
         if (!t0) { el.textContent = 'running'; continue; }
         const s = Math.round((Date.now() - t0) / 1000);
         el.textContent = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
@@ -3108,6 +3111,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const release = trapFocus(p);
     const close = () => { release(); o.remove(); };
     o.onclick = (e) => { if (e.target === o) close(); };
+    /** @type {Array<[string, string, () => unknown, string]>} */
     const commands = [
       ['New session', 'Ctrl N', () => newSession(), 'plus'],
       ['Open project folder…', 'Ctrl O', () => pickProject(), 'folderOpen'],

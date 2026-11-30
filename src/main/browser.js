@@ -1,6 +1,6 @@
 // A real browser for the agent: open pages, click, type, read what a user sees, catch console errors,
 // take screenshots. Uses playwright-core with a browser already on the machine (Playwright's Chromium if
-// installed, else Edge or Chrome); nothing is downloaded. Headless. One page per project, reused across
+// installed, else system Chromium, Edge, or Chrome); nothing is downloaded. Headless. One page per project, reused across
 // calls so a login or a filled form carries over between steps, closed after 10 idle minutes.
 const fs = require('fs');
 // playwright-core is large (~0.8 s to load); require it on first use so app start-up stays fast.
@@ -144,7 +144,11 @@ function setColorScheme(mode) {
 const available = () => !!pwLoad();
 
 async function launch() {
-  const tries = [{}, { channel: 'msedge' }, { channel: 'chrome' }];
+  const tries = [{}];
+  if (process.platform === 'linux' && fs.existsSync('/usr/bin/chromium')) {
+    tries.push({ executablePath: '/usr/bin/chromium' });
+  }
+  tries.push({ channel: 'msedge' }, { channel: 'chrome' });
   let last;
   for (const t of tries) {
     try { return await pwLoad().chromium.launch({ headless: true, ...t }); } catch (e) { last = e; }

@@ -237,7 +237,7 @@ function renderBrowserPane(v, fresh) {
       if (!b) return;
       b.style.removeProperty('--insp-custom-w');
       const wide = b.classList.toggle('browser-wide');
-      b.classList.toggle('browser-stage', wide);
+      b.classList.add('browser-stage');
       if (wide) b.classList.remove('force-side');
       wideBtn.classList.toggle('on', wide);
       wideBtn.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');

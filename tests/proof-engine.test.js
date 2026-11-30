@@ -120,3 +120,20 @@ test('Proof Engine: False PASS Prevention (Skipped tests never count as passed)'
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+
+test('Proof Engine requires evidence for contracts and handles real Node test reports', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const requirements = [{ id: 'SEC-1', text: 'Require MFA on password reset', category: /** @type {const} */ ('security') }];
+  const contract = await runProof(root, { requirements, mappings: mapRequirementsToTests(requirements, root) });
+  assert.equal(contract.overallStatus, 'INCONCLUSIVE');
+
+  const target = 'mapped check.test.js';
+  const file = path.join(root, target);
+  const mappings = [{ reqId: 'SEC-1', kind: /** @type {const} */ ('test'), target }];
+  fs.writeFileSync(file, "require('node:test').skip('disabled check', () => {});");
+  assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'INCONCLUSIVE');
+  fs.writeFileSync(file, "require('node:test')('passing check', () => require('node:assert').strictEqual(1 + 1, 2));");
+  assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'PASS');
+});
