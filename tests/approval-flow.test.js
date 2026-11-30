@@ -36,17 +36,28 @@ function scripted(script, settings = {}, onEvent = () => {}) {
 // `& $var` is flagged dangerous (dynamic invocation), so it asks even in Full auto.
 const DYNAMIC = "$n = 'node'; & $n -e \"process.stdout.write('RAN')\"";
 
-test('approval: an exact command the user allowed once is not asked again in the same session', async () => {
+test('approval: identical non-risky commands reuse explicit session approval', async () => {
+  const command = `node -e "console.log('fixture')"`;
   const perms = [];
-  const t = scripted([
-    { tool: 'shell', input: { command: DYNAMIC } },
-    { tool: 'shell', input: { command: DYNAMIC } },
-    { tool: 'shell', input: { command: DYNAMIC + ' ' } },
-  ], {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'allow')); } });
+  const t = scripted([command, command, command + ' '].map((value) => ({
+    tool: 'shell', input: { command: value },
+  })), {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'allow')); } });
+  try {
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
+    assert.strictEqual(perms.length, 1, 'the identical non-risky command asks only once');
+    assert.strictEqual(perms[0].dangerous, false);
+  } finally { t.done(); }
+});
+
+test('approval: identical risky commands still require approval each time', async () => {
+  const perms = [];
+  const t = scripted([DYNAMIC, DYNAMIC, DYNAMIC + ' '].map((command) => ({
+    tool: 'shell', input: { command },
+  })), {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'allow')); } });
   try {
     await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    assert.ok(perms[0]?.dangerous, 'the command is treated as dangerous');
-    assert.strictEqual(perms.length, 1, 'the identical command (even with trailing space) asks only once');
+    assert.strictEqual(perms.length, 3, 'each risky invocation asks for a fresh decision');
+    assert.ok(perms.every((p) => p.dangerous));
   } finally { t.done(); }
 });
 
