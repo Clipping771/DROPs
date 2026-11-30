@@ -1,0 +1,129 @@
+// Run: node --import ./tests/setup.js --test tests/approval-flow.test.js
+// Approval prompts and mid-run messages: no repeated prompts for an already-allowed command, a message
+// typed while a prompt waits answers it, stale prompts are cleared, and scratch-file cleanup does not
+// send the agent into a "verify → clean up → verify again" loop.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+function scripted(script, settings = {}, onEvent = () => {}) {
+  const providers = require('../src/main/providers');
+  const { AgentSession } = require('../src/main/agent');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-approval-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+  let i = 0;
+  const orig = providers.callModel;
+  providers.callModel = async () => {
+    const s = script[i++];
+    const content = s ? [{ type: 'tool_use', id: 't' + i, name: s.tool, input: s.input }] : [{ type: 'text', text: 'done' }];
+    return { content, model: 'fake', stop_reason: s ? 'tool_use' : 'end_turn', usage: {} };
+  };
+  const data = { id: 'c', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const events = [];
+  let agent;
+  agent = new AgentSession(data, {
+    send: (_id, type, p) => { events.push({ type, ...p }); onEvent(agent, type, p); },
+    save: () => {}, getSettings: () => ({ autoVerify: false, ...settings }), getApiKey: () => 'x', getGeminiKey: () => null,
+  });
+  const results = () => data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'tool_result');
+  const userTexts = () => data.messages.filter((m) => m.role === 'user').flatMap((m) => Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content) }]).filter((b) => b.type === 'text').map((b) => b.text);
+  const done = () => { providers.callModel = orig; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); };
+  return { agent, data, dir, events, results, userTexts, done };
+}
+
+// `& $var` is flagged dangerous (dynamic invocation), so it asks even in Full auto.
+const DYNAMIC = "$n = 'node'; & $n -e \"process.stdout.write('RAN')\"";
+
+test('approval: an exact command the user allowed once is not asked again in the same session', async () => {
+  const perms = [];
+  const t = scripted([
+    { tool: 'shell', input: { command: DYNAMIC } },
+    { tool: 'shell', input: { command: DYNAMIC } },
+    { tool: 'shell', input: { command: DYNAMIC + ' ' } },
+  ], {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'allow')); } });
+  try {
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(perms[0]?.dangerous, 'the command is treated as dangerous');
+    assert.strictEqual(perms.length, 1, 'the identical command (even with trailing space) asks only once');
+  } finally { t.done(); }
+});
+
+test('approval: a denied command is not remembered as allowed', async () => {
+  const perms = [];
+  const t = scripted([
+    { tool: 'shell', input: { command: DYNAMIC } },
+    { tool: 'shell', input: { command: DYNAMIC } },
+  ], {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'deny')); } });
+  try {
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.strictEqual(perms.length, 2);
+  } finally { t.done(); }
+});
+
+test('approval: a message typed while a prompt waits answers it instead of sitting in the queue', async () => {
+  const t = scripted([{ tool: 'shell', input: { command: DYNAMIC } }], {},
+    (agent, type) => { if (type === 'permission') setImmediate(() => assert.strictEqual(agent.steer('use npm test instead'), true)); });
+  try {
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(String(t.results()[0].content), /denied this command\. Their instructions: use npm test instead/);
+    const perm = t.events.find((e) => e.type === 'permission');
+    const expired = t.events.find((e) => e.type === 'permission-expired');
+    assert.ok(expired, 'the stale approval card is told to go away');
+    assert.strictEqual(expired.reqId, perm.reqId);
+    assert.strictEqual(expired.toolId, perm.toolId);
+    assert.ok(t.events.some((e) => e.type === 'steer-delivered'));
+    assert.strictEqual(t.agent.steerQueue.length, 0, 'nothing left undelivered');
+  } finally { t.done(); }
+});
+
+test('approval: a message typed while a question waits is the answer', async () => {
+  const t = scripted([{ tool: 'ask_user', input: { question: 'Which database?' } }], {},
+    (agent, type) => { if (type === 'question') setImmediate(() => agent.steer('SQLite')); });
+  try {
+    await t.agent.send('set up', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(String(t.results()[0].content), /The user answered: SQLite/);
+  } finally { t.done(); }
+});
+
+test('approval: respond reports whether the prompt was still waiting', () => {
+  const t = scripted([]);
+  try {
+    let got = null;
+    t.agent.pending.set('x:perm', (r) => { got = r; });
+    assert.strictEqual(t.agent.respond('x:perm', 'allow'), true);
+    assert.deepStrictEqual(got, { decision: 'allow', feedback: undefined });
+    assert.strictEqual(t.agent.respond('x:perm', 'allow'), false, 'a second click on a stale card is reported');
+    assert.strictEqual(t.agent.respond('nope', 'allow'), false);
+  } finally { t.done(); }
+});
+
+test('verification guard: deleting a scratch file the run created does not demand re-verification', async () => {
+  const t = scripted([
+    { tool: 'write_file', input: { path: 'qa-tmp.js', content: 'console.log(1)\n' } },
+    { tool: 'delete_file', input: { path: 'qa-tmp.js' } },
+  ], { autoVerify: true, evidenceCheck: false, completionAudit: false });
+  try {
+    await t.agent.send('check and clean up', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(!fs.existsSync(path.join(t.dir, 'qa-tmp.js')));
+    const nudges = t.userTexts().filter((x) => /\[DROPs verification guard\]/.test(x));
+    assert.deepStrictEqual(nudges, [], 'scratch create + delete nets to no change');
+  } finally { t.done(); }
+});
+
+test('verification guard: a real edit still needs verification after scratch cleanup, and scratch files are not listed', async () => {
+  const t = scripted([
+    { tool: 'read_file', input: { path: 'a.txt' } },
+    { tool: 'edit_file', input: { path: 'a.txt', old_string: 'one', new_string: 'two' } },
+    { tool: 'write_file', input: { path: 'qa-tmp.js', content: 'console.log(1)\n' } },
+    { tool: 'delete_file', input: { path: 'qa-tmp.js' } },
+  ], { autoVerify: true, evidenceCheck: false, completionAudit: false });
+  try {
+    await t.agent.send('edit', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const nudge = t.userTexts().find((x) => /\[DROPs verification guard\]/.test(x));
+    assert.ok(nudge, 'the real edit is still unverified');
+    assert.match(nudge, /a\.txt/);
+    assert.doesNotMatch(nudge, /qa-tmp\.js/);
+  } finally { t.done(); }
+});

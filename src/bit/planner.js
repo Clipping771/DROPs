@@ -28,7 +28,10 @@ function loadProposals(proposalsDir) {
 
 function saveProposal(proposalsDir, proposal) {
   fs.mkdirSync(proposalsDir, { recursive: true });
-  fs.writeFileSync(path.join(proposalsDir, `${proposal.proposalId}.json`), JSON.stringify(proposal, null, 2), 'utf8');
+  const target = path.join(proposalsDir, `${proposal.proposalId}.json`);
+  const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(proposal, null, 2), 'utf8');
+  fs.renameSync(tmp, target);
 }
 
 /**

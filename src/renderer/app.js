@@ -1231,6 +1231,15 @@ function onEvent(ev) {
     }
     case 'model-switched': v.data.model = ev.model; if (cur) { $('#modelSel').value = ev.model; syncPills(); } toast(`Switched to ${ev.model}`); break;
     case 'steer-queued': break;
+    case 'permission-expired': {
+      // The agent no longer waits on this prompt (stopped, timed out, or answered by a typed message):
+      // a card left on screen would take clicks that do nothing.
+      const item = (v.pendingPrompts || []).find((x) => x.reqId === ev.reqId);
+      const toolId = ev.toolId || item?.toolId;
+      if (toolId) { removePendingPrompt(v, toolId); v.waiting.delete(toolId); Panels.markSession(v); }
+      $$('.bg-approval').forEach((c) => { if (c.dataset.reqId === ev.reqId) c.remove(); });
+      break;
+    }
     case 'steer-delivered': $$('.msg-user .tag.steer:not(.done)', v.el).forEach((t) => { t.classList.add('done'); t.innerHTML = icon('check', 'xs') + 'Delivered to the agent'; }); break;
     case 'steer-returned': {
       // Stop came before the agent read these: put them back in the box instead of losing them.
@@ -2039,7 +2048,9 @@ function showPermission(v, ev) {
   instruct.hidden = true;
   fb.oninput = () => { instruct.hidden = !fb.value.trim(); };
   const answer = (decision) => {
-    api.permission(v.id, ev.reqId, decision, fb.value.trim());
+    Promise.resolve(api.permission(v.id, ev.reqId, decision, fb.value.trim())).then((ok) => {
+      if (ok === false) { toast('That approval had already expired: DROPs is no longer waiting on it.'); setWorking(v, !!v.busy, 'Working'); }
+    }).catch(() => {});
     removePendingPrompt(v, ev.toolId);
     v.waiting.delete(ev.toolId); Panels.markSession(v);
     c.setStatus(decision === 'deny' ? 'denied' : 'running');

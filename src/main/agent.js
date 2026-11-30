@@ -153,6 +153,8 @@ class AgentSession {
     this.pending = new Map();
     this.alwaysAllow = new Set();
     this.sessionAllowPrefixes = [];
+    // Exact shell commands the user already allowed in this session: the identical text is not asked again.
+    this.approvedCommands = new Set();
     this.readFiles = new Map();
     this._executedToolIds = new Set();
     this.state = { compat: false };
@@ -517,6 +519,21 @@ class AgentSession {
   // ---------- steering ----------
   steer(text, images = []) {
     if (!this.busy) return false;
+    // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
+    // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
+    const said = String(text || '').trim();
+    if (said && this.pending.size) {
+      for (const reqId of [...this.pending.keys()]) {
+        const isQuestion = /:ask$/.test(reqId);
+        if (this.respond(reqId, isQuestion ? 'answer' : 'deny', said)) {
+          this.emit('permission-expired', { reqId, toolId: reqId.replace(/:(perm|ask)$/, '') });
+        }
+      }
+      this.emit('steer-queued', { text });
+      this.emit('steer-delivered', { count: 1 });
+      if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images });
+      return true;
+    }
     this.steerQueue.push({ text, images });
     this.emit('steer-queued', { text });
     return true;
@@ -1664,6 +1681,8 @@ class AgentSession {
       else if (u.name === 'todo_write') ask = false;
       else if (prep.kind === 'edit') ask = !isCodeAutoMode(mode) && !this.alwaysAllow.has('edit');
       else ask = !allowHit && !this.alwaysAllow.has('shell') && !((u.name === 'shell' || u.name === 'powershell') && tools.isSafeCommand(cmd));
+      const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';
+      if (ask && exactKey && this.approvedCommands.has(exactKey)) ask = false;
       if (ask) {
         meta.status = 'waiting';
         const r = await this.askPermission(u, prep, dangerous, risk.reason);
@@ -1674,6 +1693,7 @@ class AgentSession {
           this.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
           return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
         }
+        if (exactKey) this.approvedCommands.add(exactKey);
         if (r.decision === 'always') this.alwaysAllow.add(prep.permKey || prep.kind);
         else if (r.decision === 'always-prefix' && prep.kind === 'shell' && !dangerous) {
           const pat = shell.prefixPatternFor(cmd);
@@ -1792,10 +1812,33 @@ class AgentSession {
       }
       if (prep.kind === 'edit' && u.name !== 'remember') {
         const keys = editedPaths.length ? editedPaths : [brand.memoryFile(this.data.projectDir)];
-        run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
-        for (const k of keys) {
-          run.editedFiles.add(k);
-          if (guards.isUiFile(k)) run.uiDirty = true;
+        const fileKey = (k) => String(k).replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+        run.createdFiles ||= new Set();
+        if (u.name === 'delete_file' && !isError && keys.every((k) => run.createdFiles.has(fileKey(k)))) {
+          // Deleting a scratch file this same run created (a temp QA harness) puts the project back as
+          // it was: it must not demand a fresh verification, or "verify → clean up → verify again" loops.
+          for (const k of keys) {
+            run.createdFiles.delete(fileKey(k));
+            for (const e of [...run.editedFiles]) if (fileKey(e) === fileKey(k)) run.editedFiles.delete(e);
+          }
+          if (!run.createdFiles.size && run.scratchSnap && !run.scratchSnap.real) {
+            run.verifiedAfterEdit = run.scratchSnap.verifiedAfterEdit;
+            run.lastVerify = run.scratchSnap.lastVerify;
+            run.uiDirty = run.scratchSnap.uiDirty;
+            if (!run.editedFiles.size) run.edited = run.scratchSnap.edited;
+          }
+          if (!run.createdFiles.size) run.scratchSnap = null;
+        } else {
+          const isNewFile = !isError && u.name === 'write_file' && !!prep.preview?.isNew;
+          if (isNewFile) {
+            if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, real: false };
+            for (const k of keys) run.createdFiles.add(fileKey(k));
+          } else if (run.scratchSnap) run.scratchSnap.real = true;
+          run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
+          for (const k of keys) {
+            run.editedFiles.add(k);
+            if (guards.isUiFile(k)) run.uiDirty = true;
+          }
         }
         if (run.cross) run.cross.gen++;
         const diagKey = keys[0];
@@ -2677,9 +2720,10 @@ class AgentSession {
   }
   respond(reqId, decision, feedback) {
     const r = this.pending.get(reqId);
-    if (!r) return;
+    if (!r) return false;
     this.pending.delete(reqId);
     r({ decision, feedback });
+    return true;
   }
   drainPending(feedback = 'Cancelled.') {
     if (!this.pending.size) return 0;
