@@ -758,6 +758,31 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.equal(await win.textContent('#effortSub'), 'Balanced speed and depth');
   assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
 
+  // A tall approval dock can leave less vertical space than the menu needs.
+  // Add it while the menu is open so the test also covers the live repositioning.
+  await win.evaluate(() => {
+    const dock = document.querySelector('#approvalDock');
+    const prompt = document.createElement('div');
+    prompt.textContent = 'Approval needed';
+    dock.append(prompt);
+    dock.hidden = false;
+    dock.style.minHeight = 'calc(100vh - 285px)';
+  });
+  try {
+    await win.waitForFunction(() => {
+      const menu = document.querySelector('.opts-panel');
+      const { top, bottom } = menu.getBoundingClientRect();
+      const titlebarBottom = document.querySelector('.titlebar').getBoundingClientRect().bottom;
+      return top >= titlebarBottom && bottom <= innerHeight && menu.scrollHeight > menu.clientHeight;
+    }, null, { timeout: 5000 });
+    await win.click('.opts-panel [data-effort="medium"]');
+  } finally {
+    await win.evaluate(() => {
+      document.querySelector('#approvalDock').style.removeProperty('min-height');
+      renderApprovalDock();
+    });
+  }
+
   assert.equal(await win.getAttribute('.opts-panel [data-mode="plan"]', 'aria-checked'), 'true');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
   // Choosing Read only explicitly switches to its permission profile.

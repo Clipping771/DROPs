@@ -2404,6 +2404,7 @@ function openModelMenu(anchor) {
 }
 window.openModelMenu = openModelMenu;
 // Permission mode and reasoning effort popover.
+let cleanupOptsMenu;
 function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
   const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
@@ -2473,18 +2474,45 @@ function openOptsMenu(anchor) {
   }));
 
   const wrap = $('.composer-wrap');
-  wrap.appendChild(menu);
-  const r = btn.getBoundingClientRect(), w = wrap.getBoundingClientRect();
-  const maxLeft = Math.max(8, w.width - menu.offsetWidth - 8);
-  menu.style.left = Math.min(maxLeft, Math.max(8, r.left - w.left)) + 'px';
+  const titlebar = $('.titlebar');
+  const positionMenu = () => {
+    if (!wrap.getClientRects().length || !btn.getClientRects().length) { closeOptsMenu(); return; }
+    const gap = 8;
+    const bounds = wrap.getBoundingClientRect();
+    const top = titlebar.getBoundingClientRect().bottom + gap;
+    const viewportBottom = window.innerHeight - gap;
+    // Give the menu room to scroll even when a tall approval dock takes up the space above the composer.
+    const bottom = Math.min(viewportBottom, Math.max(bounds.top - gap, top + 200));
+    menu.style.maxHeight = `${Math.min(520, bottom - top)}px`;
+    menu.style.bottom = `${window.innerHeight - bottom}px`;
+
+    const left = Math.max(gap, bounds.left + gap);
+    const right = Math.min(window.innerWidth - gap, bounds.right - gap);
+    menu.style.maxWidth = `${right - left}px`;
+    const anchorLeft = btn.getBoundingClientRect().left;
+    menu.style.left = `${Math.max(left, Math.min(anchorLeft, right - menu.offsetWidth))}px`;
+  };
+  const observer = new ResizeObserver(positionMenu);
+  cleanupOptsMenu = () => {
+    observer.disconnect();
+    window.removeEventListener('resize', positionMenu);
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  document.body.appendChild(menu);
   btn.setAttribute('aria-expanded', 'true');
-  setTimeout(() => document.addEventListener('mousedown', outsideOpts), 0);
+  positionMenu();
+  if (!menu.isConnected) return;
+  observer.observe(wrap);
+  observer.observe(titlebar);
+  window.addEventListener('resize', positionMenu);
+  document.addEventListener('mousedown', outsideOpts);
   document.addEventListener('keydown', escOpts, true);
 }
 window.openOptsMenu = openOptsMenu;
 function closeOptsMenu() {
-  const m = $('.opts-menu'); if (m) m.parentNode.removeChild(m);
-  $('#optsBtn')?.setAttribute('aria-expanded', 'false');
+  $('.opts-menu')?.remove();
+  cleanupOptsMenu?.();
+  cleanupOptsMenu = undefined;
   document.removeEventListener('mousedown', outsideOpts);
   document.removeEventListener('keydown', escOpts, true);
 }

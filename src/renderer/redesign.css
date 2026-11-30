@@ -1279,6 +1279,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 
 /* Permission mode and reasoning effort popover */
 .opts-menu.opts-panel {
+  position: fixed;
   width: min(352px, calc(100% - 16px));
   padding: 6px;
   border-radius: 12px;
