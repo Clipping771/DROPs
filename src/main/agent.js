@@ -17,6 +17,7 @@ const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
 const contracts = require('./contracts');
+const decisionLedger = require('./decision-ledger');
 const git = require('./git');
 const preview = require('./preview');
 const { auditWebFiles } = require('./web-audit');
@@ -448,6 +449,7 @@ class AgentSession {
         return lessons.promptSection(ctx);
       })() : '',
       contracts.promptSection(root),
+      decisionLedger.promptSection(root),
       map ? `# Repository map (auto-generated at the start of this request; files with their top-level symbols)\n${map}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -1535,6 +1537,27 @@ class AgentSession {
         return { type: 'tool_result', tool_use_id: u.id, content: out };
       } catch (e) {
         return fail(`Could not install Bit: ${e.message}`);
+      }
+    }
+    if (u.name === 'record_decision') {
+      meta.summary = `Record Decision: ${u.input?.title || ''}`;
+      this.emit('tool-start', { id: u.id, name: 'record_decision', input: u.input, summary: meta.summary });
+      try {
+        const adr = decisionLedger.recordDecision(this.data.projectDir, {
+          title: String(u.input?.title || ''),
+          context: String(u.input?.context || ''),
+          chosen: String(u.input?.chosen || ''),
+          rejected: Array.isArray(u.input?.rejected) ? u.input.rejected.map(String) : [],
+          reasoning: String(u.input?.reasoning || ''),
+          affectedFiles: Array.isArray(u.input?.affectedFiles) ? u.input.affectedFiles.map(String) : [],
+          supersedes: u.input?.supersedes ? String(u.input.supersedes) : undefined,
+        });
+        const out = `Recorded decision ${adr.id}: "${adr.title}" in .drops/decisions.jsonl.`;
+        meta.status = 'done'; meta.output = out;
+        this.emit('tool-end', { id: u.id, ok: true, output: out });
+        return { type: 'tool_result', tool_use_id: u.id, content: out };
+      } catch (e) {
+        return fail(`Could not record decision: ${e.message}`);
       }
     }
     if (u.name === 'generate_wiki') {

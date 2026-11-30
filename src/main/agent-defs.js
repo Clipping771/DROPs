@@ -302,7 +302,25 @@ const INSTALL_BIT_DEF = {
   },
 };
 
-const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF];
+const RECORD_DECISION_DEF = {
+  name: 'record_decision',
+  description: 'Record an architectural or design decision in the project\'s Engineering Decision Ledger (.drops/decisions.jsonl). Call this whenever choosing a library, database, major pattern, or making a trade-off that future sessions must respect.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Short imperative title, e.g. "Use SQLite for local metadata"' },
+      context: { type: 'string', description: 'Problem statement and context' },
+      chosen: { type: 'string', description: 'Solution chosen and implemented' },
+      rejected: { type: 'array', items: { type: 'string' }, description: 'Alternative options considered and rejected' },
+      reasoning: { type: 'string', description: 'Why this option was chosen over alternatives' },
+      affectedFiles: { type: 'array', items: { type: 'string' }, description: 'Relative paths of files/modules impacted' },
+      supersedes: { type: 'string', description: 'Optional ID of an older ADR this replaces (e.g. "ADR-001")' },
+    },
+    required: ['title', 'context', 'chosen', 'reasoning'],
+  },
+};
+
+const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF };
+module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
