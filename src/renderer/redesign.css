@@ -950,7 +950,6 @@ select optgroup {
   .home-dock .ui-icon-btn:hover,
   .composer .send:hover,
   .composer .stop:hover,
-  .live-pulse-line { transform: none; animation: none; }
 }
 
 /* =========================================================
@@ -1648,11 +1647,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .live-pulse-line {
   font-size: 13px;
   color: var(--text-2);
-  animation: live-line var(--dur-line-pulse) ease-in-out infinite;
-}
-@keyframes live-line {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
 }
 .done-chips-row {
   display: flex;
@@ -1668,44 +1662,14 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   font-size: 13px;
   color: var(--text-2);
 }
-.done-changes { min-width: 0; max-width: 100%; }
-.done-changes > summary {
-  display: flex;
-  width: max-content;
+.done-changes {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  list-style: none;
+  font-family: inherit;
   cursor: pointer;
 }
-.done-changes > summary::-webkit-details-marker { display: none; }
-.done-changes > summary:hover,
-.done-changes[open] > summary { background: var(--fill-2); color: var(--text); }
-.done-changes[open] > summary > svg { transform: rotate(180deg); }
-.done-changes-panel {
-  width: min(375px, 100%);
-  margin-top: 7px;
-  padding: 5px;
-  border: 1px solid var(--hairline-2);
-  border-radius: var(--r-card);
-  background: var(--fill-1);
-}
-.done-changes-list { max-height: 230px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
-.done-changes-file {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: 11px var(--mono);
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.done-changes-file:hover { background: var(--fill-2); }
-.done-changes-file:focus-visible { outline-offset: -2px; }
-.done-changes-open { margin: 4px 2px 1px; }
+.done-chip.done-changes:hover { background: var(--fill-2); color: var(--text); }
 .done-actions-row {
   display: flex;
   flex-wrap: wrap;
@@ -3339,16 +3303,8 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .pa-md-link:hover { background: #efeff4; }
 [data-theme="light"] .plan-modal { background: #ffffff !important; color: var(--text) !important; }
 
-/* Active file/folder shimmering highlight in Files tree while agent works */
-@keyframes tree-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-.tree-row.active-work {
-  background: linear-gradient(105deg, rgba(120, 165, 255, 0.06) 25%, rgba(160, 196, 255, 0.22) 50%, rgba(120, 165, 255, 0.06) 75%) !important;
-  background-size: 220% 100% !important;
-  animation: tree-shimmer 2.1s linear infinite;
-}
+/* Active and recently edited files */
+.tree-row.active-work { background: var(--fill-1) !important; }
 .tree-row.active-work .t {
   color: var(--text) !important;
   font-weight: 500;
@@ -3361,15 +3317,10 @@ body:not(.is-home) #body.browser-wide .chat {
   background: #7aa2ff;
   margin-left: auto;
   margin-right: 6px;
-  box-shadow: 0 0 8px rgba(122, 162, 255, 0.75);
 }
-.tree-row.active-work.active-edit {
-  background: linear-gradient(105deg, rgba(245, 158, 11, 0.06) 25%, rgba(251, 191, 36, 0.22) 50%, rgba(245, 158, 11, 0.06) 75%) !important;
-  background-size: 220% 100% !important;
-}
+.tree-row.active-work.active-edit { background: var(--fill-2) !important; }
 .tree-row.active-work.active-edit::after {
   background: #fbbf24;
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
 }
 .tree-row.active-parent .t {
   color: var(--text-2) !important;
@@ -3382,14 +3333,6 @@ body:not(.is-home) #body.browser-wide .chat {
   background: rgba(122, 162, 255, 0.65);
   margin-left: auto;
   margin-right: 7px;
-}
-[data-theme="light"] .tree-row.active-work {
-  background: linear-gradient(105deg, rgba(37, 99, 235, 0.05) 25%, rgba(59, 130, 246, 0.18) 50%, rgba(37, 99, 235, 0.05) 75%) !important;
-  background-size: 220% 100% !important;
-}
-[data-theme="light"] .tree-row.active-work.active-edit {
-  background: linear-gradient(105deg, rgba(217, 119, 6, 0.05) 25%, rgba(245, 158, 11, 0.18) 50%, rgba(217, 119, 6, 0.05) 75%) !important;
-  background-size: 220% 100% !important;
 }
 [data-theme="light"] .sidebar,
 [data-theme="light"] .inspector,

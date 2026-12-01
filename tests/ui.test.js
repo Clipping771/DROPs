@@ -310,12 +310,13 @@ test('session changes show file paths, additions and removals, and the selected 
     await win.fill('#input', 'Update both config files');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#threads').textContent.includes('Updated both config files.') && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
-    const fileDisclosure = win.locator('.thread:not([hidden]) .done-changes').last();
-    await fileDisclosure.getByText('2 files changed', { exact: true }).click();
-    await fileDisclosure.locator('.done-changes-file').first().waitFor();
-    assert.deepEqual(await fileDisclosure.locator('.done-changes-file').allTextContents(), ['src/config.txt', 'tests/config.txt']);
-    await fileDisclosure.getByRole('button', { name: 'Open Changes panel' }).click();
+    const fileBadge = win.locator('.thread:not([hidden])').getByRole('button', { name: '2 files changed', exact: true });
+    await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
+    assert.equal(await win.isVisible('#changesBody'), false);
+    await fileBadge.click();
     const changes = win.locator('#changesBody');
+    await changes.waitFor({ state: 'visible' });
+    assert.equal(await win.getAttribute('#changesBody-tab', 'aria-selected'), 'true');
     const main = changes.getByRole('button', { name: 'src/config.txt', exact: true });
     const added = changes.getByRole('button', { name: 'tests/config.txt', exact: true });
     await changes.locator('.changes-hunk').first().waitFor({ timeout: 5000 });
@@ -325,10 +326,6 @@ test('session changes show file paths, additions and removals, and the selected 
     assert.deepEqual(await changes.locator('.ui-diff-row.is-del').first().locator('.ui-diff-ln').allTextContents(), ['2', '']);
     assert.deepEqual(await changes.locator('.ui-diff-row.is-add').first().locator('.ui-diff-ln').allTextContents(), ['', '2']);
     assert.ok((await changes.locator('.ui-diff-code').allTextContents()).includes('new main line'));
-
-    await fileDisclosure.getByRole('button', { name: 'tests/config.txt', exact: true }).click();
-    await changes.getByText('new test fixture', { exact: true }).waitFor();
-    assert.equal(await added.getAttribute('aria-pressed'), 'true');
 
     await main.evaluate((button) => { button.click(); button.nextElementSibling.click(); });
     await changes.getByText('new test fixture', { exact: true }).waitFor();
@@ -347,9 +344,10 @@ test('session changes show file paths, additions and removals, and the selected 
       view.data = await window.drops.loadSession(view.id);
       renderHistory(view);
     });
-    await fileDisclosure.getByText('2 files changed', { exact: true }).click();
-    await fileDisclosure.locator('.done-changes-file').first().waitFor();
-    assert.deepEqual(await fileDisclosure.locator('.done-changes-file').allTextContents(), ['src/config.txt', 'tests/config.txt']);
+    await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
+    await fileBadge.press('Enter');
+    await changes.waitFor({ state: 'visible' });
+    assert.equal(await changes.locator('.changes-file-btn').count(), 2);
   } finally {
     server.close();
   }
