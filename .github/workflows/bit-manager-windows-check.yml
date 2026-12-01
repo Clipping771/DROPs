@@ -20,6 +20,21 @@ jobs:
       - run: npm ci
       - run: node node_modules/electron/install.js
       - name: Verify startup and incident scan
-        run: node --test --test-name-pattern='one-click Enable Bit|Bit Incidents' tests/ui.test.js
+        id: startup
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap --test-name-pattern='one-click Enable Bit|Bit Incidents' tests/ui.test.js 2>&1 | tee startup.log
+      - name: Annotate startup failures
+        if: failure() && steps.startup.outcome == 'failure'
+        run: node scripts/ci-annotate.js startup.log 'Bit Manager Windows startup'
       - name: Verify continued monitoring after quit
-        run: node --test --test-name-pattern='one-click Enable Bit' tests/bit-manager-windows-check.cjs
+        if: '!cancelled()'
+        id: detached
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap --test-name-pattern='one-click Enable Bit' tests/bit-manager-windows-check.cjs 2>&1 | tee detached.log
+      - name: Annotate detached worker failures
+        if: failure() && steps.detached.outcome == 'failure'
+        run: node scripts/ci-annotate.js detached.log 'Bit Manager Windows detached worker'
