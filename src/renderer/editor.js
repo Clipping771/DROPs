@@ -634,11 +634,7 @@ const Editor = (() => {
   function closeAll(force = true) {
     if (!force && tabs.some((t) => t.dirty)) { [...tabs].forEach((t) => close(t, false)); return; }
     active = null;
-    for (const t of tabs) {
-      try { t.model?.dispose?.(); } catch { /* ignore */ }
-      try { t.original?.dispose?.(); } catch { /* ignore */ }
-      try { t.modified?.dispose?.(); } catch { /* ignore */ }
-    }
+    for (const t of tabs) detachAndDispose(t);
     tabs.length = 0;
     renderTabs();
     hide();

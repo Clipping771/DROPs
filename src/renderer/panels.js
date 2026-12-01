@@ -1747,17 +1747,6 @@ const Panels = (() => {
         mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
         mkWideBtn()
       );
-    } else if (activeStage === 'changes') {
-      const ch = v?.data.changes || {};
-      const keys = Object.keys(ch);
-      if (keys.length) {
-        let a = 0, d = 0;
-        for (const k of keys) { a += Number(ch[k].added) || 0; d += Number(ch[k].removed) || 0; }
-        const sum = h('span', 'stage-changes-sum');
-        sum.textContent = `${keys.length} file${keys.length === 1 ? '' : 's'} · +${a} -${d}`;
-        meta.appendChild(sum);
-      }
-      meta.appendChild(mkWideBtn());
     } else {
       meta.appendChild(mkWideBtn());
     }
@@ -1801,6 +1790,7 @@ const Panels = (() => {
       api.browserStream?.(bKey, 'stop').catch(() => {});
     }
     if (name === 'tasks') renderTasks();
+    if (name === 'changes') renderChanges();
     if (name === 'map') renderMap();
     if (name === 'problems') renderProblems();
   }
@@ -2315,7 +2305,6 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const ch = v?.data.changes || {};
     const keys = Object.keys(ch).sort();
     if ($('#changesBadge')) { $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length; }
-    if (S.activeStageTab === 'changes') renderStageHeader('changes');
     if (v?.data.worktree) {
       const wt = v.data.worktree;
       const card = h('div', 'wt-card');
@@ -2336,11 +2325,24 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       };
       row.append(merge, del); card.appendChild(row); box.appendChild(card);
     }
-    if (!keys.length) { box.appendChild(h('div', 'empty', 'Files the agent changes in this session appear here. Review each change or revert a file with one click.')); return; }
-    let A = 0, D = 0;
-    for (const k of keys) { A += Number(ch[k].added) || 0; D += Number(ch[k].removed) || 0; }
-    const head = h('div', 'changes-head');
-    head.innerHTML = `<span class="ov-sec-t">${keys.length} file${keys.length > 1 ? 's' : ''} · <span class="mono"><span class="add-n">+${A}</span> <span class="del-n">−${D}</span></span></span><span class="changes-acts"><button type="button" class="btn ghost sm ch-review" title="Ask DROPs to review changes">${icon('eye', 'xs')}Review</button>${keys.length > 1 ? `<button type="button" class="btn ghost sm ch-revert-all" title="Revert all session file changes">${icon('undo', 'xs')}Revert all</button>` : ''}</span>`;
+    const review = h('div', 'changes-review');
+    const head = h('header', 'changes-head');
+    const summary = keys.reduce((sum, file) => ({
+      added: sum.added + (Number(ch[file].added) || 0),
+      removed: sum.removed + (Number(ch[file].removed) || 0),
+    }), { added: 0, removed: 0 });
+    head.innerHTML = `<div class="changes-title"><h2>File changes</h2>
+      <div class="changes-summary"><span>${keys.length} file${keys.length === 1 ? '' : 's'} changed</span>${keys.length ? changeCounts(summary) : ''}</div>
+      </div>${keys.length ? `<div class="changes-acts"><button type="button" class="btn ghost sm ch-review" title="Ask DROPs to review changes">${icon('eye', 'xs')}Review</button>
+      ${keys.length > 1 ? `<button type="button" class="btn ghost sm ch-revert-all" title="Revert all session file changes">${icon('undo', 'xs')}Revert all</button>` : ''}</div>` : ''}`;
+    review.appendChild(head);
+    box.appendChild(review);
+    if (!keys.length) {
+      const empty = h('div', 'changes-empty');
+      empty.append(h('strong', '', 'No file changes yet'), h('p', '', 'Edits made during this session will appear here.'));
+      review.appendChild(empty);
+      return;
+    }
     $('.ch-review', head).onclick = () => sendText('/review');
     const revAll = $('.ch-revert-all', head);
     if (revAll) {
@@ -2352,64 +2354,124 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         toast(`Reverted ${keys.length} files`);
       };
     }
-    box.appendChild(head);
     const split = h('div', 'changes-split');
-    const fileList = h('div', 'changes-files');
-    const diffPane = h('div', 'changes-diff-pane');
-    split.append(fileList, diffPane);
-    box.appendChild(split);
+    const files = h('section', 'changes-files');
+    files.setAttribute('aria-label', 'Changed files');
+    files.appendChild(h('h3', '', 'Changed files'));
+    const fileList = h('div', 'changes-file-list');
+    files.appendChild(fileList);
+    const diffPane = h('section', 'changes-diff-pane');
+    diffPane.setAttribute('aria-label', 'Selected file diff');
+    split.append(files, diffPane);
+    review.appendChild(split);
 
+    let requestId = 0;
+    const root = v.data.worktree?.dir || v.data.projectDir || S.project;
     const loadDiffFor = async (file) => {
-      for (const b of fileList.querySelectorAll('.changes-file-btn')) b.classList.toggle('is-on', b.dataset.file === file);
-      diffPane.innerHTML = '';
-      const UI = window.DROPsUI;
-      if (!UI?.DiffView) return;
+      const id = ++requestId;
+      v.selectedChangeFile = file;
+      for (const button of fileList.querySelectorAll('.changes-file-btn')) {
+        const selected = button.dataset.file === file;
+        button.classList.toggle('is-on', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+      const header = h('header', 'changes-diff-head');
+      header.innerHTML = `<div class="changes-diff-title"><h3>${esc(baseName(file))}</h3><p>${esc(file)}</p></div>
+        <button type="button" class="btn ghost sm changes-open-diff" hidden>${icon('diff', 'xs')}Open full diff</button>`;
+      const body = h('div', 'changes-diff-content');
+      const message = (value) => body.replaceChildren(h('p', 'changes-diff-message', value));
+      message('Loading file diff…');
+      diffPane.replaceChildren(header, body);
       try {
-        const targetRoot = v?.data.worktree?.dir || S.project;
-        const [baseRes, curRes] = await Promise.all([
-          api.baseline(v.id, file).catch(() => ({ content: '' })),
-          targetRoot ? api.readFile(targetRoot, file).catch(() => ({ content: '' })) : Promise.resolve({ content: '' }),
-        ]);
-        const baseStr = typeof baseRes === 'string' ? baseRes : (baseRes?.content ?? '');
-        const curStr = typeof curRes === 'string' ? curRes : (curRes?.content ?? '');
-        const diffLines = [];
-        let truncated = false;
-        if (window.DiffHunks?.computeHunks) {
-          const hunks = window.DiffHunks.computeHunks(baseStr, curStr);
-          for (const hk of hunks) {
-            let oLn = hk.origStart || 1;
-            let mLn = hk.modStart || 1;
-            for (const rawLine of String(hk.preview || '').split('\n')) {
-              if (diffLines.length >= 180) { truncated = true; break; }
-              const prefix = rawLine[0];
-              const text = rawLine.slice(1);
-              if (prefix === '+') diffLines.push({ ln: mLn++, type: 'add', text });
-              else if (prefix === '-') diffLines.push({ ln: oLn++, type: 'del', text });
-              else { diffLines.push({ ln: mLn++, type: 'ctx', text }); oLn++; }
-            }
-            if (truncated) break;
-          }
+        const [base, current] = await Promise.all([api.baseline(v.id, file), api.readFile(root, file)]);
+        if (id !== requestId || !diffPane.isConnected) return;
+        if (!base?.found) { message('The before version was not saved for this file.'); return; }
+        if (current?.error && !current.notFound) { message(current.error); return; }
+        const before = base.content ?? '';
+        const after = current?.content ?? '';
+        if (before.includes(String.fromCharCode(0))) { message('The before version is a binary file.'); return; }
+        const open = $('.changes-open-diff', header);
+        open.hidden = false;
+        open.onclick = () => Editor.openDiff(file, before, after, 'session changes', { inMemoryOnly: root !== S.project });
+        const status = current?.notFound ? 'Deleted' : base.content === null ? 'Added' : 'Modified';
+        $('.changes-diff-title h3', header).appendChild(h('span', 'changes-file-state', status));
+        if (before === after) {
+          message(base.content === null && current?.notFound ? 'This file was created and removed during the session.' :
+            base.content === null || current?.notFound ? 'The file has no lines to show.' : 'The current content matches the before version.');
+          return;
         }
-        diffPane.appendChild(UI.DiffView({ lines: diffLines.length ? diffLines : [{ ln: 1, type: 'ctx', text: '(no diff)' }] }));
-        if (truncated) diffPane.appendChild(h('div', 'muted', 'Showing first 180 diff lines — open file in editor for full diff.'));
+        renderChangesHunks(body, before, after);
       } catch {
-        diffPane.appendChild(h('div', 'empty', 'Could not load diff.'));
+        if (id === requestId && diffPane.isConnected) message('Could not load the file diff.');
       }
     };
 
-    keys.forEach((k, idx) => {
-      const c = ch[k];
-      const fb = h('button', 'changes-file-btn' + (idx === 0 ? ' is-on' : ''));
-      fb.type = 'button';
-      fb.dataset.file = k;
-      fb.innerHTML = `<span class="truncate"></span><span class="t-meta">+${Number(c.added) || 0}</span>`;
-      fb.querySelector('.truncate').textContent = baseName(k);
-      fb.title = k;
-      fb.onclick = () => loadDiffFor(k);
-      fileList.appendChild(fb);
-    });
-    if (keys.length) loadDiffFor(keys[0]);
-    return;
+    for (const file of keys) {
+      const name = baseName(file);
+      const folder = file.slice(0, -name.length).replace(/[\\/]$/, '');
+      const button = h('button', 'changes-file-btn');
+      button.type = 'button';
+      button.dataset.file = file;
+      button.title = file;
+      button.setAttribute('aria-label', file);
+      button.innerHTML = `${icon('fileCode', 'sm')}<span class="changes-file-path"><b>${esc(name)}</b><small>${esc(folder || 'Project root')}</small></span>${changeCounts(ch[file])}`;
+      button.onclick = () => loadDiffFor(file);
+      fileList.appendChild(button);
+    }
+    loadDiffFor(keys.includes(v.selectedChangeFile) ? v.selectedChangeFile : keys[0]);
+  }
+
+  function changeCounts(change) {
+    const added = Number(change.added) || 0, removed = Number(change.removed) || 0;
+    return `<span class="changes-counts" aria-label="${added} added, ${removed} removed"><span class="changes-added">+${added}</span><span class="changes-removed">−${removed}</span></span>`;
+  }
+
+  function renderChangesHunks(body, before, after) {
+    const { DiffView } = window.DROPsUI;
+    const { computeHunks, splitLines } = window.DiffHunks;
+    const hunks = computeHunks(before, after, { mergeGap: 4 });
+    body.replaceChildren();
+    if (!hunks.length) {
+      body.appendChild(h('p', 'changes-diff-message', 'Only line endings or the final newline changed.'));
+      return;
+    }
+    const oldLines = splitLines(before).lines;
+    const newLines = splitLines(after).lines;
+    const limit = 220;
+    let shown = 0;
+    let truncated = false;
+    for (const hunk of hunks) {
+      if (shown === limit) { truncated = true; break; }
+      const lines = [];
+      const addLine = (line) => { if (lines.length < limit - shown) lines.push(line); };
+      let old = hunk.origStart0, next = hunk.modStart0;
+      const contextBefore = Math.min(2, old, next);
+      const contextAfter = Math.min(2, oldLines.length - old - hunk.origCount, newLines.length - next - hunk.modCount);
+      const changes = hunk.preview.split('\n');
+      truncated ||= contextBefore + changes.length + contextAfter > limit - shown;
+      for (let offset = contextBefore; offset > 0; offset--) {
+        addLine({ before: old - offset + 1, after: next - offset + 1, text: oldLines[old - offset] });
+      }
+      for (const change of changes) {
+        if (lines.length >= limit - shown) break;
+        const text = change.slice(1);
+        if (change[0] === '+') addLine({ type: 'add', after: ++next, text });
+        else if (change[0] === '-') addLine({ type: 'del', before: ++old, text });
+        else addLine({ before: ++old, after: ++next, text });
+      }
+      for (let offset = 0; offset < contextAfter; offset++) {
+        addLine({ before: old + offset + 1, after: next + offset + 1, text: oldLines[old + offset] });
+      }
+      const section = h('section', 'changes-hunk');
+      const title = h('div', 'changes-hunk-head');
+      title.innerHTML = `<span>Change ${hunk.index + 1} of ${hunks.length}</span>${changeCounts(hunk)}`;
+      const gutters = h('div', 'changes-gutters');
+      gutters.innerHTML = '<span title="Before line numbers">Old</span><span title="After line numbers">New</span>';
+      section.append(title, gutters, DiffView({ lines, paired: true }));
+      body.appendChild(section);
+      shown += lines.length;
+    }
+    if (truncated) body.appendChild(h('p', 'changes-diff-message', 'Showing the first 220 diff lines. Open the full diff to see more.'));
   }
   function renderUsage() {
     if (!$('#planBody').hidden) renderPlan();

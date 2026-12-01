@@ -173,7 +173,8 @@ function evictIdleAgents(keepId) {
   for (const [id, a] of agents) {
     if (agents.size <= MAX_LOADED) break;
     if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.procs.list().some((p) => p.running)) continue;
-    if (taskManager.isSessionRunning(id) || (taskManager.queues.get(id) || []).length) continue;
+    // Check the task record directly. isSessionRunning can load the agent and re-enter eviction.
+    if (taskManager.getActiveTaskForSession(id) || (taskManager.queues.get(id) || []).length) continue;
     if (a.saveTimer) { clearTimeout(a.saveTimer); store.saveSession(a.data); }
     saveReleasedAllow(id, a.alwaysAllow);
     a.dispose();

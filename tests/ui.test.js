@@ -270,6 +270,91 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
   }
 });
 
+test('session changes show file paths, additions and removals, and the selected file diff', async () => {
+  const http = require('node:http');
+  const project = path.join(tmp, 'proj-file-changes');
+  for (const folder of ['src', 'tests']) fs.mkdirSync(path.join(project, folder), { recursive: true });
+  const original = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+  const updated = original.replace('line 2\n', 'new main line\n').replace('line 13\n', 'new ending\n');
+  fs.writeFileSync(path.join(project, 'src', 'config.txt'), original);
+  let calls = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest', details: { parameter_size: '4B' } }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      calls++;
+      const message = calls === 1
+        ? { role: 'assistant', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'src/config.txt' } } }] }
+        : calls === 2 ? { role: 'assistant', tool_calls: [
+          { function: { name: 'write_file', arguments: { path: 'src/config.txt', content: updated } } },
+          { function: { name: 'write_file', arguments: { path: 'tests/config.txt', content: 'new test fixture\n' } } },
+        ] }
+        : { role: 'assistant', content: 'Updated both config files.' };
+      res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await win.evaluate(async ({ url, project }) => {
+      await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], autoVerify: false, completionAudit: false, uiCheck: false });
+      await setProject(project);
+      await reloadModels();
+      await newSession();
+      document.querySelector('#modelSel').value = 'ollama:fake:latest';
+      setMode('yolo');
+      syncPills();
+    }, { url: `http://127.0.0.1:${server.address().port}`, project });
+    await win.fill('#input', 'Update both config files');
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => document.querySelector('#threads').textContent.includes('Updated both config files.') && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
+    const fileDisclosure = win.locator('.thread:not([hidden]) .done-changes').last();
+    await fileDisclosure.getByText('2 files changed', { exact: true }).click();
+    await fileDisclosure.locator('.done-changes-file').first().waitFor();
+    assert.deepEqual(await fileDisclosure.locator('.done-changes-file').allTextContents(), ['src/config.txt', 'tests/config.txt']);
+    await fileDisclosure.getByRole('button', { name: 'Open Changes panel' }).click();
+    const changes = win.locator('#changesBody');
+    const main = changes.getByRole('button', { name: 'src/config.txt', exact: true });
+    const added = changes.getByRole('button', { name: 'tests/config.txt', exact: true });
+    await changes.locator('.changes-hunk').first().waitFor({ timeout: 5000 });
+    assert.match(await main.textContent(), /config\.txtsrc\+2−2/);
+    assert.match(await added.textContent(), /config\.txttests\+1−0/);
+    assert.equal(await changes.locator('.changes-hunk').count(), 2);
+    assert.deepEqual(await changes.locator('.ui-diff-row.is-del').first().locator('.ui-diff-ln').allTextContents(), ['2', '']);
+    assert.deepEqual(await changes.locator('.ui-diff-row.is-add').first().locator('.ui-diff-ln').allTextContents(), ['', '2']);
+    assert.ok((await changes.locator('.ui-diff-code').allTextContents()).includes('new main line'));
+
+    await fileDisclosure.getByRole('button', { name: 'tests/config.txt', exact: true }).click();
+    await changes.getByText('new test fixture', { exact: true }).waitFor();
+    assert.equal(await added.getAttribute('aria-pressed'), 'true');
+
+    await main.evaluate((button) => { button.click(); button.nextElementSibling.click(); });
+    await changes.getByText('new test fixture', { exact: true }).waitFor();
+    assert.equal(await added.getAttribute('aria-pressed'), 'true');
+    assert.equal(await changes.locator('.changes-file-state').textContent(), 'Added');
+    assert.equal(await changes.locator('.ui-diff-row.is-del').count(), 0);
+    await win.evaluate(() => Panels.renderChanges());
+    await changes.getByText('new test fixture', { exact: true }).waitFor();
+    assert.equal(await added.getAttribute('aria-pressed'), 'true');
+    await changes.getByRole('button', { name: 'Open full diff' }).click();
+    await win.waitForSelector('#editorPane:not([hidden]) .monaco-diff-editor');
+    await win.evaluate(() => Editor.closeAll());
+    assert.equal(await win.isVisible('#editorPane'), false);
+    await win.evaluate(async () => {
+      const view = currentView();
+      view.data = await window.drops.loadSession(view.id);
+      renderHistory(view);
+    });
+    await fileDisclosure.getByText('2 files changed', { exact: true }).click();
+    await fileDisclosure.locator('.done-changes-file').first().waitFor();
+    assert.deepEqual(await fileDisclosure.locator('.done-changes-file').allTextContents(), ['src/config.txt', 'tests/config.txt']);
+  } finally {
+    server.close();
+  }
+});
+
 test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells it now; the sidebar and a live line show it working', async () => {
   const http = require('node:http');
   let calls = 0; const bodies = [];
@@ -740,10 +825,11 @@ test('predict-ready renders a non-blocking Ghost Prediction Card and Esc/Dismiss
       },
     });
   });
-  await win.waitForSelector('.ghost-predict-card', { state: 'visible', timeout: 5000 });
-  assert.match(await win.textContent('.ghost-predict-card .gp-task'), /Add unit tests/);
-  await win.click('.ghost-predict-card .gp-dismiss');
-  await win.waitForSelector('.ghost-predict-card', { state: 'detached', timeout: 5000 });
+  const prediction = win.locator('#threads > .thread:not([hidden]) .ghost-predict-card');
+  await prediction.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await prediction.locator('.gp-task').textContent(), /Add unit tests/);
+  await prediction.locator('.gp-dismiss').click();
+  await prediction.waitFor({ state: 'detached', timeout: 5000 });
 });
 
 test('dark theme sets color-scheme dark and keeps native select/option popups dark', async () => {

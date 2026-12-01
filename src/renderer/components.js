@@ -21,7 +21,7 @@
       globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>',
       terminal: '<path d="m5 8 5 4-5 4M12 16h7"/>',
       git: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5a6 6 0 0 1-6 6H8.5"/>',
-      changes: '<path d="M12 5v14M5 12h14"/>',
+      changes: '<path d="M4 8h10M9 3v10M10 17h10"/>',
     };
     const body = paths[name] || paths.plus;
     return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -197,21 +197,27 @@
     return wrap;
   }
 
-  function DiffView({ lines = [] } = {}) {
+  function DiffView({ lines = [], paired = false } = {}) {
     const wrap = document.createElement('div');
-    wrap.className = 'ui-diff';
+    wrap.className = 'ui-diff' + (paired ? ' is-paired' : '');
+    const number = (value) => {
+      const cell = document.createElement('span');
+      cell.className = 'ui-diff-ln';
+      cell.textContent = value == null ? '' : String(value);
+      return cell;
+    };
     for (const l of lines) {
       const row = document.createElement('div');
       row.className = `ui-diff-row is-${l.type || 'ctx'}`;
-      const ln = document.createElement('span');
-      ln.className = 'ui-diff-ln';
-      ln.textContent = l.ln != null ? String(l.ln) : '';
       const sign = document.createElement('span');
       sign.className = 'ui-diff-sign';
-      sign.textContent = l.type === 'add' ? '+' : l.type === 'del' ? '-' : '';
+      sign.textContent = l.type === 'add' ? '+' : l.type === 'del' ? '−' : '';
       const code = document.createElement('span');
+      code.className = 'ui-diff-code';
       code.textContent = l.text || '';
-      row.append(ln, sign, code);
+      row.appendChild(number(paired ? l.before : l.ln));
+      if (paired) row.appendChild(number(l.after));
+      row.append(sign, code);
       wrap.appendChild(row);
     }
     return wrap;

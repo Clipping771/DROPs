@@ -458,6 +458,47 @@ function setLens(lens = 'default') {
   Panels.renderStatus?.();
 }
 
+async function openSessionChanges(v, file = null) {
+  if (S.current !== v.id) await openSession(v.id);
+  if (S.current !== v.id) return;
+  if (file && Object.hasOwn(v.data.changes || {}, file)) v.selectedChangeFile = file;
+  Panels.switchTab('changes');
+}
+
+function changedFilesDisclosure(v, files) {
+  const details = h('details', 'done-changes');
+  const summary = h('summary', 'done-chip', `${files.length} file${files.length === 1 ? '' : 's'} changed`);
+  summary.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
+  details.appendChild(summary);
+  details.ontoggle = () => {
+    if (!details.open || details.childElementCount > 1) return;
+    const panel = h('div', 'done-changes-panel');
+    const list = h('ul', 'done-changes-list');
+    for (const file of files) {
+      const item = h('li');
+      const button = h('button', 'done-changes-file', file);
+      button.type = 'button';
+      button.onclick = (event) => {
+        event.stopPropagation();
+        if (!Object.hasOwn(v.data.changes || {}, file)) {
+          toast('This file is no longer in the current Changes list.');
+          return;
+        }
+        openSessionChanges(v, file);
+      };
+      item.appendChild(button);
+      list.appendChild(item);
+    }
+    const open = h('button', 'btn ghost sm done-changes-open', 'Open Changes panel');
+    open.type = 'button';
+    open.onclick = (event) => { event.stopPropagation(); openSessionChanges(v); };
+    panel.append(list, open);
+    details.appendChild(panel);
+    panel.scrollIntoView({ block: 'nearest' });
+  };
+  return details;
+}
+
 function renderHistory(v) {
   v.el.innerHTML = '';
   v.tools.clear();
@@ -522,6 +563,12 @@ function renderHistory(v) {
   };
   if (d.archive?.length) renderMsgs(d.archive, false);
   renderMsgs(d.messages, true);
+  const changedFiles = Object.keys(d.changes || {}).sort();
+  if (!v.busy && changedFiles.length) {
+    const chips = h('div', 'done-chips-row');
+    chips.appendChild(changedFilesDisclosure(v, changedFiles));
+    place(v, chips);
+  }
   // The last turn's next-step box stays usable after a reload.
   if (v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, !v.busy)); v.histWrapUp = null; }
   if (d.messages.length) maybePlanCta(v);
@@ -1413,17 +1460,17 @@ function onEvent(ev) {
           f.appendChild(copyResp);
         }
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
-        const chCount = Object.keys(v.data.changes || {}).length;
-        if (!ev.aborted && (chCount || lastTurn >= 0 || v.browserFrame?.url)) {
+        const changedFiles = Object.keys(v.data.changes || {}).sort();
+        if (!ev.aborted && (changedFiles.length || lastTurn >= 0 || v.browserFrame?.url)) {
           const chips = h('div', 'done-chips-row');
-          if (chCount) chips.appendChild(h('span', 'done-chip', `${chCount} file${chCount === 1 ? '' : 's'} changed`));
+          if (changedFiles.length) chips.appendChild(changedFilesDisclosure(v, changedFiles));
           if (v.browserFrame?.url) chips.appendChild(h('span', 'done-chip', 'Verified in browser'));
           if (lastTurn >= 0) chips.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
           place(v, chips);
         }
-        if (chCount) {
+        if (ev.aborted && changedFiles.length) {
           const revBtn = h('button', 'btn-review-solid', 'Review changes');
-          revBtn.onclick = () => Panels.switchTab('changes', { auto: false });
+          revBtn.onclick = () => openSessionChanges(v);
           f.appendChild(revBtn);
         }
         if (lastTurn >= 0) {

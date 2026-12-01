@@ -4327,17 +4327,7 @@ kbd {
   color: var(--text-2);
 }
 
-/* 9. Changes header & Lessons add bar */
-.changes-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-}
-.changes-acts { display: flex; gap: 4px; align-items: center; }
+/* 9. Lessons add bar */
 .lesson-add {
   display: flex;
   gap: 8px;
