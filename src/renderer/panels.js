@@ -545,6 +545,7 @@ const Panels = (() => {
   function refreshGitSoon() { clearTimeout(gitTimer); gitTimer = setTimeout(refreshGit, 700); }
   let bitCheckInFlight = false;
   let bitStartingProject = null;
+  let bitControl = null;
   function renderBitTopBtn() {
     const btn = $('#bitTopBtn');
     const lbl = $('#bitTopLabel');
@@ -636,6 +637,7 @@ const Panels = (() => {
     const suppressUiCheckDup = bitCheckInFlight && ev.kind === 'activity' && (ev.event === 'wake' || ev.event === 'sleep');
     if (!suppressUiCheckDup) notifyBit(formatBitEventMessage(ev));
     await refreshBit();
+    if (ev.kind === 'worker' && bitControl?.project === S.project) await bitControl.refreshWorker();
     if (ev.kind === 'fix-applied' || (ev.kind === 'activity' && ev.event === 'apply')) loadTree();
     renderStatus();
   }
@@ -820,6 +822,8 @@ const Panels = (() => {
   async function openBitControlCenter(initialTab = 'overview', initialError = '') {
     let tab = initialTab;
     const project = S.project;
+    if (bitControl?.project === project) return;
+    bitControl?.close();
     const opener = /** @type {HTMLElement} */ (document.activeElement);
     let request = 0;
     const bg = h('div', 'overlay center');
@@ -837,6 +841,7 @@ const Panels = (() => {
     cl.setAttribute('aria-label', 'Close Bit Manager');
     const releaseFocus = trapFocus(mod);
     const closeModal = () => {
+      if (bitControl?.close === closeModal) bitControl = null;
       releaseFocus();
       document.removeEventListener('keydown', onEsc);
       bg.remove();
@@ -1185,11 +1190,13 @@ const Panels = (() => {
     bg.append(mod);
     bg.onclick = (e) => { if (e.target === bg) closeModal(); };
     document.body.appendChild(bg);
+    bitControl = { project, close: closeModal, refreshWorker: () => tab === 'setup' && !setupAction ? render() : undefined };
     cl.focus();
     await render();
   }
   async function refreshGit() {
     const project = S.project;
+    if (bitControl && bitControl.project !== project) bitControl.close();
     if (!project) { S.git = null; S.bit = null; S.bitPending = null; renderBitTopBtn(); renderScm(); renderStatus(); return; }
     const [gitRes, bitRes] = await Promise.all([
       api.gitStatus(project).catch(() => null),
