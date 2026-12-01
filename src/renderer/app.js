@@ -1466,7 +1466,7 @@ function onEvent(ev) {
         v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
-        if (!ev.aborted && S.bitPending && !S.bit?.installed) {
+        if (!ev.aborted && S.bitPending?.project === S.project && S.bitPending?.sessionId === v.id && !S.bit?.installed) {
           Panels.activateOrCheckBit?.({ fromArmed: true });
         }
         if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs', { body: `${v.data.title} — finished`, silent: true });
@@ -2251,6 +2251,11 @@ async function setProject(p, keepSession) {
   if (!ok) { toast('Folder not found: ' + p); return; }
   const changedProject = S.project && S.project !== p;
   S.project = p;
+  if (changedProject) {
+    S.bit = null;
+    S.bitPending = null;
+    S.git = null;
+  }
   if (changedProject && typeof Editor !== 'undefined') Editor.closeAll?.(true);
   S.settings = await api.getSettings();
   $('#projectName').textContent = baseName(p);

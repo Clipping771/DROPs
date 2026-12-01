@@ -428,7 +428,7 @@ class AgentSession {
 - Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
 - Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
-- Bit maintainer: after building a new app from scratch, you may offer \`install_bit\` (never install it automatically; it always asks the user for explicit approval).
+- Bit Manager: after building a new app from scratch, you may offer \`install_bit\` (never install it automatically; it always asks the user for explicit approval).
 - Search scope: Always use \`grep\`/\`glob\` inside the active project first. Do NOT run full-drive/AppData recursive searches or query personal browser history/profiles unless truly necessary (they require explicit user approval). If the user asks about a different app (e.g. "Hisab") that is NOT in the active project, tell the user which project is currently open (${path.basename(root)}) and point out the matching recent/sibling project folder so they can switch to it.`,
       isPlanMode(this.data.mode)
         ? `# PLAN MODE IS ON\nPerform a thorough, senior-engineer analysis before proposing changes:\n1. Inspect relevant files, call sites, and dependencies with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`).\n2. Analyze WHY this plan is needed (\`rationale\`: root problem, alternatives considered, and trade-offs) and verify WHETHER it meets every user goal (\`goalAlignment\`: requirement-by-requirement coverage, gaps, and acceptance criteria).\n3. Call \`save_plan\` with a well-organized plan containing: \`goal\`, \`rationale\`, \`goalAlignment\`, \`architecture\` (state/data flow, contracts, and impact), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\` with mitigations, and exact \`verification\` checks.\nDo not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
@@ -1541,9 +1541,9 @@ class AgentSession {
       }
       const r = await this.askPermission(
         u,
-        { kind: 'install_bit', summary: 'Install Bit resident maintainer (src/bit/ + bit.config.json)' },
+        { kind: 'install_bit', summary: 'Install Bit Manager (src/bit/ + bit.config.json)' },
         false,
-        'Installs Bit maintainer files into this project; requires explicit user approval'
+        'Installs Bit Manager files into this project; requires explicit user approval'
       );
       if (r.decision === 'deny') {
         meta.status = 'denied';

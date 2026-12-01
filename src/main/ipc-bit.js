@@ -3,9 +3,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('node:child_process');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { readWorkerStatus } = require('../bit/worker');
+const hasWorker = (root) => ['running', 'checking', 'waiting', 'retrying'].includes(readWorkerStatus(root).status);
 
 /**
- * Create the Bit Maintainer controller & IPC handlers for the main process.
+ * Create the Bit Manager controller & IPC handlers for the main process.
  * @param {{
  *   handle: (ch: string, fn: (...args: any[]) => any) => void,
  *   getWin: () => any,
@@ -32,6 +36,7 @@ function createBitController(ctx) {
     pollDebounce: /** @type {any} */ (null),
     auditOffset: 0,
     lastState: /** @type {string|null} */ (null),
+    lastWorkerStatus: /** @type {string|null} */ (null),
     installed: false,
   };
   const bitAutoWakeTimers = new Map();
@@ -39,6 +44,41 @@ function createBitController(ctx) {
   const bitActiveAgents = new Map();
   const bitAttemptedFps = new Set();
   const bitRecentErrors = new Map();
+  const workerStarts = new Map();
+
+  function startBitWorker(root) {
+    const existing = workerStarts.get(root);
+    if (existing) return existing;
+    const startup = (async () => {
+      const { valid, errors, config } = require('../bit/config').loadConfig(root);
+      if (!valid) return { ok: false, error: errors.join('; ') };
+      const stop = require('../bit/killswitch').checkKillSwitch(root, config);
+      if (stop.disabled || stop.killed) return { ok: false, error: stop.reason };
+      if (hasWorker(root)) return { ok: true, worker: readWorkerStatus(root) };
+
+      // Use the app's trusted CLI, never the project copy, with Electron running as Node.
+      const env = require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' });
+      for (const key of Object.keys(env)) {
+        if (/^(?:NODE_OPTIONS|NODE_PATH|ELECTRON_NO_ASAR)$/i.test(key)) delete env[key];
+      }
+      const child = spawn(process.execPath, [path.resolve(__dirname, '../bit/cli.js'), 'worker'], {
+        cwd: root, detached: true, stdio: 'ignore', windowsHide: true, env,
+      });
+      let failure = '';
+      child.once('error', (err) => { failure = err.message; });
+      child.once('exit', (code, signal) => { failure = `Bit worker exited before startup (${signal || code}).`; });
+      child.unref();
+      for (let attempt = 0; attempt < 60; attempt++) {
+        await sleep(100);
+        if (hasWorker(root)) return { ok: true, worker: readWorkerStatus(root) };
+        if (failure) return { ok: false, error: failure };
+      }
+      child.kill();
+      return { ok: false, error: 'Bit worker did not publish a heartbeat. Try Start monitoring again.' };
+    })().catch((error) => ({ ok: false, error: error.message })).finally(() => workerStarts.delete(root));
+    workerStarts.set(root, startup);
+    return startup;
+  }
 
   function sendBitEvent(payload) {
     const win = getWin();
@@ -66,23 +106,14 @@ function createBitController(ctx) {
     return Boolean(rootDir && fs.existsSync(path.join(rootDir, 'src', 'bit', 'index.js')) && fs.existsSync(path.join(rootDir, 'bit.config.json')));
   }
 
-  function ensureBitRuntimeLogConfig(rootDir) {
+  function installedBitStatus(rootDir) {
     try {
-      const cfgPath = path.join(rootDir, 'bit.config.json');
-      if (fs.existsSync(cfgPath)) {
-        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-        if (!cfg.host) cfg.host = {};
-        if (!Array.isArray(cfg.host.logFiles) || cfg.host.logFiles.length === 0) {
-          cfg.host.logFiles = ['.bit/logs/runtime.log'];
-          fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-        }
-      }
-      const rtLog = path.join(rootDir, '.bit', 'logs', 'runtime.log');
-      if (!fs.existsSync(rtLog)) {
-        fs.mkdirSync(path.dirname(rtLog), { recursive: true });
-        fs.writeFileSync(rtLog, '', 'utf8');
-      }
-    } catch { /* ignore */ }
+      const loaded = require('../bit/config').loadConfig(rootDir);
+      if (loaded.valid) return require('../bit').status(rootDir);
+      return { state: 'PAUSED', configValid: false, errors: loaded.errors, worker: readWorkerStatus(rootDir), waitingProposals: 0 };
+    } catch (error) {
+      return { state: 'PAUSED', configValid: false, errors: [error.message], worker: readWorkerStatus(rootDir), waitingProposals: 0 };
+    }
   }
 
   function stopBitWatch() {
@@ -94,6 +125,7 @@ function createBitController(ctx) {
     bitWatch.root = null;
     bitWatch.auditOffset = 0;
     bitWatch.lastState = null;
+    bitWatch.lastWorkerStatus = null;
     bitWatch.installed = false;
   }
 
@@ -148,7 +180,11 @@ function createBitController(ctx) {
     } catch { /* ignore audit poll error */ }
 
     try {
-      const st = require('../bit').status(rootDir);
+      const st = installedBitStatus(rootDir);
+      if (st.worker.status !== bitWatch.lastWorkerStatus) {
+        bitWatch.lastWorkerStatus = st.worker.status;
+        sendBitEvent({ kind: 'worker', project: rootDir, status: st.worker.status, ts: Date.now() });
+      }
       if (!bitWatch.installed) {
         bitWatch.installed = true;
         bitWatch.lastState = st.state;
@@ -368,20 +404,16 @@ function createBitController(ctx) {
     }
   }
 
-  async function runBitWake(rootDir, { trigger = 'manual', autoFix = true } = {}) {
-    ensureBitRuntimeLogConfig(rootDir);
-    if (bitWatch.root !== rootDir) startBitWatch(rootDir);
-    const r = await require('../bit').wake({ rootDir, trigger });
+  async function runBitObservation(rootDir, trigger) {
+    if (getCurrentProject() === rootDir && bitWatch.root !== rootDir) startBitWatch(rootDir);
+    const r = await require('../bit').wake({ rootDir, trigger, observeOnly: true });
     pollBitWatch();
-    if (autoFix && r?.proposals?.length) {
-      runBitAutoFix(rootDir, r).catch(() => {});
-    }
     return r;
   }
 
-  function startBitWatch(rootDir) {
+  function startBitWatch(rootDir, restart = false) {
     if (!rootDir) { stopBitWatch(); return; }
-    if (bitWatch.root === rootDir && bitWatch.timer) return;
+    if (!restart && bitWatch.root === rootDir && bitWatch.timer) return;
     stopBitWatch();
     bitWatch.root = rootDir;
     bitWatch.installed = isBitInstalledIn(rootDir);
@@ -390,18 +422,24 @@ function createBitController(ctx) {
         const auditPath = readBitAuditPath(rootDir);
         if (fs.existsSync(auditPath)) bitWatch.auditOffset = fs.statSync(auditPath).size;
       } catch { bitWatch.auditOffset = 0; }
-      try { bitWatch.lastState = require('../bit').status(rootDir).state; } catch { bitWatch.lastState = null; }
+      bitWatch.lastState = installedBitStatus(rootDir).state;
       try {
-        const cfg = require('../bit/config').loadConfig(rootDir).config;
+        const { config: cfg, valid } = require('../bit/config').loadConfig(rootDir);
+        const scheduled = (trigger) => {
+          if (valid && bitWatch.root === rootDir && !workerStarts.has(rootDir) && !hasWorker(rootDir)) {
+            runBitObservation(rootDir, trigger).catch(() => {});
+          }
+        };
         if (cfg.wakeOnAppStart) {
-          const t = setTimeout(() => { runBitWake(rootDir, { trigger: 'app-start', autoFix: true }).catch(() => {}); }, 2500);
+          const t = setTimeout(() => scheduled('app-start'), 2500);
           t.unref?.();
+          bitAutoWakeTimers.set(`app-start:${rootDir}`, t);
         }
         const intervalMs = Math.max(15, Number(cfg.wakeIntervalMinutes || 60)) * 60_000;
         const periodic = setInterval(() => {
           const anyBusy = [...agents.values()].some((a) => a.busy);
           if (!anyBusy && !bitFixRunning.has(rootDir)) {
-            runBitWake(rootDir, { trigger: 'interval', autoFix: true }).catch(() => {});
+            scheduled('interval');
           }
         }, intervalMs);
         periodic.unref?.();
@@ -424,10 +462,8 @@ function createBitController(ctx) {
 
   function feedBitRuntimeError(projectOrKey, rawLine, source = 'runtime') {
     const curProj = getCurrentProject();
-    const rootDir = (projectOrKey && isBitInstalledIn(projectOrKey))
-      ? projectOrKey
-      : (curProj && isBitInstalledIn(curProj) ? curProj : null);
-    if (!rootDir) return;
+    const rootDir = projectOrKey && projectOrKey !== 'default' ? projectOrKey : curProj;
+    if (!isBitInstalledIn(rootDir)) return;
     const stripped = String(rawLine || '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
     if (!stripped) return;
     let clean = stripped;
@@ -441,21 +477,22 @@ function createBitController(ctx) {
       const firstKey = bitRecentErrors.keys().next().value;
       if (firstKey) bitRecentErrors.delete(firstKey);
     }
-    ensureBitRuntimeLogConfig(rootDir);
+    let config;
     try {
-      const rtLog = path.join(rootDir, '.bit', 'logs', 'runtime.log');
+      const loaded = require('../bit/config').loadConfig(rootDir);
+      if (!loaded.valid) return;
+      config = loaded.config;
+      const rtLog = require('./tools').resolveInRoot(rootDir, '.bit/logs/runtime.log');
+      if (!config.host?.logFiles?.some((file) => typeof file === 'string' && path.resolve(rootDir, file) === rtLog)) return;
+      fs.mkdirSync(path.dirname(rtLog), { recursive: true });
       fs.appendFileSync(rtLog, `[${new Date(now).toISOString()}] [${source}] ${clean.slice(0, 1000)}\n`, 'utf8');
     } catch { return; }
-
-    try {
-      const cfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'bit.config.json'), 'utf8'));
-      if (cfg.wakeOnLogError === false) return;
-    } catch { /* default true */ }
+    if (config.wakeOnLogError === false) return;
 
     if (bitAutoWakeTimers.has(rootDir)) clearTimeout(bitAutoWakeTimers.get(rootDir));
     const t = setTimeout(() => {
       bitAutoWakeTimers.delete(rootDir);
-      runBitWake(rootDir, { trigger: source, autoFix: true }).catch(() => {});
+      runBitObservation(rootDir, source).catch(() => {});
     }, 1500);
     t.unref?.();
     bitAutoWakeTimers.set(rootDir, t);
@@ -497,8 +534,9 @@ function createBitController(ctx) {
   handle('bit:details', (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      const st = isBitInstalledIn(p) ? { installed: true, ...require('../bit').status(p) } : { installed: false };
-      if (!st.installed) return { installed: false };
+      if (!isBitInstalledIn(p)) return { installed: false };
+      const st = { installed: true, ...installedBitStatus(p) };
+      if (!st.configValid) return { installed: true, status: st };
       const cfg = require('../bit/config').loadConfig(p).config;
       const radarPath = path.join(p, '.bit', 'radar-report.json');
       return {
@@ -514,7 +552,7 @@ function createBitController(ctx) {
           handoverReady: Boolean(cfg.maintenance) && fs.existsSync(path.join(p, '.bit', 'handover.json')),
           verification: readVerification(p, selectedTest(cfg)),
         },
-        incidents: cfg.maintenance ? require('../bit/incident-maintenance').listIncidents(p) : [],
+        incidents: require('../bit/incident-maintenance').listIncidents(p),
         budget: cfg.budget || {},
         verifySteps: cfg.verify?.steps || [],
         dashboard: require('../bit/notifier').buildBitDashboard(p),
@@ -657,21 +695,24 @@ function createBitController(ctx) {
     try {
       const p = projectRoot(root || getCurrentProject());
       if (!isBitInstalledIn(p)) return { installed: false };
-      return { installed: true, ...require('../bit').status(p) };
+      return { installed: true, ...installedBitStatus(p) };
     } catch (e) { return { installed: false, error: e.message }; }
   });
-  handle('bit:install', (root, opts = {}) => {
+  handle('bit:install', async (root, opts = {}) => {
     try {
       const p = projectRoot(root || getCurrentProject());
       const res = require('../bit/installer').installBitIntoProject(p, { approved: true, ...(opts || {}) });
-      const st = require('../bit').status(p);
-      if (bitWatch.root !== p) startBitWatch(p);
-      else {
-        bitWatch.installed = true;
-        bitWatch.lastState = st.state;
-      }
-      return { ok: true, ...res, status: st };
+      if (getCurrentProject() === p) startBitWatch(p, true);
+      const monitor = await startBitWorker(p);
+      return { ok: true, ...res, status: installedBitStatus(p), monitoringError: monitor.error || null };
     } catch (e) { return { ok: false, error: e.message }; }
+  });
+  handle('bit:worker-start', async (root) => {
+    try {
+      const p = projectRoot(getCurrentProject());
+      if (p !== projectRoot(root) || !isBitInstalledIn(p)) throw new Error('Open the installed Bit project before starting monitoring.');
+      return await startBitWorker(p);
+    } catch (error) { return { ok: false, error: error.message }; }
   });
   const verificationRunning = new Set();
   handle('bit:verify-project', async (root, approvedCommand) => {
@@ -723,8 +764,10 @@ function createBitController(ctx) {
   handle('bit:check', async (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      const r = await runBitWake(p, { trigger: 'manual', autoFix: true });
-      return { ok: true, state: r.state, findings: r.findings.length, proposals: r.proposals.length };
+      if (!isBitInstalledIn(p)) throw new Error('Enable Bit before scanning this project.');
+      const r = await runBitObservation(p, 'manual');
+      if (r.reason) return { ok: false, error: r.reason, state: r.state };
+      return { ok: true, state: r.state, findings: r.findings.length, incidents: r.incidents?.length || 0 };
     } catch (e) { return { ok: false, error: e.message }; }
   });
 

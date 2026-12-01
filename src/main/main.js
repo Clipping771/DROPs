@@ -1495,12 +1495,13 @@ function getOrCreateTerm(id = activeTermId) {
     mgr: new PtyTerminalManager({
       onData: (text) => {
         if (text && win && !win.isDestroyed()) win.webContents.send('term:data', { id: key, text });
-        if (text && currentProject && isBitInstalledIn(currentProject)) {
+        const terminalProject = entry.mgr.cwd;
+        if (text && terminalProject && isBitInstalledIn(terminalProject)) {
           try {
             const { ERROR_LINE_RE } = require('../bit/watcher');
             for (const line of String(text).split(/\r?\n/)) {
               const clean = line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
-              if (clean && ERROR_LINE_RE.test(clean)) feedBitRuntimeError(currentProject, clean, 'terminal');
+              if (clean && ERROR_LINE_RE.test(clean)) feedBitRuntimeError(terminalProject, clean, 'terminal');
             }
           } catch { /* ignore */ }
         }

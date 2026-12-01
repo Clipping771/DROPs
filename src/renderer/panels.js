@@ -544,6 +544,7 @@ const Panels = (() => {
   let gitTimer = null;
   function refreshGitSoon() { clearTimeout(gitTimer); gitTimer = setTimeout(refreshGit, 700); }
   let bitCheckInFlight = false;
+  let bitStartingProject = null;
   function renderBitTopBtn() {
     const btn = $('#bitTopBtn');
     const lbl = $('#bitTopLabel');
@@ -553,29 +554,43 @@ const Panels = (() => {
     const on = !!S.bit?.installed;
     const st = S.bit?.state || 'SLEEPING';
     const waiting = Number(S.bit?.waitingProposals || 0);
-    const armed = !on && !!S.bitPending;
-    const warn = on && (st === 'WAITING_APPROVAL' || st === 'PAUSED');
+    const armed = !on && S.bitPending?.project === S.project;
+    const worker = S.bit?.worker?.status;
+    const monitoring = ['checking', 'waiting'].includes(worker) && Boolean(S.bit?.worker?.lastSuccessAt);
+    const needsAttention = on && (!S.bit?.configValid || ['retrying', 'stale', 'unreadable'].includes(worker));
+    const starting = bitStartingProject === S.project;
+    const warn = on && (st === 'WAITING_APPROVAL' || st === 'PAUSED' || needsAttention);
     const err = on && st === 'KILLED';
-    btn.classList.toggle('on', on && !warn && !err);
+    btn.disabled = starting;
+    btn.classList.toggle('on', monitoring && !warn && !err);
     btn.classList.toggle('armed', armed || warn);
     btn.classList.toggle('err', err);
-    if (!on) {
+    if (starting) {
+      lbl.textContent = 'Starting Bit…';
+      btn.title = 'Starting Bit monitoring';
+    } else if (!on) {
       lbl.textContent = armed ? 'Bit Armed' : 'Enable Bit';
       btn.title = armed
         ? 'Bit armed — will activate automatically when the current task finishes (click to cancel)'
-        : 'Click to activate Bit maintainer for this project';
+        : 'Click to activate Bit Manager for this project';
     } else if (st === 'KILLED') {
       lbl.textContent = 'Bit Killed';
       btn.title = 'Bit kill switch active — click to inspect status';
+    } else if (needsAttention) {
+      lbl.textContent = 'Bit Attention';
+      btn.title = 'Open Bit setup to review the monitoring error';
     } else if (st === 'PAUSED') {
       lbl.textContent = 'Bit Paused';
-      btn.title = 'Bit maintainer paused — click to run health check';
+      btn.title = 'Bit Manager paused — click to run health check';
     } else if (st === 'WAITING_APPROVAL') {
       lbl.textContent = waiting > 0 ? `Bit: ${waiting} Pending` : 'Bit Pending';
       btn.title = 'Bit has proposals waiting for approval — click to run check';
-    } else {
+    } else if (monitoring) {
       lbl.textContent = 'Bit Active';
-      btn.title = 'Bit maintainer active — click to run health check';
+      btn.title = 'Bit is monitoring this project — click to view status';
+    } else {
+      lbl.textContent = worker === 'checking' ? 'Bit Checking' : 'Bit Ready';
+      btn.title = 'Open Bit setup to view or start monitoring';
     }
     btn.onclick = () => activateOrCheckBit();
   }
@@ -617,7 +632,7 @@ const Panels = (() => {
   }
   async function onBitEvent(ev) {
     if (!ev) return;
-    if (ev.project && S.project && ev.project !== S.project) return;
+    if (ev.project && ev.project !== S.project) return;
     const suppressUiCheckDup = bitCheckInFlight && ev.kind === 'activity' && (ev.event === 'wake' || ev.event === 'sleep');
     if (!suppressUiCheckDup) notifyBit(formatBitEventMessage(ev));
     await refreshBit();
@@ -625,43 +640,59 @@ const Panels = (() => {
     renderStatus();
   }
   async function refreshBit() {
-    if (!S.project) { S.bit = null; S.bitPending = false; renderBitTopBtn(); return; }
-    S.bit = await api.bitStatus?.(S.project).catch(() => S.bit);
-    if (S.bit?.installed) S.bitPending = false;
+    const project = S.project;
+    if (!project) { S.bit = null; S.bitPending = null; renderBitTopBtn(); return; }
+    const status = await api.bitStatus?.(project).catch(() => null);
+    if (S.project !== project) return;
+    if (status) S.bit = status;
+    if (S.bit?.installed) S.bitPending = null;
     renderBitTopBtn();
   }
   async function activateOrCheckBit({ fromArmed = false } = {}) {
-    if (!S.project) { toast('Open a project folder first'); return; }
-    const busy = !!currentView()?.busy;
+    const project = S.project;
+    if (!project) { toast('Open a project folder first'); return; }
+    if (bitStartingProject === project) return;
+    const view = currentView();
     if (!S.bit?.installed) {
-      if (busy && !fromArmed) {
-        S.bitPending = !S.bitPending;
+      if (view?.busy && !fromArmed) {
+        S.bitPending = S.bitPending?.project === project ? null : { project, sessionId: view.id };
         renderBitTopBtn();
         toast(S.bitPending ? 'Bit armed — will activate automatically once this task finishes' : 'Bit activation cancelled');
         return;
       }
-      S.bitPending = false;
-      const project = S.project;
-      const res = await api.bitInstall?.(project);
+      S.bitPending = null;
+      bitStartingProject = project;
+      renderBitTopBtn();
+      let res;
+      try { res = await api.bitInstall?.(project); }
+      catch (error) { res = { ok: false, error: error.message }; }
+      finally {
+        if (bitStartingProject === project) bitStartingProject = null;
+        renderBitTopBtn();
+      }
       if (S.project !== project) return;
-      if (!res?.ok) { renderBitTopBtn(); toast(res?.error || 'Could not activate Bit'); return; }
-      await refreshBit();
+      if (!res?.ok) { toast(res?.error || 'Could not activate Bit'); return; }
+      S.bit = { installed: true, ...res.status };
+      renderBitTopBtn();
       loadTree();
       renderStatus();
-      if (fromArmed) toast(`Bit activated for ${baseName(S.project)}`);
-      else await openBitControlCenter('setup');
+      if (fromArmed) toast(res.monitoringError || `Bit installed for ${baseName(project)}. Open Bit to see monitoring status.`);
+      else await openBitControlCenter('setup', res.monitoringError || '');
       return;
     }
     bitCheckInFlight = true;
     try {
-      await openBitControlCenter((S.bit?.waitingProposals || 0) > 0 || S.bit?.state === 'WAITING_APPROVAL' ? 'proposals' : 'overview');
+      const live = ['checking', 'waiting'].includes(S.bit?.worker?.status) && S.bit?.configValid && S.bit?.state !== 'KILLED';
+      await openBitControlCenter(!live ? 'setup' : (S.bit?.waitingProposals || 0) > 0 || S.bit?.state === 'WAITING_APPROVAL' ? 'proposals' : 'incidents');
     } finally {
       bitCheckInFlight = false;
     }
   }
   function renderBitIncidents(body, project, data) {
     const states = {
-      'awaiting-approval': ['Awaiting approval', 'Run the approved maintenance command to prepare and test a candidate.'],
+      'awaiting-approval': data.maintenanceEnabled
+        ? ['Awaiting approval', 'Run the approved maintenance command to prepare and test a candidate.']
+        : ['Observed', 'Configure incident repair before preparing a verified fix.'],
       running: ['Verifying fix', 'Bit is running the configured checks. Refresh to see the latest result.'],
       interrupted: ['Interrupted', 'Review the last attempt before retrying this incident.'],
       blocked: ['Blocked', 'Review the failed check before retrying this incident.'],
@@ -678,10 +709,8 @@ const Panels = (() => {
     if (!incidents.length) {
       const empty = h('section', 'bit-inc-empty');
       empty.append(
-        h('h3', '', data.maintenanceEnabled ? 'No incidents yet' : 'Incident maintenance is off'),
-        h('p', 'muted', data.maintenanceEnabled
-          ? 'Run a check to collect incidents from the configured runtime logs.'
-          : 'Configure the maintenance checks and DROPs CLI in bit.config.json to collect and verify incidents.'),
+        h('h3', '', 'No incidents yet'),
+        h('p', 'muted', 'Run a scan to check the configured runtime logs and health sources.'),
       );
       body.append(empty);
       return;
@@ -788,7 +817,7 @@ const Panels = (() => {
     }
   }
 
-  async function openBitControlCenter(initialTab = 'overview') {
+  async function openBitControlCenter(initialTab = 'overview', initialError = '') {
     let tab = initialTab;
     const project = S.project;
     const opener = /** @type {HTMLElement} */ (document.activeElement);
@@ -797,7 +826,7 @@ const Panels = (() => {
     bg.style.zIndex = '1300';
     const mod = h('div', 'modal bit-modal');
     const mh = h('div', 'modal-head');
-    const heading = h('h2', '', 'Bit Maintainer');
+    const heading = h('h2', '', 'Bit Manager');
     heading.id = 'bit-control-title';
     mod.setAttribute('role', 'dialog');
     mod.setAttribute('aria-modal', 'true');
@@ -805,7 +834,7 @@ const Panels = (() => {
     mh.append(heading);
     const cl = h('button', 'icon-btn modal-close');
     cl.innerHTML = icon('x');
-    cl.setAttribute('aria-label', 'Close Bit Maintainer');
+    cl.setAttribute('aria-label', 'Close Bit Manager');
     const releaseFocus = trapFocus(mod);
     const closeModal = () => {
       releaseFocus();
@@ -823,7 +852,7 @@ const Panels = (() => {
     body.style.cssText = 'max-height:66vh;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:16px 20px';
     const foot = h('div', 'modal-foot');
     let setupAction = '';
-    let setupError = '';
+    let setupError = initialError;
 
     const render = async () => {
       const generation = ++request;
@@ -918,6 +947,18 @@ const Panels = (() => {
         }
         row('Watched logs', setup.logs?.length ? setup.logs.join(', ') : 'None configured', ownership);
         row('HTTP monitoring', setup.healthUrl || 'Optional · disabled', ownership);
+        const workerRunning = ['running', 'checking', 'waiting', 'retrying'].includes(worker.status);
+        if (!workerRunning) {
+          const start = h('button', 'btn primary sm', setupAction === 'worker' ? 'Starting monitoring…' : 'Start monitoring');
+          start.type = 'button';
+          start.disabled = paused || !st.configValid || Boolean(setupAction);
+          start.onclick = () => runSetup('worker', async () => {
+            const result = await api.bitStartWorker(project);
+            await refreshBit();
+            return result;
+          });
+          ownership.append(start);
+        }
         if (setup.handoverReady && !setup.handover?.accepted) {
           row('Handover smoke command', setup.smokeCommand, ownership);
           const accept = h('button', 'btn ghost sm', 'Verify and accept handover');
@@ -929,26 +970,23 @@ const Panels = (() => {
 
         const next = h('section', 'bit-sec');
         next.append(h('h3', '', 'Next step'));
-        const guidance = paused ? 'Resume Bit to continue.'
-          : !st.configValid ? 'Review and correct the Bit configuration.'
+        const guidance = !st.configValid ? 'Review and correct the Bit configuration.'
+          : paused ? 'Resume Bit to continue.'
+          : !workerRunning ? 'Start monitoring to collect incidents from this project.'
           : !setup.command ? 'Set a project test command in Bit settings.'
           : !record || record.status === 'stale' ? 'Run the project check on the current files.'
           : record.status !== 'passed' ? 'Review the test output, then run the check again.'
           : !data.maintenanceEnabled ? 'Enable incident maintenance in bit.config.json to configure verified repairs.'
           : !setup.handover?.accepted ? setup.handoverReady ? 'Verify and accept the prepared handover.'
             : 'Prepare a Brain-to-Bit handover for this project.'
-          : !['checking', 'waiting'].includes(worker.status) ? 'Start the standalone worker from this project when you are ready for continuous monitoring.'
-            : 'Review incidents as they arrive.';
+          : 'Review incidents as they arrive.';
         next.append(h('p', '', guidance));
-        if (setup.handover?.accepted && !['checking', 'waiting'].includes(worker.status)) {
-          next.append(h('code', '', 'node src/bit/cli.js worker'));
-        }
         const edit = h('button', 'btn ghost sm', 'Open Bit configuration');
         edit.type = 'button';
         edit.onclick = () => { closeModal(); Editor.openFile('bit.config.json'); };
         next.append(edit);
-        if (setupError) {
-          const error = h('p', '', setupError);
+        if (setupError || !st.configValid) {
+          const error = h('p', '', setupError || (st.errors || []).join('; ') || 'Bit configuration is invalid.');
           error.setAttribute('role', 'alert');
           body.append(error);
         }
@@ -1132,7 +1170,7 @@ const Panels = (() => {
         try {
           const r = await api.bitCheck?.(project);
           if (S.project === project) await refreshBit();
-          toast(r?.ok ? `Bit found ${r.findings} observations` : (r?.error || 'Check failed'));
+          toast(r?.ok ? `Bit scan complete · ${r.findings} findings · ${r.incidents} total incidents` : (r?.error || 'Check failed'));
         } catch (error) { toast(error.message); }
         finally {
           checkBtn.disabled = false;
@@ -1151,14 +1189,16 @@ const Panels = (() => {
     await render();
   }
   async function refreshGit() {
-    if (!S.project) { S.git = null; S.bit = null; S.bitPending = false; renderBitTopBtn(); renderScm(); renderStatus(); return; }
+    const project = S.project;
+    if (!project) { S.git = null; S.bit = null; S.bitPending = null; renderBitTopBtn(); renderScm(); renderStatus(); return; }
     const [gitRes, bitRes] = await Promise.all([
-      api.gitStatus(S.project).catch(() => S.git),
-      api.bitStatus?.(S.project).catch(() => S.bit),
+      api.gitStatus(project).catch(() => null),
+      api.bitStatus?.(project).catch(() => null),
     ]);
-    S.git = gitRes;
-    S.bit = bitRes;
-    if (S.bit?.installed) S.bitPending = false;
+    if (S.project !== project) return;
+    if (gitRes) S.git = gitRes;
+    if (bitRes) S.bit = bitRes;
+    if (S.bit?.installed) S.bitPending = null;
     renderBitTopBtn();
     renderScm(); renderStatus();
   }
@@ -2975,8 +3015,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => openSettings('tools'), mcpOn < S.mcp.length ? 'warn' : '');
     if (S.settings?.sandbox) item(`${icon('box')}Sandbox`, 'Commands run inside Docker', () => openSettings('safety'));
     if (S.project) {
-      const bitOn = !!S.bit?.installed;
-      item(`${icon('bot')}${bitOn ? 'Bit: Active' : 'Enable Bit'}`, bitOn ? 'Bit resident maintainer active — click to run check' : 'Click to activate Bit maintainer in this project', activateOrCheckBit, bitOn ? 'ok' : '');
+      renderBitTopBtn();
+      const bitBtn = $('#bitTopBtn');
+      item(`${icon('bot')}${esc($('#bitTopLabel').textContent)}`, bitBtn.title, () => activateOrCheckBit(), bitBtn.classList.contains('on') ? 'ok' : '');
     }
     if (S.settings?.responseLanguage && !['en', 'auto'].includes(S.settings.responseLanguage)) item(`${icon('languages')}${esc(S.settings.responseLanguage.toUpperCase())}${S.settings.explainMode ? ' · teach' : ''}`, 'Explanation language', () => openSettings('agent'));
     if (u) item(`${fmtTok(u.context)} ctx · ${u.costUnknown && !u.cost ? fmtTok(u.input + u.cacheRead + u.output) + ' tok' : fmtCost(u.cost)}`, 'Usage', () => switchTab('usage'));

@@ -292,7 +292,7 @@ const VERIFY_BUILD_DEF = {
 
 const INSTALL_BIT_DEF = {
   name: 'install_bit',
-  description: 'Install Bit (in-app resident maintainer under src/bit/ and bit.config.json) into this DROPs-built project. NEVER install automatically: this tool always asks the user for explicit approval first.',
+  description: 'Install Bit Manager (the in-app resident maintainer under src/bit/ and bit.config.json) into this DROPs-built project. NEVER install automatically: this tool always asks the user for explicit approval first.',
   input_schema: {
     type: 'object',
     properties: {

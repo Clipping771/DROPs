@@ -95,6 +95,8 @@ Set `maintenance.watchDeployment` to `true` if Bit should recheck an operator-re
 
 ### Standalone worker and SQLite recovery
 
+**Enable Bit** in DROPs installs Bit into the project and starts a separate observation worker. For an existing installation, use **Bit → Setup & Verification → Start monitoring**. Bit can collect incidents before repair is configured. Use the configured repair workflow when you are ready to approve and verify a fix.
+
 When Bit is installed by the packaged desktop app, set `drops.cliPath` to the standalone DROPs CLI before using model-assisted repair.
 
 Run `node /path/to/DROPs/src/bit/cli.js worker` from the project to monitor without DROPs desktop or a model. Set `host.logFiles` and `wakeIntervalMinutes` in `bit.config.json`. The worker records observations and any configured deployment checks. Set `maintenance.monitorHealth` and `maintenance.healthUrl` to check an application's HTTP health even before a deployment has been registered. This read-only HEAD check records failed responses or an unreachable endpoint as incidents. For continuous service across reboots, run it in the foreground under the host service manager with the project as its working directory. Use `worker-status` for the heartbeat, last result, next check, and local host memory and filesystem readings. An external supervisor can run `worker-health` from the same project. It returns exit 1 if the worker is stale, disabled, retrying, or missing a successful observation within its configured time budget. Bit observes its kill switch and stops scheduling new passes on SIGTERM or SIGINT.

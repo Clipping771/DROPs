@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld('drops', {
   healRunDrills: invoke('heal:runDrills'),
   healMetrics: invoke('heal:metrics'),
   bitStatus: invoke('bit:status'),
+  bitStartWorker: invoke('bit:worker-start'),
   bitInstall: invoke('bit:install'),
   bitCheck: invoke('bit:check'),
   bitVerifyProject: invoke('bit:verify-project'),

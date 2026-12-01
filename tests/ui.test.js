@@ -1006,8 +1006,14 @@ test('chat text is selectable and clicking a chat image opens the lightbox with 
   await win.waitForSelector('.img-lightbox', { state: 'detached', timeout: 5000 });
 });
 
-test('one-click Enable Bit button in top titlebar arms while busy and activates Bit when idle', async () => {
+test('one-click Enable Bit arms while busy and starts a working monitor when idle', async (t) => {
   const proj = path.join(tmp, 'proj-bit-click');
+  const workerFile = path.join(proj, '.bit', 'worker.json');
+  t.after(() => {
+    if (!fs.existsSync(workerFile)) return;
+    const { pid } = JSON.parse(fs.readFileSync(workerFile, 'utf8'));
+    try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  });
   fs.mkdirSync(proj, { recursive: true });
   fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: 'node --test smoke.test.js' } }));
   const smokeFile = path.join(proj, 'smoke.test.js');
@@ -1036,14 +1042,24 @@ test('one-click Enable Bit button in top titlebar arms while busy and activates 
   assert.equal(await bitBtn.textContent(), 'Enable Bit');
   await win.evaluate(() => { const v = currentView(); if (v) v.busy = false; });
   await bitBtn.click();
-  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 5000 });
+  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 10000 });
+  const worker = JSON.parse(fs.readFileSync(workerFile, 'utf8'));
+  assert.equal(worker.status, 'waiting');
+  assert.ok(worker.lastSuccessAt);
+  const duplicate = await win.evaluate((project) => window.drops.bitStartWorker(project), proj);
+  assert.equal(duplicate.worker.pid, worker.pid);
   assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
   assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
-  const dialog = win.getByRole('dialog', { name: 'Bit Maintainer' });
+  const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.getByRole('heading', { name: 'Project verification' }).waitFor();
   await dialog.getByText('npm test', { exact: true }).waitFor();
   await dialog.getByText('Maintenance setup required', { exact: true }).waitFor();
-  await dialog.getByText('Not started', { exact: true }).waitFor();
+  await dialog.getByText('Waiting for the next check', { exact: true }).waitFor();
+  fs.appendFileSync(path.join(proj, '.bit', 'logs', 'runtime.log'), 'ERROR HTTP 500 at /health\n');
+  await dialog.getByRole('button', { name: 'Scan for incidents' }).click();
+  await dialog.getByRole('button', { name: 'Incidents (1)', exact: true }).click();
+  await dialog.getByText('Observed', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
   await dialog.getByRole('button', { name: 'Run first check' }).click();
   await dialog.getByText(/1 passed · 0 failed/).waitFor();
   fs.writeFileSync(smokeFile, "require('node:test')('fixture fails', () => require('node:assert/strict').equal(1, 2));");
@@ -1071,8 +1087,8 @@ test('one-click Enable Bit button in top titlebar arms while busy and activates 
   await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
   await dialog.getByRole('button', { name: 'Verify and accept handover' }).click();
   await dialog.getByText('Accepted', { exact: true }).waitFor();
-  await dialog.getByText('Not started', { exact: true }).waitFor();
-  await dialog.getByRole('button', { name: 'Close Bit Maintainer' }).click();
+  await dialog.getByText('Waiting for the next check', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
 
 test('Bit Incidents renders before and after evidence and rejects a changed patch', async () => {
@@ -1110,8 +1126,10 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
     Panels.renderBitTopBtn();
   }, proj);
   await win.locator('#bitTopBtn').click();
-  const dialog = win.getByRole('dialog', { name: 'Bit Maintainer' });
+  const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Incidents (1)', exact: true }).click();
   await dialog.getByRole('heading', { name: 'HTTP 500 on /health' }).waitFor({ timeout: 5000 });
   assert.equal(await dialog.getByText('Verified', { exact: true }).count(), 1);
   assert.equal(await dialog.getByRole('link', { name: 'Open draft PR #7' }).getAttribute('href'),
@@ -1131,4 +1149,11 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   assert.equal(await dialog.locator('.bit-inc-patch').isVisible(), false);
   await win.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
+  fs.writeFileSync(path.join(proj, 'bit.config.json'), '{broken');
+  await win.evaluate(() => Panels.refreshGit());
+  assert.equal(await win.locator('#bitTopBtn').textContent(), 'Bit Attention');
+  await win.locator('#bitTopBtn').click();
+  await dialog.getByRole('alert').waitFor({ timeout: 5000 });
+  assert.equal(await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).isEnabled(), false);
+  await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });

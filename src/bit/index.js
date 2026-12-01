@@ -63,6 +63,7 @@ async function wake(opts = {}) {
   const loaded = loadConfig(rootDir);
   const cfg = loaded.config;
   const dryRun = Boolean(opts.dryRun || opts.observeOnly);
+  const recordIncidents = Boolean(cfg.maintenance || opts.observeOnly);
   const auditPath = path.join(rootDir, cfg.logging?.auditPath || '.bit/logs/bit-audit.jsonl');
   const memPath = path.join(rootDir, cfg.memory?.path || '.bit/memory/bit-memory.json');
   const lockPath = path.join(rootDir, '.bit', 'bit.lock');
@@ -134,7 +135,7 @@ async function wake(opts = {}) {
       logFiles: cfg.host?.logFiles || [],
       testOutput: opts.testOutput || '',
       depAuditOutput: opts.depAuditOutput || '',
-      onCheckpoint: cfg.maintenance ? (commit) => { commitObservations = commit; } : undefined,
+      onCheckpoint: recordIncidents ? (commit) => { commitObservations = commit; } : undefined,
     });
     let serviceHealth;
     if (opts.observeOnly && cfg.maintenance?.monitorHealth) {
@@ -160,7 +161,7 @@ async function wake(opts = {}) {
         rawLineCount: 1,
       });
     }
-    if (!observations.length && !cfg.maintenance) {
+    if (!observations.length && !recordIncidents) {
       log('sleep', { details: { reason: 'no new observations' } });
       appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit' });
       return { state: BIT_STATES.SLEEPING, findings: [], proposals: [] };
@@ -182,7 +183,7 @@ async function wake(opts = {}) {
       }
     }
 
-    if (cfg.maintenance) {
+    if (recordIncidents) {
       const incidents = await maintenance.processMaintenance({
         rootDir, cfg, findings, logPositions, commitObservations, approvedBy: dryRun ? null : opts.approvedBy,
         canRun: breaker.ok && !opts.observeOnly, retryId: opts.retryIncidentId, memory, nowMs: opts.nowMs,

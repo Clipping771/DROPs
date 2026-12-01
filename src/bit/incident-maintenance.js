@@ -80,6 +80,8 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
 
   commitObservations();
 
+  if (!cfg.maintenance) return [...byId.values()];
+
   if (cfg.maintenance.watchDeployment && cfg.maintenance.healthUrl) {
     const url = new URL(cfg.maintenance.healthUrl);
     const intervalMs = cfg.wakeIntervalMinutes * 60_000;
