@@ -1154,10 +1154,10 @@ class AgentSession {
    * and persisting progress/session state so multi-hour runs can resume safely.
    */
   async maybeMilestoneCommit(run, summary) {
-    if (this.data.isBackground) return false;
+    if (this.data.isBackground || this.data.scheduleId) return false;
     const s = this.deps.getSettings();
     const dir = this.data.projectDir;
-    if (!(s.autonomousMode || s.milestoneCommit) || !dir || !run.edited || !run.milestoneDirty) return false;
+    if (!s.milestoneCommit || !dir || !run.edited || !run.milestoneDirty) return false;
     if (run.diagErrors.size > 0 || run.uiIssue) return false;
     try {
       const st = await git.status(dir);

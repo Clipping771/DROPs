@@ -131,6 +131,7 @@ window.SettingsUI = (() => {
           </div>
           <div class="set-card"><div class="set-sub">Automation & Autonomy</div>
             ${setItem('Spec-First workflow', 'Require a saved implementation plan & approval before editing files.', tgl('setSpecFirst'))}
+            ${setItem('Autonomous mode', 'Raise the default step budget for longer tasks. Uses the selected permission profile.', tgl('setAutonomous'))}
             ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
             ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
             ${setItem('Milestone commits', 'Automatically commit verified checkpoints after green test runs.', tgl('setMilestoneCommit'))}
@@ -341,7 +342,14 @@ window.SettingsUI = (() => {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
       verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
       ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
-      specFirst: tog('#setSpecFirst', s.specFirst), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
+      specFirst: tog('#setSpecFirst', s.specFirst), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
+    };
+    const toggleAutonomous = T.autonomous.onclick;
+    T.autonomous.onclick = (event) => {
+      toggleAutonomous.call(T.autonomous, event);
+      const steps = $('#setSteps', m);
+      const enabled = T.autonomous.classList.contains('on');
+      if (steps.value === (enabled ? '250' : '2500')) steps.value = enabled ? '2500' : '250';
     };
 
     let theme = s.theme || 'dark';
@@ -772,6 +780,7 @@ window.SettingsUI = (() => {
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
         ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
         specFirst: $('#setSpecFirst', m).classList.contains('on'),
+        autonomousMode: T.autonomous.classList.contains('on'),
         predictEnabled: $('#setPredictLevel', m).value !== 'off',
         predictLevel: $('#setPredictLevel', m).value === 'off' ? 'L1' : $('#setPredictLevel', m).value,
         healLevel: $('#setHealLevel', m).value || 'H1',

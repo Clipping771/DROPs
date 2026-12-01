@@ -44,7 +44,9 @@ function acquireLock(lockPath, opts = {}) {
   const canReclaim = () => {
     let existing;
     try {
-      existing = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      const saved = fs.readFileSync(lockPath, 'utf8');
+      const legacy = /^(\d+):(\d+)$/.exec(saved);
+      existing = legacy ? { pid: Number(legacy[1]), startedAt: Number(legacy[2]) } : JSON.parse(saved);
     } catch (error) {
       if (error.code === 'ENOENT') return false;
       if (!(error instanceof SyntaxError)) throw error;

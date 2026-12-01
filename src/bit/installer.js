@@ -34,7 +34,7 @@ function installBitIntoProject(targetDir, opts = {}) {
       || 'npm test';
     // Standalone Node cannot execute files inside Electron's application archive.
     const externalCli = !DROPS_CLI_PATH.split(path.sep).includes('app.asar') && fs.existsSync(DROPS_CLI_PATH);
-    baseCfg.drops.cliPath = opts.cliPath || (externalCli ? DROPS_CLI_PATH : baseCfg.drops.cliPath);
+    baseCfg.drops.cliPath = opts.cliPath || (externalCli ? DROPS_CLI_PATH : 'TODO-CONFIRM');
     baseCfg.host.testCommand = opts.testCommand || detectedTest;
     baseCfg.host.logFiles = Array.isArray(opts.logFiles) ? opts.logFiles : ['.bit/logs/runtime.log'];
     baseCfg.verify = verifyProfile;

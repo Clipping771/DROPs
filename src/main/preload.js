@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('drops', {
   setTheme: invoke('theme:set'),
   testKey: invoke('settings:testKey'),
   openProject: invoke('project:open'),
+  createScratchProject: invoke('project:scratch'),
   useProject: invoke('project:use'),
   listDir: invoke('fs:list'),
   readFile: invoke('fs:read'),

@@ -10,6 +10,15 @@ const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime();
 // 2026-11-16 is a Monday.
 const MON_8 = at(2026, 11, 16, 8, 0), MON_10 = at(2026, 11, 16, 10, 0), FRI_10 = at(2026, 11, 20, 10, 0);
 
+test('scheduled QA refuses unapproved command and browser checks even with a saved full-auto mode', async () => {
+  const { runOneCheck } = require('../src/main/agent-qa');
+  const session = { data: { scheduleId: 'schedule', mode: 'yolo', projectDir: process.cwd() }, procs: {}, alwaysAllow: new Set() };
+  const command = await runOneCheck(session, { kind: 'command', command: 'npm test', expect: 'pass' }, 'REQ-1', {}, {});
+  const browser = await runOneCheck(session, { kind: 'browser', steps: [{ action: 'read' }], expect: 'Ready' }, 'REQ-2', {}, {});
+  assert.match(command.refused, /Scheduled runs cannot execute unapproved project verification commands/);
+  assert.match(browser.refused, /Scheduled runs cannot execute unapproved QA browser checks/);
+});
+
 test('schedule: next run for every repeat', () => {
   assert.equal(nextRun({ repeat: 'daily', time: '09:00' }, MON_8), at(2026, 11, 16, 9, 0));
   assert.equal(nextRun({ repeat: 'daily', time: '09:00' }, MON_10), at(2026, 11, 17, 9, 0));

@@ -754,8 +754,11 @@ test('AsyncTaskQueue: queues jobs, cancels pending, tracks completion and errors
     },
   });
   const j1 = q.enqueue({ projectDir: process.cwd(), prompt: 'task1' });
-  const j2 = q.enqueue({ projectDir: process.cwd(), prompt: 'cancel-me' });
-  const j3 = q.enqueue({ projectDir: process.cwd(), prompt: 'fail' });
+  const j2 = q.enqueue({ projectDir: process.cwd(), prompt: 'cancel-me', mode: 'yolo' });
+  const j3 = q.enqueue({ projectDir: process.cwd(), prompt: 'fail', mode: 'plan' });
+  assert.equal(j1.mode, 'ask');
+  assert.equal(j2.mode, 'ask');
+  assert.equal(j3.mode, 'plan');
   assert.strictEqual(q.cancel(j2.id), true);
   await q.drain();
   assert.strictEqual(q.get(j1.id).status, 'done');

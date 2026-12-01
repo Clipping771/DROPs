@@ -148,13 +148,7 @@ class StructuredLogger {
   _withLock(fn) {
     const file = this.activeFile;
     if (!file) return null;
-    try {
-      const store = require('./store');
-      if (typeof store.withFileLockSync === 'function') {
-        return store.withFileLockSync(file, fn);
-      }
-    } catch { /* fallback if store lock unavailable */ }
-    return fn();
+    return require('./store').withFileLockSync(file, fn);
   }
 
   _rotateIfNeeded(incomingBytes) {
@@ -247,6 +241,7 @@ class StructuredLogger {
 
     try {
       this._withLock(() => {
+        this._currentBytes = -1;
         this._rotateIfNeeded(byteLen);
         const file = this.activeFile;
         if (!file) return;

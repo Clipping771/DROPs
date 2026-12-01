@@ -188,10 +188,10 @@ async function runOneCheck(session, c, reqId, ctx, run) {
         return { refused: 'Refused: QA check command cannot reference paths outside the project.' };
       }
       const permKey = `qa-cmd:${cmd}`;
+      if (session.data?.scheduleId && !session.alwaysAllow?.has(permKey)) {
+        return { refused: 'Scheduled runs cannot execute unapproved project verification commands.' };
+      }
       if (session.data?.mode !== 'yolo' && !session.alwaysAllow?.has(permKey)) {
-        if (session.data?.scheduleId) {
-          return { refused: 'Scheduled runs cannot execute unapproved project verification commands.' };
-        }
         const rPerm = await session.askPermission({ id: `${reqId}:qa`, name: 'check_requirement', input: { command: cmd } }, { kind: 'shell', summary: `Run QA check: ${cmd}` }, false);
         if (rPerm.decision === 'deny') return { refused: `Denied by user: ${cmd}` };
         if (rPerm.decision === 'always') session.alwaysAllow?.add(permKey);
@@ -210,10 +210,10 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       check = `${steps.length} browser step(s)`;
       if (!steps.length || (!expect && !expectUrl)) return { refused: 'kind=browser needs steps and `expect` text (or `expect_url`) that the final page must show.' };
       const permKey = `qa-browser:${JSON.stringify(steps).slice(0, 200)}`;
+      if (session.data?.scheduleId && !session.alwaysAllow?.has(permKey)) {
+        return { refused: 'Scheduled runs cannot execute unapproved QA browser checks.' };
+      }
       if (session.data?.mode !== 'yolo' && !session.alwaysAllow?.has(permKey)) {
-        if (session.data?.scheduleId) {
-          return { refused: 'Scheduled runs cannot execute unapproved QA browser checks.' };
-        }
         const rPerm = await session.askPermission({ id: `${reqId}:qa-browser`, name: 'check_requirement', input: { steps } }, { kind: 'fetch', summary: `Run QA browser check: ${check}` }, false);
         if (rPerm.decision === 'deny') return { refused: `Denied by user: ${check}` };
         if (rPerm.decision === 'always') session.alwaysAllow?.add(permKey);

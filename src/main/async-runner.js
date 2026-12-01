@@ -14,7 +14,7 @@ class AsyncTaskQueue extends EventEmitter {
     this.active = 0;
   }
 
-  enqueue({ projectDir = '', prompt = '', model = 'auto', effort = 'high', branch = null } = {}) {
+  enqueue({ projectDir = '', prompt = '', model = 'auto', effort = 'high', branch = null, mode = 'ask' } = {}) {
     if (!projectDir || !prompt) throw new Error('projectDir and prompt are required.');
     const id = crypto.randomUUID().slice(0, 8);
     const job = {
@@ -23,6 +23,7 @@ class AsyncTaskQueue extends EventEmitter {
       prompt,
       model,
       effort,
+      mode: ['plan', 'ask', 'auto-edit', 'sandbox', 'auto-review'].includes(mode) ? mode : 'ask',
       branch: branch || `drops/job-${id}`,
       status: 'queued',
       createdAt: Date.now(),
@@ -65,7 +66,7 @@ class AsyncTaskQueue extends EventEmitter {
         .then(() => {
           if (this.runner) return this.runner(job);
           const { runHeadless } = require('../cli');
-          return runHeadless({ project: job.projectDir, task: job.prompt, model: job.model, effort: job.effort, mode: 'yolo' });
+          return runHeadless({ project: job.projectDir, task: job.prompt, model: job.model, effort: job.effort, mode: job.mode });
         })
         .then((res) => {
           job.status = res?.ok === false ? 'failed' : 'done';

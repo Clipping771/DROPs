@@ -3660,6 +3660,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const commands = [
       ['New session', 'Ctrl N', () => newSession(), 'plus'],
       ['Open project folder…', 'Ctrl O', () => pickProject(), 'folderOpen'],
+      ['New scratch project', '', () => openScratchProject(), 'folderOpen'],
       ['Toggle light / dark theme', 'Ctrl Shift L', () => toggleTheme(), 'sun'],
       ['Settings', 'Ctrl ,', () => openSettings(), 'settings'],
       ['Settings: API keys & providers', '', () => openSettings('providers'), 'key'],

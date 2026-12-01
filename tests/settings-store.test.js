@@ -13,6 +13,20 @@ after(() => {
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 });
 
+test('file lock is reentrant and never reclaims an old lock owned by a live process', () => {
+  const { withFileLockSync } = require('../src/main/store');
+  const file = path.join(tmp, 'locked.json');
+  const lock = `${file}.lock`;
+  withFileLockSync(file, () => {
+    assert.ok(fs.existsSync(lock));
+    assert.equal(withFileLockSync(file, () => 42), 42);
+  });
+  assert.equal(fs.existsSync(lock), false);
+  fs.writeFileSync(lock, `${process.pid}:1`);
+  assert.throws(() => withFileLockSync(file, () => assert.fail('ran without a lock'), { timeoutMs: 0, staleMs: 0 }), /Timed out/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), `${process.pid}:1`);
+});
+
 test('store: DEFAULTS includes UI & safety keys and setSettings strips encrypted fields', () => {
   const store = require('../src/main/store');
   const s = store.getSettings();

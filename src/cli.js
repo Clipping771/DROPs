@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // DROPs headless CLI — run the agent from a terminal, a script or CI (GitHub Actions, etc.).
 //   node src/cli.js [options] "task description"
-// Keys come from the environment: ANTHROPIC_API_KEY, GEMINI_API_KEY (or GOOGLE_API_KEY); Ollama via OLLAMA_HOST.
+// Keys come from the environment or Settings. Use scripts/headless.js with Electron for the OS keyring.
 const brand = require('./main/brand');
 const fs = require('fs');
 const path = require('path');
@@ -145,7 +145,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const geminiKey = brand.env('GEMINI_API_KEY') || store.getGeminiKey() || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
   const anthropicKey = brand.env('ANTHROPIC_API_KEY') || store.getApiKey() || process.env.ANTHROPIC_API_KEY || null;
   if ((!anthropicKey && store.hasUnreadableOsKey?.('apiKeyEnc')) || (!geminiKey && store.hasUnreadableOsKey?.('geminiKeyEnc'))) {
-    print('notice', 'Saved API key is encrypted with the OS keyring (Electron safeStorage) and cannot be decrypted in the standalone CLI. Set ANTHROPIC_API_KEY / GEMINI_API_KEY in your environment to use it here.');
+    print('notice', 'Saved API key is encrypted with the OS keyring. Run npm run headless:desktop -- [options] locally, or set ANTHROPIC_API_KEY / GEMINI_API_KEY in the environment for plain Node runs.');
   }
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
@@ -262,8 +262,8 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   };
 }
 
-async function main() {
-  const o = parseArgs(process.argv.slice(2));
+async function main(argv = process.argv.slice(2)) {
+  const o = parseArgs(argv);
   if (o.help || (!o.task && !o.shipCheck && !o.handover)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
   if (!fs.existsSync(o.project) || !fs.statSync(o.project).isDirectory()) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
   if (o.handover) {
@@ -330,4 +330,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { runHeadless, parseArgs, initSessionData };
+module.exports = { main, runHeadless, parseArgs, initSessionData };

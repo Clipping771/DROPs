@@ -1002,6 +1002,13 @@ handle('project:open', async () => {
   store.addRecentProject(r.filePaths[0]);
   return r.filePaths[0];
 });
+handle('project:scratch', async () => {
+  const parent = path.join(app.getPath('userData'), 'scratch-projects');
+  await fs.promises.mkdir(parent, { recursive: true });
+  const project = await fs.promises.mkdtemp(path.join(parent, 'Scratch-'));
+  store.addRecentProject(project);
+  return project;
+});
 handle('project:use', (p) => {
   if (!p || typeof p !== 'string' || !fs.existsSync(p) || !isKnownProject(p)) return null;
   try { if (!fs.statSync(p).isDirectory()) return null; } catch { return null; }

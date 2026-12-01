@@ -72,12 +72,14 @@ async function planProposal({ finding, rootDir, config, memory, proposalsDir, wo
     createdAt: new Date().toISOString(),
   };
 
-  if (!tpl && config?.drops?.cliPath && config.drops.cliPath !== 'TODO-CONFIRM' && !dryRun) {
-    const wt = worktreeDir || path.join(rootDir, config.drops.worktreeRoot || '.bit/worktrees', proposalId);
+  if (!tpl && worktreeDir && fs.existsSync(worktreeDir) && config?.drops?.cliPath && config.drops.cliPath !== 'TODO-CONFIRM' && !dryRun) {
+    const wt = worktreeDir;
+    const cliPath = config.drops.cliPath;
     const res = await invokeDrops({
-      cliPath: config.drops.cliPath,
+      cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,
       proposalDir: propDir,
       worktreeDir: wt,
+      worktreeInput: true,
       timeoutSeconds: config.drops.timeoutSeconds || 600,
       inputPayload: {
         schemaVersion: 1,

@@ -11,11 +11,18 @@ test('isCapacityError: quota, credit, rate limits and unreachable servers fall b
   for (const e of [{ status: 400, message: 'invalid tool schema' }, { status: 401, message: 'bad key' }, { message: 'Malformed tool call JSON' }]) assert.ok(!providers.isCapacityError(e), e.message);
 });
 
-test('callModel: out-of-quota model falls back to the next one, then is skipped on the next turn', async () => {
+test('callModel: cross-provider fallback keeps instructions and history, then skips the exhausted model', async () => {
   // Two fake OpenAI-compatible servers through the "custom" provider: the first says 429 (daily quota),
   // the second answers.
   const hits = { a: 0, b: 0 };
-  const mk = (name, fn) => http.createServer((req, res) => { hits[name]++; req.resume(); req.on('end', () => fn(res)); });
+  const requests = { a: [], b: [] };
+  const mk = (name, fn) => http.createServer((req, res) => {
+    hits[name]++;
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => { requests[name].push(JSON.parse(body)); fn(res); });
+  });
   const a = mk('a', (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'free-models-per-day quota exceeded' } })); });
   const b = mk('b', (res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -29,17 +36,25 @@ test('callModel: out-of-quota model falls back to the next one, then is skipped 
   const settings = settingsFor(`http://127.0.0.1:${a.address().port}/v1`);
   const deps = { getSettings: () => settings, getProviderKey: () => 'k' };
   const call = () => providers.callModel({
-    model: 'custom:model-a', system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], tools: [],
+    model: 'custom:model-a', system: 'Keep the approved API contract and implementation plan.',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Keep the API backward compatible.' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'The first plan step is complete.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Continue with the next step.' }] },
+    ], tools: [],
     signal: new AbortController().signal, emit: (t, p) => { if (t === 'notice') notices.push(p.message); }, deps, state: {},
   });
   try {
     const r1 = await call();
     assert.match(r1.content.map((c) => c.text).join(''), /hello from B/);
     assert.ok(notices.some((n) => /custom:model-a: .*falling back to lmstudio:model-b/.test(n)), notices.join(' | '));
+    assert.deepEqual(requests.b[0].messages, requests.a[0].messages);
+    assert.match(JSON.stringify(requests.b[0].messages), /The first plan step is complete/);
     const aHits = hits.a;
     const r2 = await call();
     assert.match(r2.content.map((c) => c.text).join(''), /hello from B/);
     assert.equal(hits.a, aHits, 'the exhausted model is skipped on the next turn');
+    assert.deepEqual(requests.b[1].messages, requests.b[0].messages);
   } finally {
     a.close(); b.close(); providers.exhaustedUntil.clear();
   }

@@ -16,6 +16,7 @@
     "bench": "node bench/run.js",
     "bench:dashboard": "node bench/dashboard.js",
     "headless": "node src/cli.js",
+    "headless:desktop": "electron scripts/headless.js",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",
     "test:ui": "node --test tests/ui.test.js",

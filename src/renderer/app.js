@@ -2117,7 +2117,12 @@ function showPermission(v, ev) {
   always.onclick = () => answer('always');
   deny.onclick = () => answer('deny');
   instruct.onclick = () => answer('deny');
-  fb.onkeydown = (e) => { if (e.key === 'Enter') answer('deny'); };
+  fb.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
   if (ev.dangerous || ev.kind === 'computer' || ev.kind === 'schedule') always.hidden = true;
   btns.append(deny, instruct, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
   p.append(fb, btns);
@@ -2270,6 +2275,12 @@ async function setProject(p, keepSession) {
   ]);
 }
 async function pickProject() { const p = await api.openProject(); if (p) await setProject(p); }
+async function openScratchProject() {
+  try {
+    const project = await api.createScratchProject();
+    await setProject(project);
+  } catch (error) { toast(`Could not create a scratch project: ${error.message}`); }
+}
 
 // ---------- composer ----------
 function modelUsable(x) {
@@ -2638,7 +2649,7 @@ function insertComposerTrigger(token) {
 
 function updateSuggestStrip() {
   const strip = $('#suggestStrip');
-  if (strip) strip.hidden = true;
+  if (strip) strip.hidden = !S.project || Boolean($('#input')?.value.trim()) || Boolean(currentView()?.busy);
 }
 
 (() => {

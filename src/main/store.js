@@ -91,16 +91,23 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 function readJsonWithBackup(file, fallback) {
-  if (fs.existsSync(file)) {
-    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* fall through to backup */ }
-  }
+  const unreadable = Symbol('unreadable');
+  const current = readJson(file, unreadable);
+  if (current !== unreadable) return current;
   const bak = `${file}.bak`;
   if (fs.existsSync(bak)) {
     try {
       const recovered = JSON.parse(fs.readFileSync(bak, 'utf8'));
       if (recovered && typeof recovered === 'object') {
-        try { writeJson(file, recovered); } catch { /* best-effort restore */ }
-        return recovered;
+        try {
+          return withFileLockSync(file, () => {
+            const latest = readJson(file, unreadable);
+            if (latest !== unreadable) return latest;
+            const backup = readJson(bak, recovered);
+            writeJson(file, backup);
+            return backup;
+          });
+        } catch { return recovered; }
       }
     } catch { /* corrupt backup too */ }
   }
@@ -162,7 +169,8 @@ function writeAtomicFile(file, text, { backup = false, privateFile = false } = {
 const activeFileLocks = new Map();
 
 function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } = {}) {
-  const lockKey = path.resolve(targetFile);
+  const resolved = path.resolve(targetFile);
+  const lockKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   const depth = activeFileLocks.get(lockKey) || 0;
   if (depth > 0) {
     activeFileLocks.set(lockKey, depth + 1);
@@ -172,40 +180,20 @@ function withFileLockSync(targetFile, fn, { timeoutMs = 5000, staleMs = 15000 } 
       activeFileLocks.set(lockKey, depth);
     }
   }
-  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-  const lockFile = `${targetFile}.lock`;
+  const lockFile = `${resolved}.lock`;
+  const { acquireLock, releaseLock } = require('../bit/waker');
   const start = Date.now();
   const sleep = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* ignore */ } };
-  let acquired = false;
-  while (true) {
-    try {
-      const fd = fs.openSync(lockFile, 'wx');
-      try { fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8'); } finally { fs.closeSync(fd); }
-      acquired = true;
-      break;
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try {
-        const st = fs.statSync(lockFile);
-        if (Date.now() - st.mtimeMs > staleMs) {
-          fs.unlinkSync(lockFile);
-          continue;
-        }
-      } catch { continue; }
-      if (Date.now() - start >= timeoutMs) {
-        throw new Error(`Timed out waiting for lock on ${path.basename(targetFile)}`);
-      }
-      sleep(10 + Math.floor(Math.random() * 15));
-    }
+  while (!acquireLock(lockFile, { staleMs }).acquired) {
+    if (Date.now() - start >= timeoutMs) throw new Error(`Timed out waiting for lock on ${path.basename(targetFile)}`);
+    sleep(10 + Math.floor(Math.random() * 15));
   }
   activeFileLocks.set(lockKey, 1);
   try {
     return fn();
   } finally {
     activeFileLocks.delete(lockKey);
-    if (acquired) {
-      try { fs.unlinkSync(lockFile); } catch { /* ignore */ }
-    }
+    releaseLock(lockFile);
   }
 }
 
@@ -226,12 +214,20 @@ function readSettingsFile() {
 function writeSettingsFile(data) { writeJson(settingsFile(), data, { backup: true }); settingsCache = null; }
 
 function getSettingsRaw() {
-  const saved = readSettingsFile();
+  let saved = readSettingsFile();
   // "en" was the old default, not a choice: it becomes "auto" once (an explicit choice made later stays).
   if (saved.responseLanguage === 'en' && !saved.languageMigrated) {
-    saved.responseLanguage = 'auto';
-    saved.languageMigrated = true;
-    try { writeSettingsFile(saved); } catch { /* read-only fallback */ }
+    try {
+      saved = withFileLockSync(settingsFile(), () => {
+        const current = readSettingsFile();
+        if (current.responseLanguage === 'en' && !current.languageMigrated) {
+          current.responseLanguage = 'auto';
+          current.languageMigrated = true;
+          writeSettingsFile(current);
+        }
+        return current;
+      });
+    } catch { saved = { ...saved, responseLanguage: 'auto', languageMigrated: true }; }
   }
   return { ...DEFAULTS, ...saved };
 }
@@ -329,19 +325,19 @@ function localEncKey() {
   if (localKeyCache && localKeyCache.file === f && fs.existsSync(f)) return localKeyCache.key;
   let key = null;
   try {
-    if (fs.existsSync(f)) {
-      if (!restrictFilePermissions(f, { isDir: false })) return null;
-      const k = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'base64');
-      if (k.length === 32) { localKeyCache = { file: f, key: k }; return k; }
-    }
-    const k = crypto.randomBytes(32);
     fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(f, k.toString('base64'), { mode: 0o600 });
-    if (!restrictFilePermissions(f, { isDir: false, force: true })) {
+    key = withFileLockSync(f, () => {
+      if (fs.existsSync(f)) {
+        if (!restrictFilePermissions(f, { isDir: false })) return null;
+        const saved = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'base64');
+        return saved.length === 32 ? saved : null;
+      }
+      const created = crypto.randomBytes(32);
+      fs.writeFileSync(f, created.toString('base64'), { mode: 0o600, flag: 'wx' });
+      if (restrictFilePermissions(f, { isDir: false, force: true })) return created;
       try { fs.rmSync(f, { force: true }); } catch { /* ignore */ }
       return null;
-    }
-    key = k;
+    });
   } catch { /* secure local key storage is unavailable */ }
   localKeyCache = { file: f, key };
   return key;
@@ -418,23 +414,25 @@ async function init() {
     } catch { /* unreadable: left alone */ }
   }
   if (Object.keys(updates).length || providerUpdates) {
-    const fresh = readSettingsFile();
-    let apply = false;
-    for (const [k, { prev, next }] of Object.entries(updates)) {
-      if (fresh[k] === prev) { fresh[k] = next; apply = true; }
-    }
-    if (providerUpdates) {
-      fresh.providerKeysEnc = { ...(fresh.providerKeysEnc || {}) };
-      for (const [id, { prev, next }] of Object.entries(providerUpdates)) {
-        if (fresh.providerKeysEnc[id] === prev) { fresh.providerKeysEnc[id] = next; apply = true; }
+    withFileLockSync(settingsFile(), () => {
+      const fresh = readSettingsFile();
+      let apply = false;
+      for (const [k, { prev, next }] of Object.entries(updates)) {
+        if (fresh[k] === prev) { fresh[k] = next; apply = true; }
       }
-    }
-    if (apply) {
-      writeSettingsFile(fresh);
-      if (legacy && providerUpdates?.openrouter) {
-        try { fs.rmSync(legacy, { force: true }); } catch { /* ignore */ }
+      if (providerUpdates) {
+        fresh.providerKeysEnc = { ...(fresh.providerKeysEnc || {}) };
+        for (const [id, { prev, next }] of Object.entries(providerUpdates)) {
+          if (fresh.providerKeysEnc[id] === prev) { fresh.providerKeysEnc[id] = next; apply = true; }
+        }
       }
-    }
+      if (apply) {
+        writeSettingsFile(fresh);
+        if (legacy && providerUpdates?.openrouter) {
+          try { fs.rmSync(legacy, { force: true }); } catch { /* ignore */ }
+        }
+      }
+    });
   }
 }
 /** The plain-text OpenRouter key file, when it exists. */
@@ -721,7 +719,29 @@ let indexTimer = null;
 function flushIndex() {
   clearTimeout(indexTimer);
   indexTimer = null;
-  try { if (indexCache) writeJson(indexCache.file, { entries: indexCache.entries }); } catch { /* rebuilt next time */ }
+  if (!indexCache) return;
+  try {
+    withFileLockSync(indexCache.file, () => {
+      const folder = path.dirname(indexCache.file);
+      const saved = readJson(indexCache.file, {}).entries || {};
+      const entries = {};
+      for (const name of fs.readdirSync(folder)) {
+        if (name === path.basename(indexCache.file) || !name.endsWith('.json')) continue;
+        const sessionPath = path.join(folder, name);
+        const stamp = fileStamp(sessionPath);
+        if (!stamp) continue;
+        const cached = indexCache.entries[name];
+        if (cached?.stamp === stamp) entries[name] = cached;
+        else if (saved[name]?.stamp === stamp) entries[name] = saved[name];
+        else {
+          const data = readJson(sessionPath, null);
+          if (data) entries[name] = { stamp, summary: sessionSummary(data) };
+        }
+      }
+      writeJson(indexCache.file, { entries });
+      indexCache.entries = entries;
+    });
+  } catch { /* rebuilt next time */ }
 }
 function writeIndexSoon() {
   clearTimeout(indexTimer);
@@ -861,14 +881,15 @@ function gcBlobs() {
 function saveSession(data) {
   const file = sessionFile(data.id);
   ensurePrivateDirectory(sessionsDir());
-  writeJson(file, packSession(data), { privateFile: true });
+  withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true }));
   const idx = readIndex();
   idx.entries[path.basename(file)] = { stamp: fileStamp(file), summary: sessionSummary(data) };
   writeIndexSoon();
 }
 function loadSession(id) { return unpackSession(readJson(sessionFile(id), null)); }
 function deleteSession(id) {
-  try { fs.rmSync(sessionFile(id)); } catch { /* gone */ }
+  const file = sessionFile(id);
+  withFileLockSync(file, () => fs.rmSync(file, { force: true }));
   const idx = readIndex();
   if (idx.entries[path.basename(sessionFile(id))]) { delete idx.entries[path.basename(sessionFile(id))]; writeIndexSoon(); }
 }

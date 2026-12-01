@@ -14,13 +14,13 @@
     "temperature": 0
   },
   "drops": {
-    "cliPath": "TODO-CONFIRM",
+    "cliPath": "./src/cli.js",
     "headless": true,
     "timeoutSeconds": 600,
     "worktreeRoot": ".bit/worktrees"
   },
   "host": {
-    "testCommand": "TODO-CONFIRM",
+    "testCommand": "npm run test:ci",
     "logFiles": [],
     "branchPrefix": "bit/"
   },

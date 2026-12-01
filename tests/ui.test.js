@@ -1157,3 +1157,36 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   assert.equal(await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).isEnabled(), false);
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
+
+test('scratch projects register a writable folder and composer shortcuts insert their triggers', async () => {
+  await win.keyboard.press('Control+k');
+  const palette = win.locator('.palette');
+  await palette.locator('input').fill('New scratch project');
+  await palette.getByText('New scratch project', { exact: true }).click();
+  await win.waitForFunction(() => /[\\/]scratch-projects[\\/]Scratch-/.test(S.project || ''));
+  const project = await win.evaluate(() => S.project);
+  assert.ok(fs.statSync(project).isDirectory());
+  await win.locator('#input').fill('');
+  await win.getByRole('button', { name: '@file', exact: true }).click();
+  assert.equal(await win.locator('#input').inputValue(), '@');
+  await win.locator('#input').press('Escape');
+  await win.locator('#input').fill('');
+});
+
+test('Enter in permission feedback leaves the approval open', async () => {
+  await win.evaluate(async () => {
+    await newSession();
+    showPermission(currentView(), {
+      toolId: 'keyboard-approval-test', reqId: 'keyboard-approval-test',
+      name: 'shell', kind: 'shell', summary: 'Echo fixture', dangerous: true,
+      input: { command: 'echo fixture' },
+    });
+  });
+  const approval = win.locator('.perm').filter({ hasText: 'echo fixture' });
+  const feedback = approval.getByPlaceholder('Or tell DROPs what to do instead…');
+  await feedback.fill('Use the project test command');
+  await feedback.press('Enter');
+  assert.ok(await approval.isVisible());
+  await approval.getByRole('button', { name: 'Deny', exact: true }).click();
+  await approval.waitFor({ state: 'detached' });
+});
