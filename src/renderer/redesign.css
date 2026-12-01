@@ -1801,11 +1801,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   gap: 6px;
   flex-shrink: 0;
 }
-.stage-switcher {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 #stageTabs .ui-seg-btn[data-seg="changes"]:not(.is-on) {
   padding: 0 9px;
   gap: 0;
@@ -1813,24 +1808,16 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 #stageTabs .ui-seg-btn[data-seg="changes"]:not(.is-on) > span {
   display: none;
 }
-.stage-more {
-  position: relative;
-}
-.stage-more summary,
 .stage-activity summary {
   list-style: none;
 }
-.stage-more summary::-webkit-details-marker,
 .stage-activity summary::-webkit-details-marker {
   display: none;
 }
-.stage-more[open] summary,
-.stage-more.is-on summary,
 .stage-activity[open] summary {
   background: var(--fill-2);
   color: var(--text);
 }
-.stage-more-panel,
 .stage-activity-panel {
   position: absolute;
   z-index: 1;
@@ -1839,26 +1826,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   border-radius: 10px;
   background: var(--bg-elev);
   box-shadow: var(--shadow);
-}
-.stage-more-panel {
-  top: calc(100% + 6px);
-  right: 0;
-  width: max-content;
-}
-.stage-more-panel button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 12px;
-}
-.stage-more-panel button:hover {
-  background: var(--fill-2);
 }
 .stage-body,
 .stage-body .browser-pane,

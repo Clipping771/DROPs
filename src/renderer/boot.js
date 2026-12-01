@@ -381,6 +381,11 @@ async function init() {
       moreMenu.hidden = next;
       moreBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
     };
+    $('#stageMapBtn').onclick = () => {
+      Panels.switchTab('map');
+      closeMore();
+      moreBtn.focus();
+    };
     moreMenu.addEventListener('click', (e) => {
       if ((/** @type {Element} */ (e.target)).closest('button')) setTimeout(closeMore, 0);
     });

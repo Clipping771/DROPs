@@ -104,9 +104,11 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.click('#homeDock button[aria-label="Live Browser"]');
   await win.waitForSelector('#stageTabs', { state: 'visible' });
   assert.equal(await win.locator('#stageTabs button[data-seg="map"]').count(), 0);
-  await win.click('#stageMore summary');
-  await win.getByRole('button', { name: 'Codebase Impact Map', exact: true }).click();
+  assert.equal(await win.locator('#stagePanel #stageMapBtn').count(), 0);
+  await win.click('#moreMenuBtn');
+  await win.getByRole('menuitem', { name: 'Codebase Impact Map', exact: true }).click();
   await win.waitForSelector('#mapBody', { state: 'visible' });
+  assert.equal(await win.getAttribute('#moreMenuBtn', 'aria-expanded'), 'false');
   for (const st of ['terminal', 'changes', 'browser']) {
     await win.click(`#stageTabs button[data-seg="${st}"]`);
     assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
@@ -528,7 +530,7 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
 
   await win.evaluate(() => { document.body.classList.remove('is-home'); setLens('studio'); });
   await win.waitForFunction(() => document.querySelector('#body')?.dataset.lens === 'studio');
-  await win.click('#stageMore summary');
+  await win.click('#moreMenuBtn');
   await win.click('#stageMapBtn');
   await win.waitForSelector('#mapBody .map-svg .map-node', { timeout: 10000 });
   assert.ok((await win.locator('#mapBody .map-svg .map-node').count()) >= 2, 'renders code graph nodes');

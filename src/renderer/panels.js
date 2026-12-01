@@ -1652,27 +1652,19 @@ const Panels = (() => {
         onChange: (id) => switchTab(id, { auto: false }),
       }));
       st.firstElementChild.setAttribute('aria-label', 'Workspace stage');
-      const more = $('#stageMore');
       const activity = $('#stageActivity');
-      for (const popup of [more, activity]) {
-        popup.addEventListener('focusout', (ev) => {
-          if (!popup.contains(ev.relatedTarget)) popup.open = false;
-        });
-        popup.addEventListener('keydown', (ev) => {
-          if (ev.key !== 'Escape' || !popup.open) return;
-          ev.stopPropagation();
-          popup.open = false;
-          popup.querySelector('summary').focus();
-        });
-      }
-      document.addEventListener('pointerdown', (ev) => {
-        for (const popup of [more, activity]) if (!popup.contains(ev.target)) popup.open = false;
+      activity.addEventListener('focusout', (ev) => {
+        if (!activity.contains(ev.relatedTarget)) activity.open = false;
       });
-      $('#stageMapBtn').onclick = () => {
-        more.open = false;
-        switchTab('map');
-        more.querySelector('summary').focus();
-      };
+      activity.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || !activity.open) return;
+        ev.stopPropagation();
+        activity.open = false;
+        activity.querySelector('summary').focus();
+      });
+      document.addEventListener('pointerdown', (ev) => {
+        if (!activity.contains(ev.target)) activity.open = false;
+      });
       activity.ontoggle = () => { if (activity.open) renderBrowserActivity(currentView()); };
       $('#stagePreviewStop').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
     } else if (st) {
@@ -1683,7 +1675,6 @@ const Panels = (() => {
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       }
     }
-    $('#stageMore').classList.toggle('is-on', activeStage === 'map');
     $('#stageMapBtn').setAttribute('aria-current', activeStage === 'map' ? 'true' : 'false');
     if (activeStage !== 'browser') $('#stageActivity').open = false;
     const meta = $('#stageMeta');
