@@ -2327,12 +2327,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
     const review = h('div', 'changes-review');
     const head = h('header', 'changes-head');
-    const summary = keys.reduce((sum, file) => ({
-      added: sum.added + (Number(ch[file].added) || 0),
-      removed: sum.removed + (Number(ch[file].removed) || 0),
-    }), { added: 0, removed: 0 });
     head.innerHTML = `<div class="changes-title"><h2>File changes</h2>
-      <div class="changes-summary"><span>${keys.length} file${keys.length === 1 ? '' : 's'} changed</span>${keys.length ? changeCounts(summary) : ''}</div>
+      <span class="changes-summary">${keys.length} file${keys.length === 1 ? '' : 's'}</span>
       </div>${keys.length ? `<div class="changes-acts"><button type="button" class="btn ghost sm ch-review" title="Ask DROPs to review changes">${icon('eye', 'xs')}Review</button>
       ${keys.length > 1 ? `<button type="button" class="btn ghost sm ch-revert-all" title="Revert all session file changes">${icon('undo', 'xs')}Revert all</button>` : ''}</div>` : ''}`;
     review.appendChild(head);
@@ -2357,7 +2353,6 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const split = h('div', 'changes-split');
     const files = h('section', 'changes-files');
     files.setAttribute('aria-label', 'Changed files');
-    files.appendChild(h('h3', '', 'Changed files'));
     const fileList = h('div', 'changes-file-list');
     files.appendChild(fileList);
     const diffPane = h('section', 'changes-diff-pane');
@@ -2376,7 +2371,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         button.setAttribute('aria-pressed', String(selected));
       }
       const header = h('header', 'changes-diff-head');
-      header.innerHTML = `<div class="changes-diff-title"><h3>${esc(baseName(file))}</h3><p>${esc(file)}</p></div>
+      const pathParts = file.replace(/\\/g, '/').split('/');
+      const name = pathParts.pop();
+      const folder = pathParts.length ? `<span class="changes-path-folder">${esc(pathParts.join('/'))}/</span>` : '';
+      header.innerHTML = `<div class="changes-diff-title"><h3>${folder}<span>${esc(name)}</span></h3><div class="changes-file-meta"></div></div>
         <button type="button" class="btn ghost sm changes-open-diff" hidden>${icon('diff', 'xs')}Open full diff</button>`;
       const body = h('div', 'changes-diff-content');
       const message = (value) => body.replaceChildren(h('p', 'changes-diff-message', value));
@@ -2394,39 +2392,47 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         open.hidden = false;
         open.onclick = () => Editor.openDiff(file, before, after, 'session changes', { inMemoryOnly: root !== S.project });
         const status = current?.notFound ? 'Deleted' : base.content === null ? 'Added' : 'Modified';
-        $('.changes-diff-title h3', header).appendChild(h('span', 'changes-file-state', status));
+        const meta = $('.changes-file-meta', header);
+        meta.appendChild(h('span', 'changes-file-state', status));
         if (before === after) {
           message(base.content === null && current?.notFound ? 'This file was created and removed during the session.' :
             base.content === null || current?.notFound ? 'The file has no lines to show.' : 'The current content matches the before version.');
           return;
         }
-        renderChangesHunks(body, before, after);
+        renderChangesHunks(body, meta, before, after);
       } catch {
         if (id === requestId && diffPane.isConnected) message('Could not load the file diff.');
       }
     };
 
+    const folders = new Map();
     for (const file of keys) {
       const name = baseName(file);
-      const folder = file.slice(0, -name.length).replace(/[\\/]$/, '');
+      const folder = file.slice(0, -name.length).replace(/[\\/]$/, '').replace(/\\/g, '/');
+      if (!folders.has(folder)) folders.set(folder, []);
       const button = h('button', 'changes-file-btn');
       button.type = 'button';
       button.dataset.file = file;
       button.title = file;
       button.setAttribute('aria-label', file);
-      button.innerHTML = `${icon('fileCode', 'sm')}<span class="changes-file-path"><b>${esc(name)}</b><small>${esc(folder || 'Project root')}</small></span>${changeCounts(ch[file])}`;
+      button.innerHTML = `${icon('fileCode', 'xs')}<span class="changes-file-path">${esc(name)}</span>`;
       button.onclick = () => loadDiffFor(file);
-      fileList.appendChild(button);
+      folders.get(folder).push(button);
+    }
+    for (const folder of [...folders.keys()].sort()) {
+      const group = h('section', 'changes-folder');
+      group.append(h('h3', '', folder || 'Project root'), ...folders.get(folder));
+      fileList.appendChild(group);
     }
     loadDiffFor(keys.includes(v.selectedChangeFile) ? v.selectedChangeFile : keys[0]);
   }
 
   function changeCounts(change) {
     const added = Number(change.added) || 0, removed = Number(change.removed) || 0;
-    return `<span class="changes-counts" aria-label="${added} added, ${removed} removed"><span class="changes-added">+${added}</span><span class="changes-removed">−${removed}</span></span>`;
+    return `<span class="changes-counts" aria-label="${added} added, ${removed} removed"><span>+${added}</span><span>−${removed}</span></span>`;
   }
 
-  function renderChangesHunks(body, before, after) {
+  function renderChangesHunks(body, meta, before, after) {
     const { DiffView } = window.DROPsUI;
     const { computeHunks, splitLines } = window.DiffHunks;
     const hunks = computeHunks(before, after, { mergeGap: 4 });
@@ -2437,6 +2443,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
     const oldLines = splitLines(before).lines;
     const newLines = splitLines(after).lines;
+    const totals = { added: 0, removed: 0 };
+    for (const hunk of hunks) {
+      totals.added += hunk.added;
+      totals.removed += hunk.removed;
+    }
+    meta.insertAdjacentHTML('beforeend', changeCounts(totals));
+    const gutters = h('div', 'changes-gutters');
+    gutters.innerHTML = '<span title="Before line numbers">Old</span><span title="After line numbers">New</span>';
+    body.appendChild(gutters);
     const limit = 220;
     let shown = 0;
     let truncated = false;
@@ -2463,11 +2478,12 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         addLine({ before: old + offset + 1, after: next + offset + 1, text: oldLines[old + offset] });
       }
       const section = h('section', 'changes-hunk');
-      const title = h('div', 'changes-hunk-head');
-      title.innerHTML = `<span>Change ${hunk.index + 1} of ${hunks.length}</span>${changeCounts(hunk)}`;
-      const gutters = h('div', 'changes-gutters');
-      gutters.innerHTML = '<span title="Before line numbers">Old</span><span title="After line numbers">New</span>';
-      section.append(title, gutters, DiffView({ lines, paired: true }));
+      if (hunks.length > 1) {
+        const title = h('div', 'changes-hunk-head');
+        title.innerHTML = `<span>Change ${hunk.index + 1} of ${hunks.length}</span>${changeCounts(hunk)}`;
+        section.appendChild(title);
+      }
+      section.appendChild(DiffView({ lines, paired: true }));
       body.appendChild(section);
       shown += lines.length;
     }

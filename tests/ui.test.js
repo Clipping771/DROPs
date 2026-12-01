@@ -320,17 +320,24 @@ test('session changes show file paths, additions and removals, and the selected 
     const main = changes.getByRole('button', { name: 'src/config.txt', exact: true });
     const added = changes.getByRole('button', { name: 'tests/config.txt', exact: true });
     await changes.locator('.changes-hunk').first().waitFor({ timeout: 5000 });
-    assert.match(await main.textContent(), /config\.txtsrc\+2−2/);
-    assert.match(await added.textContent(), /config\.txttests\+1−0/);
+    assert.deepEqual(await changes.locator('.changes-folder h3').allTextContents(), ['src', 'tests']);
+    assert.equal(await main.textContent(), 'config.txt');
+    assert.equal(await added.textContent(), 'config.txt');
+    assert.equal(await changes.locator('.changes-file-meta .changes-counts').textContent(), '+2−2');
     assert.equal(await changes.locator('.changes-hunk').count(), 2);
     assert.deepEqual(await changes.locator('.ui-diff-row.is-del').first().locator('.ui-diff-ln').allTextContents(), ['2', '']);
     assert.deepEqual(await changes.locator('.ui-diff-row.is-add').first().locator('.ui-diff-ln').allTextContents(), ['', '2']);
     assert.ok((await changes.locator('.ui-diff-code').allTextContents()).includes('new main line'));
 
-    await main.evaluate((button) => { button.click(); button.nextElementSibling.click(); });
+    await main.evaluate((button) => {
+      button.click();
+      button.closest('.changes-file-list').querySelector('[data-file="tests/config.txt"]').click();
+    });
     await changes.getByText('new test fixture', { exact: true }).waitFor();
     assert.equal(await added.getAttribute('aria-pressed'), 'true');
     assert.equal(await changes.locator('.changes-file-state').textContent(), 'Added');
+    assert.equal(await changes.locator('.changes-file-meta .changes-counts').textContent(), '+1−0');
+    assert.equal(await changes.locator('.changes-hunk-head').count(), 0);
     assert.equal(await changes.locator('.ui-diff-row.is-del').count(), 0);
     await win.evaluate(() => Panels.renderChanges());
     await changes.getByText('new test fixture', { exact: true }).waitFor();
