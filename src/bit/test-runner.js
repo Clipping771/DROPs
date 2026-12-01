@@ -3,13 +3,15 @@
 
 const { exec, execFile } = require('node:child_process');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 async function runNodeTests(cwd, files, timeoutMs = 120_000) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
-  const reporter = path.join(__dirname, 'node-test-reporter.cjs');
+  // Node imports custom reporters through its module loader, which needs a file URL on Windows.
+  const reporter = pathToFileURL(path.join(__dirname, 'node-test-reporter.cjs')).href;
   const args = ['--test', '--test-reporter', reporter, ...(files.length ? ['--', ...files] : [])];
   return await new Promise((resolve) => {
     execFile(process.execPath, args, { cwd, env, timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
