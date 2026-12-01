@@ -103,12 +103,43 @@ test('Ctrl+B opens and closes the menu drawer', async () => {
 test('stage tabs and details drawer open and switch cleanly, plus Light/Dark theme', async () => {
   await win.click('#homeDock button[aria-label="Live Browser"]');
   await win.waitForSelector('#stageTabs', { state: 'visible' });
-  assert.equal(await win.locator('#stageTabs button[data-seg="map"]').count(), 0);
+  const mapTab = win.locator('#mapBody-tab');
+  assert.equal(await mapTab.isVisible(), false);
   assert.equal(await win.locator('#stagePanel #stageMapBtn').count(), 0);
   await win.click('#moreMenuBtn');
   await win.getByRole('menuitem', { name: 'Codebase Impact Map', exact: true }).click();
   await win.waitForSelector('#mapBody', { state: 'visible' });
+  assert.equal(await mapTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await mapTab.isVisible(), true);
   assert.equal(await win.getAttribute('#moreMenuBtn', 'aria-expanded'), 'false');
+
+  // Grab the edge of the handle. The divider should follow the pointer without
+  // snapping to the centre of the handle on the first movement.
+  const divider = win.locator('#stageResize');
+  const start = await divider.boundingBox();
+  const chatWidth = await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width);
+  const x = start.x + 3, y = start.y + start.height / 2;
+  const cursor = await divider.evaluate((el) => getComputedStyle(el).cursor);
+  assert.match(cursor, /width='32' height='24'/);
+  assert.match(cursor, /16 12, ew-resize$/);
+  await win.mouse.move(x, y);
+  await win.mouse.down();
+  try {
+    assert.equal(await win.evaluate(() => getComputedStyle(document.body).cursor), cursor);
+    for (const delta of [1, 48, -24]) {
+      await win.mouse.move(x + delta, y);
+      const width = await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width);
+      assert.ok(Math.abs(width - chatWidth - delta) <= 1, `divider follows a ${delta}px drag`);
+    }
+  } finally {
+    await win.mouse.up();
+  }
+  await divider.dblclick();
+  assert.equal(await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width), chatWidth);
+
+  await mapTab.press('ArrowRight');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
+  assert.equal(await mapTab.isVisible(), false);
   for (const st of ['terminal', 'changes', 'browser']) {
     await win.click(`#stageTabs button[data-seg="${st}"]`);
     assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
@@ -538,11 +569,52 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await map.getByRole('button', { name: 'src/auth.js', exact: true }).press('Enter');
   assert.equal(await map.locator('.map-detail-name').textContent(), 'auth.js');
   assert.equal(await map.getByRole('button', { name: 'src/auth.js', exact: true }).getAttribute('aria-pressed'), 'true');
-  await map.getByRole('button', { name: 'Zoom in' }).click();
-  assert.equal(await map.locator('.map-svg').evaluate((svg) => svg.style.width), '125%');
-  await map.getByRole('button', { name: 'Fit graph' }).click();
-  assert.equal(await map.locator('.map-svg').evaluate((svg) => svg.style.width), '100%');
+  const graph = map.locator('.map-svg');
+  const readView = () => graph.evaluate((svg) => {
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    return { x, y, width, height };
+  });
+  const viewport = map.locator('.map-graph-host');
+  const fitted = await readView();
+  const zoomIn = map.getByRole('button', { name: 'Zoom in' });
+  for (let i = 0; i < 5; i++) await zoomIn.click();
+  assert.ok((await readView()).width < fitted.width / 2, 'zoom extends beyond the old 200% limit');
+  const fitMap = map.getByRole('button', { name: 'Fit graph' });
+  await fitMap.click();
+  await map.getByRole('button', { name: 'Zoom out' }).click();
+  assert.ok((await readView()).width > fitted.width, 'zoom out extends below the old 100% limit');
+  await fitMap.click();
+  const bounds = await viewport.boundingBox();
+  const anchor = { x: bounds.x + bounds.width * 0.25, y: bounds.y + bounds.height * 0.25 };
+  await win.mouse.move(anchor.x, anchor.y);
+  await win.mouse.wheel(0, -600);
+  await win.waitForFunction((width) => document.querySelector('.map-svg').viewBox.baseVal.width < width, fitted.width);
+  const zoomed = await readView();
+  assert.ok(Math.abs(zoomed.x + zoomed.width / 4 - (fitted.x + fitted.width / 4)) < 1, 'wheel zoom keeps the pointer anchor');
+  await win.mouse.down();
+  try { await win.mouse.move(anchor.x + 35, anchor.y + 25, { steps: 4 }); }
+  finally { await win.mouse.up(); }
+  const panned = await readView();
+  assert.ok(panned.x < zoomed.x && panned.y < zoomed.y, 'drag pans the graph');
+  assert.equal(panned.width, zoomed.width);
+  await viewport.press('0');
+  assert.deepEqual(await readView(), fitted);
+  await zoomIn.evaluate((button) => { for (let i = 0; i < 60; i++) button.click(); });
+  assert.ok(Math.abs((await readView()).width / fitted.width - 0.001) < 0.00001);
+  const zoomOut = map.getByRole('button', { name: 'Zoom out' });
+  await zoomOut.evaluate((button) => { for (let i = 0; i < 60; i++) button.click(); });
+  assert.ok(Math.abs((await readView()).width / fitted.width - 1000) < 0.01);
+  await fitMap.click();
   const mapSearch = map.getByRole('searchbox', { name: 'Search mapped files or symbols' });
+  await mapSearch.focus();
+  const focusStyles = await mapSearch.evaluate((el) => ({
+    outline: getComputedStyle(el).outlineStyle,
+    border: getComputedStyle(el).borderTopWidth,
+    outerBorder: getComputedStyle(el.parentElement).borderColor,
+  }));
+  assert.equal(focusStyles.outline, 'none');
+  assert.equal(focusStyles.border, '0px');
+  assert.notEqual(focusStyles.outerBorder, 'rgba(0, 0, 0, 0)');
   await mapSearch.fill('no-match-file.js');
   assert.match(await map.locator('.map-empty').textContent(), /No mapped files or symbols match/);
   assert.equal(await map.locator('.map-node').count(), 0);

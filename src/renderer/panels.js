@@ -1648,6 +1648,7 @@ const Panels = (() => {
           { id: 'browser', label: 'Preview', icon: 'globe', panelId: 'browserBody' },
           { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'termBody' },
           { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'changesBody' },
+          { id: 'map', label: 'Impact Map', icon: 'codeMap', panelId: 'mapBody' },
         ],
         onChange: (id) => switchTab(id, { auto: false }),
       }));
@@ -1667,11 +1668,13 @@ const Panels = (() => {
       });
       activity.ontoggle = () => { if (activity.open) renderBrowserActivity(currentView()); };
       $('#stagePreviewStop').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
-    } else if (st) {
+    }
+    if (st) {
       for (const b of st.querySelectorAll('.ui-seg-btn')) {
         const on = b.dataset.seg === activeStage;
+        if (b.dataset.seg === 'map') b.hidden = !on;
         b.classList.toggle('is-on', on);
-        b.tabIndex = on || (activeStage === 'map' && b.dataset.seg === 'browser') ? 0 : -1;
+        b.tabIndex = on ? 0 : -1;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       }
     }
@@ -2907,7 +2910,101 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   // ---------- codebase impact map ----------
-  let mapSeq = 0, mapSelectedId = null, mapFilter = '', mapZoom = 1, mapProject;
+  let mapSeq = 0, mapSelectedId = null, mapFilter = '', mapProject, mapViewportObserver;
+  const mapCamera = { zoom: 1, x: 0, y: 0 };
+  function resetMapCamera() { Object.assign(mapCamera, { zoom: 1, x: 0, y: 0 }); }
+
+  function wireMapViewport(host, controls) {
+    const zoomOut = $('[data-map-zoom="out"]', controls);
+    const fit = $('[data-map-zoom="fit"]', controls);
+    const zoomIn = $('[data-map-zoom="in"]', controls);
+    const scaleLabel = $('.map-scale', controls);
+    const minZoom = 0.001, maxZoom = 1000, step = 1.3;
+    let graph, bounds, drag;
+    const update = () => {
+      const { zoom, x, y } = mapCamera;
+      const width = host.clientWidth, height = host.clientHeight;
+      if (graph && width > 0 && height > 0) {
+        const fitted = Math.min(Math.max(1, width - 24) / bounds.width, Math.max(1, height - 24) / bounds.height);
+        const w = width / (fitted * zoom), h = height / (fitted * zoom);
+        graph.setAttribute('viewBox', `${bounds.width / 2 + x - w / 2} ${bounds.height / 2 + y - h / 2} ${w} ${h}`);
+      }
+      const label = graph ? `${Number((zoom * 100).toPrecision(4)).toLocaleString()}%` : '—';
+      if (scaleLabel.textContent !== label) scaleLabel.textContent = label;
+      zoomOut.disabled = !graph || zoom <= minZoom;
+      zoomIn.disabled = !graph || zoom >= maxZoom;
+      fit.disabled = !graph || (zoom === 1 && x === 0 && y === 0);
+    };
+    const zoomAt = (factor, clientX, clientY) => {
+      if (!graph || !host.clientWidth) return;
+      const old = mapCamera.zoom;
+      const next = Math.min(maxZoom, Math.max(minZoom, old * factor));
+      if (old === next) return;
+      if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
+        const rect = host.getBoundingClientRect();
+        const delta = (1 - old / next) * graph.viewBox.baseVal.width / host.clientWidth;
+        mapCamera.x += (clientX - rect.left - rect.width / 2) * delta;
+        mapCamera.y += (clientY - rect.top - rect.height / 2) * delta;
+      }
+      mapCamera.zoom = next;
+      update();
+    };
+    const reset = () => { resetMapCamera(); update(); };
+    zoomOut.onclick = () => zoomAt(1 / step);
+    zoomIn.onclick = () => zoomAt(step);
+    fit.onclick = reset;
+    host.addEventListener('wheel', (event) => {
+      if (!graph || !event.deltaY) return;
+      event.preventDefault();
+      if (drag?.active) return;
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? host.clientHeight : 1);
+      const exponent = Math.max(-1, Math.min(1, -pixels * 0.0025));
+      zoomAt(Math.exp(exponent), event.clientX, event.clientY);
+    }, { passive: false });
+    host.onpointerdown = (event) => {
+      if (!graph || !host.clientWidth || !event.isPrimary || event.button !== 0) return;
+      drag = {
+        id: event.pointerId, x: event.clientX, y: event.clientY, startX: mapCamera.x, startY: mapCamera.y,
+        scale: graph.viewBox.baseVal.width / host.clientWidth, active: false,
+      };
+    };
+    host.onpointermove = (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (!drag.active) {
+        if (Math.hypot(dx, dy) < 4) return;
+        drag.active = true;
+        host.setPointerCapture(event.pointerId);
+        host.classList.add('is-panning');
+      }
+      mapCamera.x = drag.startX - dx * drag.scale;
+      mapCamera.y = drag.startY - dy * drag.scale;
+      update();
+    };
+    const endDrag = (event) => {
+      if (drag?.id !== event.pointerId) return;
+      drag = null;
+      host.classList.remove('is-panning');
+    };
+    host.onpointerup = host.onpointercancel = host.onlostpointercapture = endDrag;
+    host.onpointerleave = (event) => { if (!drag?.active) endDrag(event); };
+    host.onkeydown = (event) => {
+      if (event.target !== host || !graph) return;
+      if (event.key === '+' || event.key === '=') zoomAt(step);
+      else if (event.key === '-') zoomAt(1 / step);
+      else if (event.key === '0') reset();
+      else return;
+      event.preventDefault();
+    };
+    mapViewportObserver = new ResizeObserver(update);
+    mapViewportObserver.observe(host);
+    return (svg, size) => {
+      graph = svg;
+      bounds = size;
+      host.tabIndex = graph ? 0 : -1;
+      update();
+    };
+  }
   function sessionTouchedFiles(v) {
     const out = new Set();
     const normRel = (p) => {
@@ -2936,7 +3033,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       mapProject = project;
       mapFilter = '';
       mapSelectedId = null;
-      mapZoom = 1;
+      resetMapCamera();
+      mapViewportObserver?.disconnect();
       box.replaceChildren();
     }
     if (!project) {
@@ -2953,6 +3051,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const res = await api.codeMap?.(project, sessionTouchedFiles(v)).catch(() => null);
     if (seq !== mapSeq || S.project !== project) return;
     if (!res || !res.nodes?.length) {
+      mapViewportObserver?.disconnect();
       const empty = h('div', 'map-empty', res ? 'No source modules were indexed in this folder.' : 'Could not load the dependency graph.');
       const refresh = h('button', 'btn sm', 'Refresh map');
       refresh.type = 'button';
@@ -2981,13 +3080,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         <section class="map-canvas" aria-label="Dependency graph">
           <div class="map-canvas-bar">
             <span class="map-count" role="status"></span>
-            <div class="map-zoom">
-              <button type="button" aria-label="Zoom out" title="Zoom out">−</button>
-              <button type="button" aria-label="Fit graph" title="Fit graph">Fit</button>
-              <button type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            <div class="map-zoom" role="group" aria-label="Graph zoom">
+              <button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
+              <span class="map-scale" aria-label="Current zoom">100%</span>
+              <button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" data-map-zoom="fit" aria-label="Fit graph" title="Fit graph (0)">Fit</button>
             </div>
           </div>
-          <div class="map-graph-host"></div>
+          <div class="map-graph-host" tabindex="0" aria-label="Graph canvas. Scroll to zoom, drag to pan, or press plus, minus, and zero to zoom or fit."></div>
           <div class="map-legend"><span><i class="lg-dot mod"></i>Edited</span><span><i class="lg-dot tch"></i>Touched</span><span><i class="lg-dot bls"></i>Potential impact</span><span><i class="lg-dot hub"></i>Module</span><span class="map-legend-direction">${icon('arrowRight', 'xs')}Imports</span></div>
         </section>
         <aside class="map-inspector" aria-label="File details">
@@ -3000,18 +3100,8 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const svgHost = $('.map-graph-host', wrap);
     const detailHost = $('.map-detail-host', wrap);
     const related = $('.map-related', wrap);
-    const [zoomOut, fit, zoomIn] = $$('.map-zoom button', wrap);
-    const applyZoom = () => {
-      const graph = $('.map-svg', svgHost);
-      if (graph) graph.style.width = `${mapZoom * 100}%`;
-      const disabled = !graph;
-      zoomOut.disabled = disabled || mapZoom <= 1;
-      zoomIn.disabled = disabled || mapZoom >= 2;
-      fit.disabled = disabled || mapZoom === 1;
-    };
-    zoomOut.onclick = () => { mapZoom = Math.max(1, mapZoom - 0.25); applyZoom(); };
-    fit.onclick = () => { mapZoom = 1; applyZoom(); svgHost.scrollTo(0, 0); };
-    zoomIn.onclick = () => { mapZoom = Math.min(2, mapZoom + 0.25); applyZoom(); };
+    mapViewportObserver?.disconnect();
+    const setGraph = wireMapViewport(svgHost, $('.map-zoom', wrap));
 
     const paintDetail = (node) => {
       detailHost.replaceChildren();
@@ -3049,7 +3139,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       if (!shown.length) {
         svgHost.appendChild(h('div', 'map-empty', 'No mapped files or symbols match this search.'));
         paintDetail(null);
-        applyZoom();
+        setGraph(null, null);
         return;
       }
 
@@ -3075,9 +3165,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const gap = (H - 36) / col.length;
         col.forEach((node, row) => pos.set(node.id, { x: centers[i], y: 18 + gap * (row + 0.5) }));
       });
-      svgHost.appendChild(buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail));
+      const graph = buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail);
+      svgHost.appendChild(graph);
       paintDetail(selected);
-      applyZoom();
+      setGraph(graph, { width: W, height: H });
     };
 
     related.appendChild(h('h3', '', impacted.length ? 'Potential dependents' : 'Connected files'));
@@ -3095,15 +3186,12 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     related.appendChild(list);
 
     const oldFilter = $('.map-filter', box);
-    const oldGraph = $('.map-graph-host', box);
-    const scrollLeft = oldGraph?.scrollLeft || 0, scrollTop = oldGraph?.scrollTop || 0;
     const retainFilterFocus = oldFilter && document.activeElement === oldFilter;
     const caret = retainFilterFocus ? oldFilter.selectionStart : null;
     filterInp.value = mapFilter;
-    filterInp.oninput = () => { mapFilter = filterInp.value; drawGraph(); };
-    drawGraph();
+    filterInp.oninput = () => { mapFilter = filterInp.value; resetMapCamera(); drawGraph(); };
     box.replaceChildren(wrap);
-    svgHost.scrollTo(scrollLeft, scrollTop);
+    drawGraph();
     if (retainFilterFocus) {
       filterInp.focus({ preventScroll: true });
       if (caret !== null) filterInp.setSelectionRange(caret, caret);

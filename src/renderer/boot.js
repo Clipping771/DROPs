@@ -195,34 +195,35 @@ async function init() {
   }
   const stageResizer = $('#stageResize');
   if (stageResizer) {
-    let draggingStage = false;
+    let stageDrag = null;
     try {
       const savedChatW = Number(localStorage.getItem('drops.chat.w'));
       if (savedChatW >= 340 && savedChatW <= 1000) $('#body')?.style.setProperty('--chat-w', `${savedChatW}px`);
     } catch { /* ignore */ }
     stageResizer.addEventListener('pointerdown', (e) => {
-      draggingStage = true;
-      stageResizer.setPointerCapture?.(e.pointerId);
+      if (stageDrag || !e.isPrimary || e.button !== 0) return;
+      const width = Math.round($('.chat').getBoundingClientRect().width);
+      stageDrag = { id: e.pointerId, startX: e.clientX, width };
+      stageResizer.setPointerCapture(e.pointerId);
       stageResizer.classList.add('dragging');
       document.body.classList.add('is-resizing-col');
       e.preventDefault();
     });
-    window.addEventListener('pointermove', (e) => {
-      if (!draggingStage) return;
-      const w = Math.max(340, Math.min(Math.round(window.innerWidth * 0.7), Math.round(e.clientX - 28)));
+    stageResizer.addEventListener('pointermove', (e) => {
+      if (stageDrag?.id !== e.pointerId) return;
+      const maxWidth = Math.max(stageDrag.width, Math.min(1000, Math.round(window.innerWidth * 0.7)));
+      const w = Math.max(340, Math.min(maxWidth, stageDrag.width + Math.round(e.clientX - stageDrag.startX)));
       $('#body')?.style.setProperty('--chat-w', `${w}px`);
     });
-    const endStageDrag = () => {
-      if (!draggingStage) return;
-      draggingStage = false;
+    stageResizer.addEventListener('lostpointercapture', (e) => {
+      if (stageDrag?.id !== e.pointerId) return;
+      stageDrag = null;
       stageResizer.classList.remove('dragging');
       document.body.classList.remove('is-resizing-col');
       const raw = $('#body')?.style.getPropertyValue('--chat-w');
       const px = parseInt(raw, 10);
       if (px >= 340) { try { localStorage.setItem('drops.chat.w', String(px)); } catch { /* ignore */ } }
-    };
-    window.addEventListener('pointerup', endStageDrag);
-    window.addEventListener('pointercancel', endStageDrag);
+    });
     stageResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--chat-w');
       try { localStorage.removeItem('drops.chat.w'); } catch { /* ignore */ }
@@ -230,34 +231,35 @@ async function init() {
   }
   const sideResizer = $('#sideResize');
   if (sideResizer) {
-    let draggingSide = false;
+    let sideDrag = null;
     try {
       const savedSideW = Number(localStorage.getItem('drops.side.w'));
       if (savedSideW >= 240 && savedSideW <= 560) $('#body')?.style.setProperty('--side-custom-w', `${savedSideW}px`);
     } catch { /* ignore */ }
     sideResizer.addEventListener('pointerdown', (e) => {
-      draggingSide = true;
-      sideResizer.setPointerCapture?.(e.pointerId);
+      if (sideDrag || !e.isPrimary || e.button !== 0) return;
+      const width = Math.round($('#sidebar').getBoundingClientRect().width);
+      sideDrag = { id: e.pointerId, startX: e.clientX, width };
+      sideResizer.setPointerCapture(e.pointerId);
       sideResizer.classList.add('dragging');
       document.body.classList.add('is-resizing-col');
       e.preventDefault();
     });
-    window.addEventListener('pointermove', (e) => {
-      if (!draggingSide) return;
-      const w = Math.max(240, Math.min(560, Math.round(e.clientX - 16)));
+    sideResizer.addEventListener('pointermove', (e) => {
+      if (sideDrag?.id !== e.pointerId) return;
+      const maxWidth = Math.min(560, window.innerWidth - 32);
+      const w = Math.max(Math.min(240, maxWidth), Math.min(maxWidth, sideDrag.width + Math.round(e.clientX - sideDrag.startX)));
       $('#body')?.style.setProperty('--side-custom-w', `${w}px`);
     });
-    const endSideDrag = () => {
-      if (!draggingSide) return;
-      draggingSide = false;
+    sideResizer.addEventListener('lostpointercapture', (e) => {
+      if (sideDrag?.id !== e.pointerId) return;
+      sideDrag = null;
       sideResizer.classList.remove('dragging');
       document.body.classList.remove('is-resizing-col');
       const raw = $('#body')?.style.getPropertyValue('--side-custom-w');
       const px = parseInt(raw, 10);
       if (px >= 240) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
-    };
-    window.addEventListener('pointerup', endSideDrag);
-    window.addEventListener('pointercancel', endSideDrag);
+    });
     sideResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--side-custom-w');
       try { localStorage.removeItem('drops.side.w'); } catch { /* ignore */ }

@@ -134,7 +134,7 @@
       nav.appendChild(b);
     }
     nav.addEventListener('keydown', (event) => {
-      const tabs = [...nav.querySelectorAll('button')];
+      const tabs = [...nav.querySelectorAll('button')].filter((tab) => !tab.hidden);
       const index = tabs.indexOf(/** @type {HTMLButtonElement} */ (event.target));
       if (index === -1) return;
       let next;
