@@ -103,14 +103,18 @@ test('Ctrl+B opens and closes the menu drawer', async () => {
 test('stage tabs and details drawer open and switch cleanly, plus Light/Dark theme', async () => {
   await win.click('#homeDock button[aria-label="Live Browser"]');
   await win.waitForSelector('#stageTabs', { state: 'visible' });
-  for (const st of ['map', 'terminal', 'changes', 'browser']) {
+  assert.equal(await win.locator('#stageTabs button[data-seg="map"]').count(), 0);
+  await win.click('#stageMore summary');
+  await win.getByRole('button', { name: 'Codebase Impact Map', exact: true }).click();
+  await win.waitForSelector('#mapBody', { state: 'visible' });
+  for (const st of ['terminal', 'changes', 'browser']) {
     await win.click(`#stageTabs button[data-seg="${st}"]`);
     assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
   }
   await win.focus('#browserBody-tab');
   await win.keyboard.press('ArrowRight');
-  assert.equal(await win.evaluate(() => document.activeElement.id), 'mapBody-tab');
-  assert.equal(await win.getAttribute('#mapBody-tab', 'aria-selected'), 'true');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'termBody-tab');
+  assert.equal(await win.getAttribute('#termBody-tab', 'aria-selected'), 'true');
   assert.equal(await win.getAttribute('#browserBody-tab', 'tabindex'), '-1');
   await win.keyboard.press('End');
   assert.equal(await win.evaluate(() => document.activeElement.id), 'changesBody-tab');
@@ -439,6 +443,13 @@ test('chapters with a table of contents, the live browser pane, and split view',
     }
     assert.match(await win.inputValue('#stageMeta .stage-url-input'), /127\.0\.0\.1:\d+\//);
     assert.ok((await win.getAttribute('#browserBody img.bp-shot', 'src')).startsWith('data:image/jpeg;base64,'));
+    assert.equal(await win.textContent('#stagePreviewStatus'), 'Browser action completed');
+    assert.doesNotMatch(await win.textContent('#stagePreviewStatus'), /127\.0\.0\.1/);
+    await win.click('#stageActivity summary');
+    await win.waitForSelector('#stageActivityList .stage-activity-row', { state: 'visible' });
+    assert.match(await win.textContent('#stageActivityList'), /open http:\/\/127\.0\.0\.1:\d+\/.*completed/);
+    await win.keyboard.press('Escape');
+    assert.equal(await win.isVisible('#stageActivityList'), false);
 
     // Split view: Ctrl+\ shows another session beside this one; clicking it switches; Ctrl+\ closes.
     const firstId = await win.evaluate(() => S.current);
@@ -517,7 +528,8 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
 
   await win.evaluate(() => { document.body.classList.remove('is-home'); setLens('studio'); });
   await win.waitForFunction(() => document.querySelector('#body')?.dataset.lens === 'studio');
-  await win.click('#stageTabs button[data-seg="map"]');
+  await win.click('#stageMore summary');
+  await win.click('#stageMapBtn');
   await win.waitForSelector('#mapBody .map-svg .map-node', { timeout: 10000 });
   assert.ok((await win.locator('#mapBody .map-svg .map-node').count()) >= 2, 'renders code graph nodes');
 

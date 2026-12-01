@@ -1010,14 +1010,6 @@ body:not(.is-home) .stage-resize.dragging::after {
 body:not(.is-home) #body.browser-wide .stage-resize {
   display: none !important;
 }
-.bp-stop-float {
-  background: rgba(12, 12, 16, 0.92) !important;
-  border: 1px solid var(--hairline-2) !important;
-  color: var(--text) !important;
-}
-.bp-stop-float i {
-  background: var(--text) !important;
-}
 
 body:not(.is-home) .thread-wrap {
   flex: 1;
@@ -1798,22 +1790,75 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 56px rgba(0, 0, 0, 0.55);
 }
 .stage-head {
-  height: 60px;
-  padding: 0 18px;
-  background: rgba(255, 255, 255, 0.025);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
+  position: relative;
+  z-index: 2;
+  padding: 8px 12px;
+  background: var(--fill-1);
+  border-bottom: 1px solid var(--hairline);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 6px;
   flex-shrink: 0;
 }
-#stageTabs .ui-seg-btn:not(.is-on) {
+.stage-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#stageTabs .ui-seg-btn[data-seg="changes"]:not(.is-on) {
   padding: 0 9px;
   gap: 0;
 }
-#stageTabs .ui-seg-btn:not(.is-on) > span {
+#stageTabs .ui-seg-btn[data-seg="changes"]:not(.is-on) > span {
   display: none;
+}
+.stage-more {
+  position: relative;
+}
+.stage-more summary,
+.stage-activity summary {
+  list-style: none;
+}
+.stage-more summary::-webkit-details-marker,
+.stage-activity summary::-webkit-details-marker {
+  display: none;
+}
+.stage-more[open] summary,
+.stage-more.is-on summary,
+.stage-activity[open] summary {
+  background: var(--fill-2);
+  color: var(--text);
+}
+.stage-more-panel,
+.stage-activity-panel {
+  position: absolute;
+  z-index: 1;
+  padding: 5px;
+  border: 1px solid var(--hairline-2);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+.stage-more-panel {
+  top: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+}
+.stage-more-panel button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+}
+.stage-more-panel button:hover {
+  background: var(--fill-2);
 }
 .stage-body,
 .stage-body .browser-pane,
@@ -1838,19 +1883,86 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  isolation: isolate;
 }
 .stage-body > .tab-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
-.stage-pill {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  padding: 8px 14px;
-  border-radius: var(--r-pill);
-  z-index: 15;
+.stage-preview-footer {
+  position: relative;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  min-height: 36px;
+  border-top: 1px solid var(--hairline);
+  background: var(--bg-elev);
+  flex: 0 0 auto;
+}
+.stage-preview-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.stage-preview-status::before {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.stage-preview-status[data-tone="working"]::before { background: var(--accent); }
+.stage-preview-status[data-tone="ready"]::before { background: var(--ok); }
+.stage-preview-status[data-tone="error"]::before { background: var(--err); }
+.stage-footer-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.stage-footer-btn:hover { background: var(--fill-2); color: var(--text); }
+.stage-activity-panel {
+  bottom: calc(100% + 8px);
+  right: 10px;
+  width: min(312px, calc(100% - 20px));
+  max-height: min(250px, 36vh);
+  overflow: auto;
+  padding: 6px;
+}
+.stage-activity-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 9px;
+  padding: 7px;
+  font-size: 12px;
+}
+.stage-activity-row + .stage-activity-row { border-top: 1px solid var(--hairline); }
+.stage-activity-detail,
+.stage-activity-path { overflow-wrap: anywhere; }
+.stage-activity-path,
+.stage-activity-result,
+.stage-activity-empty { color: var(--text-2); font-size: 11px; }
+.stage-activity-path { grid-column: 1 / -1; }
+.stage-activity-result { text-transform: capitalize; }
+.stage-activity-result[data-state="failed"],
+.stage-activity-result[data-state="blocked"] { color: var(--err); }
+.stage-activity-empty { margin: 4px; padding: 4px; }
+.stage-head:has(.stage-url-input) .stage-meta {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
 }
 
 /* Monochrome Changes Split View (§7: 220px file list + DiffView) */
@@ -1903,7 +2015,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .map-edge.active,
 .map-edge.blast,
 .map-svg.has-hover .map-edge.hl { stroke: var(--text) !important; }
-.bp-toolbar, .bp-pill, .bp-live-pill {
+.bp-toolbar, .bp-pill {
   background: var(--fill-1) !important;
   border-color: var(--hairline) !important;
   color: var(--text-2) !important;
@@ -2675,15 +2787,19 @@ body:not(.is-home) #body.browser-wide .chat {
 .stage-url-input {
   flex: 1 1 0%;
   width: 0;
-  min-width: 80px;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--r-pill);
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
   border: 1px solid var(--hairline);
   background: var(--fill-1);
   color: var(--text);
   font-size: 12.5px;
   outline: none;
+}
+.stage-url-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .stage-url-input::placeholder {
   color: var(--text-3);
@@ -3044,8 +3160,7 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .float-island,
 [data-theme="light"] .top-banner,
 [data-theme="light"] .jump-btn,
-[data-theme="light"] #jumpBtn,
-[data-theme="light"] .bp-stop-float {
+[data-theme="light"] #jumpBtn {
   background: rgba(255, 255, 255, 0.96) !important;
   border-color: var(--hairline-2) !important;
   color: var(--text) !important;

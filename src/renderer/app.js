@@ -289,7 +289,6 @@ function setWorking(v, on, label = 'Working') {
     renderMissionBar(v);
     Panels.renderStatus?.();
     updateFloatIsland();
-    const stFloat = $('#browserBody .bp-stop-float'); if (stFloat) stFloat.hidden = !on;
     if (!on) { const cur = $('#browserBody .bp-agent-cursor'); if (cur) cur.hidden = true; }
   }
 }
@@ -393,14 +392,6 @@ function renderMissionBar(v) {
     rw.innerHTML = `${icon('undo', 'xs')}<span>Rewind #${lastTurn + 1}</span>`;
     rw.onclick = () => rewind(v, lastTurn);
     pills.appendChild(rw);
-  }
-  if (S.project) {
-    const mp = h('button', 'mb-act mb-map');
-    mp.type = 'button';
-    mp.title = 'Open Codebase Impact Map';
-    mp.innerHTML = `${icon('network', 'xs')}<span>Map</span>`;
-    mp.onclick = () => Panels.switchTab('map');
-    pills.appendChild(mp);
   }
   bar.append(stages, pills);
 }
@@ -902,6 +893,7 @@ function onEvent(ev) {
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
+      v.browserAction = null;
       v.group = null;
       v._docCards = new Map();
       v.lastTurnIndex = ev.turnIndex;
@@ -1028,6 +1020,10 @@ function onEvent(ev) {
     }
     case 'tool-start': {
       if (ev.name === 'todo_write' || ev.name === 'wrap_up' || ev.name === 'mark_chapter') break;
+      if (ev.name === 'browser') {
+        beginBrowserAction(v, ev);
+        if (cur) renderBrowserActivity(v);
+      }
       let c = v.tools.get(ev.id);
       if (!c) c = toolCard(v, ev.id, ev.name, v.group);
       c.clearLive();
@@ -1061,8 +1057,10 @@ function onEvent(ev) {
       }
       if (cur) {
         if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
-        else if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
-        else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });
+        else if ($('#browserBody').hidden || (!v.browserFrame?.data && !v.previewStatus)) {
+          if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
+          else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });
+        }
       }
       {
         const what = String(ev.summary || '').replace(/\s+/g, ' ').slice(0, 60);
@@ -1090,6 +1088,13 @@ function onEvent(ev) {
     case 'tool-end': {
       const c = v.tools.get(ev.id);
       v.waiting.delete(ev.id);
+      if (c?.name === 'browser') {
+        const entry = v.browserSteps?.findLast((step) => step.id === ev.id);
+        if (entry) {
+          entry.state = ev.denied ? 'blocked' : ev.ok ? 'completed' : 'failed';
+          if (cur) { renderPreviewStatus(v); renderBrowserActivity(v); }
+        }
+      }
       if (v.activeFiles?.size) {
         for (const [p, entry] of v.activeFiles) {
           entry.ids.delete(ev.id);
@@ -1183,8 +1188,9 @@ function onEvent(ev) {
       } else {
         v.previewStatus = null;
       }
-      (v.browserSteps ||= []).push({ step: ev.step, url: ev.url, at: ev.at });
-      if (v.browserSteps.length > 30) v.browserSteps.shift();
+      if (ev.livePreview || v.browserAction?.state !== 'running') {
+        recordBrowserActivity(v, { step: ev.step, url: ev.url });
+      }
       if (cur) {
         ensureBrowserStageOpen(v);
         renderBrowserPane(v, true);
@@ -1366,6 +1372,10 @@ function onEvent(ev) {
       v.busy = false;
       v.turnEndedAt = Date.now();
       v.lastAborted = !!ev.aborted;
+      for (const entry of v.browserSteps || []) {
+        if (entry.state === 'running') entry.state = ev.aborted ? 'stopped' : 'incomplete';
+      }
+      if (cur) renderBrowserActivity(v);
       setWorking(v, false);
       for (const el of v.el.querySelectorAll('.md.cursor')) el.classList.remove('cursor');
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');

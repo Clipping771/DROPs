@@ -13,6 +13,94 @@ function ensureBrowserStageOpen(v) {
   if ($('#browserBody')?.hidden) Panels.switchTab('browser', { auto: true });
 }
 
+const BROWSER_ACTION_LABELS = {
+  open: 'Opening page',
+  click: 'Testing a page interaction',
+  fill: 'Testing a form',
+  type: 'Testing text input',
+  press: 'Testing keyboard input',
+  screenshot: 'Capturing preview',
+};
+
+function renderPreviewStatus(v, stage = S.activeStageTab || 'browser') {
+  const footer = $('#stagePreviewFooter');
+  footer.hidden = stage !== 'browser';
+  if (footer.hidden) return;
+  const status = $('#stagePreviewStatus');
+  const preview = v?.previewStatus?.state;
+  const action = v?.browserAction;
+  const waiting = !!v?.waiting?.size;
+  const running = !!v?.busy && !waiting;
+  let tone = 'idle';
+  let label = 'No page open';
+  if (waiting && action?.state === 'running') {
+    label = 'Browser action needs approval';
+  } else if (action?.state === 'running' && running) {
+    tone = 'working';
+    label = action.label;
+  } else if (preview === 'unreachable' || v?.browserFrame?.errorPage) {
+    tone = 'error';
+    label = 'Page could not be loaded';
+  } else if (['building', 'writing', 'updating'].includes(preview)) {
+    tone = 'working';
+    label = 'Updating preview';
+  } else if (action?.state === 'failed' || action?.state === 'blocked') {
+    tone = 'error';
+    label = action.state === 'blocked' ? 'Browser action blocked' : 'Browser action failed';
+  } else if (action?.state === 'stopped' || action?.state === 'incomplete') {
+    label = action.state === 'stopped' ? 'Browser action stopped' : 'Browser action did not finish';
+  } else if (action?.state === 'completed') {
+    tone = 'ready';
+    label = 'Browser action completed';
+  } else if (v?.browserFrame?.data && v.browserFrame.url !== 'about:blank') {
+    tone = 'ready';
+    label = 'Preview ready';
+  }
+  status.dataset.tone = tone;
+  if (status.textContent !== label) status.textContent = label;
+  $('#stagePreviewStop').hidden = !running;
+}
+
+function recordBrowserActivity(v, entry) {
+  (v.browserSteps ||= []).push(entry);
+  if (v.browserSteps.length > 30) v.browserSteps.shift();
+}
+
+function beginBrowserAction(v, ev) {
+  const action = ev.input?.action;
+  v.browserAction = {
+    id: ev.id,
+    label: BROWSER_ACTION_LABELS[action] || 'Checking the page',
+    step: ev.summary || action || 'Browser action',
+    url: ev.input?.url || v.browserFrame?.url,
+    state: 'running',
+  };
+  recordBrowserActivity(v, v.browserAction);
+}
+
+function renderBrowserActivity(v) {
+  const activity = $('#stageActivity');
+  if (!activity.open || activity.closest('[hidden]')) return;
+  const list = $('#stageActivityList');
+  const entries = (v?.browserSteps || []).slice(-10).reverse();
+  const rows = entries.map((entry) => {
+    const row = h('div', 'stage-activity-row');
+    row.appendChild(h('span', 'stage-activity-detail', entry.step || 'Preview updated'));
+    if (entry.state) {
+      const state = h('span', 'stage-activity-result', entry.state);
+      state.dataset.state = entry.state;
+      row.appendChild(state);
+    }
+    if (entry.url) {
+      let location = entry.url;
+      try { location = new URL(entry.url).pathname; } catch { /* retain non-URL labels */ }
+      row.appendChild(h('span', 'stage-activity-path', location));
+    }
+    return row;
+  });
+  list.replaceChildren(...(rows.length ? rows : [h('p', 'stage-activity-empty', 'No browser activity yet.')]));
+}
+
 function updateBrowserFrameUi(f, v) {
   const box = $('#browserBody');
   const shell = box?.querySelector('.bp-shell');
@@ -22,14 +110,10 @@ function updateBrowserFrameUi(f, v) {
   const empty = $('.bp-empty', shell);
   const buildBox = $('.bp-building', shell);
   const sweep = $('.bp-sweep', shell);
-  const livePill = $('.bp-live-pill', shell);
   const pagesBar = $('.bp-pages', shell);
   const addr = $('.bp-addr', shell);
   const urlLbl = $('.bp-url', shell);
   const tabTitle = $('.bp-tab-title', shell);
-  const stopFloat = $('.bp-stop-float', shell);
-  const stepsBox = $('.bp-steps-pop', shell);
-  if (stopFloat) stopFloat.hidden = !v?.busy;
 
   const st = v?.previewStatus;
   const isErr = !!(f?.errorPage || /^chrome-error:|^about:blank$/i.test(f?.url || ''));
@@ -84,13 +168,6 @@ function updateBrowserFrameUi(f, v) {
       img.classList.remove('reveal');
       void img.offsetWidth;
       img.classList.add('reveal');
-      if (livePill) {
-        const lbl = st?.file || f.file || (f.title || '').trim() || 'Live preview';
-        $('.bp-lp-t', livePill).textContent = `Live · ${lbl}`;
-        livePill.hidden = false;
-        clearTimeout(box._pillTimer);
-        box._pillTimer = setTimeout(() => { livePill.hidden = true; }, 2600);
-      }
     } else {
       img.hidden = false;
       if (img.src !== nextSrc) img.src = nextSrc;
@@ -102,7 +179,6 @@ function updateBrowserFrameUi(f, v) {
   } else {
     img.hidden = true;
     if (prevImg) prevImg.hidden = true;
-    if (livePill) livePill.hidden = true;
     if (st && ['writing', 'building', 'updating', 'unreachable'].includes(st.state) && buildBox) {
       empty.hidden = true;
       buildBox.hidden = false;
@@ -121,18 +197,9 @@ function updateBrowserFrameUi(f, v) {
       tabTitle.textContent = 'Live Browser';
     }
   }
-  if (stepsBox && !stepsBox.hidden) {
-    stepsBox.innerHTML = '';
-    const list = (v?.browserSteps || []).slice(-10).reverse();
-    if (!list.length) stepsBox.appendChild(h('div', 'empty', 'No recorded browser actions yet.'));
-    for (const s of list) {
-      const r = h('div', 'bp-row');
-      r.innerHTML = `<span class="bp-t"></span><span class="bp-u mono"></span>`;
-      $('.bp-t', r).textContent = s.step;
-      try { $('.bp-u', r).textContent = new URL(s.url).pathname; } catch { $('.bp-u', r).textContent = s.url; }
-      stepsBox.appendChild(r);
-    }
-  }
+  const stageAddr = $('.stage-url-input');
+  if (stageAddr && document.activeElement !== stageAddr) stageAddr.value = urlLbl.textContent;
+  renderPreviewStatus(v);
 }
 
 function renderBrowserPane(v, fresh) {
@@ -155,7 +222,6 @@ function renderBrowserPane(v, fresh) {
           </div>
           <span class="bp-url mono"></span>
           <div class="bp-tab-acts">
-            <button type="button" class="icon-btn bp-hist-btn" title="Action history">${icon('history', 'xs')}</button>
             <button type="button" class="icon-btn bp-ext-btn" title="Open in system browser">${icon('external', 'xs')}</button>
             <button type="button" class="icon-btn bp-wide-btn" title="Expand browser stage">${icon('maximize', 'xs')}</button>
           </div>
@@ -194,13 +260,9 @@ function renderBrowserPane(v, fresh) {
         </div>
         <img class="bp-shot-prev" aria-hidden="true" hidden />
         <img class="bp-shot interactive" draggable="false" tabindex="0" title="Live browser — click, drag, scroll or type directly" hidden />
-        <div class="bp-agent-cursor" hidden>
+        <div class="bp-agent-cursor" aria-hidden="true" hidden>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3l14 9-6.2 1.4L10 19.5z" fill="#6ea8fe" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/></svg>
-          <span class="bp-cur-label"></span>
         </div>
-        <div class="bp-live-pill" hidden><i class="bp-lp-dot"></i><span class="bp-lp-t mono"></span></div>
-        <div class="bp-steps-pop" hidden></div>
-        <button type="button" class="bp-stop-float" hidden>${icon('square', 'xs')}<span>Stop</span></button>
       </div>
     `;
     box.appendChild(shell);
@@ -210,7 +272,6 @@ function renderBrowserPane(v, fresh) {
     const addr = $('.bp-addr', nav);
     const img = $('.bp-shot', shell);
     const stage = $('.bp-stage', shell);
-    const stepsPop = $('.bp-steps-pop', shell);
     box._bp = { key };
 
     const runNav = async (action, payload = {}) => {
@@ -245,8 +306,6 @@ function renderBrowserPane(v, fresh) {
       wideBtn.setAttribute('aria-label', wideBtn.title);
     };
     $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); else toast('Open or enter a URL first'); };
-    $('.bp-hist-btn', shell).onclick = () => { stepsPop.hidden = !stepsPop.hidden; updateBrowserFrameUi(currentView()?.browserFrame, currentView()); };
-    $('.bp-stop-float', shell).onclick = () => { const cv = currentView(); if (cv) api.stop(cv.id); };
 
     let downPt = null, moveAt = 0;
     img.onmousedown = (e) => {
@@ -308,6 +367,7 @@ function renderBrowserPane(v, fresh) {
   }
   box._bp.key = key;
   updateBrowserFrameUi(v?.browserFrame, v);
+  renderBrowserActivity(v);
 }
 
 let browserCursorHideTimer = null;
@@ -331,8 +391,5 @@ function onBrowserStream(ev) {
     curEl.hidden = false;
     curEl.style.left = `${Math.max(2, Math.min(98, (ev.xRatio || 0.5) * 100))}%`;
     curEl.style.top = `${Math.max(2, Math.min(98, (ev.yRatio || 0.5) * 100))}%`;
-    curEl.classList.toggle('flip-x', (ev.xRatio || 0.5) > 0.65);
-    curEl.classList.toggle('flip-y', (ev.yRatio || 0.5) > 0.82);
-    $('.bp-cur-label', curEl).textContent = ev.label || '';
   }
 }

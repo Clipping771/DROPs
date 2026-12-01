@@ -2638,7 +2638,6 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
   transition: border-color .12s, background .12s, color .12s;
 }
 .mb-pill:hover { border-color: var(--line-2); background: var(--panel-3); color: var(--text); }
-.mb-pill.mb-map svg.i { color: var(--accent); }
 .mb-pill.mb-rw svg.i { color: var(--muted); }
 
 /* Composer Fluid Busy Hairline, @ Mentions & Suggest Chips */
@@ -3231,65 +3230,8 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
   align-items: flex-start;
   gap: 6px;
 }
-.bp-cur-label {
-  background: #ffffff;
-  color: #111418;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .45);
-  white-space: nowrap;
-  margin-top: 12px;
-  border: 1px solid rgba(0, 0, 0, .08);
-}
-.bp-agent-cursor.flip-x {
-  flex-direction: row-reverse;
-  transform: translate(calc(-100% + 14px), -2px);
-}
-.bp-agent-cursor.flip-y .bp-cur-label {
-  margin-top: 0;
-  transform: translateY(-20px);
-}
 
-.bp-steps-pop {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: min(320px, calc(100% - 16px));
-  max-height: 240px;
-  overflow: auto;
-  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-  padding: 8px 10px;
-  box-shadow: var(--shadow);
-  z-index: 15;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
 
-.bp-stop-float {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 14;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: #d94436;
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 600;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
-  transition: background .12s, transform .12s;
-}
-.bp-stop-float:hover { background: #c5372a; transform: translateX(-50%) translateY(-1px); }
 
 
 /* ============ DROPs v2.6: Big-Tech Developer Design System ============ */
@@ -3829,7 +3771,7 @@ kbd {
   border: 1px solid var(--line-2);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
 }
-.bp-build-dot, .bp-lp-dot {
+.bp-build-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -3837,38 +3779,13 @@ kbd {
   flex-shrink: 0;
   animation: pulse 1.2s ease-in-out infinite;
 }
-.bp-lp-dot { background: var(--ok); width: 6px; height: 6px; }
 .bp-build-txt { display: flex; flex-direction: column; gap: 1px; }
 .bp-build-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
 .bp-build-sub { font-size: 11px; color: var(--muted); }
 
-@keyframes bpPillIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.bp-live-pill {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
-  z-index: 14;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--line-2);
-  color: var(--text);
-  font-size: 11px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .4);
-  animation: bpPillIn .26s cubic-bezier(.22, 1, .36, 1) both;
-}
-.bp-lp-t { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {
-  .bp-sweep, .bp-shot.reveal, .bp-sk-bar, .bp-sk-hero, .bp-sk-cols span, .bp-build-dot, .bp-lp-dot, .bp-live-pill {
+  .bp-sweep, .bp-shot.reveal, .bp-sk-bar, .bp-sk-hero, .bp-sk-cols span, .bp-build-dot {
     animation: none;
   }
 }
@@ -4164,24 +4081,6 @@ kbd {
   color: #b3261e;
 }
 
-.bp-stop-float {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 6px;
-  background: rgba(17, 19, 24, 0.90);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(248, 81, 73, 0.38);
-  color: #f0f6fc;
-  font-size: 11.5px;
-  font-weight: 500;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
-}
-.bp-stop-float svg.i { width: 9px; height: 9px; fill: #f85149; stroke: none; }
-.bp-stop-float:hover {
-  background: rgba(248, 81, 73, 0.18);
-  border-color: rgba(248, 81, 73, 0.65);
-  transform: translateX(-50%);
-}
 
 /* 4. Compact turn footer */
 .turn-footer { gap: 4px; flex-wrap: nowrap; }
@@ -4544,14 +4443,7 @@ kbd {
 .modal-head .modal-close { margin-left: auto; width: 26px; height: 26px; }
 
 /* 10. Light Mode component parity */
-[data-theme="light"] .bp-stop-float {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(207, 34, 46, 0.35);
-  color: #111827;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
-}
-[data-theme="light"] .bp-build-badge,
-[data-theme="light"] .bp-live-pill {
+[data-theme="light"] .bp-build-badge {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 [data-theme="light"] .select {

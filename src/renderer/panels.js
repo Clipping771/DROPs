@@ -1646,20 +1646,46 @@ const Panels = (() => {
         activeId: activeStage || 'browser',
         items: [
           { id: 'browser', label: 'Preview', icon: 'globe', panelId: 'browserBody' },
-          { id: 'map', label: 'Code map', icon: 'codeMap', panelId: 'mapBody' },
           { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'termBody' },
           { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'changesBody' },
         ],
         onChange: (id) => switchTab(id, { auto: false }),
       }));
+      st.firstElementChild.setAttribute('aria-label', 'Workspace stage');
+      const more = $('#stageMore');
+      const activity = $('#stageActivity');
+      for (const popup of [more, activity]) {
+        popup.addEventListener('focusout', (ev) => {
+          if (!popup.contains(ev.relatedTarget)) popup.open = false;
+        });
+        popup.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Escape' || !popup.open) return;
+          ev.stopPropagation();
+          popup.open = false;
+          popup.querySelector('summary').focus();
+        });
+      }
+      document.addEventListener('pointerdown', (ev) => {
+        for (const popup of [more, activity]) if (!popup.contains(ev.target)) popup.open = false;
+      });
+      $('#stageMapBtn').onclick = () => {
+        more.open = false;
+        switchTab('map');
+        more.querySelector('summary').focus();
+      };
+      activity.ontoggle = () => { if (activity.open) renderBrowserActivity(currentView()); };
+      $('#stagePreviewStop').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
     } else if (st) {
       for (const b of st.querySelectorAll('.ui-seg-btn')) {
         const on = b.dataset.seg === activeStage;
         b.classList.toggle('is-on', on);
-        b.tabIndex = on ? 0 : -1;
+        b.tabIndex = on || (activeStage === 'map' && b.dataset.seg === 'browser') ? 0 : -1;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       }
     }
+    $('#stageMore').classList.toggle('is-on', activeStage === 'map');
+    $('#stageMapBtn').setAttribute('aria-current', activeStage === 'map' ? 'true' : 'false');
+    if (activeStage !== 'browser') $('#stageActivity').open = false;
     const meta = $('#stageMeta');
     if (!meta) return;
     meta.innerHTML = '';
@@ -1705,11 +1731,12 @@ const Panels = (() => {
       };
       meta.append(
         mkBtn('arrowLeft', 'Back', '#browserBody .bp-btn[data-act="back"]'),
-        mkBtn('arrowRight', 'Forward', '#browserBody .bp-btn[data-act="forward"]')
+        mkBtn('arrowRight', 'Forward', '#browserBody .bp-btn[data-act="forward"]'),
+        mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]')
       );
       const urlInp = h('input', 'stage-url-input t-mono');
       urlInp.type = 'text';
-      urlInp.placeholder = 'Enter URL (e.g. http://localhost:3000)';
+      urlInp.placeholder = 'http://localhost:3000';
       const rawUrl = v?.browserFrame?.url || '';
       urlInp.value = rawUrl === 'about:blank' ? '' : rawUrl;
       urlInp.setAttribute('aria-label', 'Preview URL');
@@ -1723,8 +1750,6 @@ const Panels = (() => {
       };
       meta.append(
         urlInp,
-        mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]'),
-        mkBtn('history', 'Action history', '#browserBody .bp-hist-btn'),
         mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
         mkWideBtn()
       );
@@ -1757,16 +1782,7 @@ const Panels = (() => {
       $('#body').classList.toggle('browser-stage', name === 'browser');
       renderStageHeader(name);
       $$('#stageBody > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
-      const pill = $('#stageOverlayPill');
-      if (pill) {
-        const v = currentView();
-        const showPill = name === 'browser' && v?.busy && v?.workLabel;
-        pill.hidden = !showPill;
-        if (showPill && window.DROPsUI?.StatusText) {
-          pill.innerHTML = '';
-          pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs is ${v.workLabel.toLowerCase()}` }));
-        }
-      }
+      renderPreviewStatus(currentView(), name);
     } else {
       if (!opts.auto) {
         S.userInspLock = true;
@@ -1930,7 +1946,6 @@ const Panels = (() => {
     secTools.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Workbench</span></div>`;
     const list = h('div', 'ov-list');
     const actions = [
-      ['network', 'Code Map', S.project ? 'Graph' : 'No project', () => switchTab('map')],
       ['globe', 'Live Browser', v?.browserFrame ? 'Live' : 'Inspect', () => switchTab('browser')],
       ['terminal', 'Terminal', [...(v?.procs?.values() || [])].some((p) => p.running) ? 'Active' : 'Shell', () => switchTab('terminal')],
       ['merge', 'Git Worktree', 'Branch', () => newWorktreeSession()],
@@ -2868,15 +2883,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText + modelTag }));
       }
     }
-    const pill = $('#stageOverlayPill');
-    if (pill) {
-      const showPill = S.activeStageTab === 'browser' && v?.busy && v?.workLabel;
-      pill.hidden = !showPill;
-      if (showPill && window.DROPsUI?.StatusText) {
-        pill.innerHTML = '';
-        pill.appendChild(window.DROPsUI.StatusText({ working: true, text: `DROPs · ${v.workLabel}` }));
-      }
-    }
+    renderPreviewStatus(v);
     const sb = $('#statusbar');
     if (!sb) return;
     const o = currentOpts();

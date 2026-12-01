@@ -184,15 +184,30 @@
       <div class="stage-resize" id="stageResize" title="Drag to resize panels (double-click to reset)"></div>
       <section class="stage-panel glass" id="stagePanel">
         <div class="stage-head">
-          <div id="stageTabs"></div>
+          <div class="stage-switcher">
+            <div id="stageTabs"></div>
+            <details class="stage-more" id="stageMore">
+              <summary class="ui-icon-btn stage-act-btn" aria-label="More stage tools" title="More stage tools"><span data-icon="more" class="sm"></span></summary>
+              <div class="stage-more-panel">
+                <button type="button" id="stageMapBtn" aria-controls="mapBody"><span data-icon="codeMap" class="sm"></span>Codebase Impact Map</button>
+              </div>
+            </details>
+          </div>
           <div class="stage-meta" id="stageMeta"></div>
         </div>
         <div class="stage-body" id="stageBody">
           <div class="tab-body" data-body="browser" id="browserBody" role="tabpanel" aria-labelledby="browserBody-tab"></div>
-          <div class="tab-body" data-body="map" id="mapBody" role="tabpanel" aria-labelledby="mapBody-tab" hidden></div>
+          <div class="tab-body" data-body="map" id="mapBody" role="region" aria-label="Codebase Impact Map" hidden></div>
           <div class="tab-body" data-body="terminal" id="termBody" role="tabpanel" aria-labelledby="termBody-tab" hidden></div>
           <div class="tab-body" data-body="changes" id="changesBody" role="tabpanel" aria-labelledby="changesBody-tab" hidden></div>
-          <div class="stage-pill glass" id="stageOverlayPill" hidden></div>
+          <div class="stage-preview-footer" id="stagePreviewFooter">
+            <div class="stage-preview-status" id="stagePreviewStatus" role="status"></div>
+            <button type="button" id="stagePreviewStop" class="stage-footer-btn" title="Stop DROPs" hidden><span data-icon="square" class="xs"></span>Stop</button>
+            <details class="stage-activity" id="stageActivity">
+              <summary class="stage-footer-btn"><span data-icon="history" class="xs"></span>Activity</summary>
+              <div class="stage-activity-panel" id="stageActivityList" aria-label="Recent browser activity"></div>
+            </details>
+          </div>
         </div>
       </section>
 
