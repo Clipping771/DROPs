@@ -534,6 +534,21 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await win.click('#stageMapBtn');
   await win.waitForSelector('#mapBody .map-svg .map-node', { timeout: 10000 });
   assert.ok((await win.locator('#mapBody .map-svg .map-node').count()) >= 2, 'renders code graph nodes');
+  const map = win.locator('#mapBody');
+  await map.getByRole('button', { name: 'src/auth.js', exact: true }).press('Enter');
+  assert.equal(await map.locator('.map-detail-name').textContent(), 'auth.js');
+  assert.equal(await map.getByRole('button', { name: 'src/auth.js', exact: true }).getAttribute('aria-pressed'), 'true');
+  await map.getByRole('button', { name: 'Zoom in' }).click();
+  assert.equal(await map.locator('.map-svg').evaluate((svg) => svg.style.width), '125%');
+  await map.getByRole('button', { name: 'Fit graph' }).click();
+  assert.equal(await map.locator('.map-svg').evaluate((svg) => svg.style.width), '100%');
+  const mapSearch = map.getByRole('searchbox', { name: 'Search mapped files or symbols' });
+  await mapSearch.fill('no-match-file.js');
+  assert.match(await map.locator('.map-empty').textContent(), /No mapped files or symbols match/);
+  assert.equal(await map.locator('.map-node').count(), 0);
+  await mapSearch.fill('auth.js');
+  assert.equal(await map.locator('.map-node').count(), 1);
+  await mapSearch.fill('');
 
   await win.evaluate(() => setLens('mission'));
   await win.waitForSelector('#missionDeck .mc-card', { timeout: 5000 });

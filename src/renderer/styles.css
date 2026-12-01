@@ -2819,52 +2819,6 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
 .hero-keys kbd { margin-right: 5px; }
 @media (max-width: 760px) { .hero-showcase { grid-template-columns: 1fr; } }
 
-/* Codebase Impact Map */
-.map-wrap { display: flex; flex-direction: column; gap: 12px; }
-.map-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.map-stats { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.map-stat b { color: var(--text); font-weight: 600; }
-.map-stat.warn b { color: var(--warn); }
-.map-acts { display: flex; align-items: center; gap: 4px; }
-.map-svg-wrap {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--code-bg);
-  padding: 8px;
-  overflow: hidden;
-}
-.map-svg { width: 100%; height: auto; display: block; }
-.map-edge {
-  fill: none;
-  stroke: var(--line-2);
-  stroke-width: 1.25;
-  opacity: .55;
-}
-.map-edge.active { stroke: var(--accent); opacity: .85; stroke-width: 1.6; }
-.map-edge.blast { stroke: var(--warn); opacity: .85; stroke-width: 1.6; stroke-dasharray: 4 3; }
-.map-node { cursor: pointer; }
-.map-node rect {
-  fill: var(--panel-2);
-  stroke: var(--line-2);
-  stroke-width: 1.1;
-  transition: stroke .12s, fill .12s;
-}
-.map-node:hover rect { fill: var(--panel-3); stroke: var(--accent); }
-.map-node text { fill: var(--text); font: 500 11px var(--mono); pointer-events: none; }
-.map-node .map-node-meta { fill: var(--dim); font-size: 10px; }
-.map-node.modified rect { fill: color-mix(in srgb, var(--ok) 13%, var(--panel)); stroke: var(--ok); stroke-width: 1.4; }
-.map-node.touched rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.3; }
-.map-node.blast rect { fill: color-mix(in srgb, var(--warn) 10%, var(--panel)); stroke: var(--warn); stroke-dasharray: 3 2; }
-.map-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
-.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.lg-dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; border: 1px solid var(--line-2); }
-.lg-dot.mod { background: var(--ok); border-color: var(--ok); }
-.lg-dot.tch { background: var(--accent); border-color: var(--accent); }
-.lg-dot.bls { background: var(--warn); border-color: var(--warn); }
-.lg-dot.hub { background: var(--panel-3); }
-.map-blast { display: flex; flex-direction: column; gap: 2px; }
-.map-b-row { width: 100%; text-align: left; }
-
 /* Mission Control Multi-Agent Fleet Deck */
 .mission-deck {
   flex: 1;
@@ -4197,56 +4151,6 @@ kbd {
   flex-direction: column;
   gap: 16px;
 }
-
-/* 4. Codebase Impact Map: search, hover highlighting & module detail inspector */
-.map-search-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.map-svg.has-hover .map-edge:not(.hl) { opacity: 0.12; }
-.map-svg.has-hover .map-edge.hl { stroke: var(--accent); opacity: 0.95; stroke-width: 1.8; }
-.map-svg.has-hover .map-node:not(.hl) { opacity: 0.32; }
-.map-node.selected rect {
-  stroke: var(--text) !important;
-  stroke-width: 1.6 !important;
-}
-.map-detail {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-}
-.map-detail-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.map-detail-path {
-  font: 600 12px var(--mono);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.map-detail-meta { color: var(--muted); font-size: 11.5px; }
-.map-detail-syms {
-  font: 11px var(--mono);
-  color: var(--text-2);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 4px 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.map-detail-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 
 /* 5. Mission Control: filter toolbar, quick dispatch & restrained cards */
 .mc-toolbar {

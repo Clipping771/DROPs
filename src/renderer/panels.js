@@ -2907,7 +2907,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   // ---------- codebase impact map ----------
-  let mapSeq = 0, mapSelectedId = null, mapFilter = '';
+  let mapSeq = 0, mapSelectedId = null, mapFilter = '', mapZoom = 1, mapProject;
   function sessionTouchedFiles(v) {
     const out = new Set();
     const normRel = (p) => {
@@ -2931,219 +2931,282 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const box = $('#mapBody');
     if (!box) return;
     const seq = ++mapSeq;
-    box.innerHTML = '';
-    if (!S.project) {
-      const emp = h('div', 'empty', 'Open a project folder to see its live import graph and change blast radius.');
-      const b = h('button', 'btn sm', 'Open project folder'); b.onclick = pickProject; emp.append(h('br'), b);
-      box.appendChild(emp);
+    const project = S.project;
+    if (mapProject !== project) {
+      mapProject = project;
+      mapFilter = '';
+      mapSelectedId = null;
+      mapZoom = 1;
+      box.replaceChildren();
+    }
+    if (!project) {
+      const emp = h('div', 'map-empty', 'Open a project folder to see its imports and dependents.');
+      const b = h('button', 'btn sm', 'Open project folder');
+      b.type = 'button';
+      b.onclick = pickProject;
+      emp.append(b);
+      box.replaceChildren(emp);
       return;
     }
-    const load = h('div', 'empty', 'Mapping module imports and dependents…');
-    box.appendChild(load);
+    if (!box.querySelector('.map-wrap')) box.replaceChildren(h('div', 'map-empty', 'Mapping imports and dependents…'));
     const v = currentView();
-    const touched = sessionTouchedFiles(v);
-    const res = await api.codeMap?.(S.project, touched).catch(() => null);
-    if (seq !== mapSeq) return;
-    box.innerHTML = '';
+    const res = await api.codeMap?.(project, sessionTouchedFiles(v)).catch(() => null);
+    if (seq !== mapSeq || S.project !== project) return;
     if (!res || !res.nodes?.length) {
-      box.appendChild(h('div', 'empty', 'No source modules indexed yet in this folder.'));
+      const empty = h('div', 'map-empty', res ? 'No source modules were indexed in this folder.' : 'Could not load the dependency graph.');
+      const refresh = h('button', 'btn sm', 'Refresh map');
+      refresh.type = 'button';
+      refresh.onclick = () => renderMap();
+      empty.appendChild(refresh);
+      box.replaceChildren(empty);
       return;
     }
     const ch = v?.data?.changes || {};
     const wrap = h('div', 'map-wrap');
-    const head = h('div', 'map-head');
-    const actCount = res.nodes.filter((n) => n.touched).length;
-    head.innerHTML = `<div class="map-stats"><span class="map-stat"><b>${res.totalFiles}</b> files</span><span class="map-stat"><b>${actCount}</b> active</span><span class="map-stat ${res.blastRadius.length ? 'warn' : ''}"><b>${res.blastRadius.length}</b> blast radius</span></div>
-      <div class="map-acts"><button type="button" class="btn sm ghost map-studio" title="Expand inspector to wide Studio view">${S.lens === 'studio' ? 'Standard' : 'Wide view'}</button><button type="button" class="icon-btn map-ref" title="Refresh map">${icon('refresh', 'xs')}</button></div>`;
-    $('.map-studio', head).onclick = () => setLens(S.lens === 'studio' ? 'default' : 'studio');
-    $('.map-ref', head).onclick = () => renderMap();
-    wrap.appendChild(head);
+    const impacted = res.blastRadius;
+    const touched = res.nodes.filter((n) => n.touched).length;
+    wrap.innerHTML = `
+      <header class="map-head">
+        <div class="map-heading">
+          <span class="map-heading-icon" aria-hidden="true">${icon('network', 'sm')}</span>
+          <div><h2>Codebase Impact Map</h2><p>${esc(baseName(project))}</p></div>
+        </div>
+        <button type="button" class="ui-icon-btn map-ref" title="Refresh map" aria-label="Refresh map">${icon('refresh', 'sm')}</button>
+      </header>
+      <div class="map-toolbar">
+        <label class="map-search-row">${icon('search', 'sm')}<input class="map-filter" type="search" aria-label="Search mapped files or symbols" placeholder="Find files or symbols…" /></label>
+        <div class="map-stats"><span><b>${res.totalFiles}</b> indexed${res.truncated ? ' (partial scan)' : ''}</span><span><b>${touched}</b> touched</span><span><b>${impacted.length}${impacted.length === 40 ? '+' : ''}</b> potential impact</span></div>
+      </div>
+      <div class="map-workspace">
+        <section class="map-canvas" aria-label="Dependency graph">
+          <div class="map-canvas-bar">
+            <span class="map-count" role="status"></span>
+            <div class="map-zoom">
+              <button type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <button type="button" aria-label="Fit graph" title="Fit graph">Fit</button>
+              <button type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            </div>
+          </div>
+          <div class="map-graph-host"></div>
+          <div class="map-legend"><span><i class="lg-dot mod"></i>Edited</span><span><i class="lg-dot tch"></i>Touched</span><span><i class="lg-dot bls"></i>Potential impact</span><span><i class="lg-dot hub"></i>Module</span><span class="map-legend-direction">${icon('arrowRight', 'xs')}Imports</span></div>
+        </section>
+        <aside class="map-inspector" aria-label="File details">
+          <div class="map-detail-host"></div>
+          <section class="map-related"></section>
+        </aside>
+      </div>`;
+    $('.map-ref', wrap).onclick = () => renderMap();
+    const filterInp = $('.map-filter', wrap);
+    const svgHost = $('.map-graph-host', wrap);
+    const detailHost = $('.map-detail-host', wrap);
+    const related = $('.map-related', wrap);
+    const [zoomOut, fit, zoomIn] = $$('.map-zoom button', wrap);
+    const applyZoom = () => {
+      const graph = $('.map-svg', svgHost);
+      if (graph) graph.style.width = `${mapZoom * 100}%`;
+      const disabled = !graph;
+      zoomOut.disabled = disabled || mapZoom <= 1;
+      zoomIn.disabled = disabled || mapZoom >= 2;
+      fit.disabled = disabled || mapZoom === 1;
+    };
+    zoomOut.onclick = () => { mapZoom = Math.max(1, mapZoom - 0.25); applyZoom(); };
+    fit.onclick = () => { mapZoom = 1; applyZoom(); svgHost.scrollTo(0, 0); };
+    zoomIn.onclick = () => { mapZoom = Math.min(2, mapZoom + 0.25); applyZoom(); };
 
-    const searchRow = h('div', 'map-search-row');
-    searchRow.innerHTML = `<input class="input sm map-filter" placeholder="Filter modules or symbols…" />`;
-    const filterInp = $('.map-filter', searchRow);
-    filterInp.value = mapFilter;
-    wrap.appendChild(searchRow);
-
-    const detailHost = h('div');
-    const svgHost = h('div');
     const paintDetail = (node) => {
-      detailHost.innerHTML = '';
+      detailHost.replaceChildren();
       if (!node) return;
       const d = h('div', 'map-detail');
       d.innerHTML = `
-        <div class="map-detail-top"><span class="map-detail-path" title="${esc(node.id)}">${esc(node.id)}</span><span class="map-detail-meta mono">${node.inDeg} in · ${node.outDeg} out</span></div>
-        ${node.syms?.length ? `<div class="map-detail-syms">exports: ${esc(node.syms.join(', '))}</div>` : ''}
+        <h3>Selected file</h3>
+        <div class="map-detail-top"><span aria-hidden="true">${icon('fileCode', 'sm')}</span>
+          <div><div class="map-detail-name">${esc(node.label)}</div><div class="map-detail-path">${esc(node.dir === '.' ? 'Project root' : node.dir)}</div></div>
+        </div>
+        <dl class="map-detail-meta"><div><dt>Dependents</dt><dd>${node.inDeg}</dd></div><div><dt>Imports</dt><dd>${node.outDeg}</dd></div></dl>
+        ${node.syms?.length ? '<div class="map-symbols"><h4>Symbols</h4><div class="map-detail-syms"></div></div>' : ''}
         <div class="map-detail-acts">
-          <button type="button" class="btn sm primary md-open">${icon('fileCode', 'xs')}Open file</button>
+          <button type="button" class="btn sm primary md-open" ${node.exists === false ? 'disabled' : ''}>${icon('fileCode', 'xs')}Open file</button>
           <button type="button" class="btn sm ghost md-at">${icon('at', 'xs')}Mention</button>
           ${ch[node.id] ? `<button type="button" class="btn sm ghost md-diff">${icon('diff', 'xs')}Diff</button>` : ''}
-        </div>
-      `;
+        </div>`;
+      const symbols = $('.map-detail-syms', d);
+      for (const symbol of node.syms || []) symbols.appendChild(h('code', '', symbol));
       $('.md-open', d).onclick = () => Editor.openFile(node.id);
       $('.md-at', d).onclick = () => insertAtCursor(`@${node.id} `);
-      const df = $('.md-diff', d); if (df) df.onclick = () => Editor.openSessionDiff(node.id);
+      const diff = $('.md-diff', d);
+      if (diff) diff.onclick = () => Editor.openSessionDiff(node.id);
       detailHost.appendChild(d);
     };
 
-    const drawSvg = () => {
-      svgHost.innerHTML = '';
+    const drawGraph = () => {
       const q = mapFilter.trim().toLowerCase();
-      const filtered = q
-        ? res.nodes.filter((n) => n.id.toLowerCase().includes(q) || (n.syms || []).some((s) => s.toLowerCase().includes(q)))
-        : res.nodes;
-      const shown = (filtered.length ? filtered : res.nodes).slice(0, 18);
-      const hasFocus = shown.some((n) => n.touched || n.blast > 0);
-      const pos = new Map();
-      const W = 540;
-      const NW = 148, NH = 32;
-      if (hasFocus) {
-        const left = shown.filter((n) => !n.touched && n.blast > 0).slice(0, 6);
-        const mid = shown.filter((n) => n.touched).slice(0, 7);
-        const right = shown.filter((n) => !n.touched && n.blast === 0).slice(0, 7);
-        const cols = [[left, 90], [mid, 270], [right, 450]].filter(([arr]) => arr.length);
-        if (cols.length === 1) cols[0][1] = 270;
-        else if (cols.length === 2) { cols[0][1] = 155; cols[1][1] = 385; }
-        const maxRows = Math.max(...cols.map(([arr]) => arr.length), 1);
-        const H = Math.max(210, maxRows * 48 + 32);
-        for (const [arr, cx] of cols) {
-          const gap = (H - 24) / Math.max(arr.length, 1);
-          arr.forEach((n, i) => pos.set(n.id, { x: cx, y: 12 + gap * (i + 0.5) }));
-        }
-        svgHost.appendChild(buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail));
-      } else {
-        const colsN = shown.length <= 6 ? 2 : 3;
-        const rowsN = Math.ceil(shown.length / colsN);
-        const H = Math.max(190, rowsN * 50 + 28);
-        const xs = colsN === 2 ? [155, 385] : [92, 270, 448];
-        shown.forEach((n, i) => {
-          const c = i % colsN, r = Math.floor(i / colsN);
-          const gap = (H - 20) / rowsN;
-          pos.set(n.id, { x: xs[c], y: 10 + gap * (r + 0.5) });
-        });
-        svgHost.appendChild(buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail));
+      const filtered = q ? res.nodes.filter((n) => n.id.toLowerCase().includes(q) || (n.syms || []).some((symbol) => symbol.toLowerCase().includes(q))) : res.nodes;
+      const shown = filtered.slice(0, 18);
+      $('.map-count', wrap).textContent = q
+        ? `${shown.length} of ${filtered.length} matches`
+        : `${shown.length} shown · ${res.nodes.length} mapped`;
+      svgHost.replaceChildren();
+      if (!shown.length) {
+        svgHost.appendChild(h('div', 'map-empty', 'No mapped files or symbols match this search.'));
+        paintDetail(null);
+        applyZoom();
+        return;
       }
-      const selNode = shown.find((n) => n.id === mapSelectedId) || shown.find((n) => n.touched) || shown[0];
-      if (selNode) { mapSelectedId = selNode.id; paintDetail(selNode); }
+
+      const selected = shown.find((n) => n.id === mapSelectedId) || shown.find((n) => n.touched) || shown[0];
+      mapSelectedId = selected.id;
+      const pos = new Map();
+      const W = 540, NW = 148, NH = 40;
+      let columns;
+      if (shown.some((n) => n.touched || n.blast > 0)) {
+        columns = [
+          shown.filter((n) => !n.touched && n.blast > 0),
+          shown.filter((n) => n.touched),
+          shown.filter((n) => !n.touched && !n.blast),
+        ].filter((col) => col.length);
+      } else {
+        const count = shown.length === 1 ? 1 : shown.length <= 6 ? 2 : 3;
+        columns = Array.from({ length: count }, (_, i) => shown.filter((_, j) => j % count === i));
+      }
+      const maxRows = Math.max(...columns.map((col) => col.length));
+      const H = Math.max(250, maxRows * 62 + 28);
+      const centers = [[270], [152, 388], [91, 270, 449]][columns.length - 1];
+      columns.forEach((col, i) => {
+        const gap = (H - 36) / col.length;
+        col.forEach((node, row) => pos.set(node.id, { x: centers[i], y: 18 + gap * (row + 0.5) }));
+      });
+      svgHost.appendChild(buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail));
+      paintDetail(selected);
+      applyZoom();
     };
 
-    filterInp.oninput = () => { mapFilter = filterInp.value; drawSvg(); };
-    drawSvg();
-    wrap.append(svgHost, detailHost);
-
-    const leg = h('div', 'map-legend');
-    leg.innerHTML = '<span><i class="lg-dot mod"></i>Edited</span><span><i class="lg-dot tch"></i>Read</span><span><i class="lg-dot bls"></i>Blast radius</span><span><i class="lg-dot hub"></i>Module</span>';
-    wrap.appendChild(leg);
-
-    if (res.blastRadius.length) {
-      wrap.appendChild(h('div', 'glance-title', `Potential impact (${res.blastRadius.length} dependent${res.blastRadius.length === 1 ? '' : 's'})`));
-      const list = h('div', 'map-blast');
-      for (const b of res.blastRadius.slice(0, 12)) {
-        const r = h('button', 'row map-b-row');
-        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta">depth ${Number(b.depth) || 0}</span>`;
-        $('.t', r).textContent = b.id; r.title = `Open ${b.id}`;
-        r.onclick = () => Editor.openFile(b.id);
-        list.appendChild(r);
-      }
-      wrap.appendChild(list);
-    } else {
-      wrap.appendChild(h('div', 'glance-title', 'Key connected modules'));
-      const list = h('div', 'map-blast');
-      for (const n of res.nodes.slice(0, 8)) {
-        const r = h('button', 'row map-b-row');
-        r.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta mono">${Number(n.inDeg) || 0} in · ${Number(n.outDeg) || 0} out</span>`;
-        $('.t', r).textContent = n.id; r.title = n.syms?.length ? `Symbols: ${n.syms.join(', ')}` : n.id;
-        r.onclick = () => Editor.openFile(n.id);
-        list.appendChild(r);
-      }
-      wrap.appendChild(list);
+    related.appendChild(h('h3', '', impacted.length ? 'Potential dependents' : 'Connected files'));
+    const list = h('div', 'map-blast');
+    for (const node of impacted.length ? impacted.slice(0, 12) : res.nodes.slice(0, 8)) {
+      const row = h('button', 'row map-b-row');
+      row.type = 'button';
+      row.innerHTML = `${icon('fileCode', 'ficon')}<span class="t mono"></span><span class="meta"></span>`;
+      $('.t', row).textContent = node.id;
+      $('.meta', row).textContent = impacted.length ? (node.depth === 1 ? 'Direct' : 'Indirect') : `${node.inDeg} in · ${node.outDeg} out`;
+      row.title = `Open ${node.id}`;
+      row.onclick = () => Editor.openFile(node.id);
+      list.appendChild(row);
     }
-    box.appendChild(wrap);
+    related.appendChild(list);
+
+    const oldFilter = $('.map-filter', box);
+    const oldGraph = $('.map-graph-host', box);
+    const scrollLeft = oldGraph?.scrollLeft || 0, scrollTop = oldGraph?.scrollTop || 0;
+    const retainFilterFocus = oldFilter && document.activeElement === oldFilter;
+    const caret = retainFilterFocus ? oldFilter.selectionStart : null;
+    filterInp.value = mapFilter;
+    filterInp.oninput = () => { mapFilter = filterInp.value; drawGraph(); };
+    drawGraph();
+    box.replaceChildren(wrap);
+    svgHost.scrollTo(scrollLeft, scrollTop);
+    if (retainFilterFocus) {
+      filterInp.focus({ preventScroll: true });
+      if (caret !== null) filterInp.setSelectionRange(caret, caret);
+    }
   }
   function buildMapSvg(W, H, NW, NH, nodes, edges, pos, ch, onSelect) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const el = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
+    const svg = el('svg');
     svg.setAttribute('class', 'map-svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = '<defs><marker id="map-import-arrow" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1.5 7 4.5 1 7.5" /></marker></defs>';
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const edgeEls = [];
     const nodeEls = new Map();
     for (const e of edges) {
       const a = pos.get(e.from), b = pos.get(e.to);
-      if (!a || !b) continue;
-      const fn = byId.get(e.from), tn = byId.get(e.to);
-      const isBlast = fn?.blast > 0 && tn?.touched;
-      const isAct = fn?.touched || tn?.touched;
-      const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      let d;
-      if (Math.abs(a.x - b.x) < 10) {
-        const curve = a.x < 270 ? -44 : 44;
-        d = `M${a.x} ${a.y} C${a.x + curve} ${a.y}, ${b.x + curve} ${b.y}, ${b.x} ${b.y}`;
-      } else if (Math.abs(a.x - b.x) > 250) {
-        const midX = (a.x + b.x) / 2;
-        const bow = a.y <= H / 2 ? -58 : 58;
-        d = `M${a.x} ${a.y} Q${midX} ${(a.y + b.y) / 2 + bow} ${b.x} ${b.y}`;
+      if (!a || !b || e.from === e.to) continue;
+      const from = byId.get(e.from), to = byId.get(e.to);
+      const isBlast = from.blast > 0 && to.touched;
+      const isActive = from.touched || to.touched;
+      const path = el('path');
+      let route;
+      if (a.x === b.x) {
+        const side = a.x < W / 2 ? -1 : 1;
+        const start = a.x + side * NW / 2;
+        const outside = start + side * 16;
+        route = `M${start} ${a.y} C${outside} ${a.y}, ${outside} ${b.y}, ${start + side * 2} ${b.y}`;
       } else {
-        const mx = (a.x + b.x) / 2;
-        d = `M${a.x} ${a.y} C${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`;
+        const direction = Math.sign(b.x - a.x);
+        const start = a.x + direction * NW / 2;
+        const end = b.x - direction * (NW / 2 + 2);
+        const mid = (start + end) / 2;
+        route = `M${start} ${a.y} C${mid} ${a.y}, ${mid} ${b.y}, ${end} ${b.y}`;
       }
-      pathEl.setAttribute('d', d);
-      pathEl.setAttribute('class', 'map-edge' + (isBlast ? ' blast' : isAct ? ' active' : ''));
-      svg.appendChild(pathEl);
-      edgeEls.push({ el: pathEl, from: e.from, to: e.to });
+      path.setAttribute('d', route);
+      path.setAttribute('class', 'map-edge' + (isBlast ? ' blast' : isActive ? ' active' : ''));
+      path.setAttribute('marker-end', 'url(#map-import-arrow)');
+      svg.appendChild(path);
+      edgeEls.push({ el: path, from: e.from, to: e.to });
     }
+
+    const highlight = (id) => {
+      svg.classList.toggle('has-hover', !!id);
+      const neighbors = new Set([id]);
+      for (const edge of edgeEls) {
+        const hit = edge.from === id || edge.to === id;
+        edge.el.classList.toggle('hl', hit);
+        if (hit) { neighbors.add(edge.from); neighbors.add(edge.to); }
+      }
+      for (const [nodeId, nodeEl] of nodeEls) nodeEl.classList.toggle('hl', neighbors.has(nodeId));
+    };
+    const select = (node) => {
+      mapSelectedId = node.id;
+      for (const [id, nodeEl] of nodeEls) {
+        nodeEl.classList.toggle('selected', id === node.id);
+        nodeEl.setAttribute('aria-pressed', String(id === node.id));
+      }
+      onSelect(node);
+    };
+
     for (const n of nodes) {
       const p = pos.get(n.id);
-      if (!p) continue;
-      const isMod = !!ch[n.id];
-      const cls = isMod ? 'modified' : n.touched ? 'touched' : n.blast > 0 ? 'blast' : 'hub';
-      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      g.setAttribute('class', `map-node ${cls}` + (n.id === mapSelectedId ? ' selected' : ''));
+      const cls = ch[n.id] ? 'modified' : n.touched ? 'touched' : n.blast > 0 ? 'blast' : 'hub';
+      const g = el('g');
+      const selected = n.id === mapSelectedId;
+      g.setAttribute('class', `map-node ${cls}` + (selected ? ' selected' : ''));
       g.setAttribute('transform', `translate(${p.x - NW / 2}, ${p.y - NH / 2})`);
-      const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      tip.textContent = `${n.id}${n.syms?.length ? `\nSymbols: ${n.syms.join(', ')}` : ''}\n${n.inDeg} dependents · ${n.outDeg} imports`;
-      g.appendChild(tip);
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      g.setAttribute('role', 'button');
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('aria-label', n.id);
+      g.setAttribute('aria-pressed', String(selected));
+      const tip = el('title');
+      tip.textContent = `${n.id} · ${n.inDeg} dependents · ${n.outDeg} imports`;
+      const rect = el('rect');
       rect.setAttribute('width', String(NW));
       rect.setAttribute('height', String(NH));
-      rect.setAttribute('rx', '6');
-      const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-      txt.setAttribute('x', '10');
-      txt.setAttribute('y', '20');
-      txt.textContent = n.label.length > 16 ? n.label.slice(0, 15) + '…' : n.label;
-      const badge = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-      badge.setAttribute('x', String(NW - 8));
-      badge.setAttribute('y', '20');
-      badge.setAttribute('text-anchor', 'end');
-      badge.setAttribute('class', 'map-node-meta');
-      badge.textContent = isMod ? `+${ch[n.id].added}` : n.inDeg ? `↓${n.inDeg}` : '';
-      g.append(rect, txt, badge);
-      g.onmouseenter = () => {
-        svg.classList.add('has-hover');
-        const neighbors = new Set([n.id]);
-        for (const ed of edgeEls) {
-          const hit = ed.from === n.id || ed.to === n.id;
-          ed.el.classList.toggle('hl', hit);
-          if (hit) { neighbors.add(ed.from); neighbors.add(ed.to); }
+      rect.setAttribute('rx', '8');
+      const dot = el('circle');
+      dot.setAttribute('class', 'map-node-dot');
+      dot.setAttribute('cx', '13');
+      dot.setAttribute('cy', '20');
+      dot.setAttribute('r', '3');
+      const text = el('text');
+      text.setAttribute('class', 'map-node-label');
+      text.setAttribute('x', '23');
+      text.setAttribute('y', '24');
+      text.textContent = n.label.length > 18 ? n.label.slice(0, 17) + '…' : n.label;
+      g.append(tip, rect, dot, text);
+      g.onmouseenter = g.onfocus = () => highlight(n.id);
+      g.onmouseleave = () => { if (document.activeElement !== g) highlight(null); };
+      g.onblur = () => highlight(null);
+      g.onclick = () => select(n);
+      g.ondblclick = () => { if (n.exists !== false) Editor.openFile(n.id); };
+      g.onkeydown = (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          select(n);
         }
-        for (const [id, ng] of nodeEls) ng.classList.toggle('hl', neighbors.has(id));
-      };
-      g.onmouseleave = () => {
-        svg.classList.remove('has-hover');
-        for (const ed of edgeEls) ed.el.classList.remove('hl');
-        for (const [, ng] of nodeEls) ng.classList.remove('hl');
-      };
-      g.onclick = () => {
-        mapSelectedId = n.id;
-        for (const [id, ng] of nodeEls) ng.classList.toggle('selected', id === n.id);
-        onSelect?.(n);
-        Editor.openFile(n.id);
       };
       svg.appendChild(g);
       nodeEls.set(n.id, g);
     }
-    const wrap = h('div', 'map-svg-wrap');
-    wrap.appendChild(svg);
-    return wrap;
+    return svg;
   }
 
   // ---------- mission control fleet deck ----------
