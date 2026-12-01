@@ -1730,7 +1730,6 @@ const Panels = (() => {
     const meta = $('#stageMeta');
     if (!meta) return;
     meta.innerHTML = '';
-    const v = currentView();
     const mkWideBtn = () => {
       const b = h('button', 'ui-icon-btn stage-act-btn stage-wide-btn');
       b.type = 'button';
@@ -1738,8 +1737,8 @@ const Panels = (() => {
         const wide = !!$('#body')?.classList.contains('browser-wide');
         b.classList.toggle('on', wide);
         b.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
-        b.title = activeStage === 'browser' ? 'Expand browser stage' : (wide ? 'Restore panel width' : 'Expand panel');
-        b.setAttribute('aria-label', wide ? 'Restore panel width' : 'Expand panel');
+        b.title = wide ? 'Restore panel width' : activeStage === 'browser' ? 'Expand browser stage' : 'Expand panel';
+        b.setAttribute('aria-label', b.title);
       };
       sync();
       b.onclick = () => {
@@ -1749,54 +1748,11 @@ const Panels = (() => {
         const wide = body.classList.toggle('browser-wide');
         body.classList.toggle('browser-stage', activeStage === 'browser' || wide);
         if (wide) body.classList.remove('force-side');
-        const wb = $('#browserBody .bp-wide-btn');
-        if (wb) {
-          wb.classList.toggle('on', wide);
-          wb.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
-          wb.title = wide ? 'Restore browser width' : 'Expand browser stage';
-          wb.setAttribute('aria-label', wb.title);
-        }
         sync();
       };
       return b;
     };
-    if (activeStage === 'browser') {
-      const mkBtn = (ic, label, sel) => {
-        const b = h('button', 'ui-icon-btn stage-act-btn');
-        b.type = 'button';
-        b.title = label;
-        b.setAttribute('aria-label', label);
-        b.innerHTML = icon(ic, 'xs');
-        b.onclick = () => $(sel)?.click();
-        return b;
-      };
-      meta.append(
-        mkBtn('arrowLeft', 'Back', '#browserBody .bp-btn[data-act="back"]'),
-        mkBtn('arrowRight', 'Forward', '#browserBody .bp-btn[data-act="forward"]'),
-        mkBtn('refresh', 'Reload preview', '#browserBody .bp-btn[data-act="reload"]')
-      );
-      const urlInp = h('input', 'stage-url-input t-mono');
-      urlInp.type = 'text';
-      urlInp.placeholder = 'http://localhost:3000';
-      const rawUrl = v?.browserFrame?.url || '';
-      urlInp.value = rawUrl === 'about:blank' ? '' : rawUrl;
-      urlInp.setAttribute('aria-label', 'Preview URL');
-      urlInp.onkeydown = (e) => {
-        if (e.key !== 'Enter') return;
-        const addr = $('#browserBody .bp-addr');
-        if (addr) {
-          addr.value = urlInp.value.trim();
-          addr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        }
-      };
-      meta.append(
-        urlInp,
-        mkBtn('external', 'Open in system browser', '#browserBody .bp-ext-btn'),
-        mkWideBtn()
-      );
-    } else {
-      meta.appendChild(mkWideBtn());
-    }
+    meta.appendChild(mkWideBtn());
   }
 
   function switchTab(name, opts = {}) {
@@ -2614,8 +2570,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const pre = document.querySelector(`.proc[data-id="${ev.id}"] pre`);
     if (pre) { const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40; pre.textContent = p.out.slice(-20000); if (stick) pre.scrollTop = pre.scrollHeight; }
   }
-  let termLog = '', termRunning = false, termShellLabel = 'Shell', termBackend = '', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
-  let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermStarting = null;
+  let termLog = '', termRunning = false, termShellLabel = 'Shell', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
+  let xtermInst = null, xtermFit = null, xtermResizeObs = null;
+  const termStarts = new Map();
 
   function xtermTheme(mode = S.theme || 'dark') {
     if (mode === 'light') {
@@ -2644,26 +2601,26 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       };
     }
     return {
-      background: '#000000',
+      background: '#111114',
       foreground: '#f5f5f7',
       cursor: '#f5f5f7',
-      cursorAccent: '#000000',
+      cursorAccent: '#111114',
       selectionBackground: 'rgba(255, 255, 255, 0.14)',
       black: '#000000',
-      red: '#a1a1a6',
-      green: '#f5f5f7',
-      yellow: '#a1a1a6',
-      blue: '#a1a1a6',
-      magenta: '#a1a1a6',
-      cyan: '#f5f5f7',
+      red: '#ed9b9a',
+      green: '#86c5a5',
+      yellow: '#d4b784',
+      blue: '#98b6e4',
+      magenta: '#c6a8d9',
+      cyan: '#8fc5c9',
       white: '#f5f5f7',
       brightBlack: '#6e6e73',
-      brightRed: '#f5f5f7',
-      brightGreen: '#f5f5f7',
-      brightYellow: '#f5f5f7',
-      brightBlue: '#f5f5f7',
-      brightMagenta: '#f5f5f7',
-      brightCyan: '#f5f5f7',
+      brightRed: '#ffc0bf',
+      brightGreen: '#abe2c6',
+      brightYellow: '#edcf9b',
+      brightBlue: '#b7cef3',
+      brightMagenta: '#dfc2ee',
+      brightCyan: '#b0e0e3',
       brightWhite: '#ffffff',
     };
   }
@@ -2698,7 +2655,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     api.onTermData?.((payload) => {
       const id = typeof payload === 'object' && payload ? String(payload.id || activeTermId) : activeTermId;
       const str = String(typeof payload === 'object' && payload ? payload.text : (payload || ''));
-      const tab = termTabs.get(id) || curTerm();
+      const tab = termTabs.get(id);
       if (!tab) return;
       tab.log += str;
       if (tab.log.length > 100000) tab.log = tab.log.slice(-80000);
@@ -2721,8 +2678,12 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     $('.state', card)?.classList.toggle('on', termRunning);
     const startBtn = $('.term-start', card);
     if (startBtn) startBtn.textContent = termRunning ? 'Stop' : 'Start shell';
+    $('.term-int', card).disabled = !termRunning;
     const meta = $('.term-meta', card);
-    if (meta) meta.textContent = `${termShellLabel}${termBackend ? ` (${termBackend})` : ''}${S.project ? ' · ' + baseName(S.project) : ''}`;
+    if (meta) {
+      meta.textContent = `${termShellLabel}${S.project ? ' · ' + baseName(S.project) : ''}`;
+      meta.title = termCwd || S.project || '';
+    }
   }
   function renderBgProcs() {
     let listBox = $('#bgProcList');
@@ -2754,7 +2715,6 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     termLog = tab.log;
     termRunning = tab.running;
     termCwd = tab.cwd;
-    termBackend = tab.backend;
     termShellLabel = tab.label || 'Shell';
     if (termRunning && termCwd && S.project && termCwd.toLowerCase() !== S.project.toLowerCase()) {
       termRunning = tab.running = false;
@@ -2774,19 +2734,21 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const termCard = h('div', 'term-card');
     termCard.id = 'termLiveCard';
     termCard.innerHTML = `
-      <div class="term-tabs" id="termTabsBar"></div>
-      <div class="proc-head">
-        <span class="state ${termRunning ? 'on' : ''}"></span>
-        <b>${esc(tab.title)}</b>
-        <span class="term-meta grow"></span>
-        <button type="button" class="btn ghost sm term-int" title="Send Ctrl+C interrupt">Ctrl+C</button>
-        <button type="button" class="btn ghost sm term-copy" title="Copy terminal output">${icon('copy', 'xs')}</button>
-        <button type="button" class="btn ghost sm term-clear">Clear</button>
-        <button type="button" class="btn sm term-start">${termRunning ? 'Stop' : 'Start shell'}</button>
+      <div class="term-toolbar"><div class="term-tabs" id="termTabsBar" role="group" aria-label="Terminal sessions"></div></div>
+      <div class="term-workspace">
+        <div class="term-session-head">
+          <div class="term-session-label"><span class="state ${termRunning ? 'on' : ''}" aria-hidden="true"></span><span class="term-meta"></span></div>
+          <div class="term-actions" role="group" aria-label="Terminal actions">
+            <button type="button" class="ui-icon-btn term-int" title="Interrupt (Ctrl+C)" aria-label="Interrupt shell">${icon('square', 'xs')}</button>
+            <button type="button" class="ui-icon-btn term-copy" title="Copy terminal output" aria-label="Copy terminal output">${icon('copy', 'xs')}</button>
+            <button type="button" class="ui-icon-btn term-clear" title="Clear terminal output" aria-label="Clear terminal output">${icon('trash', 'xs')}</button>
+            <button type="button" class="btn sm term-start">${termRunning ? 'Stop' : 'Start shell'}</button>
+          </div>
+        </div>
+        <div class="term-xterm-host" id="termXtermHost" ${hasXtermLib ? '' : 'hidden'}></div>
+        <pre class="term-live" id="termLiveOut" ${hasXtermLib ? 'hidden' : ''}></pre>
+        <div class="term-in-row">${icon('terminal', 'xs')}<input class="term-in mono" aria-label="Shell command" placeholder="Enter a shell command" spellcheck="false" /><kbd aria-hidden="true">Enter</kbd></div>
       </div>
-      <div class="term-xterm-host" id="termXtermHost" ${hasXtermLib ? '' : 'hidden'}></div>
-      <pre class="term-live" id="termLiveOut" ${hasXtermLib ? 'hidden' : ''}></pre>
-      <div class="term-in-row"><span class="mono muted">$</span><input class="input sm term-in mono" placeholder="Run shell command in project folder (Enter to run, ↑/↓ history)…" /></div>
     `;
     const tabBar = $('#termTabsBar', termCard);
     let dragTermId = null;
@@ -2811,61 +2773,84 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         }
         dragTermId = null;
       };
-      const lbl = h('span', '', t.title);
+      const lbl = h('button', 'term-tab-select', t.title);
+      lbl.type = 'button';
+      lbl.setAttribute('aria-pressed', String(t.id === activeTermId));
+      lbl.onclick = () => {
+        if (activeTermId === t.id) return;
+        activeTermId = t.id;
+        renderProcs();
+        $('#termTabsBar .term-tab.on .term-tab-select')?.focus();
+      };
       tb.appendChild(lbl);
       if (termTabs.size > 1) {
-        const x = h('span', 'tx');
+        const x = h('button', 'tx');
+        x.type = 'button';
         x.innerHTML = icon('x', 'xs');
         x.title = `Close ${t.title}`;
+        x.setAttribute('aria-label', x.title);
         x.onclick = async (ev) => {
           ev.stopPropagation();
           await api.termClose?.(t.id).catch(() => {});
           termTabs.delete(t.id);
           if (activeTermId === t.id) activeTermId = termTabs.keys().next().value;
           renderProcs();
+          $('#termTabsBar .term-tab.on .term-tab-select')?.focus();
         };
         tb.appendChild(x);
       }
-      tb.onclick = () => { activeTermId = t.id; renderProcs(); };
       tabBar.appendChild(tb);
     }
-    const addTermBtn = h('button', 'btn ghost sm term-add', '+ New');
+    const addTermBtn = h('button', 'btn ghost sm term-add');
     addTermBtn.type = 'button';
+    addTermBtn.innerHTML = icon('plus', 'xs') + '<span>New shell</span>';
     addTermBtn.title = 'New terminal tab';
     addTermBtn.onclick = async () => {
-      const r = await api.termCreate?.(S.project || undefined, { start: !!S.project }).catch(() => null);
-      const id = r?.id || `t${Date.now()}`;
-      const title = r?.title || `Shell ${termTabs.size + 1}`;
-      termTabs.set(id, { id, title, log: '', running: !!r?.running, cwd: r?.cwd || '', backend: r?.backend || '', label: r?.label || 'Shell' });
-      activeTermId = id;
-      renderProcs();
+      const project = S.project;
+      addTermBtn.disabled = true;
+      try {
+        const r = await api.termCreate(project || undefined, { start: false });
+        termTabs.set(r.id, { id: r.id, title: r.title, log: '', running: false, cwd: '', backend: '', label: 'Shell' });
+        activeTermId = r.id;
+        renderProcs();
+        if (project && S.project === project) $('#termLiveCard .term-start')?.click();
+        else $('#termTabsBar .term-tab.on .term-tab-select')?.focus();
+      } catch (error) { toast(error.message || 'Could not add a shell'); }
+      finally { addTermBtn.disabled = false; }
     };
-    tabBar.appendChild(addTermBtn);
+    $('.term-toolbar', termCard).appendChild(addTermBtn);
+    box.appendChild(termCard);
     const xtermHost = $('#termXtermHost', termCard);
     const preLive = $('.term-live', termCard);
-    const defaultBanner = `Interactive project shell (${S.project ? baseName(S.project) : 'no project open'}).\r\nClick inside the terminal or type a command below and press Enter.`;
+    const defaultBanner = S.project ? 'Enter a command to start the shell.' : 'Open a project to use the terminal.';
     preLive.textContent = termLog.slice(-20000) || defaultBanner;
 
     const startShell = async () => {
       if (!S.project) { toast('Open a project folder first'); return false; }
-      if (xtermStarting) return xtermStarting;
-      xtermStarting = (async () => {
+      if (termStarts.has(tab.id)) return termStarts.get(tab.id);
+      const starting = (async () => {
         try {
           const cols = xtermInst?.cols || 100;
           const rows = xtermInst?.rows || 28;
-          const r = await api.termStart?.(S.project, { cols, rows, id: activeTermId });
-          termRunning = tab.running = !!r?.running;
-          if (r?.label) termShellLabel = tab.label = r.label;
-          if (r?.backend) termBackend = tab.backend = r.backend;
-          if (r?.cwd) termCwd = tab.cwd = r.cwd;
-          syncTermHeadUi();
-          fitXtermSoon();
-          return termRunning;
+          const r = await api.termStart?.(S.project, { cols, rows, id: tab.id });
+          tab.running = !!r?.running;
+          if (r?.label) tab.label = r.label;
+          if (r?.backend) tab.backend = r.backend;
+          if (r?.cwd) tab.cwd = r.cwd;
+          if (tab.id === activeTermId) {
+            termRunning = tab.running;
+            termShellLabel = tab.label;
+            termCwd = tab.cwd;
+            syncTermHeadUi();
+            fitXtermSoon();
+          }
+          return tab.running;
         } finally {
-          xtermStarting = null;
+          termStarts.delete(tab.id);
         }
       })();
-      return xtermStarting;
+      termStarts.set(tab.id, starting);
+      return starting;
     };
 
     if (hasXtermLib && xtermHost) {
@@ -2874,7 +2859,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const FitCtor = window.FitAddon?.FitAddon || window.FitAddon;
         xtermInst = new TermCtor({
           cursorBlink: true,
-          fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, monospace",
+          fontFamily: getComputedStyle(termCard).getPropertyValue('--mono').trim() || 'monospace',
           fontSize: 12,
           lineHeight: 1.35,
           scrollback: 3000,
@@ -2888,7 +2873,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         xtermInst.open(xtermHost);
         xtermInst.write(termLog ? termLog.slice(-40000) : defaultBanner + '\r\n');
         xtermInst.onData(async (data) => {
-          if (!termRunning) {
+          if (!tab.running) {
             try {
               if (!(await startShell())) return;
             } catch (e) {
@@ -2896,7 +2881,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
               return;
             }
           }
-          api.termWrite?.(data, activeTermId).catch(() => {});
+          api.termWrite?.(data, tab.id).catch(() => {});
         });
         if (typeof ResizeObserver !== 'undefined') {
           xtermResizeObs = new ResizeObserver(() => fitXtermSoon());
@@ -2916,17 +2901,23 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     };
     $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(tab.log || ''); toast('Copied terminal output'); };
     $('.term-int', termCard).onclick = async () => {
-      if (!termRunning) return;
-      await api.termInterrupt?.(activeTermId);
+      if (!tab.running) return;
+      await api.termInterrupt?.(tab.id);
       tab.log += '^C\n';
+      if (activeTermId !== tab.id) return;
       termLog = tab.log;
       preLive.textContent = tab.log.slice(-20000);
       preLive.scrollTop = preLive.scrollHeight;
     };
     $('.term-start', termCard).onclick = async () => {
-      if (termRunning) { await api.termStop?.(activeTermId); termRunning = tab.running = false; syncTermHeadUi(); return; }
+      if (tab.running) {
+        await api.termStop?.(tab.id);
+        tab.running = false;
+        if (activeTermId === tab.id) { termRunning = false; syncTermHeadUi(); }
+        return;
+      }
       try {
-        if (await startShell()) {
+        if (await startShell() && activeTermId === tab.id) {
           if (xtermInst) xtermInst.focus();
           else $('.term-in', termCard)?.focus();
         }
@@ -2955,19 +2946,18 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const cmd = inp.value;
         if (!cmd.trim()) return;
         termHistory.push(cmd); termHistIdx = -1; inp.value = '';
-        if (!termRunning) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
-        if (termBackend !== 'pty') {
+        if (!tab.running) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
+        if (tab.backend !== 'pty') {
           const echoLine = `${tab.log && !tab.log.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
           tab.log += echoLine;
-          termLog = tab.log;
+          if (tab.id === activeTermId) termLog = tab.log;
           preLive.textContent = tab.log.slice(-20000);
           preLive.scrollTop = preLive.scrollHeight;
-          try { xtermInst?.write(echoLine); } catch { /* ignore */ }
+          try { if (tab.id === activeTermId) xtermInst?.write(echoLine); } catch { /* ignore */ }
         }
-        await api.termInput?.(cmd, activeTermId);
+        await api.termInput?.(cmd, tab.id);
       }
     };
-    box.appendChild(termCard);
     syncTermHeadUi();
     const listBox = h('div', 'bg-proc-list');
     listBox.id = 'bgProcList';
@@ -3785,8 +3775,8 @@ function toggleInspector() {
   b.classList.toggle('browser-stage', !!bOpen);
   if (!bOpen) {
     b.classList.remove('browser-wide');
-    const wb = $('.bp-wide-btn');
-    if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = 'Expand browser stage'; wb.setAttribute('aria-label', wb.title); }
+    const wb = $('.stage-wide-btn');
+    if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = S.activeStageTab === 'browser' ? 'Expand browser stage' : 'Expand panel'; wb.setAttribute('aria-label', wb.title); }
     api.browserStream?.(currentView()?.data?.projectDir || S.project || 'default', 'stop').catch(() => {});
   }
 }

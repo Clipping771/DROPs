@@ -169,8 +169,8 @@ async function init() {
       const b = $('#body');
       if (b?.classList.contains('browser-wide')) {
         b.classList.remove('browser-wide');
-        const wb = $('.bp-wide-btn');
-        if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = 'Expand browser stage'; wb.setAttribute('aria-label', wb.title); }
+        const wb = $('.stage-wide-btn');
+        if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = S.activeStageTab === 'browser' ? 'Expand browser stage' : 'Expand panel'; wb.setAttribute('aria-label', wb.title); }
       }
       e.preventDefault();
     });

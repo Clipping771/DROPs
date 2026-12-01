@@ -564,7 +564,7 @@ test('chapters with a table of contents, the live browser pane, and split view',
       const steps = await win.evaluate(() => [...document.querySelectorAll('.tool[data-name="browser"]')].map((t) => t.textContent.replace(/\s+/g, ' ').trim().slice(0, 400)));
       throw new Error(`No picture in the browser pane. Browser steps: ${JSON.stringify(steps)}. ${e.message.split('\n')[0]}`);
     }
-    assert.match(await win.inputValue('#stageMeta .stage-url-input'), /127\.0\.0\.1:\d+\//);
+    assert.match(await win.getByRole('textbox', { name: 'Preview URL' }).inputValue(), /127\.0\.0\.1:\d+\//);
     assert.ok((await win.getAttribute('#browserBody img.bp-shot', 'src')).startsWith('data:image/jpeg;base64,'));
     assert.equal(await win.textContent('#stagePreviewStatus'), 'Browser action completed');
     assert.doesNotMatch(await win.textContent('#stagePreviewStatus'), /127\.0\.0\.1/);
@@ -728,7 +728,7 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await win.waitForFunction(() => document.querySelector('#body')?.classList.contains('browser-stage'));
   await win.click('#stageMeta .stage-act-btn[title="Expand browser stage"]');
   await win.waitForFunction(() => document.querySelector('#body')?.classList.contains('browser-wide'));
-  await win.click('#stageMeta .stage-act-btn[title="Expand browser stage"]');
+  await win.getByRole('button', { name: 'Restore panel width' }).click();
   await win.waitForFunction(() => !document.querySelector('#body')?.classList.contains('browser-wide'));
   await win.evaluate(() => { document.body.classList.add('menu-open'); Panels.showSide('explorer'); });
   await win.waitForSelector('#tree .tree-row', { timeout: 5000 });
@@ -770,9 +770,9 @@ test('global Search & Replace sidebar view and tab accessibility attributes work
   await win.waitForSelector('#problemsBody .prob-head', { state: 'visible', timeout: 5000 });
   await win.evaluate(() => { document.body.classList.remove('details-open'); });
   await win.click('#stageTabs button[data-seg="terminal"]');
-  await win.waitForSelector('#termTabsBar .term-add', { state: 'visible', timeout: 5000 });
+  await win.waitForSelector('#termBody .term-add', { state: 'visible', timeout: 5000 });
   assert.equal(await win.locator('#termTabsBar .term-tab').count(), 1);
-  await win.click('#termTabsBar .term-add');
+  await win.click('#termBody .term-add');
   await win.waitForFunction(() => document.querySelectorAll('#termTabsBar .term-tab').length === 2, null, { timeout: 5000 });
   await win.click('#termTabsBar .term-tab.on .tx');
   await win.waitForFunction(() => document.querySelectorAll('#termTabsBar .term-tab').length === 1, null, { timeout: 5000 });
@@ -1189,4 +1189,56 @@ test('Enter in permission feedback leaves the approval open', async () => {
   assert.ok(await approval.isVisible());
   await approval.getByRole('button', { name: 'Deny', exact: true }).click();
   await approval.waitFor({ state: 'detached' });
+});
+
+test('the terminal runs commands and keeps each shell tab output separate', async () => {
+  const project = path.join(tmp, 'proj-terminal-layout');
+  fs.mkdirSync(project);
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+  }, project);
+  await win.click('#homeDock button[aria-label="Terminal"]');
+  const terminal = win.locator('#termBody');
+  const first = await terminal.locator('.term-tab.on .term-tab-select').textContent();
+  const command = terminal.getByRole('textbox', { name: 'Shell command' });
+  await command.fill('echo drops_terminal_fixture');
+  await command.press('Enter');
+  await win.waitForFunction(() => /(?:^|\n)drops_terminal_fixture\s*(?:\n|$)/m.test(document.querySelector('#termLiveOut')?.textContent || ''), null, { timeout: 10000 });
+  await terminal.getByRole('button', { name: 'New shell' }).click();
+  await terminal.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  assert.equal(await terminal.locator('.term-tab.on .term-tab-select').getAttribute('aria-pressed'), 'true');
+  assert.doesNotMatch(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  await terminal.locator('.term-tab.on .tx').click();
+  await terminal.getByRole('button', { name: first, exact: true }).click();
+  assert.match(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  await terminal.getByRole('button', { name: 'Clear terminal output' }).click();
+  assert.doesNotMatch(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  await terminal.getByRole('button', { name: 'Stop', exact: true }).click();
+});
+
+test('the preview address bar opens a local app without a chat session', async (t) => {
+  const http = require('node:http');
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<!doctype html><title>Preview fixture</title><h1>Preview fixture</h1>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-preview-layout');
+  fs.mkdirSync(project);
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+  }, project);
+  await win.click('#homeDock button[aria-label="Live Browser"]');
+  assert.equal(await win.evaluate(() => currentView() == null), true);
+  const address = win.getByRole('textbox', { name: 'Preview URL' });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  await address.fill(url);
+  await win.getByRole('button', { name: 'Open URL', exact: true }).click();
+  await win.locator('#browserBody .bp-shot[alt="Preview fixture"]').waitFor({ timeout: 15000 });
+  assert.equal(await address.inputValue(), url);
+  assert.equal(await win.locator('#stagePreviewStatus').textContent(), 'Preview ready');
 });

@@ -28,6 +28,7 @@ function renderPreviewStatus(v, stage = S.activeStageTab || 'browser') {
   if (footer.hidden) return;
   const status = $('#stagePreviewStatus');
   const preview = v?.previewStatus?.state;
+  const frame = v?.browserFrame || (!v ? $('#browserBody')?._bp?.frame : null);
   const action = v?.browserAction;
   const waiting = !!v?.waiting?.size;
   const running = !!v?.busy && !waiting;
@@ -38,7 +39,7 @@ function renderPreviewStatus(v, stage = S.activeStageTab || 'browser') {
   } else if (action?.state === 'running' && running) {
     tone = 'working';
     label = action.label;
-  } else if (preview === 'unreachable' || v?.browserFrame?.errorPage) {
+  } else if (preview === 'unreachable' || frame?.errorPage) {
     tone = 'error';
     label = 'Page could not be loaded';
   } else if (['building', 'writing', 'updating'].includes(preview)) {
@@ -52,7 +53,7 @@ function renderPreviewStatus(v, stage = S.activeStageTab || 'browser') {
   } else if (action?.state === 'completed') {
     tone = 'ready';
     label = 'Browser action completed';
-  } else if (v?.browserFrame?.data && v.browserFrame.url !== 'about:blank') {
+  } else if (frame?.data && frame.url !== 'about:blank') {
     tone = 'ready';
     label = 'Preview ready';
   }
@@ -109,45 +110,45 @@ function updateBrowserFrameUi(f, v) {
   const prevImg = $('.bp-shot-prev', shell);
   const empty = $('.bp-empty', shell);
   const buildBox = $('.bp-building', shell);
-  const sweep = $('.bp-sweep', shell);
   const pagesBar = $('.bp-pages', shell);
   const addr = $('.bp-addr', shell);
-  const urlLbl = $('.bp-url', shell);
-  const tabTitle = $('.bp-tab-title', shell);
-
+  let currentUrl = f?.url && !/^(chrome-error:|about:blank)/i.test(f.url) ? f.url : '';
   const st = v?.previewStatus;
   const isErr = !!(f?.errorPage || /^chrome-error:|^about:blank$/i.test(f?.url || ''));
-  if (sweep) sweep.hidden = !['writing', 'building', 'updating'].includes(st?.state);
-
   if (pagesBar) {
     const pages = v?.previewPages || [];
-    if (pages.length) {
-      pagesBar.hidden = false;
-      pagesBar.innerHTML = '';
-      for (const p of pages) {
+    const pageKey = JSON.stringify(pages.map(({ label, rel, url }) => [label, rel, url]));
+    if (pageKey !== pagesBar.dataset.pages) {
+      pagesBar.dataset.pages = pageKey;
+      pagesBar.replaceChildren(...pages.map((p) => {
         const b = h('button', 'bp-page-tab');
         b.type = 'button';
         b.textContent = p.label;
         b.title = p.rel;
-        if (f?.url === p.url || st?.url === p.url || st?.activeHtml === p.rel) b.classList.add('on');
+        b.dataset.url = p.url;
+        b.dataset.file = p.rel;
         b.onclick = async () => {
-          if (v) v._animateNextFrame = true;
+          const view = currentView();
+          const key = box._bp.key;
+          if (view) view._animateNextFrame = true;
           try {
-            const next = await api.browserInteract?.(box._bp.key, 'open', { url: p.url });
-            const cv = currentView();
-            if (next && cv) {
-              cv.browserFrame = { ...next, step: `Preview ${p.label}`, livePreview: true, file: p.rel };
-              cv.previewStatus = { state: 'live', file: p.rel, url: p.url, activeHtml: p.rel, at: Date.now() };
-              cv._animateNextFrame = true;
-              updateBrowserFrameUi(cv.browserFrame, cv);
+            const next = await api.browserInteract?.(key, 'open', { url: p.url });
+            if (next && view && view === currentView() && key === box._bp.key) {
+              view.browserFrame = { ...next, step: `Preview ${p.label}`, livePreview: true, file: p.rel };
+              view.previewStatus = { state: 'live', file: p.rel, url: p.url, activeHtml: p.rel, at: Date.now() };
+              view._animateNextFrame = true;
+              updateBrowserFrameUi(view.browserFrame, view);
             }
           } catch (e) { toast(e.message || 'Preview error'); }
         };
-        pagesBar.appendChild(b);
-      }
-    } else {
-      pagesBar.hidden = true;
-      pagesBar.innerHTML = '';
+        return b;
+      }));
+    }
+    pagesBar.hidden = !pages.length;
+    for (const button of pagesBar.querySelectorAll('button')) {
+      const active = currentUrl ? currentUrl === button.dataset.url : st?.activeHtml === button.dataset.file;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-pressed', String(active));
     }
   }
 
@@ -173,32 +174,28 @@ function updateBrowserFrameUi(f, v) {
       if (img.src !== nextSrc) img.src = nextSrc;
     }
     img.alt = f.title || 'Browser page';
-    if (document.activeElement !== addr) addr.value = f.url || '';
-    urlLbl.textContent = f.url || '';
-    tabTitle.textContent = (f.title || '').trim() || (() => { try { return new URL(f.url).hostname; } catch { return 'Browser'; } })();
+    currentUrl = f.url || '';
   } else {
     img.hidden = true;
     if (prevImg) prevImg.hidden = true;
-    if (st && ['writing', 'building', 'updating', 'unreachable'].includes(st.state) && buildBox) {
+    if ((f?.errorPage || ['writing', 'building', 'updating', 'unreachable'].includes(st?.state)) && buildBox) {
       empty.hidden = true;
       buildBox.hidden = false;
-      $('.bp-build-title', buildBox).textContent = st.state === 'unreachable' ? 'Page could not be loaded' : 'Rendering live UI preview';
-      $('.bp-build-sub', buildBox).textContent = st.state === 'unreachable'
-        ? (st.url && !/^chrome-error:/i.test(st.url) ? st.url : 'Waiting for local live UI preview…')
-        : (st.file ? `Building ${st.file}…` : 'Preparing live preview…');
-      if (document.activeElement !== addr) addr.value = st.url && !/^chrome-error:/i.test(st.url) ? st.url : '';
-      urlLbl.textContent = st.url && !/^chrome-error:/i.test(st.url) ? st.url : '';
-      tabTitle.textContent = st.state === 'unreachable' ? 'Preview' : 'Live Preview';
+      const failed = f?.errorPage || st?.state === 'unreachable';
+      currentUrl ||= st?.url && !/^chrome-error:/i.test(st.url) ? st.url : '';
+      buildBox.dataset.tone = failed ? 'error' : 'working';
+      $('.bp-build-title', buildBox).textContent = failed ? 'Page could not be loaded' : 'Updating preview';
+      $('.bp-build-sub', buildBox).textContent = failed
+        ? 'Check that the URL is correct and the server is running.'
+        : (st?.file ? `Building ${st.file}…` : 'Waiting for the first frame…');
     } else {
       if (buildBox) buildBox.hidden = true;
       empty.hidden = false;
-      if (document.activeElement !== addr) addr.value = '';
-      urlLbl.textContent = '';
-      tabTitle.textContent = 'Live Browser';
     }
   }
-  const stageAddr = $('.stage-url-input');
-  if (stageAddr && document.activeElement !== stageAddr) stageAddr.value = urlLbl.textContent;
+  if (document.activeElement !== addr) addr.value = currentUrl;
+  $('.bp-ext-btn', shell).disabled = !/^https?:\/\//i.test(currentUrl);
+  addr.dataset.currentUrl = currentUrl;
   renderPreviewStatus(v);
 }
 
@@ -214,45 +211,35 @@ function renderBrowserPane(v, fresh) {
     box.innerHTML = '';
     shell = h('div', 'bp-shell');
     shell.innerHTML = `
-      <div class="bp-chrome">
-        <div class="bp-tab-row">
-          <div class="bp-tab" title="Live headless Chromium stream">
-            <i class="bp-live-dot"></i>
-            <span class="bp-tab-title">Live Browser</span>
+      <div class="bp-toolbar">
+        <form class="bp-nav" aria-label="Preview navigation">
+          <div class="bp-nav-group">
+            <button type="button" class="ui-icon-btn bp-btn" data-act="back" title="Back" aria-label="Back">${icon('arrowLeft', 'xs')}</button>
+            <button type="button" class="ui-icon-btn bp-btn" data-act="forward" title="Forward" aria-label="Forward">${icon('arrowRight', 'xs')}</button>
+            <button type="button" class="ui-icon-btn bp-btn" data-act="reload" title="Reload preview" aria-label="Reload preview">${icon('refresh', 'xs')}</button>
           </div>
-          <span class="bp-url mono"></span>
-          <div class="bp-tab-acts">
-            <button type="button" class="icon-btn bp-ext-btn" title="Open in system browser">${icon('external', 'xs')}</button>
-            <button type="button" class="icon-btn bp-wide-btn" title="Expand browser stage">${icon('maximize', 'xs')}</button>
+          <div class="bp-address">
+            ${icon('globe', 'xs')}
+            <input class="bp-addr mono" type="text" aria-label="Preview URL" placeholder="http://localhost:3000" spellcheck="false" />
+            <button class="ui-icon-btn bp-open-btn" type="submit" title="Open URL" aria-label="Open URL">${icon('arrowRight', 'xs')}</button>
           </div>
-        </div>
-        <div class="bp-nav">
-          <button type="button" class="icon-btn bp-btn" data-act="back" title="Back">←</button>
-          <button type="button" class="icon-btn bp-btn" data-act="forward" title="Forward">→</button>
-          <button type="button" class="icon-btn bp-btn" data-act="reload" title="Reload">↻</button>
-          <button type="button" class="icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" hidden>✕</button>
-          <input class="input sm bp-addr mono" type="text" placeholder="Enter URL (e.g. http://localhost:3000)" />
-        </div>
-        <div class="bp-pages" hidden></div>
+          <button type="button" class="ui-icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" aria-label="Stop loading" hidden>${icon('square', 'xs')}</button>
+          <button type="button" class="ui-icon-btn bp-ext-btn" title="Open in system browser" aria-label="Open in system browser">${icon('external', 'xs')}</button>
+        </form>
+        <div class="bp-pages" role="group" aria-label="Project pages" hidden></div>
       </div>
       <div class="bp-stage">
-        <div class="bp-sweep" hidden></div>
         <div class="bp-empty">
-          ${icon('globe', 'sm')}
-          <div class="bp-empty-t">Live browser</div>
-          <p class="muted">Enter a URL above or ask DROPs to open your app.</p>
+          <span class="bp-empty-icon">${icon('globe', 'sm')}</span>
+          <h2 class="bp-empty-t">Open an app preview</h2>
+          <p>Enter a URL or pick a port for a running dev server.</p>
           <div class="bp-quick-urls">
             <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
             <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
             <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:8080">localhost:8080</button>
           </div>
         </div>
-        <div class="bp-building" hidden>
-          <div class="bp-skel">
-            <div class="bp-sk-bar"></div>
-            <div class="bp-sk-hero"></div>
-            <div class="bp-sk-cols"><span></span><span></span></div>
-          </div>
+        <div class="bp-building" role="status" hidden>
           <div class="bp-build-badge">
             <i class="bp-build-dot"></i>
             <div class="bp-build-txt"><b class="bp-build-title"></b><span class="bp-build-sub mono"></span></div>
@@ -274,38 +261,38 @@ function renderBrowserPane(v, fresh) {
     const stage = $('.bp-stage', shell);
     box._bp = { key };
 
+    let navigation = 0;
     const runNav = async (action, payload = {}) => {
-      const showBusy = action !== 'move';
-      if (showBusy) { nav.classList.add('loading'); if (stopBtn) stopBtn.hidden = false; }
+      const key = box._bp.key;
+      const view = currentView();
+      const showBusy = ['open', 'back', 'forward', 'reload'].includes(action);
+      const ticket = showBusy ? ++navigation : navigation;
+      if (showBusy) stopBtn.hidden = false;
       try {
-        const next = await api.browserInteract?.(box._bp.key, action, payload);
-        const cv = currentView();
-        if (next && cv) {
-          cv.browserFrame = { ...next, step: action };
-          updateBrowserFrameUi(cv.browserFrame, cv);
+        const next = await api.browserInteract?.(key, action, payload);
+        if (next && key === box._bp.key && view === currentView() && ticket === navigation) {
+          const frame = { ...next, step: action };
+          if (view) view.browserFrame = frame;
+          else box._bp.frame = frame;
+          updateBrowserFrameUi(frame, view);
         }
       } catch (e) { toast(e.message || 'Browser error'); } finally {
-        if (showBusy) { nav.classList.remove('loading'); if (stopBtn) stopBtn.hidden = true; }
+        if (showBusy && ticket === navigation) stopBtn.hidden = true;
       }
     };
 
-    addr.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runNav('open', { url: addr.value }); } };
+    nav.onsubmit = (event) => {
+      event.preventDefault();
+      const url = addr.value.trim();
+      if (url) runNav('open', { url });
+      else addr.focus();
+    };
     nav.querySelectorAll('.bp-btn').forEach((b) => (b.onclick = () => runNav(b.dataset.act)));
     shell.querySelectorAll('.bp-q').forEach((b) => (b.onclick = () => { addr.value = b.dataset.url; runNav('open', { url: b.dataset.url }); }));
-    const wideBtn = $('.bp-wide-btn', shell);
-    wideBtn.onclick = () => {
-      const b = $('#body');
-      if (!b) return;
-      b.style.removeProperty('--insp-custom-w');
-      const wide = b.classList.toggle('browser-wide');
-      b.classList.add('browser-stage');
-      if (wide) b.classList.remove('force-side');
-      wideBtn.classList.toggle('on', wide);
-      wideBtn.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
-      wideBtn.title = wide ? 'Restore browser width' : 'Expand browser stage';
-      wideBtn.setAttribute('aria-label', wideBtn.title);
+    $('.bp-ext-btn', shell).onclick = () => {
+      const url = addr.dataset.currentUrl;
+      if (/^https?:\/\//i.test(url || '')) window.open(url, '_blank');
     };
-    $('.bp-ext-btn', shell).onclick = () => { const u = addr.value.trim(); if (/^https?:\/\//i.test(u)) window.open(u, '_blank'); else toast('Open or enter a URL first'); };
 
     let downPt = null, moveAt = 0;
     img.onmousedown = (e) => {
@@ -365,8 +352,8 @@ function renderBrowserPane(v, fresh) {
       }).observe(stage);
     }
   }
-  box._bp.key = key;
-  updateBrowserFrameUi(v?.browserFrame, v);
+  if (box._bp.key !== key) box._bp = { key };
+  updateBrowserFrameUi(v?.browserFrame || (!v ? box._bp.frame : null), v);
   renderBrowserActivity(v);
 }
 
@@ -376,9 +363,12 @@ function onBrowserStream(ev) {
   const v = currentView();
   const activeKey = v?.data?.projectDir || S.project || 'default';
   if (ev.key && ev.key !== activeKey) return;
-  if (ev.type === 'frame' && v) {
-    v.browserFrame = { url: ev.url, title: ev.title, data: ev.data, step: v.browserFrame?.step || 'live' };
-    if ($('#browserBody') && !$('#browserBody').hidden) updateBrowserFrameUi(v.browserFrame, v);
+  if (ev.type === 'frame') {
+    const box = $('#browserBody');
+    const frame = { url: ev.url, title: ev.title, data: ev.data, step: v?.browserFrame?.step || 'live' };
+    if (v) v.browserFrame = frame;
+    else if (box?._bp?.key === activeKey) box._bp.frame = frame;
+    if (box && !box.hidden) updateBrowserFrameUi(frame, v);
   } else if (ev.type === 'cursor') {
     const curEl = $('#browserBody .bp-agent-cursor');
     if (!curEl) return;
