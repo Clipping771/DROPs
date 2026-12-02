@@ -5347,7 +5347,13 @@ body.is-resizing-col * {
   cursor: var(--resize-column-cursor) !important;
   user-select: none !important;
 }
-body.is-resizing-col webview {
+body.is-resizing-stage,
+body.is-resizing-stage * {
+  cursor: default !important;
+  user-select: none !important;
+}
+body.is-resizing-col webview,
+body.is-resizing-stage webview {
   pointer-events: none !important;
 }
 
@@ -5690,16 +5696,17 @@ body:not(.is-home) .chat {
   display: none;
 }
 body:not(.is-home) .stage-resize {
-  display: block;
+  display: grid;
+  place-items: center;
   width: var(--stage-gap);
   margin-inline: calc(-1 * var(--stage-gap));
-  cursor: var(--resize-column-cursor);
+  cursor: default;
   touch-action: none;
   position: relative;
   z-index: 12;
   flex-shrink: 0;
 }
-body:not(.is-home) .stage-resize::after {
+body:not(.is-home) .stage-resize::before {
   content: '';
   position: absolute;
   left: calc(50% - 1px);
@@ -5707,14 +5714,22 @@ body:not(.is-home) .stage-resize::after {
   bottom: 24px;
   width: 2px;
   border-radius: 2px;
-  background: transparent;
-  transition: background var(--dur-ui) var(--ease);
+  background: var(--hairline);
 }
-body:not(.is-home) .stage-resize:hover::after,
-body:not(.is-home) .stage-resize.dragging::after {
+.stage-resize-arrow {
+  position: relative;
+  color: var(--text-2);
+  background: var(--bg);
+  box-sizing: content-box;
+  padding-block: 6px;
+  pointer-events: none;
+}
+body:not(.is-home) .stage-resize:hover .stage-resize-arrow,
+body:not(.is-home) .stage-resize.dragging .stage-resize-arrow { color: var(--text); }
+body:not(.is-home) .stage-resize:hover::before,
+body:not(.is-home) .stage-resize.dragging::before {
   background: var(--hairline-2);
 }
-body:not(.is-home) .stage-resize.dragging::after { transition: none; }
 body:not(.is-home) #body.browser-wide .stage-resize {
   display: none !important;
 }

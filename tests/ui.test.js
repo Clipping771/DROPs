@@ -116,30 +116,37 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   // Grab the edge of the handle. The divider should follow the pointer without
   // snapping to the centre of the handle on the first movement.
   const divider = win.locator('#stageResize');
+  const arrow = divider.locator('.stage-resize-arrow');
   const start = await divider.boundingBox();
   const chat = win.locator('.chat');
   const stage = win.locator('#stagePanel');
   const chatWidth = await chat.evaluate((el) => el.getBoundingClientRect().width);
   const x = start.x + 3, y = start.y + start.height / 2;
-  const cursor = await divider.evaluate((el) => getComputedStyle(el).cursor);
-  assert.match(cursor, /width='32' height='24'/);
-  assert.match(cursor, /16 12, ew-resize$/);
+  const assertArrowCentered = async () => {
+    const handle = await divider.boundingBox();
+    const glyph = await arrow.boundingBox();
+    assert.ok(glyph && Math.abs(glyph.x + glyph.width / 2 - handle.x - handle.width / 2) <= 1,
+      'the resize arrow stays centered on the visible divider');
+  };
+  await assertArrowCentered();
   await win.mouse.move(x, y);
   await win.mouse.down();
   try {
-    assert.equal(await win.evaluate(() => getComputedStyle(document.body).cursor), cursor);
+    assert.equal(await stage.evaluate((el) => getComputedStyle(el).cursor), 'default');
     for (const delta of [1, 48, -24]) {
       await win.mouse.move(x + delta, y);
       await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + delta);
       const after = await divider.boundingBox();
       assert.ok(Math.abs(after.x - start.x - delta) <= 1, `handle follows a ${delta}px drag`);
+      await assertArrowCentered();
     }
     await win.mouse.move(x + 80, y);
   } finally {
     await win.mouse.up();
   }
   assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 80) <= 1, 'release applies the final pointer position');
-  assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-col')), false);
+  assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
+  await assertArrowCentered();
   await divider.dblclick();
   assert.equal(await chat.evaluate((el) => el.getBoundingClientRect().width), chatWidth);
 
@@ -152,10 +159,11 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     await win.mouse.move(start.x + panelWidth, y);
     await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, maxChatWidth);
     assert.ok((await stage.boundingBox()).width >= Math.min(panelWidth, 300) - 1);
+    await assertArrowCentered();
     await win.mouse.move(x + 30, y);
     await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + 30);
     await win.evaluate(() => window.dispatchEvent(new Event('blur')));
-    assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-col')), false);
+    assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
     await win.mouse.move(x + 64, y);
     assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 30) <= 1, 'movement after losing focus leaves the divider in place');
   } finally {

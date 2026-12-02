@@ -220,7 +220,7 @@ async function init() {
       const { id, moved } = drag;
       drag = null;
       stageResizer.classList.remove('dragging');
-      document.body.classList.remove('is-resizing-col');
+      document.body.classList.remove('is-resizing-stage');
       if (stageResizer.hasPointerCapture(id)) stageResizer.releasePointerCapture(id);
       if (moved) {
         const width = Math.min(1000, Math.round(chat.getBoundingClientRect().width));
@@ -237,7 +237,7 @@ async function init() {
       drag = { id: event.pointerId, startX: event.clientX, latestX: event.clientX, width, maxWidth, moved: false };
       stageResizer.setPointerCapture(event.pointerId);
       stageResizer.classList.add('dragging');
-      document.body.classList.add('is-resizing-col');
+      document.body.classList.add('is-resizing-stage');
       event.preventDefault();
     });
     stageResizer.addEventListener('pointermove', (event) => {
