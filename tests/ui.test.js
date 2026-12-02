@@ -117,7 +117,9 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   // snapping to the centre of the handle on the first movement.
   const divider = win.locator('#stageResize');
   const start = await divider.boundingBox();
-  const chatWidth = await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width);
+  const chat = win.locator('.chat');
+  const stage = win.locator('#stagePanel');
+  const chatWidth = await chat.evaluate((el) => el.getBoundingClientRect().width);
   const x = start.x + 3, y = start.y + start.height / 2;
   const cursor = await divider.evaluate((el) => getComputedStyle(el).cursor);
   assert.match(cursor, /width='32' height='24'/);
@@ -128,14 +130,38 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     assert.equal(await win.evaluate(() => getComputedStyle(document.body).cursor), cursor);
     for (const delta of [1, 48, -24]) {
       await win.mouse.move(x + delta, y);
-      const width = await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width);
-      assert.ok(Math.abs(width - chatWidth - delta) <= 1, `divider follows a ${delta}px drag`);
+      await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + delta);
+      const after = await divider.boundingBox();
+      assert.ok(Math.abs(after.x - start.x - delta) <= 1, `handle follows a ${delta}px drag`);
     }
+    await win.mouse.move(x + 80, y);
+  } finally {
+    await win.mouse.up();
+  }
+  assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 80) <= 1, 'release applies the final pointer position');
+  assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-col')), false);
+  await divider.dblclick();
+  assert.equal(await chat.evaluate((el) => el.getBoundingClientRect().width), chatWidth);
+
+  // A large move cannot crush the workbench, and moving back reverses the drag immediately.
+  const panelWidth = await stage.evaluate((el) => el.getBoundingClientRect().width);
+  const maxChatWidth = Math.max(chatWidth, Math.min(1000, await win.evaluate(() => window.innerWidth * 0.72), chatWidth + Math.max(0, panelWidth - 300)));
+  await win.mouse.move(x, y);
+  await win.mouse.down();
+  try {
+    await win.mouse.move(start.x + panelWidth, y);
+    await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, maxChatWidth);
+    assert.ok((await stage.boundingBox()).width >= Math.min(panelWidth, 300) - 1);
+    await win.mouse.move(x + 30, y);
+    await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + 30);
+    await win.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-col')), false);
+    await win.mouse.move(x + 64, y);
+    assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 30) <= 1, 'movement after losing focus leaves the divider in place');
   } finally {
     await win.mouse.up();
   }
   await divider.dblclick();
-  assert.equal(await win.locator('.chat').evaluate((el) => el.getBoundingClientRect().width), chatWidth);
 
   await mapTab.press('ArrowRight');
   assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
@@ -157,7 +183,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.click('#inspToggle');
   await win.waitForSelector('#inspTabs', { state: 'visible' });
   for (const tab of ['tasks', 'problems', 'usage', 'plan']) {
-    await win.click(`#inspTabs button[data-tab="${tab}"]`, { force: true });
+    await win.click(`#inspTabs button[data-tab="${tab}"]`);
     assert.ok(await win.$eval(`#inspTabs button[data-tab="${tab}"]`, (b) => b.classList.contains('on')), `${tab} details tab is selected`);
   }
   await win.keyboard.press('Escape');

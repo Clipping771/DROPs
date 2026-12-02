@@ -195,38 +195,63 @@ async function init() {
   }
   const stageResizer = $('#stageResize');
   if (stageResizer) {
-    let stageDrag = null;
+    const layout = $('#body');
+    const chat = $('.chat', layout);
+    const stage = $('#stagePanel', layout);
+    let drag = null;
+    let frame = 0;
     try {
-      const savedChatW = Number(localStorage.getItem('drops.chat.w'));
-      if (savedChatW >= 340 && savedChatW <= 1000) $('#body')?.style.setProperty('--chat-w', `${savedChatW}px`);
-    } catch { /* ignore */ }
-    stageResizer.addEventListener('pointerdown', (e) => {
-      if (stageDrag || !e.isPrimary || e.button !== 0) return;
-      const width = Math.round($('.chat').getBoundingClientRect().width);
-      stageDrag = { id: e.pointerId, startX: e.clientX, width };
-      stageResizer.setPointerCapture(e.pointerId);
-      stageResizer.classList.add('dragging');
-      document.body.classList.add('is-resizing-col');
-      e.preventDefault();
-    });
-    stageResizer.addEventListener('pointermove', (e) => {
-      if (stageDrag?.id !== e.pointerId) return;
-      const maxWidth = Math.max(stageDrag.width, Math.min(1000, Math.round(window.innerWidth * 0.7)));
-      const w = Math.max(340, Math.min(maxWidth, stageDrag.width + Math.round(e.clientX - stageDrag.startX)));
-      $('#body')?.style.setProperty('--chat-w', `${w}px`);
-    });
-    stageResizer.addEventListener('lostpointercapture', (e) => {
-      if (stageDrag?.id !== e.pointerId) return;
-      stageDrag = null;
+      const savedWidth = Number(localStorage.getItem('drops.chat.w'));
+      if (savedWidth >= 340 && savedWidth <= 1000) layout.style.setProperty('--chat-w', `${savedWidth}px`);
+    } catch { /* storage unavailable */ }
+
+    const applyDrag = () => {
+      frame = 0;
+      if (!drag || (drag.latestX === drag.startX && !drag.moved)) return;
+      const { width, startX, latestX, maxWidth } = drag;
+      layout.style.setProperty('--chat-w', `${Math.max(340, Math.min(maxWidth, width + latestX - startX))}px`);
+      drag.moved = true;
+    };
+    const finishDrag = (event, usePosition = false) => {
+      if (!drag || (event && event.pointerId !== drag.id)) return;
+      if (frame) cancelAnimationFrame(frame);
+      if (usePosition) drag.latestX = event.clientX;
+      applyDrag();
+      const { id, moved } = drag;
+      drag = null;
       stageResizer.classList.remove('dragging');
       document.body.classList.remove('is-resizing-col');
-      const raw = $('#body')?.style.getPropertyValue('--chat-w');
-      const px = parseInt(raw, 10);
-      if (px >= 340) { try { localStorage.setItem('drops.chat.w', String(px)); } catch { /* ignore */ } }
+      if (stageResizer.hasPointerCapture(id)) stageResizer.releasePointerCapture(id);
+      if (moved) {
+        const width = Math.min(1000, Math.round(chat.getBoundingClientRect().width));
+        if (width >= 340) { try { localStorage.setItem('drops.chat.w', String(width)); } catch { /* storage unavailable */ } }
+      }
+      Panels.fitXtermSoon();
+    };
+
+    stageResizer.addEventListener('pointerdown', (event) => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      const width = chat.getBoundingClientRect().width;
+      const stageWidth = stage.getBoundingClientRect().width;
+      const maxWidth = Math.max(width, Math.min(1000, window.innerWidth * 0.72, width + Math.max(0, stageWidth - 300)));
+      drag = { id: event.pointerId, startX: event.clientX, latestX: event.clientX, width, maxWidth, moved: false };
+      stageResizer.setPointerCapture(event.pointerId);
+      stageResizer.classList.add('dragging');
+      document.body.classList.add('is-resizing-col');
+      event.preventDefault();
     });
+    stageResizer.addEventListener('pointermove', (event) => {
+      if (drag?.id !== event.pointerId) return;
+      drag.latestX = event.clientX;
+      if (!frame) frame = requestAnimationFrame(applyDrag);
+    });
+    stageResizer.addEventListener('pointerup', (event) => finishDrag(event, true));
+    stageResizer.addEventListener('pointercancel', (event) => finishDrag(event));
+    stageResizer.addEventListener('lostpointercapture', (event) => finishDrag(event));
+    window.addEventListener('blur', () => finishDrag());
     stageResizer.addEventListener('dblclick', () => {
-      $('#body')?.style.removeProperty('--chat-w');
-      try { localStorage.removeItem('drops.chat.w'); } catch { /* ignore */ }
+      layout.style.removeProperty('--chat-w');
+      try { localStorage.removeItem('drops.chat.w'); } catch { /* storage unavailable */ }
     });
   }
   const sideResizer = $('#sideResize');

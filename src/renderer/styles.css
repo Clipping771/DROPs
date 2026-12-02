@@ -5665,10 +5665,11 @@ body:not(.is-home) #hero {
 }
 
 body:not(.is-home) .body {
+  --stage-gap: 24px;
   display: flex;
   flex-direction: row;
   padding: 0 28px 24px;
-  gap: 24px;
+  gap: var(--stage-gap);
   min-height: 0;
 }
 
@@ -5690,8 +5691,8 @@ body:not(.is-home) .chat {
 }
 body:not(.is-home) .stage-resize {
   display: block;
-  width: 20px;
-  margin: 0 -22px;
+  width: var(--stage-gap);
+  margin-inline: calc(-1 * var(--stage-gap));
   cursor: var(--resize-column-cursor);
   touch-action: none;
   position: relative;
@@ -5713,6 +5714,7 @@ body:not(.is-home) .stage-resize:hover::after,
 body:not(.is-home) .stage-resize.dragging::after {
   background: var(--hairline-2);
 }
+body:not(.is-home) .stage-resize.dragging::after { transition: none; }
 body:not(.is-home) #body.browser-wide .stage-resize {
   display: none !important;
 }

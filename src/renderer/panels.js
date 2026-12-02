@@ -2632,11 +2632,11 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   function fitXtermSoon() {
-    if (!xtermInst || !xtermFit) return;
+    if (!xtermInst || !xtermFit || $('#stageResize')?.classList.contains('dragging')) return;
     requestAnimationFrame(() => {
       try {
         const host = $('#termXtermHost');
-        if (!host || !host.offsetParent) return;
+        if (!host || !host.offsetParent || $('#stageResize')?.classList.contains('dragging')) return;
         xtermFit.fit();
         if (termRunning && xtermInst.cols && xtermInst.rows) {
           api.termResize?.(xtermInst.cols, xtermInst.rows, activeTermId).catch(() => {});
@@ -3733,7 +3733,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
 })();
 window.Panels = Panels;
 
