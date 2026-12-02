@@ -5696,11 +5696,10 @@ body:not(.is-home) .chat {
   display: none;
 }
 body:not(.is-home) .stage-resize {
-  display: grid;
-  place-items: center;
+  display: block;
   width: var(--stage-gap);
   margin-inline: calc(-1 * var(--stage-gap));
-  cursor: default;
+  cursor: var(--resize-column-cursor);
   touch-action: none;
   position: relative;
   z-index: 12;
@@ -5714,18 +5713,8 @@ body:not(.is-home) .stage-resize::before {
   bottom: 24px;
   width: 2px;
   border-radius: 2px;
-  background: var(--hairline);
+  background: transparent;
 }
-.stage-resize-arrow {
-  position: relative;
-  color: var(--text-2);
-  background: var(--bg);
-  box-sizing: content-box;
-  padding-block: 6px;
-  pointer-events: none;
-}
-body:not(.is-home) .stage-resize:hover .stage-resize-arrow,
-body:not(.is-home) .stage-resize.dragging .stage-resize-arrow { color: var(--text); }
 body:not(.is-home) .stage-resize:hover::before,
 body:not(.is-home) .stage-resize.dragging::before {
   background: var(--hairline-2);
