@@ -6532,6 +6532,8 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 #stageTabs .ui-seg-btn.is-on,
 #stageTabs .ui-seg-btn > svg { flex-shrink: 0; }
 #stageTabs .ui-seg-btn > span { overflow: hidden; text-overflow: ellipsis; }
+#stageTabs .ui-seg-btn:not(.is-on) { width: 32px; padding-inline: 0; justify-content: center; }
+#stageTabs .ui-seg-btn:not(.is-on) > span { display: none; }
 .stage-activity summary {
   list-style: none;
 }

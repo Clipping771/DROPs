@@ -174,9 +174,16 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await mapTab.press('ArrowRight');
   assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
   assert.equal(await mapTab.isVisible(), false);
-  for (const st of ['terminal', 'changes', 'browser']) {
-    await win.click(`#stageTabs button[data-seg="${st}"]`);
-    assert.ok(await win.$eval(`#stageTabs button[data-seg="${st}"]`, (b) => b.classList.contains('is-on')), `${st} stage tab is selected`);
+  const stages = ['Terminal', 'Changes', 'Preview'];
+  const stageTabs = win.getByRole('tablist', { name: 'Workspace stage' });
+  for (const selected of stages) {
+    await stageTabs.getByRole('tab', { name: selected, exact: true }).click();
+    for (const name of stages) {
+      const tab = stageTabs.getByRole('tab', { name, exact: true });
+      assert.equal(await tab.getAttribute('aria-selected'), String(name === selected));
+      assert.equal(await tab.locator('svg').isVisible(), true);
+      assert.equal(await tab.locator('span').isVisible(), name === selected);
+    }
   }
   await win.focus('#browserBody-tab');
   await win.keyboard.press('ArrowRight');
