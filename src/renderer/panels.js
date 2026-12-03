@@ -3578,27 +3578,30 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   function renderHero() {
     const el = $('#hero');
     if (!el) return;
-    el.innerHTML = '';
     const UI = window.DROPsUI;
-    if (UI?.DropletOrb) {
-      const slot = h('div', 'hero-orb-slot');
-      const focused = document.activeElement === $('#input');
-      const orb = UI.DropletOrb({ size: 'hero', state: focused ? 'listening' : 'idle' });
-      orb.id = 'heroOrb';
-      slot.appendChild(orb);
-      el.appendChild(slot);
+    const heading = $('.hero-greet-1', el);
+    if (heading) {
+      heading.textContent = greeting();
+    } else {
+      if (UI?.DropletOrb) {
+        const slot = h('div', 'hero-orb-slot');
+        const focused = document.activeElement === $('#input');
+        const orb = UI.DropletOrb({ size: 'hero', state: focused ? 'listening' : 'idle' });
+        orb.id = 'heroOrb';
+        slot.appendChild(orb);
+        el.appendChild(slot);
+      }
+      el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
     }
-    el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
 
     renderHomeContinue();
     const hd = $('#homeDock');
-    if (hd && UI?.IconButton) {
+    if (hd && !hd.childElementCount && UI?.IconButton) {
       const openStageFromHome = (tab) => {
         document.body.classList.remove('is-home');
         if ($('#hero')) $('#hero').hidden = true;
         switchTab(tab, { auto: false });
       };
-      hd.innerHTML = '';
       hd.append(
         UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => openStageFromHome('map') }),
         UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => openStageFromHome('browser') }),

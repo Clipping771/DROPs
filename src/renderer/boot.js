@@ -476,24 +476,17 @@ async function init() {
     }, true);
   })();
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
-  const goHome = async () => {
+  const goHome = () => {
     document.body.classList.remove('menu-open', 'details-open');
     $('.settings-page #closeSettingsTop')?.click();
     S.split = null;
     const empty = [...S.views.values()].find((v) => v.data.projectDir === S.project && !v.data.messages.length && !v.data.archive?.length && !v.busy);
-    if (empty) {
-      S.current = empty.id;
+    const next = empty?.id || null;
+    if (S.current !== next || !document.body.classList.contains('is-home')) {
+      S.current = next;
       showCurrent();
-      Panels.renderSessions();
-      $('#input')?.focus();
-    } else if (S.project) {
-      await newSession();
-    } else {
-      S.current = null;
-      showCurrent();
-      Panels.renderSessions();
-      $('#input')?.focus();
     }
+    $('#input')?.focus();
   };
   if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
   if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;

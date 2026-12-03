@@ -62,7 +62,6 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
 
   /* Motion & component sizing tokens */
-  --dur-orb-idle: 7s;
   --dur-orb-work: 2.6s;
   --dur-halo-outer: 80s;
   --dur-halo-inner: 120s;
@@ -293,23 +292,12 @@ select {
   display: block;
 }
 
-.droplet-orb.is-hero.state-idle .droplet-svg-wrap,
-.droplet-orb.is-hero.state-listening .droplet-svg-wrap {
-  animation: orb-idle var(--dur-orb-idle) ease-in-out infinite;
-}
-
 .droplet-orb.is-mini.state-working .droplet-svg-wrap {
   animation: orb-working var(--dur-orb-work) ease-in-out infinite;
 }
 
 .droplet-orb.is-hero.state-listening .droplet-glow {
-  transform: scale(1.35);
   filter: brightness(1.18);
-}
-
-@keyframes orb-idle {
-  0%, 100% { transform: scale(1) translateY(0); }
-  50% { transform: scale(1.035) translateY(-5px); }
 }
 
 @keyframes orb-working {

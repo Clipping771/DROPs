@@ -341,6 +341,22 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.match(threadText, /I read hello\.txt: Hello from the fake project!/);
     assert.equal(chatCalls, 2, 'one tool call round-trip, then the final answer');
     assert.match(secondBody, /Hello from the fake project!/, 'the tool output was sent to the model');
+
+    const orb = await win.locator('#heroOrb').elementHandle();
+    const sessionCount = await win.evaluate(async () => (await window.drops.listSessions()).length);
+    for (let visit = 0; visit < 2; visit++) {
+      await win.locator('#brandHomeBtn').click();
+      await win.locator('#hero').waitFor({ state: 'visible' });
+      assert.equal(await win.evaluate(() => S.current), null, 'Home should not create a draft session');
+      assert.equal(await win.evaluate(async () => (await window.drops.listSessions()).length), sessionCount);
+      assert.equal(await win.evaluate((node) => document.getElementById('heroOrb') === node, orb), true);
+      assert.equal(await win.locator('#heroOrb .droplet-svg-wrap').evaluate((el) => el.getAnimations().length), 0);
+    }
+    await win.keyboard.press('Control+n');
+    await win.waitForFunction(() => currentView() && !currentView().data.messages.length);
+    assert.equal(await win.locator('#hero').isVisible(), true);
+    assert.equal(await win.evaluate((node) => document.getElementById('heroOrb') === node, orb), true);
+    await orb.dispose();
   } finally {
     srv.close();
   }
