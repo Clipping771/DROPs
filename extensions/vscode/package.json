@@ -1,0 +1,37 @@
+{
+  "name": "drops-workspace",
+  "displayName": "DROPs Workspace",
+  "description": "Run DROPs tasks and local verification from VS Code",
+  "version": "0.1.0",
+  "publisher": "clipping771",
+  "license": "ISC",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "drops.runTask", "title": "DROPs: Run Task" },
+      { "command": "drops.verify", "title": "DROPs: Verify Workspace" }
+    ],
+    "configuration": {
+      "title": "DROPs",
+      "properties": {
+        "drops.cliPath": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "Absolute path to src/cli.js in your local DROPs checkout."
+        },
+        "drops.nodePath": {
+          "type": "string",
+          "scope": "application",
+          "default": "node",
+          "description": "Node.js executable used to run the local DROPs CLI."
+        }
+      }
+    }
+  }
+}

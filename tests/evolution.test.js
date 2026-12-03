@@ -33,6 +33,62 @@ test('Phase 2: summarizeResults & formatScorecard compute cost/success, escalati
   assert.match(md, /Escalations:\*\* 1 \(50%\)/);
 });
 
+test('planned todos enforce prerequisites and a second model receives the current plan', async () => {
+  const { plannedTodos } = require('../src/main/agent-evidence');
+  const plan = [
+    { id: 'trace', status: 'pending', content: 'Trace the failure', acceptance: 'Run the focused test' },
+    { id: 'fix', status: 'pending', content: 'Repair the caller', dependsOn: ['trace'] },
+  ];
+  assert.deepEqual(plannedTodos(plan), ['trace']);
+  assert.throws(() => plannedTodos([{ ...plan[0], dependsOn: ['fix'] }, plan[1]]), /cycle/);
+  assert.throws(() => plannedTodos([plan[0], { ...plan[1], status: 'completed' }]), /still depends on trace/);
+  assert.throws(() => plannedTodos([plan[0], { ...plan[1], dependsOn: ['unknown'] }]), /Unknown task dependency/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-model-handoff-'));
+  const originalCall = providers.callModel;
+  const originalSelect = providers.selectFusionModel;
+  const received = [];
+  providers.selectFusionModel = () => received.length ? 'gemini-3.6-flash' : 'claude-haiku-5-5';
+  providers.callModel = async ({ system, model, tools }) => {
+    if (!tools.length) return { content: [{ type: 'text', text: '[]' }], model, usage: {} };
+    received.push({ system, model });
+    return received.length === 1
+      ? { content: [{ type: 'tool_use', name: 'todo_write', id: 'plan', input: { todos: plan } }], model, stop_reason: 'tool_use', usage: {} }
+      : { content: [{ type: 'text', text: 'Plan ready.' }], model, stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'ask' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ fusionRouting: true, autoVerify: false }),
+    getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Plan the caller repair', { model: 'fusion', effort: 'low', mode: 'ask' });
+    assert.deepEqual(received.map(({ model }) => model), ['claude-haiku-5-5', 'gemini-3.6-flash']);
+    assert.match(received[1].system, /Model handoff[\s\S]*verify with Run the focused test[\s\S]*depends on trace/);
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    providers.selectFusionModel = originalSelect;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('paired benchmark exports identical starting files and no hidden grader files', () => {
+  const { prepareComparisonTasks } = require('../bench/run');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-compare-'));
+  const cases = ['js-cross-module-bug', 'refactor-options-compat'];
+  try {
+    const a = path.join(root, 'a');
+    const b = path.join(root, 'b');
+    assert.deepEqual(prepareComparisonTasks(cases, a), prepareComparisonTasks(cases, b));
+    assert.deepEqual(fs.readdirSync(a).sort(), [...cases, 'tasks.json'].sort());
+    for (const name of cases) {
+      assert.equal(fs.existsSync(path.join(a, name, 'hidden')), false);
+      assert.equal(fs.existsSync(path.join(a, name, 'task.json')), false);
+    }
+    assert.throws(() => prepareComparisonTasks(cases, a), /EEXIST/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Phase 3: buildExecutionLedger preserves completed, pending, blocked subtasks and decisions', () => {
   const lines = buildExecutionLedger({
     todos: [
@@ -137,11 +193,15 @@ test('Step 2: inferTaskCategory + AgentSession auto-routing uses historical stat
   const origCall = providers.callModel;
   const recorded = [];
   const emittedModels = [];
-  providers.callModel = async ({ model }) => ({
-    content: [{ type: 'text', text: 'Done.' }],
-    model, stop_reason: 'end_turn',
-    usage: { input_tokens: 100, output_tokens: 20 },
-  });
+  let calls = [];
+  providers.callModel = async ({ model, tools }) => {
+    const next = tools.length ? calls.shift() : null;
+    return {
+      content: next ? [next] : [{ type: 'text', text: 'Done.' }],
+      model, stop_reason: next ? 'tool_use' : 'end_turn',
+      usage: { input_tokens: 100, output_tokens: 20 },
+    };
+  };
   const data = {
     id: 'ar-' + Date.now(), title: 'Auto route', projectDir: dir, mode: 'yolo',
     messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
@@ -162,6 +222,17 @@ test('Step 2: inferTaskCategory + AgentSession auto-routing uses historical stat
   try {
     await agent.send('fix the bug in app.js', { model: 'auto', effort: 'low', mode: 'yolo' });
     assert.equal(emittedModels[0], 'gemini-3.5-flash-lite');
+    assert.equal(recorded.length, 0, 'a completion claim without checks does not train routing');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+    fs.writeFileSync(path.join(dir, 'app.test.js'), "require('node:test')('result', () => require('node:assert/strict').equal(require('./app')(), 2));");
+    calls = [
+      { type: 'tool_use', name: 'verify_build', id: 'before', input: { stages: ['test'] } },
+      { type: 'tool_use', name: 'write_file', id: 'write', input: { path: 'app.js', content: 'module.exports = () => 2;\n' } },
+      { type: 'tool_use', name: 'verify_build', id: 'after', input: { stages: ['test'] } },
+    ];
+    await agent.send('Fix the bug in app.js and run the tests', { model: 'auto', effort: 'low', mode: 'yolo' });
+    assert.match(data.toolMeta.before.output, /FAIL test/);
+    assert.match(data.toolMeta.after.output, /Recheck passed after failing/);
     assert.equal(recorded.length, 1);
     assert.equal(recorded[0].model, 'gemini-3.5-flash-lite');
     assert.equal(recorded[0].category, 'bugfix');
@@ -195,10 +266,100 @@ test('Step 1: cli.runHeadless aborts cleanly on timeoutMs and external AbortSign
       { signal: ac.signal },
     );
     assert.equal(r2.timedOut, false);
+    assert.equal(r2.interrupted, true);
+    assert.equal(r2.ok, false);
   } finally {
     providers.callModel = origCall;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('CLI strict verification rejects unverified edits and the saved session keeps failed checks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-cli-verdict-'));
+  const original = providers.callModel;
+  let script = [{ type: 'tool_use', id: 'write-unverified', name: 'write_file', input: { path: 'app.js', content: 'module.exports = 2;\n' } }];
+  providers.callModel = async ({ tools, model }) => {
+    const step = tools.length && script.shift();
+    return {
+      content: step ? [step] : [{ type: 'text', text: "I cannot verify this project." }],
+      model, stop_reason: step ? 'tool_use' : 'end_turn', usage: {},
+    };
+  };
+  try {
+    const result = await cli.runHeadless({
+      project: dir, model: 'claude-haiku-5-5', task: 'Write app.js', effort: 'low', mode: 'yolo', requireVerification: true,
+    });
+    assert.equal(result.verification, 'missing');
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.errors, []);
+    const saved = path.join(dir, 'session.json');
+    const failedCheck = { key: 'test', display: 'npm test', failure: 'fixture failed' };
+    fs.writeFileSync(saved, JSON.stringify({
+      ...result.session, mode: 'auto-edit', verificationChecks: [failedCheck], unresolvedIssues: ['npm test: fixture failed'],
+    }));
+    const restored = cli.initSessionData(cli.parseArgs(['--resume', saved, 'Continue']));
+    assert.equal(restored.mode, 'auto-edit');
+    assert.deepEqual(restored.verificationChecks, [failedCheck]);
+    assert.deepEqual(restored.unresolvedIssues, ['npm test: fixture failed']);
+    const emptyRepo = fs.mkdtempSync(path.join(dir, 'empty-'));
+    script = [{ type: 'tool_use', id: 'empty-suite', name: 'shell', input: { command: 'node --test' } }];
+    const emptySuite = await cli.runHeadless({
+      project: emptyRepo, model: 'claude-haiku-5-5', task: 'Run tests', effort: 'low', mode: 'yolo',
+    });
+    assert.equal(emptySuite.verification, 'failed');
+    assert.equal(emptySuite.ok, false);
+    fs.writeFileSync(path.join(emptyRepo, 'app.test.js'), "require('node:test')('passes', () => {});");
+    fs.writeFileSync(path.join(emptyRepo, 'modify.js'), "require('node:fs').writeFileSync('app.js', 'module.exports = 2;');");
+    const check = { type: 'tool_use', id: 'check-valid', name: 'shell', input: { command: 'node --test' } };
+    const edit = { type: 'tool_use', id: 'shell-edit', name: 'shell', input: { command: 'node modify.js' } };
+    const options = { project: emptyRepo, model: 'claude-haiku-5-5', task: 'Run checks and edit', effort: 'low', mode: 'yolo', requireVerification: true };
+    script = [check, edit];
+    const stale = await cli.runHeadless(options);
+    assert.ok(fs.existsSync(path.join(emptyRepo, 'app.js')));
+    assert.equal(stale.verification, 'missing');
+    assert.equal(stale.ok, false);
+    fs.unlinkSync(path.join(emptyRepo, 'app.js'));
+    script = [edit, check];
+    const fresh = await cli.runHeadless(options);
+    assert.equal(fresh.verification, 'passed');
+    assert.equal(fresh.ok, true);
+  } finally {
+    providers.callModel = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI verifies a nested package before any model call, with JSONL and correct exit codes', () => {
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-cli-verify-'));
+  try {
+    const pkg = path.join(dir, 'pkg');
+    fs.mkdirSync(pkg);
+    const manifest = path.join(pkg, 'package.json');
+    const run = (...flags) => spawnSync(process.execPath, [
+      path.resolve(__dirname, '../src/cli.js'), '--project', dir,
+      '--verify', '--file', 'pkg/index.js', '--check', 'test', '--jsonl', ...flags,
+    ], { encoding: 'utf8', timeout: 10000 });
+    for (const expected of [2, 0]) {
+      fs.writeFileSync(manifest, JSON.stringify({ scripts: { test: `node -e "process.exit(${expected})"` } }));
+      const result = run();
+      assert.equal(result.status, expected, result.stderr);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.type, 'verification');
+      assert.equal(report.ok, expected === 0);
+      assert.equal(report.stages[0].scope, 'pkg');
+    }
+    const readonly = run('--mode', 'plan');
+    assert.equal(readonly.status, 1);
+    assert.match(readonly.stderr, /blocks running/);
+    const unknown = run('--check', 'unknown');
+    assert.equal(unknown.status, 2, unknown.stderr);
+    assert.match(JSON.parse(unknown.stdout).error, /unavailable.*unknown/);
+    fs.writeFileSync(manifest, JSON.stringify({ scripts: { test: 'node -e "setTimeout(() => {}, 8000)"' } }));
+    const timeout = run('--timeout', '0.75');
+    assert.equal(timeout.status, 3, timeout.stderr);
+    assert.match(JSON.parse(timeout.stdout).error, /timed out/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('Step 3: AgentSession preserves QA delegation methods after agent-qa.js extraction', () => {

@@ -60,23 +60,25 @@ const EXT = { '.js': 'js', '.jsx': 'js', '.ts': 'js', '.tsx': 'js', '.mjs': 'js'
 // The map is rebuilt for every request (and on each model switch): keep the file list for a few
 // seconds, each file's symbols until it changes, and the import graph until any source file changes.
 const listCache = new Map(); // root -> { at, entries }
-const symCache = new Map(); // abs -> { stamp, syms }
+const symCache = new Map(); // abs -> { stamp, syms, imports }
 const graphCache = new Map(); // root -> { stamp, graph }
 function listEntries(root) {
   const hit = listCache.get(root);
   if (hit && Date.now() - hit.at < 5000) return hit.entries;
-  const entries = fg.sync('**/*', { cwd: root, ignore: [...IGNORE, '**/*.min.*', '**/*.lock', '**/package-lock.json', '**/*.map', '**/coverage/**'], onlyFiles: true, dot: false, stats: true, suppressErrors: true, deep: 10 });
+  const entries = fg.sync('**/*', { cwd: root, ignore: [...IGNORE, '**/*.min.*', '**/*.lock', '**/package-lock.json', '**/*.map', '**/coverage/**'], onlyFiles: true, followSymbolicLinks: false, dot: false, stats: true, suppressErrors: true, deep: 10 });
   listCache.set(root, { at: Date.now(), entries });
   if (listCache.size > 20) listCache.delete(listCache.keys().next().value);
   return entries;
 }
-function symbolsOf(abs, lang, stats) {
+function inspectSource(abs, lang, stats) {
   const stamp = `${stats?.mtimeMs}:${stats?.size}`;
   const hit = symCache.get(abs);
-  if (hit && stats && hit.stamp === stamp) return hit.syms;
+  if (hit && stats && hit.stamp === stamp) return hit;
   const syms = [];
+  let imports = [];
   if ((stats?.size ?? fs.statSync(abs).size) < 300_000) {
     const text = fs.readFileSync(abs, 'utf8');
+    if (lang === 'js' || lang === 'py') imports = require('./codegraph').importsOf(text, abs);
     const seen = new Set();
     for (const line of text.split('\n')) {
       for (const re of SYMBOL_RES[lang]) {
@@ -87,10 +89,12 @@ function symbolsOf(abs, lang, stats) {
     }
   }
   if (symCache.size > 20000) symCache.clear();
-  symCache.set(abs, { stamp, syms });
-  return syms;
+  const result = { stamp, syms, imports };
+  symCache.set(abs, result);
+  return result;
 }
 function cachedGraph(root, entries) {
+  if (entries.length >= 4000) return require('./codegraph').getCachedGraph(root);
   let h = 2166136261;
   for (const e of entries) {
     const s = `${e.path}:${e.stats?.mtimeMs || 0}:${e.stats?.size || 0}`;
@@ -112,45 +116,110 @@ function repoMap(root, budget = 14000, query = '') {
   let entries = [];
   try { entries = [...listEntries(root)]; } catch { return ''; }
   const total = entries.length;
-  const kw = [...new Set(String(query || '').toLowerCase().match(/[a-z0-9_]{3,}/g) || [])];
-  const scoreEntry = (e) => {
-    const low = e.path.toLowerCase();
-    let score = 0;
-    for (const w of kw) if (low.includes(w)) score += 100;
-    if (/^(src|lib|app)\//i.test(low) || !low.includes('/')) score += 20;
-    if (/^(tests?|__tests__|bench|docs|examples)\//i.test(low)) score -= 15;
-    return score;
-  };
-  // Dependency-aware: files that import or are imported by a keyword match are relevant too
-  // ("fix the auth problem" brings in what auth.ts uses and what uses it).
+  const queryText = String(query || '').replace(/\\/g, '/').toLowerCase();
+  const terms = (value) => value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+  const ordinary = new Set(['the', 'and', 'for', 'with', 'fix', 'bug', 'how', 'this', 'that', 'when', 'where', 'please', 'refactor', 'implement', 'across']);
+  const kw = new Set(terms(String(query || '')).filter((word) => !ordinary.has(word)).slice(0, 60));
+  const identifiers = new Set(queryText.match(/[a-z0-9_]{3,}/g) || []);
+  const score = new Map();
+  const matches = new Map();
+  for (const entry of entries) {
+    const file = entry.path.replace(/\\/g, '/');
+    const low = file.toLowerCase();
+    const fileTerms = new Set(terms(file));
+    let direct = file.includes('/') && queryText.includes(low) ? 450 : 0;
+    for (const word of kw) if (low.includes(word) || fileTerms.has(word)) direct += 70;
+    matches.set(entry, direct);
+    const source = /^(src|lib|app)\//i.test(low) || !low.includes('/');
+    const secondary = /^(tests?|__tests__|bench|docs|examples)\//i.test(low);
+    score.set(entry, direct + (source ? 20 : 0) - (secondary ? 15 : 0));
+  }
+  const sortByScore = (a, b) => score.get(b) - score.get(a) || (b.stats?.mtimeMs || 0) - (a.stats?.mtimeMs || 0) || a.path.localeCompare(b.path);
+  entries.sort(sortByScore);
+  // Inspect a bounded sample on cold starts. On large trees, rotate through directories so that
+  // one large package cannot consume all symbol lookups.
+  const sampledImports = new Map();
+  if (kw.size) {
+    const sourceEntries = entries.filter((entry) => EXT[path.extname(entry.path).toLowerCase()]);
+    const priority = sourceEntries.filter((entry) => matches.get(entry) > 0).slice(0, 300);
+    const remainder = new Map();
+    for (const entry of sourceEntries) {
+      const folder = path.posix.dirname(entry.path.replace(/\\/g, '/'));
+      if (!remainder.has(folder)) remainder.set(folder, []);
+      remainder.get(folder).push(entry);
+    }
+    const sample = new Set(priority);
+    let groups = [...remainder.values()];
+    for (let i = 0; sample.size < 700 && groups.length; i++) {
+      groups = groups.filter((files) => files.length > i);
+      for (const files of groups) {
+        sample.add(files[i]);
+        if (sample.size >= 700) break;
+      }
+    }
+    for (const entry of sample) {
+      const file = entry.path;
+      try {
+        const { syms, imports } = inspectSource(path.join(root, file), EXT[path.extname(file).toLowerCase()], entry.stats);
+        if (total >= 4000 && imports.length) sampledImports.set(file.replace(/\\/g, '/'), imports);
+        const symbolScore = Math.max(0, ...syms.map((name) => {
+          const words = new Set(terms(name).filter((word) => kw.has(word)));
+          return identifiers.has(name.toLowerCase()) && words.size ? 240 : words.size * 48;
+        }));
+        matches.set(entry, matches.get(entry) + symbolScore);
+        score.set(entry, score.get(entry) + symbolScore);
+      } catch { /* unreadable file */ }
+    }
+  }
   const related = new Map();
-  if (kw.length && total < 4000) {
+  if ([...matches.values()].some(Boolean)) {
     try {
       const g = cachedGraph(root, entries);
-      for (const e of entries) {
-        const p = e.path.replace(/\\/g, '/');
-        if (!kw.some((w) => p.toLowerCase().includes(w))) continue;
-        for (const d of g.imports.get(p) || []) related.set(d, (related.get(d) || 0) + 40);
-        for (const d of g.importedBy.get(p) || []) related.set(d, (related.get(d) || 0) + 30);
+      const anchors = new Set(entries.filter((e) => matches.get(e) > 0).sort(sortByScore).slice(0, 16)
+        .map(({ path: file }) => file.replace(/\\/g, '/')));
+      const addCaller = (file) => {
+        const test = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\./i.test(file);
+        related.set(file, Math.max(test ? 66 : 46, related.get(file) || 0));
+      };
+      if (g) {
+        for (const file of anchors) {
+          for (const d of g.imports.get(file) || []) related.set(d, Math.max(36, related.get(d) || 0));
+          for (const d of g.importedBy.get(file) || []) addCaller(d);
+        }
+      } else if (sampledImports.size) {
+        // A cold large repository still contributes dependency context within the symbol scan budget.
+        const paths = new Set(entries.map((entry) => entry.path.replace(/\\/g, '/')));
+        const { resolveImport } = require('./codegraph');
+        for (const [file, specs] of sampledImports) {
+          for (const spec of specs) {
+            const dep = resolveImport(spec, file, paths, root);
+            if (!dep) continue;
+            if (anchors.has(file)) related.set(dep, Math.max(36, related.get(dep) || 0));
+            if (anchors.has(dep)) addCaller(file);
+          }
+        }
       }
     } catch { /* the map still works without the graph */ }
   }
-  const score = new Map(entries.map((e) => [e, scoreEntry(e) + Math.min(80, related.get(e.path.replace(/\\/g, '/')) || 0)]));
-  entries.sort((a, b) => score.get(b) - score.get(a) || (b.stats?.mtimeMs || 0) - (a.stats?.mtimeMs || 0) || a.path.localeCompare(b.path));
+  for (const entry of entries) score.set(entry, score.get(entry) + (related.get(entry.path.replace(/\\/g, '/')) || 0));
+  entries.sort(sortByScore);
   const out = [];
   let used = 0;
   for (const e of entries) {
     const f = e.path;
-    if (used > budget) { out.push(`… (${total} files total; map truncated — use glob/grep)`); break; }
+    if (used + f.length + (out.length ? 1 : 0) > budget) break;
     const lang = EXT[path.extname(f).toLowerCase()];
     let syms = [];
     if (lang) {
-      try { syms = symbolsOf(path.join(root, f), lang, e.stats); } catch { /* unreadable */ }
+      try { syms = inspectSource(path.join(root, f), lang, e.stats).syms; } catch { /* unreadable */ }
     }
-    const line = syms.length ? `${f}: ${syms.join(', ')}` : f;
+    let line = syms.length ? `${f}: ${syms.join(', ')}` : f;
+    if (used + line.length + (out.length ? 1 : 0) > budget) line = f;
+    used += line.length + (out.length ? 1 : 0);
     out.push(line);
-    used += line.length + 1;
   }
+  const notice = `… (${total} files total; map truncated — use glob/grep)`;
+  if (out.length < total && used + notice.length + (out.length ? 1 : 0) <= budget) out.push(notice);
   return out.join('\n');
 }
 

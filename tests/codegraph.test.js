@@ -69,6 +69,30 @@ test('context: the repository map ranks files connected to the task, not only fi
   assert.ok(pos('lib/auth.ts') > 0 && pos('lib/auth.ts') < pos('src/a.js'), 'what the login page imports comes before unrelated files');
 });
 
+test('context ranks an exact symbol above pathname word matches and fits the budget', () => {
+  const root = project();
+  fs.writeFileSync(path.join(root, 'src', 'a.js'), 'export function settleOutstandingInvoice() {}\n');
+  const { repoMap } = require('../src/main/context');
+  const map = repoMap(root, 80, 'Fix settleOutstandingInvoice');
+  assert.match(map, /^src\/a\.js: settleOutstandingInvoice/);
+  assert.ok(map.length <= 80);
+});
+
+test('cold large repo map keeps the callers and tests of a symbol match', () => {
+  const root = project();
+  try {
+    fs.mkdirSync(path.join(root, 'records'));
+    for (let n = 0; n < 4000; n++) fs.writeFileSync(path.join(root, 'records', `${n}.json`), '{}');
+    fs.writeFileSync(path.join(root, 'lib', 'auth.ts'), 'export function verifyInvoiceState() { return true; }');
+    fs.writeFileSync(path.join(root, 'tests', 'auth.test.ts'), "import { verifyInvoiceState } from '../lib/auth';");
+    const { repoMap } = require('../src/main/context');
+    const map = repoMap(root, 160, 'verifyInvoiceState');
+    assert.match(map, /^lib\/auth.ts: verifyInvoiceState/);
+    assert.ok(map.indexOf('tests/auth.test.ts') > 0);
+    assert.ok(map.indexOf('src/a.js') === -1 || map.indexOf('tests/auth.test.ts') < map.indexOf('src/a.js'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('searchCode: ranks files by concept across paths and symbol names', () => {
   const root = project();
   const res = cg.searchCode(root, 'verify user login');

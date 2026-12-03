@@ -83,6 +83,11 @@ function resolveImport(spec, fromFile, files, root) {
   return null;
 }
 
+function getCachedGraph(root) {
+  pruneGraphCache();
+  return graphCache.get(norm(path.resolve(root)).toLowerCase())?.graph;
+}
+
 /** Builds the graph: files, imports (file -> files) and importedBy (file -> files). */
 function buildGraph(root, { cache = false } = {}) {
   const key = norm(path.resolve(root)).toLowerCase();
@@ -94,7 +99,7 @@ function buildGraph(root, { cache = false } = {}) {
     graphCache.set(key, hit);
     return hit.graph;
   }
-  const rawEntries = fg.sync(SRC_EXT.map((e) => `**/*${e}`), { cwd: root, ignore: IGNORE, onlyFiles: true, stats: true, suppressErrors: true, deep: 14 });
+  const rawEntries = fg.sync(SRC_EXT.map((e) => `**/*${e}`), { cwd: root, ignore: IGNORE, onlyFiles: true, followSymbolicLinks: false, stats: true, suppressErrors: true, deep: 14 });
   rawEntries.sort((a, b) => a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : 1));
   const totalFiles = rawEntries.length;
   const entries = rawEntries.slice(0, MAX_FILES);
@@ -922,4 +927,4 @@ function buildWorkspaceGraph(roots = [], opts = {}) {
   };
 }
 
-module.exports = { buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, checkAllProblemsAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };
+module.exports = { getCachedGraph, buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, checkAllProblemsAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

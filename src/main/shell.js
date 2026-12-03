@@ -47,7 +47,8 @@ function scrubEnv(extra = {}, base = process.env) {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [k, v] of Object.entries(base || {})) {
-    if (v === undefined || SENSITIVE_ENV_RE.test(k)) continue;
+    // Project test runners must start a fresh run even when DROPs itself is under node --test.
+    if (v === undefined || k === 'NODE_TEST_CONTEXT' || SENSITIVE_ENV_RE.test(k)) continue;
     env[k] = String(v);
   }
   if (extra && typeof extra === 'object') {
@@ -123,7 +124,12 @@ class Sandbox {
     } catch { /* not a URL */ }
     return url;
   }
-  args(cmd) { return ['docker', ['exec', '-i', '-w', '/workspace', this.name, 'bash', '-lc', cmd]]; }
+  args(cmd, cwd = this.root) {
+    const rel = path.relative(fs.realpathSync(this.root), fs.realpathSync(cwd));
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('Sandbox working directory is outside the project.');
+    const workdir = path.posix.join('/workspace', ...rel.split(path.sep));
+    return ['docker', ['exec', '-i', '-w', workdir, this.name, 'bash', '-lc', cmd]];
+  }
   async destroy() {
     try { await docker(['rm', '-f', this.name], 30000); }
     finally { this.ready = null; activeSandboxes.delete(this); }
@@ -139,7 +145,7 @@ async function destroyAllSandboxes() {
 // ---------- spawning ----------
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
   let file, args;
-  if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd); } else[file, args] = hostArgs(cmd);
+  if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd, cwd); } else[file, args] = hostArgs(cmd);
   return spawn(file, args, {
     cwd, windowsHide: true, detached: !IS_WIN,
     env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env }),
@@ -225,6 +231,7 @@ async function withProjectLock(cwd, fn) {
 // Runs a command to completion with timeout/abort, streaming output.
 async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutMs = 120000, onChunk = undefined, env = undefined }) {
   return withProjectLock(cwd, async () => {
+  if (signal?.aborted) return { code: -1, output: '', killed: 'aborted' };
   let child;
   try { child = await spawnShell(cmd, { cwd, sandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
@@ -251,6 +258,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('close', (code) => done(code ?? -1));
     child.on('error', (e) => { output += String(e); done(-1); });
+    if (signal?.aborted) onAbort();
   });
   });
 }

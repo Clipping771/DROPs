@@ -3,12 +3,14 @@
 //   node bench/run.js [--model auto] [--effort medium] [--tasks name1,name2] [--runs 1] [--compare prev.json] [--timeout 300] [--baseline]
 // Each task: copy repo/ to a temp folder, let DROPs work on it headlessly, then copy the hidden tests in
 // (overwriting anything the agent changed in them) and run the task's check command. Pass = exit code 0.
-// --baseline also runs the checks on the untouched repos to prove every task starts out failing.
+// --baseline runs the unchanged fixture checks. --patches A --against-patches B compares trusted patches offline.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
+const { createHash } = require('crypto');
 const { runHeadless } = require('../src/cli');
+const { scrubEnv } = require('../src/main/shell');
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
@@ -22,6 +24,10 @@ const jsonlDataset = opt('jsonl-dataset', '');
 const reportPath = opt('report', '');
 const resumePath = opt('resume', '');
 const baseline = args.includes('--baseline');
+const patches = opt('patches', '');
+const againstPatches = opt('against-patches', '');
+const maxTokens = Number(opt('max-tokens', 0));
+const maxCost = Number(opt('max-cost', 0));
 
 const TASKS = path.join(__dirname, 'tasks');
 const names = fs.existsSync(TASKS)
@@ -67,7 +73,6 @@ function prepareDatasetRepo(task, dir) {
     fs.cpSync(task.repo, dir, { recursive: true });
     return;
   }
-  const { execFileSync } = require('child_process');
   const url = /^https?:\/\//i.test(task.repo) ? task.repo : `https://github.com/${task.repo}.git`;
   const cloneArgs = ['clone', ...(task.baseCommit ? [] : ['--depth', '1']), '--', url, dir];
   execFileSync('git', cloneArgs, { stdio: 'pipe', timeout: 180000 });
@@ -77,7 +82,6 @@ function prepareDatasetRepo(task, dir) {
 /** Applies an optional SWE-bench test_patch before running the verification command. */
 function gradeDatasetTask(task, dir) {
   if (task.testPatch) {
-    const { execFileSync } = require('child_process');
     const patchFile = path.join(dir, '.drops-test.patch');
     fs.writeFileSync(patchFile, task.testPatch, 'utf8');
     try { execFileSync('git', ['apply', patchFile], { cwd: dir, stdio: 'pipe', timeout: 30000 }); }
@@ -127,6 +131,7 @@ function summarizeResults(results, { model = 'auto', effort = 'medium', runs = 1
     costPerSuccess: passed > 0 && cost != null ? Math.round((cost / passed) * 10000) / 10000 : null,
     totalSeconds, executedSeconds: execSeconds, avgSeconds: execRows.length ? Math.round(execSeconds / execRows.length) : 0,
     totalGuardNudges: sum('guardNudges'),
+    questions: sum('questions'), approvalRequests: sum('approvals'),
     tokensIn: sum('tokensIn'), tokensOut: sum('tokensOut'), cost, results,
   };
 }
@@ -140,6 +145,7 @@ function formatScorecard(summary) {
     `- **Model:** \`${summary.model}\` · **Effort:** \`${summary.effort}\``,
     `- **Pass Rate:** **${summary.passed}/${summary.attempts} (${summary.successRate}%)**${summary.passAtK != null ? ` · **pass@${summary.runs}:** ${summary.passAtK}%` : ''}`,
     `- **Avg Time:** ${summary.avgSeconds}s/task · **Tokens:** ${summary.tokensIn} in / ${summary.tokensOut} out · **Cost:** ${summary.cost != null ? `$${summary.cost}` : 'N/A'}${summary.costPerSuccess != null ? ` · **Cost/Success:** $${summary.costPerSuccess}` : ''}`,
+    `- **Human input requested:** ${summary.questions ?? 0} questions · ${summary.approvalRequests ?? 0} approval requests`,
     `- **Attempts/Success:** ${summary.avgAttemptsPerSuccess ?? 'N/A'} · **Escalations:** ${summary.escalations ?? 0} (${summary.escalationRate ?? 0}%) · **Guard Nudges:** ${summary.totalGuardNudges ?? 0} · **Unverified False Passes:** ${summary.claimedButFailed ?? 0}`,
     ``,
     `## By Category`,
@@ -155,8 +161,9 @@ function formatScorecard(summary) {
 }
 
 function check(dir, cmd) {
-  try { execSync(cmd, { cwd: dir, stdio: 'pipe', timeout: 180000, shell: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh' }); return { pass: true }; } catch (e) {
-    return { pass: false, out: String(e.stdout || '') + String(e.stderr || '') };
+  try { execSync(cmd, { cwd: dir, stdio: 'pipe', timeout: 180000, env: scrubEnv(), shell: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh' }); return { pass: true }; } catch (e) {
+    const infrastructure = typeof e.status !== 'number' || (process.platform !== 'win32' && e.status === 127);
+    return { pass: false, infrastructure, out: String(e.stdout || '') + String(e.stderr || '') || String(e.message || '') };
   }
 }
 function prepare(name) {
@@ -164,20 +171,139 @@ function prepare(name) {
   fs.cpSync(path.join(TASKS, name, 'repo'), dir, { recursive: true });
   return dir;
 }
+function prepareComparisonTasks(taskNames, destination) {
+  if (!taskNames.length) throw new Error('Select at least one built-in benchmark task.');
+  for (const name of taskNames) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || !fs.existsSync(path.join(TASKS, name, 'task.json'))) {
+      throw new Error(`Unknown built-in benchmark task: ${name}.`);
+    }
+  }
+  fs.mkdirSync(destination);
+  const tasks = [];
+  for (const name of taskNames) {
+    const source = path.join(TASKS, name);
+    const { prompt, category } = JSON.parse(fs.readFileSync(path.join(source, 'task.json'), 'utf8'));
+    fs.cpSync(path.join(source, 'repo'), path.join(destination, name), { recursive: true });
+    tasks.push({ task: name, prompt, category, revision: fixtureRevision(name) });
+  }
+  fs.writeFileSync(path.join(destination, 'tasks.json'), JSON.stringify(tasks, null, 2) + '\n');
+  return tasks;
+}
+
 function grade(name, dir) {
   const task = JSON.parse(fs.readFileSync(path.join(TASKS, name, 'task.json'), 'utf8'));
   const hidden = path.join(TASKS, name, 'hidden');
-  if (fs.existsSync(hidden)) fs.cpSync(hidden, dir, { recursive: true, force: true });
+  if (fs.existsSync(hidden)) {
+    for (const file of fs.readdirSync(hidden, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      const source = path.join(file.parentPath, file.name);
+      const relative = path.relative(hidden, source);
+      const target = path.join(dir, relative);
+      // A candidate cannot divert or replace the files shipped by the evaluator.
+      let parent = dir;
+      for (const part of path.dirname(relative).split(path.sep)) {
+        parent = path.join(parent, part);
+        if (!fs.lstatSync(parent, { throwIfNoEntry: false })) fs.mkdirSync(parent);
+        if (!fs.lstatSync(parent).isDirectory()) return { pass: false, out: `Evaluator directory was replaced: ${relative}` };
+      }
+      const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (existing?.isDirectory()) return { pass: false, out: `Evaluator file was replaced: ${relative}` };
+      if (existing) fs.unlinkSync(target);
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    }
+  }
   return check(dir, task.check);
 }
 
+function fixtureRevision(name) {
+  const directory = path.join(TASKS, name);
+  const hash = createHash('sha256');
+  const files = fs.readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(directory, path.join(entry.parentPath, entry.name))).sort();
+  for (const file of files) {
+    const contents = fs.readFileSync(path.join(directory, file));
+    hash.update(JSON.stringify([file.split(path.sep).join('/'), contents.length]));
+    hash.update(contents);
+  }
+  return hash.digest('hex');
+}
+
+function evaluatePatch(name, filename) {
+  const attempt = prepare(name);
+  try {
+    if (fs.statSync(filename).size) {
+      execFileSync('git', ['apply', '--', filename], { cwd: attempt, stdio: 'pipe', timeout: 30_000 });
+    }
+    const result = grade(name, attempt);
+    return result.infrastructure ? 'ERROR' : result.pass ? 'PASS' : 'FAIL';
+  } catch (error) {
+    return error.code === 'ENOENT' ? 'MISSING' : 'ERROR';
+  } finally {
+    fs.rmSync(attempt, { recursive: true, force: true });
+  }
+}
+
+function comparePatches(left, right, taskNames) {
+  if (!taskNames.length) throw new Error('Select at least one built-in benchmark task.');
+  const rows = [];
+  for (const name of taskNames) {
+    const original = prepare(name);
+    try {
+      const result = grade(name, original);
+      if (result.infrastructure) throw new Error(`Could not grade baseline ${name}: ${result.out}`);
+      if (result.pass) throw new Error(`Invalid fixture ${name}: the unchanged version already passes.`);
+    } finally { fs.rmSync(original, { recursive: true, force: true }); }
+    rows.push({
+      task: name,
+      revision: fixtureRevision(name),
+      candidate: evaluatePatch(name, path.resolve(left, name + '.patch')),
+      reference: evaluatePatch(name, path.resolve(right, name + '.patch')),
+    });
+  }
+  const comparable = rows.filter((r) => ['PASS', 'FAIL'].includes(r.candidate) && ['PASS', 'FAIL'].includes(r.reference));
+  return {
+    candidate: left, reference: right, cases: rows,
+    paired: comparable.length,
+    candidatePassed: comparable.filter((r) => r.candidate === 'PASS').length,
+    referencePassed: comparable.filter((r) => r.reference === 'PASS').length,
+    improvements: comparable.filter((r) => r.candidate === 'PASS' && r.reference === 'FAIL').map((r) => r.task),
+    regressions: comparable.filter((r) => r.reference === 'PASS' && r.candidate === 'FAIL').map((r) => r.task),
+  };
+}
+
 async function main() {
+  if (args.includes('--prepare-comparison')) {
+    const output = opt('prepare-comparison', '');
+    if (!only || !output || output.startsWith('--')) throw new Error('Supply --tasks and a new directory to --prepare-comparison.');
+    const tasks = prepareComparisonTasks([...new Set(only.split(','))], path.resolve(output));
+    console.log(`Prepared ${tasks.length} tasks in ${output}.`);
+    return;
+  }
+  if (patches || againstPatches || args.includes('--patches') || args.includes('--against-patches')) {
+    if (!patches || !againstPatches || jsonlDataset) throw new Error('Supply both --patches and --against-patches with built-in tasks.');
+    const comparison = comparePatches(patches, againstPatches, names);
+    const json = JSON.stringify(comparison, null, 2);
+    if (reportPath) fs.writeFileSync(path.resolve(reportPath), json + '\n');
+    console.log(json);
+    if (comparison.paired !== names.length) process.exitCode = 1;
+    return;
+  }
+  if (!Number.isFinite(maxCost) || maxCost < 0 || !Number.isSafeInteger(maxTokens) || maxTokens < 0) throw new Error('Invalid benchmark budget.');
   const datasetTasks = jsonlDataset ? parseSweBenchJsonl(fs.readFileSync(path.resolve(jsonlDataset), 'utf8')).filter((t) => !only || only.split(',').includes(t.id)) : null;
   const taskNames = datasetTasks ? datasetTasks.map((t) => t.id) : names;
   if (baseline && !datasetTasks) {
     console.log('Baseline (untouched repos must FAIL their checks):');
     let bad = 0;
-    for (const n of taskNames) { const d = prepare(n); const r = grade(n, d); console.log(`  ${r.pass ? 'PASSES (bad task!)' : 'fails  (good)'}  ${n}`); if (r.pass) bad++; fs.rmSync(d, { recursive: true, force: true }); }
+    for (const name of taskNames) {
+      const dir = prepare(name);
+      try {
+        const result = grade(name, dir);
+        const state = result.infrastructure ? 'ERROR (grader)' : result.pass ? 'PASSES (bad task!)' : 'fails  (good)';
+        console.log(`  ${state}  ${name}`);
+        if (result.infrastructure || result.pass) bad++;
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
     if (bad) process.exit(1);
     if (!args.includes('--model')) return;
   }
@@ -209,10 +335,11 @@ async function main() {
         if (datasetTasks) prepareDatasetRepo(task, dir);
         t0 = Date.now(); r = null; err = null;
         try {
-          r = await Promise.race([
-            runHeadless({ project: dir, task: task.prompt, model, effort, mode: 'yolo', maxSteps: 60, timeoutMs: timeoutS * 1000 }),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), (timeoutS + 15) * 1000)),
-          ]);
+          r = await runHeadless({
+            project: dir, task: task.prompt, model, effort, mode: 'yolo', maxSteps: 60, timeoutMs: timeoutS * 1000,
+            maxTokens, maxCost, isolateModelHistory: true,
+          });
+          if (r.timedOut) err = 'timeout';
         } catch (e) { err = e.message; }
         g = datasetTasks ? gradeDatasetTask(task, dir) : grade(name, dir);
         // A dead key / missing credentials is not a task failure: stop instead of recording fake results.
@@ -242,25 +369,11 @@ async function main() {
       const row = {
         task: name, category: task.category, ...(runs > 1 ? { run: runIdx } : {}), pass: g.pass, outage: isOutage, passOnTimeout: Boolean(g.pass && err === 'timeout'), seconds: Math.round((Date.now() - t0) / 1000),
         tokensIn: (u.input || 0) + (u.cacheRead || 0), tokensOut: u.output || 0, cost: u.cost || 0, costKnown: !u.costUnknown,
-        tools: r?.tools || 0, toolErrors: r?.toolErrors || 0, verifyFailed: !!r?.verifyFailed, stoppedByLimit: !!r?.stoppedByLimit, models: r?.models || [], guardNudges: (r?.notices || []).filter((x) => /guard/i.test(x)).length,
+        questions: r?.questions || 0, approvals: r?.approvalRequests || 0, tools: r?.tools || 0, toolErrors: r?.toolErrors || 0, verifyFailed: !!r?.verifyFailed, stoppedByLimit: !!r?.stoppedByLimit, models: r?.models || [], guardNudges: (r?.notices || []).filter((x) => /guard/i.test(x)).length,
         error: err || (r?.errors || [])[0] || null, failure: g.pass ? null : (g.out || '').split('\n').filter((l) => /not ok|Error|assert|FAIL/i.test(l)).slice(0, 3).join(' | '),
         failureBucket: /** @type {string | null} */ (null),
       };
       row.failureBucket = isOutage ? 'provider_outage' : categorizeFailure(row);
-      try {
-        const store = require('../src/main/store');
-        const usedModels = (row.models && row.models.length) ? [...new Set(row.models)] : [model];
-        for (let mi = 0; mi < usedModels.length; mi++) {
-          const isFinal = mi === usedModels.length - 1;
-          store.recordModelOutcome({
-            model: usedModels[mi],
-            category: row.category || '',
-            passed: isFinal ? row.pass : false,
-            cost: isFinal ? (row.cost || 0) : 0,
-            seconds: isFinal ? (row.seconds || 0) : 0,
-          });
-        }
-      } catch { /* ignore */ }
       results.push(row);
       const tag = runs > 1 ? `${name}#${runIdx}` : name;
       const statusLbl = row.pass ? 'PASS  ' : (row.outage ? 'OUTAGE' : 'FAIL  ');
@@ -268,7 +381,7 @@ async function main() {
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore EBUSY on Windows */ }
     }
   }
-  const summary = summarizeResults(results, { model, effort, runs });
+  const summary = { ...summarizeResults(results, { model, effort, runs }), limits: { timeoutS, maxTokens, maxCost, maxSteps: 60 } };
   const { passed, byCategory, passAtK } = summary;
   const byTask = new Map();
   for (const r of results) { if (!byTask.has(r.task)) byTask.set(r.task, []); byTask.get(r.task).push(r); }
@@ -318,4 +431,4 @@ function isOutageFailure(pass, errors = [], err = null) {
 }
 
 if (require.main === module) main();
-module.exports = { parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask, isOutageFailure };
+module.exports = { comparePatches, prepareComparisonTasks, parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask, isOutageFailure };

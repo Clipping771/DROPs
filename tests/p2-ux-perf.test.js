@@ -28,6 +28,11 @@ function isPidAlive(pid) {
   if (!pid || typeof pid !== 'number' || pid <= 0) return false;
   try {
     process.kill(pid, 0);
+    if (process.platform !== 'win32') {
+      // POSIX kill(pid, 0) also succeeds for an exited child awaiting its parent's wait().
+      const state = require('node:child_process').spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 1000 });
+      if (state.status === 0 && /^Z/.test(state.stdout.trim())) return false;
+    }
     return true;
   } catch (e) {
     return e && e.code === 'EPERM';

@@ -58,8 +58,31 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 ## Platforms
 Windows (tested, NSIS installer + Portable `.exe`), macOS & Linux (`electron-builder` + cross-platform Desktop Use backends in `src/main/desktop.js`, verified via `.github/workflows/ci.yml`).
 
+## CLI verification
+Run the same checks before and after changing a package, without a model call.
+
+```sh
+npm run headless -- --verify --file packages/core/src/index.js --check test --json
+```
+
+For automated editing tasks, add `--require-verification` to exit with status 2 when changes lack a fresh check. JSON and JSONL output include the verification status and outstanding checks. Time limits exit with status 3 and user interrupts exit with status 130.
+
+## VS Code
+After installing the DROPs checkout dependencies, start VS Code with `code --extensionDevelopmentPath=/absolute/path/to/DROPs/extensions/vscode`. Set **DROPs: Cli Path** to the checkout's `src/cli.js` in User Settings. **DROPs: Run Task** opens the local CLI in the task terminal with Ask mode. **DROPs: Verify Workspace** runs local checks for the workspace and the active file's package.
+
+## Hosted review
+The repository owner can dispatch **DROPs Hosted Review** in GitHub Actions with an issue or pull request number and a configured model key. It reviews from the base checkout, supplies PR changes as text and publishes the result as a workflow artifact.
+
 ## Benchmark
-`bench/` holds 12 tasks (bug fixes, features, refactor, diagnosis; JS and Python) plus `--jsonl-dataset` (SWE-bench/Terminal-Bench format) and `--report <out.md>` scorecard generation. Each task has **hidden tests** copied in only for grading, so an agent can't pass by editing tests.
+`bench/` includes bug fixes, refactors, TypeScript integration and other tasks. Grading copies held-out tests from the fixture after the coding run. Use `--jsonl-dataset` for SWE-bench or Terminal-Bench input. Live runs accept `--timeout`, `--max-tokens`, and `--max-cost`. Their scorecards include tool failures, approval requests, and costs where the provider reports them.
+
+To compare two sets of trusted patches offline, give each agent the same fixture from `bench/tasks/<task>/repo/`, prompt from `task.json`, and agreed time and usage limits. Use `npm run bench -- --tasks js-cross-module-bug,refactor-options-compat --prepare-comparison /path/to/new-folder` once per agent to export the starting files and prompts. Save each diff as `<task>.patch` in its agent's directory. An empty patch represents an unchanged submission. Grade both submissions against the same fixture and held-out tests.
+
+```sh
+npm run bench -- --tasks js-cross-module-bug,refactor-options-compat --patches drops-patches --against-patches codex-patches --report comparison.json
+```
+
+The comparison records fixture hashes, paired pass counts, improvements and regressions. It reports missing or invalid patches separately. Use the agents' run logs to compare time, token usage, costs and human interventions for an offline patch comparison.
 
 ### Verified Live Scorecards (`effort: medium`)
 | Model (via OpenRouter) | Pass Rate | Avg Time | Total Tokens (In / Out) | Total Cost |

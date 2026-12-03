@@ -130,6 +130,7 @@ test('N2 / H4 / P2: verify_build, check_requirement, and runEditHook prompt befo
     assert.equal(hookEmpty, '', 'after-edit hook must not run when specLocked');
 
     // Now in auto-edit, verify_build and runEditHook still prompt with exact command
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node index.js' } }));
     session.data.mode = 'auto-edit';
     const prompts = [];
     session.askPermission = async (_u, prep) => {
@@ -138,7 +139,7 @@ test('N2 / H4 / P2: verify_build, check_requirement, and runEditHook prompt befo
     };
     const vAsk = await session.runOne({ id: 'v2', name: 'verify_build', input: {} }, ctx, { model: session.data.model, mode: 'auto-edit' }, run);
     assert.equal(vAsk.is_error, true);
-    assert.equal(prompts.length, 1);
+    assert.deepEqual(prompts, ['Run project verification: npm run test (in .)']);
 
     const hAsk = await session.runEditHook('index.js', ctx.signal);
     assert.match(hAsk, /Denied by user/);

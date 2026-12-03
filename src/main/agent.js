@@ -47,7 +47,7 @@ function modelSeesImages(model) {
 const {
   unprovenClaimNote, sourceFingerprint, verifiedCount, evidenceNudgeAllowed,
   specFacts, specRequirements, mergeRequirements,
-  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger,
+  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 
@@ -90,9 +90,10 @@ function normalizeLockRoot(projectDir) {
 }
 
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
+const HOSTED_REVIEW_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'code_search', 'find_references', 'impact']);
 const isReviewMode = (mode) => mode === 'review';
 const requiresSandbox = (mode) => mode === 'sandbox' || mode === 'auto-review';
-const sandboxCheck = /^(?:npm test|npm run (?:check|lint|typecheck|test|build)|node --test)$/;
+const sandboxCheck = /^(?:npm test|(?:npm|pnpm|yarn|bun) run (?:check|lint|typecheck|test|build)|node --test)$/;
 const isCodeAutoMode = (mode) => mode === 'auto-edit' || mode === 'code';
 const isCompactOrWeakModel = (model, ctxWin = 200_000) => Boolean(model) && (
   providers.providerOf(model) === 'ollama'
@@ -414,6 +415,9 @@ class AgentSession {
       `You are DROPs, an elite autonomous software engineer working inside the user's project. You plan, read and search code, edit files, run commands, and verify your work end to end. You are precise, fast, and honest about what you did and did not verify.`,
       `# Visual results\nFor screenshots, use the available browser or app tool with action "screenshot" and a short label for each view. DROPs presents labeled captures in the chat, so custom screenshot scripts, a gallery webpage or a running local server are unnecessary for showing them. When polishing an existing UI, capture "Before — <screen>" before editing and "After — <screen>" after editing. Match screen name, viewport and app state. If the baseline is unavailable, say so and show only what you captured. If the user requests saved files and you have them, link to actual project-relative image paths. In the final reply lead with the result and verification, using short headings or bullets only when they help.`,
       `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Active project: ${path.basename(root)} (${root}) — file tools take paths relative to it and cannot leave it${recentProjs.length ? `\n- Other recent projects in DROPs: ${recentProjs.map((p) => `${path.basename(p)} (${p})`).join(', ')}` : ''}${siblingDirs.length ? `\n- Sibling folders next to active project: ${siblingDirs.join(', ')}` : ''}\n- Today: ${day}\n- Model: ${model}`,
+      ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
+        ? '# Change verification\nRun a focused baseline before editing. For bugs, reproduce the observed failure and add a regression test when feasible. For refactors, find callers and capture the behavior that must remain compatible. Rerun the same check after the change, then run the broader checks for affected packages. If the baseline could not run, state that limit. Report the actual checks and results, including any failures that remain.'
+        : '',
       this.skillsSection(),
       mcp.length ? `# Connected MCP servers\n${mcp.map((m) => `- ${m.name}: tools ${m.tools.map((t) => '`' + t + '`').join(', ')} (exposed as mcp__${m.name}__<tool>)`).join('\n')}` : '',
       lang ? `# Language\nWrite all explanations, progress notes and the final report in ${lang}. Keep code, identifiers, file paths, commands and error messages in their original form.`
@@ -491,6 +495,7 @@ class AgentSession {
       defs.push({ ...tools.definitions(new Set(['shell']))[0], name: 'powershell' });
     }
     for (const d of this.deps.mcp?.toolDefs() || []) { const { _mcp, ...def } = d; defs.push(def); }
+    if (s.hostedReview) defs = defs.filter((def) => HOSTED_REVIEW_TOOLS.has(def.name));
     if (!compactMode) return defs;
     const clip = (txt, max) => {
       const clean = String(txt || '').replace(/\s+/g, ' ').trim();
@@ -678,14 +683,14 @@ class AgentSession {
     if (corr) {
       try { lessons.add(corr, 'user', 'correction', { scope: 'project', projectDir: this.data.projectDir }); } catch { /* ignore */ }
     }
-    const mentioned = await this.expandMentions(text);
+    const mentioned = s.hostedReview ? null : await this.expandMentions(text);
     const userBlocks = [...images, { type: 'text', text }];
     if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
     // A task built on a requirements document gets a checklist of every requirement up front, so a
     // smaller model plans the whole job instead of stopping after the first part.
     const planNote = s.specPlan === false ? null : specPlanNote(this.data.projectDir, text);
     if (planNote) userBlocks.push({ type: 'text', text: planNote });
-    if (s.evidenceCheck !== false) {
+    if (s.evidenceCheck !== false && !s.hostedReview) {
       const reqs = specRequirements(this.data.projectDir, text);
       if (reqs.length) {
         this.data.requirements = mergeRequirements(this.data.requirements, reqs);
@@ -697,8 +702,8 @@ class AgentSession {
     }
     // Hooks: SessionStart (first request) and UserPromptSubmit add context or block the request.
     let hookBlock = null;
-    if (requiresSandbox(opts.mode)) this.activeHooks = [];
-    const hookList = requiresSandbox(opts.mode) ? [] : await this.prepareHooks(signal).catch((e) => { this.emit('notice', { message: `Hooks: ${e.message}` }); return []; });
+    if (requiresSandbox(opts.mode) || s.hostedReview) this.activeHooks = [];
+    const hookList = requiresSandbox(opts.mode) || s.hostedReview ? [] : await this.prepareHooks(signal).catch((e) => { this.emit('notice', { message: `Hooks: ${e.message}` }); return []; });
     if (hookList.length) {
       const hk = require('./hooks');
       const opt = { cwd: this.data.projectDir, signal };
@@ -738,8 +743,11 @@ class AgentSession {
       this.finish(opts); return;
     }
     const ctx = this.makeCtx(turn, signal);
+    const strictVerification = s.requireVerification === true && !isPlanMode(opts.mode) && !isReviewMode(opts.mode);
+    const fingerprint = strictVerification ? () => sourceFingerprint(this.data.projectDir, s.verificationOutput) : null;
+    const verificationBaseline = fingerprint?.();
     const run = {
-      model: opts.model,
+      model: opts.model, fingerprint, verificationFingerprint: null,
       edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
       editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(this.data.projectDir).verify,
     };
@@ -768,6 +776,7 @@ class AgentSession {
       opts = { ...opts, model: chosen };
       this.emit('auto-model', { model: opts.model, tier: run.tier, reason: run.fusion ? 'fusion initial route' : (['quick question', 'normal task', 'complex task'][run.tier] || 'historical routing') });
     }
+    const startingModel = opts.model;
     let compactAt = compactAtFor(opts.model);
     let system = this.systemPrompt(opts.model, text);
     run.escalate = (reason) => {
@@ -864,8 +873,12 @@ class AgentSession {
         this.emit('iteration-start', {});
         let message;
         try {
+          const handoff = buildExecutionLedger(this.data).join('\n\n').slice(0, 8000);
+          const systemWithState = handoff
+            ? `${system}\n\n# Model handoff\nUse the current session state and verify prior results against the workspace before claiming completion.\n<session_state>\n${handoff}\n</session_state>`
+            : system;
           message = await providers.callModel({
-            model: opts.model, system, messages: this.data.messages, tools: this.toolDefs(opts.model),
+            model: opts.model, system: systemWithState, messages: this.data.messages, tools: this.toolDefs(opts.model),
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
             maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
           });
@@ -988,7 +1001,8 @@ class AgentSession {
               if (!(run.failNudged && /\b(pre-existing|already fail|original code|unrelated|cannot verify|impossible)\b/i.test(replyText))) {
                 run.failNudged = true;
                 run.escalate('its verification failed');
-                msg = '[DROPs verification guard] Your last verification command FAILED. Fix the cause and re-run it before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.';
+                msg = '[DROPs verification guard] Verification has unresolved failures. Re-run the failed checks after fixing them before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.'
+                  + (this.data.unresolvedIssues?.length ? `\n${this.data.unresolvedIssues.join('\n')}` : '');
                 this.emit('notice', { message: 'Verification guard: the last check failed; sending the agent back to fix it.' });
               }
             } else if (run.edited && (run.incompleteNudges || 0) < 2 && admitsUnfinished(replyText)
@@ -1130,11 +1144,14 @@ class AgentSession {
         this.emit('error', fe);
       }
     }
-    if (!signal.aborted && !runError?.needsKey && opts.model && opts.model !== 'auto' && opts.model !== 'fake') {
+    if (!signal.aborted && !runError?.needsKey && !this.data.usage.costUnknown
+      && (runError || (run.edited && run.verifiedAfterEdit && run.lastVerify))
+      && opts.model === startingModel && !(run.triedModels?.size)
+      && opts.model && opts.model !== 'auto' && opts.model !== 'fake') {
       const outcome = {
         model: opts.model,
         category: run.category || 'general',
-        passed: !runError && (!run.edited || (run.verifiedAfterEdit && run.lastVerify !== 'fail')),
+        passed: !runError && run.lastVerify === 'pass',
         cost: Math.max(0, (this.data.usage.cost || 0) - (u0.cost || 0)),
         seconds: Math.round((Date.now() - runT0) / 1000),
       };
@@ -1142,7 +1159,14 @@ class AgentSession {
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
       this.finish(opts);
-      return { error: runError?.message || null };
+      const finalFingerprint = fingerprint?.();
+      const strictMissing = strictVerification && (
+        !verificationBaseline || !finalFingerprint ||
+        ((run.edited || finalFingerprint !== verificationBaseline) && run.verificationFingerprint !== finalFingerprint)
+      );
+      const verification = run.diagErrors.size || run.lastVerify === 'fail' ? 'failed'
+        : strictMissing || (run.edited && !run.verifiedAfterEdit) ? 'missing' : run.lastVerify === 'pass' ? 'passed' : 'not-run';
+      return { error: runError?.message || null, verification };
     } catch (err) {
       if (!signal?.aborted) {
         try { this.sealTranscript(`${STOPPED_BY_ERROR} ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); } catch { /* ignore */ }
@@ -1430,6 +1454,26 @@ class AgentSession {
     return results;
   }
 
+  debugFailure(run, command, output, cwd = this.data.projectDir) {
+    let tip = '';
+    const frames = guards.projectFrames(output, cwd);
+    if (frames.length) {
+      tip += `\n[DROPs] Where it failed in this project's code: ${frames.join(', ')}`;
+      tip += readFrameSnippet(cwd, frames[0]);
+    }
+    const key = JSON.stringify([cwd, String(command || '').trim().replace(/^npm test$/, 'npm run test')]);
+    run.failCounts ||= new Map();
+    const failures = (run.failCounts.get(key) || 0) + 1;
+    run.failCounts.set(key, failures);
+    if (failures >= 2 && !run.debugMode) {
+      run.debugMode = true;
+      run.debugTestFiles = new Set();
+      tip += `\n${guards.DEBUG_PROTOCOL}`;
+      this.emit('notice', { message: 'The same check failed twice: DROPs switched the agent to step-by-step root-cause debugging.' });
+    }
+    return tip;
+  }
+
   async runOneInner(u, ctx, opts, run) {
     const meta = { name: u.name, input: u.input, status: 'running', output: '' };
     this.data.toolMeta[u.id] = meta;
@@ -1441,6 +1485,9 @@ class AgentSession {
       this.emit('tool-end', { id: u.id, ok: false, output: msg });
       return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
     };
+    if (this.settings().hostedReview && !HOSTED_REVIEW_TOOLS.has(u.name)) {
+      return fail('Hosted review permits read-only repository inspection tools.', true);
+    }
     const isMcp = u.name.startsWith('mcp__');
 
     if (!isMcp) {
@@ -1630,20 +1677,51 @@ class AgentSession {
       const mode = this.data.mode;
       if (isPlanMode(mode) || isReviewMode(mode) || this.isSpecLocked()) return fail('Read-only / Spec-First mode blocks running project build scripts.');
       const verifyMod = require('./verify');
-      const stages = u.input?.stages || verifyMod.detectVerificationStages(this.data.projectDir);
-      const exactCmds = (Array.isArray(stages) ? stages : []).map((st) => st.cmd || st).filter(Boolean).join('; ') || meta.summary;
-      const permKey = `verify:${exactCmds}`;
-      if (this.data.mode !== 'yolo' && !this.alwaysAllow.has(permKey)) {
-        if (this.data.scheduleId) return fail('Scheduled runs cannot execute unapproved project verification scripts.');
+      let stages;
+      try {
+        stages = verifyMod.planVerification(this.data.projectDir, { stages: u.input?.stages, files: [...run.editedFiles, ...(u.input?.files || [])] });
+      } catch (e) { return fail(`Could not plan verification: ${e.message}`); }
+      if (!stages.length) return fail('No requested verification scripts found.');
+      const unavailable = u.input?.stages?.filter((name) => !stages.some((stage) => stage.name === name));
+      if (unavailable?.length) return fail(`Requested checks are unavailable: ${unavailable.join(', ')}.`);
+      const exactCmds = stages.map(({ command, scope }) => `${command} (in ${scope})`).join(', ');
+      const sandbox = this.procs.sandbox;
+      if (requiresSandbox(mode) && !(sandbox instanceof shell.Sandbox)) return fail('The selected permission profile requires Docker.');
+      const rules = this.commandRules();
+      const denied = stages.find(({ command }) => shell.matchRule(rules.deny, command, { anySegment: true }));
+      if (denied) return fail(`Verification command blocked by your deny rules: ${denied.command}`);
+      const autoCheck = mode === 'auto-review' && sandbox instanceof shell.Sandbox && !sandbox.network
+        && stages.every(({ command }) => sandboxCheck.test(command));
+      const permKey = 'verify:' + require('crypto').createHash('sha256').update(JSON.stringify([stages, runs])).digest('hex');
+      if (this.data.scheduleId && !this.alwaysAllow.has(permKey)) return fail('Scheduled runs cannot execute unapproved project verification scripts.');
+      if (mode !== 'yolo' && !autoCheck && !this.alwaysAllow.has(permKey)) {
         meta.status = 'waiting';
-        const r = await this.askPermission(u, { kind: 'shell', summary: `Run project verification: ${exactCmds}` }, false);
+        const r = await this.askPermission(u, { kind: 'shell', summary: `Run project verification: ${exactCmds}${runs > 1 ? ` (${runs} iterations)` : ''}` }, false);
         if (r.decision === 'deny') return fail('The user denied running build verification.');
         if (r.decision === 'always') this.alwaysAllow.add(permKey);
         this.emit('tool-running', { id: u.id });
       }
       try {
-        const res = await verifyMod.runBuildVerification(this.data.projectDir, { runs, stages: u.input?.stages || null, sandbox: this.procs.sandbox, signal: ctx.signal });
-        const lines = (res.stages || []).map((s) => `${s.failed === 0 ? 'PASS' : 'FAIL'} ${s.name} (${s.passed}/${runs} passed)`);
+        const generation = run.cross?.gen;
+        const before = run.fingerprint?.();
+        const res = await verifyMod.runBuildVerification(this.data.projectDir, { runs, plan: stages, sandbox: this.procs.sandbox, signal: ctx.signal });
+        if (generation !== run.cross?.gen) return fail('Project files changed during verification. Re-run the checks on the combined edits.');
+        const lines = [];
+        for (const stage of res.stages || []) {
+          const { scope, name, command, lastFailure, passed, failed } = stage;
+          const label = scope === '.' ? name : `${scope}: ${name}`;
+          lines.push(`${failed ? 'FAIL' : 'PASS'} ${label} (${passed}/${runs} passed)`);
+          if (lastFailure) {
+            const cwd = path.join(this.data.projectDir, scope);
+            lines.push(lastFailure + this.debugFailure(run, command, lastFailure, cwd));
+          }
+          const recheck = recordVerification(this.data, run, { command, scope, passed: failed === 0, output: lastFailure });
+          if (recheck) lines.push(recheck);
+        }
+        if (run.fingerprint && res.ok) {
+          run.verificationFingerprint = before && before === run.fingerprint() ? before : null;
+        }
+        if (res.ok && run.lastVerify === 'pass' && run.milestoneDirty) await this.maybeMilestoneCommit(run, 'verify build');
         if (res.flaky?.length) lines.push(`Flaky stages detected: ${res.flaky.join(', ')}`);
         const out = lines.join('\n') || res.error || 'Verification complete.';
         meta.status = res.ok ? 'done' : 'error'; meta.output = out;
@@ -1794,7 +1872,8 @@ class AgentSession {
 
     try {
       if (prep.kind === 'edit' && u.name !== 'remember') {
-        this.captureTsBaseline(run, u.input.path);
+        const paths = prep.files?.length ? prep.files : [u.input.path || u.input.from, u.input.to].filter(Boolean);
+        for (const target of paths) this.captureTsBaseline(run, target);
         if (!process.env.DROPS_NO_AUTO_PREVIEW) {
           const ep = String(u.input?.path || '').replace(/\\/g, '/');
           if (preview.isHtml(ep) || preview.isStyleFile(ep)) {
@@ -1843,12 +1922,17 @@ class AgentSession {
           }
         } catch { /* best-effort per-action checkpoint */ }
       }
+      const generation = run.cross?.gen;
+      const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
+      const beforeVerification = isVerification ? run.fingerprint?.() : null;
       const res = await prep.run((chunk) => this.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }));
       const toolElapsedMs = Date.now() - toolStartedAt;
       const red = shell.redact(typeof res === 'string' ? res : res.text);
       let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
       if (redundantReadTip) text += redundantReadTip;
-      const isError = typeof res === 'object' && res.isError;
+      const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
+      const isError = (typeof res === 'object' && res.isError) || emptySuite;
+      if (emptySuite) text += '\n[DROPs] The test runner reported no passing tests.';
       run.toolMetrics = run.toolMetrics || { calls: 0, errors: 0, totalMs: 0, redundantReads: 0, byTool: {} };
       run.toolMetrics.calls++;
       run.toolMetrics.totalMs += toolElapsedMs;
@@ -1945,31 +2029,28 @@ class AgentSession {
         // Only a click or Enter that worked clears it; re-opening a page proves nothing.
         else if (!isError && ['click', 'press'].includes(u.input.action)) run.uiIssue = null;
       }
-      if (prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles])) {
-        run.verifiedAfterEdit = true;
-        run.lastVerify = isError ? 'fail' : 'pass';
-        if (isError) {
-          const issue = `${u.input.command}: ${String(text).split(/\r?\n/).find((l) => /Error|FAIL|not ok/i.test(l)) || 'verification failed'}`.slice(0, 180);
-          this.data.unresolvedIssues = [...(this.data.unresolvedIssues || []).filter((x) => x !== issue), issue].slice(-10);
-        } else {
-          this.data.unresolvedIssues = [];
+      if (isVerification) {
+        if (generation !== run.cross?.gen) {
+          text += '\n[DROPs] Project files changed during the check. Re-run it on the combined edits.';
+        } else if (!ctx.signal?.aborted) {
+          const recheck = recordVerification(this.data, run, { command: u.input.command, passed: !isError, output: text });
+          if (recheck) text += `\n${recheck}`;
+          if (run.fingerprint && !isError) {
+            run.verificationFingerprint = beforeVerification && beforeVerification === run.fingerprint() ? beforeVerification : null;
+          }
+          if (run.lastVerify === 'pass' && run.milestoneDirty) await this.maybeMilestoneCommit(run, u.input.command);
         }
-        if (!isError && run.milestoneDirty) await this.maybeMilestoneCommit(run, u.input.command);
       }
       // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
       // same check, switch the agent to an engineer's debugging procedure.
-      if (prep.kind === 'shell' && isError) {
-        const frames = guards.projectFrames(text, this.data.projectDir);
-        if (frames.length) {
-          text += `\n[DROPs] Where it failed in this project's code: ${frames.join(', ')}`;
-          text += readFrameSnippet(this.data.projectDir, frames[0]);
+      if (prep.kind === 'shell' && isError) text += this.debugFailure(run, u.input.command, text);
+      if (run.debugMode && prep.kind === 'edit') {
+        for (const file of editedPaths) {
+          if (/(^|[/\\])(tests?|__tests__|spec)[/\\]|\.(test|spec)\.[a-z]+$|_test\.(py|go)$|(^|[/\\])test_.*\.py$/i.test(file)) {
+            run.debugTestFiles?.add(file);
+          }
         }
-        const key = String(u.input.command || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 200);
-        run.failCounts = run.failCounts || new Map();
-        run.failCounts.set(key, (run.failCounts.get(key) || 0) + 1);
-        if (run.failCounts.get(key) >= 2 && !run.debugMode) { run.debugMode = true; run.debugTestFiles = new Set(); text += `\n${guards.DEBUG_PROTOCOL}`; this.emit('notice', { message: 'The same check failed twice: DROPs switched the agent to step-by-step root-cause debugging.' }); }
       }
-      if (run.debugMode && prep.kind === 'edit' && /(^|[/\\])(tests?|__tests__|spec)[/\\]|\.(test|spec)\.[a-z]+$|_test\.(py|go)$|^test_.*\.py$/i.test(u.input.path || '')) run.debugTestFiles?.add(u.input.path);
       meta.status = isError ? 'error' : 'done';
       meta.output = text.length > 20000 ? text.slice(0, 20000) + '\n…' : text;
       const images = typeof res === 'object' && Array.isArray(res.images) ? res.images : null;

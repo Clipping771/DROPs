@@ -142,6 +142,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   // With a QA check, the agent's own check is recorded but cannot verify the requirement.
   req.status = passed && (useQa || !req.qa) ? 'verified' : passed ? 'unverified' : 'failed';
   req.lastCheck = asked; // re-run as is when the code changes later (freshness)
+  if (run.fingerprint && req.status === 'verified' && run.lastVerify === 'pass') run.verificationFingerprint = run.fingerprint();
   req.evidence = {
     kind: checks[0].kind, byQa: useQa, check: first.check.slice(0, 200), expect: String(checks[0].expect || '').slice(0, 120), passed,
     summary: (results.find((r) => !r.passed) || first).detail.split('\n')[0].slice(0, 200), at: Date.now(),
@@ -200,11 +201,13 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       r.output = shell.redact(r.output || '').text;
       const out = shell.redact(shell.stripAnsi(r.output || '')).text;
       const found = !expect || out.includes(expect);
-      const emptySuite = /^\s*(?:(?:#|ℹ) (?:tests|pass)|Tests:)\s+0(?:\s|$)/m.test(out)
-        || /^\s*(?:no tests (?:found|ran|collected)\b|collected 0 items\b)/im.test(out);
+      const emptySuite = require('./verify').reportsEmptyTestSuite(out);
       passed = r.code === 0 && found && !emptySuite;
       detail = `exit ${r.code}${emptySuite ? ', no passing tests' : ''}${expect ? `, expected text ${found ? 'found' : 'NOT found'}` : ''}\n${out.trim().slice(-1500)}`;
-      if (run.verify && guards.isVerificationCommand(cmd, run.verify, [...(run.editedFiles || [])])) { run.verifiedAfterEdit = true; run.lastVerify = passed ? 'pass' : 'fail'; }
+      if (run.verify && guards.isVerificationCommand(cmd, run.verify, [...(run.editedFiles || [])])) {
+        run.verifiedAfterEdit = true;
+        run.lastVerify = !passed || session.data?.verificationChecks?.some((check) => check.failure) ? 'fail' : 'pass';
+      }
     } else if (c.kind === 'browser') {
       const steps = Array.isArray(c.steps) ? c.steps.slice(0, 25) : [];
       check = `${steps.length} browser step(s)`;

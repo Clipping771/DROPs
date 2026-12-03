@@ -281,11 +281,12 @@ const WIKI_DEF = {
 
 const VERIFY_BUILD_DEF = {
   name: 'verify_build',
-  description: 'Auto-detect project verification scripts (lint, typecheck, check, test, build) and run them deterministically. Supports `runs > 1` for multi-run reliability / flake detection.',
+  description: 'Auto-detect project verification scripts (lint, typecheck, check, test, build) at the project root and in affected nested packages. Run the same checks before and after a bug fix. Supports `runs > 1` for multi-run reliability / flake detection.',
   input_schema: {
     type: 'object',
     properties: {
       runs: { type: 'integer', description: 'Number of verification iterations (1-5, default 1; use 2-3 to detect flaky tests)' },
+      files: { type: 'array', items: { type: 'string' }, description: 'Project-relative files to include in verification. Pass suspected files before editing to reproduce in their packages.' },
       stages: { type: 'array', items: { type: 'string' }, description: 'Optional subset of stages to run (e.g. ["lint", "typecheck", "test"])' },
     },
   },

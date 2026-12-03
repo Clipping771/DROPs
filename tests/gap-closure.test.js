@@ -117,3 +117,48 @@ test('verify: detectVerificationStages and runBuildVerification run multi-iterat
   assert.deepEqual(res.flaky, []);
   assert.equal(res.stages[0].passed, 2);
 });
+
+test('verify keeps same-named stages distinct across changed packages and detects a changed approved plan', async () => {
+  const { planVerification, runBuildVerification } = require('../src/main/verify');
+  const { Sandbox } = require('../src/main/shell');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-monorepo-'));
+  try {
+    const child = path.join(root, 'packages', 'core');
+    fs.mkdirSync(child, { recursive: true });
+    const writePkg = (dir, script) => fs.writeFileSync(path.join(dir, 'package.json'),
+      JSON.stringify({ scripts: { test: script } }));
+    const good = 'node -e "process.exit(0)"';
+    const bad = 'node -e "throw Error(12345)"';
+    writePkg(root, good);
+    writePkg(child, bad);
+    const opts = { stages: ['test'], files: ['packages/core/file.js'] };
+    const sandbox = new Sandbox(root, { network: false });
+    assert.ok(sandbox.args('npm run test', child)[1].includes('/workspace/packages/core'));
+    const plan = planVerification(root, opts);
+    const result = await runBuildVerification(root, { plan });
+    assert.deepEqual(result.stages.map(({ scope, passed, failed }) => [scope, passed, failed]),
+      [['.', 1, 0], ['packages/core', 0, 1]]);
+    assert.match(result.stages[1].lastFailure, /Error: 12345/);
+    writePkg(child, good);
+    await assert.rejects(runBuildVerification(root, { plan }), /scope changed/);
+    assert.equal((await runBuildVerification(root, opts)).ok, true);
+    writePkg(child, 'node --test');
+    const empty = await runBuildVerification(root, opts);
+    assert.equal(empty.ok, false);
+    assert.match(empty.stages[1].lastFailure, /no passing tests/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('verification history clears only the matching check and records the reproduction', () => {
+  const { recordVerification, buildExecutionLedger } = require('../src/main/agent-evidence');
+  const data = {}, run = {};
+  recordVerification(data, run, { command: 'npm test', passed: false, output: 'AssertionError: totals differ' });
+  recordVerification(data, run, { command: 'npm run test', scope: 'packages/core', passed: true });
+  recordVerification(data, run, { command: 'npm run lint', passed: true });
+  assert.equal(run.lastVerify, 'fail');
+  assert.deepEqual(data.unresolvedIssues, ['npm test: AssertionError: totals differ']);
+  assert.match(recordVerification(data, run, { command: 'npm run test', passed: true }), /Recheck passed/);
+  assert.deepEqual(data.unresolvedIssues, []);
+  assert.equal(run.lastVerify, 'pass');
+  assert.match(buildExecutionLedger(data).join('\n'), /previously failed with: AssertionError: totals differ/);
+});

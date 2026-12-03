@@ -344,8 +344,11 @@ test('file, git, rename_symbol and send_process_input tools work safely with sna
   const gd = await (await tools.prepare(ctx, 'git_diff', { path: 'a.js' })).run();
   assert.match(gd, /\+function newFn/);
 
-  // move_file & delete_file
-  await (await tools.prepare(ctx, 'move_file', { from: 'b.js', to: 'sub/c.js' })).run();
+  // move_file checkpoints both sides even when the destination did not exist.
+  const beforeMove = snapped.length;
+  const move = await tools.prepare(ctx, 'move_file', { from: 'b.js', to: 'sub/c.js' });
+  await move.run();
+  assert.deepEqual(snapped.slice(beforeMove), ['b.js', 'c.js']);
   assert.ok(!fs.existsSync(path.join(dir, 'b.js')) && fs.existsSync(path.join(dir, 'sub/c.js')));
   await (await tools.prepare(ctx, 'delete_file', { path: 'sub/c.js' })).run();
   assert.ok(!fs.existsSync(path.join(dir, 'sub/c.js')));

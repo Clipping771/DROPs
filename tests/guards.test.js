@@ -67,6 +67,8 @@ function scriptedAgent(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h2o-guard-'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node --test' } }));
   fs.writeFileSync(path.join(dir, 'a.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(dir, 'app.test.js'),
+    "require('node:test')('a exports a number', () => require('node:assert/strict').equal(typeof require('./a'), 'number'));");
   const seen = [];
   let i = 0;
   providers.callModel = async ({ messages }) => {
@@ -111,7 +113,7 @@ test('agent: a failing verification must be fixed before finishing', async () =>
   ]);
   await t.agent.send('change it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   const all = JSON.stringify(t.data.messages);
-  assert.match(all, /last verification command FAILED/);
+  assert.match(all, /Verification has unresolved failures/);
   assert.strictEqual(t.calls(), 5);
   t.agent.dispose();
 });
@@ -285,6 +287,8 @@ test('evidence: a spec task is not done until DROPs itself verified every requir
     { tool: 'check_requirement', input: { id: 'FR-4', kind: 'command', command: 'npm test' } },
     { text: 'All four requirements are verified.' },
   ]);
+  fs.writeFileSync(path.join(t.dir, 'behavior.test.js'),
+    "require('node:test')('b exports 2', () => require('node:assert/strict').equal(require('./b.js'), 2));");
   fs.writeFileSync(path.join(t.dir, 'SPEC.md'), '| ID | Requirement |\n|---|---|\n| FR-1 | One |\n| FR-2 | Two |\n| FR-3 | Three |\n| FR-4 | Four |\n');
   await t.agent.send('Build the app in SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'auto-edit' });
   const all = JSON.stringify(t.data.messages);

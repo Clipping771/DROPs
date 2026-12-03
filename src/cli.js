@@ -30,6 +30,11 @@ Options:
       --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
       --handover <file>  Verify a committed application and prepare Bit's handover record
+      --verify            Run local project checks without calling a model
+      --check <name>      Select a stage for --verify (repeatable)
+      --file <path>       Include the package containing this file (repeatable)
+      --require-verification  Exit 2 if an editing task lacks fresh verification
+      --hosted-review     Restrict the agent to local repository inspection tools
       --ship-check        Run deterministic Ship Policy & PR/CI check only (no model call; exit 2 on blockers)
       --max-steps <n>     Stop after n agent steps (default 250; 2500 with --autonomous; 0 = unlimited)
       --max-tokens <n>    Limit generated tokens per request and stop at the recorded task budget (0 = unlimited)
@@ -43,12 +48,12 @@ Options:
   -q, --quiet             Only print the final answer
   -h, --help              Show this help
 
-Exit codes: 0 done · 1 error · 2 finished but the last verification failed · 3 stopped by a limit`;
+Exit codes: 0 done · 1 error · 2 failed or missing verification · 3 stopped by a limit · 130 interrupted`;
 
 const SHIP_TASK = 'Run the full DROPs Ship workflow using the deterministic `ship_check` tool: (1) Call `ship_check` first to inspect git conflicts, `.drops/ship-policy.json` rules, and open GitHub PR/CI status. (2) Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch, and resolve any merge conflicts or conflict markers cleanly. (3) Fix every blocker and address policy warnings (update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally. (4) Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`), and fix any failing CI checks (`gh run view <id> --log-failed`) until green. (5) Run `ship_check` again; if `Auto-Approve: YES`, run `gh pr review --approve`. Report the PR URL, CI status, and final `ship_check` verdict. Do not merge unless explicitly asked.';
 
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'ask', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false };
+  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'ask', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false, checks: [], files: [], verificationOnly: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -56,6 +61,7 @@ function parseArgs(argv) {
       if (i + 1 >= argv.length) { console.error(`Missing value for ${a}`); process.exit(2); }
       return argv[++i];
     };
+    if (a === '--') { rest.push(...argv.slice(i + 1)); break; }
     if (a === '-h' || a === '--help') o.help = true;
     else if (a === '-p' || a === '--project') o.project = path.resolve(next());
     else if (a === '-m' || a === '--model') o.model = next();
@@ -67,6 +73,11 @@ function parseArgs(argv) {
     else if (a === '--no-auto-commit') o.autoCommit = false;
     else if (a === '--ship') { o.ship = true; o.autonomous = true; }
     else if (a === '--ship-check') o.shipCheck = true;
+    else if (a === '--hosted-review') o.hostedReview = true;
+    else if (a === '--verify') o.verificationOnly = true;
+    else if (a === '--require-verification') o.requireVerification = true;
+    else if (a === '--check') o.checks.push(next());
+    else if (a === '--file') o.files.push(next());
     else if (a === '--handover') o.handover = path.resolve(next());
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--sandbox-network') o.sandboxNetwork = true;
@@ -122,6 +133,12 @@ function initSessionData(o) {
       archive: Array.isArray(raw.archive) ? raw.archive : [],
       compactions: Array.isArray(raw.compactions) ? raw.compactions : [],
       turns: Array.isArray(raw.turns) ? raw.turns : [],
+      verificationChecks: Array.isArray(raw.verificationChecks) ? raw.verificationChecks.filter((check) =>
+        check && typeof check.key === 'string' && typeof check.display === 'string') : [],
+      unresolvedIssues: Array.isArray(raw.unresolvedIssues) ? raw.unresolvedIssues.filter((issue) => typeof issue === 'string') : [],
+      plan: raw.plan && typeof raw.plan === 'object' ? raw.plan : null,
+      decisions: Array.isArray(raw.decisions) ? raw.decisions.filter((entry) => typeof entry === 'string') : [],
+      requirements: Array.isArray(raw.requirements) ? raw.requirements.filter((entry) => entry && typeof entry.id === 'string') : [],
       toolMeta: raw.toolMeta && typeof raw.toolMeta === 'object' && !Array.isArray(raw.toolMeta) ? raw.toolMeta : {},
       todos: Array.isArray(raw.todos) ? raw.todos : [],
       changes: raw.changes && typeof raw.changes === 'object' && !Array.isArray(raw.changes) ? raw.changes : {},
@@ -149,7 +166,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   }
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
-    autoVerify: true, compactAt: 180000,
+    hostedReview: !!o.hostedReview, autoVerify: true, requireVerification: !!o.requireVerification, verificationOutput: o.save, compactAt: 180000,
     autonomousMode: !!o.autonomous,
     milestoneCommit: o.autoCommit !== null && o.autoCommit !== undefined ? !!o.autoCommit : !!o.autonomous,
     maxSteps: o.maxSteps === 0 ? 0 : (o.maxSteps || (o.autonomous ? 2500 : 250)),
@@ -182,7 +199,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   }
 
   const data = initSessionData(o);
-  const result = { errors: [], notices: [], tools: 0, toolErrors: 0, models: new Set(), stoppedByLimit: false };
+  const result = { errors: [], notices: [], tools: 0, toolErrors: 0, questions: 0, approvalRequests: 0, models: new Set(), stoppedByLimit: false };
   let agent;
   const approvalSignal = new AbortController();
   let approvals = Promise.resolve();
@@ -190,6 +207,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
     getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || brand.env(`${String(id).toUpperCase()}_API_KEY`) || store.getProviderKey(id); },
+    ...(o.isolateModelHistory ? { getModelStats: () => ({}), recordModelOutcome: () => {} } : {}),
     save: () => { if (o.save) { try { store.writeJson(o.save, data, { privateFile: true }); } catch { /* the final save reports failures */ } } },
     send: (_id, type, p) => {
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {
@@ -203,6 +221,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
         case 'auto-model': result.models.add(p.model); print('notice', `${p.escalated ? 'Escalated' : 'Auto'}: ${p.model} (${p.reason})`); break;
         case 'error': result.errors.push(p.message); if (/^(Budget limit|Token budget|Stopped after)/.test(p.message)) result.stoppedByLimit = true; print('error', p.message); break;
         case 'permission': {
+          result.approvalRequests++;
           // Computer use needs a person watching: headless runs never get it.
           if (p.kind === 'computer') { print('notice', 'Computer use refused: nobody is here to approve it (headless).'); setImmediate(() => agent.respond(p.reqId, 'deny', 'Computer use needs a person to approve it; it is not available in headless runs.')); break; }
           const canAsk = approve && (!p.dangerous || o.allowDangerous);
@@ -216,6 +235,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
           break;
         }
         case 'question': {
+          result.questions++;
           // Nobody to ask in headless mode: the agent is told to assume and say so.
           result.notices.push(`Question skipped (headless): ${p.question}`);
           print('notice', `Question skipped (headless): ${p.question}`);
@@ -230,13 +250,13 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const t0 = Date.now();
   const timeoutMs = Number(o.timeoutMs) > 0 ? Number(o.timeoutMs) : (Number(o.timeout) > 0 ? Number(o.timeout) * 1000 : 0);
   let timedOut = false;
+  let turnResult;
   const onAbort = () => { approvalSignal.abort(); agent.stop(); };
   signal?.addEventListener?.('abort', onAbort, { once: true });
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; onAbort(); }, timeoutMs) : null;
   try {
     if (!signal?.aborted) {
-      // The guard state lives inside send(); read the outcome from the transcript afterwards.
-      await agent.send(o.task, { model: o.model, effort: o.effort, mode: o.mode || 'ask' });
+      turnResult = await agent.send(o.task, { model: o.model, effort: o.effort, mode: o.mode || 'ask' });
     }
   } finally {
     approvalSignal.abort();
@@ -255,16 +275,57 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   if (timedOut && !result.errors.some((e) => /timeout/i.test(e))) result.errors.push('timeout');
   const last = [...data.messages].reverse().find((m) => m.role === 'assistant');
   const answer = (last?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  const verifyFailed = Array.isArray(data.unresolvedIssues) && data.unresolvedIssues.length > 0;
+  const outstandingChecks = Array.isArray(data.unresolvedIssues) ? data.unresolvedIssues : [];
+  const verifyFailed = outstandingChecks.length > 0 || turnResult?.verification === 'failed';
+  const verification = verifyFailed ? 'failed' : turnResult?.verification || 'not-run';
+  const interrupted = Boolean(signal?.aborted) && !timedOut;
+  const blockedOnVerification = verifyFailed || (o.requireVerification && verification === 'missing');
   return {
-    ok: !result.errors.length, answer, seconds: Math.round((Date.now() - t0) / 1000), usage: data.usage, tools: result.tools, toolErrors: result.toolErrors,
-    changes: data.changes, errors: result.errors, notices: result.notices, models: [...result.models], verifyFailed, stoppedByLimit: result.stoppedByLimit, timedOut, session: data,
+    ok: !result.errors.length && !interrupted && !blockedOnVerification, answer, seconds: Math.round((Date.now() - t0) / 1000), usage: data.usage, tools: result.tools, toolErrors: result.toolErrors,
+    questions: result.questions, approvalRequests: result.approvalRequests,
+    changes: data.changes, errors: result.errors, notices: result.notices, models: [...result.models], verifyFailed, verification, outstandingChecks, stoppedByLimit: result.stoppedByLimit, timedOut, interrupted, session: data,
   };
+}
+
+async function verifyFromCli(o, signalController) {
+  const { Sandbox } = require('./main/shell');
+  const { runBuildVerification } = require('./main/verify');
+  if (['plan', 'review', 'spec'].includes(o.mode)) throw new Error('The selected mode blocks running project verification scripts.');
+  const root = fs.realpathSync(o.project);
+  const isolated = o.mode === 'sandbox' || o.mode === 'auto-review';
+  const sandbox = o.sandbox || isolated ? new Sandbox(root, { image: o.sandboxImage, network: !isolated && !!o.sandboxNetwork }) : null;
+  let timedOut = false;
+  const timer = o.timeout > 0 ? setTimeout(() => { timedOut = true; signalController.abort(); }, o.timeout * 1000) : null;
+  let result;
+  try {
+    result = await runBuildVerification(root, { stages: o.checks, files: o.files, sandbox, signal: signalController.signal });
+  } catch (error) {
+    if (!signalController.signal.aborted) throw error;
+    result = { ok: false, error: timedOut ? 'Verification timed out.' : 'Verification interrupted.', stages: [] };
+  } finally {
+    clearTimeout(timer);
+    await sandbox?.destroy().catch(() => {});
+  }
+  if (o.jsonl) console.log(JSON.stringify({ type: 'verification', ...result, ts: Date.now() }));
+  else if (o.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    for (const stage of result.stages) {
+      console.log(`${stage.failed ? 'FAIL' : 'PASS'} ${stage.scope} · ${stage.command}${stage.lastFailure ? '\n' + stage.lastFailure : ''}`);
+    }
+    if (result.error) console.error(result.error);
+  }
+  return timedOut ? 3 : signalController.signal.aborted ? 130 : result.ok ? 0 : 2;
 }
 
 async function main(argv = process.argv.slice(2)) {
   const o = parseArgs(argv);
-  if (o.help || (!o.task && !o.shipCheck && !o.handover)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (!o.help && ((o.verificationOnly && (o.task || o.handover || o.shipCheck || o.resume)) ||
+      (!o.verificationOnly && (o.checks.length || o.files.length)))) {
+    console.error('Use --verify on its own with optional --check and --file selections.');
+    process.exitCode = 1;
+    return;
+  }
+  if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
   if (!fs.existsSync(o.project) || !fs.statSync(o.project).isDirectory()) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
   if (o.handover) {
     try {
@@ -297,6 +358,10 @@ async function main(argv = process.argv.slice(2)) {
   process.on('SIGINT', onSig);
   process.on('SIGTERM', onSig);
   try {
+    if (o.verificationOnly) {
+      process.exitCode = await verifyFromCli(o, sigController);
+      return;
+    }
     const approve = process.stdin.isTTY && process.stderr.isTTY && !o.json && !o.jsonl && !o.quiet
       ? async (request, promptSignal) => {
         const rl = require('node:readline/promises').createInterface({ input: process.stdin, output: process.stderr });
@@ -310,7 +375,7 @@ async function main(argv = process.argv.slice(2)) {
     const r = await runHeadless(o, { print, onEvent, signal: sigController.signal, approve });
     if (o.save) store.writeJson(o.save, r.session, { pretty: true, privateFile: true });
     if (o.jsonl) {
-      onEvent({ type: 'done', ok: r.ok, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, stoppedByLimit: r.stoppedByLimit, ts: Date.now() });
+      onEvent({ type: 'done', ok: r.ok, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, verification: r.verification, outstandingChecks: r.outstandingChecks, stoppedByLimit: r.stoppedByLimit, timedOut: r.timedOut, interrupted: r.interrupted, ts: Date.now() });
     } else if (o.json) {
       const { session, ...rest } = r;
       console.log(JSON.stringify(rest, null, 2));
@@ -319,7 +384,13 @@ async function main(argv = process.argv.slice(2)) {
       const u = r.usage;
       console.log(`\n\n${c('2', `— ${r.seconds}s · ${r.tools} tool calls · ${u.input + u.cacheRead} in / ${u.output} out tokens${u.cost ? ` · $${u.cost.toFixed(3)}` : ''} · ${Object.keys(r.changes).length} files changed`)}`);
     }
-    process.exit(r.stoppedByLimit ? 3 : !r.ok ? 1 : r.verifyFailed ? 2 : 0);
+    if (!o.json && !o.jsonl && r.verifyFailed) {
+      process.stderr.write('Verification failed.\n' + r.outstandingChecks.map((issue) => `- ${issue}\n`).join(''));
+    } else if (!o.json && !o.jsonl && o.requireVerification && r.verification === 'missing') {
+      process.stderr.write('Changes were made without fresh verification.\n');
+    }
+    process.exitCode = r.interrupted ? 130 : (r.stoppedByLimit || r.timedOut) ? 3
+      : r.errors.length ? 1 : !r.ok ? 2 : 0;
   } catch (e) {
     console.error(c('31', 'error: ') + e.message);
     process.exit(1);

@@ -246,7 +246,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'todo_write',
-    description: 'Create or update the task plan shown to the user. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps.',
+    description: 'Create or update the task plan shown to the user. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps. For dependent steps, assign unique IDs and list prerequisite IDs. Record how to verify each step.',
     input_schema: {
       type: 'object',
       properties: {
@@ -255,8 +255,12 @@ const TOOL_DEFS = [
           items: {
             type: 'object',
             properties: {
+              id: { type: 'string', description: 'Stable task ID when using dependencies' },
+              dependsOn: { type: 'array', items: { type: 'string' } },
+              acceptance: { type: 'string', description: 'A concrete check or observation that proves completion' },
+              blocker: { type: 'string' },
               content: { type: 'string' },
-              status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] },
+              status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'blocked'] },
             },
             required: ['content', 'status'],
           },
@@ -977,8 +981,15 @@ async function prepare(ctx, name, input) {
     case 'learn_lesson':
       return { kind: 'write', summary: String(input.lesson || '').slice(0, 80), run: async () => { const l = require('./lessons').add(input.lesson, 'agent'); return l.count > 1 ? `Lesson already known (now seen ${l.count}×).` : 'Lesson saved; it will be in every future session.'; } };
 
-    case 'todo_write':
-      return { kind: 'write', summary: `${input.todos.length} tasks`, run: async () => { ctx.onTodos(input.todos); return 'Plan updated.'; } };
+    case 'todo_write': {
+      const ready = require('./agent-evidence').plannedTodos(input.todos);
+      return {
+        kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
+          ctx.onTodos(input.todos);
+          return ready?.length ? `Plan updated. Ready to start: ${ready.join(', ')}.` : 'Plan updated.';
+        },
+      };
+    }
 
     case 'write_file': {
       const abs = resolveInRoot(root, input.path);
@@ -1254,10 +1265,17 @@ async function prepare(ctx, name, input) {
       const src = resolveInRoot(root, input.from);
       const dst = resolveInRoot(root, input.to);
       const fromRel = relOf(root, src), toRel = relOf(root, dst);
+      if (src === dst) throw new Error('Source and destination are the same file.');
       const st = await fsp.stat(src).catch(() => null);
+      const target = await fsp.lstat(dst).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
       if (!st) throw new Error(`Source not found: ${fromRel}`);
       if (st.isDirectory()) throw new Error(`${fromRel} is a directory; move_file only moves files.`);
+      if (target && !target.isFile()) throw new Error(`${toRel} is not a regular file.`);
       return {
+        files: [fromRel, toRel],
         kind: 'edit', summary: `${fromRel} → ${toRel}`, abs: dst,
         run: async () => {
           const srcRun = resolveInRoot(ctx.root, input.from);
@@ -1266,13 +1284,22 @@ async function prepare(ctx, name, input) {
           if (!stRun || stRun.isSymbolicLink() || stRun.mtimeMs !== st.mtimeMs) {
             throw new Error(`${fromRel} changed on disk while waiting for approval.`);
           }
+          const targetNow = await fsp.lstat(dstRun).catch((error) => {
+            if (error.code !== 'ENOENT') throw error;
+            return null;
+          });
+          if ((target && !targetNow) || (targetNow &&
+              (!target || !targetNow.isFile() || targetNow.mtimeMs !== target.mtimeMs || targetNow.ino !== target.ino))) {
+            throw new Error(`${toRel} changed on disk while waiting for approval.`);
+          }
           await ctx.snapshot(srcRun);
-          if (fs.existsSync(dstRun)) await ctx.snapshot(dstRun);
+          await ctx.snapshot(dstRun);
           await fsp.mkdir(path.dirname(dstRun), { recursive: true });
           await fsp.rename(srcRun, dstRun);
           ctx.readFiles.delete(srcRun);
           await markWritten(ctx, dstRun);
-          ctx.onChange(toRel, { added: 1, removed: 0, hunks: [] });
+          ctx.onChange(fromRel, { added: 0, removed: 1, hunks: [] });
+          ctx.onChange(toRel, { added: 1, removed: target ? 1 : 0, hunks: [] });
           return `Moved ${fromRel} to ${toRel}.`;
         },
       };

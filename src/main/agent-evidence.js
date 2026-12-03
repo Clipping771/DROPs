@@ -21,7 +21,7 @@ function unprovenClaimNote(messages, ok, total, open = []) {
 }
 
 /** Content fingerprint for the monitored source files. Return null if the scan cannot finish within its bounds. */
-function sourceFingerprint(root) {
+function sourceFingerprint(root, ignoredFile = null) {
   try {
     const entries = fg.sync('**/*', {
       cwd: root, onlyFiles: true, stats: true, dot: true, suppressErrors: false, followSymbolicLinks: false,
@@ -32,6 +32,7 @@ function sourceFingerprint(root) {
     let bytes = 0;
     for (const entry of entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       const file = path.join(root, entry.path);
+      if (ignoredFile && path.relative(ignoredFile, file) === '') continue;
       const stat = fs.lstatSync(file);
       if (stat.isSymbolicLink()) {
         h.update(JSON.stringify([entry.path, 'link', fs.readlinkSync(file)]));
@@ -177,6 +178,63 @@ function admitsUnfinished(text) {
   return null;
 }
 
+/** Tracks checks by scope and command, and preserves an observed failure until it is rechecked. */
+function recordVerification(data, run, { command, scope = '.', passed, output = '' }) {
+  const display = scope === '.' ? command.trim() : `${scope}: ${command.trim()}`;
+  const normalized = command.trim().replace(/^npm test$/, 'npm run test');
+  const key = JSON.stringify([scope, normalized]);
+  const checks = data.verificationChecks ||= [];
+  const previous = checks.find((check) => check.key === key);
+  const detail = String(output).split(/\r?\n/).find((line) => /Error|FAIL|not ok/i.test(line))
+    || String(output).trim().split(/\r?\n/).at(-1) || 'verification failed';
+  const failure = passed ? null : detail.trim().slice(0, 240);
+  const recovered = passed && previous?.failure ? previous.failure : previous?.recovered;
+  const next = [...checks.filter((check) => check.key !== key), { key, display, failure, recovered }];
+  // Keep outstanding failures even when a long run executes many successful checks.
+  data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
+  const oldIssues = (data.unresolvedIssues || []).filter((issue) => !checks.some((check) =>
+    check.failure && issue === `${check.display}: ${check.failure}`) && !issue.startsWith(`${display}: `));
+  data.unresolvedIssues = [...new Set([...oldIssues, ...data.verificationChecks.filter((check) => check.failure)
+    .map((check) => `${check.display}: ${check.failure}`)])].slice(-10);
+  run.verifiedAfterEdit = true;
+  run.lastVerify = data.verificationChecks.some((check) => check.failure) ? 'fail' : 'pass';
+  return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
+}
+
+/** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */
+function plannedTodos(todos) {
+  if (!todos.some((item) => item.id || item.dependsOn?.length || item.acceptance)) return null;
+  const byId = new Map();
+  for (const item of todos) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(item.id || '') || byId.has(item.id)) {
+      throw new Error('Each planned task needs a unique ID of 1–40 letters, digits, underscores or hyphens.');
+    }
+    byId.set(item.id, item);
+  }
+  const complete = new Set();
+  const visiting = new Set();
+  const visit = (id) => {
+    if (complete.has(id)) return;
+    if (visiting.has(id)) throw new Error(`Task dependencies contain a cycle at ${id}.`);
+    const item = byId.get(id);
+    if (!item) throw new Error(`Unknown task dependency: ${id}.`);
+    visiting.add(id);
+    for (const dependency of item.dependsOn || []) visit(dependency);
+    visiting.delete(id);
+    complete.add(id);
+  };
+  for (const id of byId.keys()) visit(id);
+  const ready = [];
+  for (const item of todos) {
+    const unmet = (item.dependsOn || []).filter((id) => byId.get(id).status !== 'completed');
+    if (unmet.length && ['in_progress', 'completed'].includes(item.status)) {
+      throw new Error(`Task ${item.id} still depends on ${unmet.join(', ')}.`);
+    }
+    if (!unmet.length && item.status === 'pending') ready.push(item.id);
+  }
+  return ready;
+}
+
 /** Builds a structured execution ledger (todos, modified files, open requirements, decisions) for compaction handoffs. */
 function buildExecutionLedger(data = {}) {
   const lines = [];
@@ -184,7 +242,9 @@ function buildExecutionLedger(data = {}) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
     lines.push(`Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}):\n`
-      + data.todos.map((t) => `- [${t.status}] ${t.content}${t.blocker ? ` (blocked: ${t.blocker})` : ''}`).join('\n'));
+      + data.todos.map((t) => `- [${t.status}] ${t.id ? `${t.id} · ` : ''}${t.content}${t.blocker ? ` (blocked: ${t.blocker})` : ''}`
+        + (t.dependsOn?.length ? ` (depends on ${t.dependsOn.join(', ')})` : '')
+        + (t.acceptance ? ` (verify with ${t.acceptance})` : '')).join('\n'));
   }
   const changed = Object.keys(data.changes || {});
   if (changed.length) lines.push('Files modified in this session: ' + changed.join(', '));
@@ -196,6 +256,9 @@ function buildExecutionLedger(data = {}) {
   if (data.unresolvedIssues?.length) {
     lines.push('Unresolved issues:\n' + data.unresolvedIssues.slice(-10).map((u) => `- ${u}`).join('\n'));
   }
+  const recovered = (data.verificationChecks || []).filter((check) => !check.failure && check.recovered).slice(-5);
+  if (recovered.length) lines.push('Checks that passed on re-run:\n' + recovered.map((check) =>
+    `- ${check.display} previously failed with: ${check.recovered}`).join('\n'));
   if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}).`);
   return lines;
 }
@@ -214,4 +277,6 @@ module.exports = {
   specPlanNote,
   admitsUnfinished,
   buildExecutionLedger,
+  plannedTodos,
+  recordVerification,
 };
