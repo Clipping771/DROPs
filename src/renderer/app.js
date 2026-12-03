@@ -474,9 +474,34 @@ function changedFilesButton(v, count) {
   return button;
 }
 
+function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
+  const row = h('div', 'done-chips-row');
+  const count = Object.keys(v.data.changes || {}).length;
+  if (count) row.appendChild(changedFilesButton(v, count));
+  if (v.turnVerification) {
+    const { card, status } = v.turnVerification;
+    const label = status === 'done' ? 'Verification passed' : status === 'denied' ? 'Verification blocked' : 'Verification failed';
+    const button = h('button', 'done-chip done-changes', label);
+    button.type = 'button';
+    button.title = 'View verification output';
+    button.insertAdjacentHTML('beforeend', icon('arrowRight', 'xs'));
+    button.onclick = () => {
+      const group = card.el.closest('.step-group');
+      group?._g?.open(true);
+      card.collapse(false);
+      card.el.scrollIntoView({ block: 'nearest' });
+    };
+    row.appendChild(button);
+  }
+  if (browser) row.appendChild(h('span', 'done-chip', 'Browser preview available'));
+  if (checkpoint) row.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
+  if (row.childElementCount) place(v, row);
+}
+
 function renderHistory(v) {
   v.el.innerHTML = '';
   v.tools.clear();
+  v.turnVerification = null;
   const d = v.data;
   const turnAt = new Map(d.turns.map((t, i) => [t.msgIndex, i]));
   const renderMsgs = (msgs, live) => {
@@ -497,6 +522,7 @@ function renderHistory(v) {
           const note = /^\[DROPs (plan|evidence check|completion guard|completion audit)\]/.exec(t.text);
           if (note) continue;
           const steer = t.text.startsWith('[User steering] ');
+          if (!steer) v.turnVerification = null;
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
           appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(mi) : null, imgs, steer ? 'Steered mid-run' : null);
           group = null;
@@ -523,6 +549,10 @@ function renderHistory(v) {
           if (isShellTool(b.name) || b.name === 'start_process') c.setCommand(b.input.command);
           if (b.name.startsWith('mcp__')) c.setCommand(JSON.stringify(b.input));
           if (meta.diff) c.setDiff(meta.diff);
+          if (meta.diff && meta.status === 'done') v.turnVerification = null;
+          if (live && b.name === 'verify_build' && meta.output && ['done', 'error', 'denied'].includes(meta.status)) {
+            v.turnVerification = { card: c, status: meta.status };
+          }
           if (b.name === 'task') { (meta.steps || []).forEach((s) => c.addStep(s)); if (meta.output) c.setReport(meta.output); }
           else if (meta.output && !(meta.diff && meta.status === 'done')) c.setOutput(meta.output);
           if (meta.sources) c.setSources(meta.sources);
@@ -538,12 +568,7 @@ function renderHistory(v) {
   };
   if (d.archive?.length) renderMsgs(d.archive, false);
   renderMsgs(d.messages, true);
-  const changeCount = Object.keys(d.changes || {}).length;
-  if (!v.busy && changeCount) {
-    const chips = h('div', 'done-chips-row');
-    chips.appendChild(changedFilesButton(v, changeCount));
-    place(v, chips);
-  }
+  if (!v.busy) turnEvidenceChips(v);
   // The last turn's next-step box stays usable after a reload.
   if (v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, !v.busy)); v.histWrapUp = null; }
   if (d.messages.length) maybePlanCta(v);
@@ -916,6 +941,7 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'turn-start': {
       v.browserAction = null;
+      v.turnVerification = null;
       v.group = null;
       v._docCards = new Map();
       v.lastTurnIndex = ev.turnIndex;
@@ -1126,7 +1152,10 @@ function onEvent(ev) {
       }
       if (!c) break;
       removePendingPrompt(v, ev.id);
-      c.setStatus(ev.denied ? 'denied' : ev.ok ? 'done' : 'error');
+      const toolStatus = ev.denied ? 'denied' : ev.ok ? 'done' : 'error';
+      c.setStatus(toolStatus);
+      if (ev.diff && ev.ok) v.turnVerification = null;
+      if (c.name === 'verify_build' && ev.output) v.turnVerification = { card: c, status: toolStatus };
       if (c.name === 'task') { if (ev.ok) c.setReport(ev.output); else c.setOutput(ev.output); }
       else if (ev.diff && ev.ok) { c.body.querySelectorAll('.tool-out:not(.cmd)').forEach((x) => x.remove()); const note = (ev.output.match(/Diagnostics:[\s\S]*/) || [])[0]; if (note) c.setOutput(note); }
       else c.setOutput(ev.output);
@@ -1436,13 +1465,7 @@ function onEvent(ev) {
         }
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         const changeCount = Object.keys(v.data.changes || {}).length;
-        if (!ev.aborted && (changeCount || lastTurn >= 0 || v.browserFrame?.url)) {
-          const chips = h('div', 'done-chips-row');
-          if (changeCount) chips.appendChild(changedFilesButton(v, changeCount));
-          if (v.browserFrame?.url) chips.appendChild(h('span', 'done-chip', 'Verified in browser'));
-          if (lastTurn >= 0) chips.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
-          place(v, chips);
-        }
+        if (!ev.aborted) turnEvidenceChips(v, { checkpoint: lastTurn >= 0, browser: !!v.browserFrame?.data && !v.browserFrame.errorPage });
         if (ev.aborted && changeCount) {
           const revBtn = h('button', 'btn-review-solid', 'Review changes');
           revBtn.onclick = () => openSessionChanges(v);
@@ -2310,10 +2333,10 @@ function syncPills() {
   if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
 }
 const MODES = {
-  plan: { label: 'Read only', icon: 'search', desc: 'Inspect project files and plan changes.' },
-  sandbox: { label: 'Sandbox', icon: 'shield', desc: 'Run commands in Docker with approval prompts.' },
-  'auto-review': { label: 'Auto review', icon: 'fileCheck', desc: 'Approve routine Docker checks and block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run routine commands. Ask before risky actions.' },
+  plan: { label: 'Read only', icon: 'eye', desc: 'Inspect files and plan.' },
+  sandbox: { label: 'Sandbox', icon: 'box', desc: 'Run commands in Docker with approval prompts.' },
+  'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Approve routine Docker checks. Block risky commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run. Asks before risky actions.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
@@ -2456,44 +2479,47 @@ let cleanupOptsMenu;
 function openOptsMenu(anchor) {
   if ($('.opts-menu')) { closeOptsMenu(); return; }
   const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
+  const keyboardOpened = btn.matches(':focus-visible');
   const menu = h('div', 'opts-menu opts-panel');
   menu.setAttribute('role', 'menu');
   const o = currentOpts();
   const efforts = [...$('#effortSel').options].map((x) => x.value);
-  const effIdx = Math.max(0, efforts.indexOf(o.effort));
-  const effPct = efforts.length > 1 ? (effIdx / (efforts.length - 1)) * 100 : 0;
+  const effortLabel = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+  const effortProgress = (value) => `${Math.max(0, efforts.indexOf(value)) / Math.max(1, efforts.length - 1) * 100}%`;
 
   const selectedMode = ['review', 'spec'].includes(o.mode) ? 'plan' : o.mode;
-  const modesHtml = Object.entries(MODES).map(([k, m]) => `
-    <button type="button" class="perm-option${k === selectedMode ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${k === selectedMode}" aria-labelledby="permission-label-${k}" aria-describedby="permission-desc-${k}">
-      <span class="perm-option-icon" aria-hidden="true">${icon(m.icon, 'sm')}</span>
-      <span class="perm-option-copy">
-        <span class="perm-option-title" id="permission-label-${k}">${m.label}</span>
-        <span class="perm-option-desc" id="permission-desc-${k}">${m.desc}</span>
-      </span>
-      <span class="perm-check" aria-hidden="true">${k === selectedMode ? icon('check', 'sm') : ''}</span>
-    </button>`).join('');
+  const legacyMode = { ask: 'Ask first', 'auto-edit': 'Auto edit', review: 'Review', spec: 'Spec-First' }[o.mode];
+  const modeSummary = legacyMode ? `This session uses ${legacyMode}.` : MODES[selectedMode]?.desc;
+  const modesHtml = Object.entries(MODES).map(([k, m]) => {
+    const selected = k === selectedMode;
+    return `
+      <button type="button" class="perm-option${selected ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${selected}" aria-labelledby="permission-label-${k}" ${selected ? 'aria-describedby="permission-summary"' : ''} title="${esc(m.desc)}">
+        <span class="perm-option-icon" aria-hidden="true">${icon(m.icon, 'sm')}</span>
+        <span class="perm-option-copy">
+          <span id="permission-label-${k}">${m.label}</span>
+          ${selected ? `<span class="perm-summary" id="permission-summary">${esc(modeSummary)}</span>` : ''}
+        </span>
+        ${selected ? `<span class="perm-check" aria-hidden="true">${icon('check', 'sm')}</span>` : ''}
+      </button>`;
+  }).join('');
 
   menu.innerHTML = `
     <div class="perm-section">
       <div class="perm-head">Permission mode</div>
       <div class="perm-options">${modesHtml}</div>
+      ${modeSummary && !MODES[selectedMode] ? `<p class="perm-legacy-summary">${esc(modeSummary)}</p>` : ''}
     </div>
     <div class="effort-section">
       <div class="effort-head">
-        <span class="effort-title">Reasoning effort</span>
-        <span class="effort-sub" id="effortSub">${EFFORT_DESCS[o.effort] || ''}</span>
+        <div class="effort-title" id="permission-effort-title">Reasoning effort</div>
+        <span class="effort-current" aria-hidden="true">${esc(effortLabel(o.effort))}</span>
       </div>
-      <div class="effort-slider" role="radiogroup" aria-label="Reasoning effort">
-        <div class="effort-track" style="left:calc(50% / ${efforts.length || 1});right:calc(50% / ${efforts.length || 1})"><div class="effort-fill" style="width:${effPct}%"></div></div>
-        <div class="effort-steps" style="grid-template-columns:repeat(${efforts.length || 1},1fr)">${efforts.map((ev, idx) => {
-          const st = idx < effIdx ? ' passed' : idx === effIdx ? ' on' : '';
-          const label = ev.charAt(0).toUpperCase() + ev.slice(1);
-          return `<button type="button" class="effort-step${st}" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}">
-            <span class="effort-dot"></span>
-            <span class="effort-lbl">${label}</span>
+      <div class="effort-steps" role="radiogroup" aria-labelledby="permission-effort-title" style="--effort-count:${efforts.length || 1};--effort-progress:${effortProgress(o.effort)}">
+        ${efforts.map((ev) => {
+          return `<button type="button" class="effort-step" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}" title="${esc(EFFORT_DESCS[ev] || '')}">
+            <span class="effort-dot" aria-hidden="true"></span><span>${effortLabel(ev)}</span>
           </button>`;
-        }).join('')}</div>
+        }).join('')}
       </div>
     </div>`;
 
@@ -2508,16 +2534,10 @@ function openOptsMenu(anchor) {
     $('#effortSel').value = val;
     setMode(currentOpts().mode);
     persistOpts();
-    const idx = Math.max(0, efforts.indexOf(val));
-    const pct = efforts.length > 1 ? (idx / (efforts.length - 1)) * 100 : 0;
-    const fill = $('.effort-fill', menu);
-    if (fill) fill.style.width = `${pct}%`;
-    const sub = $('#effortSub', menu);
-    if (sub) sub.textContent = EFFORT_DESCS[val] || '';
-    $$('[data-effort]', menu).forEach((el, i) => {
-      el.classList.toggle('passed', i < idx);
-      el.classList.toggle('on', i === idx);
-      el.setAttribute('aria-checked', String(i === idx));
+    $('.effort-current', menu).textContent = effortLabel(val);
+    $('.effort-steps', menu).style.setProperty('--effort-progress', effortProgress(val));
+    $$('[data-effort]', menu).forEach((el) => {
+      el.setAttribute('aria-checked', String(el.dataset.effort === val));
     });
   }));
 
@@ -2555,6 +2575,7 @@ function openOptsMenu(anchor) {
   window.addEventListener('resize', positionMenu);
   document.addEventListener('mousedown', outsideOpts);
   document.addEventListener('keydown', escOpts, true);
+  if (keyboardOpened) ($('.perm-option.on', menu) || $('.perm-option', menu))?.focus();
 }
 window.openOptsMenu = openOptsMenu;
 function closeOptsMenu() {
@@ -2565,7 +2586,13 @@ function closeOptsMenu() {
   document.removeEventListener('keydown', escOpts, true);
 }
 function outsideOpts(e) { if (!(/** @type {Element} */ (e.target)).closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
-function escOpts(e) { if (e.key === 'Escape') { e.stopPropagation(); closeOptsMenu(); } }
+function escOpts(e) {
+  if (e.key !== 'Escape') return;
+  e.stopPropagation();
+  const trigger = $('#optsBtn[aria-expanded="true"], #homeModeBtn[aria-expanded="true"]');
+  closeOptsMenu();
+  trigger?.focus();
+}
 function currentOpts() { return { model: $('#modelSel').value, effort: $('#effortSel').value, mode: $('#modeSeg button.on')?.dataset.mode || 'ask' }; }
 function persistOpts() {
   const v = currentView(); const o = currentOpts();
@@ -2593,7 +2620,7 @@ function updateComposer() {
   shortcuts.hidden = !busy;
   if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
   $('#sendBtn').title = busy ? `Send in this chat (${sendKey})` : `Send (${sendKey})`;
-  const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Type @ to tag files, / for commands';
+  const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
   $('#input').placeholder = busy ? `${sendKey} to send now, ${queueKey} to queue for later` : askPh;
   updateSuggestStrip();
   updateCtxMentions();

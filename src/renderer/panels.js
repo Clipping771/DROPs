@@ -2564,6 +2564,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     if (ev.chunk) { p.out += ev.chunk; if (p.out.length > 200000) p.out = p.out.slice(-150000); }
     if (ev.exited) { p.running = false; p.code = ev.code; }
     if (S.current !== v.id) return;
+    if (!$('#browserBody .bp-empty')?.hidden) updatePreviewLaunchAction(v);
     // Like Claude Code: a process starting does not pull you away; it shows under Background tasks.
     if (ev.started || ev.exited) { renderBgProcs(); renderStatus(); renderPlan(); return; }
     const pre = document.querySelector(`.proc[data-id="${ev.id}"] pre`);

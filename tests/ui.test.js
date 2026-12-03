@@ -316,6 +316,8 @@ test('session changes show file paths, additions and removals, and the selected 
   const original = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
   const updated = original.replace('line 2\n', 'new main line\n').replace('line 13\n', 'new ending\n');
   fs.writeFileSync(path.join(project, 'src', 'config.txt'), original);
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node --test verify.cjs' } }));
+  fs.writeFileSync(path.join(project, 'verify.cjs'), "require('node:assert').equal(require('node:fs').readFileSync('tests/config.txt', 'utf8'), 'new test fixture\\n');\n");
   let calls = 0;
   const server = http.createServer((req, res) => {
     req.resume();
@@ -331,6 +333,7 @@ test('session changes show file paths, additions and removals, and the selected 
           { function: { name: 'write_file', arguments: { path: 'src/config.txt', content: updated } } },
           { function: { name: 'write_file', arguments: { path: 'tests/config.txt', content: 'new test fixture\n' } } },
         ] }
+        : calls === 3 ? { role: 'assistant', tool_calls: [{ function: { name: 'verify_build', arguments: { stages: ['test'] } } }] }
         : { role: 'assistant', content: 'Updated both config files.' };
       res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
     });
@@ -350,6 +353,9 @@ test('session changes show file paths, additions and removals, and the selected 
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#threads').textContent.includes('Updated both config files.') && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     const fileBadge = win.locator('.thread:not([hidden])').getByRole('button', { name: '2 files changed', exact: true });
+    const proofBadge = win.getByRole('button', { name: 'Verification passed', exact: true });
+    await proofBadge.click();
+    await win.getByText('PASS test (1/1 passed)', { exact: true }).waitFor({ state: 'visible' });
     await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
     assert.equal(await win.isVisible('#changesBody'), false);
     await fileBadge.click();
@@ -983,11 +989,15 @@ test('permission picker exposes four permission profiles and preserves legacy se
   const boxes = await Promise.all(labels.map((name) => win.getByRole('menuitemradio', { name, exact: true }).boundingBox()));
   assert.ok(boxes.every((box) => box && box.x === boxes[0].x && box.width === boxes[0].width));
   assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
+  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
+  assert.equal(await win.locator('.perm-summary').count(), 1);
+  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run. Asks before risky actions.');
 
-  // Click effort step "medium" and verify slider subtitle & active state update live
+  // The description stays available on the effort option without taking up a second heading.
   await win.click('.opts-panel [data-effort="medium"]');
-  assert.equal(await win.textContent('#effortSub'), 'Balanced speed and depth');
+  assert.equal(await win.getByRole('radio', { name: 'Medium', exact: true }).getAttribute('title'), 'Balanced speed and depth');
   assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
+  assert.equal(await win.locator('.effort-current').textContent(), 'Medium');
 
   // A tall approval dock can leave less vertical space than the menu needs.
   // Add it while the menu is open so the test also covers the live repositioning.
@@ -1021,6 +1031,11 @@ test('permission picker exposes four permission profiles and preserves legacy se
   await win.waitForSelector('.opts-menu.opts-panel', { state: 'detached', timeout: 5000 });
   assert.equal(await win.textContent('#optsLabel'), 'Read only · medium');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'plan');
+  await win.locator(trigger).press('Enter');
+  assert.equal(await win.locator('.opts-panel [data-mode="plan"]').evaluate((el) => el === document.activeElement), true);
+  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'Inspect files and plan.');
+  await win.keyboard.press('Escape');
+  assert.equal(await win.locator(trigger).evaluate((el) => el === document.activeElement), true);
   await win.evaluate(() => { setMode('ask'); persistOpts(); });
 });
 
@@ -1281,10 +1296,51 @@ test('the preview address bar opens a local app without a chat session', async (
   await win.click('#homeDock button[aria-label="Live Browser"]');
   assert.equal(await win.evaluate(() => currentView() == null), true);
   const address = win.getByRole('textbox', { name: 'Preview URL' });
+  assert.equal(await address.inputValue(), '');
+  assert.equal(await address.getAttribute('placeholder'), 'Enter a preview URL');
+  assert.equal(await win.locator('#stagePreviewStatus').textContent(), 'No page open');
   const url = `http://127.0.0.1:${server.address().port}/`;
   await address.fill(url);
   await win.getByRole('button', { name: 'Open URL', exact: true }).click();
   await win.locator('#browserBody .bp-shot[alt="Preview fixture"]').waitFor({ timeout: 15000 });
   assert.equal(await address.inputValue(), url);
+  assert.equal(await win.locator('#browserBody .bp-empty').isVisible(), false);
   assert.equal(await win.locator('#stagePreviewStatus').textContent(), 'Preview ready');
+});
+
+test('Preview offers the project start command and keeps the split when opening a reported local URL', async (t) => {
+  const http = require('node:http');
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<!doctype html><title>Managed preview</title>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-preview-launch');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { dev: 'node app.js' } }));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    currentView().data.messages = [{ role: 'user', content: 'Preview the app' }];
+    showCurrent();
+    Panels.switchTab('browser');
+  }, project);
+  const chat = win.locator('.chat');
+  const width = (await chat.boundingBox()).width;
+  await win.getByRole('button', { name: 'Start preview…', exact: true }).click();
+  assert.equal(await win.getByRole('textbox', { name: 'Shell command' }).inputValue(), 'npm run dev');
+  assert.equal((await chat.boundingBox()).width, width);
+
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await win.evaluate((url) => {
+    Panels.switchTab('browser');
+    const v = currentView();
+    Panels.onProc(v, { id: 'preview-fixture', started: true, name: 'Preview fixture' });
+    Panels.onProc(v, { id: 'preview-fixture', chunk: `Local: ${url}/\n` });
+  }, url);
+  await win.getByRole('button', { name: 'Open preview', exact: true }).click();
+  await win.locator('#browserBody .bp-shot[alt="Managed preview"]').waitFor({ timeout: 15000 });
+  assert.equal((await chat.boundingBox()).width, width);
 });

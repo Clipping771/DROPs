@@ -102,6 +102,23 @@ function renderBrowserActivity(v) {
   list.replaceChildren(...(rows.length ? rows : [h('p', 'stage-activity-empty', 'No browser activity yet.')]));
 }
 
+function updatePreviewLaunchAction(v) {
+  const box = $('#browserBody');
+  const state = box?._bp;
+  const action = box?.querySelector('.bp-launch');
+  if (!state || !action || box.hidden) return;
+  const procs = [...(v?.procs?.values() || [])].reverse();
+  const reportedUrl = procs.filter((p) => p.running).map((p) => p.out.slice(-8000)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}(?=\/|\s|$)/i)?.[0]).find(Boolean);
+  const command = state.key === S.project ? state.startCommand : '';
+  action.hidden = !reportedUrl && !command;
+  if (action.hidden) return;
+  $('.bp-launch-btn', action).textContent = reportedUrl ? 'Open preview' : 'Start preview…';
+  $('.bp-launch-target', action).textContent = reportedUrl || command;
+  state.openUrl = reportedUrl || '';
+}
+
 function updateBrowserFrameUi(f, v) {
   const box = $('#browserBody');
   const shell = box?.querySelector('.bp-shell');
@@ -196,6 +213,7 @@ function updateBrowserFrameUi(f, v) {
   if (document.activeElement !== addr) addr.value = currentUrl;
   $('.bp-ext-btn', shell).disabled = !/^https?:\/\//i.test(currentUrl);
   addr.dataset.currentUrl = currentUrl;
+  if (!empty.hidden) updatePreviewLaunchAction(v);
   renderPreviewStatus(v);
 }
 
@@ -220,7 +238,7 @@ function renderBrowserPane(v, fresh) {
           </div>
           <div class="bp-address">
             ${icon('globe', 'xs')}
-            <input class="bp-addr mono" type="text" aria-label="Preview URL" placeholder="http://localhost:3000" spellcheck="false" />
+            <input class="bp-addr mono" type="text" aria-label="Preview URL" placeholder="Enter a preview URL" spellcheck="false" />
             <button class="ui-icon-btn bp-open-btn" type="submit" title="Open URL" aria-label="Open URL">${icon('arrowRight', 'xs')}</button>
           </div>
           <button type="button" class="ui-icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" aria-label="Stop loading" hidden>${icon('square', 'xs')}</button>
@@ -230,9 +248,12 @@ function renderBrowserPane(v, fresh) {
       </div>
       <div class="bp-stage">
         <div class="bp-empty">
-          <span class="bp-empty-icon">${icon('globe', 'sm')}</span>
           <h2 class="bp-empty-t">Open an app preview</h2>
-          <p>Enter a URL or pick a port for a running dev server.</p>
+          <p>Enter the URL of a running app or try a common local port.</p>
+          <div class="bp-launch" hidden>
+            <button type="button" class="btn sm bp-launch-btn"></button>
+            <span class="mono bp-launch-target"></span>
+          </div>
           <div class="bp-quick-urls">
             <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
             <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
@@ -288,6 +309,16 @@ function renderBrowserPane(v, fresh) {
       else addr.focus();
     };
     nav.querySelectorAll('.bp-btn').forEach((b) => (b.onclick = () => runNav(b.dataset.act)));
+    $('.bp-launch-btn', shell).onclick = () => {
+      const { openUrl, startCommand, key } = box._bp;
+      if (openUrl) runNav('open', { url: openUrl });
+      else if (startCommand && key === S.project) {
+        Panels.switchTab('terminal');
+        const input = $('#termBody .term-in');
+        if (input && !input.value.trim()) input.value = startCommand;
+        input?.focus();
+      }
+    };
     shell.querySelectorAll('.bp-q').forEach((b) => (b.onclick = () => { addr.value = b.dataset.url; runNav('open', { url: b.dataset.url }); }));
     $('.bp-ext-btn', shell).onclick = () => {
       const url = addr.dataset.currentUrl;
@@ -353,6 +384,19 @@ function renderBrowserPane(v, fresh) {
     }
   }
   if (box._bp.key !== key) box._bp = { key };
+  const state = box._bp;
+  if (!box.hidden && key === S.project && !state.readingPackage) {
+    state.readingPackage = true;
+    api.readFile(key, 'package.json').then((file) => {
+      const pkg = JSON.parse(file?.content || '{}');
+      const manager = String(pkg.packageManager || 'npm').split('@')[0];
+      const script = ['dev', 'start'].find((name) => typeof pkg.scripts?.[name] === 'string' && pkg.scripts[name].trim());
+      state.startCommand = script && ['npm', 'pnpm', 'yarn', 'bun'].includes(manager) ? `${manager} run ${script}` : '';
+    }).catch(() => { state.startCommand = ''; }).finally(() => {
+      state.readingPackage = false;
+      if (box._bp === state) updatePreviewLaunchAction(currentView());
+    });
+  }
   updateBrowserFrameUi(v?.browserFrame || (!v ? box._bp.frame : null), v);
   renderBrowserActivity(v);
 }
