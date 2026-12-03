@@ -1256,7 +1256,7 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
 
-test('scratch projects register a writable folder and composer shortcuts insert their triggers', async () => {
+test('scratch projects register a writable folder and the composer menu inserts shortcuts', async () => {
   await win.keyboard.press('Control+k');
   const palette = win.locator('.palette');
   await palette.locator('input').fill('New scratch project');
@@ -1265,8 +1265,14 @@ test('scratch projects register a writable folder and composer shortcuts insert 
   const project = await win.evaluate(() => S.project);
   assert.ok(fs.statSync(project).isDirectory());
   await win.locator('#input').fill('');
-  await win.getByRole('button', { name: '@file', exact: true }).click();
+  await win.locator('#plusBtn').click();
+  await win.locator('#plusMenu [data-insert="@"]').click();
   assert.equal(await win.locator('#input').inputValue(), '@');
+  await win.locator('#input').press('Escape');
+  await win.locator('#input').fill('');
+  await win.locator('#plusBtn').click();
+  await win.locator('#plusMenu [data-insert="/"]').click();
+  assert.equal(await win.locator('#input').inputValue(), '/');
   await win.locator('#input').press('Escape');
   await win.locator('#input').fill('');
 });

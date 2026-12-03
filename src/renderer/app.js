@@ -2630,7 +2630,6 @@ function updateComposer() {
   $('#sendBtn').title = busy ? `Send in this chat (${sendKey})` : `Send (${sendKey})`;
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
   $('#input').placeholder = busy ? `${sendKey} to send now, ${queueKey} to queue for later` : askPh;
-  updateSuggestStrip();
   updateCtxMentions();
 }
 
@@ -2682,16 +2681,9 @@ function insertComposerTrigger(token) {
   t.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function updateSuggestStrip() {
-  const strip = $('#suggestStrip');
-  if (strip) strip.hidden = !S.project || Boolean($('#input')?.value.trim()) || Boolean(currentView()?.busy);
-}
-
 (() => {
   const plusBtn = $('#plusBtn');
   const plusMenu = $('#plusMenu');
-  const strip = $('#suggestStrip');
-  const t = $('#input');
   if (plusBtn && plusMenu) {
     const items = () => [...plusMenu.querySelectorAll('.plus-item')];
     const closePlus = (returnFocus = false) => {
@@ -2738,19 +2730,6 @@ function updateSuggestStrip() {
     document.addEventListener('click', (e) => {
       if (!plusMenu.hidden && !(/** @type {Element} */ (e.target)).closest('.plus-wrap')) closePlus(false);
     });
-  }
-  if (strip && t) {
-    strip.addEventListener('mousedown', (e) => {
-      if ((/** @type {Element} */ (e.target)).closest('.suggest-chip')) e.preventDefault();
-    });
-    strip.addEventListener('click', (e) => {
-      const chip = (/** @type {Element} */ (e.target)).closest('.suggest-chip');
-      const insert = chip?.getAttribute('data-insert');
-      if (insert) insertComposerTrigger(insert);
-    });
-    t.addEventListener('focus', updateSuggestStrip);
-    t.addEventListener('blur', () => setTimeout(updateSuggestStrip, 0));
-    t.addEventListener('input', updateSuggestStrip);
   }
 })();
 

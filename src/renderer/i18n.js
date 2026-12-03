@@ -16,12 +16,6 @@ const UI_STRINGS = {
     plusMention: 'Mention file or folder',
     plusGit: 'Git changes',
     plusCommands: 'Commands',
-    chipFile: '@file',
-    chipFolder: '@folder',
-    chipGit: '@git',
-    chipPlan: '/plan',
-    chipHelp: '/commands',
-    stripLabel: 'Quick @ mentions and / commands',
     tabPlan: 'Overview',
     tabTasks: 'Tasks',
     tabChanges: 'Changes',
@@ -48,12 +42,6 @@ const UI_STRINGS = {
     plusMention: 'ফাইল বা ফোল্ডার মেনশন করুন',
     plusGit: 'গিট পরিবর্তন',
     plusCommands: 'কমান্ডসমূহ',
-    chipFile: '@ ফাইল',
-    chipFolder: '@ ফোল্ডার',
-    chipGit: '@git',
-    chipPlan: '/plan',
-    chipHelp: '/কমান্ড',
-    stripLabel: 'কুইক @ মেনশন এবং / কমান্ড',
     tabPlan: 'সারসংক্ষেপ',
     tabTasks: 'টাস্ক',
     tabChanges: 'পরিবর্তন',
@@ -84,7 +72,6 @@ function applyI18n(lang) {
   setAttr('#plusBtn', 'title', dict.plusBtnLabel);
   setAttr('#plusBtn', 'aria-label', dict.plusBtnLabel);
   setAttr('#plusMenu', 'aria-label', dict.plusBtnLabel);
-  setAttr('#suggestStrip', 'aria-label', dict.stripLabel);
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.getAttribute('data-i18n');
     if (k && dict[k]) el.textContent = dict[k];
