@@ -1387,3 +1387,35 @@ test('Preview offers the project start command and keeps the split when opening 
   await win.locator('#browserBody .bp-shot[alt="Managed preview"]').waitFor({ timeout: 15000 });
   assert.equal((await chat.boundingBox()).width, width);
 });
+
+test('home ignores blank sessions and continues the latest conversation in the project', async () => {
+  const project = path.join(tmp, 'proj-home-continue');
+  fs.mkdirSync(project);
+  const previous = await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    await Panels.renderSessions();
+    Panels.renderHero();
+    return currentView().id;
+  }, project);
+  assert.equal(await win.locator('#homeContinue button').count(), 0);
+  assert.equal(await win.locator('#hero').isVisible(), true);
+
+  await win.evaluate(async () => {
+    const view = currentView();
+    view.data.title = 'Review todo storage';
+    view.data.messages.push({ role: 'user', content: 'How are tasks stored?' });
+    renderHistory(view);
+    await newSession();
+    await Panels.renderSessions();
+  });
+  await win.getByRole('button', { name: /Continue Review todo storage/ }).click();
+  assert.equal(await win.evaluate(() => currentView().id), previous);
+  assert.equal(await win.locator('#hero').isVisible(), false);
+  await win.getByText('How are tasks stored?', { exact: true }).waitFor();
+
+  await win.locator('#brandHomeBtn').click();
+  assert.equal(await win.locator('#hero').isVisible(), true);
+  assert.equal(await win.locator('#stagePanel').isVisible(), false);
+});

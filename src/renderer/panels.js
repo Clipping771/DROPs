@@ -190,6 +190,7 @@ const Panels = (() => {
       }
     }
     if (seq !== sessionsSeq) return;
+    if (refetch && document.body.classList.contains('is-home')) renderHomeContinue();
     const filterBtn = $('#sideFilterToggle');
     if (filterBtn && !filterBtn.dataset.bound) {
       filterBtn.dataset.bound = '1';
@@ -3551,6 +3552,29 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 
   // ---------- hero (home) ----------
   const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning.' : hr < 18 ? 'Good afternoon.' : 'Good evening.'; };
+  function renderHomeContinue() {
+    const target = $('#homeContinue');
+    const UI = window.DROPsUI;
+    if (!target || !UI?.TextButton) return;
+    const last = (S.sessions || []).filter((session) => {
+      if (session.projectExists === false || (S.project && session.projectDir !== S.project)) return false;
+      const view = S.views.get(session.id);
+      return view ? Boolean(view.data.messages?.length || view.data.archive?.length || view.busy) : session.hasHistory;
+    }).map((session) => {
+      const live = S.views.get(session.id)?.data;
+      return live ? { ...session, title: live.title || session.title, updated: Math.max(session.updated || 0, live.updated || 0) } : session;
+    }).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    if (!last) { target.replaceChildren(); return; }
+
+    const title = last.title || 'Untitled';
+    const age = shortAge(last.updated);
+    const key = JSON.stringify([last.id, title, age]);
+    if (target.firstElementChild?.dataset.sessionKey === key) return;
+    const button = UI.TextButton({ text: '', trailingIcon: 'arrowRight', onClick: () => openSession(last.id) });
+    button.dataset.sessionKey = key;
+    button.querySelector('span')?.append('Continue ', h('span', 'hc-title', title), ` ${age}`);
+    target.replaceChildren(button);
+  }
   function renderHero() {
     const el = $('#hero');
     if (!el) return;
@@ -3571,26 +3595,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       hs.innerHTML = '';
       hs.appendChild(UI.StatusText({ working: false, text: `Idle · ${fmtCost(0)}` }));
     }
-    const hc = $('#homeContinue');
-    if (hc) {
-      hc.innerHTML = '';
-      const mine = (S.sessions || [])
-        .filter((s) => !S.project || s.projectDir === S.project)
-        .map((s) => { const live = S.views.get(s.id)?.data; return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0) } : s; })
-        .sort((a, b) => (b.updated || 0) - (a.updated || 0));
-      if (mine.length && UI?.TextButton) {
-        const last = mine[0];
-        const age = shortAge(last.updated);
-        const btn = UI.TextButton({
-          text: '',
-          trailingIcon: 'arrowRight',
-          onClick: () => openSession(last.id),
-        });
-        const span = btn.querySelector('span');
-        if (span) span.innerHTML = `Continue <span class="hc-title">${esc(last.title || 'Untitled')}</span> ${esc(age)}`;
-        hc.appendChild(btn);
-      }
-    }
+    renderHomeContinue();
     const hd = $('#homeDock');
     if (hd && UI?.IconButton) {
       const openStageFromHome = (tab) => {

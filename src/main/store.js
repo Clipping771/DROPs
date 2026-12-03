@@ -706,7 +706,17 @@ function sessionSummary(d) {
   // The last turn stopped on an error (agent.js STOPPED_BY_ERROR), so the sidebar can say so.
   const last = (d.messages || [])[d.messages?.length - 1];
   const lastText = last && last.role === 'assistant' && Array.isArray(last.content) ? last.content.map((b) => b.text || '').join(' ') : '';
-  return { id: d.id, title: d.title, projectDir: d.projectDir, updated: d.updated, cost: d.usage?.cost || 0, turns: d.turns?.length || 0, pinned: !!d.pinned, failed: lastText.startsWith('[DROPs] Stopped by an error:') };
+  return {
+    id: d.id,
+    title: d.title,
+    projectDir: d.projectDir,
+    updated: d.updated,
+    cost: d.usage?.cost || 0,
+    turns: d.turns?.length || 0,
+    hasHistory: Boolean(d.messages?.length || d.archive?.length),
+    pinned: !!d.pinned,
+    failed: lastText.startsWith('[DROPs] Stopped by an error:'),
+  };
 }
 const fileStamp = (file) => { try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
 let indexCache = null; // { file, entries: { [name]: { stamp, summary } } }
@@ -903,7 +913,7 @@ function listSessions() {
   for (const f of files) {
     const stamp = fileStamp(path.join(sessionsDir(), f));
     let e = idx.entries[f];
-    if (!e || e.stamp !== stamp) {
+    if (!e || e.stamp !== stamp || typeof e.summary?.hasHistory !== 'boolean') {
       const d = readJson(path.join(sessionsDir(), f), null);
       if (!d) { if (e?.summary) out.push(e.summary); continue; }
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };

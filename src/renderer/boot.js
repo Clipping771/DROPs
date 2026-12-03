@@ -480,7 +480,7 @@ async function init() {
     document.body.classList.remove('menu-open', 'details-open');
     $('.settings-page #closeSettingsTop')?.click();
     S.split = null;
-    const empty = [...S.views.values()].find((v) => !v.data.messages.length && !v.data.archive?.length && !v.busy);
+    const empty = [...S.views.values()].find((v) => v.data.projectDir === S.project && !v.data.messages.length && !v.data.archive?.length && !v.busy);
     if (empty) {
       S.current = empty.id;
       showCurrent();

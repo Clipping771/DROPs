@@ -26,12 +26,14 @@ test('settings: cached, but a change written by another process is still seen', 
 test('sessions: the list comes from an index, and a file changed outside is re-read', async () => {
   const a = store.newSession('C:\\proj'); a.title = 'First'; store.saveSession(a);
   const b = store.newSession('C:\\proj'); b.title = 'Second'; b.updated = Date.now() + 10; store.saveSession(b);
-  assert.deepEqual(store.listSessions().map((x) => x.title), ['Second', 'First']);
+  assert.deepEqual(store.listSessions().map((x) => [x.title, x.hasHistory]), [['Second', false], ['First', false]]);
   // Edited by something else (an older DROPs, a restore from backup).
   const file = path.join(dataDir, 'sessions', `${a.id}.json`);
   const j = JSON.parse(fs.readFileSync(file, 'utf8')); j.title = 'Renamed outside'; j.updated = Date.now() + 100;
+  j.archive = [{ role: 'user', content: 'An older conversation' }];
   fs.writeFileSync(file, JSON.stringify(j));
   assert.equal(store.listSessions()[0].title, 'Renamed outside');
+  assert.equal(store.listSessions()[0].hasHistory, true);
   store.deleteSession(b.id);
   assert.deepEqual(store.listSessions().map((x) => x.title), ['Renamed outside']);
   await new Promise((r) => setTimeout(r, 400));
