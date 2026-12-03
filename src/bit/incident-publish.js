@@ -50,6 +50,7 @@ function openIncidentPr(rootDir, id, { git = (cwd, args) => run('git', cwd, args
       throw new Error('The incident evidence must be verified under the current Bit policy before publication.');
     }
     assertCompletedRepairChecks(incident);
+    require('./handover').assertIndependentRepairEvidence(rootDir, config, incident);
     const branch = `bit/incident-${id}`;
     if (base === branch) throw new Error('The incident branch cannot also be the base branch.');
     const ref = `refs/heads/${branch}`;

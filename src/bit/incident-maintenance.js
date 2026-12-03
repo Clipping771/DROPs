@@ -12,7 +12,8 @@ const { auditFinalDiff, computeDiffRiskScore } = require('./guardrails');
 const { createBitPrPayload } = require('./maintenance');
 const { checkKillSwitch } = require('./killswitch');
 const { loadConfig } = require('./config');
-const { policyDigest } = require('./handover');
+const { policyDigest, handoverStatus, readHandover, independentChecks } = require('./handover');
+const { acceptanceFile, runAcceptance, acceptancePassed } = require('./acceptance');
 const { acquireLock, releaseLock } = require('./waker');
 const { runHostTests } = require('./test-runner');
 const { invokeDropsOnce } = require('./drops-adapter');
@@ -127,6 +128,8 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
   incident.status = 'running';
   incident.reason = null;
   incident.checks = {};
+  delete incident.acceptance;
+  delete incident.acceptanceManifestDigest;
   delete incident.patch;
   delete incident.patchSha256;
   delete incident.candidateTree;
@@ -148,6 +151,11 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
   const run = (testCommand) => runHostTests({ testCommand, cwd: worktree });
   try {
     assertEnabled();
+    const handover = cfg.maintenance.requireHandover ? readHandover(rootDir) : null;
+    const reviewerChecks = handover ? independentChecks(handover.manifest, cfg) : [];
+    for (const entry of reviewerChecks) {
+      if (acceptanceFile(rootDir, entry.test).sha256 !== entry.sha256) throw new Error('The reviewer acceptance test changed. Prepare a new handover.');
+    }
     // A previous attempt owns only this dedicated worktree and branch.
     if (previousAttempts && fs.existsSync(worktree)) discardWorktree(rootDir, worktree, branchName);
     incident.baseCommit = createWorktree(rootDir, branchName, worktree).baseHead;
@@ -231,6 +239,23 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
       }
     }
     assertEnabled();
+    if (reviewerChecks.length) {
+      incident.acceptance = [];
+      for (const entry of reviewerChecks) {
+        const result = await runAcceptance(rootDir, entry, { cwd: worktree });
+        const passed = acceptancePassed(result);
+        incident.acceptance.push({ id: entry.id, passed, testsPassed: result.passed, testsFailed: result.failed });
+        if (!passed) throw new Error(`Reviewer acceptance failed for ${entry.id}.`);
+        if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
+          throw new Error('Reviewer acceptance modified the candidate patch or base.');
+        }
+      }
+      if (readHandover(rootDir).manifestDigest !== handover.manifestDigest || !handoverStatus(rootDir, cfg).accepted
+        || reviewerChecks.some((entry) => acceptanceFile(rootDir, entry.test).sha256 !== entry.sha256)) {
+        throw new Error('The accepted handover or its reviewer tests changed during repair verification.');
+      }
+      incident.acceptanceManifestDigest = handover.manifestDigest;
+    }
     const artifact = path.join(dir, 'fix.patch');
     atomicWriteFile(artifact, patch);
     incident.patch = path.relative(rootDir, artifact);
@@ -248,6 +273,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     incident.review.branch = branchName;
     incident.review.body += `\n\nBase commit: ${incident.baseCommit}\nPatch SHA-256: ${incident.patchSha256}\n\n`
       + Object.entries(incident.checks).map(([name, check]) => `- ${name}: ${check.passed} passed, ${check.failed} failed (exit ${check.exitCode})`).join('\n');
+    if (reviewerChecks.length) incident.review.body += `\n- Reviewer acceptance: ${reviewerChecks.length}/${reviewerChecks.length} requirements passed.`;
     assertEnabled();
     incident.verificationPolicyDigest = verifiedPolicy;
     incident.status = 'verified';

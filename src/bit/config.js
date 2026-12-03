@@ -155,7 +155,7 @@ function validateConfig(raw) {
   }
 
   if ('maintenance' in cfg) {
-    checkKeys(cfg.maintenance, new Set(['reproCommand', 'reproRuns', 'smokeCommand', 'healthUrl', 'github', 'monitorHealth', 'watchDeployment', 'requireHandover', 'rollout', 'prometheus']), 'maintenance', errors);
+    checkKeys(cfg.maintenance, new Set(['reproCommand', 'reproRuns', 'smokeCommand', 'healthUrl', 'github', 'monitorHealth', 'watchDeployment', 'requireHandover', 'requireIndependentAcceptance', 'rollout', 'prometheus']), 'maintenance', errors);
     for (const key of ['reproCommand', 'smokeCommand']) {
       if (typeof cfg.maintenance?.[key] !== 'string' || !cfg.maintenance[key].trim()) {
         errors.push(`maintenance.${key} must be a non-empty command`);
@@ -205,6 +205,11 @@ function validateConfig(raw) {
     }
     if (cfg.maintenance?.requireHandover !== undefined && typeof cfg.maintenance.requireHandover !== 'boolean') {
       errors.push('maintenance.requireHandover must be a boolean');
+    }
+    if (cfg.maintenance?.requireIndependentAcceptance !== undefined &&
+        (typeof cfg.maintenance.requireIndependentAcceptance !== 'boolean' ||
+          (cfg.maintenance.requireIndependentAcceptance && !cfg.maintenance.requireHandover))) {
+      errors.push('maintenance.requireIndependentAcceptance must be a boolean and requires requireHandover when enabled');
     }
     if (cfg.maintenance?.monitorHealth !== undefined &&
         (typeof cfg.maintenance.monitorHealth !== 'boolean' || (cfg.maintenance.monitorHealth && !cfg.maintenance.healthUrl))) {

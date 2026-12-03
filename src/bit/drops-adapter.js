@@ -66,10 +66,13 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
 
     let child;
     try {
+      const env = { ...process.env };
+      delete env.DROPS_ACCEPTANCE_DIR;
+      if (isJs) env.ELECTRON_RUN_AS_NODE = '1';
       child = spawn(cmd, args, {
         cwd: worktreeDir,
         shell: false,
-        env: isJs ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env,
+        env,
         detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],

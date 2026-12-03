@@ -8,6 +8,7 @@ const { pathToFileURL } = require('node:url');
 async function runNodeTests(cwd, files, timeoutMs = 120_000) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  delete env.DROPS_ACCEPTANCE_DIR;
   delete env.NODE_OPTIONS;
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
   // Node imports custom reporters through its module loader, which needs a file URL on Windows.
@@ -73,6 +74,7 @@ async function runHostTests({ testCommand, cwd, timeoutMs = 120_000 }) {
   }
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  delete env.DROPS_ACCEPTANCE_DIR;
   return await new Promise((resolve) => {
     exec(testCommand, { cwd, env, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
       const output = `${stdout || ''}\n${stderr || ''}`.trim();

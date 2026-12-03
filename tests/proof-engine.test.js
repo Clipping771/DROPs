@@ -161,3 +161,37 @@ test('Proof Engine marks results inconclusive when application contents change d
   assert.equal(result.requirements[0].runCount, 1);
   assert.match(result.requirements[0].evidence, /contents changed/);
 });
+
+test('Proof Engine blocks the free-shipping false PASS with reviewer-owned acceptance', async (t) => {
+  const { acceptanceFile } = require('../src/bit/acceptance');
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-reviewer-'));
+  const project = path.join(fixture, 'project');
+  const reviewer = path.join(fixture, 'reviewer');
+  fs.mkdirSync(project);
+  fs.mkdirSync(reviewer);
+  const previous = process.env.DROPS_ACCEPTANCE_DIR;
+  process.env.DROPS_ACCEPTANCE_DIR = reviewer;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DROPS_ACCEPTANCE_DIR;
+    else process.env.DROPS_ACCEPTANCE_DIR = previous;
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(project, 'shipping.cjs'), 'module.exports = () => 0;');
+  fs.writeFileSync(path.join(project, 'shipping.test.cjs'), "require('node:test')('50 ships free', () => require('node:assert/strict').equal(require('./shipping.cjs')(50), 0));");
+  const testName = 'threshold.test.cjs';
+  const external = path.join(reviewer, testName);
+  fs.writeFileSync(external, "require('node:test')('49 pays shipping', () => require('node:assert/strict').equal(require(require('node:path').join(process.cwd(), 'shipping.cjs'))(49), 5));");
+  const requirements = [{ id: 'FR-1', text: 'Apply free shipping only at 50 or above', category: /** @type {const} */ ('functional') }];
+  const mappings = [{ reqId: 'FR-1', kind: /** @type {const} */ ('test'), target: 'shipping.test.cjs' }];
+  const independentTests = { 'FR-1': { test: testName, sha256: acceptanceFile(project, testName).sha256 } };
+
+  assert.equal((await runProof(project, { requirements, mappings })).overallStatus, 'PASS');
+  assert.equal((await runProof(project, { requirements, mappings, independentTests: {} })).overallStatus, 'INCONCLUSIVE');
+  assert.equal((await runProof(project, { requirements, mappings, independentTests })).overallStatus, 'FAIL');
+  fs.writeFileSync(path.join(project, 'shipping.cjs'), 'module.exports = (total) => total >= 50 ? 0 : 5;');
+  assert.equal((await runProof(project, { requirements, mappings, independentTests })).overallStatus, 'PASS');
+  fs.appendFileSync(external, '\n// Changed after fingerprinting');
+  assert.equal((await runProof(project, { requirements, mappings, independentTests })).overallStatus, 'INCONCLUSIVE');
+  process.env.DROPS_ACCEPTANCE_DIR = project;
+  assert.throws(() => acceptanceFile(project, 'shipping.test.cjs'), /outside the project/);
+});

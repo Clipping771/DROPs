@@ -9,6 +9,7 @@ const codegraph = require('./codegraph');
 const neverAgain = require('./never-again');
 const { sourceFingerprint } = require('./agent-evidence');
 const { runNodeTests } = require('../bit/test-runner');
+const { runAcceptance, acceptancePassed } = require('../bit/acceptance');
 const { detectVerifyProfile } = require('../bit/verifier');
 
 /**
@@ -252,6 +253,7 @@ function checkInvariants(rootDir, changedFiles = []) {
  *   requirements?: Requirement[],
  *   mappings?: RequirementMapping[],
  *   changedFiles?: string[],
+ *   independentTests?: Record<string, { test: string, sha256: string }>,
  *   timeoutMs?: number
  * }} [opts]
  * @returns {Promise<ProofReport>}
@@ -278,7 +280,9 @@ async function runProof(rootDir, opts = {}) {
   if (hasTypecheck) {
     try {
       const cmd = profileSteps.find((s) => s.name === 'typecheck')?.cmd || 'npm run typecheck';
-      execSync(cmd, { cwd: rootDir, stdio: 'pipe', timeout: timeoutMs });
+      const env = { ...process.env };
+      delete env.DROPS_ACCEPTANCE_DIR;
+      execSync(cmd, { cwd: rootDir, stdio: 'pipe', timeout: timeoutMs, env });
     } catch (err) {
       const errMsg = err.stdout ? err.stdout.toString() : err.message;
       regressions.push(`Typecheck failed: ${errMsg.slice(-300)}`);
@@ -355,6 +359,25 @@ async function runProof(rootDir, opts = {}) {
     });
   }
 
+  if (opts.independentTests) {
+    for (const evidence of evidences) {
+      if (evidence.status !== 'PASS') continue;
+      try {
+        const independent = opts.independentTests[evidence.reqId];
+        if (!independent) throw new Error('No reviewer acceptance test was mapped to this requirement.');
+        const result = await runAcceptance(rootDir, independent, { timeoutMs });
+        if (acceptancePassed(result)) {
+          evidence.evidence += ` Reviewer acceptance passed ${result.passed} test(s).`;
+        } else {
+          evidence.status = result.completed && result.failed > 0 ? 'FAIL' : 'INCONCLUSIVE';
+          evidence.evidence = `Reviewer acceptance reported ${result.passed} passed, ${result.failed} failed, ${result.skipped ?? 0} skipped and ${result.cancelled ?? 0} cancelled.`;
+        }
+      } catch (error) {
+        evidence.status = 'INCONCLUSIVE';
+        evidence.evidence = error.message;
+      }
+    }
+  }
   if (!fingerprint || fingerprint !== sourceFingerprint(rootDir)) {
     for (const evidence of evidences) {
       if (evidence.status !== 'PASS') continue;

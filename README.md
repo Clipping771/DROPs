@@ -115,6 +115,10 @@ Set `maintenance.requireHandover` in the project's committed Bit configuration t
 
 Bit checks the accepted Git history and policy before a gated repair or PR. A changed policy or an unrelated Git history requires a new handover. The receipt records local verification. Mapped Node tests use structured runner evidence and every test in a mapped file must run without failures, skips, cancellations or todos.
 
+For reviewer-owned acceptance, set both `maintenance.requireHandover` and `maintenance.requireIndependentAcceptance` to `true`. Set `DROPS_ACCEPTANCE_DIR` to an absolute directory outside the checkout in the trusted operator environment used for handover, acceptance and repairs. Give each handover requirement an additional `"acceptance": "shipping-boundary.test.cjs"` field. The test is a standalone Node test and can use `process.cwd()` to load the application under verification. Keep reviewer tests under separate ownership. The repair CLI does not receive the directory setting. Running project code in a worktree on the same host provides no isolation from files readable by the execution account.
+
+DROPs records the SHA-256 of each reviewer test and requires it to pass alongside the mapped project test. Bit repeats these checks during handover acceptance and against the repair candidate. Changed tests require a fresh handover. Publication and rollout require reviewer evidence tied to the accepted manifest. This gate verifies the cases the reviewer supplies, including boundary cases and business invariants.
+
 ### Incident alerts and operational metrics
 
 Set `notifications.incidentAlerts.channel` to `slack`, `pagerduty`, or `webhook`. Use `urlEnv` to name the environment variable containing the Slack or relay URL. For PagerDuty, use `routingKeyEnv` to name its routing key variable. A generic webhook can relay to email. Delivery runs on Bit wakes, retries failed sends with backoff, and stores delivery state with the incident. The relay receives the idempotency key, incident ID, and state. Keep destination credentials in the worker's environment.

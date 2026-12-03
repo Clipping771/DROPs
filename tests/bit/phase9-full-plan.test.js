@@ -862,3 +862,133 @@ test('npm dependency repair verifies a lockfile patch in isolation and rejects n
   assert.match(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'), /base/);
   git(root, ['apply', '--check', path.join('.bit', 'dependency-repairs', verified.id, 'fix.patch')]);
 });
+
+test('reviewer acceptance gates handover, repairs and a complete local rollout and rollback', async (t) => {
+  const { execFileSync } = require('node:child_process');
+  const { git } = require('../../src/bit/rollback');
+  const { wake } = require('../../src/bit');
+  const { runRollout } = require('../../src/bit/rollout');
+  const { handoverStatus } = require('../../src/bit/handover');
+  const repo = path.resolve(__dirname, '../..');
+  const fixture = tmpDir('bit-independent-lifecycle-');
+  const root = path.join(fixture, 'application');
+  const reviewer = path.join(fixture, 'reviewer');
+  fs.mkdirSync(root);
+  fs.mkdirSync(reviewer);
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const { DROPS_ACCEPTANCE_DIR: previousReviewer, BIT_TEST_LIFECYCLE_ADAPTER: previousAdapter } = process.env;
+  const adapter = path.join(fixture, 'adapter.cjs');
+  const activeFile = path.join(fixture, 'active-release');
+  process.env.DROPS_ACCEPTANCE_DIR = reviewer;
+  process.env.BIT_TEST_LIFECYCLE_ADAPTER = adapter;
+  t.after(() => {
+    for (const [key, value] of Object.entries({ DROPS_ACCEPTANCE_DIR: previousReviewer, BIT_TEST_LIFECYCLE_ADAPTER: previousAdapter })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  let candidate = '';
+  let candidateHealthy = false;
+  const http = require('node:http');
+  const server = http.createServer((_request, response) => {
+    const active = fs.readFileSync(activeFile, 'utf8');
+    response.writeHead(active === candidate && !candidateHealthy ? 503 : 200, { 'X-DROPs-Revision': active }).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  fs.writeFileSync(adapter, `
+    const fs = require('node:fs');
+    const [expected, desired] = process.argv.slice(2);
+    const activeFile = ${JSON.stringify(activeFile)};
+    if (fs.readFileSync(activeFile, 'utf8') !== expected) process.exit(1);
+    fs.writeFileSync(activeFile, desired);
+  `);
+
+  const config = JSON.parse(fs.readFileSync(path.join(repo, 'bit.config.json'), 'utf8'));
+  config.drops.cliPath = path.join(fixture, 'fixture-drops.cjs');
+  config.host.testCommand = 'node --test shipping.test.js';
+  config.host.logFiles = ['runtime.log'];
+  config.allowedActions.push('drops-code-change');
+  config.maintenance = {
+    requireHandover: true, requireIndependentAcceptance: true,
+    reproCommand: 'node --test repro.test.js', smokeCommand: config.host.testCommand,
+    healthUrl: `http://127.0.0.1:${server.address().port}/health`,
+    rollout: { adapterEnv: 'BIT_TEST_LIFECYCLE_ADAPTER', probeDelayMs: 0 },
+  };
+  const baselineSource = "exports.status = 500; exports.shipping = (total) => total < 50 ? 5 : 0;\n";
+  const repairedSource = baselineSource.replace('500', '200');
+  const badSource = 'exports.status = 200; exports.shipping = () => 0;\n';
+  const writeModelFixture = (source) => fs.writeFileSync(config.drops.cliPath, `
+    if (process.env.DROPS_ACCEPTANCE_DIR) throw new Error('Reviewer configuration leaked to the repair CLI');
+    require('node:fs').writeFileSync('app.js', ${JSON.stringify(source)});
+    console.log(JSON.stringify({ ok: true }));
+  `);
+  writeModelFixture(badSource);
+  fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\nruntime.log\n');
+  fs.writeFileSync(path.join(root, 'app.js'), baselineSource);
+  fs.writeFileSync(path.join(root, 'shipping.test.js'), "require('node:test')('free shipping', () => require('node:assert/strict').equal(require('./app').shipping(50), 0));");
+  fs.writeFileSync(path.join(root, 'repro.test.js'), "require('node:test')('order response', () => require('node:assert/strict').equal(require('./app').status, 200));");
+  const acceptance = path.join(reviewer, 'boundary.test.cjs');
+  const boundaryTest = "require('node:test')('below free shipping threshold', () => require('node:assert/strict').equal(require(require('node:path').join(process.cwd(), 'app.js')).shipping(49), 5));\n";
+  fs.writeFileSync(acceptance, boundaryTest);
+  const plan = path.join(reviewer, 'plan.json');
+  fs.writeFileSync(plan, JSON.stringify({
+    requirements: [{ id: 'shipping', text: 'Only orders of 50 or more ship free', test: 'shipping.test.js', acceptance: 'boundary.test.cjs' }],
+  }));
+  git(root, ['init']);
+  git(root, ['config', 'user.name', 'Bit Fixture']);
+  git(root, ['config', 'user.email', 'bit@example.test']);
+  git(root, ['add', '.']);
+  git(root, ['commit', '-m', 'Record application baseline']);
+  const baseline = git(root, ['rev-parse', 'HEAD']);
+  fs.writeFileSync(activeFile, baseline);
+  const cli = (script, args) => execFileSync(process.execPath, [path.join(repo, script), ...args], {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const proof = JSON.parse(cli('src/cli.js', ['--handover', plan]));
+  assert.match(proof.requirements[0].acceptance.sha256, /^[a-f0-9]{64}$/);
+  fs.appendFileSync(acceptance, '// Changed after verification\n');
+  assert.throws(() => cli('src/bit/cli.js', ['accept-handover']), /reviewer acceptance test changed/i);
+  fs.writeFileSync(acceptance, boundaryTest);
+  assert.equal(JSON.parse(cli('src/bit/cli.js', ['accept-handover'])).accepted, true);
+  assert.equal(handoverStatus(root, config).accepted, true);
+
+  fs.writeFileSync(path.join(root, 'runtime.log'), 'ERROR HTTP 500 GET /orders\n');
+  const observed = await wake({ rootDir: root, observeOnly: true });
+  const [found] = observed.incidents;
+  assert.ok(found?.id);
+  assert.equal(found.attempts, 0);
+  const badRepair = await wake({ rootDir: root, approvedBy: 'owner' });
+  assert.equal(badRepair.incidents[0].status, 'blocked');
+  assert.match(badRepair.incidents[0].reason, /Reviewer acceptance failed/);
+  assert.equal(badRepair.incidents[0].checks.smoke.failed, 0);
+  assert.equal(badRepair.incidents[0].acceptance[0].testsFailed, 1);
+
+  writeModelFixture(repairedSource);
+  const goodRepair = await wake({ rootDir: root, approvedBy: 'owner', retryIncidentId: found.id });
+  const [verified] = goodRepair.incidents;
+  assert.equal(verified.status, 'verified', verified.reason);
+  assert.equal(verified.acceptance[0].passed, true);
+  assert.equal(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), baselineSource);
+  const worktree = path.join(fixture, 'staging-release');
+  git(root, ['worktree', 'add', '--detach', worktree, baseline]);
+  git(worktree, ['apply', '--index', path.join(root, verified.patch)]);
+  git(worktree, ['commit', '-m', 'Commit verified candidate']);
+  candidate = git(worktree, ['rev-parse', 'HEAD']);
+  assert.equal(git(worktree, ['rev-parse', 'HEAD^{tree}']), verified.candidateTree);
+
+  const release = { actor: 'owner', id: verified.id, revision: candidate };
+  const { saveIncident } = require('../../src/bit/incident-maintenance');
+  saveIncident(root, { ...verified, acceptance: [] });
+  await assert.rejects(runRollout(root, release), /re-verify this repair/i);
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), baseline);
+  saveIncident(root, verified);
+  assert.equal((await runRollout(root, release)).status, 'rolled-back');
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), baseline);
+  candidateHealthy = true;
+  assert.equal((await runRollout(root, release)).status, 'deployed');
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), candidate);
+});

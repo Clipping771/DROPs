@@ -98,6 +98,7 @@ async function runRollout(root, { actor, id, revision, recover = false }) {
         throw new Error('The candidate must match an incident verified under the current Bit policy.');
       }
       assertCompletedRepairChecks(incident);
+      require('./handover').assertIndependentRepairEvidence(root, config, incident);
       if (git(root, ['rev-parse', '--verify', `${revision}^{commit}`]) !== revision) throw new Error('Candidate SHA must identify a commit.');
       const baseline = await probeHealth(url);
       if (baseline.status !== 'healthy' || !sha.test(baseline.revision)) throw new Error('The current release is not a healthy, identified rollback target.');
