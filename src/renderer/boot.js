@@ -426,6 +426,11 @@ async function init() {
       closeMore();
       moreBtn.focus();
     };
+    $('#bitTopBtn').onclick = () => {
+      closeMore();
+      moreBtn.focus();
+      Panels.activateOrCheckBit();
+    };
     moreMenu.addEventListener('click', (e) => {
       if ((/** @type {Element} */ (e.target)).closest('button')) setTimeout(closeMore, 0);
     });

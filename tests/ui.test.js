@@ -1061,25 +1061,29 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
     await window.drops.setSettings({ recentProjects: [projDir] });
     await setProject(projDir);
     await newSession();
-    document.body.classList.remove('is-home');
-    if ($('#hero')) $('#hero').hidden = true;
     Panels.renderBitTopBtn();
   }, proj);
 
-  const bitBtn = win.locator('#bitTopBtn');
-  await bitBtn.waitFor({ state: 'visible', timeout: 5000 });
-  assert.equal(await bitBtn.textContent(), 'Enable Bit');
+  const more = win.getByRole('button', { name: 'More actions' });
+  const bitBtn = win.locator('#moreMenu #bitTopBtn');
+  assert.equal(await bitBtn.isVisible(), false);
+  await more.click();
+  await win.getByRole('menuitem', { name: 'Enable Bit', exact: true }).waitFor();
+  assert.ok(await bitBtn.locator('svg').isVisible());
 
   // If clicked while a task is still running, it arms instead of interrupting the build
   await win.evaluate(() => { const v = currentView(); if (v) v.busy = true; });
   await bitBtn.click();
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
   assert.equal(await bitBtn.textContent(), 'Bit Armed');
   assert.equal(fs.existsSync(path.join(proj, 'bit.config.json')), false, 'not installed prematurely while busy');
 
   // Cancel arming, mark idle, and click again -> installs & activates Bit immediately
+  await more.click();
   await bitBtn.click();
   assert.equal(await bitBtn.textContent(), 'Enable Bit');
   await win.evaluate(() => { const v = currentView(); if (v) v.busy = false; });
+  await more.click();
   await bitBtn.click();
   await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 10000 });
   const worker = JSON.parse(fs.readFileSync(workerFile, 'utf8'));
@@ -1164,7 +1168,9 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
     document.body.classList.remove('is-home');
     Panels.renderBitTopBtn();
   }, proj);
-  await win.locator('#bitTopBtn').click();
+  const more = win.getByRole('button', { name: 'More actions' });
+  await more.click();
+  await win.locator('#moreMenu #bitTopBtn').click();
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).waitFor();
@@ -1191,7 +1197,8 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   fs.writeFileSync(path.join(proj, 'bit.config.json'), '{broken');
   await win.evaluate(() => Panels.refreshGit());
   assert.equal(await win.locator('#bitTopBtn').textContent(), 'Bit Attention');
-  await win.locator('#bitTopBtn').click();
+  await more.click();
+  await win.getByRole('menuitem', { name: 'Bit Attention', exact: true }).click();
   await dialog.getByRole('alert').waitFor({ timeout: 5000 });
   assert.equal(await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).isEnabled(), false);
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();

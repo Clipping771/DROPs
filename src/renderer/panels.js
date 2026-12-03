@@ -593,7 +593,6 @@ const Panels = (() => {
       lbl.textContent = worker === 'checking' ? 'Bit Checking' : 'Bit Ready';
       btn.title = 'Open Bit setup to view or start monitoring';
     }
-    btn.onclick = () => activateOrCheckBit();
   }
   function formatBitEventMessage(ev) {
     if (!ev) return '';
@@ -3011,11 +3010,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;
     if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => openSettings('tools'), mcpOn < S.mcp.length ? 'warn' : '');
     if (S.settings?.sandbox) item(`${icon('box')}Sandbox`, 'Commands run inside Docker', () => openSettings('safety'));
-    if (S.project) {
-      renderBitTopBtn();
-      const bitBtn = $('#bitTopBtn');
-      item(`${icon('bot')}${esc($('#bitTopLabel').textContent)}`, bitBtn.title, () => activateOrCheckBit(), bitBtn.classList.contains('on') ? 'ok' : '');
-    }
+    renderBitTopBtn();
     if (S.settings?.responseLanguage && !['en', 'auto'].includes(S.settings.responseLanguage)) item(`${icon('languages')}${esc(S.settings.responseLanguage.toUpperCase())}${S.settings.explainMode ? ' · teach' : ''}`, 'Explanation language', () => openSettings('agent'));
     if (u) item(`${fmtTok(u.context)} ctx · ${u.costUnknown && !u.cost ? fmtTok(u.input + u.cacheRead + u.output) + ' tok' : fmtCost(u.cost)}`, 'Usage', () => switchTab('usage'));
     const LENS_NAMES = { default: 'IDE', focus: 'Focus', studio: 'Studio', mission: 'Mission' };

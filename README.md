@@ -78,7 +78,7 @@ Windows (tested, NSIS installer + Portable `.exe`), macOS & Linux (`electron-bui
 
 ## Bit maintenance
 
-In the desktop app, **Enable Bit** opens **Setup & Verification**. Review the project test command, run the first check, and inspect its counts and output. The panel shows the installed log and HTTP monitoring configuration, the handover receipt, and the standalone worker separately. Prepare a handover in the CLI and accept it from this panel when its committed checks are ready.
+In the desktop app, choose **Enable Bit** from the title bar’s **More actions (⋯)** menu to open **Setup & Verification**. Review the project test command, run the first check, and inspect its counts and output. The panel shows the installed log and HTTP monitoring configuration, the handover receipt, and the standalone worker separately. Prepare a handover in the CLI and accept it from this panel when its committed checks are ready.
 
 Bit can retain a verified fix for review while DROPs desktop and CLI remain independently usable. Configure this optional workflow in a trusted project's `bit.config.json`:
 
