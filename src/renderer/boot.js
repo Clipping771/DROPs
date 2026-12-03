@@ -207,20 +207,29 @@ async function init() {
 
     const applyDrag = () => {
       frame = 0;
-      if (!drag || (drag.latestX === drag.startX && !drag.moved)) return;
-      const { width, startX, latestX, maxWidth } = drag;
-      layout.style.setProperty('--chat-w', `${Math.max(340, Math.min(maxWidth, width + latestX - startX))}px`);
-      drag.moved = true;
+      if (!drag) return;
+      const { width, startX, latestX, latestY, maxWidth, handle } = drag;
+      const nextWidth = Math.max(340, Math.min(maxWidth, width + latestX - startX));
+      const offset = nextWidth - width;
+      document.body.classList.toggle('is-stage-pointer-away',
+        latestX < handle.left + offset || latestX >= handle.right + offset || latestY < handle.top || latestY >= handle.bottom);
+      if (offset || drag.moved) {
+        layout.style.setProperty('--chat-w', `${nextWidth}px`);
+        drag.moved = true;
+      }
     };
     const finishDrag = (event, usePosition = false) => {
       if (!drag || (event && event.pointerId !== drag.id)) return;
       if (frame) cancelAnimationFrame(frame);
-      if (usePosition) drag.latestX = event.clientX;
+      if (usePosition) {
+        drag.latestX = event.clientX;
+        drag.latestY = event.clientY;
+      }
       applyDrag();
       const { id, moved } = drag;
       drag = null;
       stageResizer.classList.remove('dragging');
-      document.body.classList.remove('is-resizing-stage');
+      document.body.classList.remove('is-resizing-stage', 'is-stage-pointer-away');
       if (stageResizer.hasPointerCapture(id)) stageResizer.releasePointerCapture(id);
       if (moved) {
         const width = Math.min(1000, Math.round(chat.getBoundingClientRect().width));
@@ -234,7 +243,10 @@ async function init() {
       const width = chat.getBoundingClientRect().width;
       const stageWidth = stage.getBoundingClientRect().width;
       const maxWidth = Math.max(width, Math.min(1000, window.innerWidth * 0.72, width + Math.max(0, stageWidth - 300)));
-      drag = { id: event.pointerId, startX: event.clientX, latestX: event.clientX, width, maxWidth, moved: false };
+      drag = {
+        id: event.pointerId, startX: event.clientX, latestX: event.clientX, latestY: event.clientY,
+        width, maxWidth, handle: stageResizer.getBoundingClientRect(), moved: false,
+      };
       stageResizer.setPointerCapture(event.pointerId);
       stageResizer.classList.add('dragging');
       document.body.classList.add('is-resizing-stage');
@@ -243,6 +255,7 @@ async function init() {
     stageResizer.addEventListener('pointermove', (event) => {
       if (drag?.id !== event.pointerId) return;
       drag.latestX = event.clientX;
+      drag.latestY = event.clientY;
       if (!frame) frame = requestAnimationFrame(applyDrag);
     });
     stageResizer.addEventListener('pointerup', (event) => finishDrag(event, true));

@@ -125,16 +125,18 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.mouse.move(x - 36, y);
   const idleLine = await divider.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
   await win.mouse.move(x, y);
-  assert.match(await divider.evaluate((el) => getComputedStyle(el).cursor), /ew-resize$/);
+  const resizeCursor = await divider.evaluate((el) => getComputedStyle(el).cursor);
+  assert.match(resizeCursor, /ew-resize$/);
   assert.notEqual(await divider.evaluate((el) => getComputedStyle(el, '::before').backgroundColor), idleLine);
   await win.mouse.down();
   try {
-    assert.equal(await stage.evaluate((el) => getComputedStyle(el).cursor), 'default');
+    assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'pressing the divider keeps the resize cursor');
     for (const delta of [1, 48, -24]) {
       await win.mouse.move(x + delta, y);
       await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + delta);
       const after = await divider.boundingBox();
       assert.ok(Math.abs(after.x - start.x - delta) <= 1, `handle follows a ${delta}px drag`);
+      assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor);
     }
     await win.mouse.move(x + 80, y);
   } finally {
@@ -157,6 +159,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     assert.equal(await stage.evaluate((el) => getComputedStyle(el).cursor), 'default');
     await win.mouse.move(x + 30, y);
     await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + 30);
+    assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'the cursor returns at the divider');
     await win.evaluate(() => window.dispatchEvent(new Event('blur')));
     assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
     await win.mouse.move(x + 64, y);

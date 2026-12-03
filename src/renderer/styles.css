@@ -5349,9 +5349,10 @@ body.is-resizing-col * {
 }
 body.is-resizing-stage,
 body.is-resizing-stage * {
-  cursor: default !important;
+  cursor: var(--stage-drag-cursor, var(--resize-column-cursor)) !important;
   user-select: none !important;
 }
+body.is-stage-pointer-away { --stage-drag-cursor: default; }
 body.is-resizing-col webview,
 body.is-resizing-stage webview {
   pointer-events: none !important;
