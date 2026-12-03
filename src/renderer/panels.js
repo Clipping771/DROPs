@@ -3590,11 +3590,6 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     }
     el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
 
-    const hs = $('#homeStatus');
-    if (hs && UI?.StatusText) {
-      hs.innerHTML = '';
-      hs.appendChild(UI.StatusText({ working: false, text: `Idle · ${fmtCost(0)}` }));
-    }
     renderHomeContinue();
     const hd = $('#homeDock');
     if (hd && UI?.IconButton) {

@@ -1419,3 +1419,29 @@ test('home ignores blank sessions and continues the latest conversation in the p
   assert.equal(await win.locator('#hero').isVisible(), true);
   assert.equal(await win.locator('#stagePanel').isVisible(), false);
 });
+
+test('Home keeps the composer and controls visible in a short window', async () => {
+  await win.getByRole('button', { name: 'DROPs', exact: true }).click();
+  assert.equal(await win.locator('#homeFooter').getByText('Idle · $0.00', { exact: true }).count(), 0);
+  const orb = win.locator('#heroOrb');
+  const fullSize = (await orb.boundingBox()).height;
+  try {
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      w.webContents.setZoomFactor(1);
+      w.setSize(1100, 640);
+    });
+    await win.waitForFunction(() => matchMedia('(max-height: 760px)').matches);
+    assert.ok((await orb.boundingBox()).height < fullSize);
+    const composer = await win.locator('#composer').boundingBox();
+    const pickers = await win.locator('#homePickers').boundingBox();
+    const footer = await win.locator('#homeFooter').boundingBox();
+    assert.ok(composer.y + composer.height <= pickers.y + 1);
+    assert.ok(pickers.y + pickers.height <= footer.y + 1);
+    assert.ok(await win.locator('#homeModelBtn').isVisible());
+    assert.ok(await win.locator('#homeModeBtn').isVisible());
+    assert.ok(await win.locator('#homeDock').isVisible());
+  } finally {
+    await fitDesktop();
+  }
+});
