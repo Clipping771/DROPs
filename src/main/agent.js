@@ -25,6 +25,17 @@ const { readProgress, writeProgress, progressSection, readProjectInstructions } 
 
 const INTERRUPTED = '[Request interrupted by user]';
 
+// Keep explicitly captioned screenshots available to the UI even after the model's image context is trimmed.
+function keepNamedScreenshot(input, meta, images, run) {
+  const label = String(input?.label || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const image = images?.[0];
+  const data = image?.source?.data;
+  if (input?.action !== 'screenshot' || !label || typeof data !== 'string' || !data || data.length > 7_000_000 || (run.namedScreenshots || 0) >= 12) return '';
+  run.namedScreenshots = (run.namedScreenshots || 0) + 1;
+  meta.screenshot = { ...image, label };
+  return label;
+}
+
 /** Whether a model can read images (screenshots). Text-only models get a description instead. */
 function modelSeesImages(model) {
   const m = String(model || '').toLowerCase();
@@ -57,7 +68,7 @@ function dropOldToolImages(messages, keep) {
     const c = messages[i].content;
     if (!Array.isArray(c)) continue;
     for (let j = c.length - 1; j >= 0; j--) {
-      if (c[j]?.type === 'image' && c[j]._toolImage && ++seen > Math.max(0, keep)) c[j] = { type: 'text', text: '[an image read earlier was removed to save context; read the file again to see it]' };
+      if (c[j]?.type === 'image' && c[j]._toolImage && ++seen > Math.max(0, keep)) c[j] = { type: 'text', text: '[an image read earlier was removed to save context; read the file again to see it]', _toolImage: true };
     }
   }
 }
@@ -401,6 +412,7 @@ class AgentSession {
     const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);
     return [
       `You are DROPs, an elite autonomous software engineer working inside the user's project. You plan, read and search code, edit files, run commands, and verify your work end to end. You are precise, fast, and honest about what you did and did not verify.`,
+      `# Visual results\nFor screenshots, use the available browser or app tool with action "screenshot" and a short label for each view. DROPs presents labeled captures in the chat, so custom screenshot scripts, a gallery webpage or a running local server are unnecessary for showing them. When polishing an existing UI, capture "Before — <screen>" before editing and "After — <screen>" after editing. Match screen name, viewport and app state. If the baseline is unavailable, say so and show only what you captured. If the user requests saved files and you have them, link to actual project-relative image paths. In the final reply lead with the result and verification, using short headings or bullets only when they help.`,
       `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Active project: ${path.basename(root)} (${root}) — file tools take paths relative to it and cannot leave it${recentProjs.length ? `\n- Other recent projects in DROPs: ${recentProjs.map((p) => `${path.basename(p)} (${p})`).join(', ')}` : ''}${siblingDirs.length ? `\n- Sibling folders next to active project: ${siblingDirs.join(', ')}` : ''}\n- Today: ${day}\n- Model: ${model}`,
       this.skillsSection(),
       mcp.length ? `# Connected MCP servers\n${mcp.map((m) => `- ${m.name}: tools ${m.tools.map((t) => '`' + t + '`').join(', ')} (exposed as mcp__${m.name}__<tool>)`).join('\n')}` : '',
@@ -1096,7 +1108,7 @@ class AgentSession {
         // A model that cannot see images gets a description of them instead.
         if (toolImages.length && !modelSeesImages(opts.model)) {
           const desc = await this.describeImages(toolImages, signal);
-          toolImages = [{ type: 'text', text: desc }];
+          toolImages = [{ type: 'text', text: desc, _toolImage: true }];
         }
         if (toolImages.length) dropOldToolImages(this.data.messages, 3 - toolImages.length);
         // A message the user typed meanwhile rides in the same user turn as the tool results (tool
@@ -1961,6 +1973,7 @@ class AgentSession {
       meta.status = isError ? 'error' : 'done';
       meta.output = text.length > 20000 ? text.slice(0, 20000) + '\n…' : text;
       const images = typeof res === 'object' && Array.isArray(res.images) ? res.images : null;
+      const screenshotLabel = u.name === 'browser' && !isError ? keepNamedScreenshot(u.input, meta, images, run) : '';
       if (this.data.activeRun && this.data.activeRun.status === 'running') {
         this.data.activeRun.completedTools.push({ name: u.name, summary: meta.summary || '', ok: !isError });
         if (this.data.activeRun.completedTools.length > 20) this.data.activeRun.completedTools.shift();
@@ -1973,6 +1986,7 @@ class AgentSession {
         diff: prep.preview,
         ...(actionCheckpointId ? { checkpointId: actionCheckpointId } : {}),
         ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
+        ...(screenshotLabel ? { screenshotLabel } : {}),
       });
       try { require('./event-bus').emitEvent('session.tool_end', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { tool: u.name, kind: prep.kind, ok: !isError, files: editedPaths.slice(0, 10) } }); } catch { /* best-effort audit */ }
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(isError ? { is_error: true } : {}), ...(images ? { _images: images } : {}) };
@@ -2024,7 +2038,17 @@ class AgentSession {
     const action = String(u.input.action || '');
     meta.summary = action === 'launch' ? `launch ${u.input.path || '.'}` : `${action} ${u.input.target || ''}`.trim();
     this.emit('tool-start', { id: u.id, name: 'app', input: u.input, summary: meta.summary });
-    const done = (text, ok, images) => { meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text, ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}) }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) }; };
+    const done = (text, ok, images) => {
+      meta.status = ok ? 'done' : 'error';
+      meta.output = text;
+      const screenshotLabel = ok ? keepNamedScreenshot(u.input, meta, images, run) : '';
+      this.emit('tool-end', {
+        id: u.id, ok, output: text,
+        ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
+        ...(screenshotLabel ? { screenshotLabel } : {}),
+      });
+      return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) };
+    };
     const browser = require('./browser');
     if (!browser.available()) return done('Desktop app testing is not available: playwright-core is not installed.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot run an app.', false);

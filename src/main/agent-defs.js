@@ -75,6 +75,7 @@ const APP_DEF = {
       path: { type: 'string', description: 'For launch: the app folder relative to the project (default ".")' },
       target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string' }, seconds: { type: 'number' }, full: { type: 'boolean' },
       width: { type: 'integer' }, height: { type: 'integer' },
+      label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
     },
     required: ['action'],
   },

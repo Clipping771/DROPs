@@ -1039,6 +1039,20 @@ handle('fs:read', async (root, rel) => {
     return { error: e?.code === 'ENOENT' ? 'File not found.' : (e?.message || 'Could not read file.'), notFound: e?.code === 'ENOENT' };
   }
 });
+handle('fs:readImage', async (root, rel) => {
+  try {
+    const abs = resolveInRoot(projectRoot(root), rel);
+    const media = require('./media');
+    if (!media.imageType(abs)) return { error: 'Unsupported image format.' };
+    const stat = await fs.promises.stat(abs);
+    if (!stat.isFile()) return { error: 'Image file not found.' };
+    if (stat.size > media.MAX_IMAGE_BYTES) return { error: 'Images are limited to 5 MB.' };
+    const { source } = await media.readImage(abs);
+    return { src: `data:${source.media_type};base64,${source.data}` };
+  } catch (error) {
+    return { error: error?.code === 'ENOENT' ? 'Image file not found.' : 'Could not read this project image.' };
+  }
+});
 handle('fs:write', async (root, rel, content) => require('./tools').safeWriteFile(projectRoot(root), rel, content));
 const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms)$/i;
 handle('fs:openPath', (root, rel) => {

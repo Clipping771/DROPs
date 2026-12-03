@@ -61,7 +61,7 @@
         </div>
         <section class="side-view" data-side="sessions">
           <div class="side-top-acts">
-            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd">Ctrl N</kbd></button>
+            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)" aria-keyshortcuts="Control+N"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd" aria-hidden="true">Ctrl+N</kbd></button>
             <button type="button" class="side-nav-btn" id="sideAutomationsBtn" title="Scheduled automations"><span data-icon="clock" class="sm"></span><span>Automations</span></button>
             <button type="button" class="side-nav-btn" id="sideCustomizationsBtn" title="Skills, rules, and MCP customizations"><span data-icon="sliders" class="sm"></span><span>Customizations</span></button>
             <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
@@ -69,8 +69,8 @@
           </div>
           <div class="side-sec-head">
             <span class="grow">Projects</span>
-            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter &amp; search conversations"><span data-icon="filter" class="xs"></span></button>
-            <button type="button" class="icon-btn" id="sideOpenProjBtn" title="Open project folder (Ctrl+O)"><span data-icon="folderPlus" class="xs"></span></button>
+            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter &amp; search conversations" aria-label="Filter and search conversations" aria-controls="sessionSearchWrap" aria-expanded="false"><span data-icon="filter" class="sm"></span></button>
+            <button type="button" class="icon-btn" id="sideOpenProjBtn" title="Open project folder (Ctrl+O)" aria-label="Open project folder"><span data-icon="folderPlus" class="sm"></span></button>
           </div>
           <div class="side-search" id="sessionSearchWrap" hidden>
             <input id="sessionSearch" class="input sm" placeholder="Filter conversations…" />

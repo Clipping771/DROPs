@@ -846,10 +846,20 @@ const unpackMessages = (list) => { for (const m of Array.isArray(list) ? list : 
 function packMeta(meta) {
   if (!meta || typeof meta !== 'object') return meta;
   const out = {};
-  for (const [id, m] of Object.entries(meta)) out[id] = m && typeof m.output === 'string' && m.output.length >= BIG ? { ...m, output: blobRef(m.output) } : m;
+  for (const [id, m] of Object.entries(meta)) {
+    out[id] = m && (m.screenshot || (typeof m.output === 'string' && m.output.length >= BIG)) ? {
+      ...m, output: blobRef(m.output), ...(m.screenshot ? { screenshot: packBlock(m.screenshot) } : {}),
+    } : m;
+  }
   return out;
 }
-function unpackMeta(meta) { for (const m of Object.values(meta || {})) if (m && isRef(m.output)) m.output = fromRef(m.output); }
+function unpackMeta(meta) {
+  for (const m of Object.values(meta || {})) {
+    if (!m) continue;
+    if (isRef(m.output)) m.output = fromRef(m.output);
+    if (m.screenshot) unpackBlock(m.screenshot);
+  }
+}
 
 const packSession = (data) => ({
   ...data,

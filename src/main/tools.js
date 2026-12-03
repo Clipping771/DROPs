@@ -229,6 +229,7 @@ const TOOL_DEFS = [
         action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'close'] },
         url: { type: 'string' }, target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
         seconds: { type: 'number' }, full: { type: 'boolean' }, width: { type: 'integer' }, height: { type: 'integer' },
+        label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
       },
       required: ['action'],
     },

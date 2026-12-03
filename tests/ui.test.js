@@ -96,6 +96,14 @@ test('Ctrl+B opens and closes the menu drawer', async () => {
   await win.keyboard.press('Control+b');
   await win.waitForSelector('#sidebar', { state: 'visible' });
   assert.ok(await win.$eval('body', (b) => b.classList.contains('menu-open')), 'Ctrl+B opens the menu drawer');
+  const newConversation = win.getByRole('button', { name: 'New Conversation', exact: true });
+  assert.equal(await newConversation.getAttribute('aria-keyshortcuts'), 'Control+N');
+  const filter = win.getByRole('button', { name: 'Filter and search conversations', exact: true });
+  await filter.click();
+  assert.equal(await filter.getAttribute('aria-expanded'), 'true');
+  assert.equal(await win.locator('#sessionSearchWrap').isVisible(), true);
+  await filter.click();
+  assert.equal(await filter.getAttribute('aria-expanded'), 'false');
   await win.keyboard.press('Control+b');
   assert.ok(!(await win.$eval('body', (b) => b.classList.contains('menu-open'))), 'Ctrl+B closes it again');
 });
@@ -1460,4 +1468,110 @@ test('Home keeps the composer and controls visible in a short window', async () 
   } finally {
     await fitDesktop();
   }
+});
+
+test('chat renders project screenshots as a comparison and opens local image links', async () => {
+  const project = path.join(tmp, 'proj-image-gallery');
+  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  fs.mkdirSync(path.join(project, 'screenshots'), { recursive: true });
+  for (const file of ['before view.png', 'after.png']) fs.writeFileSync(path.join(project, 'screenshots', file), Buffer.from(image, 'base64'));
+  fs.writeFileSync(path.join(tmp, 'outside.png'), Buffer.from(image, 'base64'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    const view = currentView();
+    view.data.messages = [
+      { role: 'user', content: 'Show the changes' },
+      { role: 'assistant', content: [{ type: 'text', text: [
+        '![Before — Home](screenshots/before%20view.png) ![After — Home](screenshots/after.png)',
+        '[Open the saved capture](screenshots/after.png)',
+        'Saved to `screenshots/after.png`.',
+        '![Missing capture](screenshots/missing.png)',
+        '[Open outside image](../outside.png)',
+        '![Remote capture](https://example.invalid/capture.png)',
+      ].join('\n\n') }] },
+    ];
+    renderHistory(view);
+    showCurrent();
+  }, project);
+  const comparison = win.locator('.chat-screenshot-gallery.is-comparison');
+  assert.deepEqual(await comparison.locator('figcaption').allTextContents(), ['Before — Home', 'After — Home']);
+  const before = comparison.getByRole('button', { name: 'View Before — Home' });
+  await before.click();
+  const preview = win.getByRole('dialog', { name: 'Image preview' });
+  assert.equal(await preview.locator('img').getAttribute('src'), `data:image/png;base64,${image}`);
+  await preview.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await before.evaluate((node) => node === document.activeElement), true);
+  await win.getByRole('link', { name: 'Open the saved capture' }).click();
+  await preview.waitFor({ state: 'visible' });
+  await win.keyboard.press('Escape');
+  await win.getByRole('link', { name: 'screenshots/after.png', exact: true }).press('Enter');
+  await preview.waitFor({ state: 'visible' });
+  await win.keyboard.press('Escape');
+  await win.getByText('Image file not found.', { exact: true }).waitFor();
+  await win.getByRole('link', { name: 'Open outside image' }).click();
+  await win.getByText('Could not read this project image.', { exact: true }).waitFor();
+  assert.equal(await preview.isVisible(), false);
+  assert.equal(await win.locator('.md img[src^="https:"]').count(), 0);
+  assert.equal(await win.getByRole('link', { name: '[image: Remote capture]' }).getAttribute('href'), 'https://example.invalid/capture.png');
+});
+
+test('named browser captures appear side by side and survive reopening the conversation', async (t) => {
+  const http = require('node:http');
+  let calls = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/app') {
+      res.setHeader('Content-Type', 'text/html');
+      return res.end('<!doctype html><title>Checkout demo</title><h1>Checkout</h1><button onclick="document.body.style.background=\'#beead3\'; this.textContent=\'Style applied\'">Apply style</button>');
+    }
+    if (req.url === '/favicon.ico') { res.statusCode = 204; return res.end(); }
+    res.setHeader('Content-Type', 'application/json');
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest' }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      const actions = [
+        { action: 'open', url: `http://127.0.0.1:${server.address().port}/app` },
+        { action: 'screenshot', label: 'Before — Checkout' },
+        { action: 'click', target: 'Apply style' },
+        { action: 'screenshot', label: 'After — Checkout' },
+      ];
+      const action = actions[calls++];
+      const message = action
+        ? { role: 'assistant', tool_calls: [{ function: { name: 'browser', arguments: action } }] }
+        : { role: 'assistant', content: 'Captured both checkout states.' };
+      res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-named-screenshots');
+  fs.mkdirSync(project);
+  await win.evaluate(async ({ project, url }) => {
+    await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], autoVerify: false, completionAudit: false });
+    await setProject(project);
+    await reloadModels();
+    await newSession();
+    document.querySelector('#modelSel').value = 'ollama:fake:latest';
+    setMode('yolo');
+  }, { project, url: `http://127.0.0.1:${server.address().port}` });
+  await win.fill('#input', 'Show before and after screenshots');
+  await win.keyboard.press('Enter');
+  await win.getByText('Captured both checkout states.', { exact: true }).waitFor({ timeout: 30000 });
+  const comparison = win.locator('.thread:not([hidden]) .chat-screenshot-gallery.is-comparison');
+  await comparison.waitFor({ timeout: 10000 });
+  const before = await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src');
+  const after = await comparison.getByRole('img', { name: 'After — Checkout' }).getAttribute('src');
+  assert.ok(before?.startsWith('data:image/png;base64,') && after?.startsWith('data:image/png;base64,'));
+  assert.notEqual(before, after, 'the comparison shows two different screenshots');
+  await win.evaluate(async () => {
+    const view = currentView();
+    view.data = await window.drops.loadSession(view.id);
+    renderHistory(view);
+  });
+  assert.equal(await comparison.count(), 1);
+  assert.equal(await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src'), before);
+  assert.equal(await comparison.getByRole('img', { name: 'After — Checkout' }).getAttribute('src'), after);
 });

@@ -86,7 +86,8 @@ test('sessions: long tool output and pictures are stored as blobs, and come back
     { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'shell', input: { command: 'x' } }] },
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: big }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pic } }, { type: 'tool_result', tool_use_id: 't2', content: 'short' }] },
   ];
-  d.toolMeta = { t1: { name: 'shell', output: big, status: 'done' } };
+  const screenshot = { ...d.messages[2].content[1], label: 'Before — Home' };
+  d.toolMeta = { t1: { name: 'browser', output: big, status: 'done', screenshot } };
   store.saveSession(d);
   const raw = fs.readFileSync(path.join(dataDir, 'sessions', `${d.id}.json`), 'utf8');
   assert.ok(raw.length < 3000, `session file stays small (${raw.length} bytes)`);
@@ -96,5 +97,6 @@ test('sessions: long tool output and pictures are stored as blobs, and come back
   assert.equal(back.messages[2].content[1].source.data, pic);
   assert.equal(back.messages[2].content[2].content, 'short');
   assert.equal(back.toolMeta.t1.output, big);
+  assert.deepEqual(back.toolMeta.t1.screenshot, screenshot);
   assert.equal(store.listSessions().find((x) => x.id === d.id).title, 'New session');
 });

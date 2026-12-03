@@ -199,6 +199,7 @@ const Panels = (() => {
         if (!w) return;
         w.hidden = !w.hidden;
         filterBtn.classList.toggle('on', !w.hidden);
+        filterBtn.setAttribute('aria-expanded', String(!w.hidden));
         if (!w.hidden) $('#sessionSearch')?.focus();
         else if ($('#sessionSearch')?.value) { $('#sessionSearch').value = ''; searchHits.clear(); renderSessions(false); }
       };
