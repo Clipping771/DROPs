@@ -197,8 +197,45 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.waitForSelector('#inspTabs', { state: 'visible' });
   for (const tab of ['tasks', 'problems', 'usage', 'plan']) {
     await win.click(`#inspTabs button[data-tab="${tab}"]`);
-    assert.ok(await win.$eval(`#inspTabs button[data-tab="${tab}"]`, (b) => b.classList.contains('on')), `${tab} details tab is selected`);
+    assert.equal(await win.getAttribute(`#inspTabs button[data-tab="${tab}"]`, 'aria-selected'), 'true');
+    assert.equal(await win.locator(`#inspTabs button[data-tab="${tab}"] > span`).first().isVisible(), true);
   }
+  const details = win.getByRole('complementary', { name: 'Session details' });
+  const grip = details.getByRole('separator', { name: 'Resize session details' });
+  const original = await details.boundingBox();
+  const handle = await grip.boundingBox();
+  const grabX = handle.x + 4, grabY = handle.y + handle.height / 2;
+  await win.mouse.move(grabX, grabY);
+  const cursor = await grip.evaluate((el) => getComputedStyle(el).cursor);
+  assert.match(cursor, /ew-resize$/);
+  await win.mouse.down();
+  try {
+    for (const delta of [-1, -64, -30]) {
+      await win.mouse.move(grabX + delta, grabY);
+      await win.waitForFunction((width) => Math.abs(document.querySelector('#inspector').getBoundingClientRect().width - width) <= 1, original.width - delta);
+      assert.ok(Math.abs((await grip.boundingBox()).x - handle.x - delta) <= 1);
+      assert.equal(await grip.evaluate((el) => getComputedStyle(el).cursor), cursor);
+    }
+    await win.mouse.move(grabX - 80, grabY);
+  } finally {
+    await win.mouse.up();
+  }
+  assert.equal((await details.boundingBox()).width, original.width + 80);
+  assert.equal(await win.evaluate(() => localStorage.getItem('drops.insp.w')), String(original.width + 80));
+  await grip.press('ArrowRight');
+  assert.equal((await details.boundingBox()).width, original.width + 60);
+  await details.getByRole('button', { name: 'Close session details' }).click();
+  await details.waitFor({ state: 'hidden' });
+  await win.click('#moreMenuBtn');
+  await win.click('#inspToggle');
+  assert.equal((await details.boundingBox()).width, original.width + 60);
+  await grip.dblclick();
+  assert.equal((await details.boundingBox()).width, original.width);
+  assert.equal(await win.evaluate(() => localStorage.getItem('drops.insp.w')), null);
+  await win.getByRole('tab', { name: 'Overview', exact: true }).press('ArrowRight');
+  assert.equal(await win.getByRole('tab', { name: 'Tasks', exact: true }).getAttribute('aria-selected'), 'true');
+  await win.getByRole('tab', { name: 'Tasks', exact: true }).press('Home');
+  assert.equal(await win.getByRole('tab', { name: 'Overview', exact: true }).getAttribute('aria-selected'), 'true');
   await win.keyboard.press('Escape');
   await win.click('#moreMenuBtn');
   await win.click('#homeBtn');

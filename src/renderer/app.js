@@ -1271,7 +1271,15 @@ function onEvent(ev) {
       autoScroll(v);
       break;
     }
-    case 'usage': v.data.usage = ev.usage; if (cur) { Panels.renderUsage(); updateCtx(); Panels.renderStatus(); } break;
+    case 'usage':
+      v.data.usage = ev.usage;
+      if (cur) {
+        Panels.renderUsage();
+        updateCtx();
+        Panels.renderStatus();
+        if (document.body.classList.contains('details-open') && !$('#planBody').hidden) Panels.renderPlan();
+      }
+      break;
     case 'notice': {
       const msg = String(ev.message || '');
       if (/^(Verification guard|Completion guard|Evidence check|Completion audit|Cross-file guard|Web contract guard|UI check|Loop guard|Debugging|Milestone checkpoint|Milestone commit):|^The same check failed twice:|^A tool call arrived malformed|^Output limit reached|^Context compaction failed/i.test(msg)) break;

@@ -203,18 +203,16 @@
         </div>
       </section>
 
-      <aside class="inspector" id="inspector">
-        <div class="insp-resize" id="inspResize" title="Drag to resize panel (double-click to reset)"></div>
-        <div class="tabs" id="inspTabs" role="tablist" aria-label="Session details tabs">
-          <button data-tab="plan" class="on" role="tab" aria-selected="true">Overview</button>
-          <button data-tab="tasks" role="tab" aria-selected="false">Tasks <span class="badge" id="tasksBadge" hidden></span></button>
-          <button data-tab="problems" role="tab" aria-selected="false">Problems <span class="badge" id="problemsBadge" hidden></span></button>
-          <button data-tab="usage" role="tab" aria-selected="false">Usage</button>
+      <aside class="inspector" id="inspector" aria-label="Session details">
+        <div class="insp-resize" id="inspResize" role="separator" tabindex="0" aria-label="Resize session details" aria-controls="inspector" aria-orientation="vertical" aria-valuenow="360" title="Drag to resize panel (double-click to reset)"></div>
+        <div class="details-head">
+          <div id="inspTabs"></div>
+          <button type="button" class="ui-icon-btn details-close" id="detailsCloseBtn" title="Close session details" aria-label="Close session details"><span data-icon="x" class="xs"></span></button>
         </div>
-        <div class="tab-body" data-body="plan" id="planBody"></div>
-        <div class="tab-body" data-body="tasks" id="tasksBody" hidden></div>
-        <div class="tab-body" data-body="problems" id="problemsBody" hidden></div>
-        <div class="tab-body" data-body="usage" id="usageBody" hidden></div>
+        <div class="tab-body" data-body="plan" id="planBody" role="tabpanel" aria-labelledby="planBody-tab"></div>
+        <div class="tab-body" data-body="tasks" id="tasksBody" role="tabpanel" aria-labelledby="tasksBody-tab" hidden></div>
+        <div class="tab-body" data-body="problems" id="problemsBody" role="tabpanel" aria-labelledby="problemsBody-tab" hidden></div>
+        <div class="tab-body" data-body="usage" id="usageBody" role="tabpanel" aria-labelledby="usageBody-tab" hidden></div>
       </aside>
     </div>
 

@@ -156,41 +156,75 @@ async function init() {
   api.onBrowserStream?.((ev) => onBrowserStream(ev));
   const resizer = $('#inspResize');
   if (resizer) {
-    let dragging = false;
+    const drawer = $('#inspector');
+    const defaultWidth = 360;
+    const maxWidth = () => Math.min(760, window.innerWidth - 32);
+    const minWidth = () => Math.min(300, maxWidth());
+    const setWidth = (width, persist = false) => {
+      const px = Math.round(Math.max(minWidth(), Math.min(maxWidth(), width)));
+      drawer.style.setProperty('--details-w', `${px}px`);
+      if (persist) { try { localStorage.setItem('drops.insp.w', String(px)); } catch { /* storage unavailable */ } }
+    };
+    const observer = new ResizeObserver(() => {
+      if (!drawer.offsetWidth) return;
+      resizer.setAttribute('aria-valuemin', String(minWidth()));
+      resizer.setAttribute('aria-valuemax', String(maxWidth()));
+      resizer.setAttribute('aria-valuenow', String(drawer.offsetWidth));
+    });
+    observer.observe(drawer);
     try {
       const savedInspW = Number(localStorage.getItem('drops.insp.w'));
-      if (savedInspW >= 300 && savedInspW <= 1200) $('#body')?.style.setProperty('--insp-custom-w', `${savedInspW}px`);
-    } catch { /* ignore */ }
-    resizer.addEventListener('pointerdown', (e) => {
-      dragging = true;
-      resizer.setPointerCapture?.(e.pointerId);
-      resizer.classList.add('dragging');
-      document.body.style.cursor = 'col-resize';
-      const b = $('#body');
-      if (b?.classList.contains('browser-wide')) {
-        b.classList.remove('browser-wide');
-        const wb = $('.stage-wide-btn');
-        if (wb) { wb.classList.remove('on'); wb.innerHTML = icon('maximize', 'xs'); wb.title = S.activeStageTab === 'browser' ? 'Expand browser stage' : 'Expand panel'; wb.setAttribute('aria-label', wb.title); }
-      }
-      e.preventDefault();
-    });
-    window.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const w = Math.max(300, Math.min(Math.round(window.innerWidth * 0.76), Math.round(window.innerWidth - e.clientX)));
-      $('#body')?.style.setProperty('--insp-custom-w', `${w}px`);
-    });
-    window.addEventListener('pointerup', () => {
-      if (!dragging) return;
-      dragging = false;
+      if (savedInspW > 0 && savedInspW <= 1200) drawer.style.setProperty('--details-w', `${Math.min(760, savedInspW)}px`);
+    } catch { /* storage unavailable */ }
+
+    let drag = null;
+    let frame = 0;
+    const applyDrag = () => {
+      frame = 0;
+      if (!drag || (!drag.moved && drag.x === drag.startX)) return;
+      setWidth(drag.width + drag.startX - drag.x);
+      drag.moved = true;
+    };
+    const finishDrag = (event, released = false) => {
+      if (!drag || (event && event.pointerId !== drag.id)) return;
+      if (frame) cancelAnimationFrame(frame);
+      if (released) drag.x = event.clientX;
+      const { id, width, startX, x, moved } = drag;
+      frame = 0;
+      drag = null;
+      if (moved || x !== startX) setWidth(width + startX - x, true);
       resizer.classList.remove('dragging');
-      document.body.style.cursor = '';
-      const raw = $('#body')?.style.getPropertyValue('--insp-custom-w');
-      const px = parseInt(raw, 10);
-      if (px >= 300) { try { localStorage.setItem('drops.insp.w', String(px)); } catch { /* ignore */ } }
+      document.body.classList.remove('is-resizing-col');
+      if (resizer.hasPointerCapture(id)) resizer.releasePointerCapture(id);
+    };
+    resizer.addEventListener('pointerdown', (event) => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      drag = { id: event.pointerId, width: drawer.getBoundingClientRect().width, startX: event.clientX, x: event.clientX, moved: false };
+      resizer.setPointerCapture(event.pointerId);
+      resizer.classList.add('dragging');
+      document.body.classList.add('is-resizing-col');
+      event.preventDefault();
     });
-    resizer.addEventListener('dblclick', () => {
-      $('#body')?.style.removeProperty('--insp-custom-w');
-      try { localStorage.removeItem('drops.insp.w'); } catch { /* ignore */ }
+    resizer.addEventListener('pointermove', (event) => {
+      if (drag?.id !== event.pointerId) return;
+      drag.x = event.clientX;
+      if (!frame) frame = requestAnimationFrame(applyDrag);
+    });
+    resizer.addEventListener('pointerup', (event) => finishDrag(event, true));
+    resizer.addEventListener('pointercancel', finishDrag);
+    resizer.addEventListener('lostpointercapture', finishDrag);
+    window.addEventListener('blur', () => finishDrag());
+    const reset = () => {
+      drawer.style.removeProperty('--details-w');
+      try { localStorage.removeItem('drops.insp.w'); } catch { /* storage unavailable */ }
+    };
+    resizer.addEventListener('dblclick', reset);
+    resizer.addEventListener('keydown', (event) => {
+      const next = { ArrowLeft: drawer.offsetWidth + 20, ArrowRight: drawer.offsetWidth - 20, Home: defaultWidth }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      if (event.key === 'Home') reset();
+      else setWidth(next, true);
     });
   }
   const stageResizer = $('#stageResize');
@@ -470,7 +504,11 @@ async function init() {
   $('#inspToggle').onclick = () => {
     document.body.classList.toggle('details-open');
     document.body.classList.remove('menu-open');
-    toggleInspector();
+    if (document.body.classList.contains('details-open')) Panels.renderPlan();
+  };
+  $('#detailsCloseBtn').onclick = () => {
+    document.body.classList.remove('details-open');
+    $('#moreMenuBtn').focus();
   };
   document.addEventListener('mousedown', (e) => {
     if (document.body.classList.contains('menu-open') && !(/** @type {Element} */ (e.target)).closest('#sidebar, #menuBtn, .overlay')) {
@@ -491,17 +529,30 @@ async function init() {
   $('#refreshGit').onclick = () => Panels.refreshGit();
   $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
   $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
-  // Right-panel tabs: an icon each, and the name only on the open tab (all six fit any panel width).
-  const TAB_ICONS = { plan: 'layers', tasks: 'list', changes: 'diff', problems: 'alert', map: 'network', terminal: 'terminal', browser: 'globe', usage: 'gauge' };
-  $$('#inspTabs button').forEach((b) => {
-    const badge = b.querySelector('.badge');
-    const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
-    b.title = label; b.setAttribute('aria-label', label);
-    b.innerHTML = `${icon(TAB_ICONS[b.dataset.tab] || 'list', 'sm')}<span class="lbl"></span>`;
-    b.querySelector('.lbl').textContent = label;
-    if (badge) b.appendChild(badge);
-    b.onclick = () => Panels.switchTab(b.dataset.tab);
+  const detailsTabs = window.DROPsUI.SegmentedControl({
+    items: [
+      { id: 'plan', label: 'Overview', panelId: 'planBody' },
+      { id: 'tasks', label: 'Tasks', panelId: 'tasksBody' },
+      { id: 'problems', label: 'Problems', panelId: 'problemsBody' },
+      { id: 'usage', label: 'Usage', panelId: 'usageBody' },
+    ],
+    onChange: (tab) => Panels.switchTab(tab),
   });
+  detailsTabs.setAttribute('aria-label', 'Session details tabs');
+  const detailsIcons = { plan: 'layers', tasks: 'list', problems: 'alert', usage: 'barChart' };
+  detailsTabs.querySelectorAll('[data-seg]').forEach((button) => {
+    const tab = button.dataset.seg;
+    button.dataset.tab = tab;
+    button.insertAdjacentHTML('afterbegin', icon(detailsIcons[tab], 'sm'));
+    if (tab === 'tasks' || tab === 'problems') {
+      const badge = h('span', 'badge');
+      badge.id = `${tab}Badge`;
+      badge.hidden = true;
+      button.appendChild(badge);
+    }
+  });
+  detailsTabs.id = 'inspTabs';
+  $('#inspTabs').replaceWith(detailsTabs);
   $('#modelSel').onchange = async () => {
     const sel = $('#modelSel');
     const prev = sel.dataset.lastModel || sel.value;

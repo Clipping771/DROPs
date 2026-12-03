@@ -1775,7 +1775,8 @@ const Panels = (() => {
       }
       $$('#inspTabs button').forEach((b) => {
         const on = b.dataset.tab === name;
-        b.classList.toggle('on', on);
+        b.classList.toggle('is-on', on);
+        b.tabIndex = on ? 0 : -1;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
       $$('#inspector > .tab-body').forEach((b) => (b.hidden = b.dataset.body !== name));
@@ -1788,9 +1789,10 @@ const Panels = (() => {
         const cv = currentView();
         if (r?.frame && cv && !cv.browserFrame) { cv.browserFrame = { ...r.frame, step: 'live' }; renderBrowserPane(cv, false); }
       }).catch(() => {});
-    } else {
+    } else if (isStage) {
       api.browserStream?.(bKey, 'stop').catch(() => {});
     }
+    if (name === 'plan') renderPlan();
     if (name === 'tasks') renderTasks();
     if (name === 'changes') renderChanges();
     if (name === 'map') renderMap();
@@ -1878,7 +1880,7 @@ const Panels = (() => {
     btn.onclick = run;
     if (S.project) await run();
   }
-  /** The right panel's overview: live session cockpit, quick workbench actions, and outputs. */
+  /** Session status, workbench shortcuts, and changed files in the details drawer. */
   function overviewPanel() {
     const wrap = h('div', 'ov-wrap');
     const v = currentView();
@@ -1888,13 +1890,16 @@ const Panels = (() => {
     const turns = v?.lastTurnIndex != null ? v.lastTurnIndex + 1 : (v?.data.turns?.length || 0);
     const waiting = !!(v?.waiting?.size);
     const busy = !!v?.busy && !waiting;
+    const showStage = (tab) => {
+      document.body.classList.remove('details-open');
+      switchTab(tab);
+    };
 
-    // 1. Live Session Telemetry Strip (flat hairline cells, zero boxed cards)
     const secSession = h('section', 'ov-sec ov-session');
     const stCls = busy ? 'busy' : waiting ? 'waiting' : 'ready';
     const stLabel = busy ? (v.workLabel || 'Working') : waiting ? 'Needs input' : v ? 'Ready' : 'Idle';
     const pct = u?.context ? Math.min(1, u.context / contextMax()) : 0;
-    const pctLabel = u?.context ? `${Math.max(1, Math.round(pct * 100))}%` : 'Idle';
+    const pctLabel = `${u?.context ? Math.max(1, Math.round(pct * 100)) : 0}%`;
     const costText = u?.costUnknown && !u.cost ? (fmtTok((u.input || 0) + (u.output || 0)) + ' tok') : fmtCost(u?.cost || 0);
 
     secSession.innerHTML = `
@@ -1907,10 +1912,10 @@ const Panels = (() => {
           <span class="ov-m-v">${keys.length}</span>
           <span class="ov-m-l">Changes</span>
         </button>
-        <button type="button" class="ov-metric" data-go="plan" title="Checkpoints saved before edits">
+        <div class="ov-metric">
           <span class="ov-m-v">${turns}</span>
           <span class="ov-m-l">Turns</span>
-        </button>
+        </div>
         <button type="button" class="ov-metric" data-go="usage" title="Inspect token usage and cost">
           <span class="ov-m-v">${esc(costText)}</span>
           <span class="ov-m-l">Cost</span>
@@ -1924,24 +1929,25 @@ const Panels = (() => {
     `;
     $('.ov-st span:last-child', secSession).textContent = stLabel;
     $('.ov-ctx-row', secSession).onclick = () => switchTab('usage');
-    $$('.ov-metric', secSession).forEach((b) => (b.onclick = () => { if (b.dataset.go !== 'plan') switchTab(b.dataset.go); }));
+    $$('[data-go]', secSession).forEach((b) => (b.onclick = () => {
+      if (b.dataset.go === 'changes') showStage('changes');
+      else switchTab(b.dataset.go);
+    }));
     wrap.appendChild(secSession);
 
-    // 2. Flat Workbench Action List (monochrome precision rows)
     const secTools = h('section', 'ov-sec ov-tools');
     secTools.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Workbench</span></div>`;
     const list = h('div', 'ov-list');
     const actions = [
-      ['globe', 'Live Browser', v?.browserFrame ? 'Live' : 'Inspect', () => switchTab('browser')],
-      ['terminal', 'Terminal', [...(v?.procs?.values() || [])].some((p) => p.running) ? 'Active' : 'Shell', () => switchTab('terminal')],
-      ['merge', 'Git Worktree', 'Branch', () => newWorktreeSession()],
+      ['globe', 'Preview', () => showStage('browser')],
+      ['terminal', 'Terminal', () => showStage('terminal')],
+      ['merge', 'Git worktree', () => newWorktreeSession()],
     ];
-    for (const [ic, label, meta, fn] of actions) {
+    for (const [ic, label, fn] of actions) {
       const b = h('button', 'ov-act');
       b.type = 'button';
-      b.innerHTML = `${icon(ic, 'sm')}<span class="ov-a-l"></span><span class="ov-a-m"></span>`;
+      b.innerHTML = `${icon(ic, 'sm')}<span class="ov-a-l"></span>${icon('arrowRight', 'xs')}`;
       $('.ov-a-l', b).textContent = label;
-      $('.ov-a-m', b).textContent = meta;
       b.onclick = fn;
       list.appendChild(b);
     }
@@ -1959,14 +1965,14 @@ const Panels = (() => {
         const r = h('div', 'glance-row bg-row');
         r.innerHTML = `${icon('terminal', 'sm')}<span class="gl"></span><span class="gv bg-time mono" data-start="${Number(p.startedAt) || ''}"></span><button class="icon-btn bg-stop" title="Stop this process">${icon('square', 'xs')}</button>`;
         $('.gl', r).textContent = p.name || p.command || p.id; r.title = p.command || '';
-        $('.gl', r).onclick = () => switchTab('terminal');
+        $('.gl', r).onclick = () => showStage('terminal');
         $('.bg-stop', r).onclick = async () => { await api.procStop(v.id, p.id); toast(`Stopped ${p.name || p.id}`); };
         bg.appendChild(r);
       }
       if (done) {
         const r = h('button', 'glance-row link bg-done');
         r.innerHTML = `${icon('check', 'sm')}<span class="gl">${done} finished</span>`;
-        r.onclick = () => switchTab('terminal');
+        r.onclick = () => showStage('terminal');
         bg.appendChild(r);
       }
       tickBackground();
@@ -1995,28 +2001,30 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       wrap.appendChild(rows);
     }
 
-    // Outputs: the files this session changed, with proportional visual diff bars.
     if (keys.length) {
+      const outputs = h('section', 'ov-sec ov-outputs');
       let A = 0, D = 0;
       for (const k of keys) { A += Number(ch[k].added) || 0; D += Number(ch[k].removed) || 0; }
-      const t = h('div', 'glance-title out-title');
-      t.innerHTML = `<span>Outputs</span><span class="mono"><span class="add-n">+${A}</span> <span class="del-n">−${D}</span></span>`;
-      wrap.appendChild(t);
+      const t = h('div', 'ov-sec-head');
+      t.innerHTML = `<span class="ov-sec-t">Changed files</span><span class="ov-counts mono"><span class="add-n">+${A}</span><span class="del-n">−${D}</span></span>`;
+      outputs.appendChild(t);
       const rows = h('div', 'glance-rows');
       for (const k of keys.slice(-6).reverse()) {
         const addN = Number(ch[k].added) || 0, remN = Number(ch[k].removed) || 0;
-        const tot = Math.max(1, addN + remN);
-        const aPct = Math.round((addN / tot) * 100);
         const r = h('button', 'glance-row link out-row');
-        r.innerHTML = `${icon('fileCode', 'sm')}<span class="gl mono"></span><span class="ov-diff-bar" aria-hidden="true"><i class="ov-d-a" style="width:${aPct}%"></i><i class="ov-d-d" style="width:${100 - aPct}%"></i></span><span class="gv mono"><span class="add-n">+${addN}</span> <span class="del-n">−${remN}</span></span>`;
+        r.innerHTML = `${icon('fileCode', 'sm')}<span class="gl"></span><span class="ov-counts mono"><span class="add-n">+${addN}</span><span class="del-n">−${remN}</span></span>`;
         $('.gl', r).textContent = baseName(k); r.title = k;
-        r.onclick = () => Editor.openSessionDiff(k);
+        r.onclick = () => {
+          document.body.classList.remove('details-open');
+          Editor.openSessionDiff(k);
+        };
         rows.appendChild(r);
       }
-      wrap.appendChild(rows);
-      const all = h('button', 'btn sm ghost-btn'); all.innerHTML = `${icon('diff', 'xs')} Review all ${keys.length} change${keys.length === 1 ? '' : 's'}`;
-      all.onclick = () => switchTab('changes');
-      wrap.appendChild(all);
+      outputs.appendChild(rows);
+      const all = h('button', 'btn sm ghost-btn ov-review'); all.innerHTML = `Review all ${keys.length} change${keys.length === 1 ? '' : 's'} ${icon('arrowRight', 'xs')}`;
+      all.onclick = () => showStage('changes');
+      outputs.appendChild(all);
+      wrap.appendChild(outputs);
     }
     return wrap;
   }
@@ -2267,11 +2275,16 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const box = $('#planBody');
     const v = currentView();
     const todos = v?.data.todos || [];
-    const sig = JSON.stringify([v?.id, v?.data.plan?.goal, todos, Object.keys(v?.data.changes || {}), (v?.data.requirements || []).length, v?.busy]);
+    const sig = JSON.stringify([v?.id, v?.data.plan?.goal, v?.data.specApproved, todos, v?.data.usage,
+      Object.entries(v?.data.changes || {}).map(([path, change]) => [path, change.added, change.removed]),
+      v?.data.requirements, v?.busy, v?.workLabel, v?.waiting?.size, v?.lastTurnIndex, v?.data.turns?.length,
+      v && [...v.procs.values()].map(({ id, running }) => [id, running])]);
     if (sig === lastPlanSig && box.childElementCount > 0) return;
     lastPlanSig = sig;
-    box.innerHTML = '';
-    box.appendChild(overviewPanel());
+    const scroll = box.scrollTop;
+    box.replaceChildren();
+    const container = overviewPanel();
+    box.appendChild(container);
     if (v?.data.plan?.goal) {
       const p = v.data.plan;
       const card = h('div', 'plan-artifact-card');
@@ -2285,20 +2298,27 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
         sendText('Proceed with the implementation plan.');
       };
-      box.appendChild(card);
+      container.appendChild(card);
     }
-    if (!todos.length) { if (!Object.keys(v?.data.changes || {}).length && !v?.data.plan?.goal) box.appendChild(howPanel()); return; }
+    if (!todos.length) {
+      if (!Object.keys(v?.data.changes || {}).length && !v?.data.plan?.goal) container.appendChild(howPanel());
+      box.scrollTop = scroll;
+      return;
+    }
     const done = todos.filter((t) => t.status === 'completed').length;
     const head = h('div', 'todo-head'); head.innerHTML = `<span>Task plan</span><span>${done}/${todos.length}</span>`;
     const pr = h('div', 'progress'); const bar = h('div'); bar.style.width = `${(done / todos.length) * 100}%`; pr.appendChild(bar);
-    box.append(head, pr);
+    const taskPlan = h('section', 'ov-sec ov-task-plan');
+    taskPlan.append(head, pr);
     for (const t of todos) {
       const tSt = ['completed', 'in_progress', 'pending'].includes(t.status) ? t.status : 'pending';
       const r = h('div', 'todo ' + tSt);
       r.innerHTML = `<span class="box">${window.taskMark ? window.taskMark(tSt) : ''}</span>`;
       r.appendChild(h('span', 't', t.content));
-      box.appendChild(r);
+      taskPlan.appendChild(r);
     }
+    container.appendChild(taskPlan);
+    box.scrollTop = scroll;
   }
   function renderChanges() {
     if (!$('#planBody').hidden) renderPlan();
