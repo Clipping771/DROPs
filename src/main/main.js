@@ -245,9 +245,15 @@ function detachSessionToBackground(sid) {
   return payload;
 }
 
-function liveStatusReply(agent, language) {
+function liveStatusReply(agent, language, asksNextStep) {
   const bn = language === 'bn';
+  if (!agent.busy) return bn ? 'এখন কোনো task চলছে না।' : 'There is no task running now.';
   if (agent.pending.size) return bn ? 'তোমার ইনপুটের অপেক্ষায় আছি।' : 'Waiting for your input.';
+  if (asksNextStep) {
+    const next = agent.data.todos?.find((todo) => todo.status === 'pending' && (todo.content || todo.title));
+    if (next) return `${bn ? 'পরের ধাপ' : 'Next step'} — ${next.content || next.title}`;
+    return bn ? 'পরের ধাপ এখনও ঠিক হয়নি। কাজ চলছে।' : 'The next step has not been decided yet. The task is still running.';
+  }
   if (agent.liveTools.size) return bn ? 'চলমান task-এর একটা ধাপ চালাচ্ছি।' : 'Running a tool for the current task.';
   if (agent.writing) return bn ? 'চলমান task-এর উত্তর লিখছি।' : 'Writing the response for the current task.';
   return bn ? 'কাজ চলছে। পরের ধাপ ঠিক করছি।' : 'Still working and deciding the next step.';
@@ -257,8 +263,9 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
   const replyId = `inl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const statusLanguage = images.length ? '' : require('../shared/mid-run-intent').statusQuestionLanguage(prompt);
-  const status = statusLanguage && liveStatusReply(a, statusLanguage);
+  const { nextStepQuestionLanguage, statusQuestionLanguage } = require('../shared/mid-run-intent');
+  const statusLanguage = images.length ? '' : statusQuestionLanguage(prompt);
+  const status = statusLanguage && liveStatusReply(a, statusLanguage, !!nextStepQuestionLanguage(prompt));
   const settings = store.getSettings();
   const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
   const todos = (a.data.todos || []).map((t) => `- [${t.status || 'pending'}] ${t.title || t.content || ''}`).join('\n');
@@ -274,6 +281,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const system = [
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
     'Answer only the latest question from the live session state. Use one short paragraph, normally one to three sentences. Include more detail only when requested. Keep working-task recaps, plans, and unsolicited next steps out of this reply. Say briefly if the answer is not known yet.',
+    'This is a read-only reply. For requests to change the active task suggest Alt+Enter. For requests to do work after the active task suggest Ctrl+Enter. Never claim the reply applied or queued a change.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
     a.data.projectDir ? `Project: ${a.data.projectDir}` : '',
     todos ? `Current task list:\n${todos}` : '',

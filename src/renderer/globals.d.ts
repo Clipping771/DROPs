@@ -25,7 +25,6 @@ interface Window {
   UI_STRINGS: typeof UI_STRINGS;
   Panels: typeof Panels;
   DiffHunks: typeof import('../shared/diff-hunks');
-  MidRunIntent: typeof import('../shared/mid-run-intent');
   monaco: typeof import('monaco-editor');
   MonacoEnvironment: { getWorker: () => Worker };
   Terminal: typeof import('@xterm/xterm').Terminal;

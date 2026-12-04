@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const brand = require('./brand');
-const { classifyMidRunRequest, isStandaloneQuestion } = require('../shared/mid-run-intent');
+const { isStandaloneQuestion } = require('../shared/mid-run-intent');
 
 const TASKS_DIR = () => path.join(brand.appDataDir(), 'tasks');
 const MAX_TASK_CACHE = 500;
@@ -417,8 +417,6 @@ class TaskManager {
 
     const isRunning = this.isSessionRunning(sid);
 
-    if (isRunning && action === 'inline') action = classifyMidRunRequest(task.prompt, task.images);
-
     if (action === 'steer' && isRunning) {
       // Steer active agent safely at turn boundary
       const agent = this.deps.getAgent?.(sid);
@@ -433,7 +431,7 @@ class TaskManager {
       }
     }
 
-    if (isRunning && action === 'inline' && typeof this.deps.answerInline === 'function') {
+    if (action === 'inline' && typeof this.deps.answerInline === 'function') {
       return this.startInlineReply(task);
     }
 

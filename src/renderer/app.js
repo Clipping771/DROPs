@@ -411,6 +411,7 @@ function paintResponse(v, el, text, final = false) {
     paint.stride = Math.max(paint.stride, 4, Math.ceil(remaining / 17));
     const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
     const grapheme = end > 0 && end < paint.text.length ? responseGraphemes.segment(paint.text).containing(end - 1) : null;
+    if (!paint.shown && end > 0 && !skipMotion) el.classList.add('response-reveal');
     paint.shown = grapheme ? grapheme.index + grapheme.segment.length : end;
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
@@ -895,18 +896,28 @@ function renderHistory(v) {
   if (d.messages.length) maybePlanCta(v);
 }
 
+function createInlineReply(streaming = true) {
+  const wrap = h('div', 'msg msg-assistant inline-reply');
+  const md = h('div', streaming ? 'md is-streaming' : 'md');
+  const waiting = h('div', 'reply-typing');
+  waiting.setAttribute('role', 'status');
+  waiting.setAttribute('aria-label', 'DROPs is preparing a reply');
+  const dots = h('span', 'reply-typing-dots');
+  dots.setAttribute('aria-hidden', 'true');
+  dots.append(h('span'), h('span'), h('span'));
+  waiting.appendChild(dots);
+  wrap.append(md, waiting);
+  return { wrap, md, text: '' };
+}
+
 function renderSavedInlineReply(v, reply) {
   appendUser(v, reply.prompt, null, reply.images || []);
-  const wrap = h('div', 'msg msg-assistant inline-reply');
+  const entry = createInlineReply(!reply.text && !reply.error);
+  const { wrap, md } = entry;
   wrap.dataset.inlineId = reply.replyId;
-  const md = h('div', 'md');
-  wrap.appendChild(md);
   if (reply.error) md.textContent = reply.error;
   else if (reply.text) renderMd(md, reply.text, true, v.data.projectDir);
-  else {
-    md.classList.add('is-streaming');
-    (v.inlineReplies ||= new Map()).set(reply.replyId, { wrap, md, text: '' });
-  }
+  else (v.inlineReplies ||= new Map()).set(reply.replyId, entry);
   place(v, wrap);
 }
 
@@ -1707,10 +1718,9 @@ function onEvent(ev) {
         }
       }
       if (!entry) {
-        const wrap = h('div', 'msg msg-assistant inline-reply');
+        entry = createInlineReply();
+        const { wrap } = entry;
         wrap.dataset.inlineId = ev.replyId;
-        const md = h('div', 'md is-streaming');
-        wrap.appendChild(md);
         const user = ev.queuedTaskId && v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.queuedTaskId)}"]`);
         const tag = user?.querySelector('.tag');
         if (user) {
@@ -1720,7 +1730,7 @@ function onEvent(ev) {
           appendUser(v, ev.prompt, null, ev.images || []);
           place(v, wrap);
         }
-        entry = { wrap, md, text: '', tag };
+        entry.tag = tag;
         v.inlineReplies.set(ev.replyId, entry);
       }
       break;
@@ -3094,15 +3104,14 @@ function updateComposer() {
   $('#stopBtn').disabled = !!(busy && v?.stopping);
   $('#sendBtn').hidden = busy && !hasText;
   $('#sendBtn').disabled = !hasText;
-  const sendKey = sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
-  const queueKey = sendWithCtrl() ? 'Alt+Enter' : 'Ctrl+Enter';
+  const sendKey = !busy && sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
   const shortcuts = $('#busyChatShortcuts');
-  const hint = `${sendKey} send in this chat · ${queueKey} queue for later${sendWithCtrl() ? '' : ' · Alt+Enter steer current task'}`;
+  const hint = 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer';
   shortcuts.hidden = !busy;
   if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
-  $('#sendBtn').title = busy ? `Send in this chat (${sendKey})` : `Send (${sendKey})`;
+  $('#sendBtn').title = busy ? `Reply now (Enter)` : `Send (${sendKey})`;
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
-  $('#input').placeholder = busy ? `${sendKey} to send now, ${queueKey} to queue for later` : askPh;
+  $('#input').placeholder = busy ? 'Message DROPs…' : askPh;
   updateCtxMentions();
 }
 
@@ -3414,9 +3423,6 @@ async function send(action = 'inline') {
 }
 async function doSend(v, text, images, action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
-  if (v.busy && action === 'inline') {
-    action = window.MidRunIntent.classifyMidRunRequest(text, images);
-  }
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
     document.body.classList.remove('is-home');
@@ -3432,11 +3438,9 @@ async function doSend(v, text, images, action = 'inline') {
     appendUser(v, text, null, images);
     if (!v.inlineReplies) v.inlineReplies = new Map();
     const tmpId = `pending_${Date.now()}`;
-    const wrap = h('div', 'msg msg-assistant inline-reply');
-    const md = h('div', 'md is-streaming');
-    wrap.appendChild(md);
+    const entry = createInlineReply();
+    const { wrap, md } = entry;
     place(v, wrap);
-    const entry = { wrap, md, text: '' };
     v.inlineReplies.set(tmpId, entry);
     autoScroll(v, true);
     updateComposer();
@@ -3511,7 +3515,7 @@ async function doSend(v, text, images, action = 'inline') {
   updateComposer();
   Object.assign(v.data, opts);
   if (!isRunning) v.data.messages.push({ role: 'user', content: text });
-  const r = await api.send(v.id, text, opts, images, { action });
+  const r = await api.send(v.id, text, opts, images, { action: isRunning ? action : 'queue' });
   if (r?.queued) {
     if (r.task?.task_id) {
       u.dataset.task = r.task.task_id;

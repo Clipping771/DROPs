@@ -290,7 +290,7 @@ test('"Tell agent now" on a queued message steers the running agent instead of w
   assert.deepEqual(m.queuedFor(sid), []);
 });
 
-test('implicit design requests amend the running task while questions and explicit queues keep their routes', async () => {
+test('explicit inline, queue, and steering choices apply regardless of message wording', async () => {
   const sid = 'current-design-brief';
   const agent = createFakeAgent(sid);
   agent.busy = true;
@@ -303,11 +303,11 @@ test('implicit design requests amend the running task while questions and explic
     },
   });
   for (const prompt of ['I need a apple style website', 'Website er design aro clean koro', 'Make it cleaner', 'Aro ektu smooth koro']) {
-    const result = await manager.submitTask({ session_id: sid, prompt }, { action: 'inline' });
+    const result = await manager.submitTask({ session_id: sid, prompt }, { action: 'steer' });
     assert.equal(result.steered, true, prompt);
     assert.equal(agent.data.messages.at(-1).content, `[User steering] ${prompt}`);
   }
-  const question = 'What did you change in the website layout?';
+  const question = 'Make the website cleaner';
   const reply = await manager.submitTask({ session_id: sid, prompt: question }, { action: 'inline' });
   assert.equal(reply.replyId, 'inline-design-question');
   assert.deepEqual(inlinePrompts, [question]);
@@ -315,20 +315,6 @@ test('implicit design requests amend the running task while questions and explic
   const queued = await manager.submitTask({ session_id: sid, prompt: 'I want a darker theme' }, { action: 'queue' });
   assert.equal(queued.queued, true);
   assert.equal(manager.queuedFor(sid)[0].task_id, queued.task.task_id);
-});
-
-test('mid-run routing distinguishes questions, revisions, and deferred work without relying on punctuation', () => {
-  const { classifyMidRunRequest } = require('../src/shared/mid-run-intent');
-  const cases = {
-    inline: ['ki holo', 'tests ki pass hoise', 'Which files did you change', 'Did you build and test?', 'Could you explain the error?', 'এটা কেন হলো'],
-    steer: ['Can you use the dark theme?', 'Please fix this spacing', 'Actually, avoid editing the config', 'এই লেআউটটা আরও ছোট করো', 'One more detail: the app is for students'],
-    queue: ['Could you build a CLI?', 'After this finishes, use the dark theme', 'এটা শেষ হলে টেস্ট চালাও', 'ki holo fix this', 'Why did it fail, then rebuild the app', 'Build a separate website'],
-  };
-  for (const [route, prompts] of Object.entries(cases)) {
-    for (const prompt of prompts) assert.equal(classifyMidRunRequest(prompt), route, prompt);
-  }
-  assert.equal(classifyMidRunRequest('What is causing this?', [{}]), 'inline');
-  assert.equal(classifyMidRunRequest('See the attached image.', [{}]), 'queue');
 });
 
 test('sending a queued question now tracks the reply separately and records an unanswered attempt', async () => {

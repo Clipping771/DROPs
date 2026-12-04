@@ -520,8 +520,8 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.fill('#input', 'Look around the project');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
-    assert.match(await win.getAttribute('#input', 'placeholder'), /Enter to send now, Ctrl\+Enter to queue for later/);
-    assert.match(await win.textContent('#busyChatShortcuts'), /Enter send in this chat · Ctrl\+Enter queue for later · Alt\+Enter steer current task/);
+    assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
+    assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer');
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
@@ -539,14 +539,14 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => !document.querySelector('.msg-user .send-now'), null, { timeout: 5000 });
 
     holdStep = true;
-    // A design correction with plain Enter updates the current task.
+    // Alt+Enter applies design direction to the current task.
     await win.fill('#input', design);
-    await win.keyboard.press('Enter');
+    await win.keyboard.press('Alt+Enter');
     const designRequest = win.locator('.msg-user').filter({ hasText: design });
     await designRequest.getByRole('status').getByText('Waiting for the next agent step').waitFor();
     const detail = 'One more detail: the business is based in Adelaide';
     await win.fill('#input', detail);
-    await win.keyboard.press('Enter');
+    await win.keyboard.press('Alt+Enter');
     await win.locator('.msg-user').filter({ hasText: detail }).getByRole('status').getByText('Waiting for the next agent step').waitFor();
     // Alt+Enter explicitly steers the running agent.
     await win.fill('#input', 'Steer: also check README');
@@ -562,7 +562,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await promoted.getByRole('status').getByText('Delivered to the agent').waitFor();
     await win.waitForFunction(() => /Delivered to the agent/.test(document.querySelector('#threads')?.textContent || ''), null, { timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
-    assert.equal(fs.readFileSync(path.join(proj, 'style.css'), 'utf8'), css, 'plain Enter applied the design brief through the active agent');
+    assert.equal(fs.readFileSync(path.join(proj, 'style.css'), 'utf8'), css, 'Alt+Enter applied the design brief through the active agent');
     assert.equal(await win.locator('.thread:not([hidden]) .inline-reply').count(), 0);
     assert.ok(bodies.some((b) => b.includes(`[User steering] ${detail}`)), 'the note joined the current task');
     assert.ok(bodies.some((b) => b.includes('[User steering] Steer: also check README')), 'the model got the steering');
@@ -1036,10 +1036,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
       const lastUser = user?.content || '';
-      if (['ki korcho', 'ki holo'].includes(lastUser)) statusModelCalls++;
+      if (['ki korcho', 'ki holo', 'porer dhap ki'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
-        return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+        setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 500);
+        return;
       }
       const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
       if (lastUser.includes('keno chat e')) {
@@ -1051,6 +1052,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
         return reply('Those blank lines create separate paragraphs.');
       }
       if (lastUser === deferredQuestion) return reply('The queued question was answered after the task.');
+      if (lastUser === 'Make the website cleaner') return reply('Use Alt+Enter to steer the design.');
       mainFinished.then(() => reply('Long background task finished cleanly.'));
     });
   });
@@ -1084,6 +1086,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       await win.keyboard.press('Enter');
       await win.locator('.inline-reply').getByText('কাজ চলছে। পরের ধাপ ঠিক করছি।', { exact: true }).nth(index).waitFor({ timeout: 3000 });
     }
+    // Even with Ctrl+Enter set for idle sessions, the running shortcuts stay fixed.
+    await win.evaluate(() => { S.settings.sendKey = 'ctrl-enter'; });
+    await win.fill('#input', 'porer dhap ki');
+    await win.keyboard.press('Enter');
+    await win.getByText('পরের ধাপ এখনও ঠিক হয়নি। কাজ চলছে।', { exact: true }).waitFor({ timeout: 3000 });
     assert.equal(statusModelCalls, 0);
     assert.equal(await win.locator('#composer.is-busy').count(), 1);
 
@@ -1098,6 +1105,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     // Send a new message mid-run -> stays in the SAME session and gets an immediate inline answer
     await win.fill('#input', quickQuestion);
     await win.keyboard.press('Enter');
+    const typing = win.getByRole('status', { name: 'DROPs is preparing a reply' });
+    await typing.waitFor({ state: 'visible' });
+    assert.equal(await typing.locator('.reply-typing-dots > span').count(), 3);
+
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Immediate foreground answer.' && 'Immediate foreground answer.'.startsWith(text);
@@ -1119,16 +1130,14 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.getByText('Those blank lines create separate paragraphs.').waitFor();
     assert.ok(followUpContext.includes('The model added blank lines between sentences.'));
 
-    // Send an actionable bug-fix request mid-run -> automatically queued for the tool-enabled agent (NOT answered text-only inline)
-    await win.fill('#input', 'failed to fetch docce keno account create e ..fix this shit');
+    // The shortcut decides the route, even if the message sounds like an instruction.
+    await win.fill('#input', 'Make the website cleaner');
     await win.keyboard.press('Enter');
-    await win.waitForSelector('#queueBar .queue-item', { state: 'visible', timeout: 5000 });
-    assert.match(await win.textContent('#queueBar'), /fix this shit/);
-    await win.click('#queueBar .q-cancel');
-    await win.waitForSelector('#queueBar', { state: 'hidden', timeout: 5000 });
+    await win.getByText('Use Alt+Enter to steer the design.').waitFor();
+    assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
 
     await win.fill('#input', deferredQuestion);
-    await win.keyboard.press('Enter');
+    await win.keyboard.press('Control+Enter');
     await win.locator('#queueBar .queue-item').getByText(deferredQuestion).waitFor();
     releaseMain();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {

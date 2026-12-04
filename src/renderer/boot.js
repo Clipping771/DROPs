@@ -369,12 +369,11 @@ async function init() {
     // While the agent works: Enter answers immediately in the same session;
     // Ctrl+Enter queues for later; Alt+Enter steers the running turn.
     if (e.key === 'Enter' && !e.shiftKey && currentView()?.busy) {
-      const queue = sendWithCtrl() ? e.altKey : e.ctrlKey;
-      const steer = !sendWithCtrl() && e.altKey;
-      const sendKey = sendWithCtrl() ? e.ctrlKey : !e.ctrlKey && !e.altKey;
-      if (queue) { e.preventDefault(); send('queue'); return; }
-      if (steer) { e.preventDefault(); send('steer'); return; }
-      if (sendKey) { e.preventDefault(); send('inline'); return; }
+      e.preventDefault();
+      if (e.altKey) send('steer');
+      else if (e.ctrlKey) send('queue');
+      else send('inline');
+      return;
     }
     if (e.key === 'Enter' && !e.shiftKey && (sendWithCtrl() ? e.ctrlKey : !e.ctrlKey)) { e.preventDefault(); send(); }
   });
