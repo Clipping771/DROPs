@@ -20,6 +20,20 @@ window.SettingsUI = (() => {
   const tgl = (id) => `<button type="button" class="toggle" id="${esc(id)}" role="switch" aria-checked="false"></button>`;
   const selectOf = (id, opts) => `<select class="select" id="${esc(id)}">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
 
+  let historyFeedback = { phase: '', message: '' };
+  function showHistoryFeedback(feedback = historyFeedback) {
+    historyFeedback = feedback;
+    const status = $('#clearHistoryStatus');
+    const button = $('#clearLocalHistory');
+    if (!status || !button) return;
+    status.dataset.phase = feedback.phase;
+    status.textContent = feedback.message;
+    const clearing = feedback.phase === 'clearing';
+    button.disabled = clearing;
+    button.textContent = clearing ? 'Clearing…' : 'Clear history…';
+    button.setAttribute('aria-label', button.textContent);
+  }
+
   function makeKeyInputHtml(id, placeholder, canClear) {
     return `<div class="prov-key-wrap"><input class="input" type="password" id="${esc(id)}" autocomplete="off" placeholder="${esc(placeholder)}"><div class="prov-key-acts"><button type="button" class="icon-btn eye-btn" title="Show or hide key">${icon('eye', 'xs')}</button>${canClear ? `<button type="button" class="icon-btn clr-btn" title="Remove saved key">${icon('x', 'xs')}</button>` : ''}</div></div>`;
   }
@@ -189,7 +203,7 @@ window.SettingsUI = (() => {
         <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2>
           <div class="set-card">
             ${setItem('Share other project names with the model', 'Include names and paths from recent projects and nearby folders in agent requests.', tgl('setShareOtherProjects'))}
-            ${setItem('Clear local history', 'Remove saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.', '<button type="button" class="btn danger sm" id="clearLocalHistory" aria-label="Clear history…">Clear history…</button>')}
+            ${setItem('Clear local history', 'Remove saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.<span class="set-history-status" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', '<button type="button" class="btn danger sm" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>')}
           </div>
         </section>
         <section class="set-sec" data-sp="about"><h2>About</h2>
@@ -784,14 +798,22 @@ window.SettingsUI = (() => {
 
     const shareOtherProjects = tog('#setShareOtherProjects', s.shareOtherProjectNames !== false);
     const clearHistory = $('#clearLocalHistory', m);
+    showHistoryFeedback();
     clearHistory.onclick = async () => {
       clearHistory.disabled = true;
       try {
         const confirmed = await confirmBox('Clear local history?', 'This permanently removes chats, checkpoints, queued and past tasks, recent projects, unfinished work, and learned lessons. It turns off sharing other project names with the model.\n\nYour current project, source files, API keys and schedules are kept.', 'Clear history');
-        if (!confirmed) return;
+        if (!confirmed) {
+          showHistoryFeedback({ phase: 'cancelled', message: 'Cancelled. Local history was kept.' });
+          return;
+        }
+        showHistoryFeedback({ phase: 'clearing', message: 'Clearing local history…' });
         const result = await api.clearLocalHistory();
-        if (!result?.ok) throw new Error(result?.error || 'DROPs could not clear local history.');
-        S.settings = await api.getSettings();
+        if (!result?.ok) {
+          showHistoryFeedback({ phase: 'error', message: result?.error || 'DROPs could not clear local history.' });
+          return;
+        }
+        Object.assign(S.settings, { recentProjects: [], lastProject: null, shareOtherProjectNames: false });
         for (const view of S.views.values()) view.el.remove();
         S.views.clear();
         S.unread?.clear();
@@ -800,11 +822,14 @@ window.SettingsUI = (() => {
         S.split = null;
         showCurrent();
         Panels.renderTasks?.();
-        shareOtherProjects.classList.remove('on');
-        syncToggleA11y(shareOtherProjects);
-        toast('Local history cleared');
-      } catch (error) { toast(error.message); }
-      finally { clearHistory.disabled = false; }
+        const projectSharing = $('#setShareOtherProjects');
+        projectSharing?.classList.remove('on');
+        if (projectSharing) syncToggleA11y(projectSharing);
+        showHistoryFeedback({ phase: 'done', message: 'Local history cleared.' });
+      } catch (error) {
+        const detail = error.message.replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
+        showHistoryFeedback({ phase: 'error', message: `Could not finish clearing local history. ${detail}` });
+      }
     };
 
     // About section utility buttons

@@ -1013,7 +1013,8 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   let followUpContext;
   let quickRequest;
   let statusModelCalls = 0;
-  const quickQuestion = 'How far along is the task?';
+  const quickQuestion = 'tests ki pass hoise';
+  const deferredQuestion = 'After this finishes, answer my queued question';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -1024,7 +1025,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
       const lastUser = user?.content || '';
-      if (lastUser === 'ki korcho') statusModelCalls++;
+      if (['ki korcho', 'ki holo'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
         return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
@@ -1038,7 +1039,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
         followUpContext = parsed.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
         return reply('Those blank lines create separate paragraphs.');
       }
-      if (lastUser.includes('Wait for the task and answer this')) return reply('The queued question was answered after the task.');
+      if (lastUser === deferredQuestion) return reply('The queued question was answered after the task.');
       mainFinished.then(() => reply('Long background task finished cleanly.'));
     });
   });
@@ -1059,10 +1060,19 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
 
+    await win.evaluate(() => SettingsUI.openSettings('privacy'));
+    await win.getByRole('button', { name: 'Clear history…', exact: true }).click();
+    await win.locator('.overlay').getByRole('button', { name: 'Clear history', exact: true }).click();
+    await win.locator('#clearHistoryStatus[data-phase="error"]').filter({ hasText: 'Wait for running tasks' }).waitFor();
+    await win.keyboard.press('Escape');
+    await win.locator('.settings-page').waitFor({ state: 'detached' });
+
     // The main provider is still held, but a plain Banglish status check is answered locally.
-    await win.fill('#input', 'ki korcho');
-    await win.keyboard.press('Enter');
-    await win.getByText('কাজ চলছে। পরের ধাপ ঠিক করছি।', { exact: true }).waitFor({ timeout: 3000 });
+    for (const [index, question] of ['ki korcho', 'ki holo'].entries()) {
+      await win.fill('#input', question);
+      await win.keyboard.press('Enter');
+      await win.locator('.inline-reply').getByText('কাজ চলছে। পরের ধাপ ঠিক করছি।', { exact: true }).nth(index).waitFor({ timeout: 3000 });
+    }
     assert.equal(statusModelCalls, 0);
     assert.equal(await win.locator('#composer.is-busy').count(), 1);
 
@@ -1106,9 +1116,9 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.click('#queueBar .q-cancel');
     await win.waitForSelector('#queueBar', { state: 'hidden', timeout: 5000 });
 
-    await win.fill('#input', 'Wait for the task and answer this?');
-    await win.keyboard.press('Control+Enter');
-    await win.locator('#queueBar .queue-item').getByText('Wait for the task and answer this?').waitFor();
+    await win.fill('#input', deferredQuestion);
+    await win.keyboard.press('Enter');
+    await win.locator('#queueBar .queue-item').getByText(deferredQuestion).waitFor();
     releaseMain();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
@@ -2055,13 +2065,23 @@ test('clear local history requires confirmation and leaves the project usable', 
   }, project);
   const clear = win.getByRole('button', { name: 'Clear history…', exact: true });
   const confirm = win.locator('.overlay').getByRole('dialog').filter({ hasText: 'Clear local history?' });
+  const feedback = win.locator('#clearHistoryStatus');
   await clear.click();
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(await feedback.textContent(), 'Cancelled. Local history was kept.');
   assert.ok((await win.evaluate(() => window.drops.listSessions())).some((entry) => entry.id === session));
   assert.ok(fs.existsSync(checkpoint));
+  const phases = await feedback.evaluateHandle((node) => {
+    const seen = [];
+    const observer = new MutationObserver(() => seen.push(node.dataset.phase));
+    observer.observe(node, { attributeFilter: ['data-phase'] });
+    return { seen, disconnect: () => observer.disconnect() };
+  });
   await clear.click();
   await confirm.getByRole('button', { name: 'Clear history', exact: true }).click();
-  await win.locator('#toast').filter({ hasText: 'Local history cleared' }).waitFor();
+  await win.locator('#clearHistoryStatus[data-phase="done"]').filter({ hasText: 'Local history cleared.' }).waitFor();
+  assert.deepEqual(await phases.evaluate(({ seen, disconnect }) => { disconnect(); return seen; }), ['clearing', 'done']);
+  await phases.dispose();
 
   const state = await win.evaluate(async () => ({
     sessions: await window.drops.listSessions(), tasks: await window.drops.taskList(), settings: await window.drops.getSettings(), active: S.current,
@@ -2079,6 +2099,10 @@ test('clear local history requires confirmation and leaves the project usable', 
   for (const file of [checkpoint, progress, lesson, `${lesson}.bak`]) assert.equal(fs.existsSync(file), false, file);
   assert.equal(fs.readFileSync(projectFile, 'utf8'), 'Project instructions');
 
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => SettingsUI.openSettings('privacy'));
+  await feedback.waitFor();
+  assert.equal(await feedback.textContent(), 'Local history cleared.');
   await win.keyboard.press('Escape');
   await win.evaluate(() => newSession());
   assert.ok(await win.evaluate(() => currentView()?.id));

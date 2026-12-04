@@ -317,6 +317,20 @@ test('implicit design requests amend the running task while questions and explic
   assert.equal(manager.queuedFor(sid)[0].task_id, queued.task.task_id);
 });
 
+test('mid-run routing distinguishes questions, revisions, and deferred work without relying on punctuation', () => {
+  const { classifyMidRunRequest } = require('../src/shared/mid-run-intent');
+  const cases = {
+    inline: ['ki holo', 'tests ki pass hoise', 'Which files did you change', 'Did you build and test?', 'Could you explain the error?', 'এটা কেন হলো'],
+    steer: ['Can you use the dark theme?', 'Please fix this spacing', 'Actually, avoid editing the config', 'এই লেআউটটা আরও ছোট করো', 'One more detail: the app is for students'],
+    queue: ['Could you build a CLI?', 'After this finishes, use the dark theme', 'এটা শেষ হলে টেস্ট চালাও', 'ki holo fix this', 'Why did it fail, then rebuild the app', 'Build a separate website'],
+  };
+  for (const [route, prompts] of Object.entries(cases)) {
+    for (const prompt of prompts) assert.equal(classifyMidRunRequest(prompt), route, prompt);
+  }
+  assert.equal(classifyMidRunRequest('What is causing this?', [{}]), 'inline');
+  assert.equal(classifyMidRunRequest('See the attached image.', [{}]), 'queue');
+});
+
 test('sending a queued question now tracks the reply separately and records an unanswered attempt', async () => {
   const sid = 'queued-question-now';
   const agent = createFakeAgent(sid);

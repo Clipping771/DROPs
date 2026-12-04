@@ -1272,7 +1272,6 @@ handle('history:clear', () => {
   agents.clear();
   releasedAllows.clear();
   store.clearSessionHistory();
-  store.clearProjectHistory();
   return { ok: true };
 });
 handle('session:list', () => store.listSessions());
