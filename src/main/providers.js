@@ -5,6 +5,7 @@
 const gemini = require('./gemini');
 const ollama = require('./ollama');
 const oai = require('./oai');
+const { timeoutPolicy, createStreamWatchdog, sdkTransport, isRemote, transportFailureCode, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS } = require('./provider-timeout');
 
 // The Anthropic SDK is large (~0.7 s to load). It is required on first use, so app start-up does not pay
 // for it unless a Claude model is actually called.
@@ -288,7 +289,10 @@ const contextWindow = (model, settings = {}) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
   const prov = providerOf(model);
-  if (prov === 'ollama') return ollama.effectiveCtx(model, settings?.ollamaCtx || 16384);
+  if (prov === 'ollama') {
+    const requested = settings?.ollamaCtx || 16384;
+    return isRemote(settings.ollamaUrl) ? requested : ollama.effectiveCtx(model, requested);
+  }
   if (prov === 'anthropic') return CLAUDE[model]?.ctx || 200_000;
   if (prov === 'gemini') return 1_000_000;
   const bare = raw.replace(/^(?:oai|openai):/, '').toLowerCase();
@@ -345,92 +349,20 @@ function anthropicMessages(messages) {
   });
 }
 
-function anthropicClient(deps) {
+function anthropicClient(deps, timeouts) {
   const key = deps.getApiKey();
   if (!key) throw Object.assign(new Error('No Anthropic API key set. Open Settings and add one, or pick a Gemini model.'), { needsKey: true });
   const AnthropicCtor = /** @type {any} */ (anthropicSdk()).default || /** @type {any} */ (anthropicSdk());
-  return new AnthropicCtor({ apiKey: key, maxRetries: 0 });
+  return new AnthropicCtor({ apiKey: key, maxRetries: 0, timeout: timeouts.requestTimeoutMs, ...sdkTransport(timeouts) });
 }
 
-const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 60_000;
-const DEFAULT_STREAM_STALL_MS = 45_000;
 const DEFAULT_RETRY_BUDGET_MS = 30_000;
 
-/**
- * Creates a unified stream-stall watchdog that enforces both a first-token timeout
- * and an inter-chunk stall timeout, while linking to the caller's AbortSignal.
- * @param {{ signal?: AbortSignal, firstTokenTimeoutMs?: number, streamStallMs?: number }} [opts]
- */
-function createStreamWatchdog(opts = {}) {
-  const firstTokenMs = Math.max(50, Number(opts.firstTokenTimeoutMs) || DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
-  const stallMs = Math.max(50, Number(opts.streamStallMs) || DEFAULT_STREAM_STALL_MS);
-  const ac = new AbortController();
-  const parent = opts.signal;
-  let stalled = false;
-  /** @type {'first-token' | 'inter-chunk'} */
-  let phase = 'first-token';
-  /** @type {any} */
-  let timer = null;
-
-  const onParentAbort = () => {
-    clearTimeout(timer);
-    ac.abort();
-  };
-  if (parent?.aborted) {
-    ac.abort();
-  } else {
-    parent?.addEventListener?.('abort', onParentAbort, { once: true });
-    timer = setTimeout(() => {
-      stalled = true;
-      ac.abort();
-    }, firstTokenMs);
-  }
-
-  const onChunk = () => {
-    if (stalled || ac.signal.aborted) return;
-    phase = 'inter-chunk';
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      stalled = true;
-      ac.abort();
-    }, stallMs);
-  };
-
-  const toError = (model = '') => {
-    const ms = phase === 'first-token' ? firstTokenMs : stallMs;
-    const sec = Math.max(1, Math.round(ms / 1000));
-    const detail = phase === 'first-token'
-      ? `no first token within ${sec}s`
-      : `stream stalled for ${sec}s`;
-    const prefix = model ? `Provider ${model}` : 'Provider';
-    return Object.assign(new Error(`${prefix} timed out (${detail}).`), {
-      status: 408,
-      code: 'ESTREAMSTALL',
-      stalled: true,
-      phase,
-      partialStream: false,
-    });
-  };
-
-  const cleanup = () => {
-    clearTimeout(timer);
-    parent?.removeEventListener?.('abort', onParentAbort);
-  };
-
-  return {
-    get signal() { return ac.signal; },
-    get stalled() { return stalled && !parent?.aborted; },
-    get phase() { return phase; },
-    onChunk,
-    toError,
-    cleanup,
-  };
-}
-
-async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
+async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, onModel, observe = undefined, _client }) {
   const m = CLAUDE[model];
-  const client = _client || anthropicClient(deps);
   const st = deps?.getSettings?.() || {};
+  const plan = timeouts || timeoutPolicy({ provider: 'anthropic', model, settings: st, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
+  const client = _client || anthropicClient(deps, plan);
   let emitted = false;
   const emit = (t, p) => {
     if (/delta|block-start/.test(t)) emitted = true;
@@ -451,17 +383,15 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       ...(m && !state.compat ? { cache_control: { type: 'ephemeral' }, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
     };
     if (!toolList.length) delete p.tools;
-    const watchdog = createStreamWatchdog({
-      signal,
-      firstTokenTimeoutMs: firstTokenTimeoutMs ?? st.firstTokenTimeoutMs ?? st.streamStallMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
-      streamStallMs: streamStallMs ?? st.streamStallMs ?? DEFAULT_STREAM_STALL_MS,
-    });
+    const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
     try {
-      const stream = client.beta.messages.stream(p, { signal: watchdog.signal });
+      const stream = client.beta.messages.stream(p, { signal: watchdog.signal, timeout: plan.requestTimeoutMs });
       for await (const ev of stream) {
-        watchdog.onChunk();
+        if (ev.type === 'message_start') watchdog.onHeaders();
+        if (ev.type === 'content_block_delta' && (ev.delta?.text || ev.delta?.thinking || ev.delta?.partial_json)) watchdog.onChunk();
+        if (ev.type === 'content_block_start' && (ev.content_block?.text || ev.content_block?.thinking || ['tool_use', 'server_tool_use', 'web_search_tool_result', 'web_fetch_tool_result'].includes(ev.content_block?.type))) watchdog.onChunk();
         if (ev.type === 'message_start' && ev.message?.model) {
-          onModel?.({ model, reportedModel: ev.message.model, phase: 'streaming' });
+          onModel?.({ model, reportedModel: ev.message.model, phase: 'waiting' });
         } else if (ev.type === 'content_block_start') {
           const b = ev.content_block;
           if (b.type === 'fallback' && b.to?.model) onModel?.({ model, reportedModel: b.to.model, phase: 'streaming' });
@@ -476,6 +406,8 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
         } else if (ev.type === 'content_block_stop') emit('block-stop', { index: ev.index });
       }
       const msg = await stream.finalMessage();
+      watchdog.signal.throwIfAborted();
+      watchdog.complete({ cachedInputTokens: msg.usage?.cache_read_input_tokens });
       for (const b of msg.content) if (b.type === 'fallback') emit('notice', { message: `${b.from?.model} declined; continued on ${b.to?.model}.` });
       return { content: msg.content, model, reportedModel: msg.content.filter((b) => b.type === 'fallback').at(-1)?.to?.model || msg.model, stop_reason: msg.stop_reason, stop_details: msg.stop_details, usage: msg.usage || {} };
     } catch (err) {
@@ -485,7 +417,8 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
         throw se;
       }
       if (emitted && err && typeof err === 'object') err.partialStream = true;
-      if (!signal?.aborted && !emitted && err instanceof anthropicSdk().BadRequestError && !state.compat) {
+      const compatibilityIssue = /\b(?:cache_control|eager_input_streaming|output_config|adaptive thinking|server.side.fallback|web_search|web_fetch)\b/i.test(err?.message || '');
+      if (!signal?.aborted && !emitted && compatibilityIssue && err instanceof anthropicSdk().BadRequestError && !state.compat) {
         state.compat = true;
         emit('notice', { message: 'The API rejected an advanced option; retrying in compatibility mode.' });
         continue;
@@ -504,7 +437,7 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
 const exhaustedUntil = new Map();
 const modelHealth = new Map(); // model -> { calls, successes, failures, outages, totalLatencyMs, consecutiveFailures, lastStatus, lastErrorAt, lastOkAt }
 
-function recordModelHealth(model, { ok = false, latencyMs = 0, err = null } = {}) {
+function recordModelHealth(model, { ok = false, latencyMs = 0, err = null, metrics = null } = {}) {
   if (!model) return;
   const cur = modelHealth.get(model) || {
     calls: 0, successes: 0, failures: 0, outages: 0, totalLatencyMs: 0,
@@ -517,12 +450,20 @@ function recordModelHealth(model, { ok = false, latencyMs = 0, err = null } = {}
     cur.consecutiveFailures = 0;
     cur.lastStatus = 200;
     cur.lastOkAt = Date.now();
+    if (metrics) {
+      cur.telemetry ||= {};
+      for (const [key, value] of Object.entries(metrics)) {
+        if (Number.isFinite(value) && value >= 0) cur.telemetry[key] = cur.telemetry[key] === undefined
+          ? value : Math.round((cur.telemetry[key] * 0.75 + value * 0.25) * 10) / 10;
+      }
+    }
   } else {
     cur.failures++;
     cur.consecutiveFailures++;
     cur.lastStatus = err?.status ?? null;
     cur.lastErrorAt = Date.now();
-    if (isCapacityError(err)) cur.outages++;
+    cur.lastFailure = failureKind(err);
+    if (isCapacityError(err) && err?.code !== 'ESTREAMSTALL') cur.outages++;
   }
   modelHealth.set(model, cur);
   if (modelHealth.size > 100) modelHealth.delete(modelHealth.keys().next().value);
@@ -541,9 +482,23 @@ function getProviderHealthSummary() {
   }
   return out;
 }
+function failureKind(error) {
+  const message = String(error?.message || '');
+  if (error?.code === 'ESTREAMSTALL') return error.phase || 'timeout';
+  if (transportFailureCode(error) === 'UND_ERR_CONNECT_TIMEOUT') return 'connection';
+  if (error?.needsKey || [401, 403].includes(error?.status)) return 'authentication';
+  if (/context.{0,24}(length|limit|window|overflow)|too many tokens/i.test(message)) return 'context-overflow';
+  if (error?.status === 429) return 'rate-limit';
+  if ([520, 521, 522, 523, 524, 525, 526, 530].includes(error?.status)) return 'gateway-or-tunnel';
+  if ([500, 502, 503, 504, 529].includes(error?.status)) return 'overload-or-outage';
+  if (error?.status === 0 || /ECONN|ENOTFOUND|EAI_AGAIN|socket|network|fetch failed/i.test(message)) return 'network';
+  return 'request-rejected';
+}
+
 function isCapacityError(e) {
   const msg = String(e?.message || e);
-  return [0, 402, 408, 429, 500, 502, 503, 504, 529].includes(e?.status)
+  if (['authentication', 'context-overflow'].includes(failureKind(e))) return false;
+  return [0, 402, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530].includes(e?.status)
     || e?.code === 'ESTREAMSTALL'
     || /quota|rate.?limit|credits?|overloaded|busy|unavailable|cannot reach|ECONNREFUSED|timed? ?out|no response|stream stalled/i.test(msg);
 }
@@ -568,7 +523,8 @@ function retryAfterMs(e) {
 function isTransientError(e) {
   const msg = String(e?.message || e);
   if (/quota|daily|per.?day|credits?|billing|api.?key|unauthori[sz]ed|invalid|too many requests|persistent/i.test(msg) || [400, 401, 402, 403, 404].includes(e?.status)) return false;
-  return [408, 429, 500, 502, 503, 504, 529].includes(e?.status)
+  return ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'ECONNRESET', 'EAI_AGAIN', 'EINCOMPLETESTREAM'].includes(transportFailureCode(e))
+    || [408, 429, 500, 502, 503, 504, 520, 522, 523, 524, 529].includes(e?.status)
     || e?.code === 'ESTREAMSTALL'
     || /overloaded|temporarily|try again|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network|terminated|timed? ?out|no response|stream stalled/i.test(msg);
 }
@@ -593,7 +549,7 @@ async function callWithRetry(opts) {
   const explicitDelays = Array.isArray(opts.retryDelays);
   const delays = explicitDelays ? opts.retryDelays : RETRY_DELAYS;
   const budgetMs = Math.max(0, Number(opts.maxRetryBudgetMs ?? st.retryBudgetMs ?? DEFAULT_RETRY_BUDGET_MS));
-  const startedAt = Date.now();
+  const startedAt = opts.retryStartedAt ?? Date.now();
   const callFn = opts._callOne || callOne;
 
   for (let attempt = 0; ; attempt++) {
@@ -627,8 +583,14 @@ async function callWithRetry(opts) {
     };
     try {
       if (!opts.signal?.aborted) opts.onModel?.({ model: opts.model, phase: 'requesting' });
-      const res = await callFn({ ...opts, signal: loopAc.signal, emit });
-      recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart });
+      loopAc.signal.throwIfAborted();
+      let metrics;
+      const res = await callFn({ ...opts, signal: loopAc.signal, emit, observe: (snapshot) => { metrics = snapshot; } });
+      loopAc.signal.throwIfAborted();
+      if (metrics && metrics.generationTokensPerSecond === undefined && res.usage?.output_tokens && metrics.generationMs >= 100) {
+        metrics.generationTokensPerSecond = res.usage.output_tokens * 1000 / metrics.generationMs;
+      }
+      recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart, metrics });
       return res;
     } catch (e) {
       if (loopHit && !opts.signal?.aborted) {
@@ -640,6 +602,7 @@ async function callWithRetry(opts) {
           usage: {},
         };
       }
+      if (opts.signal?.aborted) throw opts.signal.reason || e;
       recordModelHealth(opts.model, { ok: false, latencyMs: Date.now() - attemptStart, err: e });
       if (streamed && e && typeof e === 'object') e.partialStream = true;
       const elapsed = Date.now() - startedAt;
@@ -676,20 +639,21 @@ async function callModel(opts) {
     : [];
   const fallbacks = [...new Set([...(st.fallbackModels || []), ...fusionFallbacks])].filter((m) => m && m !== opts.model);
   if (!fallbacks.length) return callWithRetry(opts);
-  const chain = [opts.model, ...fallbacks];
+  const chain = [opts.model, ...fallbacks].filter((model) => (exhaustedUntil.get(model) || 0) <= Date.now()).slice(0, 3);
+  if (!chain.length) chain.push(opts.model);
+  const retryStartedAt = Date.now();
   let lastErr;
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i], last = i === chain.length - 1;
-    if (!last && (exhaustedUntil.get(model) || 0) > Date.now()) continue;
     try {
-      const res = await callWithRetry({ ...opts, model });
+      const res = await callWithRetry({ ...opts, model, retryStartedAt });
       if (!res.model) res.model = model;
       return res;
     } catch (e) {
       // Never fall back after partial content or tool_use blocks were already streamed to the caller
       if (opts.signal?.aborted || e?.partialStream || !isCapacityError(e) || last) throw e;
       lastErr = e;
-      exhaustedUntil.set(model, Date.now() + cooldownMs(e));
+      if (e?.code !== 'ESTREAMSTALL') exhaustedUntil.set(model, Date.now() + cooldownMs(e));
       opts.emit?.('notice', { message: `${model}: ${String(e.message).split('\n')[0].slice(0, 120)} — falling back to ${chain[i + 1]}.` });
     }
   }
@@ -702,7 +666,14 @@ async function callOne(opts) {
     throw Object.assign(new Error(`Cost budget cannot be enforced because pricing for ${opts.model} is unknown.`), { status: 400 });
   }
   // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
-  const innerRetryBudgetMs = opts._allowInnerRetry ? (opts.maxRetryBudgetMs ?? st.retryBudgetMs) : 0;
+  const transport = providerOf(opts.model);
+  const provider = transport === 'oai' ? oai.providerId(opts.model) : transport;
+  const baseURL = transport === 'oai' ? oai.endpoint(provider, st, () => null).baseURL
+    : transport === 'ollama' ? (st.ollamaUrl || 'http://localhost:11434') : '';
+  const timeouts = timeoutPolicy({ provider, model: opts.model, baseURL, settings: st, overrides: opts,
+    history: getModelHealth(opts.model)?.telemetry, system: opts.system, messages: opts.messages, maxOutputTokens: opts.maxOutputTokens });
+  opts = { ...opts, timeouts };
+  const innerRetryBudgetMs = 0;
   if (providerOf(opts.model) === 'oai') {
     const chatOnly = opts.deps.getModelCapabilities?.(opts.model)?.tools === false;
     return oai.streamTurn({
@@ -710,8 +681,6 @@ async function callOne(opts) {
       ...(chatOnly ? { tools: [], system: `${opts.system}\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.` } : {}),
       settings: st,
       getKey: (id) => opts.deps.getProviderKey?.(id),
-      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
-      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
       maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
@@ -719,10 +688,8 @@ async function callOne(opts) {
     return ollama.streamTurn({
       ...opts,
       baseUrl: (st.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, ''),
-      numCtx: ollama.effectiveCtx(opts.model, st.ollamaCtx || 16384),
+      numCtx: contextWindow(opts.model, st),
       effort: opts.effort,
-      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
-      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
     });
   }
   if (providerOf(opts.model) === 'gemini') {
@@ -732,8 +699,6 @@ async function callOne(opts) {
       ...opts,
       apiKey,
       getApiVersion: (model) => opts.deps.getModelCapabilities?.(model)?.apiVersion,
-      firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
-      streamStallMs: opts.streamStallMs ?? st.streamStallMs,
       maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
@@ -754,7 +719,9 @@ async function complete({ model, system, prompt, deps, signal = new AbortControl
 }
 
 function friendlyError(err, model) {
-  let msg = err?.message || String(err);
+  const msg = err?.message || String(err);
+  if (err?.code === 'ESTREAMSTALL') return { message: msg };
+  if (transportFailureCode(err) === 'UND_ERR_CONNECT_TIMEOUT') return { message: 'Timed out connecting to the provider.' };
   if (providerOf(model) === 'oai') { const f = oai.friendly(err, model); if (f) return f; }
   if (providerOf(model) === 'ollama') { const f = ollama.friendly(err, model); if (f) return f; }
   if (err instanceof anthropicSdk().AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };

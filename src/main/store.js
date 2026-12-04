@@ -14,6 +14,8 @@ const settingsFile = () => path.join(dir(), 'settings.json');
 const modelStatsFile = () => path.join(dir(), 'model-stats.json');
 
 const DEFAULTS = {
+  providerTimeouts: {},
+  toolTimeoutSeconds: 0,
   defaultModel: 'claude-opus-5-5',
   effort: 'high',
   mode: 'ask',
@@ -563,6 +565,8 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
         throw new Error(`Setting "${k}" must be a non-negative finite number.`);
       }
     }
+    if (rest.providerTimeouts !== undefined) require('./provider-timeout').validateTimeoutOverrides(rest.providerTimeouts);
+    if (rest.toolTimeoutSeconds > 600) throw new Error('Tool timeout cannot exceed 600 seconds.');
     if (rest.mcpServers !== undefined) validateMcpServers(rest.mcpServers);
     if (rest.maxSteps !== undefined && rest.maxSteps > 2000) {
       throw new Error('maxSteps cannot exceed 2000.');

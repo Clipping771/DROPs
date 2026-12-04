@@ -5,6 +5,8 @@
 let _openaiPkg;
 function openaiSdk() { if (!_openaiPkg) { _openaiPkg = require('openai'); } return _openaiPkg.default || _openaiPkg; }
 const { parseToolJson, extractTextToolCalls } = require('./ollama');
+const { withLiveContext } = require('./provider-context');
+const { timeoutPolicy, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
 
 const PROVIDERS = {
   openai: { label: 'OpenAI', baseURL: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyUrl: 'https://platform.openai.com/api-keys', reasoning: true },
@@ -43,13 +45,13 @@ function endpoint(pid, settings, getKey) {
   return { baseURL, apiKey, headers: p.headers };
 }
 
-function client(pid, settings, getKey) {
+function client(pid, settings, getKey, timeouts) {
   const p = resolveProvider(pid, settings);
   const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
   if (!baseURL) throw Object.assign(new Error('Set the base URL for the custom endpoint in Settings → Providers.'), { needsKey: true });
   if (!apiKey) throw Object.assign(new Error(`No ${p?.label || 'Provider'} API key. Add it in Settings → Providers.`), { needsKey: true });
   const OpenAICtor = /** @type {any} */ (openaiSdk());
-  return new OpenAICtor({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0, timeout: 10 * 60 * 1000 });
+  return new OpenAICtor({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0, timeout: timeouts.requestTimeoutMs, ...sdkTransport(timeouts) });
 }
 
 // Keep every entry visible. Models with a known non-chat output remain catalog-only.
@@ -153,9 +155,9 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
+async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, stableSystem = undefined, liveContext = undefined, onModel, observe = undefined, _client }) {
+  const prompt = withLiveContext(system, messages, stableSystem, liveContext);
   const pid = providerId(model);
-  const c = _client || client(pid, settings, getKey);
   let emitted = false;
   const emit = (t, p) => {
     if (/delta|block-start/.test(t)) emitted = true;
@@ -163,7 +165,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   };
   /** @type {any} */
   const params = {
-    model: bare(model), stream: true, messages: toMessages(system, messages),
+    model: bare(model), stream: true, messages: toMessages(prompt.system, prompt.messages),
     ...(maxOutputTokens ? { max_completion_tokens: maxOutputTokens } : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
   };
@@ -173,38 +175,16 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
     params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
   }
 
-  const stallMs = Math.max(50, Number(streamStallMs ?? settings?.streamStallMs) || 45_000);
-  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? settings?.firstTokenTimeoutMs ?? settings?.streamStallMs) || stallMs);
-  const reqCtrl = new AbortController();
-  const onParentAbort = () => reqCtrl.abort();
-  if (signal?.aborted) reqCtrl.abort();
-  else signal?.addEventListener?.('abort', onParentAbort, { once: true });
-  let stalled = false;
-  let phase = 'first-token';
-  let stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, firstMs);
-  const bumpStall = () => {
-    phase = 'inter-chunk';
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs);
-  };
-  const makeStallErr = () => {
-    const ms = phase === 'first-token' ? firstMs : stallMs;
-    const detail = phase === 'first-token'
-      ? `no response for ${Math.max(1, Math.round(ms / 1000))}s`
-      : `stream stalled for ${Math.max(1, Math.round(ms / 1000))}s`;
-    return Object.assign(new Error(`Provider timed out (${detail}).`), {
-      status: 408,
-      code: 'ESTREAMSTALL',
-      stalled: true,
-      phase,
-      ...(emitted ? { partialStream: true } : {}),
-    });
-  };
+  const plan = timeouts || timeoutPolicy({ provider: pid, model, baseURL: endpoint(pid, settings, () => null).baseURL,
+    settings, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
+  const c = _client || client(pid, settings, getKey, plan);
+  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
+  const requestOpts = { signal: watchdog.signal, timeout: plan.requestTimeoutMs };
 
   try {
     let stream;
-    try { stream = await c.chat.completions.create(params, { signal: reqCtrl.signal }); } catch (e) {
-      if (stalled && !signal?.aborted) throw makeStallErr();
+    try { stream = await c.chat.completions.create(params, requestOpts); } catch (e) {
+      if (watchdog.stalled) throw watchdog.toError(model);
       // Some compatible APIs reject optional fields: retry once without them.
       if (e?.status === 400 && (params.stream_options || params.reasoning_effort) && !signal?.aborted) {
         const msg = String(e?.message || '');
@@ -219,21 +199,20 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         };
         if (compat[pid].noUsage) delete params.stream_options;
         if (compat[pid].noEffort) delete params.reasoning_effort;
-        bumpStall();
-        stream = await c.chat.completions.create(params, { signal: reqCtrl.signal });
+        stream = await c.chat.completions.create(params, requestOpts);
       } else throw e;
     }
 
+    watchdog.onHeaders();
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, finish = null;
     let reportedModel;
     const calls = new Map(); // index -> { id, name, args, blockIndex }
     try {
       for await (const chunk of stream) {
-        bumpStall();
         if (chunk.model && chunk.model !== reportedModel) {
           reportedModel = chunk.model;
-          onModel?.({ model, reportedModel, phase: 'streaming' });
+          onModel?.({ model, reportedModel, phase: emitted ? 'streaming' : 'waiting' });
         }
         if (chunk.usage) usage = chunk.usage;
         const ch = chunk.choices?.[0];
@@ -241,16 +220,18 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         if (ch.finish_reason) finish = ch.finish_reason;
         const d = ch.delta || {};
         const reasoning = d.reasoning_content ?? d.reasoning;
+        if (reasoning || d.content || d.refusal || d.tool_calls?.some((call) => call.id || call.function?.name || call.function?.arguments)) watchdog.onChunk();
         if (typeof reasoning === 'string' && reasoning) {
           if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
           content[thinkIdx].thinking += reasoning; emit('thinking-delta', { index: thinkIdx, text: reasoning });
         }
-        if (d.content) {
+        const text = typeof d.content === 'string' ? d.content : d.refusal;
+        if (text) {
           if (textIdx < 0) {
             if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
             content.push({ type: 'text', text: '' }); textIdx = content.length - 1; emit('block-start', { index: textIdx, blockType: 'text' });
           }
-          content[textIdx].text += d.content; emit('text-delta', { index: textIdx, text: d.content });
+          content[textIdx].text += text; emit('text-delta', { index: textIdx, text });
         }
         for (const tc of d.tool_calls || []) {
           const key = tc.index ?? calls.size;
@@ -266,10 +247,11 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         }
       }
     } catch (e) {
-      if (stalled && !signal?.aborted) throw makeStallErr();
       if (emitted && e && typeof e === 'object') e.partialStream = true;
       throw e;
     }
+    watchdog.signal.throwIfAborted();
+    if (!finish && (calls.size || !content.length || content.some((b) => b.type === 'text' && b.text.includes('<tool_call>')))) throw Object.assign(new Error('Provider stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM' });
     if (textIdx >= 0) emit('block-stop', { index: textIdx }); else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
     for (const c2 of calls.values()) {
       const b = content[c2.blockIndex];
@@ -294,9 +276,10 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       }
     }
     const hasTools = content.some((b) => b.type === 'tool_use');
+    watchdog.complete({ cachedInputTokens: usage.prompt_tokens_details?.cached_tokens });
     return {
       content: content.filter((b) => !(b.type === 'text' && !b.text)), model, reportedModel,
-      stop_reason: hasTools ? 'tool_use' : finish === 'length' ? 'max_tokens' : finish === 'content_filter' ? 'refusal' : 'end_turn',
+      stop_reason: finish === 'length' ? 'max_tokens' : finish === 'content_filter' ? 'refusal' : hasTools ? 'tool_use' : 'end_turn',
       usage: {
         input_tokens: (usage.prompt_tokens || 0) - (usage.prompt_tokens_details?.cached_tokens || 0),
         cache_read_input_tokens: usage.prompt_tokens_details?.cached_tokens || 0,
@@ -304,10 +287,12 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         ...(typeof usage.cost === 'number' ? { cost: usage.cost } : {}),
       },
     };
-  } finally {
-    clearTimeout(stallTimer);
-    signal?.removeEventListener?.('abort', onParentAbort);
-  }
+  } catch (err) {
+    const error = watchdog.stalled ? watchdog.toError(model) : err;
+    if (emitted && error && typeof error === 'object') error.partialStream = true;
+    throw error;
+  } finally { watchdog.cleanup(); }
+
 }
 
 // Rate limits and overloads are normal on free and low-tier keys (OpenRouter free models allow about

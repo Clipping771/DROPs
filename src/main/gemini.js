@@ -103,7 +103,7 @@ const FINISH_REFUSAL = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SP
 
 // Models tried, in order, when the chosen one is overloaded, over quota or retired.
 const FALLBACKS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
-const FIRST_CHUNK_TIMEOUT = 60_000;
+const { timeoutPolicy, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
 
 class Unavailable extends Error {
   /** @param {string} [message] */
@@ -165,7 +165,12 @@ function markStallCooldown(model, ttlMs = STALL_COOLDOWN_MS, now = Date.now()) {
 // Streams one turn, falling back to another model if the first can't serve it.
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
   const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
-  let chain = budgetMs === 0 ? [opts.model] : [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
+  if (budgetMs === 0) {
+    const res = await once({ ...opts, apiVersion: opts.getApiVersion?.(opts.model) || 'v1beta' });
+    res.model = opts.model;
+    return res;
+  }
+  let chain = [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
   if (once === streamOnce) {
     const fresh = chain.filter((m) => !isDailyExhausted(m) && !isStallCooledDown(m));
     if (!fresh.length) {
@@ -204,42 +209,29 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });
 }
 
-async function streamOnce({ apiKey, apiVersion = 'v1beta', model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
-  // One quick retry, then fall back to another model instead of the SDK's long backoff.
-  const ai = _client || GoogleGenAI({ apiKey, apiVersion, vertexai: false, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
-  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
-  const stallMs = Math.max(50, Number(streamStallMs) || FIRST_CHUNK_TIMEOUT);
-  // Our own controller: aborts on user stop, or if no data arrives in time.
-  const ac = new AbortController();
-  const onAbort = () => ac.abort();
-  if (signal?.aborted) ac.abort();
-  else signal?.addEventListener?.('abort', onAbort, { once: true });
-  let timedOut = false;
-  /** @type {'first-token' | 'inter-chunk'} */
-  let phase = 'first-token';
-  let timer = setTimeout(() => { timedOut = true; ac.abort(); }, firstMs);
-  const resetTimer = () => {
-    phase = 'inter-chunk';
-    clearTimeout(timer);
-    timer = setTimeout(() => { timedOut = true; ac.abort(); }, stallMs);
-  };
-  const cleanup = () => { clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); };
+async function streamOnce({ apiKey, apiVersion = 'v1beta', model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, onModel, observe = undefined, _client }) {
+  const plan = timeouts || timeoutPolicy({ provider: 'gemini', model, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
+  const transport = _client ? null : sdkTransport(plan);
+  // The provider orchestrator owns retry, including Retry-After.
+  const ai = _client || GoogleGenAI({ apiKey, apiVersion, vertexai: false, httpOptions: {
+    retryOptions: { attempts: 1 },
+    ...(transport?.fetch ? { fetch: (url, init) => transport.fetch(url, { ...init, ...transport.fetchOptions }) } : {}),
+  } });
+  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
   const unavailable = (e) => {
     const st = e?.status ?? e?.code;
     const msg = String(e?.message || '');
     const wrap = (reason, extra = {}) => {
       const u = new Unavailable(reason);
+      u.status = e?.status;
+      Object.assign(u, { headers: e?.headers || e?.response?.headers });
       Object.assign(u, extra);
       if (e?.emitted) { u.emitted = true; u.partialStream = true; }
       return u;
     };
-    if (timedOut && !signal?.aborted) {
-      const ms = phase === 'first-token' ? firstMs : stallMs;
-      const sec = Math.max(1, Math.round(ms / 1000));
-      return wrap(
-        phase === 'first-token' ? `no response in ${sec}s` : `stream stalled for ${sec}s`,
-        { status: 408, code: 'ESTREAMSTALL', stalled: true, phase },
-      );
+    if (watchdog.stalled) {
+      const timeout = watchdog.toError(model);
+      return wrap(timeout.message, { status: timeout.status, code: timeout.code, stalled: true, phase: timeout.phase });
     }
     if (st === 503 || st === 500 || st === 502 || /"code":\s*50[023]|"status":\s*"UNAVAILABLE"|overloaded|high demand/i.test(msg)) return wrap('overloaded');
     if (st === 429 || /"code":\s*429|"status":\s*"RESOURCE_EXHAUSTED"|quota/i.test(msg)) {
@@ -271,18 +263,22 @@ async function streamOnce({ apiKey, apiVersion = 'v1beta', model, system, messag
         ...(!gemma && tools.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.input_schema })) }] } : {}),
         ...(/^gemini-(?:2\.5|[3-9])/.test(model) ? { thinkingConfig: thinkingConfig(model, effort) } : {}),
         maxOutputTokens: Math.min(65536, maxOutputTokens),
-        abortSignal: ac.signal,
+        abortSignal: watchdog.signal,
       },
     });
-  } catch (e) { cleanup(); throw unavailable(e) || e; }
+  } catch (e) { watchdog.cleanup(); throw unavailable(e) || e; }
 
   try {
-    return await consume(stream, emit, resetTimer, (reportedModel) => onModel?.({ model, reportedModel, phase: 'streaming' }));
+    watchdog.onHeaders();
+    const result = await consume(stream, emit, watchdog.onChunk, (reportedModel) => onModel?.({ model, reportedModel, phase: 'waiting' }));
+    watchdog.signal.throwIfAborted();
+    watchdog.complete({ cachedInputTokens: result.cachedInputTokens });
+    return result;
   } catch (e) {
     const u = unavailable(e);
     if (u) throw u;
     throw e;
-  } finally { cleanup(); }
+  } finally { watchdog.cleanup(); }
 }
 
 // emit(type, payload) mirrors the Anthropic stream events the UI understands.
@@ -309,7 +305,6 @@ async function consume(stream, emit, onFirstChunk, onModelVersion) {
   let reportedModel;
   try {
     for await (const chunk of stream) {
-      onFirstChunk();
       if (chunk.modelVersion && chunk.modelVersion !== reportedModel) {
         reportedModel = chunk.modelVersion;
         onModelVersion(reportedModel);
@@ -324,6 +319,7 @@ async function consume(stream, emit, onFirstChunk, onModelVersion) {
     if (!cand) return;
     if (cand.finishReason) finish = cand.finishReason;
     for (const p of cand.content?.parts || []) {
+      if (p.functionCall || p.text) onFirstChunk();
       pushRaw(p);
       if (p.functionCall) {
         closeCur();
@@ -352,17 +348,18 @@ async function consume(stream, emit, onFirstChunk, onModelVersion) {
   closeCur();
 
   const hasTools = content.some((b) => b.type === 'tool_use');
+  if (!blocked && !finish && (hasTools || !content.length)) throw Object.assign(new Error('Gemini stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM', partialStream: emitted });
   let stop_reason = 'end_turn';
   let stop_details = null;
   if (blocked || FINISH_REFUSAL.has(finish)) { stop_reason = 'refusal'; stop_details = { category: (blocked || finish).toLowerCase() }; }
-  else if (hasTools) stop_reason = 'tool_use';
   else if (finish === 'MAX_TOKENS') stop_reason = 'max_tokens';
-  else if (finish === 'MALFORMED_FUNCTION_CALL') throw new Error('Gemini produced a malformed function call (json)');
+  else if (finish === 'MALFORMED_FUNCTION_CALL') throw Object.assign(new Error('Gemini produced a malformed function call (json)'), { code: 'ETOOLJSON' });
+  else if (hasTools) stop_reason = 'tool_use';
 
   const cached = usage?.cachedContentTokenCount || 0;
   return {
     content: content.filter((b) => !(b.type === 'text' && !b.text)),
-    raw, reportedModel,
+    raw, reportedModel, cachedInputTokens: usage?.cachedContentTokenCount,
     stop_reason,
     stop_details,
     usage: {

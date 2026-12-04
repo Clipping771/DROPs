@@ -2999,7 +2999,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           : isPlanning
             ? 'Planning'
             : working
-              ? singlePhase === 'requesting' ? 'Connecting' : singlePhase === 'retrying' ? 'Retrying' : 'Working'
+              ? ({ requesting: 'Connecting', waiting: 'Waiting for model', retrying: 'Retrying' }[singlePhase] || 'Working')
               : v.lastAborted
                 ? 'Stopped'
                 : v.lastError
@@ -3022,7 +3022,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
             const source = request.reportedModel ? `Provider reported ${name}` : `Requested ${name}`;
             const route = request.reportedModel && name !== request.model ? ` (requested ${request.model})` : '';
             const phase = request.phase === 'ended' ? (request.completed ? 'Last completed' : 'Last attempt')
-              : ({ requesting: 'Connecting', streaming: 'Responding', retrying: 'Waiting to retry' }[request.phase] || 'Working');
+              : ({ requesting: 'Connecting', waiting: 'Waiting for model', streaming: 'Responding', retrying: 'Waiting to retry' }[request.phase] || 'Working');
             return `${request.activity} · ${phase} · ${source}${route}`;
           });
           indicator.title = details.join('\n');

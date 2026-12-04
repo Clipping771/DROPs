@@ -1,6 +1,8 @@
 // Ollama provider: local models, fully offline. Uses Ollama's native /api/chat (NDJSON streaming).
 const crypto = require('crypto');
 const os = require('os');
+const { withLiveContext } = require('./provider-context');
+const { timeoutPolicy, createStreamWatchdog, isRemote } = require('./provider-timeout');
 
 const isOllama = (model) => typeof model === 'string' && model.startsWith('ollama:');
 const bare = (model) => String(model || '').replace(/^ollama:/, '');
@@ -194,55 +196,59 @@ function toMessages(system, messages) {
 // POST with no idle timeout. Node's fetch (undici) aborts a response body that stays silent for 300 s
 // ("terminated"); Ollama sends a tool call only once it is fully generated, which on a slow local model
 // can take far longer. node:http has no such timeout; the caller's AbortSignal still cancels the request.
-function postNoTimeout(url, payload, signal) {
+function postNoTimeout(url, payload, watchdog) {
   const u = new URL(url);
   const lib = u.protocol === 'https:' ? require('node:https') : require('node:http');
   return new Promise((resolve, reject) => {
-    const req = lib.request(u, { method: 'POST', headers: { 'content-type': 'application/json' }, signal }, (res) => {
+    const req = lib.request(u, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }, signal: watchdog.signal }, (res) => {
+      watchdog.onHeaders();
       resolve({
         ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res,
         text: async () => { let t = ''; for await (const c of res) t += c; return t; },
       });
+    });
+    watchdog.onConnectStart();
+    req.on('socket', (socket) => {
+      if (!socket.connecting && (u.protocol !== 'https:' || /** @type {import("node:tls").TLSSocket} */ (socket).authorized || req.reusedSocket)) watchdog.onConnected();
+      else socket.once(u.protocol === 'https:' ? 'secureConnect' : 'connect', watchdog.onConnected);
     });
     req.on('error', reject);
     req.end(payload);
   });
 }
 
-async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, onModel }) {
+async function* readNDJSON(body) {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let newline;
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) yield JSON.parse(line);
+    }
+    if (buffer.length > 16 * 1024 * 1024) throw new Error('Ollama stream record exceeds 16 MiB.');
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) yield JSON.parse(buffer.trim());
+}
+
+async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, stableSystem = undefined, liveContext = undefined, onModel, observe = undefined }) {
+  const prompt = withLiveContext(system, messages, stableSystem, liveContext);
   const baseUrl = fixUrl(rawUrl);
-  const actualCtx = effectiveCtx(model, numCtx);
+  const actualCtx = isRemote(baseUrl) ? numCtx : effectiveCtx(model, numCtx);
   const think = mapEffortToThink(model, effort);
   const body = {
-    model: bare(model), stream: true, messages: toMessages(system, messages),
+    model: bare(model), stream: true, messages: toMessages(prompt.system, prompt.messages),
     options: { num_ctx: actualCtx, ...(maxOutputTokens ? { num_predict: maxOutputTokens } : {}) },
     ...(think !== undefined ? { think } : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
   };
 
-  const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || 90_000);
-  const stallMs = Math.max(50, Number(streamStallMs) || 60_000);
-  const reqCtrl = new AbortController();
-  const onParentAbort = () => reqCtrl.abort();
-  if (signal?.aborted) reqCtrl.abort();
-  else signal?.addEventListener?.('abort', onParentAbort, { once: true });
-
-  let stalled = false;
-  let phase = 'first-token';
-  let stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, firstMs);
-  const bumpStall = () => {
-    phase = 'inter-chunk';
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => { stalled = true; reqCtrl.abort(); }, stallMs);
-  };
-  const stallError = () => {
-    const ms = phase === 'first-token' ? firstMs : stallMs;
-    const sec = Math.max(1, Math.round(ms / 1000));
-    return Object.assign(
-      new Error(`Ollama timed out (${phase === 'first-token' ? `no response for ${sec}s` : `stream stalled for ${sec}s`}).`),
-      { status: 408, code: 'ESTREAMSTALL', stalled: true, phase },
-    );
-  };
+  const plan = timeouts || timeoutPolicy({ provider: 'ollama', model, baseURL: baseUrl,
+    overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
+  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
 
   let emitted = false;
   const rawEmit = emit;
@@ -253,17 +259,16 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
 
   try {
     let r;
-    try { r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), reqCtrl.signal); } catch (e) {
-      if (stalled && !signal?.aborted) throw stallError();
+    try { r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), watchdog); } catch (e) {
+      if (watchdog.stalled) throw watchdog.toError(model);
       if (signal?.aborted) throw e;
-      throw Object.assign(new Error(`Cannot reach Ollama at ${baseUrl}. Start Ollama (or check the URL in Settings).`), { status: 0 });
+      throw Object.assign(new Error(`Cannot reach Ollama at ${baseUrl}. Start Ollama (or check the URL in Settings).`), { status: 0, cause: e });
     }
     if (!r.ok) {
       let t = await r.text();
       if (r.status === 400 && think !== undefined && /think/i.test(t)) {
         delete body.think;
-        bumpStall();
-        r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), reqCtrl.signal);
+        r = await postNoTimeout(`${baseUrl}/api/chat`, JSON.stringify(body), watchdog);
         if (!r.ok) t = await r.text();
       }
       if (!r.ok) {
@@ -272,59 +277,55 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
     }
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null, reportedModel;
-    const decoder = new TextDecoder();
-    let buf = '';
-    try {
-      for await (const chunk of r.body) {
-        bumpStall();
-        buf += decoder.decode(chunk, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          const ev = JSON.parse(line);
-          if (ev.error) throw new Error(`Ollama: ${ev.error}`);
-          if (ev.model && ev.model !== reportedModel) {
-            reportedModel = ev.model;
-            onModel?.({ model, reportedModel, phase: 'streaming' });
-          }
-          const msg = ev.message || {};
-          if (msg.thinking) {
-            if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
-            content[thinkIdx].thinking += msg.thinking; emit('thinking-delta', { index: thinkIdx, text: msg.thinking });
-          }
-          if (msg.content) {
-            if (thinkIdx >= 0 && textIdx < 0) emit('block-stop', { index: thinkIdx });
-            if (textIdx < 0) { content.push({ type: 'text', text: '' }); textIdx = content.length - 1; emit('block-start', { index: textIdx, blockType: 'text' }); }
-            content[textIdx].text += msg.content; emit('text-delta', { index: textIdx, text: msg.content });
-          }
-          for (const tc of msg.tool_calls || []) {
-            let args = tc.function?.arguments ?? {};
-            if (typeof args === 'string') {
-              try { args = parseToolJson(args); }
-              catch { throw new Error(`Malformed tool call JSON from ${model}`); }
-            }
-            const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: tc.function?.name, input: args };
-            content.push(block);
-            const index = content.length - 1;
-            emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
-            emit('input-delta', { index, partial: JSON.stringify(args) });
-            emit('block-stop', { index });
-          }
-          if (ev.done) { usage = { input_tokens: ev.prompt_eval_count || 0, output_tokens: ev.eval_count || 0 }; doneReason = ev.done_reason; }
+    let done;
+    for await (const ev of readNDJSON(r.body)) {
+      if (ev.error) throw new Error(`Ollama: ${ev.error}`);
+      if (ev.model && ev.model !== reportedModel) {
+        reportedModel = ev.model;
+        onModel?.({ model, reportedModel, phase: emitted ? 'streaming' : 'waiting' });
+      }
+      const msg = ev.message || {};
+      if (msg.content || msg.thinking || msg.tool_calls?.length) watchdog.onChunk();
+      if (msg.thinking) {
+        if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
+        content[thinkIdx].thinking += msg.thinking; emit('thinking-delta', { index: thinkIdx, text: msg.thinking });
+      }
+      if (msg.content) {
+        if (thinkIdx >= 0 && textIdx < 0) emit('block-stop', { index: thinkIdx });
+        if (textIdx < 0) { content.push({ type: 'text', text: '' }); textIdx = content.length - 1; emit('block-start', { index: textIdx, blockType: 'text' }); }
+        content[textIdx].text += msg.content; emit('text-delta', { index: textIdx, text: msg.content });
+      }
+      for (const tc of msg.tool_calls || []) {
+        let args = tc.function?.arguments ?? {};
+        if (typeof args === 'string') {
+          try { args = parseToolJson(args); }
+          catch { throw new Error(`Malformed tool call JSON from ${model}`); }
         }
+        const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: tc.function?.name, input: args };
+        content.push(block);
+        const index = content.length - 1;
+        emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
+        emit('input-delta', { index, partial: JSON.stringify(args) });
+        emit('block-stop', { index });
       }
-    } catch (e) {
-      if (stalled && !signal?.aborted) {
-        /** @type {any} */
-        const se = stallError();
-        if (emitted) se.partialStream = true;
-        throw se;
+      if (ev.done) {
+        done = ev;
+        const cached = Number(ev.cached_prompt_eval_count) || 0;
+        usage = { input_tokens: Math.max(0, (ev.prompt_eval_count || 0) - cached), output_tokens: ev.eval_count || 0,
+          ...(cached ? { cache_read_input_tokens: cached } : {}) };
+        doneReason = ev.done_reason;
+        break;
       }
-      if (emitted && e && typeof e === 'object') e.partialStream = true;
-      throw e;
     }
+    watchdog.signal.throwIfAborted();
+    if (!done) throw Object.assign(new Error('Ollama connection ended before its completion event.'), { code: 'EINCOMPLETESTREAM' });
+    watchdog.complete({
+      ...(typeof done.cached_prompt_eval_count === 'number' ? { cachedInputTokens: done.cached_prompt_eval_count } : {}),
+      ...(done.eval_duration > 0 ? { generationTokensPerSecond: (done.eval_count || 0) * 1e9 / done.eval_duration } : {}),
+      ...(done.load_duration != null ? { loadMs: done.load_duration / 1e6 } : {}),
+      ...(done.prompt_eval_duration > 0 ? { promptMs: done.prompt_eval_duration / 1e6,
+        promptTokensPerSecond: (done.prompt_eval_count || 0) * 1e9 / done.prompt_eval_duration } : {}),
+    });
     if (textIdx >= 0) emit('block-stop', { index: textIdx });
     else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
     if (!content.some((b) => b.type === 'tool_use')) {
@@ -345,12 +346,13 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
       }
     }
     const hasTools = content.some((b) => b.type === 'tool_use');
-    return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, reportedModel, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
-  } finally {
-    clearTimeout(stallTimer);
-    signal?.removeEventListener?.('abort', onParentAbort);
-    try { reqCtrl.abort(); } catch { /* ignore */ }
-  }
+    return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, reportedModel, stop_reason: doneReason === 'length' ? 'max_tokens' : hasTools ? 'tool_use' : 'end_turn', usage };
+  } catch (err) {
+    const error = watchdog.stalled ? watchdog.toError(model) : err;
+    if (emitted && error && typeof error === 'object') error.partialStream = true;
+    throw error;
+  } finally { watchdog.cleanup(); }
+
 }
 
 module.exports = { isOllama, isCloud, listModels, streamTurn, pull, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };

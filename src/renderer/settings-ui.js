@@ -110,6 +110,11 @@ window.SettingsUI = (() => {
             ${setItem('Maximum cost (USD)', '0 means no limit. The agent stops cleanly and you can type "continue".', '<input class="input num" type="number" id="setMaxCost" min="0" step="0.5">')}
             ${setItem('Maximum tokens', '0 means no limit. Works for every provider, including ones without known prices.', '<input class="input num" type="number" id="setMaxTok" min="0" step="50000">')}
           </div>
+          <div class="set-card"><div class="set-sub">Request timeouts</div>
+            ${setItem('Provider and model overrides', 'Optional JSON in milliseconds. Use providers for a provider ID, or models for a full model ID. Supports connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs and requestTimeoutMs.', '<textarea class="input" id="setProviderTimeouts" rows="5" spellcheck="false"></textarea>')}
+            ${setItem('Shell tool timeout (seconds)', '0 uses the default for the active shell or sandbox. A tool call can request its own timeout, up to 600 seconds.', '<input class="input num" type="number" id="setToolTimeoutSeconds" min="0" max="600" step="1">')}
+            <div class="set-pad err-text" id="setTimeoutError" role="status" hidden></div>
+          </div>
           <div class="set-card"><div class="set-sub">Local models (Ollama)</div>
             ${setItem('Use Ollama', 'Run models fully offline on this PC: private and free. Needs a model with tool support, such as qwen3 or llama3.1.', tgl('setOllama'))}
             ${setItem('Ollama URL', '<span id="ollamaStatus"></span>', '<input class="input" id="setOllamaUrl"><button type="button" class="btn sm" id="testOllama">Test</button>')}
@@ -299,6 +304,10 @@ window.SettingsUI = (() => {
     }
     val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en'); val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
+    const timeoutField = $('#setProviderTimeouts', m);
+    timeoutField.placeholder = '{"models":{"custom:muse-glimmer":{"firstTokenTimeoutMs":300000}}}';
+    timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
+    val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || 0);
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
@@ -809,6 +818,16 @@ window.SettingsUI = (() => {
     $('#aboutUpdateBtn', m).onclick = () => { if (typeof checkForUpdatesNow === 'function') checkForUpdatesNow(); };
 
     $('#saveSettings', m).onclick = async () => {
+      let providerTimeouts;
+      const timeoutError = $('#setTimeoutError', m);
+      timeoutError.hidden = true;
+      try { providerTimeouts = JSON.parse(timeoutField.value.trim() || '{}'); }
+      catch {
+        showTab('models');
+        timeoutError.hidden = false;
+        timeoutError.textContent = 'Provider timeout overrides must be valid JSON.';
+        return;
+      }
       let mcpServers = {};
       const raw = $('#setMcp', m).value.trim();
       if (raw) {
@@ -823,6 +842,7 @@ window.SettingsUI = (() => {
       const num = (id, d, min = 0) => Math.max(min, Number($(id, m).value) || d);
       const patch = {
         theme,
+        providerTimeouts, toolTimeoutSeconds: Number($('#setToolTimeoutSeconds', m).value),
         shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,

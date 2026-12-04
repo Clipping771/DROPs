@@ -160,7 +160,8 @@ test('OpenAI-compatible providers: streamed tool call + answer through the agent
     const oai = require('../src/main/oai');
     const settings = { customBaseUrl: `http://localhost:${port}/v1`, autoVerify: true };
     const models = await oai.listModels('custom', settings, () => null);
-    assert.deepStrictEqual(models.map((m) => m.id), ['custom:mock-coder'], 'embedding models filtered out');
+    assert.deepStrictEqual(models.filter((m) => !m.disabled).map((m) => m.id), ['custom:mock-coder']);
+    assert.strictEqual(models.find((m) => m.id === 'custom:text-embedding-x')?.disabled, true, 'embedding models are catalog-only');
 
     const { AgentSession } = require('../src/main/agent');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h2o-oai-'));

@@ -1390,7 +1390,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: input.description || input.command.split('\n')[0].slice(0, 120),
         run: async (onChunk) => {
-          const defaultTimeout = ctx.procs?.sandbox ? 300 : 120;
+          const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
           const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           let out = stripAnsi(r.output).trim();

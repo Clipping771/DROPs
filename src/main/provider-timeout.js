@@ -1,0 +1,203 @@
+'use strict';
+
+const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 60_000;
+const DEFAULT_STREAM_STALL_MS = 45_000;
+const TIMEOUT_FIELDS = ['connectionTimeoutMs', 'responseHeaderTimeoutMs', 'firstTokenTimeoutMs', 'streamStallMs', 'requestTimeoutMs'];
+const REASONING = /(?:muse-glimmer|deepseek-r1|gpt-oss|reasoning|thinking|(?:^|:)o[134](?:-|$))/i;
+
+/** @typedef {{connectionTimeoutMs?: number, responseHeaderTimeoutMs?: number, firstTokenTimeoutMs?: number, streamStallMs?: number, requestTimeoutMs?: number}} TimeoutValues */
+
+function isRemote(url) {
+  try { return !['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname); }
+  catch { return false; }
+}
+
+function inputSize(system, messages) {
+  let chars = system?.length || 0;
+  for (const message of messages || []) {
+    if (typeof message.content === 'string') chars += message.content.length;
+    else for (const block of message.content || []) {
+      if (typeof block.text === 'string') chars += block.text.length;
+      if (typeof block.content === 'string') chars += block.content.length;
+      if (block.type === 'image') chars += 4000;
+    }
+  }
+  return Math.ceil(chars / 4);
+}
+
+function timeoutPolicy({ provider, model, baseURL = '', settings = /** @type {any} */ ({}), overrides = {}, history = undefined, system, messages, maxOutputTokens = undefined }) {
+  const remote = isRemote(baseURL);
+  const compatibleRemote = /trycloudflare\.com|(?:^|[./-])kaggle(?:[./-]|$)/i.test(baseURL || '')
+    || (remote && /muse-glimmer/i.test(model));
+  const ollama = provider === 'ollama';
+  const selfHosted = ollama || compatibleRemote || provider === 'lmstudio';
+  const reasoning = REASONING.test(model);
+  const remoteInference = (ollama && remote) || compatibleRemote;
+  const base = remoteInference ? 180_000 : selfHosted ? 120_000 : reasoning ? 90_000
+    : provider === 'gemini' || provider === 'anthropic' ? 60_000 : 45_000;
+  let first = base;
+  if (selfHosted || reasoning) {
+    const tokens = inputSize(system, messages);
+    const processing = history?.promptTokensPerSecond > 0 ? (tokens / history.promptTokensPerSecond) * 1000 : 0;
+    const estimate = Math.max((history?.ttftMs || 0) * 1.5, processing * 1.3 + (history?.loadMs || 0) + 10_000);
+    const largePrompt = Math.max(0, tokens - 8192) * (remoteInference ? 4 : 2);
+    first = Math.round(Math.min(600_000, base + 180_000, Math.max(base + largePrompt, estimate)));
+  }
+  const duration = selfHosted ? 900_000 : 600_000;
+  const estimatedDuration = selfHosted && history?.generationTokensPerSecond > 0 && maxOutputTokens > 0
+    ? first + Math.ceil((maxOutputTokens * 1250) / history.generationTokensPerSecond) : duration;
+  const timeouts = {
+    ...(remoteInference ? { connectionTimeoutMs: 30_000 } : {}),
+    firstTokenTimeoutMs: first,
+    streamStallMs: remoteInference ? 120_000 : ollama || provider === 'gemini' ? 60_000 : DEFAULT_STREAM_STALL_MS,
+    requestTimeoutMs: Math.min(1_800_000, Math.max(duration, estimatedDuration)),
+    ...pickTimeouts(settings),
+    ...pickTimeouts(settings.providerTimeouts?.providers?.[provider]),
+    ...pickTimeouts(settings.providerTimeouts?.models?.[model]),
+    ...pickTimeouts(overrides),
+  };
+  if (remoteInference) timeouts.responseHeaderTimeoutMs ??= timeouts.firstTokenTimeoutMs;
+  return timeouts;
+}
+
+function pickTimeouts(values) {
+  const result = /** @type {TimeoutValues} */ ({});
+  for (const field of TIMEOUT_FIELDS) {
+    const value = values?.[field];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) result[field] = value;
+  }
+  return result;
+}
+
+function validateTimeoutOverrides(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Provider timeouts must be a JSON object.');
+  for (const [scope, entries] of Object.entries(value)) {
+    if (!['providers', 'models'].includes(scope) || !entries || typeof entries !== 'object' || Array.isArray(entries)) {
+      throw new Error('Provider timeouts accept providers and models objects.');
+    }
+    if (Object.keys(entries).length > 200) throw new Error('Too many timeout overrides.');
+    for (const entry of Object.values(entries)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Each timeout override must be an object.');
+      for (const [field, ms] of Object.entries(entry)) {
+        if (!TIMEOUT_FIELDS.includes(field) || typeof ms !== 'number' || !Number.isFinite(ms) || ms < 50 || ms > 3_600_000) {
+          throw new Error(`Invalid ${field}. Use milliseconds between 50 and 3600000.`);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * First-token time runs from dispatch. An optional header deadline runs alongside it.
+ * idle starts only with model output. Transport events never extend either budget.
+ * @param {TimeoutValues & {signal?: AbortSignal, onHeaders?: () => void, observe?: (metrics: any) => void}} [opts]
+ */
+function createStreamWatchdog(opts = {}) {
+  const first = Math.max(50, opts.firstTokenTimeoutMs || DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+  const idle = Math.max(50, opts.streamStallMs || DEFAULT_STREAM_STALL_MS);
+  const ac = new AbortController();
+  const started = performance.now();
+  let phase = 'first-token';
+  let budget = first;
+  let failure = null;
+  let ttftMs;
+  let lastProgress;
+  let headersMs;
+  const timers = new Map();
+  const disarm = (name) => { clearTimeout(timers.get(name)); timers.delete(name); };
+  const cleanup = () => {
+    for (const name of timers.keys()) disarm(name);
+    opts.signal?.removeEventListener('abort', cancel);
+  };
+  const cancel = () => { cleanup(); ac.abort(opts.signal?.reason); };
+  const arm = (name, ms, deadline) => {
+    disarm(name);
+    if (!ms || ac.signal.aborted) return;
+    timers.set(name, setTimeout(() => {
+      failure = { phase: deadline, ms };
+      cleanup();
+      ac.abort();
+    }, ms));
+  };
+  if (opts.signal?.aborted) cancel();
+  else opts.signal?.addEventListener('abort', cancel, { once: true });
+  arm('maximum', opts.requestTimeoutMs, 'maximum-duration');
+  arm('progress', first, phase);
+  arm('headers', opts.responseHeaderTimeoutMs, 'response-headers');
+  const onHeaders = () => {
+    disarm('connection');
+    disarm('headers');
+    if (headersMs !== undefined) return;
+    headersMs = performance.now() - started;
+    opts.onHeaders?.();
+  };
+  const onChunk = () => {
+    if (ac.signal.aborted) return;
+    if (headersMs === undefined) onHeaders();
+    const now = performance.now();
+    ttftMs ??= now - started;
+    lastProgress = Date.now();
+    if (phase === 'inter-chunk') return;
+    phase = 'inter-chunk';
+    budget = idle;
+    disarm('progress');
+    scheduleIdle(idle);
+  };
+  // Use one running idle timer during generation instead of allocating a timer for every token.
+  function scheduleIdle(ms) {
+    timers.set('progress', setTimeout(() => {
+      const left = idle - (Date.now() - lastProgress);
+      if (left > 1) return scheduleIdle(left);
+      failure = { phase, ms: budget };
+      cleanup();
+      ac.abort();
+    }, ms));
+  }
+  return {
+    signal: ac.signal,
+    get stalled() { return !!failure && !opts.signal?.aborted; },
+    get phase() { return failure?.phase || phase; },
+    onConnectStart: () => arm('connection', opts.connectionTimeoutMs, 'connection'),
+    onConnected: () => disarm('connection'),
+    onHeaders,
+    onChunk,
+    complete: (extra = {}) => opts.observe?.({ ttftMs, headersMs, generationMs: lastProgress === undefined ? undefined : performance.now() - started - ttftMs, ...extra }),
+    toError(model = '') {
+      const { phase: stage, ms } = failure || { phase, ms: budget };
+      const sec = Math.max(1, Math.round(ms / 1000));
+      return Object.assign(new Error(`${model ? 'Provider ' + model : 'Provider'} timed out (${stage} after ${sec}s).`), {
+        status: 408, code: 'ESTREAMSTALL', stalled: true, phase: stage, partialStream: false,
+      });
+    },
+    cleanup,
+  };
+}
+
+// Use pooled connections with a TCP/TLS deadline and no hidden fetch body/header
+// deadline. The request watchdog owns inference deadlines.
+const dispatchers = new Map();
+function sdkTransport(timeouts) {
+  if (!timeouts.connectionTimeoutMs && timeouts.firstTokenTimeoutMs < 300_000 && timeouts.streamStallMs < 300_000) return {};
+  const connectionTimeoutMs = timeouts.connectionTimeoutMs || 15_000;
+  const { Agent, fetch } = require('undici');
+  let dispatcher = dispatchers.get(connectionTimeoutMs);
+  if (!dispatcher) {
+    dispatcher = new Agent({ connect: { timeout: connectionTimeoutMs }, headersTimeout: 0, bodyTimeout: 0 });
+    dispatchers.set(connectionTimeoutMs, dispatcher);
+    if (dispatchers.size > 8) {
+      const oldest = dispatchers.keys().next().value;
+      dispatchers.get(oldest).close().catch(() => {});
+      dispatchers.delete(oldest);
+    }
+  }
+  return { fetch, fetchOptions: { dispatcher } };
+}
+
+function transportFailureCode(error) {
+  for (let cause = error, i = 0; cause && i < 5; cause = cause.cause, i++) {
+    if (typeof cause.code === 'string') return cause.code;
+  }
+  return '';
+}
+
+module.exports = { timeoutPolicy, isRemote, sdkTransport, transportFailureCode, validateTimeoutOverrides, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS };

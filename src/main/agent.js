@@ -517,7 +517,7 @@ class AgentSession {
     if (usedTools.has('powershell')) {
       defs.push({ ...tools.definitions(new Set(['shell']))[0], name: 'powershell' });
     }
-    for (const d of this.deps.mcp?.toolDefs() || []) { const { _mcp, ...def } = d; defs.push(def); }
+    for (const d of [...(this.deps.mcp?.toolDefs() || [])].sort((a, b) => a.name.localeCompare(b.name))) { const { _mcp, ...def } = d; defs.push(def); }
     if (s.hostedReview) defs = defs.filter((def) => HOSTED_REVIEW_TOOLS.has(def.name));
     if (!compactMode) return defs;
     const clip = (txt, max) => {
@@ -798,7 +798,7 @@ class AgentSession {
     }
     const startingModel = opts.model;
     let compactAt = compactAtFor(opts.model);
-    let system = this.systemPrompt(opts.model, text);
+    let system;
     run.escalate = (reason) => {
       if (!run.auto && !s.autoFallback) return;
       if (run.fusion || (run.tier >= 2 && new Set(providers.fusionPool(s).map((c) => c.family)).size > 1)) {
@@ -855,10 +855,11 @@ class AgentSession {
       const cur = this.procs.sandbox;
       if (!cur || cur.image !== cfg.image || cur.network !== cfg.network) this.procs.sandbox = new shell.Sandbox(this.data.projectDir, cfg);
       this.emit('notice', { message: `Sandbox: commands run inside Docker (${cfg.image})…` });
-      try { await this.procs.sandbox.ensure(); system = this.systemPrompt(opts.model, text); } catch (e) {
+      try { await this.procs.sandbox.ensure(); } catch (e) {
         this.emit('error', { message: e.message }); this.sealTranscript(); this.finish(opts); return { error: e.message };
       }
-    } else if (this.procs.sandbox) { this.procs.sandbox = null; system = this.systemPrompt(opts.model, text); }
+    } else if (this.procs.sandbox) this.procs.sandbox = null;
+    system = this.systemPrompt(opts.model, text);
 
     try {
       for (;;) {
@@ -904,7 +905,7 @@ class AgentSession {
             ? `${system}\n\n# Model handoff\nUse the current session state and verify prior results against the workspace before claiming completion.\n<session_state>\n${handoff}\n</session_state>`
             : system;
           message = await this.requestModel('Response', {
-            model: opts.model, system: systemWithState, messages: this.data.messages, tools: this.toolDefs(opts.model),
+            model: opts.model, system: systemWithState, stableSystem: system, liveContext: handoff, messages: this.data.messages, tools: this.toolDefs(opts.model),
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
             maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
           });
@@ -916,7 +917,7 @@ class AgentSession {
           jsonRetries = 0;
         } catch (err) {
           if (signal.aborted) throw err;
-          if (/json/i.test(err?.message || '') && !err.status && jsonRetries++ < 2) {
+          if ((err?.code === 'ETOOLJSON' || /^Malformed tool call JSON/i.test(err?.message || '')) && !err.status && jsonRetries++ < 2) {
             this.emit('notice', { message: 'A tool call arrived malformed; retrying the step.' });
             const msgs = this.data.messages;
             const last = msgs[msgs.length - 1];
@@ -925,7 +926,7 @@ class AgentSession {
             else if (last?.role !== 'user') msgs.push({ role: 'user', content: [{ type: 'text', text: hint }] });
             continue;
           }
-          if ((run.auto || s.autoFallback) && !run.localFallback && s.ollamaEnabled && providers.providerOf(opts.model) !== 'ollama' && (err?.status === 429 || err?.status === 503 || err?.status === 529)) {
+          if (!err?.partialStream && (run.auto || s.autoFallback) && !run.localFallback && s.ollamaEnabled && providers.providerOf(opts.model) !== 'ollama' && (err?.status === 429 || err?.status === 503 || err?.status === 529)) {
             run.localFallback = true;
             opts = { ...opts, model: s.ollamaDefaultModel || 'ollama:muse-glimmer:latest' };
             compactAt = compactAtFor(opts.model);
@@ -1381,6 +1382,7 @@ class AgentSession {
       root: this.data.projectDir,
       turn,
       signal,
+      toolTimeoutSeconds: this.settings().toolTimeoutSeconds,
       bitGuardrails: !!this.data.bitGuardrails,
       readFiles: this.readFiles,
       procs: this.procs,
@@ -1525,7 +1527,9 @@ class AgentSession {
             };
             this.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: this.data.toolMeta[u.id].summary });
             this.emit('tool-end', { id: u.id, ok: !firstRes.is_error, output: this.data.toolMeta[u.id].output });
-            results[i] = { ...firstRes, tool_use_id: u.id };
+            const content = !firstRes.is_error && typeof firstRes.content === 'string' && firstRes.content.length > 2048
+              ? `Same output as the earlier ${u.name} result in this tool batch.` : firstRes.content;
+            results[i] = { ...firstRes, tool_use_id: u.id, content };
           });
         }
         const p = exec(u, i).then(() => results[i]);
