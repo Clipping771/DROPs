@@ -8,7 +8,7 @@
 
   function isStandaloneQuestion(prompt) {
     const text = prompt.trim();
-    return /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|\b(?:keno|kivabe|kibhabe|ki mone hoy)\b|(?:কেন|কীভাবে|কিভাবে)/i.test(text)
+    return /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|^any (?:updates?|progress)\s*\??$|\b(?:keno|kivabe|kibhabe|ki mone hoy|koto dur)\b|(?:কেন|কীভাবে|কিভাবে|কত দূর)/i.test(text)
       && !actionRequest.test(text);
   }
 
@@ -27,7 +27,8 @@
     if (hasImages || action.test(text)
       || /\b(?:thik\s*koro|baniye\s*dao|banao|check\s*koro|dekho\s*to)\b/i.test(text)
       || /\b(?:failed to fetch|not working|doesn'?t work|broken|crashed?|exception|kaj korche na|kaaj korche na|error (?:hocche|asche|docche))\b/i.test(text)) return 'queue';
-    return 'inline';
+    // Notes and corrections belong to the active run. Only a question needs its own reply.
+    return /\?$/.test(text) ? 'inline' : 'steer';
   }
 
   const intent = { classifyMidRunRequest, isStandaloneQuestion };

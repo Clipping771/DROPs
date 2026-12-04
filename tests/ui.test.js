@@ -532,6 +532,10 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Enter');
     const designRequest = win.locator('.msg-user').filter({ hasText: design });
     await designRequest.getByRole('status').getByText('Waiting for the next agent step').waitFor();
+    const detail = 'One more detail: the business is based in Adelaide';
+    await win.fill('#input', detail);
+    await win.keyboard.press('Enter');
+    await win.locator('.msg-user').filter({ hasText: detail }).getByRole('status').getByText('Waiting for the next agent step').waitFor();
     // Alt+Enter explicitly steers the running agent.
     await win.fill('#input', 'Steer: also check README');
     await win.keyboard.press('Alt+Enter');
@@ -548,6 +552,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     assert.equal(fs.readFileSync(path.join(proj, 'style.css'), 'utf8'), css, 'plain Enter applied the design brief through the active agent');
     assert.equal(await win.locator('.thread:not([hidden]) .inline-reply').count(), 0);
+    assert.ok(bodies.some((b) => b.includes(`[User steering] ${detail}`)), 'the note joined the current task');
     assert.ok(bodies.some((b) => b.includes('[User steering] Steer: also check README')), 'the model got the steering');
     assert.ok(bodies.some((b) => b.includes('[User steering] Promote: also check package scripts')), 'the model got the promoted message');
     assert.ok(!bodies.some((b) => b.includes('Queued then cancelled')), 'the cancelled message never reached the model');
@@ -1005,6 +1010,8 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   const mainFinished = new Promise((resolve) => { releaseMain = resolve; });
   let promotedImages;
   let followUpContext;
+  let quickRequest;
+  const quickQuestion = 'How far along is the task?';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -1015,7 +1022,8 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
       const lastUser = user?.content || '';
-      if (lastUser.includes('Quick foreground question')) {
+      if (lastUser === quickQuestion) {
+        quickRequest = parsed;
         return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
       }
       const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
@@ -1057,9 +1065,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await promoted.getByRole('button', { name: 'Send now' }).waitFor();
 
     // Send a new message mid-run -> stays in the SAME session and gets an immediate inline answer
-    await win.fill('#input', 'Quick foreground question');
+    await win.fill('#input', quickQuestion);
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
+    assert.equal(quickRequest.options.num_predict, 384, 'an inline question has a bounded reply budget');
+    assert.equal(quickRequest.tools?.length || 0, 0, 'an inline question does not launch an agent run');
     assert.equal(await win.evaluate(() => S.current), initialSid, 'stays in the same session without creating another session');
 
     await promoted.getByRole('button', { name: 'Send now' }).click();
@@ -1620,6 +1630,10 @@ test('chat renders project screenshots as a comparison and opens local image lin
       { role: 'user', content: 'Show the changes' },
       { role: 'assistant', content: [{ type: 'text', text: [
         '![Before — Home](screenshots/before%20view.png) ![After — Home](screenshots/after.png)',
+        'After-only captures',
+        '![After — Home (Light)](screenshots/before%20view.png) ![After — Home (Light) Fixed Layout](screenshots/after.png)',
+        'Different screens',
+        '![Before — Checkout](screenshots/before%20view.png) ![After — Account](screenshots/after.png)',
         '[Open the saved capture](screenshots/after.png)',
         'Saved to `screenshots/after.png`.',
         '![Missing capture](screenshots/missing.png)',
@@ -1632,6 +1646,10 @@ test('chat renders project screenshots as a comparison and opens local image lin
   }, project);
   const comparison = win.locator('.chat-screenshot-gallery.is-comparison');
   assert.deepEqual(await comparison.locator('figcaption').allTextContents(), ['Before — Home', 'After — Home']);
+  const afterOnly = win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Home (Light) Fixed Layout' });
+  assert.deepEqual(await afterOnly.locator('figcaption').allTextContents(), ['After — Home (Light)', 'After — Home (Light) Fixed Layout']);
+  assert.equal(await afterOnly.locator('.chat-screenshot-note').textContent(), 'No matching Before screenshot available.');
+  await win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Account' }).getByText('No matching Before screenshot available.').waitFor();
   const before = comparison.getByRole('button', { name: 'View Before — Home' });
   await before.click();
   const preview = win.getByRole('dialog', { name: 'Image preview' });
@@ -1672,6 +1690,7 @@ test('named browser captures appear side by side and survive reopening the conve
         { action: 'screenshot', label: 'Before — Checkout' },
         { action: 'click', target: 'Apply style' },
         { action: 'screenshot', label: 'After — Checkout' },
+        { action: 'screenshot', label: 'After — Checkout (Light)' },
       ];
       const action = actions[calls++];
       const message = action
@@ -1708,7 +1727,8 @@ test('named browser captures appear side by side and survive reopening the conve
   });
   assert.equal(await comparison.count(), 1);
   assert.equal(await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src'), before);
-  assert.equal(await comparison.getByRole('img', { name: 'After — Checkout' }).getAttribute('src'), after);
+  assert.equal(await comparison.getByRole('img', { name: 'After — Checkout', exact: true }).getAttribute('src'), after);
+  await win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Checkout (Light)' }).getByText('No matching Before screenshot available.').waitFor();
 });
 
 test('the plan dialog stays below the title bar and proceeds with the approved task graph', async (t) => {

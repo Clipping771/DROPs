@@ -1,4 +1,4 @@
-// Shared by the main agent and the read-only reply that can run alongside it.
+// Response guidance for the main agent.
 const responseStyle = `# Response format
 - Match the format to the user's goal. Answer a direct question in a short paragraph. For a diagnosis, give the cause, what you observed, and what to do next. Distinguish confirmed facts from guesses.
 - For instructions, use ordered steps when order matters. For comparisons, use a small table when it makes the differences easier to see. For a completed change, lead with what changed and report the checks you actually ran.

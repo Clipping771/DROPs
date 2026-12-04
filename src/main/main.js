@@ -263,9 +263,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   }).join('\n');
   const system = [
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
-    'Do NOT start a new session or tell the user to wait. Give a direct, concise answer right away using the live session state below.',
+    'Answer only the latest question from the live session state. Use one short paragraph, normally one to three sentences. Include more detail only when requested. Keep working-task recaps, plans, and unsolicited next steps out of this reply. Say briefly if the answer is not known yet.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
-    require('./chat-response').responseStyle,
     a.data.projectDir ? `Project: ${a.data.projectDir}` : '',
     todos ? `Current task list:\n${todos}` : '',
     recent ? `Recent session activity:\n${recent}` : '',
@@ -298,6 +297,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
         messages: [...previous, { role: 'user', content: userBlocks }],
         tools: [],
         effort: eff,
+        // Cloud reasoning providers may include hidden thinking in this budget.
+        maxOutputTokens: eff === false ? 384 : 3072,
         signal: controller.signal,
         emit: (evName, payload) => {
           if (!a.disposed && evName === 'text-delta' && payload?.text) deps.send(a.data.id, 'inline-delta', { replyId, text: payload.text });

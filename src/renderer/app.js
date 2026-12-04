@@ -109,10 +109,10 @@ function imagePhase(label) {
   return '';
 }
 
-function screenshotGallery(entries) {
+function screenshotGallery(entries, { comparison = false, missingBaseline = false } = {}) {
   const gallery = h('div', 'chat-screenshot-gallery');
-  const paired = entries.length === 2 && new Set(entries.map(({ caption }) => imagePhase(caption))).size === 2 && entries.every(({ caption }) => imagePhase(caption));
-  if (paired) gallery.classList.add('is-comparison');
+  if (comparison) gallery.classList.add('is-comparison');
+  if (missingBaseline) gallery.appendChild(h('div', 'chat-screenshot-note', 'No matching Before screenshot available.'));
   for (const entry of entries) {
     const card = h('figure', 'chat-screenshot-card');
     const open = h('button', 'chat-screenshot-open');
@@ -143,26 +143,35 @@ function rememberScreenshot(v, label, source) {
   if (label && source?.data && IMAGE_DATA.test(src)) (v.turnScreenshots ||= []).push({ caption: label, src });
 }
 
-function appendTurnScreenshots(v) {
-  const shots = v.turnScreenshots || [];
-  v.turnScreenshots = [];
-  if (!shots.length) return;
+function screenshotGalleries(shots) {
+  const galleries = document.createDocumentFragment();
   const screens = new Map();
   const unpaired = [];
   for (const shot of shots) {
     const phase = imagePhase(shot.caption);
     if (!phase) { unpaired.push(shot); continue; }
-    const key = shot.caption.replace(/^(?:before|after|আগে|পরে)\s*[:–—-]?\s*/i, '').toLowerCase();
+    const key = shot.caption.replace(/^(?:before\b|after\b|আগে|পরে)\s*[:–—-]?\s*/i, '').trim().toLowerCase();
     const pair = screens.get(key) || {};
     if (pair[phase]) unpaired.push(pair[phase]);
     pair[phase] = shot;
     screens.set(key, pair);
   }
+  let missingBaseline = false;
   for (const { before, after } of screens.values()) {
-    if (before && after) place(v, screenshotGallery([before, after]));
-    else unpaired.push(before || after);
+    if (before && after) galleries.appendChild(screenshotGallery([before, after], { comparison: true }));
+    else {
+      if (after) missingBaseline = true;
+      unpaired.push(before || after);
+    }
   }
-  if (unpaired.length) place(v, screenshotGallery(unpaired));
+  if (unpaired.length) galleries.appendChild(screenshotGallery(unpaired, { missingBaseline }));
+  return galleries;
+}
+
+function appendTurnScreenshots(v) {
+  const shots = v.turnScreenshots || [];
+  v.turnScreenshots = [];
+  if (shots.length) place(v, screenshotGalleries(shots));
 }
 
 async function loadProjectImage(root, file) {
@@ -188,7 +197,7 @@ function groupMarkdownImages(el, root) {
       return file ? { caption: node.textContent.trim() || baseName(file), load: () => loadProjectImage(root, file) }
         : { caption: node.alt || 'Screenshot', src: node.getAttribute('src') };
     }));
-    run[0].replaceWith(screenshotGallery(entries));
+    run[0].replaceWith(screenshotGalleries(entries));
     for (const p of run.slice(1)) p.remove();
     run = [];
   };

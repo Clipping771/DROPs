@@ -6152,6 +6152,11 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   margin: 10px 0;
 }
 .chat-screenshot-gallery.is-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chat-screenshot-note {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: 12px;
+}
 .chat-screenshot-card {
   min-width: 0;
   margin: 0;
