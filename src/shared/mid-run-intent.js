@@ -6,9 +6,16 @@
   const action = /\b(?:fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|implement|write|remove|delete|refactor|rename|install|run|test|deploy|commit|push|revert|undo|stop|cancel)\b/i;
   const actionRequest = /(?:^|[.!?\n,]\s*|\b(?:and|then|please|can you|could you)\s+)(?:fix|solve|repair|debug|edit|change|update|add|build|write|run|test|commit|push|remove|delete|stop|cancel|make|restyle|redesign|polish)\b|\b(?:thik\s*koro|baniye\s*dao|banao|fix\s*koro|kore\s*dao)\b|(?:ঠিক করো|করে দাও)/i;
 
+  function statusQuestionLanguage(prompt) {
+    const text = prompt.trim().replace(/[?!.।]+$/, '').trim();
+    if (/^(?:(?:ekhon|এখন)\s+)?(?:(?:ki|kee|ky)\s+(?:korcho|korchho|korco|korso|korteso)|koto\s+dur|(?:কি|কী)\s+(?:করছ|করছো|করতেছো|করতেছ)|কত\s+দূর)(?:\s+(?:ekhon|এখন))?$/i.test(text)) return 'bn';
+    if (/^(?:what are you doing(?: (?:right )?now)?|any (?:updates?|progress)|current status|status update)$/i.test(text)) return 'en';
+    return '';
+  }
+
   function isStandaloneQuestion(prompt) {
     const text = prompt.trim();
-    return /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|^any (?:updates?|progress)\s*\??$|\b(?:keno|kivabe|kibhabe|ki mone hoy|koto dur)\b|(?:কেন|কীভাবে|কিভাবে|কত দূর)/i.test(text)
+    return !!statusQuestionLanguage(text) || /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|\b(?:keno|kivabe|kibhabe|ki mone hoy|koto dur)\b|(?:কেন|কীভাবে|কিভাবে|কত দূর)/i.test(text)
       && !actionRequest.test(text);
   }
 
@@ -31,7 +38,7 @@
     return /\?$/.test(text) ? 'inline' : 'steer';
   }
 
-  const intent = { classifyMidRunRequest, isStandaloneQuestion };
+  const intent = { classifyMidRunRequest, isStandaloneQuestion, statusQuestionLanguage };
   if (typeof module === 'object' && module.exports) module.exports = intent;
   else window.MidRunIntent = intent;
 })();

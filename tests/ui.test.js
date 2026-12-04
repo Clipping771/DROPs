@@ -341,7 +341,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
     await win.fill('#input', 'What is in hello.txt?');
     await win.keyboard.press('Enter');
-    await win.waitForFunction(() => /Hello from the fake project!/.test(document.querySelector('#threads')?.textContent || ''), null, { timeout: 15000 });
+    await win.locator('#threads .assistant .md:not(.is-streaming) strong').filter({ hasText: 'Hello from the fake project!' }).waitFor({ timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer')?.classList.contains('is-busy'), null, { timeout: 10000 });
     const threadText = await win.textContent('#threads');
     assert.match(threadText, /What is in hello\.txt\?/);
@@ -1011,6 +1011,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   let promotedImages;
   let followUpContext;
   let quickRequest;
+  let statusModelCalls = 0;
   const quickQuestion = 'How far along is the task?';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
@@ -1022,6 +1023,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
       const lastUser = user?.content || '';
+      if (lastUser === 'ki korcho') statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
         return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
@@ -1056,6 +1058,13 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
 
+    // The main provider is still held, but a plain Banglish status check is answered locally.
+    await win.fill('#input', 'ki korcho');
+    await win.keyboard.press('Enter');
+    await win.getByText('কাজ চলছে। পরের ধাপ ঠিক করছি।', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(statusModelCalls, 0);
+    assert.equal(await win.locator('#composer.is-busy').count(), 1);
+
     const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     await win.locator('#fileInput').setInputFiles({ name: 'chat.png', mimeType: 'image/png', buffer: Buffer.from(screenshot, 'base64') });
     await win.locator('#attachments img').waitFor();
@@ -1067,6 +1076,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     // Send a new message mid-run -> stays in the SAME session and gets an immediate inline answer
     await win.fill('#input', quickQuestion);
     await win.keyboard.press('Enter');
+    await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
+      const text = el.textContent.trim();
+      return text.length > 0 && text !== 'Immediate foreground answer.' && 'Immediate foreground answer.'.startsWith(text);
+    }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
     assert.equal(quickRequest.options.num_predict, 384, 'an inline question has a bounded reply budget');
     assert.equal(quickRequest.tools?.length || 0, 0, 'an inline question does not launch an agent run');
@@ -1096,6 +1109,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Control+Enter');
     await win.locator('#queueBar .queue-item').getByText('Wait for the task and answer this?').waitFor();
     releaseMain();
+    await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
+      const text = el.textContent.trim();
+      return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
+    }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await win.getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);

@@ -166,6 +166,8 @@ class AgentSession {
     this.data.archive ||= [];
     this.data.compactions ||= [];
     this.busy = false;
+    this.liveTools = new Set();
+    this.writing = false;
     this.abort = null;
     this.pending = new Map();
     this.alwaysAllow = new Set();
@@ -308,7 +310,18 @@ class AgentSession {
     return fresh;
   }
 
-  emit(type, payload = {}) { this.deps.send(this.data.id, type, payload); }
+  emit(type, payload = {}) {
+    if (type === 'turn-start' || type === 'iteration-start' || type === 'done') {
+      this.liveTools.clear();
+      this.writing = false;
+    } else if (type === 'tool-start') {
+      this.liveTools.add(payload.id);
+      this.writing = false;
+    }
+    else if (type === 'tool-end') this.liveTools.delete(payload.id);
+    else if (type === 'text-delta') this.writing = true;
+    this.deps.send(this.data.id, type, payload);
+  }
   /**
    * Independent completion review: one tool-less call to the same model with the task, the
    * documents it names, a map of the project's source files (sizes reveal placeholders) and the

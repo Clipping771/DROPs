@@ -388,6 +388,51 @@ function place(v, el) {
 }
 let chatScrollView, chatScrollFrame = 0, chatScrollAt = 0;
 const reducedChatMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const responsePaints = new WeakMap();
+const responseGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// Providers sometimes deliver an entire reply in one chunk. Pace the visible text
+// without delaying tools, saving the answer, or the next turn.
+function paintResponse(v, el, text, final = false) {
+  let paint = responsePaints.get(el);
+  if (!paint) {
+    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0 };
+    responsePaints.set(el, paint);
+  }
+  paint.text = text;
+  paint.final = final;
+  if (paint.scheduled) return;
+
+  const draw = () => {
+    if (responsePaints.get(el) !== paint || !el.isConnected) return;
+    const skipMotion = reducedChatMotion.matches || v.el.hidden || document.hidden;
+    const remaining = paint.text.length - paint.shown;
+    // Large chunks catch up in under a second while slow streams remain responsive.
+    paint.stride = Math.max(paint.stride, 4, Math.ceil(remaining / 17));
+    const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
+    const grapheme = end > 0 && end < paint.text.length ? responseGraphemes.segment(paint.text).containing(end - 1) : null;
+    paint.shown = grapheme ? grapheme.index + grapheme.segment.length : end;
+    const complete = paint.shown === paint.text.length;
+    const finished = complete && paint.final;
+    renderMd(el, paint.text.slice(0, paint.shown), finished, v.data.projectDir);
+    const interval = 45 + Math.min(75, Math.max(0, paint.shown - 4000) / 100);
+    paint.nextDraw = performance.now() + interval;
+    autoScroll(v);
+    if (finished) {
+      el.classList.remove('is-streaming');
+      responsePaints.delete(el);
+    }
+    paint.scheduled = !complete;
+    if (complete) paint.stride = 0;
+    else setTimeout(draw, interval);
+  };
+  const wait = paint.nextDraw - performance.now();
+  if (wait > 0 && !reducedChatMotion.matches) {
+    paint.scheduled = true;
+    setTimeout(draw, wait);
+  } else draw();
+}
+
 const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
 
 function setChatFollow(v, following) {
@@ -1319,14 +1364,7 @@ function onEvent(ev) {
     case 'text-delta': {
       const r = v.blocks.get(ev.index); if (!r) break;
       r.text += ev.text;
-      // Each render parses the whole answer again, so a long answer re-renders less often
-      // (every frame up to ~4k characters, then up to every 400 ms): the cost no longer grows with its square.
-      if (!r.pending) {
-        r.pending = true;
-        const wait = Math.min(400, Math.max(0, (r.text.length - 4000) / 50)) - (performance.now() - (r.renderedAt || 0));
-        const draw = () => requestAnimationFrame(() => { r.pending = false; r.renderedAt = performance.now(); if (r.el.classList.contains('is-streaming')) renderMd(r.el, r.text, false, v.data.projectDir); autoScroll(v); });
-        if (wait > 0) setTimeout(draw, wait); else draw();
-      }
+      paintResponse(v, r.el, r.text);
       break;
     }
     case 'thinking-delta': {
@@ -1351,7 +1389,7 @@ function onEvent(ev) {
     case 'input-delta': { const r = v.blocks.get(ev.index); if (!r) break; r.text += ev.partial; if (r.card && r.type === 'tool_use') r.card.liveInput(ev.partial); break; }
     case 'block-stop': {
       const r = v.blocks.get(ev.index); if (!r) break;
-      if (r.type === 'text') { r.el.classList.remove('is-streaming'); renderMd(r.el, r.text, true, v.data.projectDir); }
+      if (r.type === 'text') paintResponse(v, r.el, r.text, true);
       else if (r.type === 'thinking') {
         r.el.classList.remove('is-live');
         setThinkInfo(r.el, r.text, Math.round((Date.now() - (r.started || Date.now())) / 1000));
@@ -1686,14 +1724,7 @@ function onEvent(ev) {
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       entry.text += ev.text || '';
-      if (!entry.pending) {
-        entry.pending = true;
-        requestAnimationFrame(() => {
-          entry.pending = false;
-          if (entry.md.classList.contains('is-streaming')) renderMd(entry.md, entry.text, false);
-          autoScroll(v);
-        });
-      }
+      paintResponse(v, entry.md, entry.text);
       break;
     }
     case 'inline-done': {
@@ -1702,13 +1733,14 @@ function onEvent(ev) {
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
-      entry.md.classList.remove('is-streaming');
       if (ev.error) {
+        responsePaints.delete(entry.md);
+        entry.md.classList.remove('is-streaming');
         entry.md.textContent = ev.error;
         if (entry.tag) entry.tag.textContent = 'Reply failed';
       } else {
         entry.tag?.remove();
-        renderMd(entry.md, ev.text, true, v.data.projectDir);
+        paintResponse(v, entry.md, ev.text, true);
       }
       if (ev.saveError) place(v, noticeEl('alert', ev.saveError));
       if (v.busy) {
@@ -1759,7 +1791,11 @@ function onEvent(ev) {
       }
       if (cur) renderBrowserActivity(v);
       setWorking(v, false);
-      for (const el of v.el.querySelectorAll('.md.is-streaming')) if (!el.closest('.inline-reply')) el.classList.remove('is-streaming');
+      for (const el of v.el.querySelectorAll('.md.is-streaming')) {
+        if (el.closest('.inline-reply')) continue;
+        const paint = responsePaints.get(el);
+        if (!paint?.final) paintResponse(v, el, paint?.text || '', true);
+      }
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
       renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
@@ -1775,21 +1811,28 @@ function onEvent(ev) {
         if (!(v.data.usage.costUnknown && !spent)) pills.push(`<span class="tf-pill">${fmtCost(spent)}</span>`);
         pills.push(`<span class="tf-pill">${fmtTok(v.data.usage.context)} context</span>`);
         f.innerHTML = pills.join('');
-        const mdParts = [];
+        const responseParts = [];
         let prev = v.el.lastElementChild;
         while (prev && !prev.classList.contains('msg-user')) {
           if (prev.classList.contains('assistant') || prev.classList.contains('agent-turn-row') || prev.classList.contains('msg-assistant')) {
-            const txt = [...prev.querySelectorAll('.md')].map((m) => (m.innerText || m.textContent || '').trim()).filter(Boolean).join('\n\n');
-            if (txt) mdParts.unshift(txt);
+            const parts = [...prev.querySelectorAll('.md')].filter((md) => (responsePaints.get(md)?.text || md.textContent || '').trim());
+            responseParts.unshift(...parts);
           }
           prev = prev.previousElementSibling;
         }
-        if (mdParts.length) {
+        if (responseParts.length) {
           const copyResp = h('button', 'btn ghost sm');
           copyResp.title = 'Copy response';
           copyResp.innerHTML = icon('copy', 'xs') + 'Copy';
           copyResp.onclick = () => {
-            navigator.clipboard.writeText(mdParts.join('\n\n'));
+            const text = responseParts.map((md) => {
+              const pending = responsePaints.get(md);
+              if (!pending || pending.shown === pending.text.length) return (md.innerText || md.textContent || '').trim();
+              const full = h('div');
+              renderMd(full, pending.text, false, v.data.projectDir);
+              return full.textContent.trim();
+            }).join('\n\n');
+            navigator.clipboard.writeText(text);
             copyResp.innerHTML = icon('check', 'xs') + 'Copied';
             setTimeout(() => { copyResp.innerHTML = icon('copy', 'xs') + 'Copy'; }, 1400);
           };

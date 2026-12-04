@@ -245,10 +245,20 @@ function detachSessionToBackground(sid) {
   return payload;
 }
 
+function liveStatusReply(agent, language) {
+  const bn = language === 'bn';
+  if (agent.pending.size) return bn ? 'তোমার ইনপুটের অপেক্ষায় আছি।' : 'Waiting for your input.';
+  if (agent.liveTools.size) return bn ? 'চলমান task-এর একটা ধাপ চালাচ্ছি।' : 'Running a tool for the current task.';
+  if (agent.writing) return bn ? 'চলমান task-এর উত্তর লিখছি।' : 'Writing the response for the current task.';
+  return bn ? 'কাজ চলছে। পরের ধাপ ঠিক করছি।' : 'Still working and deciding the next step.';
+}
+
 function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null) {
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
   const replyId = `inl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const statusLanguage = images.length ? '' : require('../shared/mid-run-intent').statusQuestionLanguage(prompt);
+  const status = statusLanguage && liveStatusReply(a, statusLanguage);
   const settings = store.getSettings();
   const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
   const todos = (a.data.todos || []).map((t) => `- [${t.status || 'pending'}] ${t.title || t.content || ''}`).join('\n');
@@ -291,7 +301,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
     let result;
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
-      const res = await a.requestModel('Inline reply', {
+      const res = status ? { content: [{ type: 'text', text: status }] } : await a.requestModel('Inline reply', {
         model: useModel,
         system,
         messages: [...previous, { role: 'user', content: userBlocks }],
