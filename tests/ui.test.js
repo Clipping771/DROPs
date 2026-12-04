@@ -985,6 +985,9 @@ test('in a narrow window (sidebar and Settings menu hidden), Escape still closes
 
 test('in-session mid-run reply: sending a message mid-run stays in the same session, answers immediately, and lets the running task finish', async () => {
   const http = require('node:http');
+  let releaseMain;
+  const mainFinished = new Promise((resolve) => { releaseMain = resolve; });
+  let promotedImages;
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -993,11 +996,18 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
       if (req.url !== '/api/chat') return res.end('{}');
       const parsed = JSON.parse(body || '{}');
-      const lastUser = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+      const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
+      const lastUser = user?.content || '';
       if (lastUser.includes('Quick foreground question')) {
         return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
       }
-      setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Long background task finished cleanly.' }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n'), 2500);
+      const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
+      if (lastUser.includes('keno chat e')) {
+        promotedImages = user.images;
+        return reply('The model added blank lines between sentences.');
+      }
+      if (lastUser.includes('Wait for the task and answer this')) return reply('The queued question was answered after the task.');
+      mainFinished.then(() => reply('Long background task finished cleanly.'));
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -1017,11 +1027,26 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
 
+    const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await win.locator('#fileInput').setInputFiles({ name: 'chat.png', mimeType: 'image/png', buffer: Buffer.from(screenshot, 'base64') });
+    await win.locator('#attachments img').waitFor();
+    await win.fill('#input', 'emon ekline ekline kore likha ashe keno chat e');
+    await win.keyboard.press('Control+Enter');
+    const promoted = win.locator('.msg-user').filter({ hasText: 'keno chat e' });
+    await promoted.getByRole('button', { name: 'Send now' }).waitFor();
+
     // Send a new message mid-run -> stays in the SAME session and gets an immediate inline answer
     await win.fill('#input', 'Quick foreground question');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
     assert.equal(await win.evaluate(() => S.current), initialSid, 'stays in the same session without creating another session');
+
+    await promoted.getByRole('button', { name: 'Send now' }).click();
+    const promotedAnswer = win.locator('.msg-user:has-text("keno chat e") + .inline-reply');
+    await promotedAnswer.getByText('The model added blank lines between sentences.').waitFor();
+    assert.doesNotMatch(await promoted.textContent(), /Delivered to the agent/);
+    assert.deepEqual(promotedImages, [screenshot]);
+    assert.equal(await win.locator('#composer.is-busy').count(), 1);
 
     // Send an actionable bug-fix request mid-run -> automatically queued for the tool-enabled agent (NOT answered text-only inline)
     await win.fill('#input', 'failed to fetch docce keno account create e ..fix this shit');
@@ -1031,9 +1056,14 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.click('#queueBar .q-cancel');
     await win.waitForSelector('#queueBar', { state: 'hidden', timeout: 5000 });
 
-    // Wait for the running job to finish in the same session
+    await win.fill('#input', 'Wait for the task and answer this?');
+    await win.keyboard.press('Control+Enter');
+    await win.locator('#queueBar .queue-item').getByText('Wait for the task and answer this?').waitFor();
+    releaseMain();
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
+    await win.getByText('The queued question was answered after the task.').waitFor();
   } finally {
+    releaseMain();
     srv.close();
   }
 });
@@ -1745,7 +1775,7 @@ test('live chat follows large streamed updates, pauses while reading, and resume
   const lines = (prefix) => Array.from({ length: 48 }, (_, n) => `${prefix} ${n + 1}\n\n`).join('');
   const atBottom = () => win.waitForFunction(() => {
     const wrap = document.querySelector('#threadWrap');
-    return wrap.scrollHeight > wrap.clientHeight && wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop <= 2;
+    return wrap.scrollHeight > wrap.clientHeight && wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop <= 1;
   });
   emit(lines('Initial diagnostic'));
   await win.getByText('Initial diagnostic 48', { exact: true }).waitFor();
@@ -1776,7 +1806,22 @@ test('live chat follows large streamed updates, pauses while reading, and resume
     currentView().el.appendChild(spacer);
   });
   await atBottom();
+
+  await wrap.hover({ position: { x: 100, y: 150 } });
+  await win.mouse.wheel(0, -650);
+  await live.waitFor();
+  const liveButton = await live.elementHandle();
   emit('Finished the scroll fixture.', true);
   await win.getByText('Finished the scroll fixture.', { exact: true }).waitFor();
+  const jump = win.getByRole('button', { name: 'Jump to latest', exact: true });
+  await jump.waitFor();
+  assert.ok(await liveButton.evaluate((button) => button.isConnected));
+  await jump.click();
+  await atBottom();
+
+  // Even a small gap should offer a way back to the bottom after the task is done.
+  await wrap.hover({ position: { x: 100, y: 150 } });
+  await win.mouse.wheel(0, -24);
+  await jump.click({ timeout: 3000 });
   await atBottom();
 });

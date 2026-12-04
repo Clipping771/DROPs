@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const childProcess = require('node:child_process');
 
 const {
   extractRequirements,
@@ -97,6 +98,22 @@ test('Proof Engine: Strict Evaluation distinguishes PASS, FAIL, and INCONCLUSIVE
   assert.equal(failReport.requirements[0].status, 'FAIL');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Proof Engine runs project typechecks without a Windows console and reports failures', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-typecheck-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
+    scripts: { typecheck: 'node typecheck.js' },
+  }));
+  fs.writeFileSync(path.join(root, 'typecheck.js'), "console.log('Fixture typecheck failed'); process.exitCode = 1;\n");
+
+  const exec = t.mock.method(childProcess, 'execSync');
+  const report = await runProof(root);
+  const call = exec.mock.calls.find(({ arguments: [cmd] }) => cmd === 'npm run typecheck');
+  assert.equal(call?.arguments[1]?.windowsHide, true);
+  assert.equal(report.overallStatus, 'FAIL');
+  assert.match(report.regressions[0], /Fixture typecheck failed/);
 });
 
 test('Proof Engine requires a mapped runner rather than a free-form command', async () => {

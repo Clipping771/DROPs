@@ -14,6 +14,13 @@ const MAX_TASK_CACHE = 500;
 const MAX_EVENT_LOG_TASKS = 100;
 const fileStamp = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
 
+function isStandaloneQuestion(prompt) {
+  const text = prompt.trim();
+  const asksForExplanation = /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|\b(?:keno|kivabe|kibhabe|ki mone hoy)\b|(?:কেন|কীভাবে|কিভাবে)/i.test(text);
+  const asksForAction = /(?:^|[.!?\n,]\s*|\b(?:and|then|please|can you|could you)\s+)(?:fix|solve|repair|debug|edit|change|update|add|build|write|run|test|commit|push|remove|delete|stop|cancel)\b|\b(?:thik\s*koro|baniye\s*dao|banao|fix\s*koro|kore\s*dao)\b|(?:ঠিক করো|করে দাও)/i.test(text);
+  return asksForExplanation && !asksForAction;
+}
+
 const STATUS = {
   PENDING: 'pending',
   QUEUED: 'queued',
@@ -441,20 +448,7 @@ class TaskManager {
     }
 
     if (isRunning && action === 'inline' && !isActionableMidRunRequest(task.prompt, task.images) && typeof this.deps.answerInline === 'function') {
-      try {
-        const inlineInfo = await this.deps.answerInline(sid, task.prompt, task.images, task.opts);
-        task.status = STATUS.COMPLETED;
-        task.completed_at = Date.now();
-        task.execution_metadata.inline = true;
-        this.saveTask(task);
-        return { task, queued: false, inline: true, replyId: inlineInfo?.replyId };
-      } catch (err) {
-        task.status = STATUS.FAILED;
-        task.error_info = String(err?.message || err);
-        task.completed_at = Date.now();
-        this.saveTask(task);
-        throw err;
-      }
+      return this.startInlineReply(task);
     }
 
     if (isRunning && action === 'split' && typeof this.deps.detachToBackground === 'function') {
@@ -505,6 +499,31 @@ class TaskManager {
       }
     }
     return null;
+  }
+
+  async startInlineReply(task, fromQueue = false) {
+    task.status = STATUS.PENDING;
+    task.started_at = Date.now();
+    task.execution_metadata.inline = true;
+    task.progress.currentAction = 'Answering';
+    this.saveTask(task);
+    const finish = (error = null) => {
+      task.status = error ? STATUS.FAILED : STATUS.COMPLETED;
+      task.error_info = error;
+      task.completed_at = Date.now();
+      task.progress.currentAction = error ? 'Reply failed' : 'Answered';
+      if (!error) task.progress.percent = 100;
+      this.saveTask(task);
+      this.notifySession(task.session_id, 'task-ended', { task_id: task.task_id, status: task.status, error });
+    };
+    try {
+      const reply = await this.deps.answerInline(task.session_id, task.prompt, task.images, task.opts, fromQueue ? task.task_id : null);
+      Promise.resolve(reply.completion).then((result) => finish(result?.error), (error) => finish(String(error?.message || error)));
+      return { task, queued: false, inline: true, replyId: reply.replyId };
+    } catch (err) {
+      finish(String(err?.message || err));
+      return { error: task.error_info };
+    }
   }
 
   // Start background task execution with its own isolated AbortController
@@ -648,6 +667,10 @@ class TaskManager {
       delete task.restored;
       const agent = this.deps.getAgent?.(sid);
       if (this.isSessionRunning(sid) && agent?.busy) {
+        if (typeof this.deps.answerInline === 'function' && isStandaloneQuestion(task.prompt)) {
+          this.notifySession(sid, 'queue-updated', { queue: q, steeredTask: taskId });
+          return this.startInlineReply(task, true);
+        }
         agent.steer(task.prompt, task.images, task.task_id);
         task.status = STATUS.COMPLETED;
         task.completed_at = Date.now();

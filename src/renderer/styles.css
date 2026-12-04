@@ -2642,6 +2642,7 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
   color: var(--text-2);
   white-space: nowrap;
 }
+.float-island .fi-activity { display: inline-flex; align-items: center; gap: 8px; }
 .float-island .fi-label { max-width: 240px; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; }
 .float-island .fi-meta { color: var(--dim); font-size: 11.5px; }
 

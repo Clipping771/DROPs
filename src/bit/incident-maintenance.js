@@ -203,7 +203,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
 
     const stagedDiff = (args) => execFileSync('git', [
       'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', ...args, incident.baseCommit,
-    ], { cwd: worktree, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 });
+    ], { cwd: worktree, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, windowsHide: true });
     const capturePatch = () => {
       git(worktree, ['add', '--all']);
       return stagedDiff([]);

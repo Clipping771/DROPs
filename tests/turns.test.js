@@ -90,6 +90,32 @@ test('a message typed while a tool runs joins the same user turn as the tool res
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('steering is requeued if the provider fails before returning a response', async () => {
+  const { agent, data, events } = session();
+  const resent = [];
+  agent.deps.resend = async (_id, text) => { resent.push(text); };
+  let calls = 0;
+  providers.callModel = async (request) => {
+    if (++calls === 1) {
+      agent.steer('also check the README', [], 'steered-readme');
+      return { content: [{ type: 'text', text: 'Original task is done.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+    }
+    assert.match(textOf(request.messages.at(-1)), /also check the README/);
+    throw Object.assign(new Error('Bad provider request'), { status: 400 });
+  };
+  try {
+    await agent.send('look around', opts);
+    assert.equal(calls, 2);
+    assert.deepEqual(resent, ['also check the README']);
+    assert.ok(events.some((e) => e.type === 'steer-resend' && e.taskIds.includes('steered-readme')));
+    assert.ok(!events.some((e) => e.type === 'steer-delivered'));
+  } finally {
+    agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(data.projectDir, { recursive: true, force: true });
+  }
+});
+
 test('Stop hands undelivered steering back to the user instead of losing or resending it', async () => {
   const { agent, data, events } = session();
   providers.callModel = async ({ signal }) => {

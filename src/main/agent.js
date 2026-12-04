@@ -50,6 +50,7 @@ const {
   CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
+const { responseStyle } = require('./chat-response');
 
 const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app closed or the request failed).';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
@@ -175,6 +176,7 @@ class AgentSession {
     this._executedToolIds = new Set();
     this.state = { compat: false };
     this.steerQueue = [];
+    this.steeringInRequest = [];
     this.saveTimer = null;
     this._localFileLocks = new Map();
     this.swarmBoard = [];
@@ -414,7 +416,7 @@ class AgentSession {
     const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);
     return [
       `You are DROPs, an elite autonomous software engineer working inside the user's project. You plan, read and search code, edit files, run commands, and verify your work end to end. You are precise, fast, and honest about what you did and did not verify.`,
-      `# Visual results\nFor screenshots, use the available browser or app tool with action "screenshot" and a short label for each view. DROPs presents labeled captures in the chat, so custom screenshot scripts, a gallery webpage or a running local server are unnecessary for showing them. When polishing an existing UI, capture "Before — <screen>" before editing and "After — <screen>" after editing. Match screen name, viewport and app state. If the baseline is unavailable, say so and show only what you captured. If the user requests saved files and you have them, link to actual project-relative image paths. In the final reply lead with the result and verification, using short headings or bullets only when they help.`,
+      `# Visual results\nFor screenshots, use the available browser or app tool with action "screenshot" and a short label for each view. DROPs presents labeled captures in the chat, so custom screenshot scripts, a gallery webpage or a running local server are unnecessary for showing them. When polishing an existing UI, capture "Before — <screen>" before editing and "After — <screen>" after editing. Match screen name, viewport and app state. If the baseline is unavailable, say so and show only what you captured. If the user requests saved files and you have them, link to actual project-relative image paths.`,
       `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Active project: ${path.basename(root)} (${root}) — file tools take paths relative to it and cannot leave it${recentProjs.length ? `\n- Other recent projects in DROPs: ${recentProjs.map((p) => `${path.basename(p)} (${p})`).join(', ')}` : ''}${siblingDirs.length ? `\n- Sibling folders next to active project: ${siblingDirs.join(', ')}` : ''}\n- Today: ${day}\n- Model: ${model}`,
       ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
         ? '# Change verification\nRun a focused baseline before editing. For bugs, reproduce the observed failure and add a regression test when feasible. For refactors, find callers and capture the behavior that must remain compatible. Rerun the same check after the change, then run the broader checks for affected packages. If the baseline could not run, state that limit. Report the actual checks and results, including any failures that remain.'
@@ -439,10 +441,10 @@ class AgentSession {
 4. Edit cleanly: read target files and local imports before editing, preserve style, guard edge cases (null/empty/0/bounds), and use \`edit_file\` / \`multi_edit\` / \`apply_patch\` (or \`write_file\` for new files). Fix instant syntax/type diagnostics immediately.
 5. Verify end-to-end: run real tests, linter, type-checker, and build via \`shell\`. For web apps, start the server (\`start_process\`) and verify real user flows in \`browser\` (render, clicks, API responses, zero console/network errors). For auth/APIs/DB code, run \`audit\` and fix high findings.
 6. Batch independent read-only calls in parallel. Never run destructive/irreversible actions unless explicitly asked. Never claim checks pass unless you ran them.`,
-      `# How to talk to the user
-- Before a batch of tool calls, write one brief line (under 15 words) stating what you are checking or changing (skip for trivial follow-ups).
-- Final answer: lead with the outcome in 1-2 crisp sentences, then use clean, scannable Markdown — short \`###\` headings, **bold lead-ins**, nested bullets, and \`---\` dividers for multi-part explanations.
+      responseStyle,
+      `# Conversation
 - Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
+- Review every [User steering] message added during this turn. Answer its questions explicitly and account for every requested change before finishing. If anything is blocked, say which request and why.
 - Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
 - Bit Manager: after building a new app from scratch, you may offer \`install_bit\` (never install it automatically; it always asks the user for explicit approval).
@@ -563,12 +565,8 @@ class AgentSession {
   takeSteering() {
     if (!this.steerQueue.length) return [];
     const items = this.steerQueue.splice(0);
-    this.emit('steer-delivered', { count: items.length, taskIds: items.map((i) => i.taskId) });
-    const blocks = [];
-    for (const it of items) {
-      for (const img of it.images || []) blocks.push(img);
-      blocks.push({ type: 'text', text: `[User steering] ${it.text}` });
-    }
+    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` }]);
+    this.steeringInRequest.push({ items, blocks });
     return blocks;
   }
 
@@ -872,6 +870,12 @@ class AgentSession {
         }
 
         this.emit('iteration-start', {});
+        const steer = this.takeSteering();
+        if (steer.length) {
+          const last = this.data.messages.at(-1);
+          if (last?.role === 'user' && Array.isArray(last.content)) last.content.push(...steer);
+          else this.data.messages.push({ role: 'user', content: [...steer] });
+        }
         let message;
         try {
           const handoff = buildExecutionLedger(this.data).join('\n\n').slice(0, 8000);
@@ -883,6 +887,11 @@ class AgentSession {
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
             maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
           });
+          if (this.steeringInRequest.length && message.content.some((block) =>
+            block.type === 'tool_use' || (block.type === 'text' && block.text?.trim()))) {
+            const delivered = this.steeringInRequest.splice(0).flatMap(({ items }) => items);
+            this.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
+          }
           jsonRetries = 0;
         } catch (err) {
           if (signal.aborted) throw err;
@@ -963,8 +972,7 @@ class AgentSession {
 
         if (!uses.length) {
           // Steering that arrived while the model was writing its final answer.
-          const steer = this.takeSteering();
-          if (steer.length) { this.data.messages.push({ role: 'user', content: steer }); continue; }
+          if (this.steerQueue.length) continue;
           // Verification guard: only a real check after the last edit counts, and it must pass.
           if (s.evidenceCheck !== false && run.edited && (this.data.requirements || []).length && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode)) {
             await this.reverifyStale(ctx, run).catch(() => 0);
@@ -1118,7 +1126,6 @@ class AgentSession {
             this.emit('auto-model', { model: opts.model, tier: phaseTier, reason: `fusion ${phase} phase` });
           }
         }
-        const steer = this.takeSteering();
         // Images a tool produced (read_file on a picture) follow the tool results in the same message.
         let toolImages = results.flatMap((r) => r?._images || []);
         for (const r of results) if (r) delete r._images;
@@ -1130,9 +1137,9 @@ class AgentSession {
         if (toolImages.length) dropOldToolImages(this.data.messages, 3 - toolImages.length);
         // A message the user typed meanwhile rides in the same user turn as the tool results (tool
         // results first): two user turns in a row are refused by some model APIs.
-        this.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...steer] });
+        this.data.messages.push({ role: 'user', content: [...results, ...toolImages] });
         if (signal.aborted) throw new Error('aborted');
-        if (planReady && !steer.length) {
+        if (planReady && !this.steerQueue.length) {
           const text = 'Plan saved. Review it and select Proceed when you’re ready to implement it.';
           this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text }] });
           this.emit('iteration-start', {});
@@ -1225,6 +1232,16 @@ class AgentSession {
 
   finish(opts) {
     this._finishedTurn = true;
+    if (this.steeringInRequest.length) {
+      const unanswered = this.steeringInRequest.splice(0);
+      const blocks = new Set(unanswered.flatMap((batch) => batch.blocks));
+      for (const message of this.data.messages) {
+        if (message.role !== 'user' || !Array.isArray(message.content) || !message.content.some((block) => blocks.has(block))) continue;
+        message.content = message.content.filter((block) => !blocks.has(block));
+        if (!message.content.length) message.content.push({ type: 'text', text: '[DROPs] A steering message could not be processed in this turn.' });
+      }
+      this.steerQueue.unshift(...unanswered.flatMap((batch) => batch.items));
+    }
     // An app the agent launched never outlives the request (no windows left behind).
     require('./browser').closeKey(this.appKey()).catch(() => {});
     if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);

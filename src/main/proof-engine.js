@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const childProcess = require('node:child_process');
 const contracts = require('./contracts');
 const codegraph = require('./codegraph');
 const neverAgain = require('./never-again');
@@ -282,7 +282,7 @@ async function runProof(rootDir, opts = {}) {
       const cmd = profileSteps.find((s) => s.name === 'typecheck')?.cmd || 'npm run typecheck';
       const env = { ...process.env };
       delete env.DROPS_ACCEPTANCE_DIR;
-      execSync(cmd, { cwd: rootDir, stdio: 'pipe', timeout: timeoutMs, env });
+      childProcess.execSync(cmd, { cwd: rootDir, stdio: 'pipe', windowsHide: true, timeout: timeoutMs, env });
     } catch (err) {
       const errMsg = err.stdout ? err.stdout.toString() : err.message;
       regressions.push(`Typecheck failed: ${errMsg.slice(-300)}`);

@@ -244,9 +244,9 @@ function detachSessionToBackground(sid) {
   return payload;
 }
 
-async function answerInlineInSession(sid, prompt, images = [], opts = {}) {
+function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null) {
   const a = getAgent(sid);
-  if (!a) return { error: 'Session not found' };
+  if (!a) throw new Error('Session not found');
   const replyId = `inl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const settings = store.getSettings();
   const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
@@ -264,18 +264,21 @@ async function answerInlineInSession(sid, prompt, images = [], opts = {}) {
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
     'Do NOT start a new session or tell the user to wait. Give a direct, concise answer right away using the live session state below.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
+    require('./chat-response').responseStyle,
     a.data.projectDir ? `Project: ${a.data.projectDir}` : '',
     todos ? `Current task list:\n${todos}` : '',
     recent ? `Recent session activity:\n${recent}` : '',
   ].filter(Boolean).join('\n\n');
   const userBlocks = [];
   for (const img of images || []) {
-    if (img?.base64 && img?.mediaType) userBlocks.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } });
+    const data = img?.source?.data || img?.base64;
+    const mediaType = img?.source?.media_type || img?.mediaType;
+    if (data && mediaType) userBlocks.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } });
   }
   userBlocks.push({ type: 'text', text: prompt });
 
-  deps.send(sid, 'inline-start', { replyId, prompt });
-  Promise.resolve().then(async () => {
+  deps.send(sid, 'inline-start', { replyId, prompt, queuedTaskId });
+  const completion = Promise.resolve().then(async () => {
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
       const res = await a.requestModel('Inline reply', {
@@ -293,13 +296,16 @@ async function answerInlineInSession(sid, prompt, images = [], opts = {}) {
         web: false,
       });
       const text = (res?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+      if (!text) throw new Error('The model sent no answer. You can retry this question.');
       deps.send(sid, 'inline-done', { replyId, text });
+      return { text };
     } catch (err) {
       const msg = providers.friendlyError(err, useModel)?.message || err?.message || String(err);
       deps.send(sid, 'inline-done', { replyId, error: msg });
+      return { error: msg };
     }
   });
-  return { replyId };
+  return { replyId, completion };
 }
 
 const taskManager = getTaskManager({

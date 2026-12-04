@@ -637,18 +637,19 @@ function updateFloatIsland() {
   const v = currentView();
   const w = $('#threadWrap');
   if (!v || !w || S.lens === 'mission' || !$('#hero')?.hidden) { box.hidden = true; return; }
-  box.hidden = v.scroll.following || chatBottom(w) - w.scrollTop <= 40;
+  box.hidden = v.scroll.following || chatBottom(w) - w.scrollTop <= 2;
   if (box.hidden) return;
-  const mode = v.busy ? 'working' : 'idle';
-  if (box.dataset.mode !== mode) {
-    box.dataset.mode = mode;
-    box.innerHTML = v.busy
-      ? `${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Live</button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`
-      : `<button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Jump to latest</button>`;
+  // Preserve the jump button and its focus when the task finishes.
+  if (!box.firstElementChild) {
+    box.innerHTML = `<span class="fi-activity">${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
     $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
-    const stop = $('.fi-stop', box);
-    if (stop) stop.onclick = () => { const active = currentView(); if (active) api.stop(active.id); };
+    $('.fi-stop', box).onclick = () => { const active = currentView(); if (active?.busy) api.stop(active.id); };
   }
+  const jumpLabel = $('.fi-jump-label', box);
+  const jumpText = v.busy ? 'Live' : 'Jump to latest';
+  if (jumpLabel.textContent !== jumpText) jumpLabel.textContent = jumpText;
+  $('.fi-activity', box).hidden = !v.busy;
+  $('.fi-stop', box).hidden = !v.busy;
   if (v.busy) {
     const label = $('.fi-label', box);
     const meta = $('.fi-meta', box);
@@ -1605,7 +1606,7 @@ function onEvent(ev) {
     case 'inline-start': {
       if (!v.inlineReplies) v.inlineReplies = new Map();
       let entry = v.inlineReplies.get(ev.replyId);
-      if (!entry) {
+      if (!entry && !ev.queuedTaskId) {
         const pending = [...v.inlineReplies.entries()].find(([k]) => k.startsWith('pending_'));
         if (pending) {
           v.inlineReplies.delete(pending[0]);
@@ -1619,8 +1620,13 @@ function onEvent(ev) {
         wrap.dataset.inlineId = ev.replyId;
         const md = h('div', 'md cursor');
         wrap.appendChild(md);
-        place(v, wrap);
-        entry = { wrap, md, text: '' };
+        const user = ev.queuedTaskId && v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.queuedTaskId)}"]`);
+        const tag = user?.querySelector('.tag');
+        if (user) {
+          if (tag) { tag.setAttribute('role', 'status'); tag.textContent = 'Answering now'; }
+          user.after(wrap);
+        } else place(v, wrap);
+        entry = { wrap, md, text: '', tag };
         v.inlineReplies.set(ev.replyId, entry);
       }
       break;
@@ -1642,9 +1648,15 @@ function onEvent(ev) {
     case 'inline-done': {
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
+      v.inlineReplies.delete(ev.replyId);
       entry.md.classList.remove('cursor');
-      if (ev.error) renderMd(entry.md, `_${ev.error}_`, false);
-      else if (ev.text) renderMd(entry.md, ev.text, false);
+      if (ev.error) {
+        entry.md.textContent = ev.error;
+        if (entry.tag) entry.tag.textContent = 'Reply failed';
+      } else {
+        entry.tag?.remove();
+        renderMd(entry.md, ev.text, true, v.data.projectDir);
+      }
       if (v.busy) {
         if (v.taskCard?.isConnected) place(v, v.taskCard);
         setWorking(v, true, v.workLabel || 'Working');
@@ -3026,7 +3038,7 @@ async function renderQueue() {
     row.innerHTML = `<span class="q-ic">${icon(it.restored ? 'history' : 'list', 'xs')}</span><span class="q-text"></span><span class="q-note"></span><button class="btn ghost sm q-run"></button><button class="btn ghost sm q-cancel" title="Cancel this message">${icon('x', 'xs')}</button>`;
     $('.q-text', row).textContent = it.prompt.replace(/\s+/g, ' ').slice(0, 140);
     $('.q-note', row).textContent = it.restored ? 'waiting since the app restarted' : '';
-    $('.q-run', row).textContent = v.busy ? 'Tell agent now' : 'Run now';
+    $('.q-run', row).textContent = v.busy ? 'Send now' : 'Run now';
     $('.q-run', row).onclick = async () => { const r = await api.taskRunNow(it.task_id); if (r?.error) toast(r.error); else if (r?.steered) toast('Moved to the current task'); renderQueue(); };
     $('.q-cancel', row).onclick = async () => {
       await api.taskCancel(it.task_id);

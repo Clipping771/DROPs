@@ -290,6 +290,30 @@ test('"Tell agent now" on a queued message steers the running agent instead of w
   assert.deepEqual(m.queuedFor(sid), []);
 });
 
+test('sending a queued question now tracks the reply separately and records an unanswered attempt', async () => {
+  const sid = 'queued-question-now';
+  const agent = createFakeAgent(sid);
+  agent.busy = true;
+  let failReply;
+  const completion = new Promise((resolve) => { failReply = resolve; });
+  const manager = new TaskManager({
+    getAgent: () => agent,
+    answerInline: (_sid, _prompt, _images, _opts, queuedTaskId) => ({ replyId: queuedTaskId, completion }),
+  });
+  const { task } = await manager.submitTask({ session_id: sid, prompt: 'Why is the chat split into lines?' });
+  const answer = await manager.runQueuedNow(task.task_id);
+  assert.equal(answer.replyId, task.task_id);
+  assert.equal(manager.getTask(task.task_id).status, STATUS.PENDING);
+  assert.deepEqual(manager.queuedFor(sid), []);
+  assert.deepEqual(agent.data.messages, []);
+
+  failReply({ error: 'The model sent no answer.' });
+  await completion;
+  assert.equal(manager.getTask(task.task_id).status, STATUS.FAILED);
+  assert.match(manager.getTask(task.task_id).error_info, /no answer/);
+  assert.equal(agent.busy, true);
+});
+
 test('TEST 8: Explicitly cancel a task -> only the targeted task is cancelled', async () => {
   const sessionId1 = 's-cancel-1';
   const sessionId2 = 's-cancel-2';
