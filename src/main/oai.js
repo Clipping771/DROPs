@@ -142,7 +142,7 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
   const pid = providerId(model);
   const c = _client || client(pid, settings, getKey);
   let emitted = false;
@@ -215,10 +215,15 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
 
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, finish = null;
+    let reportedModel;
     const calls = new Map(); // index -> { id, name, args, blockIndex }
     try {
       for await (const chunk of stream) {
         bumpStall();
+        if (chunk.model && chunk.model !== reportedModel) {
+          reportedModel = chunk.model;
+          onModel?.({ model, reportedModel, phase: 'streaming' });
+        }
         if (chunk.usage) usage = chunk.usage;
         const ch = chunk.choices?.[0];
         if (!ch) continue;
@@ -279,7 +284,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
     }
     const hasTools = content.some((b) => b.type === 'tool_use');
     return {
-      content: content.filter((b) => !(b.type === 'text' && !b.text)), model,
+      content: content.filter((b) => !(b.type === 'text' && !b.text)), model, reportedModel,
       stop_reason: hasTools ? 'tool_use' : finish === 'length' ? 'max_tokens' : finish === 'content_filter' ? 'refusal' : 'end_turn',
       usage: {
         input_tokens: (usage.prompt_tokens || 0) - (usage.prompt_tokens_details?.cached_tokens || 0),

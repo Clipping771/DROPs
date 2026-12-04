@@ -16,6 +16,7 @@ Usage: drops [options] "<task>"
 
 Options:
   -p, --project <dir>     Project folder (default: current directory)
+      --scratch           Start a task in a fresh local workspace without a repository
   -m, --model <id>        auto | claude-opus-5-5 | gemini-4-hydrogen | ollama:<name> … (default: auto)
   -e, --effort <level>    low | medium | high | xhigh | max (default: high)
       --mode <mode>       plan | sandbox | auto-review | yolo | ask (default: ask). Approval requests require an interactive terminal.
@@ -63,7 +64,8 @@ function parseArgs(argv) {
     };
     if (a === '--') { rest.push(...argv.slice(i + 1)); break; }
     if (a === '-h' || a === '--help') o.help = true;
-    else if (a === '-p' || a === '--project') o.project = path.resolve(next());
+    else if (a === '-p' || a === '--project') { o.project = path.resolve(next()); o.projectExplicit = true; }
+    else if (a === '--scratch') o.scratch = true;
     else if (a === '-m' || a === '--model') o.model = next();
     else if (a === '-e' || a === '--effort') o.effort = next();
     else if (a === '--mode') { o.mode = next(); o.modeExplicit = true; }
@@ -281,7 +283,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const interrupted = Boolean(signal?.aborted) && !timedOut;
   const blockedOnVerification = verifyFailed || (o.requireVerification && verification === 'missing');
   return {
-    ok: !result.errors.length && !interrupted && !blockedOnVerification, answer, seconds: Math.round((Date.now() - t0) / 1000), usage: data.usage, tools: result.tools, toolErrors: result.toolErrors,
+    ok: !result.errors.length && !interrupted && !blockedOnVerification, project: data.projectDir, answer, seconds: Math.round((Date.now() - t0) / 1000), usage: data.usage, tools: result.tools, toolErrors: result.toolErrors,
     questions: result.questions, approvalRequests: result.approvalRequests,
     changes: data.changes, errors: result.errors, notices: result.notices, models: [...result.models], verifyFailed, verification, outstandingChecks, stoppedByLimit: result.stoppedByLimit, timedOut, interrupted, session: data,
   };
@@ -326,6 +328,23 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.scratch) {
+    if (!o.task || o.projectExplicit || o.resume || o.verificationOnly || o.handover || o.shipCheck || o.ship) {
+      console.error('--scratch is for a new task without --project or --resume.');
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const parent = path.join(brand.appDataDir(), 'scratch-projects');
+      fs.mkdirSync(parent, { recursive: true });
+      o.project = fs.mkdtempSync(path.join(parent, 'Scratch-'));
+      if (!o.json && !o.jsonl) console.error(`DROPs scratch workspace: ${o.project}`);
+    } catch (error) {
+      console.error(`Could not create a scratch workspace: ${error.message}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   if (!fs.existsSync(o.project) || !fs.statSync(o.project).isDirectory()) { console.error(`Project folder not found: ${o.project}`); process.exit(1); }
   if (o.handover) {
     try {
@@ -375,7 +394,7 @@ async function main(argv = process.argv.slice(2)) {
     const r = await runHeadless(o, { print, onEvent, signal: sigController.signal, approve });
     if (o.save) store.writeJson(o.save, r.session, { pretty: true, privateFile: true });
     if (o.jsonl) {
-      onEvent({ type: 'done', ok: r.ok, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, verification: r.verification, outstandingChecks: r.outstandingChecks, stoppedByLimit: r.stoppedByLimit, timedOut: r.timedOut, interrupted: r.interrupted, ts: Date.now() });
+      onEvent({ type: 'done', ok: r.ok, project: r.project, seconds: r.seconds, usage: r.usage, tools: r.tools, toolErrors: r.toolErrors, changes: Object.keys(r.changes || {}), verifyFailed: r.verifyFailed, verification: r.verification, outstandingChecks: r.outstandingChecks, stoppedByLimit: r.stoppedByLimit, timedOut: r.timedOut, interrupted: r.interrupted, ts: Date.now() });
     } else if (o.json) {
       const { session, ...rest } = r;
       console.log(JSON.stringify(rest, null, 2));

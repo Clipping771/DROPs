@@ -159,6 +159,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
     for (let i = 0; i < chain.length; i++) {
       const model = chain[i];
       try {
+        if (model !== opts.model || round > 0) opts.onModel?.({ model, phase: 'requesting' });
         const res = await once({ ...opts, model });
         res.model = model;
         return res;
@@ -182,7 +183,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });
 }
 
-async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
   // One quick retry, then fall back to another model instead of the SDK's long backoff.
   const ai = _client || GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
@@ -248,7 +249,7 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
   } catch (e) { cleanup(); throw unavailable(e) || e; }
 
   try {
-    return await consume(stream, emit, resetTimer);
+    return await consume(stream, emit, resetTimer, (reportedModel) => onModel?.({ model, reportedModel, phase: 'streaming' }));
   } catch (e) {
     const u = unavailable(e);
     if (u) throw u;
@@ -257,7 +258,7 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
 }
 
 // emit(type, payload) mirrors the Anthropic stream events the UI understands.
-async function consume(stream, emit, onFirstChunk) {
+async function consume(stream, emit, onFirstChunk, onModelVersion) {
   let emitted = false;
   const rawEmit = emit;
   emit = (t, p) => { emitted = true; rawEmit(t, p); };
@@ -277,9 +278,14 @@ async function consume(stream, emit, onFirstChunk) {
   };
   const closeCur = () => { if (cur) { emit('block-stop', { index: cur.index }); cur = null; } };
 
+  let reportedModel;
   try {
     for await (const chunk of stream) {
       onFirstChunk();
+      if (chunk.modelVersion && chunk.modelVersion !== reportedModel) {
+        reportedModel = chunk.modelVersion;
+        onModelVersion(reportedModel);
+      }
       handle(chunk);
     }
   } catch (e) { e.emitted = emitted; throw e; }
@@ -328,7 +334,7 @@ async function consume(stream, emit, onFirstChunk) {
   const cached = usage?.cachedContentTokenCount || 0;
   return {
     content: content.filter((b) => !(b.type === 'text' && !b.text)),
-    raw,
+    raw, reportedModel,
     stop_reason,
     stop_details,
     usage: {
@@ -341,17 +347,19 @@ async function consume(stream, emit, onFirstChunk) {
 }
 
 // Google-Search-grounded answer, used as the `web_search` tool for Gemini sessions.
-async function webSearch(apiKey, model, query, signal) {
+async function webSearch(apiKey, model, query, signal, onModel) {
   const ai = GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2 } } });
   const chain = [model, ...FALLBACKS.filter((m) => m !== model)];
   let last;
   for (const m of chain) {
     try {
+      onModel?.({ model: m, phase: 'requesting' });
       const r = await ai.models.generateContent({
         model: m,
         contents: `Search the web and answer concisely with concrete facts, versions and code where relevant:\n${query}`,
         config: { tools: [{ googleSearch: {} }], abortSignal: signal },
       });
+      onModel?.({ model: m, reportedModel: r.modelVersion, phase: 'streaming' });
       const g = r.candidates?.[0]?.groundingMetadata;
       const sources = (g?.groundingChunks || []).map((c) => c.web).filter(Boolean).slice(0, 8);
       return { text: r.text || '(no answer)', sources: sources.map((s) => ({ title: s.title, url: s.uri })) };

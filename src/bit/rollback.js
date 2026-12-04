@@ -132,7 +132,8 @@ async function executeRollback({ rootDir, handle, worktreeDir }) {
  */
 function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/') {
   if (!isGitRepo(rootDir) || !fs.existsSync(worktreesRoot)) return [];
-  const owner = fs.realpathSync(worktreesRoot);
+  const owner = fs.realpathSync.native(worktreesRoot);
+  const root = fs.realpathSync.native(rootDir);
   const registered = git(rootDir, ['worktree', 'list', '--porcelain', '-z']);
   const recovered = [];
   for (const record of registered.split('\0\0')) {
@@ -141,10 +142,17 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
     const abs = worktree.slice('worktree '.length);
     const name = path.basename(abs);
     const branch = `${branchPrefix}${name}`;
-    if (!fields.includes(`branch refs/heads/${branch}`) || !fs.existsSync(abs)
-      || path.dirname(fs.realpathSync(abs)) !== owner || path.resolve(rootDir) === path.resolve(abs)) continue;
+    if (!fields.includes(`branch refs/heads/${branch}`)) continue;
+    let real;
+    try { real = fs.realpathSync.native(abs); } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      continue;
+    }
+    // path.relative uses case-insensitive path comparison on Windows. Git and realpath can
+    // report different casing and separators for the same registered path.
+    if (path.relative(owner, path.dirname(real)) !== '' || path.relative(root, real) === '') continue;
     discardWorktree(rootDir, abs, branch);
-    recovered.push(name);
+    if (!fs.existsSync(abs)) recovered.push(name);
   }
   return recovered;
 }

@@ -65,6 +65,8 @@ Run the same checks before and after changing a package, without a model call.
 npm run headless -- --verify --file packages/core/src/index.js --check test --json
 ```
 
+For a new task without a repository, run `npm run headless -- --scratch "Build a starter app"`. DROPs keeps the new local project and prints its path. To use keys saved in the desktop keyring, use `npm run headless:desktop` with the same arguments.
+
 For automated editing tasks, add `--require-verification` to exit with status 2 when changes lack a fresh check. JSON and JSONL output include the verification status and outstanding checks. Time limits exit with status 3 and user interrupts exit with status 130.
 
 ## VS Code

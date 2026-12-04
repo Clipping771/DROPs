@@ -1301,6 +1301,25 @@ test('scratch projects register a writable folder and the composer menu inserts 
   await win.locator('#input').fill('');
 });
 
+test('all offered interface languages have workspace translations', async () => {
+  const locales = await win.evaluate(() => {
+    return Object.entries(window.UI_STRINGS).map(([lang, labels]) => {
+      window.applyI18n(lang);
+      return {
+        lang, tag: document.documentElement.lang, prompt: document.querySelector('#input').placeholder,
+        complete: Object.keys(window.UI_STRINGS.en).every((key) => Boolean(labels[key])),
+      };
+    });
+  });
+  await win.evaluate(() => window.applyI18n('en'));
+  assert.equal(locales.length, 12);
+  for (const locale of locales) {
+    assert.equal(locale.tag, locale.lang);
+    assert.equal(locale.complete, true);
+  }
+  assert.equal(locales.find(({ lang }) => lang === 'es').prompt, 'Escribe a DROPs…');
+});
+
 test('Enter in permission feedback leaves the approval open', async () => {
   await win.evaluate(async () => {
     await newSession();
@@ -1311,6 +1330,10 @@ test('Enter in permission feedback leaves the approval open', async () => {
     });
   });
   const approval = win.locator('.perm').filter({ hasText: 'echo fixture' });
+  const title = approval.locator('.q-t');
+  assert.equal(await title.evaluate((node) => document.activeElement === node), true);
+  await title.press('Enter');
+  assert.ok(await approval.isVisible());
   const feedback = approval.getByPlaceholder('Or tell DROPs what to do instead…');
   await feedback.fill('Use the project test command');
   await feedback.press('Enter');
@@ -1574,4 +1597,186 @@ test('named browser captures appear side by side and survive reopening the conve
   assert.equal(await comparison.count(), 1);
   assert.equal(await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src'), before);
   assert.equal(await comparison.getByRole('img', { name: 'After — Checkout' }).getAttribute('src'), after);
+});
+
+test('the plan dialog stays below the title bar and proceeds with the approved task graph', async (t) => {
+  const http = require('node:http');
+  let calls = 0;
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest' }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      calls++;
+      const message = calls === 1 ? {
+        role: 'assistant', tool_calls: [{ function: { name: 'save_plan', arguments: {
+          goal: 'Write a fixture file', files: ['approved.txt'],
+          steps: Array.from({ length: 28 }, (_, index) => `Review fixture detail ${index + 1}`),
+          verification: 'Read approved.txt and confirm it contains approved',
+        } } }],
+      } : calls === 2 ? {
+        role: 'assistant', tool_calls: [{ function: { name: 'write_file', arguments: { path: 'approved.txt', content: 'approved' } } }],
+      } : { role: 'assistant', content: 'Approval fixture complete.' };
+      res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-plan-approval');
+  fs.mkdirSync(project);
+  await win.evaluate(async ({ project, url }) => {
+    await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], specFirst: true, autoVerify: false, completionAudit: false, shellCheckpoints: false });
+    await setProject(project);
+    await reloadModels();
+    await newSession();
+    document.querySelector('#modelSel').value = 'ollama:fake:latest';
+    setMode('plan');
+  }, { project, url: `http://127.0.0.1:${server.address().port}` });
+  t.after(async () => { await win.evaluate(() => window.drops.setSettings({ specFirst: false })); });
+  await win.fill('#input', 'Plan the fixture');
+  await win.keyboard.press('Enter');
+  await win.getByText(/Plan saved\. Review it and select Proceed/).waitFor();
+  await win.waitForFunction(() => !currentView().busy);
+  assert.equal(calls, 1);
+  const oldApproval = await win.evaluate(() => {
+    const view = currentView();
+    return window.drops.approveSpec(view.id, view.data.plan.updated + 1);
+  });
+  assert.match(oldApproval.error, /plan has changed/);
+  await win.locator('.thread:not([hidden]) .pa-md-link').click();
+  const modal = win.getByRole('dialog', { name: 'Implementation Plan' });
+  const position = await modal.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const body = node.querySelector('.plan-modal-body');
+    return { top: rect.top, bottom: rect.bottom, titleBottom: document.querySelector('.titlebar').getBoundingClientRect().bottom,
+      height: innerHeight, client: body.clientHeight, scroll: body.scrollHeight };
+  });
+  assert.ok(position.top > position.titleBottom);
+  assert.ok(position.bottom < position.height);
+  assert.ok(position.scroll > position.client);
+  await modal.getByRole('button', { name: 'Proceed', exact: true }).click();
+  await modal.waitFor({ state: 'detached' });
+  await win.getByText('Approval fixture complete.', { exact: true }).waitFor();
+  assert.equal(fs.readFileSync(path.join(project, 'approved.txt'), 'utf8'), 'approved');
+  assert.equal(calls, 3);
+});
+
+test('title bar tracks the live model and the provider-reported version', async (t) => {
+  const http = require('node:http');
+  let publish, finish;
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest' }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      publish = () => res.write(JSON.stringify({
+        model: 'fake:runtime-2026', message: { role: 'assistant', content: 'Model routing fixture' }, done: false,
+      }) + '\n');
+      finish = () => res.end(JSON.stringify({
+        model: 'fake:runtime-2026', message: { role: 'assistant', content: '.' }, done: true,
+      }) + '\n');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-live-model-status');
+  fs.mkdirSync(project);
+  await win.evaluate(async ({ project, url }) => {
+    await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], autoVerify: false, completionAudit: false });
+    await setProject(project);
+    await reloadModels();
+    await newSession();
+    document.querySelector('#modelSel').value = 'ollama:fake:latest';
+    setMode('ask');
+  }, { project, url: `http://127.0.0.1:${server.address().port}` });
+  await win.fill('#input', 'Identify the live model');
+  await win.keyboard.press('Enter');
+  const status = win.locator('#statusRight .ui-status');
+  await status.getByText('Connecting · ollama:fake:latest', { exact: true }).waitFor();
+  assert.match(await status.getAttribute('title'), /Requested ollama:fake:latest/);
+  for (let retry = 0; !publish && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(typeof publish, 'function', 'the provider received the request');
+  publish();
+  await status.getByText('Working · ollama:fake:runtime-2026', { exact: true }).waitFor();
+  assert.match(await status.getAttribute('title'), /Provider reported ollama:fake:runtime-2026 \(requested ollama:fake:latest\)/);
+  finish();
+  await status.getByText('Done · ollama:fake:runtime-2026', { exact: true }).waitFor();
+  assert.match(await status.getAttribute('title'), /Last completed/);
+});
+
+test('live chat follows large streamed updates, pauses while reading, and resumes with Live', async (t) => {
+  const http = require('node:http');
+  let stream;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest' }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      stream = res;
+      res.flushHeaders();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const project = path.join(tmp, 'proj-stream-scroll');
+  fs.mkdirSync(project);
+  await win.evaluate(async ({ project, url }) => {
+    await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], autoVerify: false, completionAudit: false });
+    await setProject(project);
+    await reloadModels();
+    await newSession();
+    document.querySelector('#modelSel').value = 'ollama:fake:latest';
+    setMode('ask');
+  }, { project, url: `http://127.0.0.1:${server.address().port}` });
+  await win.fill('#input', 'Stream a long debugging report');
+  await win.keyboard.press('Enter');
+  for (let retry = 0; !stream && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(stream);
+  const emit = (text, done = false) => {
+    stream.write(JSON.stringify({ message: { role: 'assistant', content: text }, done }) + '\n');
+    if (done) stream.end();
+  };
+  const lines = (prefix) => Array.from({ length: 48 }, (_, n) => `${prefix} ${n + 1}\n\n`).join('');
+  const atBottom = () => win.waitForFunction(() => {
+    const wrap = document.querySelector('#threadWrap');
+    return wrap.scrollHeight > wrap.clientHeight && wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop <= 2;
+  });
+  emit(lines('Initial diagnostic'));
+  await win.getByText('Initial diagnostic 48', { exact: true }).waitFor();
+  await atBottom();
+
+  const wrap = win.locator('#threadWrap');
+  await wrap.hover({ position: { x: 100, y: 150 } });
+  await win.mouse.wheel(0, -650);
+  const live = win.getByRole('button', { name: 'Live', exact: true });
+  await live.waitFor();
+  await win.waitForFunction(() => {
+    const wrap = document.querySelector('#threadWrap');
+    return wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop > 450;
+  });
+  const readingAt = await wrap.evaluate((el) => el.scrollTop);
+  emit(lines('Later diagnostic'));
+  await win.getByText('Later diagnostic 48', { exact: true }).waitFor();
+  assert.ok(Math.abs(await wrap.evaluate((el) => el.scrollTop) - readingAt) <= 2);
+  await live.click();
+  await atBottom();
+  assert.equal(await live.isVisible(), false);
+
+  // Growing media or an expanded tool card can change the layout without a provider event.
+  await win.evaluate(() => {
+    const spacer = document.createElement('div');
+    spacer.style.height = '800px';
+    spacer.style.flexShrink = '0';
+    currentView().el.appendChild(spacer);
+  });
+  await atBottom();
+  emit('Finished the scroll fixture.', true);
+  await win.getByText('Finished the scroll fixture.', { exact: true }).waitFor();
+  await atBottom();
 });

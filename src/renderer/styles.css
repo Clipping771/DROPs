@@ -666,7 +666,13 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
   background: var(--bg);
   position: relative;
 }
-.thread-wrap { flex: 1; overflow-y: auto; overflow-x: hidden; }
+.thread-wrap {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+.thread-wrap.following-chat { overflow-anchor: none; }
 .thread {
   max-width: var(--thread-w);
   margin: 0 auto;
@@ -4817,14 +4823,20 @@ svg.i.xs { width: 13px; height: 13px; }
   flex: 0 0 auto;
 }
 .tb-status-right {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 220px;
+  max-width: min(320px, 25vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-left: auto;
   margin-right: 6px;
+}
+.tb-status-right .ui-status { max-width: 100%; }
+.tb-status-right .ui-status > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .titlebar #menuBtn,
 .titlebar #paletteBtn,
@@ -7826,11 +7838,17 @@ body:not(.is-home) #body.browser-wide .chat {
   cursor: pointer;
 }
 .toast { z-index: 1400 !important; }
-.plan-overlay { z-index: 1200; -webkit-app-region: no-drag; }
+.overlay.plan-overlay {
+  inset: 52px 0 0;
+  z-index: 1200 !important;
+  align-items: center;
+  padding: 16px;
+  -webkit-app-region: no-drag;
+}
 .plan-modal {
-  width: min(820px, 92vw);
-  max-height: calc(100vh - 96px);
-  margin-top: 24px;
+  width: min(820px, 100%);
+  max-height: 100%;
+  margin: 0;
   display: flex;
   flex-direction: column;
   padding: 0 !important;
@@ -7840,6 +7858,8 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .plan-modal-head {
   display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -7847,16 +7867,17 @@ body:not(.is-home) #body.browser-wide .chat {
   border-bottom: 1px solid var(--hairline);
   -webkit-app-region: no-drag;
 }
-.pm-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pm-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
 .pm-file-ic { display: inline-flex; color: var(--text-2); }
 .pm-title { font-size: 14px; font-weight: 600; }
 .pm-sub { font-size: 12px; }
-.pm-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; -webkit-app-region: no-drag; }
+.pm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; -webkit-app-region: no-drag; }
 .pm-acts button { -webkit-app-region: no-drag; cursor: pointer; }
 .plan-modal-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px 24px;
   font-size: 14px;
   line-height: 1.65;

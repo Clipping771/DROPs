@@ -134,11 +134,14 @@ window.SettingsUI = (() => {
             ${setItem('Autonomous mode', 'Raise the default step budget for longer tasks. Uses the selected permission profile.', tgl('setAutonomous'))}
             ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
             ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
+            ${setItem('Sentry issue feed', 'HTTPS endpoint that returns Sentry issues as JSON.', '<input class="input" id="setHealSentry" type="url" spellcheck="false">')}
+            ${setItem('Telemetry error feed', 'HTTPS endpoint that returns an error array or an issues array as JSON.', '<input class="input" id="setHealOtel" type="url" spellcheck="false">')}
+            ${setItem('Import incidents', 'Read the feeds above for the current project.', '<button type="button" class="btn sm" id="pollHealSources">Import now</button>')}
             ${setItem('Milestone commits', 'Automatically commit verified checkpoints after green test runs.', tgl('setMilestoneCommit'))}
             ${setItem('Fusion routing', 'Blend multiple providers for planning, editing, and verification.', tgl('setFusionRouting'))}
           </div>
           <div class="set-card"><div class="set-sub">Language & learning</div>
-            ${setItem('Interface language', 'Language of DROPs menus, tabs and buttons.', selectOf('setUiLang', [['en', 'English'], ['bn', 'বাংলা (Bengali)']]))}
+            ${setItem('Interface language', 'Language of the workspace tabs and composer controls.', selectOf('setUiLang', LANGS.filter(([code]) => code !== 'auto')))}
             ${setItem('Explanations language', 'The agent explains its work in this language; code stays as it is.', selectOf('setLang', LANGS))}
             ${setItem('Teaching mode', 'Explains every change and the idea behind it. Useful when learning.', tgl('setExplain'))}
           </div>
@@ -293,6 +296,22 @@ window.SettingsUI = (() => {
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
+    val('#setHealSentry', s.healSentryUrl || '');
+    val('#setHealOtel', s.healOtelUrl || '');
+    const pollHeal = $('#pollHealSources', m);
+    pollHeal.disabled = !S.project;
+    pollHeal.onclick = async () => {
+      const project = S.project;
+      const urls = [...new Set(['#setHealSentry', '#setHealOtel'].map((selector) => $(selector, m).value.trim()).filter(Boolean))];
+      if (!project || !urls.length) return toast('Open a project and enter an incident feed URL.');
+      pollHeal.disabled = true;
+      try {
+        const results = await Promise.allSettled(urls.map((url) => api.healPoll(project, { url })));
+        const added = results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value.ingested : 0), 0);
+        const failed = results.filter((result) => result.status === 'rejected').length;
+        toast(`Imported ${added} new incident(s)${failed ? ` · ${failed} feed(s) failed` : ''}`);
+      } finally { pollHeal.disabled = !S.project; }
+    };
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
@@ -784,6 +803,8 @@ window.SettingsUI = (() => {
         predictEnabled: $('#setPredictLevel', m).value !== 'off',
         predictLevel: $('#setPredictLevel', m).value === 'off' ? 'L1' : $('#setPredictLevel', m).value,
         healLevel: $('#setHealLevel', m).value || 'H1',
+        healSentryUrl: $('#setHealSentry', m).value.trim(),
+        healOtelUrl: $('#setHealOtel', m).value.trim(),
         milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
         mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'),

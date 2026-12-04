@@ -581,6 +581,15 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     if (rest.mode !== undefined && !['plan', 'sandbox', 'auto-review', 'yolo', 'spec', 'ask', 'auto-edit', 'review'].includes(rest.mode)) {
       throw new Error(`Invalid default mode: "${rest.mode}"`);
     }
+    for (const key of ['healSentryUrl', 'healOtelUrl']) {
+      const value = rest[key];
+      if (value === undefined || value === '') continue;
+      if (typeof value !== 'string' || !value.trim() || !isValidProviderUrl(value)) {
+        throw new Error(`Setting "${key}" must use HTTPS or localhost HTTP.`);
+      }
+      const url = new URL(value);
+      if (url.username || url.password) throw new Error(`Setting "${key}" cannot contain credentials.`);
+    }
     if (rest.customBaseUrl !== undefined && rest.customBaseUrl !== '' && !isValidProviderUrl(rest.customBaseUrl)) {
       throw new Error('Custom provider base URL must use https:// (or http:// for localhost only).');
     }

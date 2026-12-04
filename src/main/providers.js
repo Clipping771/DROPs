@@ -419,7 +419,7 @@ function createStreamWatchdog(opts = {}) {
   };
 }
 
-async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, _client }) {
+async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
   const m = CLAUDE[model] || CLAUDE['claude-opus-5-5'];
   const client = _client || anthropicClient(deps);
   const st = deps?.getSettings?.() || {};
@@ -456,8 +456,11 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       const stream = client.beta.messages.stream(p, { signal: watchdog.signal });
       for await (const ev of stream) {
         watchdog.onChunk();
-        if (ev.type === 'content_block_start') {
+        if (ev.type === 'message_start' && ev.message?.model) {
+          onModel?.({ model, reportedModel: ev.message.model, phase: 'streaming' });
+        } else if (ev.type === 'content_block_start') {
           const b = ev.content_block;
+          if (b.type === 'fallback' && b.to?.model) onModel?.({ model, reportedModel: b.to.model, phase: 'streaming' });
           const payload = { index: ev.index, blockType: b.type, name: b.name, id: b.id };
           if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) payload.results = b.content.slice(0, 8).map((r) => ({ title: r.title, url: r.url }));
           emit('block-start', payload);
@@ -470,7 +473,7 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       }
       const msg = await stream.finalMessage();
       for (const b of msg.content) if (b.type === 'fallback') emit('notice', { message: `${b.from?.model} declined; continued on ${b.to?.model}.` });
-      return { content: msg.content, model, stop_reason: msg.stop_reason, stop_details: msg.stop_details, usage: msg.usage || {} };
+      return { content: msg.content, model, reportedModel: msg.content.filter((b) => b.type === 'fallback').at(-1)?.to?.model || msg.model, stop_reason: msg.stop_reason, stop_details: msg.stop_details, usage: msg.usage || {} };
     } catch (err) {
       if (watchdog.stalled) {
         const se = watchdog.toError(model);
@@ -601,7 +604,10 @@ async function callWithRetry(opts) {
 
     const emit = (type, p) => {
       if (loopHit) return;
-      if (/delta|block-start/.test(type)) streamed = true;
+      if (!streamed && /delta|block-start/.test(type)) {
+        streamed = true;
+        opts.onModel?.({ model: opts.model, phase: 'streaming' });
+      }
       if (type === 'text-delta' && p?.text) {
         streamBuf += p.text;
         if (streamBuf.length > 4000) streamBuf = streamBuf.slice(-3000);
@@ -616,6 +622,7 @@ async function callWithRetry(opts) {
       opts.emit?.(type, p);
     };
     try {
+      if (!opts.signal?.aborted) opts.onModel?.({ model: opts.model, phase: 'requesting' });
       const res = await callFn({ ...opts, signal: loopAc.signal, emit });
       recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart });
       return res;
@@ -641,6 +648,7 @@ async function callWithRetry(opts) {
         throw e;
       }
       const wait = rawWait;
+      opts.onModel?.({ model: opts.model, phase: 'retrying' });
       opts.emit?.('notice', { message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
       await new Promise((resolve) => {
         const onAbort = () => { clearTimeout(t); resolve(undefined); };
@@ -726,14 +734,15 @@ async function callOne(opts) {
 }
 
 // Plain, tool-less completion (summaries, commit messages). Returns text.
-async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort = undefined }) {
+async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort = undefined, onModel = undefined }) {
   const settings = deps?.getSettings?.() || {};
   const useModel = resolveConcreteModel(model, settings);
   const eff = effort !== undefined ? effort : (providerOf(useModel) === 'ollama' ? false : 'low');
   const res = await callModel({
     model: useModel, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
-    effort: eff, signal, emit: () => { }, deps, state: { compat: false }, web: false,
+    effort: eff, signal, onModel, emit: () => { }, deps, state: { compat: false }, web: false,
   });
+  if (res.model || res.reportedModel) onModel?.({ model: res.model || useModel, reportedModel: res.reportedModel, phase: 'streaming' });
   return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
 }
 

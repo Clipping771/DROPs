@@ -110,10 +110,17 @@ function ingestIncident(projectDir, raw = {}) {
 async function pollRemoteErrors(projectDir, opts = {}) {
   const { url = '', token = '', fetchFn = globalThis.fetch } = opts;
   if (!url || typeof fetchFn !== 'function') return { polled: 0, ingested: 0 };
-  if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url)) {
+  const endpoint = new URL(url);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback)) {
     throw new Error('Remote error polling requires an https:// URL (or http://localhost).');
   }
-  const res = await fetchFn(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (endpoint.username || endpoint.password) throw new Error('Incident feed URLs cannot contain credentials.');
+  const res = await fetchFn(endpoint.href, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!res.ok) throw new Error(`Error poll failed (${res.status})`);
   const rawBody = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
   if (rawBody.length > 2 * 1024 * 1024) throw new Error('Remote error poll response exceeded 2 MB limit.');

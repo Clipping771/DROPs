@@ -29,9 +29,11 @@ test('Fusion pool combines multiple model families and ranks cost accurately', (
 test('callModel automatically falls back across fusionPool when a model hits 402/503 capacity error', async () => {
   providers.exhaustedUntil.clear();
   const calls = [];
+  const requests = [];
   const res = await providers.callModel({
     model: 'custom:model-a',
     retryDelays: [],
+    onModel: (event) => requests.push(event),
     deps: {
       getSettings: () => ({
         fusionRouting: true,
@@ -48,6 +50,9 @@ test('callModel automatically falls back across fusionPool when a model hits 402
   });
   assert.deepEqual(calls, ['custom:model-a', 'custom:model-b']);
   assert.equal(res.model, 'custom:model-b');
+  assert.deepEqual(requests.map(({ phase, model }) => [phase, model]), [
+    ['requesting', 'custom:model-a'], ['requesting', 'custom:model-b'],
+  ]);
   providers.exhaustedUntil.clear();
 });
 

@@ -36,11 +36,11 @@ module.exports = [
         exportSession: 'readonly', fillModelSelect: 'readonly', fmtCost: 'readonly', fmtTok: 'readonly', importSession: 'readonly', insertAtCursor: 'readonly',
         lessonsBox: 'readonly', loadCustomCommands: 'readonly', makeView: 'readonly', modelUsable: 'readonly', newSession: 'readonly', newWorktreeSession: 'readonly',
         'ensureBrowserStageOpen': 'readonly', 'onBrowserStream': 'readonly', onEvent: 'readonly', openOptsMenu: 'readonly', 'updateBrowserFrameUi': 'readonly', openSession: 'readonly', openSplitPicker: 'readonly', persistOpts: 'readonly', pickProject: 'readonly', openScratchProject: 'readonly', promptText: 'readonly',
-        reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', sendText: 'readonly', sendWithCtrl: 'readonly',
+        reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', sendText: 'readonly', approveAndRunPlan: 'readonly', sendWithCtrl: 'readonly',
         beginBrowserAction: 'readonly', recordBrowserActivity: 'readonly', renderBrowserActivity: 'readonly', renderPreviewStatus: 'readonly', updatePreviewLaunchAction: 'readonly',
         setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly',
         showCurrent: 'readonly', syncPills: 'readonly', taskMark: 'readonly', timeAgo: 'readonly', toggleInspector: 'readonly', toggleTheme: 'readonly',
-        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly',
+        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', initChatScroll: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly',
       },
     },
     rules: {

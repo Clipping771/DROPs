@@ -201,6 +201,28 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
 }
 
+/** Turn a written implementation plan or a requirements list into an executable task graph. */
+function decomposePlan({ steps = [], requirements = [], verification = '' }) {
+  const ordered = steps.filter((step) => String(step).trim());
+  /** @type {{ id: string, content: string, status: string, dependsOn: string[], acceptance?: string }[]} */
+  const tasks = ordered.map((step, index) => ({
+    id: `step-${index + 1}`, content: String(step).trim(), status: 'pending',
+    dependsOn: index ? [`step-${index}`] : [],
+  }));
+  const dependencies = tasks.length ? [tasks.at(-1).id] : [];
+  for (const req of new Map(requirements.map((req) => [req.id, req])).values()) {
+    tasks.push({
+      id: req.id, content: req.text, status: 'pending', dependsOn: dependencies,
+      acceptance: `Run check_requirement for ${req.id}`,
+    });
+  }
+  if (verification && tasks.length) tasks.push({
+    id: 'verify-plan', content: 'Verify the combined result', status: 'pending',
+    dependsOn: tasks.map(({ id }) => id), acceptance: verification,
+  });
+  return tasks;
+}
+
 /** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */
 function plannedTodos(todos) {
   if (!todos.some((item) => item.id || item.dependsOn?.length || item.acceptance)) return null;
@@ -259,6 +281,12 @@ function buildExecutionLedger(data = {}) {
   const recovered = (data.verificationChecks || []).filter((check) => !check.failure && check.recovered).slice(-5);
   if (recovered.length) lines.push('Checks that passed on re-run:\n' + recovered.map((check) =>
     `- ${check.display} previously failed with: ${check.recovered}`).join('\n'));
+  if (data.plan?.tasks?.length && !data.todos?.length) {
+    const ready = plannedTodos(data.plan.tasks) || [];
+    lines.push('Implementation task graph:\n' + data.plan.tasks.map((t) =>
+      `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
+    if (ready.length) lines.push('Ready tasks: ' + ready.join(', '));
+  }
   if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}).`);
   return lines;
 }
@@ -278,5 +306,6 @@ module.exports = {
   admitsUnfinished,
   buildExecutionLedger,
   plannedTodos,
+  decomposePlan,
   recordVerification,
 };

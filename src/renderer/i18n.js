@@ -56,9 +56,41 @@ const UI_STRINGS = {
   },
 };
 
+// Column order is shared by the workspace chrome labels below.
+const UI_LOCALES = ["hi", "ur", "ar", "es", "fr", "de", "pt", "zh", "ja", "id"];
+const UI_LABELS = {
+  sessions: ["सत्र", "سیشنز", "الجلسات", "Sesiones", "Sessions", "Sitzungen", "Sessões", "会话", "セッション", "Sesi"],
+  explorer: ["फ़ाइल एक्सप्लोरर", "فائل ایکسپلورر", "مستكشف الملفات", "Explorador", "Explorateur", "Datei-Explorer", "Explorador", "文件资源管理器", "ファイルエクスプローラー", "Penjelajah berkas"],
+  scm: ["स्रोत नियंत्रण", "سورس کنٹرول", "التحكم بالمصدر", "Control de código fuente", "Contrôle de version", "Quellcodeverwaltung", "Controle de código-fonte", "源代码管理", "ソース管理", "Kontrol sumber"],
+  filterSessions: ["सत्र खोजें…", "سیشنز تلاش کریں…", "تصفية الجلسات…", "Filtrar sesiones…", "Filtrer les sessions…", "Sitzungen filtern…", "Filtrar sessões…", "筛选会话…", "セッションを絞り込む…", "Filter sesi…"],
+  filterFiles: ["फ़ाइलें खोजें…", "فائلیں تلاش کریں…", "تصفية الملفات…", "Filtrar archivos…", "Filtrer les fichiers…", "Dateien filtern…", "Filtrar arquivos…", "筛选文件…", "ファイルを絞り込む…", "Filter berkas…"],
+  paletteHint: ["कमांड खोजें या चलाएँ", "کمانڈ تلاش کریں یا چلائیں", "ابحث عن أمر أو شغّله", "Buscar o ejecutar un comando", "Rechercher ou exécuter une commande", "Befehl suchen oder ausführen", "Buscar ou executar um comando", "搜索或运行命令", "コマンドを検索または実行", "Cari atau jalankan perintah"],
+  askPlaceholder: ["DROPs को संदेश भेजें…", "DROPs کو پیغام بھیجیں…", "راسل DROPs…", "Escribe a DROPs…", "Écrire à DROPs…", "Nachricht an DROPs…", "Envie uma mensagem ao DROPs…", "给 DROPs 发消息…", "DROPs にメッセージを送る…", "Kirim pesan ke DROPs…"],
+  hint: ["@ फ़ाइल जोड़ें · / कमांड · Enter भेजें · Shift+Enter नई पंक्ति", "@ فائل کا حوالہ · / کمانڈ · Enter بھیجیں · Shift+Enter نئی سطر", "@ للإشارة إلى ملف · / للأوامر · Enter للإرسال · Shift+Enter لسطر جديد", "@ para archivos · / para comandos · Enter para enviar · Shift+Enter para un salto de línea", "@ pour les fichiers · / pour les commandes · Entrée pour envoyer · Maj+Entrée pour un saut de ligne", "@ für Dateien · / für Befehle · Eingabetaste zum Senden · Umschalt+Eingabe für neue Zeile", "@ para arquivos · / para comandos · Enter para enviar · Shift+Enter para nova linha", "@ 引用文件 · / 命令 · Enter 发送 · Shift+Enter 换行", "@ でファイル参照 · / でコマンド · Enter で送信 · Shift+Enter で改行", "@ untuk berkas · / untuk perintah · Enter untuk kirim · Shift+Enter untuk baris baru"],
+  plusBtnLabel: ["संदर्भ या कमांड जोड़ें", "حوالہ یا کمانڈ شامل کریں", "أضف سياقًا أو أمرًا", "Añadir contexto o comando", "Ajouter du contexte ou une commande", "Kontext oder Befehl hinzufügen", "Adicionar contexto ou comando", "添加上下文或命令", "コンテキストまたはコマンドを追加", "Tambahkan konteks atau perintah"],
+  plusAttach: ["फ़ाइल संलग्न करें", "فائل منسلک کریں", "إرفاق ملف", "Adjuntar archivo", "Joindre un fichier", "Datei anhängen", "Anexar arquivo", "附加文件", "ファイルを添付", "Lampirkan berkas"],
+  plusMention: ["फ़ाइल या फ़ोल्डर का उल्लेख करें", "فائل یا فولڈر کا حوالہ دیں", "الإشارة إلى ملف أو مجلد", "Mencionar un archivo o carpeta", "Mentionner un fichier ou un dossier", "Datei oder Ordner erwähnen", "Mencionar arquivo ou pasta", "引用文件或文件夹", "ファイルまたはフォルダーを参照", "Sebut berkas atau folder"],
+  plusGit: ["Git बदलाव", "Git تبدیلیاں", "تغييرات Git", "Cambios de Git", "Modifications Git", "Git-Änderungen", "Alterações no Git", "Git 更改", "Git の変更", "Perubahan Git"],
+  plusCommands: ["कमांड", "کمانڈز", "الأوامر", "Comandos", "Commandes", "Befehle", "Comandos", "命令", "コマンド", "Perintah"],
+  tabPlan: ["अवलोकन", "جائزہ", "نظرة عامة", "Resumen", "Vue d’ensemble", "Übersicht", "Visão geral", "概览", "概要", "Ringkasan"],
+  tabTasks: ["कार्य", "کام", "المهام", "Tareas", "Tâches", "Aufgaben", "Tarefas", "任务", "タスク", "Tugas"],
+  tabChanges: ["बदलाव", "تبدیلیاں", "التغييرات", "Cambios", "Modifications", "Änderungen", "Alterações", "更改", "変更", "Perubahan"],
+  tabMap: ["कोड मानचित्र", "کوڈ کا نقشہ", "خريطة الشفرة", "Mapa de código", "Carte du code", "Codeübersicht", "Mapa do código", "代码结构图", "コードマップ", "Peta kode"],
+  tabProcesses: ["प्रक्रियाएँ", "عملیات", "العمليات", "Procesos", "Processus", "Prozesse", "Processos", "进程", "プロセス", "Proses"],
+  tabBrowser: ["ब्राउज़र", "براؤزر", "المتصفح", "Navegador", "Navigateur", "Browser", "Navegador", "浏览器", "ブラウザー", "Peramban"],
+  tabUsage: ["उपयोग", "استعمال", "الاستخدام", "Uso", "Utilisation", "Nutzung", "Uso", "用量", "使用量", "Penggunaan"],
+  modePlan: ["योजना", "منصوبہ", "التخطيط", "Planificar", "Planifier", "Planen", "Planejar", "规划", "計画", "Rencana"],
+  modeAsk: ["पूछें", "پوچھیں", "اسأل", "Preguntar", "Demander", "Nachfragen", "Perguntar", "询问", "確認", "Tanya"],
+  modeAutoEdit: ["स्वतः संपादन", "خودکار تدوین", "تحرير تلقائي", "Edición automática", "Modification automatique", "Automatisch bearbeiten", "Edição automática", "自动编辑", "自動編集", "Edit otomatis"],
+  modeYolo: ["पूर्ण स्वचालित", "مکمل خودکار", "تلقائي بالكامل", "Totalmente automático", "Automatisation complète", "Vollautomatisch", "Totalmente automático", "全自动", "完全自動", "Otomatis penuh"],
+};
+for (const [index, locale] of UI_LOCALES.entries()) {
+  UI_STRINGS[locale] = Object.fromEntries(Object.entries(UI_LABELS).map(([key, values]) => [key, values[index]]));
+}
+
 function applyI18n(lang) {
   const dict = UI_STRINGS[lang] || UI_STRINGS.en;
-  document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
+  document.documentElement.lang = Object.hasOwn(UI_STRINGS, lang) ? lang : 'en';
   const setText = (sel, txt) => { const el = document.querySelector(sel); if (el && txt) el.textContent = txt; };
   const setAttr = (sel, attr, txt) => { const el = document.querySelector(sel); if (el && txt) el.setAttribute(attr, txt); };
   setText('[data-side="sessions"] .pane-head .grow', dict.sessions);

@@ -33,6 +33,20 @@ test('Phase 2: summarizeResults & formatScorecard compute cost/success, escalati
   assert.match(md, /Escalations:\*\* 1 \(50%\)/);
 });
 
+test('decomposition links implementation, requirement checks and final verification', () => {
+  const { decomposePlan, plannedTodos } = require('../src/main/agent-evidence');
+  const tasks = decomposePlan({
+    steps: ['Read the API contract', 'Update both callers'],
+    requirements: [{ id: 'FR-1', text: 'Keep old callers working' }],
+    verification: 'npm test',
+  });
+  assert.deepEqual(tasks.map(({ id, dependsOn }) => [id, dependsOn]), [
+    ['step-1', []], ['step-2', ['step-1']], ['FR-1', ['step-2']], ['verify-plan', ['step-1', 'step-2', 'FR-1']],
+  ]);
+  assert.deepEqual(plannedTodos(tasks), ['step-1']);
+  assert.match(buildExecutionLedger({ plan: { tasks, goal: 'Compatibility' } }).join('\n'), /FR-1.*check_requirement/);
+});
+
 test('planned todos enforce prerequisites and a second model receives the current plan', async () => {
   const { plannedTodos } = require('../src/main/agent-evidence');
   const plan = [

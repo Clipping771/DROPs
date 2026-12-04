@@ -2292,14 +2292,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const card = h('div', 'plan-artifact-card');
       card.innerHTML = `<div class="pa-head"><span class="pa-badge">${icon('list', 'xs')} Active Plan</span><button class="btn primary sm pa-proceed">Proceed</button></div><div class="pa-goal"></div>`;
       $('.pa-goal', card).textContent = p.goal;
-      $('.pa-proceed', card).onclick = async () => {
-        const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
-        if (res?.error) { toast(`Could not approve spec: ${res.error}`); return; }
-        v.data.specApproved = true;
-        v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
-        if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
-        sendText('Proceed with the implementation plan.');
-      };
+      $('.pa-proceed', card).onclick = () => approveAndRunPlan(v, null, p);
       container.appendChild(card);
     }
     if (!todos.length) {
@@ -2997,12 +2990,16 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const waiting = !!(v.waiting?.size);
         const isPlanning = v.busy && (v.data?.mode === 'plan' || v.workLabel === 'Planning' || v.workLabel === 'Plan');
         const hasMsgs = !!(v.data?.messages?.length || v.data?.archive?.length);
+        const requests = [...(v.activeModelRequests?.values() || [])];
+        const working = v.busy || requests.length > 0;
+        const singlePhase = requests.length && requests.every((request) => request.phase === requests[0].phase)
+          ? requests[0].phase : null;
         const stateText = waiting
           ? 'Needs approval'
           : isPlanning
             ? 'Planning'
-            : v.busy
-              ? 'Working'
+            : working
+              ? singlePhase === 'requesting' ? 'Connecting' : singlePhase === 'retrying' ? 'Retrying' : 'Working'
               : v.lastAborted
                 ? 'Stopped'
                 : v.lastError
@@ -3010,8 +3007,29 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
                   : hasMsgs
                     ? 'Done'
                     : 'Idle';
-        const modelTag = currentOpts().model === 'auto' && v.autoModel ? ` · ${v.autoModel}` : '';
-        sr.appendChild(window.DROPsUI.StatusText({ working: !!v.busy && !waiting, text: stateText + modelTag }));
+        const displayed = requests.length ? requests : !working && !waiting && v.lastModelRequest ? [v.lastModelRequest] : [];
+        const modelName = ({ model, reportedModel }) => {
+          if (!reportedModel || model === reportedModel || model.slice(model.indexOf(':') + 1) === reportedModel) return model;
+          return model.includes(':') && !reportedModel.startsWith(model.slice(0, model.indexOf(':') + 1))
+            ? model.slice(0, model.indexOf(':') + 1) + reportedModel : reportedModel;
+        };
+        const names = [...new Set(displayed.map(modelName))];
+        const modelTag = names.length === 1 ? ` · ${names[0]}` : names.length ? ` · ${names.length} models` : '';
+        const indicator = window.DROPsUI.StatusText({ working: working && !waiting, text: stateText + modelTag });
+        if (displayed.length) {
+          const details = displayed.map((request) => {
+            const name = modelName(request);
+            const source = request.reportedModel ? `Provider reported ${name}` : `Requested ${name}`;
+            const route = request.reportedModel && name !== request.model ? ` (requested ${request.model})` : '';
+            const phase = request.phase === 'ended' ? (request.completed ? 'Last completed' : 'Last attempt')
+              : ({ requesting: 'Connecting', streaming: 'Responding', retrying: 'Waiting to retry' }[request.phase] || 'Working');
+            return `${request.activity} · ${phase} · ${source}${route}`;
+          });
+          indicator.title = details.join('\n');
+          indicator.setAttribute('aria-label', [stateText, ...details].join('. '));
+          indicator.tabIndex = 0;
+        }
+        sr.appendChild(indicator);
       }
     }
     renderPreviewStatus(v);

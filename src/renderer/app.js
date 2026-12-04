@@ -329,7 +329,7 @@ function makeView(data) {
   const lastTxt = lastM && lastM.role === 'assistant' && Array.isArray(lastM.content)
     ? lastM.content.map((b) => b.text || '').join(' ')
     : '';
-  const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), pendingPrompts: [], working: null, lastWeb: null, turnStartCost: 0, procs: new Map(), lastAborted: lastTxt.includes(INTERRUPTED), lastError: lastTxt.includes(STOPPED_BY_ERROR) };
+  const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), pendingPrompts: [], working: null, lastWeb: null, turnStartCost: 0, procs: new Map(), lastAborted: lastTxt.includes(INTERRUPTED), lastError: lastTxt.includes(STOPPED_BY_ERROR), scroll: { top: 0, bottom: 0, following: true } };
   for (const p of data.procs || []) v.procs.set(p.id, { ...p, out: '' });
   S.views.set(data.id, v);
   renderHistory(v);
@@ -377,11 +377,113 @@ function place(v, el) {
   autoScroll(v);
   return el;
 }
-function autoScroll(v, force) {
-  if (S.current !== v.id) return;
-  const w = $('#threadWrap');
-  if (force || w.scrollHeight - w.scrollTop - w.clientHeight < 180) w.scrollTop = w.scrollHeight;
+let chatScrollView, chatScrollFrame = 0, chatScrollAt = 0;
+const reducedChatMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+
+function setChatFollow(v, following) {
+  v.scroll.following = following;
+  $('#threadWrap').classList.toggle('following-chat', following);
+  if (!following && chatScrollFrame) {
+    cancelAnimationFrame(chatScrollFrame);
+    chatScrollFrame = 0;
+  }
+}
+
+function setChatScrollTop(v, wrap, top, bottom = chatBottom(wrap)) {
+  wrap.scrollTop = top;
+  v.scroll.top = wrap.scrollTop;
+  v.scroll.bottom = bottom;
+}
+
+function syncChatScroll(v) {
+  if (chatScrollView === v) { if (v) autoScroll(v); return; }
+  if (chatScrollFrame) cancelAnimationFrame(chatScrollFrame);
+  chatScrollFrame = 0;
+  chatScrollView = v;
+  if (!v) return;
+  const wrap = $('#threadWrap');
+  setChatFollow(v, v.scroll.following);
+  if (wrap.clientHeight) setChatScrollTop(v, wrap, v.scroll.following ? chatBottom(wrap) : v.scroll.top);
+  autoScroll(v);
+}
+
+function autoScroll(v, force = false) {
+  if (v !== chatScrollView || S.current !== v.id) return;
+  const wrap = $('#threadWrap');
+  if (force) setChatFollow(v, true);
   updateFloatIsland();
+  if (!v.scroll.following || chatScrollFrame || !wrap.clientHeight) return;
+
+  // Keep one animation targeting the latest measured bottom as text, cards and images arrive.
+  chatScrollAt = performance.now();
+  const advance = (now) => {
+    chatScrollFrame = 0;
+    if (v !== chatScrollView || !v.scroll.following || !wrap.clientHeight) return;
+    const bottom = chatBottom(wrap);
+    const remaining = bottom - wrap.scrollTop;
+    if (reducedChatMotion.matches || remaining <= 2) {
+      setChatScrollTop(v, wrap, bottom, bottom);
+      return;
+    }
+    const elapsed = Math.max(1, Math.min(50, now - chatScrollAt));
+    chatScrollAt = now;
+    const step = Math.max(2, remaining * (1 - Math.exp(-elapsed / 42)));
+    setChatScrollTop(v, wrap, Math.min(bottom, wrap.scrollTop + step), bottom);
+    if (bottom - wrap.scrollTop > 0.5) chatScrollFrame = requestAnimationFrame(advance);
+  };
+  chatScrollFrame = requestAnimationFrame(advance);
+}
+
+function initChatScroll() {
+  const wrap = $('#threadWrap');
+  const pause = () => {
+    const v = chatScrollView;
+    if (v) setChatFollow(v, false);
+  };
+  wrap.addEventListener('scroll', () => {
+    const v = chatScrollView;
+    if (v && wrap.clientHeight) {
+      const top = wrap.scrollTop;
+      const bottom = chatBottom(wrap);
+      const resized = bottom !== v.scroll.bottom;
+      v.scroll.bottom = bottom;
+      if (Math.abs(top - v.scroll.top) > 0.5) {
+        const towardBottom = top > v.scroll.top;
+        v.scroll.top = top;
+        const distance = bottom - top;
+        // Removing the working row or changing the viewport can clamp the browser's offset.
+        if (v.scroll.following && resized) autoScroll(v);
+        else if (towardBottom && distance <= 40) {
+          setChatFollow(v, true);
+          autoScroll(v);
+        } else if (distance > 2) pause();
+      }
+    }
+    updateFloatIsland();
+  }, { passive: true });
+  wrap.addEventListener('wheel', (event) => {
+    if (event.deltaY < 0 && !event.ctrlKey) pause();
+    else if (event.deltaY > 0 && !event.ctrlKey && chatScrollView && chatBottom(wrap) - wrap.scrollTop <= 2) {
+      autoScroll(chatScrollView, true);
+    }
+  }, { passive: true });
+  wrap.addEventListener('pointerdown', (event) => {
+    if (event.target === wrap && event.button === 0 && chatBottom(wrap) > 0
+        && event.clientX >= wrap.getBoundingClientRect().right - 8) pause();
+  }, { passive: true });
+  wrap.addEventListener('touchmove', pause, { passive: true });
+  wrap.addEventListener('keydown', (event) => {
+    if (event.target !== wrap) return;
+    if (['PageUp', 'ArrowUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) pause();
+    if (event.key === 'End' && chatScrollView) {
+      event.preventDefault();
+      autoScroll(chatScrollView, true);
+    }
+  });
+  const observer = new ResizeObserver(() => { if (chatScrollView) autoScroll(chatScrollView); });
+  observer.observe(wrap);
+  observer.observe($('#threads'));
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
 // A single falling water drop that lands in a small ripple (kept for chat working indicator).
@@ -535,21 +637,25 @@ function updateFloatIsland() {
   const v = currentView();
   const w = $('#threadWrap');
   if (!v || !w || S.lens === 'mission' || !$('#hero')?.hidden) { box.hidden = true; return; }
-  const dist = w.scrollHeight - w.scrollTop - w.clientHeight;
-  if (v.busy && dist > 100) {
-    box.hidden = false;
-    const secs = v.started ? fmtElapsed(Date.now() - v.started) : '0s';
-    box.innerHTML = `${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Live</button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
-    $('.fi-label', box).textContent = (v.workLabel || 'Working') + '…';
-    $('.fi-meta', box).textContent = secs;
-    $('.fi-jump', box).onclick = () => autoScroll(v, true);
-    $('.fi-stop', box).onclick = () => api.stop(v.id);
-  } else if (!v.busy && dist > 260) {
-    box.hidden = false;
-    box.innerHTML = `<button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Jump to latest</button>`;
-    $('.fi-jump', box).onclick = () => autoScroll(v, true);
-  } else {
-    box.hidden = true;
+  box.hidden = v.scroll.following || chatBottom(w) - w.scrollTop <= 40;
+  if (box.hidden) return;
+  const mode = v.busy ? 'working' : 'idle';
+  if (box.dataset.mode !== mode) {
+    box.dataset.mode = mode;
+    box.innerHTML = v.busy
+      ? `${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Live</button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`
+      : `<button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}Jump to latest</button>`;
+    $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
+    const stop = $('.fi-stop', box);
+    if (stop) stop.onclick = () => { const active = currentView(); if (active) api.stop(active.id); };
+  }
+  if (v.busy) {
+    const label = $('.fi-label', box);
+    const meta = $('.fi-meta', box);
+    const description = (v.workLabel || 'Working') + '…';
+    const elapsed = v.started ? fmtElapsed(Date.now() - v.started) : '0s';
+    if (label.textContent !== description) label.textContent = description;
+    if (meta.textContent !== elapsed) meta.textContent = elapsed;
   }
 }
 
@@ -622,6 +728,7 @@ function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
       const group = card.el.closest('.step-group');
       group?._g?.open(true);
       card.collapse(false);
+      if (chatScrollView === v) setChatFollow(v, false);
       card.el.scrollIntoView({ block: 'nearest' });
     };
     row.appendChild(button);
@@ -1088,6 +1195,7 @@ function onEvent(ev) {
       v.group = null;
       v._docCards = new Map();
       v.lastTurnIndex = ev.turnIndex;
+      v.lastModelRequest = null;
       v.turnStartedAt = Date.now();
       v.turnEndedAt = null;
       const u = v.el.querySelector('.msg-user.pending');
@@ -1433,8 +1541,14 @@ function onEvent(ev) {
       upsertNotice(v, key, 'info', msg);
       break;
     }
-    case 'auto-model': {
-      v.autoModel = ev.model;
+    case 'model-request': {
+      v.activeModelRequests ||= new Map();
+      if (ev.phase === 'ended') {
+        v.activeModelRequests.delete(ev.id);
+        v.lastModelRequest = ev;
+      } else {
+        v.activeModelRequests.set(ev.id, ev);
+      }
       if (cur) Panels.renderStatus();
       break;
     }
@@ -1508,7 +1622,6 @@ function onEvent(ev) {
         place(v, wrap);
         entry = { wrap, md, text: '' };
         v.inlineReplies.set(ev.replyId, entry);
-        autoScroll(v, true);
       }
       break;
     }
@@ -1732,7 +1845,11 @@ function renderToc(v) {
     const it = h('button', 'toc-item');
     it.innerHTML = `<span class="toc-n">${i + 1}</span><span class="toc-t"></span>`;
     it.querySelector('.toc-t').textContent = c.querySelector('.ch-title').textContent;
-    it.onclick = () => { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); list.hidden = true; };
+    it.onclick = () => {
+      if (chatScrollView === v) setChatFollow(v, false);
+      c.scrollIntoView({ behavior: reducedChatMotion.matches ? 'instant' : 'smooth', block: 'start' });
+      list.hidden = true;
+    };
     list.appendChild(it);
   });
   toc.append(btn, list);
@@ -1762,8 +1879,9 @@ function planToMarkdown(plan) {
   return sections.join('\n\n') + '\n';
 }
 
+let dismissPlanModal;
 function openPlanModal(v, plan) {
-  $('.plan-overlay')?.remove();
+  dismissPlanModal?.();
   const ov = h('div', 'overlay plan-overlay');
   const fileName = plan.fileName || 'implementation_plan.md';
   const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
@@ -1792,13 +1910,19 @@ function openPlanModal(v, plan) {
   $('.pm-title', modal).textContent = fileName;
   $('.pm-sub', modal).textContent = `Implementation Plan · ${metaText}`;
   const mdText = planToMarkdown(plan);
-  renderMd($('.plan-modal-body', modal), mdText, true);
+  renderMd($('.plan-modal-body', modal), mdText, true, v.data.projectDir);
 
   ov.appendChild(modal);
   document.body.appendChild(ov);
   const release = typeof trapFocus === 'function' ? trapFocus(modal) : () => {};
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const close = () => { document.removeEventListener('keydown', onKey, true); release(); ov.remove(); };
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    ov.remove();
+    release();
+    if (dismissPlanModal === close) dismissPlanModal = null;
+  };
+  dismissPlanModal = close;
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   $('.pm-close', modal).onclick = (e) => { e.stopPropagation(); close(); };
@@ -1830,18 +1954,7 @@ function openPlanModal(v, plan) {
     const inp = $('#input');
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
-  $('.pm-proceed', modal).onclick = async () => {
-    const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
-    if (res?.error) {
-      toast(`Could not approve spec: ${res.error}`);
-      return;
-    }
-    v.data.specApproved = true;
-    v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
-    close();
-    if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
-    sendText('Proceed with the implementation plan.');
-  };
+  $('.pm-proceed', modal).onclick = () => approveAndRunPlan(v, null, plan, close);
 }
 
 function renderPlanArtifact(v, plan) {
@@ -1873,17 +1986,7 @@ function renderPlanArtifact(v, plan) {
     const inp = $('#input');
     if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
   };
-  $('.pa-proceed', card).onclick = async () => {
-    const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
-    if (res?.error) {
-      toast(`Could not approve spec: ${res.error}`);
-      return;
-    }
-    v.data.specApproved = true;
-    v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
-    if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts?.(); }
-    sendText('Proceed with the implementation plan.');
-  };
+  $('.pa-proceed', card).onclick = () => approveAndRunPlan(v, null, plan);
   place(v, card);
 }
 
@@ -2144,14 +2247,40 @@ function openPlanPreviewModal(v, box) {
   document.body.appendChild(bg);
 }
 
-async function approveAndRunPlan(v, box) {
-  const res = await api?.approveSpec?.(v.id).catch((e) => ({ error: e?.message || 'Approval failed' }));
-  if (res?.error) { toast(`Could not approve spec: ${res.error}`); return; }
-  v.data.specApproved = true;
-  v.data.specApprovedHash = res?.specApprovedHash || v.data.specApprovedHash;
-  if (typeof setMode === 'function' && (currentOpts().mode === 'plan' || currentOpts().mode === 'spec')) { setMode('auto-edit'); persistOpts(); }
-  box?.remove();
-  doSend(v, 'The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.', []);
+async function approveAndRunPlan(v, box, plan = v.data.plan, onApproved) {
+  if (S.current !== v.id || v.data.plan?.updated !== plan?.updated) {
+    toast('Open the current plan to proceed.');
+    return;
+  }
+  if (v.busy || v.approvingPlan) {
+    toast('Wait for the current turn to finish before proceeding.');
+    return;
+  }
+  const model = currentOpts().model;
+  const local = /^(ollama|lmstudio):/.test(model) || (model === 'auto' && (S.settings.ollamaEnabled || S.settings.lmstudioEnabled));
+  if (!S.settings.hasKey && !local) {
+    toast('Add an API key or select a local model before proceeding.');
+    return;
+  }
+  v.approvingPlan = true;
+  try {
+    const res = await api.approveSpec(v.id, plan?.updated);
+    if (!res?.ok) {
+      toast(res?.error || 'Could not approve the plan.');
+      return;
+    }
+    v.data.specApproved = true;
+    v.data.specApprovedHash = res.specApprovedHash;
+    if (S.current !== v.id || v.busy) return;
+    if (['plan', 'spec'].includes(currentOpts().mode)) { setMode('auto-edit'); persistOpts(); }
+    box?.remove();
+    onApproved?.();
+    await doSend(v, 'The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.', []);
+  } catch (error) {
+    toast(error?.message || 'Could not proceed with the plan.');
+  } finally {
+    v.approvingPlan = false;
+  }
 }
 
 function maybePlanCta(v) {
@@ -2253,8 +2382,8 @@ function showQuestion(v, ev) {
   if (opts.children.length) p.appendChild(opts);
   p.append(fb, btns);
   pushPendingPrompt(v, { el: p, toolId: ev.toolId, reqId: ev.reqId, kind: 'question' });
-  autoScroll(v, true);
-  if (S.current === v.id) (opts.firstChild || fb).focus();
+  autoScroll(v);
+  if (S.current === v.id && v.scroll.following) (opts.firstChild || fb).focus({ preventScroll: true });
   if (S.current !== v.id) toast(`“${v.data.title}” has a question for you`);
   if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs has a question', { body: `${v.data.title}: ${ev.question}`.slice(0, 140) });
 }
@@ -2303,8 +2432,12 @@ function showPermission(v, ev) {
   btns.append(deny, instruct, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
   p.append(fb, btns);
   pushPendingPrompt(v, { el: p, toolId: ev.toolId, reqId: ev.reqId, kind: 'permission' });
-  autoScroll(v, true);
-  if (S.current === v.id && !$('#input').value) allow.focus();
+  autoScroll(v);
+  if (S.current === v.id && v.scroll.following && !$('#input').value) {
+    const title = $('.q-t', p);
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+  }
   if (S.current !== v.id) {
     showBgApprovalCard(v, ev, what, answer);
   }
@@ -2424,7 +2557,7 @@ function showCurrent() {
   Panels.renderSessions(); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
-  if (v) autoScroll(v, true);
+  syncChatScroll(v);
 }
 
 async function setProject(p, keepSession) {
@@ -3158,7 +3291,7 @@ async function doSend(v, text, images, action = 'inline') {
       const u = appendUser(fgView, text, null, images);
       u.classList.add('pending');
       setWorking(fgView, true, 'Thinking');
-      autoScroll(fgView, true);
+      syncChatScroll(fgView);
       updateComposer();
       toast('Previous task moved to background — answering your message now');
       Panels.renderSessions?.();

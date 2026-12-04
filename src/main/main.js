@@ -29,7 +29,7 @@ if (process.platform === 'win32' && process.env.PORTABLE_EXECUTABLE_DIR && app.i
 }
 
 const store = require('./store');
-const { AgentSession } = require('./agent');
+const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
 const providers = require('./providers');
 const gemini = require('./gemini');
@@ -278,7 +278,7 @@ async function answerInlineInSession(sid, prompt, images = [], opts = {}) {
   Promise.resolve().then(async () => {
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
-      const res = await providers.callModel({
+      const res = await a.requestModel('Inline reply', {
         model: useModel,
         system,
         messages: [{ role: 'user', content: userBlocks }],
@@ -878,33 +878,20 @@ handle('skills:trust', (filePath, sha256) => {
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
   return { ok: true };
 });
-function computePlanHash(plan) {
-  if (!plan || typeof plan !== 'object') return '';
-  return require('crypto').createHash('sha256').update(JSON.stringify({
-    goal: plan.goal || '',
-    architecture: plan.architecture || '',
-    files: Array.isArray(plan.files) ? plan.files : [],
-    steps: Array.isArray(plan.steps) ? plan.steps : [],
-    verification: plan.verification || '',
-  })).digest('hex');
-}
-handle('session:approveSpec', (sessionId) => {
-  const s = agents.get(sessionId);
-  if (s) {
-    const hash = computePlanHash(s.data.plan);
-    if (!hash) return { error: 'Save an implementation plan before approving.' };
-    s.data.specApproved = true;
-    s.data.specApprovedHash = hash;
-    s.save();
-    return { ok: true, specApprovedHash: hash };
-  }
-  const d = store.loadSession(sessionId);
-  if (!d) return { error: 'Session not found.' };
-  const hash = computePlanHash(d.plan);
+handle('session:approveSpec', (sessionId, expectedVersion) => {
+  const agent = agents.get(sessionId);
+  if (agent?.busy) return { error: 'Wait for the current turn to finish before approving.' };
+  const data = agent?.data || store.loadSession(sessionId);
+  if (!data) return { error: 'Session not found.' };
+  const hash = planHash(data.plan);
   if (!hash) return { error: 'Save an implementation plan before approving.' };
-  d.specApproved = true;
-  d.specApprovedHash = hash;
-  store.saveSession(d);
+  if (expectedVersion != null && data.plan.updated !== expectedVersion) {
+    return { error: 'The plan has changed. Open the latest version before approving.' };
+  }
+  data.specApproved = true;
+  data.specApprovedHash = hash;
+  if (agent) agent.save(true);
+  else store.saveSession(data);
   return { ok: true, specApprovedHash: hash };
 });
 handle('session:revokeSpec', (sessionId) => {

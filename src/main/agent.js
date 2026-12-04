@@ -47,7 +47,7 @@ function modelSeesImages(model) {
 const {
   unprovenClaimNote, sourceFingerprint, verifiedCount, evidenceNudgeAllowed,
   specFacts, specRequirements, mergeRequirements,
-  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification,
+  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 
@@ -145,6 +145,7 @@ function planHash(plan) {
     files: Array.isArray(plan.files) ? plan.files : [],
     steps: Array.isArray(plan.steps) ? plan.steps : [],
     verification: plan.verification || '',
+    ...(Array.isArray(plan.tasks) && plan.tasks.length ? { tasks: plan.tasks } : {}),
   });
   return require('crypto').createHash('sha256').update(payload).digest('hex');
 }
@@ -353,7 +354,7 @@ class AgentSession {
         `# The agent's final answer\n${String(finalAnswer).slice(0, 4000)}`,
         `Is the WHOLE task finished? Judge strictly from the task and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).`,
       ].filter(Boolean).join('\n\n');
-      const res = await providers.callModel({
+      const res = await this.requestModel('Completion check', {
         model, system: 'You are a strict, fair reviewer of a coding agent\'s work. You reply with JSON only.',
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
         effort: providers.providerOf(model) === 'ollama' ? false : 'low', signal, emit: () => {}, deps: this.deps, state: { compat: false }, web: false,
@@ -877,7 +878,7 @@ class AgentSession {
           const systemWithState = handoff
             ? `${system}\n\n# Model handoff\nUse the current session state and verify prior results against the workspace before claiming completion.\n<session_state>\n${handoff}\n</session_state>`
             : system;
-          message = await providers.callModel({
+          message = await this.requestModel('Response', {
             model: opts.model, system: systemWithState, messages: this.data.messages, tools: this.toolDefs(opts.model),
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
             maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
@@ -1100,7 +1101,9 @@ class AgentSession {
 
         run.toolCalls = (run.toolCalls || 0) + uses.length;
         const results = await this.runTools(uses, ctx, opts, run);
-        if (run.fusion && !run.escalatedCrossFamily) {
+        const planReady = (isPlanMode(this.data.mode) || this.isSpecLocked()) && this.data.plan?.goal
+          && uses.some((use) => use.name === 'save_plan' && results.some((result) => result.tool_use_id === use.id && !result.is_error));
+        if (!planReady && run.fusion && !run.escalatedCrossFamily) {
           const exploreOnly = uses.length > 0 && uses.every((u) => tools.EXPLORE_TOOLS.has(u.name));
           const phase = (run.debugMode || run.lastVerify === 'fail') ? 'debug' : (exploreOnly && !run.edited && !(run.errStreak > 0) && (run.initialTier || 0) < 2) ? 'explore' : 'work';
           const phaseTier = phase === 'debug' ? 2 : Math.max(1, run.initialTier || 1);
@@ -1128,8 +1131,17 @@ class AgentSession {
         // A message the user typed meanwhile rides in the same user turn as the tool results (tool
         // results first): two user turns in a row are refused by some model APIs.
         this.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...steer] });
-        this.save();
         if (signal.aborted) throw new Error('aborted');
+        if (planReady && !steer.length) {
+          const text = 'Plan saved. Review it and select Proceed when you’re ready to implement it.';
+          this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text }] });
+          this.emit('iteration-start', {});
+          this.emit('block-start', { index: 0, blockType: 'text' });
+          this.emit('text-delta', { index: 0, text });
+          this.emit('block-stop', { index: 0 });
+          break;
+        }
+        this.save();
       }
     } catch (err) {
       if (signal.aborted) {
@@ -1345,6 +1357,33 @@ class AgentSession {
     };
   }
 
+  async trackModelRequest(activity, request) {
+    const id = this.modelRequestId = (this.modelRequestId || 0) + 1;
+    let last;
+    let completed = false;
+    const update = ({ model, reportedModel, phase }) => {
+      if (typeof model !== 'string' || !model) return;
+      const sameAttempt = last?.model === model && phase !== 'requesting';
+      const reported = typeof reportedModel === 'string' && reportedModel ? reportedModel
+        : sameAttempt ? last?.reportedModel : undefined;
+      if (last?.model === model && last?.reportedModel === reported && last?.phase === phase) return;
+      last = { id, activity, model, reportedModel: reported, phase };
+      this.emit('model-request', last);
+    };
+    try {
+      const result = await request(update);
+      if (result?.model) update({ model: result.model, reportedModel: result.reportedModel, phase: 'streaming' });
+      completed = true;
+      return result;
+    } finally {
+      if (last) this.emit('model-request', { ...last, phase: 'ended', completed });
+    }
+  }
+
+  requestModel(activity, opts) {
+    return this.trackModelRequest(activity, (onModel) => providers.callModel({ ...opts, onModel }));
+  }
+
   accountUsage(u = {}, model) {
     const t = this.data.usage;
     t.input += u.input_tokens || 0;
@@ -1558,12 +1597,17 @@ class AgentSession {
         fileName: 'implementation_plan.md',
         updated: Date.now(),
       };
+      const requirements = (this.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
+      const tasks = decomposePlan({ steps: plan.steps, requirements, verification: plan.verification });
+      if (tasks.length) plan.tasks = tasks;
       const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal}`];
       if (plan.rationale) mdSections.push(`## Why This Plan (Rationale & Trade-offs)\n${plan.rationale}`);
       if (plan.goalAlignment) mdSections.push(`## Goal Alignment & Completeness Check\n${plan.goalAlignment}`);
       if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
       if (plan.files.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
       if (plan.steps.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
+      if (tasks.length) mdSections.push('## Task Dependencies\n' + tasks.map((task) =>
+        `- ${task.id}: ${task.content}${task.dependsOn.length ? ` (after ${task.dependsOn.join(', ')})` : ''}${task.acceptance ? ` (verify with ${task.acceptance})` : ''}`).join('\n'));
       if (plan.risks.length) mdSections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
       if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
       plan.markdown = mdSections.join('\n\n') + '\n';
@@ -2080,7 +2124,10 @@ class AgentSession {
   async webSearchRaw(query, model, signal) {
     const key = this.deps.getGeminiKey?.();
     if (key) {
-      try { return await gemini.webSearch(key, providers.providerOf(model) === 'gemini' ? model : 'gemini-3.6-flash', query, signal); } catch (e) { if (signal?.aborted) throw e; }
+      try {
+        const searchModel = providers.providerOf(model) === 'gemini' ? model : 'gemini-3.6-flash';
+        return await this.trackModelRequest('Web search', (onModel) => gemini.webSearch(key, searchModel, query, signal, onModel));
+      } catch (e) { if (signal?.aborted) throw e; }
     }
     return tools.keylessSearch(query, signal);
   }
@@ -2320,7 +2367,7 @@ class AgentSession {
   async describeImages(images, signal) {
     if (!this.deps.getGeminiKey?.()) return '(The model in use cannot see images, and no Gemini key is set to describe them. Rely on the text the tool returned.)';
     try {
-      const res = await providers.callModel({
+      const res = await this.requestModel('Screenshot description', {
         model: 'gemini-3.6-flash', system: 'You describe screenshots for a developer who cannot see them. Be concrete and short.',
         messages: [{ role: 'user', content: [...images, { type: 'text', text: 'Describe each screenshot: the layout from top to bottom, all visible text, and anything that looks broken: overlapping or cut-off text, elements outside the window, empty areas where content should be, unreadable contrast, things that do not line up.' }] }],
         tools: [], effort: 'low', signal: signal || new AbortController().signal, emit: () => {}, deps: this.deps, state: {},
@@ -2637,7 +2684,7 @@ class AgentSession {
     try {
       for (let i = 0; i < 40; i++) {
         if (signal.aborted) throw new Error('aborted');
-        const m = await providers.callModel({ model: opts.model, system, messages, tools: defs, effort: opts.effort, signal, emit: () => {}, deps: this.deps, state: subState });
+        const m = await this.requestModel('Edit subagent', { model: opts.model, system, messages, tools: defs, effort: opts.effort, signal, emit: () => {}, deps: this.deps, state: subState });
         this.accountSubUsage(m.usage, m.model || opts.model);
         const msg = { role: 'assistant', content: m.content.length ? m.content : [{ type: 'text', text: '(no response)' }] };
         if (m.raw) { msg._gemini = m.raw; msg._geminiModel = m.model; }
@@ -2702,7 +2749,7 @@ class AgentSession {
     try {
       for (let i = 0; i < 25; i++) {
         if (signal.aborted) throw new Error('aborted');
-        const m = await providers.callModel({ model: subModel, system, messages, tools: defs, effort: subEffort, signal, emit: () => {}, deps: this.deps, state: subState });
+        const m = await this.requestModel('Research subagent', { model: subModel, system, messages, tools: defs, effort: subEffort, signal, emit: () => {}, deps: this.deps, state: subState });
         this.accountSubUsage(m.usage, m.model || subModel);
         const msg = { role: 'assistant', content: m.content.length ? m.content : [{ type: 'text', text: '(no response)' }] };
         if (m.raw) { msg._gemini = m.raw; msg._geminiModel = m.model; }
@@ -2942,12 +2989,13 @@ class AgentSession {
     this.emit('compact-start', { reason, messages: head.length });
     const stateLines = buildExecutionLedger(this.data);
     const stateNote = stateLines.length ? `\n\n<session_state>\n${stateLines.join('\n')}\n</session_state>` : '';
-    const summary = await providers.complete({
+    const summary = await this.trackModelRequest('Context summary', (onModel) => providers.complete({
       model: opts.model, system: ctxEngine.SUMMARY_SYSTEM,
       ...(providers.providerOf(opts.model) === 'ollama' ? {} : { effort: 'medium' }),
       deps: this.deps, signal,
       prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
-    });
+      onModel,
+    }));
     if (!summary) throw new Error('Compaction produced an empty summary.');
     // The task being worked on and the session state are copied exactly, not left to the summarizer.
     const taskMsg = inTurn && lastTurn?.msgIndex != null && lastTurn.msgIndex < cut ? msgs[lastTurn.msgIndex] : null;
@@ -3098,4 +3146,4 @@ class AgentSession {
   }
 }
 
-module.exports = { unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX, _projectFileLocksSize: () => projectFileLocks.size };
+module.exports = { planHash, unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX, _projectFileLocksSize: () => projectFileLocks.size };

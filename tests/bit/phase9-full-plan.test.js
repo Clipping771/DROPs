@@ -277,6 +277,7 @@ test('verified Bit patch yields one draft PR and recovers a lost create response
   git(root, ['init', '-b', 'main']);
   git(root, ['config', 'user.name', 'Bit Test']);
   git(root, ['config', 'user.email', 'bit@example.test']);
+  git(root, ['config', 'core.autocrlf', 'true']);
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
   const repository = 'example/fixture';
   config.maintenance = { reproCommand: 'node --test', smokeCommand: 'node --test', github: { repository, base: 'main' } };
@@ -345,7 +346,8 @@ test('verified Bit patch yields one draft PR and recovers a lost create response
   assert.equal(creates, 1);
   assert.equal(pushes, 1);
   assert.equal(git(root, ['rev-parse', 'HEAD']), baseCommit);
-  assert.equal(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), 'const status = 500;\n');
+  assert.equal(fs.readFileSync(path.join(root, 'app.js'), 'utf8').replace(/\r\n/g, '\n'), 'const status = 500;\n');
+  assert.equal(git(root, ['status', '--porcelain', '--', 'app.js']), '');
 });
 
 test('Brain hands a Git-bound proof to standalone Bit and blocks stale policy', async (t) => {

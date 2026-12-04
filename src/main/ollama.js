@@ -209,7 +209,7 @@ function postNoTimeout(url, payload, signal) {
   });
 }
 
-async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs }) {
+async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = [], signal, emit, numCtx = 16384, effort, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, onModel }) {
   const baseUrl = fixUrl(rawUrl);
   const actualCtx = effectiveCtx(model, numCtx);
   const think = mapEffortToThink(model, effort);
@@ -271,7 +271,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
       }
     }
     const content = [];
-    let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null;
+    let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null, reportedModel;
     const decoder = new TextDecoder();
     let buf = '';
     try {
@@ -285,6 +285,10 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
           if (!line) continue;
           const ev = JSON.parse(line);
           if (ev.error) throw new Error(`Ollama: ${ev.error}`);
+          if (ev.model && ev.model !== reportedModel) {
+            reportedModel = ev.model;
+            onModel?.({ model, reportedModel, phase: 'streaming' });
+          }
           const msg = ev.message || {};
           if (msg.thinking) {
             if (thinkIdx < 0) { content.push({ type: 'thinking', thinking: '' }); thinkIdx = content.length - 1; emit('block-start', { index: thinkIdx, blockType: 'thinking' }); }
@@ -341,7 +345,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
       }
     }
     const hasTools = content.some((b) => b.type === 'tool_use');
-    return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
+    return { content: content.filter((b) => !(b.type === 'text' && !b.text)), model, reportedModel, stop_reason: hasTools ? 'tool_use' : doneReason === 'length' ? 'max_tokens' : 'end_turn', usage };
   } finally {
     clearTimeout(stallTimer);
     signal?.removeEventListener?.('abort', onParentAbort);

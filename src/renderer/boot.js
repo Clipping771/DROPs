@@ -569,7 +569,7 @@ async function init() {
   $('#optsBtn').onclick = openOptsMenu;
   // Workspace lenses: IDE, Focus, Studio and Mission Control.
   $$('#lensSeg .lens-btn').forEach((b) => (b.onclick = () => setLens(b.dataset.lens)));
-  $('#threadWrap').addEventListener('scroll', () => updateFloatIsland(), { passive: true });
+  initChatScroll();
 
   document.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
