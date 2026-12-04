@@ -134,6 +134,26 @@ test('findReferences & typeCheck: returns exact file:line locations and catches 
   }
 });
 
+test('an agent type check can be stopped while its compiler is still running', { timeout: 8000 }, async () => {
+  const root = project();
+  const compiler = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  const started = path.join(root, 'compiler-started');
+  fs.mkdirSync(path.dirname(compiler), { recursive: true });
+  fs.writeFileSync(compiler, "require('node:fs').writeFileSync('compiler-started', ''); setTimeout(() => {}, 5000);\n");
+  const stop = new AbortController();
+  const check = cg.typeCheckAsync(root, ['lib/auth.ts'], stop.signal);
+  const rejected = assert.rejects(check, { name: 'AbortError' });
+  try {
+    for (let i = 0; !fs.existsSync(started) && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(fs.existsSync(started));
+    stop.abort();
+    await rejected;
+  } finally {
+    stop.abort();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('code_search and impact by name still work right after the repository map (they share the cached graph)', () => {
   const ctxEngine = require('../src/main/context');
   const cg = require('../src/main/codegraph');

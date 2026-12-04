@@ -404,7 +404,7 @@ function syncChatScroll(v) {
   if (!v) return;
   const wrap = $('#threadWrap');
   setChatFollow(v, v.scroll.following);
-  if (wrap.clientHeight) setChatScrollTop(v, wrap, v.scroll.following ? chatBottom(wrap) : v.scroll.top);
+  if (wrap.clientHeight) setChatScrollTop(v, wrap, v.scroll.following ? wrap.scrollHeight : v.scroll.top);
   autoScroll(v);
 }
 
@@ -423,14 +423,16 @@ function autoScroll(v, force = false) {
     const bottom = chatBottom(wrap);
     const remaining = bottom - wrap.scrollTop;
     if (reducedChatMotion.matches || remaining <= 2) {
-      setChatScrollTop(v, wrap, bottom, bottom);
+      // scrollHeight and clientHeight round separately at fractional zoom. Let the browser clamp.
+      setChatScrollTop(v, wrap, wrap.scrollHeight, bottom);
       return;
     }
     const elapsed = Math.max(1, Math.min(50, now - chatScrollAt));
     chatScrollAt = now;
     const step = Math.max(2, remaining * (1 - Math.exp(-elapsed / 42)));
     setChatScrollTop(v, wrap, Math.min(bottom, wrap.scrollTop + step), bottom);
-    if (bottom - wrap.scrollTop > 0.5) chatScrollFrame = requestAnimationFrame(advance);
+    if (bottom - wrap.scrollTop > 2) chatScrollFrame = requestAnimationFrame(advance);
+    else setChatScrollTop(v, wrap, wrap.scrollHeight, bottom);
   };
   chatScrollFrame = requestAnimationFrame(advance);
 }
@@ -497,6 +499,7 @@ function waveGridSVG(size = 16) {
 }
 function setWorking(v, on, label = 'Working') {
   if (on) {
+    if (v.stopping) label = 'Stopping';
     // The drop, plus one quiet line: what it is doing · how long · tokens written this turn.
     if (!v.working) {
       v.working = h('div', 'working');
@@ -643,13 +646,14 @@ function updateFloatIsland() {
   if (!box.firstElementChild) {
     box.innerHTML = `<span class="fi-activity">${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
     $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
-    $('.fi-stop', box).onclick = () => { const active = currentView(); if (active?.busy) api.stop(active.id); };
+    $('.fi-stop', box).onclick = () => stopCurrentRun();
   }
   const jumpLabel = $('.fi-jump-label', box);
   const jumpText = v.busy ? 'Live' : 'Jump to latest';
   if (jumpLabel.textContent !== jumpText) jumpLabel.textContent = jumpText;
   $('.fi-activity', box).hidden = !v.busy;
   $('.fi-stop', box).hidden = !v.busy;
+  $('.fi-stop', box).disabled = !!v.stopping;
   if (v.busy) {
     const label = $('.fi-label', box);
     const meta = $('.fi-meta', box);
@@ -741,11 +745,17 @@ function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
 
 function renderHistory(v) {
   v.el.innerHTML = '';
+  v.inlineReplies?.clear();
   v.tools.clear();
   v.turnVerification = null;
   v.turnScreenshots = [];
   const d = v.data;
   const turnAt = new Map(d.turns.map((t, i) => [t.msgIndex, i]));
+  const inlineByTurn = new Map();
+  for (const reply of d.inlineExchanges || []) {
+    if (!inlineByTurn.has(reply.turnIndex)) inlineByTurn.set(reply.turnIndex, []);
+    inlineByTurn.get(reply.turnIndex).push(reply);
+  }
   const renderMsgs = (msgs, live) => {
     let group = null;
     msgs.forEach((m, mi) => {
@@ -771,6 +781,11 @@ function renderHistory(v) {
           }
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
           appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(mi) : null, imgs, steer ? 'Steered mid-run' : null);
+          const turnIndex = live && !steer ? turnAt.get(mi) : undefined;
+          if (inlineByTurn.has(turnIndex)) {
+            for (const reply of inlineByTurn.get(turnIndex)) renderSavedInlineReply(v, reply);
+            inlineByTurn.delete(turnIndex);
+          }
           group = null;
         }
         return;
@@ -814,11 +829,31 @@ function renderHistory(v) {
     });
   };
   if (d.archive?.length) renderMsgs(d.archive, false);
+  for (const [index, replies] of inlineByTurn) {
+    if (d.turns[index]?.msgIndex != null) continue;
+    for (const reply of replies) renderSavedInlineReply(v, reply);
+    inlineByTurn.delete(index);
+  }
   renderMsgs(d.messages, true);
   if (!v.busy) { appendTurnScreenshots(v); turnEvidenceChips(v); }
   // The last turn's next-step box stays usable after a reload.
   if (v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, !v.busy)); v.histWrapUp = null; }
   if (d.messages.length) maybePlanCta(v);
+}
+
+function renderSavedInlineReply(v, reply) {
+  appendUser(v, reply.prompt, null, reply.images || []);
+  const wrap = h('div', 'msg msg-assistant inline-reply');
+  wrap.dataset.inlineId = reply.replyId;
+  const md = h('div', 'md');
+  wrap.appendChild(md);
+  if (reply.error) md.textContent = reply.error;
+  else if (reply.text) renderMd(md, reply.text, true, v.data.projectDir);
+  else {
+    md.classList.add('cursor');
+    (v.inlineReplies ||= new Map()).set(reply.replyId, { wrap, md, text: '' });
+  }
+  place(v, wrap);
 }
 
 function noticeEl(ic, text) {
@@ -1604,6 +1639,10 @@ function onEvent(ev) {
       break;
     }
     case 'inline-start': {
+      const replies = v.data.inlineExchanges ||= [];
+      if (!replies.some((reply) => reply.replyId === ev.replyId)) {
+        replies.push({ replyId: ev.replyId, prompt: ev.prompt, images: ev.images, turnIndex: ev.turnIndex });
+      }
       if (!v.inlineReplies) v.inlineReplies = new Map();
       let entry = v.inlineReplies.get(ev.replyId);
       if (!entry && !ev.queuedTaskId) {
@@ -1625,7 +1664,10 @@ function onEvent(ev) {
         if (user) {
           if (tag) { tag.setAttribute('role', 'status'); tag.textContent = 'Answering now'; }
           user.after(wrap);
-        } else place(v, wrap);
+        } else {
+          appendUser(v, ev.prompt, null, ev.images || []);
+          place(v, wrap);
+        }
         entry = { wrap, md, text: '', tag };
         v.inlineReplies.set(ev.replyId, entry);
       }
@@ -1646,6 +1688,8 @@ function onEvent(ev) {
       break;
     }
     case 'inline-done': {
+      const savedReply = v.data.inlineExchanges?.find((reply) => reply.replyId === ev.replyId);
+      if (savedReply) Object.assign(savedReply, { text: ev.text, error: ev.error });
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
@@ -1657,6 +1701,7 @@ function onEvent(ev) {
         entry.tag?.remove();
         renderMd(entry.md, ev.text, true, v.data.projectDir);
       }
+      if (ev.saveError) place(v, noticeEl('alert', ev.saveError));
       if (v.busy) {
         if (v.taskCard?.isConnected) place(v, v.taskCard);
         setWorking(v, true, v.workLabel || 'Working');
@@ -1705,7 +1750,7 @@ function onEvent(ev) {
       }
       if (cur) renderBrowserActivity(v);
       setWorking(v, false);
-      for (const el of v.el.querySelectorAll('.md.cursor')) el.classList.remove('cursor');
+      for (const el of v.el.querySelectorAll('.md.cursor')) if (!el.closest('.inline-reply')) el.classList.remove('cursor');
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
       renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
@@ -2671,7 +2716,8 @@ function openModelMenu(anchor) {
   const makeRow = (opt) => {
     const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
     btn.type = 'button';
-    btn.dataset.label = (opt.textContent || '').toLowerCase();
+    btn.disabled = opt.disabled;
+    btn.dataset.label = `${opt.textContent || ''} ${opt.value}`.toLowerCase();
     btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
     $('b', btn).textContent = opt.textContent;
     btn.onclick = () => {
@@ -2687,14 +2733,14 @@ function openModelMenu(anchor) {
   const groupEls = [];
   if (groups.length) {
     for (const grp of groups) {
-      const opts = [...grp.children].filter((o) => !o.disabled && !o.value.startsWith('__'));
+      const opts = [...grp.children];
       if (!opts.length) continue;
       const hasActive = opts.some((o) => o.value === sel.value);
       const isAuto = grp.label.toLowerCase() === 'auto';
       const sec = h('div', 'mm-group' + (hasActive || isAuto ? ' open' : ''));
       const head = h('button', 'mm-group-head');
       head.type = 'button';
-      head.innerHTML = `${icon('chevronRight', 'xs mm-chev')}<span class="mm-group-name"></span><span class="mm-group-count">${opts.length}</span>`;
+      head.innerHTML = `${icon('chevronRight', 'xs mm-chev')}<span class="mm-group-name"></span><span class="mm-group-count">${opts.filter((o) => !o.value.startsWith('__')).length}</span>`;
       $('.mm-group-name', head).textContent = grp.label;
       head.setAttribute('aria-expanded', sec.classList.contains('open') ? 'true' : 'false');
       const body = h('div', 'mm-group-body');
@@ -2711,7 +2757,7 @@ function openModelMenu(anchor) {
   } else {
     listWrap.appendChild(h('div', 'om-title', 'Model'));
     for (const opt of [...sel.options]) {
-      if (!opt.disabled && !opt.value.startsWith('__')) listWrap.appendChild(makeRow(opt));
+      listWrap.appendChild(makeRow(opt));
     }
   }
 
@@ -2747,7 +2793,7 @@ function openModelMenu(anchor) {
   };
   searchInput.onkeydown = (e) => {
     if (e.key === 'Enter') {
-      const first = [...listWrap.querySelectorAll('.om-row')].find((r) => !r.hidden && r.closest('.mm-group:not([hidden]) .mm-group-body, .mm-list'));
+      const first = [...listWrap.querySelectorAll('.om-row:not(:disabled)')].find((r) => !r.hidden && !r.closest('.mm-group[hidden]'));
       if (first) { e.preventDefault(); first.click(); }
     } else if (e.key === 'Escape') {
       e.stopPropagation();
@@ -2756,6 +2802,23 @@ function openModelMenu(anchor) {
     }
   };
 
+  const refresh = h('button', 'om-row mm-foot-btn', 'Refresh model catalogs');
+  refresh.type = 'button';
+  refresh.onclick = async () => {
+    refresh.disabled = true;
+    refresh.textContent = 'Refreshing model catalogs…';
+    try {
+      await reloadModels(true);
+      if (!menu.isConnected) return;
+      const search = searchInput.value;
+      menu.remove();
+      openModelMenu(anchor);
+      const nextSearch = $('.mm-search-input');
+      if (nextSearch) { nextSearch.value = search; nextSearch.dispatchEvent(new Event('input')); }
+    } catch (e) { toast(e.message || 'Could not refresh models'); }
+    finally { refresh.disabled = false; refresh.textContent = 'Refresh model catalogs'; }
+  };
+  menu.appendChild(refresh);
   const footBtn = h('button', 'om-row mm-foot-btn');
   footBtn.type = 'button';
   footBtn.innerHTML = `${icon('settings', 'sm')}<span class="om-text"><b>Configure providers &amp; custom models</b></span>`;
@@ -2899,6 +2962,22 @@ function persistOpts() {
   Object.assign(S.settings, { defaultModel: o.model, effort: o.effort, mode: o.mode });
   api.setSettings({ defaultModel: o.model, effort: o.effort, mode: o.mode });
   Panels.renderStatus();
+}
+async function stopCurrentRun() {
+  const v = currentView();
+  if (!v?.busy || v.stopping) return;
+  v.stopping = true;
+  const previousLabel = v.workLabel;
+  setWorking(v, true, 'Stopping');
+  updateComposer();
+  try {
+    const result = await api.stop(v.id);
+    if (result === false || result?.error) throw new Error(result?.error || 'Could not stop the task');
+  } catch (error) {
+    v.stopping = false;
+    if (v.busy) setWorking(v, true, previousLabel);
+    if (currentView() === v) { updateComposer(); toast(error.message || 'Could not stop the task'); }
+  }
 }
 function updateComposer() {
   const v = currentView();

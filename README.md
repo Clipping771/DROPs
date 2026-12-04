@@ -78,6 +78,8 @@ The repository owner can dispatch **DROPs Hosted Review** in GitHub Actions with
 ## Benchmark
 `bench/` includes bug fixes, refactors, TypeScript integration and other tasks. Grading copies held-out tests from the fixture after the coding run. Use `--jsonl-dataset` for SWE-bench or Terminal-Bench input. Live runs accept `--timeout`, `--max-tokens`, and `--max-cost`. Their scorecards include tool failures, approval requests, and costs where the provider reports them.
 
+New reports record the source and fixture fingerprints, model, effort, runtime, limits, and planned attempt count. Use `--resume <report.json>` with the same inputs to keep completed attempts and retry provider outages. `--compare <report.json>` pairs identical fixtures that completed all attempts under the same effort, runtime, and limits. Reports created before these inputs were recorded remain historical scorecards.
+
 To compare two sets of trusted patches offline, give each agent the same fixture from `bench/tasks/<task>/repo/`, prompt from `task.json`, and agreed time and usage limits. Use `npm run bench -- --tasks js-cross-module-bug,refactor-options-compat --prepare-comparison /path/to/new-folder` once per agent to export the starting files and prompts. Save each diff as `<task>.patch` in its agent's directory. An empty patch represents an unchanged submission. Grade both submissions against the same fixture and held-out tests.
 
 ```sh

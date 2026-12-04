@@ -872,11 +872,13 @@ function unpackMeta(meta) {
 
 const packSession = (data) => ({
   ...data,
+  ...(data.inlineExchanges?.length ? { inlineExchanges: data.inlineExchanges.map((reply) => ({ ...reply, images: reply.images?.map(packBlock) })) } : {}),
   ...(data.turns?.length ? { turns: data.turns.map((t) => ({ ...t, files: packFiles(t.files), ...(t.after ? { after: packFiles(t.after) } : {}) })) } : {}),
   messages: packMessages(data.messages), archive: packMessages(data.archive), toolMeta: packMeta(data.toolMeta),
 });
 function unpackSession(d) {
   if (!d) return d;
+  for (const reply of d.inlineExchanges || []) reply.images?.forEach(unpackBlock);
   for (const t of d.turns || []) { unpackFiles(t.files); unpackFiles(t.after); }
   unpackMessages(d.messages); unpackMessages(d.archive); unpackMeta(d.toolMeta);
   return d;

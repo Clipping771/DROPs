@@ -7,17 +7,18 @@ function GoogleGenAI(opts) { if (!_genai) _genai = require('@google/genai').Goog
 
 const isGemini = (model) => /^gemini|^gemma/.test(model || '');
 
-// Chat-capable models worth offering for coding.
-const SKIP = /image|banana|deep-research|antigravity|omni|tts|embedding|live|audio|gemma|robotics|computer-use/i;
-async function listModels(apiKey) {
-  const ai = GoogleGenAI({ apiKey });
-  const out = [];
-  const pager = await ai.models.list({ config: { pageSize: 200 } });
+const SPECIALIZED = /^(?:imagen|veo|lyria|aqa)|(?:^|-)(?:embedding|image|tts|live)(?:-|$)/i;
+async function listModels(apiKey, ai = GoogleGenAI({ apiKey, httpOptions: { timeout: 15_000 } })) {
+  const models = new Map();
+  const pager = await ai.models.list({ config: { pageSize: 200, abortSignal: AbortSignal.timeout(30_000) } });
   for await (const m of pager) {
     const id = (m.name || '').replace(/^models\//, '');
-    if (!isGemini(id) || SKIP.test(id) || !(m.supportedActions || []).includes('generateContent')) continue;
-    out.push({ id, label: m.displayName || id });
+    if (!id) continue;
+    const nonChat = SPECIALIZED.test(id) || (Array.isArray(m.supportedActions) && !m.supportedActions.includes('generateContent'));
+    models.set(id, { id: isGemini(id) ? id : `gemini:${id}`, label: m.displayName || id,
+      ...(nonChat ? { disabled: true, note: 'Not a chat model' } : /^gemma/i.test(id) ? { note: 'No tool support' } : {}) });
   }
+  const out = [...models.values()];
   // newest first: gemini-4 > 3.x (higher minor first) > 2.5
   const rank = (id) => { const m = id.match(/gemini-(\d+)(?:\.(\d+))?/); return m ? Number(m[1]) * 100 + Number(m[2] || 0) : 0; };
   const pref = (id) => { const i = FALLBACKS.indexOf(id); return i < 0 ? 99 : i; };
@@ -235,13 +236,20 @@ async function streamOnce({ apiKey, model, system, messages, tools, effort, sign
 
   let stream;
   try {
+    const contents = toContents(messages, model);
+    const gemma = /^gemma/i.test(model);
+    if (gemma && system) {
+      const instruction = { text: `${system}\n\nThis model has no tools in this turn. Answer in chat and only report actions you can verify from the conversation.` };
+      if (contents[0]?.role === 'user') contents[0] = { ...contents[0], parts: [instruction, ...contents[0].parts] };
+      else contents.unshift({ role: 'user', parts: [instruction] });
+    }
     stream = await ai.models.generateContentStream({
-      model,
-      contents: toContents(messages, model),
+      model: model.replace(/^gemini:/, ''),
+      contents,
       config: {
-        systemInstruction: system,
-        ...(tools.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.input_schema })) }] } : {}),
-        thinkingConfig: thinkingConfig(model, effort),
+        ...(!gemma ? { systemInstruction: system } : {}),
+        ...(!gemma && tools.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.input_schema })) }] } : {}),
+        ...(/^gemini-(?:2\.5|[3-9])/.test(model) ? { thinkingConfig: thinkingConfig(model, effort) } : {}),
         maxOutputTokens: Math.min(65536, maxOutputTokens),
         abortSignal: ac.signal,
       },
@@ -355,7 +363,7 @@ async function webSearch(apiKey, model, query, signal, onModel) {
     try {
       onModel?.({ model: m, phase: 'requesting' });
       const r = await ai.models.generateContent({
-        model: m,
+        model: m.replace(/^gemini:/, ''),
         contents: `Search the web and answer concisely with concrete facts, versions and code where relevant:\n${query}`,
         config: { tools: [{ googleSearch: {} }], abortSignal: signal },
       });

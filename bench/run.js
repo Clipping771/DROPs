@@ -143,6 +143,10 @@ function formatScorecard(summary) {
     ``,
     `- **Date:** ${summary.date}`,
     `- **Model:** \`${summary.model}\` · **Effort:** \`${summary.effort}\``,
+    ...(summary.protocol ? [
+      `- **DROPs revision:** \`${summary.protocol.source.commit}\` · **Run fingerprint:** \`${summary.protocol.fingerprint}\``,
+      `- **Coverage:** ${summary.attempts}/${summary.plannedAttempts} planned attempts${summary.unattempted ? ` · **Incomplete:** ${summary.unattempted} unattempted` : ''}`,
+    ] : []),
     `- **Pass Rate:** **${summary.passed}/${summary.attempts} (${summary.successRate}%)**${summary.passAtK != null ? ` · **pass@${summary.runs}:** ${summary.passAtK}%` : ''}`,
     `- **Avg Time:** ${summary.avgSeconds}s/task · **Tokens:** ${summary.tokensIn} in / ${summary.tokensOut} out · **Cost:** ${summary.cost != null ? `$${summary.cost}` : 'N/A'}${summary.costPerSuccess != null ? ` · **Cost/Success:** $${summary.costPerSuccess}` : ''}`,
     `- **Human input requested:** ${summary.questions ?? 0} questions · ${summary.approvalRequests ?? 0} approval requests`,
@@ -229,6 +233,82 @@ function fixtureRevision(name) {
   return hash.digest('hex');
 }
 
+function benchmarkSource() {
+  const cwd = path.resolve(__dirname, '..');
+  let commit = 'unavailable';
+  try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* source archive */ }
+  const sources = fs.readdirSync(path.join(cwd, 'src'), { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile()).map((file) => path.relative(cwd, path.join(file.parentPath, file.name)).split(path.sep).join('/'));
+  const hash = createHash('sha256');
+  for (const file of [...sources, 'bench/run.js', 'package.json', 'package-lock.json'].sort()) {
+    const absolute = path.join(cwd, file);
+    if (!fs.existsSync(absolute)) continue;
+    const contents = fs.readFileSync(absolute);
+    hash.update(JSON.stringify([file, contents.length]));
+    hash.update(contents);
+  }
+  return { commit, revision: hash.digest('hex') };
+}
+
+function resumableResults(previous, protocol) {
+  if (previous.protocol?.fingerprint !== protocol.fingerprint) {
+    throw new Error('The saved run uses different or unrecorded benchmark inputs. Start a fresh run with these settings.');
+  }
+  if (!Array.isArray(previous.results)) throw new Error('The saved run has no result rows.');
+  const expected = new Map(protocol.tasks.map(({ task, revision }) => [task, revision]));
+  const seen = new Set();
+  const completed = new Map();
+  for (const row of previous.results) {
+    const run = row.run ?? 1;
+    if (!expected.has(row.task) || expected.get(row.task) !== row.revision || !Number.isSafeInteger(run) || run < 1 || run > protocol.runs || typeof row.pass !== 'boolean') {
+      throw new Error('The saved run contains a result outside its benchmark protocol.');
+    }
+    const key = `${row.task}#${run}`;
+    if (seen.has(key)) throw new Error(`The saved run contains a duplicate result for ${key}.`);
+    seen.add(key);
+    if (!row.outage) completed.set(key, row);
+  }
+  return completed;
+}
+
+function assertComparableProtocol(before, after) {
+  if (!before || !after) throw new Error('Both runs need recorded benchmark inputs.');
+  const comparableSettings = ({ effort, limits, runs, node, platform, arch }) =>
+    JSON.stringify([effort, limits.timeoutS, limits.maxTokens, limits.maxCost, limits.maxSteps, runs, node, platform, arch]);
+  if (comparableSettings(before) !== comparableSettings(after)) throw new Error('Use the same effort, limits, run count, and runtime for both benchmarks.');
+}
+
+function compareRuns(previous, current) {
+  const before = previous.protocol;
+  const after = current.protocol;
+  assertComparableProtocol(before, after);
+  const beforeResults = resumableResults(previous, before);
+  const afterResults = resumableResults(current, after);
+  const beforeFixtures = new Map(before.tasks.map(({ task, revision }) => [task, revision]));
+  const comparisons = [];
+  for (const { task, revision } of after.tasks) {
+    if (beforeFixtures.get(task) !== revision) continue;
+    const pairs = Array.from({ length: after.runs }, (_, index) => {
+      const key = `${task}#${index + 1}`;
+      return [beforeResults.get(key), afterResults.get(key)];
+    });
+    if (pairs.some(([prior, next]) => !prior || !next)) continue;
+    comparisons.push({ task, pairs, before: pairs.some(([prior]) => prior.pass), after: pairs.some(([, next]) => next.pass) });
+  }
+  const measured = comparisons.flatMap(({ pairs }) => pairs);
+  const avgSecondsDelta = measured.length && measured.every(([prior, next]) => Number.isFinite(prior.seconds) && Number.isFinite(next.seconds))
+    ? Math.round(measured.reduce((sum, [prior, next]) => sum + next.seconds - prior.seconds, 0) * 10 / measured.length) / 10 : null;
+  return {
+    paired: comparisons.length,
+    excluded: new Set([...before.tasks, ...after.tasks].map(({ task }) => task)).size - comparisons.length,
+    previousPassed: comparisons.filter((row) => row.before).length,
+    currentPassed: comparisons.filter((row) => row.after).length,
+    avgSecondsDelta,
+    improvements: comparisons.filter((row) => !row.before && row.after).map((row) => row.task),
+    regressions: comparisons.filter((row) => row.before && !row.after).map((row) => row.task),
+  };
+}
+
 function evaluatePatch(name, filename) {
   const attempt = prepare(name);
   try {
@@ -290,8 +370,10 @@ async function main() {
     return;
   }
   if (!Number.isFinite(maxCost) || maxCost < 0 || !Number.isSafeInteger(maxTokens) || maxTokens < 0) throw new Error('Invalid benchmark budget.');
+  if (!Number.isSafeInteger(runs) || !Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error('Invalid benchmark run count or timeout.');
   const datasetTasks = jsonlDataset ? parseSweBenchJsonl(fs.readFileSync(path.resolve(jsonlDataset), 'utf8')).filter((t) => !only || only.split(',').includes(t.id)) : null;
   const taskNames = datasetTasks ? datasetTasks.map((t) => t.id) : names;
+  if (!taskNames.length || new Set(taskNames).size !== taskNames.length) throw new Error('Select benchmark tasks with unique identifiers.');
   if (baseline && !datasetTasks) {
     console.log('Baseline (untouched repos must FAIL their checks):');
     let bad = 0;
@@ -308,26 +390,27 @@ async function main() {
     if (!args.includes('--model')) return;
   }
   console.log(`\nDROPs benchmark · model ${model} · effort ${effort} · ${taskNames.length} tasks${runs > 1 ? ` · ${runs} runs each` : ''}\n`);
-  const results = [];
-  const resumedDone = new Set();
+  const limits = { timeoutS, maxTokens, maxCost, maxSteps: 60 };
+  const tasks = taskNames.map((task, index) => ({ task, revision: datasetTasks
+    ? createHash('sha256').update(JSON.stringify(datasetTasks[index])).digest('hex')
+    : fixtureRevision(task) }));
+  const protocol = { source: benchmarkSource(), model, effort, runs, limits, tasks, node: process.version, platform: process.platform, arch: process.arch };
+  const fingerprint = createHash('sha256').update(JSON.stringify(protocol)).digest('hex');
+  const runProtocol = { ...protocol, fingerprint };
+  const compareTo = comparePath ? JSON.parse(fs.readFileSync(path.resolve(comparePath), 'utf8')) : null;
+  if (compareTo) assertComparableProtocol(compareTo.protocol, runProtocol);
+  let resumed = new Map();
   if (resumePath) {
-    try {
-      const prev = JSON.parse(fs.readFileSync(path.resolve(resumePath), 'utf8'));
-      for (const r of prev.results || []) {
-        if (r.pass || !r.outage) {
-          results.push(r);
-          resumedDone.add(`${r.task}#${r.run || 1}`);
-        }
-      }
-      if (results.length) console.log(`Resumed ${results.length} completed task(s) from ${resumePath}.\n`);
-    } catch (e) { console.error(`Resume failed (${resumePath}): ${e.message}`); }
+    resumed = resumableResults(JSON.parse(fs.readFileSync(path.resolve(resumePath), 'utf8')), runProtocol);
+    if (resumed.size) console.log(`Resumed ${resumed.size} completed attempt(s) from ${resumePath}.`);
   }
+  const results = [...resumed.values()];
   let quotaStopped = false;
   for (let idx = 0; idx < taskNames.length && !quotaStopped; idx++) {
     const name = taskNames[idx];
     const task = datasetTasks ? datasetTasks[idx] : JSON.parse(fs.readFileSync(path.join(TASKS, name, 'task.json'), 'utf8'));
     for (let runIdx = 1; runIdx <= runs && !quotaStopped; runIdx++) {
-      if (resumedDone.has(`${name}#${runIdx}`)) continue;
+      if (resumed.has(`${name}#${runIdx}`)) continue;
       let dir, t0, r, err, g;
       // A provider rate limit is not a task failure: wait and run the task again from scratch.
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -367,7 +450,7 @@ async function main() {
       const u = r?.usage || {};
       const isOutage = isOutageFailure(g.pass, r?.errors || [], err);
       const row = {
-        task: name, category: task.category, ...(runs > 1 ? { run: runIdx } : {}), pass: g.pass, outage: isOutage, passOnTimeout: Boolean(g.pass && err === 'timeout'), seconds: Math.round((Date.now() - t0) / 1000),
+        task: name, revision: tasks[idx].revision, category: task.category, ...(runs > 1 ? { run: runIdx } : {}), pass: g.pass, outage: isOutage, passOnTimeout: Boolean(g.pass && err === 'timeout'), seconds: Math.round((Date.now() - t0) / 1000),
         tokensIn: (u.input || 0) + (u.cacheRead || 0), tokensOut: u.output || 0, cost: u.cost || 0, costKnown: !u.costUnknown,
         questions: r?.questions || 0, approvals: r?.approvalRequests || 0, tools: r?.tools || 0, toolErrors: r?.toolErrors || 0, verifyFailed: !!r?.verifyFailed, stoppedByLimit: !!r?.stoppedByLimit, models: r?.models || [], guardNudges: (r?.notices || []).filter((x) => /guard/i.test(x)).length,
         error: err || (r?.errors || [])[0] || null, failure: g.pass ? null : (g.out || '').split('\n').filter((l) => /not ok|Error|assert|FAIL/i.test(l)).slice(0, 3).join(' | '),
@@ -381,40 +464,35 @@ async function main() {
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore EBUSY on Windows */ }
     }
   }
-  const summary = { ...summarizeResults(results, { model, effort, runs }), limits: { timeoutS, maxTokens, maxCost, maxSteps: 60 } };
+  const plannedAttempts = taskNames.length * runs;
+  const summary = { ...summarizeResults(results, { model, effort, runs }), limits, protocol: runProtocol, plannedAttempts, unattempted: plannedAttempts - results.length };
   const { passed, byCategory, passAtK } = summary;
   const byTask = new Map();
   for (const r of results) { if (!byTask.has(r.task)) byTask.set(r.task, []); byTask.get(r.task).push(r); }
   const passAtKTasks = [...byTask.values()].filter((list) => list.some((r) => r.pass)).length;
   console.log(`\nResult: ${passed}/${results.length} passed (${summary.successRate}%)${runs > 1 ? ` · pass@${runs}: ${passAtKTasks}/${byTask.size} (${passAtK}%)` : ''} · avg ${summary.avgSeconds}s/task · ${summary.tokensIn} in / ${summary.tokensOut} out tokens${summary.cost != null ? ` · $${summary.cost} ($${summary.costPerSuccess ?? 'N/A'}/success)` : ' · cost: billed by provider'}`);
   console.log('By category: ' + Object.entries(byCategory).map(([k, v]) => `${k} ${v.passed}/${v.total} (${v.passRate}%)`).join(' · '));
+  if (summary.unattempted) console.log(`Incomplete run: ${summary.unattempted}/${plannedAttempts} planned attempts were not recorded.`);
 
-  if (comparePath) {
+  let comparisonResult;
+  if (compareTo) {
     try {
-      const prev = JSON.parse(fs.readFileSync(path.resolve(comparePath), 'utf8'));
-      const prevByTask = new Map();
-      for (const r of prev.results || []) prevByTask.set(r.task, prevByTask.get(r.task) || r.pass);
-      const regressions = [], improvements = [];
-      for (const [taskName, list] of byTask.entries()) {
-        if (!prevByTask.has(taskName)) continue;
-        const wasPass = prevByTask.get(taskName);
-        const nowPass = list.some((r) => r.pass);
-        if (wasPass && !nowPass) regressions.push(taskName);
-        else if (!wasPass && nowPass) improvements.push(taskName);
-      }
-      const dSec = summary.avgSeconds - (prev.avgSeconds || 0);
-      const dTok = (summary.tokensIn + summary.tokensOut) - ((prev.tokensIn || 0) + (prev.tokensOut || 0));
+      const comparison = compareRuns(compareTo, summary);
+      if (!comparison.paired) throw new Error('No identical fixtures with complete attempts in both runs.');
+      const { paired, excluded, previousPassed, currentPassed, improvements, regressions, avgSecondsDelta } = comparison;
+      comparisonResult = { ...comparison, against: comparePath };
       console.log(`Compare vs ${comparePath}:`);
+      console.log(`  Matched fixtures: ${paired} · ${excluded} excluded · passed: ${previousPassed} → ${currentPassed}`);
       console.log(`  Improvements (${improvements.length}): ${improvements.join(', ') || 'none'}`);
       console.log(`  Regressions  (${regressions.length}): ${regressions.join(', ') || 'none'}`);
-      console.log(`  Deltas: avg ${dSec >= 0 ? '+' : ''}${dSec}s/task · ${dTok >= 0 ? '+' : ''}${dTok} total tokens`);
-    } catch (e) { console.error(`Compare failed (${comparePath}): ${e.message}`); }
+      if (avgSecondsDelta != null) console.log(`  Matched average time delta: ${avgSecondsDelta >= 0 ? '+' : ''}${avgSecondsDelta}s/attempt`);
+    } catch (e) { console.error(`Compare failed (${comparePath}): ${e.message}`); process.exitCode = 1; }
   }
 
   const outDir = path.join(__dirname, 'results');
   fs.mkdirSync(outDir, { recursive: true });
   const file = path.join(outDir, `${summary.date.slice(0, 16).replace(/[:T]/g, '-')}-${model.replace(/[^\w.-]/g, '_')}.json`);
-  fs.writeFileSync(file, JSON.stringify(summary, null, 2));
+  fs.writeFileSync(file, JSON.stringify({ ...summary, ...(comparisonResult ? { comparison: comparisonResult } : {}) }, null, 2));
   console.log(`Saved ${path.relative(process.cwd(), file)}`);
   if (reportPath) {
     fs.writeFileSync(path.resolve(reportPath), formatScorecard(summary));
@@ -430,5 +508,5 @@ function isOutageFailure(pass, errors = [], err = null) {
   return errMsgs.some((e) => OUTAGE_ERR_RE.test(e));
 }
 
-if (require.main === module) main();
-module.exports = { comparePatches, prepareComparisonTasks, parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask, isOutageFailure };
+if (require.main === module) main().catch((error) => { console.error(error.message || String(error)); process.exitCode = 1; });
+module.exports = { comparePatches, prepareComparisonTasks, parseSweBenchJsonl, categorizeFailure, summarizeResults, formatScorecard, prepareDatasetRepo, gradeDatasetTask, isOutageFailure, resumableResults, compareRuns };

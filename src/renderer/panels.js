@@ -1715,7 +1715,7 @@ const Panels = (() => {
         if (!activity.contains(ev.target)) activity.open = false;
       });
       activity.ontoggle = () => { if (activity.open) renderBrowserActivity(currentView()); };
-      $('#stagePreviewStop').onclick = () => { const v = currentView(); if (v) api.stop(v.id); };
+      $('#stagePreviewStop').onclick = stopCurrentRun;
     }
     if (st) {
       for (const b of st.querySelectorAll('.ui-seg-btn')) {
@@ -2994,7 +2994,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const working = v.busy || requests.length > 0;
         const singlePhase = requests.length && requests.every((request) => request.phase === requests[0].phase)
           ? requests[0].phase : null;
-        const stateText = waiting
+        const stateText = v.stopping && v.busy ? 'Stopping' : waiting
           ? 'Needs approval'
           : isPlanning
             ? 'Planning'
@@ -3825,16 +3825,32 @@ function fillModelSelect(sel) {
     const items = S.info.models.filter((x) => x.provider === prov);
     const usable = items.some(modelUsable);
     const g = h('optgroup'); g.label = prov + (usable ? '' : ' (add key in Settings)');
-    for (const m of items) { const o = h('option', '', m.label); o.value = m.id; if (m.disabled) o.disabled = true; if (m.id.startsWith('__')) o.className = 'status-opt'; g.appendChild(o); }
+    for (const m of items) {
+      const o = h('option', '', m.note ? `${m.label} · ${m.note}` : m.label);
+      o.value = m.id;
+      o.disabled = !!m.disabled;
+      if (m.id.startsWith('__')) o.className = 'status-opt';
+      g.appendChild(o);
+    }
     sel.appendChild(g);
   }
 }
-async function reloadModels(useExistingInfo = false) {
-  if (!useExistingInfo || !S.info) S.info = await api.info();
+let modelRefreshSeq = 0;
+async function reloadModels(force = false) {
+  const seq = ++modelRefreshSeq;
+  const info = await api.info(force);
+  if (seq !== modelRefreshSeq) return;
+  S.info = info;
   const sel = $('#modelSel');
-  const keep = sel.value;
+  const keep = sel.value || currentView()?.data.model || S.settings.defaultModel;
   fillModelSelect(sel);
   if (keep) sel.value = keep;
-  if (!sel.value) sel.value = usableModel(S.settings.defaultModel);
+  if (!sel.value || sel.selectedOptions[0]?.disabled) sel.value = usableModel(S.settings.defaultModel);
+  const defaultSelect = $('#setModel');
+  if (defaultSelect) {
+    const preferred = defaultSelect.value || S.settings.defaultModel;
+    fillModelSelect(defaultSelect);
+    defaultSelect.value = usableModel(preferred);
+  }
   syncPills();
 }

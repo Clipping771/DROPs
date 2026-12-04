@@ -5,6 +5,46 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const providers = require('../src/main/providers');
 
+test('native model discovery keeps paginated Claude and Gemini catalogs, including models outside the shortcuts', async () => {
+  const claude = await providers.listAnthropicModels('fixture-key', { models: { async *list() {
+    yield { id: 'claude-opus-5-5', display_name: 'Opus' };
+    yield { id: 'claude-fixture-version', display_name: 'New Claude version' };
+  } } });
+  assert.deepEqual(claude.map(({ id }) => id), ['claude-opus-5-5', 'claude-fixture-version']);
+
+  const gemini = await require('../src/main/gemini').listModels('fixture-key', { models: { async *list() {
+    yield { name: 'models/gemini-fixture', supportedActions: ['generateContent'] };
+    yield { name: 'models/gemma-fixture', supportedActions: ['generateContent'] };
+    yield { name: 'models/learnlm-fixture', supportedActions: ['generateContent'] };
+    yield { name: 'models/text-embedding-fixture', supportedActions: ['embedContent'] };
+  } } });
+  assert.equal(gemini.length, 4);
+  assert.equal(gemini.find(({ id }) => id === 'gemini:text-embedding-fixture').disabled, true);
+  assert.equal(providers.providerOf('gemini:learnlm-fixture'), 'gemini');
+  assert.ok(gemini.some(({ id, disabled }) => id === 'gemma-fixture' && !disabled));
+});
+
+test('a discovered Gemma model can answer chat without unsupported tool or system fields', async () => {
+  const gemini = require('../src/main/gemini');
+  let request;
+  const reply = await gemini.streamTurn({
+    apiKey: 'fixture-key', model: 'gemma-fixture', system: 'Answer in Bangla.',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+    tools: [{ name: 'read_file' }], emit: () => {},
+    _client: { models: { async *generateContentStream(input) {
+      request = input;
+      yield { candidates: [{ content: { parts: [{ text: 'হ্যালো' }] }, finishReason: 'STOP' }] };
+    } } },
+  });
+  assert.equal(request.model, 'gemma-fixture');
+  assert.equal(request.config.tools, undefined);
+  assert.equal(request.config.systemInstruction, undefined);
+  assert.equal(request.config.thinkingConfig, undefined);
+  assert.match(request.contents[0].parts[0].text, /Answer in Bangla/);
+  assert.equal(request.contents[0].parts[1].text, 'Hello');
+  assert.equal(reply.content[0].text, 'হ্যালো');
+});
+
 test('isCapacityError: quota, credit, rate limits and unreachable servers fall back; real errors do not', () => {
   for (const e of [{ status: 429, message: 'x' }, { status: 402, message: 'x' }, { status: 0, message: 'Cannot reach Ollama' },
     { message: 'Every Gemini model is busy or over quota right now' }, { message: 'insufficient credits' }]) assert.ok(providers.isCapacityError(e), e.message);

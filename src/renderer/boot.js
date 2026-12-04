@@ -430,15 +430,7 @@ async function init() {
       }
     };
   })();
-  $('#stopBtn').onclick = () => {
-    const v = currentView();
-    if (!v || v.stopping) return;
-    v.stopping = true;
-    $('#stopBtn').disabled = true;
-    if (v.busy) setWorking(v, true, 'Stopping');
-    api.stop(v.id);
-    setTimeout(() => { if (v.stopping) { v.stopping = false; if (currentView()?.id === v.id) $('#stopBtn').disabled = false; } }, 2500);
-  };
+  $('#stopBtn').onclick = stopCurrentRun;
   $('#newSessionBtn').onclick = newSession;
   $('#newWorktreeBtn').onclick = newWorktreeSession;
   $('#projectBtn').onclick = pickProject;
@@ -598,7 +590,7 @@ async function init() {
         document.body.classList.remove('menu-open', 'details-open');
         return;
       }
-      const v = currentView(); if (v?.busy) api.stop(v.id);
+      stopCurrentRun();
     }
   });
 
@@ -611,10 +603,9 @@ async function init() {
   t.focus();
 
   // Load provider/model catalog once in background without blocking UI buttons.
-  S.info = await api.info();
+  await reloadModels();
   document.documentElement.dataset.platform = S.info.platform || 'win32';
   applyThemeAttr(S.info.theme || 'dark');
-  await reloadModels(true);
   const desiredModel = currentView()?.data.model || S.settings.defaultModel;
   if (desiredModel) {
     const sel = $('#modelSel');

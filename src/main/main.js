@@ -86,6 +86,7 @@ const deps = {
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
+  getModelCapabilities: (model) => modelCatalogs.get(oai.providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
   resend: (sessionId, text, opts, images) => taskManager.submitTask({
@@ -172,7 +173,7 @@ function evictIdleAgents(keepId) {
   if (agents.size <= MAX_LOADED) return;
   for (const [id, a] of agents) {
     if (agents.size <= MAX_LOADED) break;
-    if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.procs.list().some((p) => p.running)) continue;
+    if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.inlineRequests.size || a.procs.list().some((p) => p.running)) continue;
     // Check the task record directly. isSessionRunning can load the agent and re-enter eviction.
     if (taskManager.getActiveTaskForSession(id) || (taskManager.queues.get(id) || []).length) continue;
     if (a.saveTimer) { clearTimeout(a.saveTimer); store.saveSession(a.data); }
@@ -277,19 +278,29 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   }
   userBlocks.push({ type: 'text', text: prompt });
 
-  deps.send(sid, 'inline-start', { replyId, prompt, queuedTaskId });
+  const previous = (a.data.inlineExchanges || []).filter((reply) => reply.text).slice(-4).flatMap((reply) => [
+    { role: 'user', content: [{ type: 'text', text: reply.prompt.slice(0, 2000) }] },
+    { role: 'assistant', content: [{ type: 'text', text: reply.text.slice(0, 4000) }] },
+  ]);
+  const exchange = { replyId, prompt, images: userBlocks.filter((block) => block.type === 'image'), turnIndex: a.data.turns.length - 1 };
+  (a.data.inlineExchanges ||= []).push(exchange);
+  try { a.save(true); } catch (error) { a.data.inlineExchanges.pop(); throw error; }
+  const controller = new AbortController();
+  a.inlineRequests.set(replyId, controller);
+  deps.send(sid, 'inline-start', { ...exchange, queuedTaskId });
   const completion = Promise.resolve().then(async () => {
+    let result;
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
       const res = await a.requestModel('Inline reply', {
         model: useModel,
         system,
-        messages: [{ role: 'user', content: userBlocks }],
+        messages: [...previous, { role: 'user', content: userBlocks }],
         tools: [],
         effort: eff,
-        signal: new AbortController().signal,
+        signal: controller.signal,
         emit: (evName, payload) => {
-          if (evName === 'text-delta' && payload?.text) deps.send(sid, 'inline-delta', { replyId, text: payload.text });
+          if (!a.disposed && evName === 'text-delta' && payload?.text) deps.send(a.data.id, 'inline-delta', { replyId, text: payload.text });
         },
         deps,
         state: { compat: false },
@@ -297,13 +308,20 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
       });
       const text = (res?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
       if (!text) throw new Error('The model sent no answer. You can retry this question.');
-      deps.send(sid, 'inline-done', { replyId, text });
-      return { text };
+      result = { text };
     } catch (err) {
       const msg = providers.friendlyError(err, useModel)?.message || err?.message || String(err);
-      deps.send(sid, 'inline-done', { replyId, error: msg });
-      return { error: msg };
+      result = { error: msg };
+    } finally {
+      a.inlineRequests.delete(replyId);
     }
+    if (a.disposed || !a.data.inlineExchanges.includes(exchange)) return { error: 'The reply was interrupted.' };
+    Object.assign(exchange, result);
+    try { a.save(true); } catch {
+      result = { ...result, saveError: 'DROPs could not save this reply to the session.' };
+    }
+    deps.send(a.data.id, 'inline-done', { replyId, ...result });
+    return result;
   });
   return { replyId, completion };
 }
@@ -624,14 +642,34 @@ function notify(title, body) {
   } catch { /* notifications are best-effort */ }
 }
 // ---------- models ----------
-let geminiModels = null;
-async function getGeminiModels(force) {
-  const key = store.getGeminiKey();
-  if (!key) return [];
-  if (!geminiModels || force) {
-    try { geminiModels = await gemini.listModels(key); } catch { geminiModels = gemini.FALLBACKS.map((id) => ({ id, label: id })); }
-  }
-  return geminiModels;
+const modelCatalogs = new Map();
+function loadModelCatalog(id, fetchModels, force = false) {
+  const prior = modelCatalogs.get(id);
+  if (prior?.pending) return prior.pending;
+  if (!force && prior && Date.now() - prior.at < (prior.error ? 15_000 : 300_000)) return Promise.resolve(prior);
+  const entry = { at: 0, pending: null, models: prior?.models || [], error: null };
+  entry.pending = Promise.resolve().then(fetchModels).then((models) => { entry.models = models; }, (error) => {
+    entry.error = String(error?.message || error);
+  }).then(() => {
+    entry.at = Date.now();
+    entry.pending = null;
+    return entry;
+  });
+  modelCatalogs.delete(id);
+  modelCatalogs.set(id, entry);
+  while (modelCatalogs.size > 32) modelCatalogs.delete(modelCatalogs.keys().next().value);
+  return entry.pending;
+}
+function getNativeCatalog(id, force = false) {
+  const key = id === 'gemini' ? store.getGeminiKey() : store.getApiKey();
+  if (!key) return Promise.resolve({ models: [], error: `No ${id === 'gemini' ? 'Gemini' : 'Anthropic'} key saved.` });
+  return loadModelCatalog(id, () => id === 'gemini' ? gemini.listModels(key) : providers.listAnthropicModels(key), force);
+}
+function catalogRows(id, label, entry) {
+  const rows = entry.models.map((model) => ({ ...model, provider: label }));
+  const note = entry.error || (rows.length ? '' : 'The provider returned no models');
+  if (note) rows.unshift({ id: `__${id}:catalog`, label: note.slice(0, 140), provider: label, disabled: true });
+  return rows;
 }
 
 const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
@@ -696,19 +734,18 @@ const OLLAMA_HINT = {
   empty: 'Ollama is running but has no models — run: ollama pull qwen3',
 };
 
-const withTimeoutFallback = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]).catch(() => fallback);
-handle('app:info', async () => {
+handle('app:info', async (force = false) => {
   const s = store.getSettings();
-  const claude = Object.entries(providers.CLAUDE).map(([id, m]) => ({ id, label: m.label, provider: 'Claude' }));
-  const [gemRaw, localRaw, other] = await Promise.all([
-    withTimeoutFallback(getGeminiModels(), 1500, []),
-    withTimeoutFallback(getOllamaModels(), 1500, []),
-    withTimeoutFallback(getOaiModels(s), 1500, []),
+  const [claude, gem, localRaw, other] = await Promise.all([
+    s.hasAnthropic ? getNativeCatalog('anthropic', force).then((r) => catalogRows('anthropic', 'Claude', r))
+      : Object.entries(providers.CLAUDE).map(([id, m]) => ({ id, label: m.label, provider: 'Claude' })),
+    s.hasGemini ? getNativeCatalog('gemini', force).then((r) => catalogRows('gemini', 'Gemini', r)) : [],
+    getOllamaModels(force),
+    getOaiModels(s, force),
   ]);
-  const gem = gemRaw.map((m) => ({ ...m, provider: 'Gemini' }));
   const local = localRaw.map((m) => ({ ...m, provider: 'Local (Ollama)' }));
   const hasRealLocal = local.some((m) => m.id && !m.id.startsWith('__'));
-  const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__'));
+  const hasRealOai = other.some((m) => m.id && !m.id.startsWith('__') && !m.disabled);
   const auto = (s.hasAnthropic || s.hasGemini || hasRealLocal || hasRealOai) ? [
     { id: 'auto', label: 'Auto (cost-optimized)', provider: 'Auto' },
     { id: 'fusion', label: 'Fusion (multi-model router)', provider: 'Auto' },
@@ -720,38 +757,33 @@ handle('app:info', async () => {
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });
 
-// OpenAI-compatible providers: live model lists for every provider that has a key.
-const MAX_OAI_CACHE = 32;
-const oaiCache = new Map(); // pid -> { at, models, error }
-async function oaiModelsFor(pid, s, force) {
-  const hit = oaiCache.get(pid);
-  if (!force && hit && Date.now() - hit.at < (hit.error ? 15000 : 300000)) return hit;
-  let entry;
-  try { entry = { at: Date.now(), models: await oai.listModels(pid, s, (id) => store.getProviderKey(id)), error: null }; }
-  catch (e) { const f = oai.friendly(e, pid + ':?', s); entry = { at: Date.now(), models: [], error: f?.message || e.message }; }
-  oaiCache.delete(pid);
-  oaiCache.set(pid, entry);
-  while (oaiCache.size > MAX_OAI_CACHE) oaiCache.delete(oaiCache.keys().next().value);
-  return entry;
+function oaiModelsFor(pid, s, force = false) {
+  const { apiKey } = oai.endpoint(pid, s, (id) => store.getProviderKey(id));
+  return loadModelCatalog(pid, async () => {
+    try { return await oai.listModels(pid, s, () => apiKey); }
+    catch (error) { throw new Error(oai.friendly(error, pid + ':?', s)?.message || error.message); }
+  }, force);
 }
-async function getOaiModels(s) {
+async function getOaiModels(s, force) {
   const entries = [
     ...Object.entries(oai.PROVIDERS),
     ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => [cp.id, cp]),
   ];
   const lists = await Promise.all(entries.filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
     const label = pid === 'custom' ? (s.customLabel || 'Custom') : (p.label || 'Custom');
-    const r = await oaiModelsFor(pid, s);
-    if (r.error) return [{ id: `__${pid}:error`, label: r.error.slice(0, 110), provider: label, disabled: true }];
-    return r.models.map((m) => ({ ...m, provider: label }));
+    return catalogRows(pid, label, await oaiModelsFor(pid, s, force));
   }));
   return lists.flat();
 }
 handle('provider:test', async (pid) => {
-  const r = await oaiModelsFor(pid, store.getSettings(), true);
+  const s = store.getSettings();
+  if (!Object.hasOwn(oai.PROVIDERS, pid) && !s.customProviders?.some((provider) => provider?.id === pid)) {
+    return { ok: false, error: 'Unknown OpenAI-compatible provider.' };
+  }
+  const r = await oaiModelsFor(pid, s, true);
   if (r.error) return { ok: false, error: r.error };
   if (!r.models.length) return { ok: true, detail: '0 models returned by /models — add model ID(s) manually in Models' };
-  return { ok: true, detail: `${r.models.length} models available` };
+  return { ok: true, detail: `${r.models.length} models in the catalog` };
 });
 handle('provider:list', () => {
   const s = store.getSettings();
@@ -785,12 +817,14 @@ handle('settings:set', async (patch) => {
   patch = { ...patch };
   if (Array.isArray(patch.recentProjects)) for (const p of patch.recentProjects) if (p && typeof p === 'string' && fs.existsSync(p)) store.addRecentProject(p);
   delete patch.recentProjects; delete patch.lastProject; // only changed by opening a project
-  if (patch.geminiKey !== undefined) geminiModels = null;
-  if (patch.ollamaUrl !== undefined || patch.ollamaEnabled !== undefined) { ollamaModels = null; ollamaSeq++; }
-  if (patch.providerKeys) for (const pid of Object.keys(patch.providerKeys)) oaiCache.delete(pid);
-  if (patch.customBaseUrl !== undefined) oaiCache.delete('custom');
-  if (patch.lmstudioUrl !== undefined || patch.lmstudioEnabled !== undefined) oaiCache.delete('lmstudio');
   const s = await store.setSettingsAsync(patch);
+  if (patch.geminiKey !== undefined) modelCatalogs.delete('gemini');
+  if (patch.apiKey !== undefined) modelCatalogs.delete('anthropic');
+  if (patch.ollamaUrl !== undefined || patch.ollamaEnabled !== undefined) { ollamaModels = null; ollamaSeq++; }
+  if (patch.providerKeys) for (const pid of Object.keys(patch.providerKeys)) modelCatalogs.delete(pid);
+  if (patch.customProviders !== undefined) for (const pid of modelCatalogs.keys()) { if (pid.startsWith('cp_')) modelCatalogs.delete(pid); }
+  if (patch.customBaseUrl !== undefined) modelCatalogs.delete('custom');
+  if (patch.lmstudioUrl !== undefined || patch.lmstudioEnabled !== undefined) modelCatalogs.delete('lmstudio');
   if (patch.theme !== undefined) applyTheme(patch.theme);
   if (patch.mcpServers !== undefined || patch.allowProjectMcp !== undefined) syncMcp().catch(() => {});
   return s;
@@ -959,19 +993,9 @@ handle('theme:set', (mode) => {
   return applyTheme(valid);
 });
 handle('settings:testKey', async (provider) => {
-  try {
-    if (provider === 'gemini') {
-      if (!store.getGeminiKey()) throw new Error('No Gemini key saved.');
-      const list = await getGeminiModels(true);
-      return { ok: true, detail: `${list.length} chat models available` };
-    }
-    const Anthropic = require('@anthropic-ai/sdk');
-    const Client = /** @type {any} */ (Anthropic.default || Anthropic);
-    const key = store.getApiKey();
-    if (!key) throw new Error('No Anthropic key saved.');
-    await new Client({ apiKey: key }).models.list({ limit: 1 });
-    return { ok: true, detail: 'connected' };
-  } catch (e) { return { ok: false, error: e.message }; }
+  const r = await getNativeCatalog(provider === 'gemini' ? 'gemini' : 'anthropic', true);
+  if (r.error) return { ok: false, error: r.error };
+  return { ok: true, detail: `${r.models.length} models in the catalog` };
 });
 
 // ---------- project & files ----------
@@ -1301,6 +1325,7 @@ handle('session:fork', async (id) => {
   Object.assign(data, {
     title: `Fork: ${src.title}`.slice(0, 80), messages: src.messages, archive: src.archive || [], compactions: src.compactions || [],
     toolMeta: src.toolMeta || {}, todos: src.todos || [], requirements: src.requirements, forkedFrom: id,
+    inlineExchanges: src.inlineExchanges?.filter((reply) => reply.text || reply.error),
     turns: (src.turns || []).map((t) => ({ ...t, files: {} })), // the original keeps the file checkpoints
   });
   if (forkedWt) data.worktree = forkedWt;

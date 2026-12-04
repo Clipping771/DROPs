@@ -47,6 +47,35 @@ test('a model error is saved in the transcript as an error, never as "interrupte
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('Stop completes without waiting for a stalled provider and ignores its late events', { timeout: 5000 }, async () => {
+  const { agent, data, events } = session();
+  let started;
+  const ready = new Promise((resolve) => { started = resolve; });
+  let release;
+  const providerReply = new Promise((resolve) => { release = resolve; });
+  let request;
+  providers.callModel = (options) => { request = options; started(); return providerReply; };
+  try {
+    const turn = agent.send('Wait for a response', opts);
+    await ready;
+    agent.stop();
+    await turn;
+    assert.equal(request.signal.aborted, true);
+    assert.equal(agent.busy, false);
+    assert.ok(events.some((event) => event.type === 'done' && event.aborted));
+    request.emit('text-delta', { text: 'late provider chunk' });
+    release({ content: [{ type: 'text', text: 'late provider chunk' }], model: 'fake', usage: {} });
+    await providerReply;
+    assert.ok(!events.some((event) => event.text === 'late provider chunk'));
+    assert.ok(!JSON.stringify(data.messages).includes('late provider chunk'));
+  } finally {
+    release({ content: [], model: 'fake', usage: {} });
+    agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(data.projectDir, { recursive: true, force: true });
+  }
+});
+
 test('the token budget caps generation and stops pending tool calls', async () => {
   const { agent, data, events } = session({ maxTokensPerTask: 10 });
   let maxOutputTokens;

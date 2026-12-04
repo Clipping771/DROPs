@@ -7249,6 +7249,8 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 13px;
   color: var(--text-2);
 }
+.home-model-menu .om-row:disabled { opacity: .6; cursor: default; }
+.home-model-menu .om-row:disabled:hover { background: transparent; }
 .home-model-menu .om-row:hover .om-text b,
 .home-model-menu .om-row.on .om-text b {
   font-weight: 500;

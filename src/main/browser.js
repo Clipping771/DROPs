@@ -473,6 +473,7 @@ async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
   return s.withLock(() => actInner(s, input, { mapUrl, signal }));
 }
 async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+  signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
@@ -550,7 +551,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
       case 'wait': {
         emitCursor(true, input.target ? 'Waiting for ' + input.target : 'Waiting on page', 0.5, 0.45);
         if (input.target) await (await locate(page, input.target, 'click')).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, 30000) });
-        else await page.waitForTimeout(Math.min((input.seconds || 2) * 1000, 15000));
+        else await require('node:timers/promises').setTimeout(Math.min((input.seconds || 2) * 1000, 15000), undefined, { signal });
         break;
       }
       case 'back': emitCursor(true, 'Going back', 0.45, 0.45); await page.goBack().catch(() => {}); await settle(); break;

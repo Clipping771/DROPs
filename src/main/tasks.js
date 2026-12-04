@@ -623,8 +623,8 @@ class TaskManager {
           });
         } catch { /* ensure queue always drains */ }
 
-        // Process next item in queue for this session
-        this.drainQueue(curSid);
+        // Stop leaves the remaining messages available for Run now or Cancel.
+        if (!abort.signal.aborted) this.drainQueue(curSid);
       }
     })();
 
@@ -690,6 +690,7 @@ class TaskManager {
   cancelTask(taskId) {
     const active = this.activeTasks.get(taskId);
     if (active) {
+      if (active.abort.signal.aborted) return true;
       active.abort.abort();
       active.task.status = STATUS.CANCELLED;
       active.task.completed_at = Date.now();

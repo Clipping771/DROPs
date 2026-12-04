@@ -52,67 +52,78 @@ function client(pid, settings, getKey) {
   return new OpenAICtor({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0, timeout: 10 * 60 * 1000 });
 }
 
-// Keep chat-capable models; drop embeddings, audio, image, moderation, etc.
-const NON_CHAT = /embed|whisper|tts|audio|transcri|speech|dall-e|image|moderation|rerank|realtime|search-preview|davinci|babbage|guard|vision-preview|ocr|sora|veo/i;
+// Keep every entry visible. Models with a known non-chat output remain catalog-only.
+const NON_CHAT = /(?:^|[/:.-])(?:embed(?:ding)?s?|whisper|tts|transcribe|transcription|moderation|rerank|realtime|dall-e|sora|imagen|veo)(?:$|[/:.-])/i;
 async function listModels(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);
-  const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id: `${pid}:${id}`, label: id, created: 0 })) : [];
+  const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id })) : [];
   const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
   if (!baseURL) throw Object.assign(new Error('Set the base URL for the custom endpoint in Settings → Providers.'), { needsKey: true });
   if (!apiKey) throw Object.assign(new Error(`No ${p?.label || 'Provider'} API key. Add it in Settings → Providers.`), { needsKey: true });
-  const OpenAICtor = /** @type {any} */ (openaiSdk());
-  const fetchFrom = async (url) => {
-    const c = new OpenAICtor({ apiKey, baseURL: url, defaultHeaders: headers, maxRetries: 0, timeout: 10_000 });
-    const list = [];
-    for await (const m of c.models.list()) {
-      const id = m.id;
-      if (!id || NON_CHAT.test(id)) continue;
-      if (pid === 'openrouter' && Array.isArray(m.supported_parameters) && !m.supported_parameters.includes('tools')) continue;
-      list.push({ id: `${pid}:${id}`, label: m.name && pid === 'openrouter' ? m.name : id, created: m.created || 0 });
-      if (list.length > 400) break;
-    }
-    if (!list.length) {
-      const rawRes = await fetch(`${url}/models`, {
-        headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(15000),
-      }).catch(() => null);
-      if (rawRes?.ok) {
-        const json = await rawRes.json().catch(() => null);
-        const arr = Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : (Array.isArray(json?.models) ? json.models : []));
-        for (const item of arr) {
-          const id = typeof item === 'string' ? item : (item?.id || item?.name || '');
-          if (!id || NON_CHAT.test(id)) continue;
-          list.push({ id: `${pid}:${id}`, label: item?.name || id, created: item?.created || 0 });
-          if (list.length > 400) break;
+  const signal = AbortSignal.timeout(30_000);
+  const fetchFrom = async (base) => {
+    const catalog = new URL(`${base}/models`);
+    const seen = new Set();
+    const items = [];
+    let page = catalog;
+    while (page) {
+      if (seen.has(page.href)) throw new Error('The provider returned a repeated model catalog page.');
+      seen.add(page.href);
+      const response = await fetch(page, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal, redirect: 'error' });
+      if (!response.ok) throw Object.assign(new Error(`Model catalog returned HTTP ${response.status}.`), { status: response.status });
+      const body = await response.json();
+      const batch = Array.isArray(body) ? body : (body?.data || body?.models);
+      if (!Array.isArray(batch)) throw new Error('The provider returned an unreadable model catalog.');
+      items.push(...batch);
+      const nextLink = body.links?.next?.href || body.links?.next || body.next;
+      const linkLike = typeof nextLink === 'string' && /^(?:https?:|\/|\?)/i.test(nextLink);
+      if (linkLike) {
+        const next = new URL(nextLink, page);
+        if (next.origin !== catalog.origin || next.pathname !== catalog.pathname || next.username || next.password) {
+          throw new Error('The provider returned a model catalog link outside its configured endpoint.');
         }
+        next.hash = '';
+        page = next;
+      } else {
+        const token = body.next_page_token || body.nextPageToken;
+        const cursor = body.next_cursor || body.nextCursor || (typeof nextLink === 'string' ? nextLink : null);
+        const last = batch.at(-1);
+        const after = body.has_more && (body.last_id || last?.id || last?.name || (typeof last === 'string' ? last : null));
+        page = token || cursor || after ? new URL(catalog) : null;
+        if (page) {
+          if (token) page.searchParams.set(body.nextPageToken ? 'pageToken' : 'page_token', token);
+          else if (cursor) page.searchParams.set('cursor', cursor);
+          else page.searchParams.set('after', after);
+        } else if (body.has_more) throw new Error('The provider advertised another page without a model cursor.');
       }
     }
-    return list;
+    return items;
   };
-  let out = [];
+  let items;
   try {
-    out = await fetchFrom(baseURL);
-    if (!out.length && !/\/v\d+(?:beta)?$/i.test(baseURL)) {
-      const v1Out = await fetchFrom(`${baseURL}/v1`).catch(() => []);
-      if (v1Out.length) out = v1Out;
+    try { items = await fetchFrom(baseURL); }
+    catch (error) {
+      if (error.status !== 404 || /\/v\d+(?:beta)?$/i.test(baseURL)) throw error;
+      items = await fetchFrom(`${baseURL}/v1`);
     }
-  } catch (e) {
-    if (e?.status === 404 && !/\/v\d+(?:beta)?$/i.test(baseURL)) {
-      try {
-        out = await fetchFrom(`${baseURL}/v1`);
-      } catch (e2) {
-        if (manual.length) return manual;
-        throw e2;
-      }
-    } else {
-      if (manual.length) return manual;
-      throw e;
+    if (!items.length && !/\/v\d+(?:beta)?$/i.test(baseURL)) {
+      items = await fetchFrom(`${baseURL}/v1`).catch(() => []);
     }
+  } catch (error) {
+    if (!manual.length) throw error;
+    items = [];
   }
-  const seen = new Set(out.map((x) => x.id));
-  for (const m of manual) if (!seen.has(m.id)) out.unshift(m);
-  out.sort((a, b) => (b.created - a.created) || a.label.localeCompare(b.label));
-  return out.slice(0, pid === 'openrouter' ? 120 : 80);
+  const out = new Map();
+  for (const item of [...manual, ...items]) {
+    const id = typeof item === 'string' ? item : item?.id || item?.name;
+    if (typeof id !== 'string' || !id.trim()) continue;
+    const output = item?.architecture?.output_modalities || item?.output_modalities;
+    const nonChat = Array.isArray(output) && output.length ? !output.includes('text') : NON_CHAT.test(id) || /^gpt-image(?:-|$)/i.test(id);
+    const tools = Array.isArray(item?.supported_parameters) ? item.supported_parameters.includes('tools') : undefined;
+    const note = nonChat ? 'Not a chat model' : tools === false ? 'No tool support' : '';
+    out.set(id, { id: `${pid}:${id}`, label: item?.id && item?.name || id, created: item?.created || 0, tools, ...(nonChat ? { disabled: true } : {}), ...(note ? { note } : {}) });
+  }
+  return [...out.values()].sort((a, b) => (b.created - a.created) || a.label.localeCompare(b.label));
 }
 
 // canonical (Anthropic-shaped) transcript -> OpenAI chat messages

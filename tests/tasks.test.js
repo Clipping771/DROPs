@@ -314,6 +314,21 @@ test('sending a queued question now tracks the reply separately and records an u
   assert.equal(agent.busy, true);
 });
 
+test('stopping a running task leaves queued messages waiting for Run now', async () => {
+  const sid = 'stop-keeps-queue';
+  const agent = createFakeAgent(sid);
+  const manager = new TaskManager({ getAgent: () => agent });
+  const running = await manager.submitTask({ session_id: sid, prompt: 'Run then stop' });
+  const queued = await manager.submitTask({ session_id: sid, prompt: 'Keep this queued' });
+  const work = manager.activeTasks.get(running.task.task_id).promise;
+  assert.equal(manager.cancelTask(running.task.task_id), true);
+  assert.equal(manager.cancelTask(running.task.task_id), true);
+  await work;
+  assert.equal(agent.busy, false);
+  assert.equal(manager.getTask(queued.task.task_id).status, STATUS.QUEUED);
+  assert.deepEqual(manager.queuedFor(sid).map((task) => task.prompt), ['Keep this queued']);
+});
+
 test('TEST 8: Explicitly cancel a task -> only the targeted task is cancelled', async () => {
   const sessionId1 = 's-cancel-1';
   const sessionId2 = 's-cancel-2';

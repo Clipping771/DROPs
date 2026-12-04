@@ -177,6 +177,10 @@ class AgentSession {
     this.state = { compat: false };
     this.steerQueue = [];
     this.steeringInRequest = [];
+    this.inlineRequests = new Map();
+    for (const reply of data.inlineExchanges || []) {
+      if (!reply.text && !reply.error) reply.error = 'DROPs closed before this reply finished. You can ask the question again.';
+    }
     this.saveTimer = null;
     this._localFileLocks = new Map();
     this.swarmBoard = [];
@@ -273,7 +277,7 @@ class AgentSession {
    * the type errors that already exist in it and in the files that import it, so a later check can tell
    * the errors the agent introduced from the ones that were already there.
    */
-  captureTsBaseline(run, editPath) {
+  async captureTsBaseline(run, editPath, signal) {
     if (!run.cross || !editPath || !/\.[cm]?tsx?$/i.test(editPath) || this.settings().crossFileGuard === false) return;
     try {
       const cg = require('./codegraph');
@@ -283,13 +287,13 @@ class AgentSession {
       const g = cg.buildGraph(root, { cache: true });
       if (!g.files.has(rel)) { run.cross.baseline.add(rel); return; } // a new file has no "before"
       const targets = [rel, ...cg.dependents(g, rel, 2).map(([f]) => f)].filter((f) => !run.cross.baseline.has(f)).slice(0, 30);
-      run.cross.before.push(...guards.diagnosticLines(cg.typeCheck(root, targets)));
+      run.cross.before.push(...guards.diagnosticLines(await cg.typeCheckAsync(root, targets, signal)));
       for (const f of targets) run.cross.baseline.add(f);
     } catch { /* best-effort: never block an edit */ }
   }
 
   /** Cross-file regression guard, step 2: type errors in the edited files and their importers that are new since the baseline. */
-  crossFileRegressions(run) {
+  async crossFileRegressions(run, signal) {
     const c = run.cross;
     if (!c || !c.baseline.size) return [];
     if (c.checkedGen === c.gen) return c.last;
@@ -297,7 +301,7 @@ class AgentSession {
     try {
       const cg = require('./codegraph');
       cg.invalidateGraph(this.data.projectDir);
-      const after = guards.diagnosticLines(cg.typeCheck(this.data.projectDir, [...c.baseline].slice(0, 60)));
+      const after = guards.diagnosticLines(await cg.typeCheckAsync(this.data.projectDir, [...c.baseline].slice(0, 60), signal));
       fresh = guards.newDiagnostics(c.before, after);
     } catch { fresh = []; }
     c.checkedGen = c.gen; c.last = fresh;
@@ -570,7 +574,7 @@ class AgentSession {
     return blocks;
   }
 
-  async expandMentions(text) {
+  async expandMentions(text, signal = undefined) {
     const out = [];
     const seen = new Set();
     const root = this.data.projectDir;
@@ -595,7 +599,7 @@ class AgentSession {
     }
     if (/(?:^|\s)@(?:errors|problems)(?=\s|$|[.,!?])/i.test(text)) {
       try {
-        addBlock('mentioned_errors', require('./codegraph').typeCheck(root));
+        addBlock('mentioned_errors', await require('./codegraph').typeCheckAsync(root, null, signal));
       } catch (e) { addBlock('mentioned_errors', `Type check error: ${e.message}`); }
     }
     if (/(?:^|\s)@terminal(?=\s|$|[.,!?])/i.test(text)) {
@@ -682,7 +686,7 @@ class AgentSession {
     if (corr) {
       try { lessons.add(corr, 'user', 'correction', { scope: 'project', projectDir: this.data.projectDir }); } catch { /* ignore */ }
     }
-    const mentioned = s.hostedReview ? null : await this.expandMentions(text);
+    const mentioned = s.hostedReview ? null : await this.expandMentions(text, signal);
     const userBlocks = [...images, { type: 'text', text }];
     if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
     // A task built on a requirements document gets a checklist of every requirement up front, so a
@@ -723,7 +727,7 @@ class AgentSession {
     this.data.turns.push(turn);
     // A snapshot of the folder before the turn, so a rewind can also undo what shell commands changed
     // (formatters, generators, installs, sed): file-tool edits have their own checkpoints.
-    if (s.shellCheckpoints !== false) turn.snap = await git.snapshot(this.data.projectDir);
+    if (s.shellCheckpoints !== false && !signal.aborted) turn.snap = await git.snapshot(this.data.projectDir, { signal });
     this.data.activeRun = {
       turnIndex: this.data.turns.length - 1,
       userText: String(text || '').slice(0, 400),
@@ -735,6 +739,7 @@ class AgentSession {
     try { require('./event-bus').emitEvent('session.turn_start', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { turnIndex: this.data.turns.length - 1, mode: this.data.mode } }); } catch { /* best-effort audit */ }
     this.emit('status', { busy: true });
     this.save(true);
+    signal.throwIfAborted();
 
     if (hookBlock) {
       this.emit('notice', { message: `A hook blocked this request: ${hookBlock.slice(0, 200)}` });
@@ -981,7 +986,8 @@ class AgentSession {
             const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
             const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
             let msg = null;
-            const cross = run.edited && s.crossFileGuard !== false ? this.crossFileRegressions(run) : [];
+            const cross = run.edited && s.crossFileGuard !== false ? await this.crossFileRegressions(run, signal) : [];
+            signal.throwIfAborted();
             const webIssues = run.edited && !run.webAuditNudged ? auditWebFiles(this.data.projectDir, run.editedFiles) : [];
             if (cross.length) {
               msg = `[DROPs cross-file guard] Your edits introduced ${cross.length} new type error${cross.length > 1 ? 's' : ''} that did not exist before you started (code that uses what you changed is now broken):\n${cross.slice(0, 15).join('\n')}\nFix every caller (or keep the old signature compatible), then run verification again before finishing.`;
@@ -1067,6 +1073,7 @@ class AgentSession {
               && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)))) {
               run.audits = (run.audits || 0) + 1;
               const verdict = await this.auditCompletion(text, replyText, providers.criticModelFor(opts.model, s), signal);
+              signal.throwIfAborted();
               if (verdict && verdict.done === false && verdict.remaining.length) {
                 msg = `[DROPs completion audit] An independent review of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
                 this.emit('notice', { message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
@@ -1092,6 +1099,7 @@ class AgentSession {
           // Stop hooks: a command can say the work is not done yet (exit 2), up to three times.
           if ((this.activeHooks || []).some((h) => h.event === 'Stop') && (run.stopHooks || 0) < 3 && !signal.aborted) {
             const r = await require('./hooks').runHooks(this.activeHooks, 'Stop', this.hookPayload({ last_message: finalText.slice(0, 8000) }), { cwd: this.data.projectDir, signal });
+            signal.throwIfAborted();
             for (const n of r.notes) this.emit('notice', { message: `Hook: ${n}` });
             if (r.blocked) {
               run.stopHooks = (run.stopHooks || 0) + 1;
@@ -1178,7 +1186,7 @@ class AgentSession {
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
       this.finish(opts);
-      const finalFingerprint = fingerprint?.();
+      const finalFingerprint = signal.aborted ? null : fingerprint?.();
       const strictMissing = strictVerification && (
         !verificationBaseline || !finalFingerprint ||
         ((run.edited || finalFingerprint !== verificationBaseline) && run.verificationFingerprint !== finalFingerprint)
@@ -1190,8 +1198,9 @@ class AgentSession {
       if (!signal?.aborted) {
         try { this.sealTranscript(`${STOPPED_BY_ERROR} ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); } catch { /* ignore */ }
         try { this.emit('error', { message: err?.message || String(err) }); } catch { /* ignore */ }
+        throw err;
       }
-      throw err;
+      this.sealTranscript();
     } finally {
       if (!this._finishedTurn) {
         this._finishedTurn = true;
@@ -1374,12 +1383,12 @@ class AgentSession {
     };
   }
 
-  async trackModelRequest(activity, request) {
+  async trackModelRequest(activity, request, signal = undefined) {
     const id = this.modelRequestId = (this.modelRequestId || 0) + 1;
     let last;
     let completed = false;
     const update = ({ model, reportedModel, phase }) => {
-      if (typeof model !== 'string' || !model) return;
+      if (signal?.aborted || typeof model !== 'string' || !model) return;
       const sameAttempt = last?.model === model && phase !== 'requesting';
       const reported = typeof reportedModel === 'string' && reportedModel ? reportedModel
         : sameAttempt ? last?.reportedModel : undefined;
@@ -1387,18 +1396,30 @@ class AgentSession {
       last = { id, activity, model, reportedModel: reported, phase };
       this.emit('model-request', last);
     };
+    let onAbort;
     try {
-      const result = await request(update);
+      signal?.throwIfAborted();
+      const stopped = signal && new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const response = request(update);
+      const result = await (stopped ? Promise.race([response, stopped]) : response);
+      signal?.throwIfAborted();
       if (result?.model) update({ model: result.model, reportedModel: result.reportedModel, phase: 'streaming' });
       completed = true;
       return result;
     } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
       if (last) this.emit('model-request', { ...last, phase: 'ended', completed });
     }
   }
 
   requestModel(activity, opts) {
-    return this.trackModelRequest(activity, (onModel) => providers.callModel({ ...opts, onModel }));
+    const { emit, signal } = opts;
+    return this.trackModelRequest(activity, (onModel) => providers.callModel({
+      ...opts, onModel, emit: (type, payload) => { if (!signal?.aborted) emit?.(type, payload); },
+    }), signal);
   }
 
   accountUsage(u = {}, model) {
@@ -1817,7 +1838,7 @@ class AgentSession {
       const files = Array.isArray(u.input.files) ? u.input.files : null;
       meta.summary = files?.length ? files.join(', ') : 'project'; this.emit('tool-start', { id: u.id, name: 'type_check', input: u.input, summary: meta.summary });
       let out;
-      try { out = require('./codegraph').typeCheck(this.data.projectDir, files); } catch (e) { out = `Type check failed: ${e.message}`; }
+      try { out = await require('./codegraph').typeCheckAsync(this.data.projectDir, files, ctx.signal); } catch (e) { out = `Type check failed: ${e.message}`; }
       meta.status = 'done'; meta.output = out;
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };
@@ -1934,7 +1955,11 @@ class AgentSession {
     try {
       if (prep.kind === 'edit' && u.name !== 'remember') {
         const paths = prep.files?.length ? prep.files : [u.input.path || u.input.from, u.input.to].filter(Boolean);
-        for (const target of paths) this.captureTsBaseline(run, target);
+        for (const target of paths) {
+          ctx.signal?.throwIfAborted();
+          await this.captureTsBaseline(run, target, ctx.signal);
+        }
+        ctx.signal?.throwIfAborted();
         if (!process.env.DROPS_NO_AUTO_PREVIEW) {
           const ep = String(u.input?.path || '').replace(/\\/g, '/');
           if (preview.isHtml(ep) || preview.isStyleFile(ep)) {
@@ -2143,7 +2168,7 @@ class AgentSession {
     if (key) {
       try {
         const searchModel = providers.providerOf(model) === 'gemini' ? model : 'gemini-3.6-flash';
-        return await this.trackModelRequest('Web search', (onModel) => gemini.webSearch(key, searchModel, query, signal, onModel));
+        return await this.trackModelRequest('Web search', (onModel) => gemini.webSearch(key, searchModel, query, signal, onModel), signal);
       } catch (e) { if (signal?.aborted) throw e; }
     }
     return tools.keylessSearch(query, signal);
@@ -3012,7 +3037,7 @@ class AgentSession {
       deps: this.deps, signal,
       prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
       onModel,
-    }));
+    }), signal);
     if (!summary) throw new Error('Compaction produced an empty summary.');
     // The task being worked on and the session state are copied exactly, not left to the summarizer.
     const taskMsg = inTurn && lastTurn?.msgIndex != null && lastTurn.msgIndex < cut ? msgs[lastTurn.msgIndex] : null;
@@ -3097,6 +3122,9 @@ class AgentSession {
     }
     this.data.messages.length = t.msgIndex;
     turns.length = turnIndex;
+    if (this.data.inlineExchanges) {
+      this.data.inlineExchanges = this.data.inlineExchanges.filter((reply) => reply.turnIndex < turnIndex);
+    }
     this._executedToolIds.clear();
     this.rebuildChanges();
     this.readFiles.clear();
@@ -3143,6 +3171,8 @@ class AgentSession {
     this.disposed = true;
     liveSessions.delete(this);
     this.stop();
+    for (const controller of this.inlineRequests.values()) controller.abort();
+    this.inlineRequests.clear();
     try { this.save(true); } catch { /* ignore */ }
     this.procs.stopAll();
     this.desktop?.close();

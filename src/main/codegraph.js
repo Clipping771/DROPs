@@ -388,8 +388,9 @@ function typeCheck(root, targetFiles = null) {
 }
 
 /** Non-blocking TypeScript/JS diagnostics so UI IPC never freezes on large projects. */
-async function typeCheckAsync(root, targetFiles = null) {
+async function typeCheckAsync(root, targetFiles = null, signal = undefined) {
   await new Promise((r) => setImmediate(r));
+  signal?.throwIfAborted();
   const g = buildGraph(root, { cache: true });
   const tsFiles = [...g.files].filter((f) => /\.(tsx?|jsx?|mjs|cjs)$/.test(f)).slice(0, 400);
   if (!tsFiles.length) return 'No TypeScript/JavaScript files found to check.';
@@ -400,7 +401,7 @@ async function typeCheckAsync(root, targetFiles = null) {
 
   let ts = null;
   try { ts = require('typescript'); } catch { /* not installed as CJS */ }
-  if (ts && typeof ts.createLanguageService === 'function' && typeof ts.createDocumentRegistry === 'function') {
+  if (!signal && ts && typeof ts.createLanguageService === 'function' && typeof ts.createDocumentRegistry === 'function') {
     const ls = createTsService(g, ts, tsFiles);
     const diags = [];
     for (const f of checkList) {
@@ -431,8 +432,9 @@ async function typeCheckAsync(root, targetFiles = null) {
   const usesTsExtImports = !hasCfg && checkList.some((f) => /\.tsx?$/i.test(f) && /\bfrom\s+['"][^'"]+\.tsx?['"]|import\s*\(\s*['"][^'"]+\.tsx?['"]/.test(g.text.get(f) || ''));
   const tsExtFlags = usesTsExtImports ? ['--allowImportingTsExtensions', '--target', 'esnext', '--module', 'nodenext', '--moduleResolution', 'nodenext'] : [];
   const args = [tsc, '--noEmit', '--pretty', 'false', ...tsExtFlags, ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
-  return await new Promise((resolve) => {
-    execFile(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) }, (err, stdout, stderr) => {
+  return await new Promise((resolve, reject) => {
+    execFile(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, signal, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) }, (err, stdout, stderr) => {
+      if (signal?.aborted) return reject(signal.reason);
       if (!err) return resolve(`No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`);
       const out = String(stdout || '') + String(stderr || '');
       const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 60);

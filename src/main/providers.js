@@ -11,6 +11,14 @@ const oai = require('./oai');
 let _anthropic;
 function anthropicSdk() { if (!_anthropic) _anthropic = require('@anthropic-ai/sdk'); return _anthropic; }
 
+async function listAnthropicModels(apiKey, client = new (anthropicSdk().default || anthropicSdk())({ apiKey, maxRetries: 0, timeout: 15_000 })) {
+  const models = new Map();
+  for await (const model of client.models.list({ limit: 100 }, { signal: AbortSignal.timeout(30_000) })) {
+    if (model.id) models.set(model.id, { id: model.id, label: model.display_name || model.id });
+  }
+  return [...models.values()];
+}
+
 const CLAUDE = {
   'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
   'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', in: 2, out: 10, web: true, fallback: true, ctx: 1_000_000 },
@@ -420,7 +428,7 @@ function createStreamWatchdog(opts = {}) {
 }
 
 async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
-  const m = CLAUDE[model] || CLAUDE['claude-opus-5-5'];
+  const m = CLAUDE[model];
   const client = _client || anthropicClient(deps);
   const st = deps?.getSettings?.() || {};
   let emitted = false;
@@ -429,24 +437,20 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
     rawEmit?.(t, p);
   };
   for (; ;) {
-    const serverWeb = web && m.web && !state.compat;
+    const serverWeb = web && m?.web && !state.compat;
     // Claude has its own server-side web_search/web_fetch; drop the client-side tool of the same
     // name so the request never carries two tools called "web_search".
-    const toolList = tools.filter((t) => !(serverWeb && (t.name === 'web_search' || t.name === 'web_fetch'))).map((t) => ({ ...t, eager_input_streaming: true }));
+    const toolList = tools.filter((t) => !(serverWeb && (t.name === 'web_search' || t.name === 'web_fetch'))).map((t) => m && !state.compat ? { ...t, eager_input_streaming: true } : t);
     if (serverWeb) {
       toolList.push({ type: 'web_search_20260209', name: 'web_search', max_uses: 8 });
       toolList.push({ type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 8 });
     }
     const p = {
-      model, max_tokens: Math.min(64000, maxOutputTokens), system, messages: anthropicMessages(messages), tools: toolList,
-      thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' },
-      output_config: { effort: EFFORTS.includes(effort) ? effort : 'high' },
+      model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens), system, messages: anthropicMessages(messages), tools: toolList,
+      ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'high' } } : {}),
+      ...(m && !state.compat ? { cache_control: { type: 'ephemeral' }, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
     };
     if (!toolList.length) delete p.tools;
-    if (!state.compat) {
-      p.cache_control = { type: 'ephemeral' };
-      if (m.fallback) { p.betas = ['server-side-fallback-2026-07-01']; p.fallbacks = 'default'; }
-    }
     const watchdog = createStreamWatchdog({
       signal,
       firstTokenTimeoutMs: firstTokenTimeoutMs ?? st.firstTokenTimeoutMs ?? st.streamStallMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
@@ -700,8 +704,10 @@ async function callOne(opts) {
   // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
   const innerRetryBudgetMs = opts._allowInnerRetry ? (opts.maxRetryBudgetMs ?? st.retryBudgetMs) : 0;
   if (providerOf(opts.model) === 'oai') {
+    const chatOnly = opts.deps.getModelCapabilities?.(opts.model)?.tools === false;
     return oai.streamTurn({
       ...opts,
+      ...(chatOnly ? { tools: [], system: `${opts.system}\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.` } : {}),
       settings: st,
       getKey: (id) => opts.deps.getProviderKey?.(id),
       firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
@@ -761,4 +767,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };

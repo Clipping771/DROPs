@@ -3,9 +3,9 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input = undefined } = {}) {
+function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input = undefined, signal = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, timeout, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
+    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, timeout, signal, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
@@ -372,24 +372,24 @@ async function worktreeRemove(wt, deleteBranch = true) {
 // throwaway index (seeded from the real one, so unchanged files are not re-hashed): the user's staging
 // area, branches and history are never touched. Unreferenced objects are cleaned up by git's own gc.
 const os = require('os');
-function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000 } = {}) {
+function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000, signal = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: /** @type {BufferEncoding} */ (encoding), timeout, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
+    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: /** @type {BufferEncoding} */ (encoding), timeout, signal, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
   });
 }
 /** Tree id of the folder's current files, or null when it is not in a git repository (or git fails). */
-async function snapshot(root) {
+async function snapshot(root, { signal = undefined } = {}) {
   try {
-    const realIndex = path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'index'])).trim());
+    const realIndex = path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'index'], { signal })).trim());
     const tmp = path.join(os.tmpdir(), `drops-snap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     try {
       if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmp);
       const env = { GIT_INDEX_FILE: tmp };
-      await gitEnv(root, ['add', '-A', '--', '.'], env, { timeout: 60_000 });
-      return (await gitEnv(root, ['write-tree'], env)).trim() || null;
+      await gitEnv(root, ['add', '-A', '--', '.'], env, { timeout: 60_000, signal });
+      return (await gitEnv(root, ['write-tree'], env, { signal })).trim() || null;
     } finally { fs.rmSync(tmp, { force: true }); }
   } catch { return null; }
 }

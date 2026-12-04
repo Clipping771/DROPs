@@ -101,7 +101,9 @@ async function runHooks(list, event, payload, { cwd = undefined, signal = undefi
     try { return require('./shell').redact(String(s || '')).text; } catch { return String(s || ''); }
   };
   for (const h of list.filter((x) => x.event === event && matches(x, toolName))) {
+    if (signal?.aborted) break;
     const r = await runCommand(h, { event, ...payload }, { cwd, signal });
+    if (signal?.aborted) break;
     const stdout = String(r.stdout || '').trim(), stderr = String(r.stderr || '').trim();
     let json = null;
     if (stdout.startsWith('{')) {

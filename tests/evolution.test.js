@@ -33,6 +33,34 @@ test('Phase 2: summarizeResults & formatScorecard compute cost/success, escalati
   assert.match(md, /Escalations:\*\* 1 \(50%\)/);
 });
 
+test('benchmark resume rejects mixed protocols and retries provider outages without double-counting', () => {
+  const { resumableResults } = require('../bench/run');
+  const protocol = { fingerprint: 'run-a', runs: 2, tasks: [{ task: 'fixture', revision: 'original' }] };
+  const success = { task: 'fixture', revision: 'original', run: 1, pass: true };
+  const outage = { ...success, run: 2, pass: false, outage: true };
+  const saved = { protocol, results: [success, outage] };
+  assert.deepEqual([...resumableResults(saved, protocol).values()], [success]);
+  assert.throws(() => resumableResults(saved, { ...protocol, fingerprint: 'run-b' }), /different.*inputs/);
+  assert.throws(() => resumableResults({ results: [success] }, protocol), /unrecorded/);
+  assert.throws(() => resumableResults({ protocol, results: [success, { ...success, revision: 'changed' }] }, protocol), /outside/);
+  assert.throws(() => resumableResults({ protocol, results: [success, outage, outage] }, protocol), /duplicate/);
+});
+
+test('benchmark comparison pairs identical completed fixtures and excludes changed fixtures and outages', () => {
+  const { compareRuns } = require('../bench/run');
+  const settings = { effort: 'medium', limits: { timeoutS: 30, maxTokens: 2000, maxCost: 0, maxSteps: 60 }, runs: 1, node: 'v22', platform: 'linux', arch: 'x64' };
+  const result = (task, revision, pass, seconds, outage = false) => ({ task, revision, pass, seconds, outage });
+  const before = [result('paired', 'a', false, 12), result('changed', 'a', false, 99), result('outage', 'a', true, 10)];
+  const after = [result('paired', 'a', true, 9), result('changed', 'b', true, 1), result('outage', 'a', false, 1, true)];
+  const report = (fingerprint, results) => ({ protocol: { ...settings, fingerprint, tasks: results.map(({ task, revision }) => ({ task, revision })) }, results });
+  const previous = report('before', before);
+  const current = report('after', after);
+  assert.deepEqual(compareRuns(previous, current), {
+    paired: 1, excluded: 2, previousPassed: 0, currentPassed: 1, avgSecondsDelta: -3, improvements: ['paired'], regressions: [],
+  });
+  assert.throws(() => compareRuns(previous, { ...current, protocol: { ...current.protocol, runs: 2 } }), /same effort.*run count/);
+});
+
 test('decomposition links implementation, requirement checks and final verification', () => {
   const { decomposePlan, plannedTodos } = require('../src/main/agent-evidence');
   const tasks = decomposePlan({

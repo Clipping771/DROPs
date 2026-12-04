@@ -988,6 +988,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   let releaseMain;
   const mainFinished = new Promise((resolve) => { releaseMain = resolve; });
   let promotedImages;
+  let followUpContext;
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -1005,6 +1006,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (lastUser.includes('keno chat e')) {
         promotedImages = user.images;
         return reply('The model added blank lines between sentences.');
+      }
+      if (lastUser === 'Why did that look choppy?') {
+        followUpContext = parsed.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+        return reply('Those blank lines create separate paragraphs.');
       }
       if (lastUser.includes('Wait for the task and answer this')) return reply('The queued question was answered after the task.');
       mainFinished.then(() => reply('Long background task finished cleanly.'));
@@ -1048,6 +1053,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     assert.deepEqual(promotedImages, [screenshot]);
     assert.equal(await win.locator('#composer.is-busy').count(), 1);
 
+    await win.fill('#input', 'Why did that look choppy?');
+    await win.keyboard.press('Enter');
+    await win.getByText('Those blank lines create separate paragraphs.').waitFor();
+    assert.ok(followUpContext.includes('The model added blank lines between sentences.'));
+
     // Send an actionable bug-fix request mid-run -> automatically queued for the tool-enabled agent (NOT answered text-only inline)
     await win.fill('#input', 'failed to fetch docce keno account create e ..fix this shit');
     await win.keyboard.press('Enter');
@@ -1062,6 +1072,17 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     releaseMain();
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await win.getByText('The queued question was answered after the task.').waitFor();
+    await win.waitForFunction(() => !currentView()?.busy);
+    await win.evaluate(async (id) => {
+      S.views.get(id).el.remove();
+      S.views.delete(id);
+      await openSession(id);
+    }, initialSid);
+    const savedQuestion = win.locator('.msg-user:has-text("keno chat e")');
+    assert.equal(await savedQuestion.count(), 1);
+    assert.equal(await savedQuestion.locator('img').getAttribute('src'), `data:image/png;base64,${screenshot}`);
+    await win.locator('.msg-user:has-text("keno chat e") + .inline-reply').getByText('The model added blank lines between sentences.').waitFor();
+    await win.getByText('Those blank lines create separate paragraphs.').waitFor();
   } finally {
     releaseMain();
     srv.close();
@@ -1384,9 +1405,11 @@ test('the terminal runs commands and keeps each shell tab output separate', asyn
   const terminal = win.locator('#termBody');
   const first = await terminal.locator('.term-tab.on .term-tab-select').textContent();
   const command = terminal.getByRole('textbox', { name: 'Shell command' });
-  await command.fill('echo drops_terminal_fixture');
+  // The marker is produced by the command, so echoed input cannot satisfy the assertion.
+  // ConPTY may position output using VT cursor controls instead of a newline in the raw buffer.
+  await command.fill(`node -e "console.log(['drops','terminal','fixture'].join('_'))"`);
   await command.press('Enter');
-  await win.waitForFunction(() => /(?:^|\n)drops_terminal_fixture\s*(?:\n|$)/m.test(document.querySelector('#termLiveOut')?.textContent || ''), null, { timeout: 10000 });
+  await win.waitForFunction(() => document.querySelector('#termLiveOut')?.textContent.includes('drops_terminal_fixture'), null, { timeout: 10000 });
   await terminal.getByRole('button', { name: 'New shell' }).click();
   await terminal.getByRole('button', { name: 'Stop', exact: true }).waitFor();
   assert.equal(await terminal.locator('.term-tab.on .term-tab-select').getAttribute('aria-pressed'), 'true');
@@ -1775,7 +1798,7 @@ test('live chat follows large streamed updates, pauses while reading, and resume
   const lines = (prefix) => Array.from({ length: 48 }, (_, n) => `${prefix} ${n + 1}\n\n`).join('');
   const atBottom = () => win.waitForFunction(() => {
     const wrap = document.querySelector('#threadWrap');
-    return wrap.scrollHeight > wrap.clientHeight && wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop <= 1;
+    return wrap.scrollHeight > wrap.clientHeight && wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop <= 2;
   });
   emit(lines('Initial diagnostic'));
   await win.getByText('Initial diagnostic 48', { exact: true }).waitFor();
@@ -1824,4 +1847,53 @@ test('live chat follows large streamed updates, pauses while reading, and resume
   await win.mouse.wheel(0, -24);
   await jump.click({ timeout: 3000 });
   await atBottom();
+
+  stream = null;
+  await win.fill('#input', 'Start a second streaming response');
+  await win.keyboard.press('Enter');
+  for (let retry = 0; !stream && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(stream);
+  emit('Provider is still streaming.');
+  await win.getByText('Provider is still streaming.', { exact: true }).waitFor();
+  await win.fill('#input', 'Leave this queued after stopping');
+  await win.keyboard.press('Control+Enter');
+  await win.locator('#queueBar .queue-item').getByText('Leave this queued after stopping').waitFor();
+  await win.locator('#stopBtn').click();
+  await win.locator('#stopBtn').waitFor({ state: 'hidden', timeout: 5000 });
+  await win.locator('#statusRight').getByText(/Stopped/).waitFor();
+  await win.locator('#queueBar').getByRole('button', { name: 'Run now' }).waitFor();
+});
+
+test('a saved provider loads every catalog page, including a slow first response and non-chat entries', async (t) => {
+  const http = require('node:http');
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.headers.authorization !== 'Bearer fixture-catalog-token') return res.writeHead(401).end();
+    if (req.url === '/v1/models?after=fixture-424') {
+      return res.end(JSON.stringify({ data: [{ id: 'last-chat-model', name: 'Last chat model' }, { id: 'text-embedding-fixture' }], has_more: false }));
+    }
+    if (req.url === '/v1/models') {
+      return setTimeout(() => res.end(JSON.stringify({ data: Array.from({ length: 425 }, (_, index) => ({ id: `fixture-${index}` })), has_more: true })), 1650);
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await win.evaluate(async (url) => {
+    S.settings = await window.drops.setSettings({
+      customProviders: [{ id: 'cp_catalog', label: 'Catalog fixture', baseURL: url }],
+      providerKeys: { cp_catalog: 'fixture-catalog-token' },
+    });
+    await reloadModels();
+  }, `http://127.0.0.1:${server.address().port}/v1`);
+  assert.equal(await win.locator('#modelSel optgroup[label="Catalog fixture"] option').count(), 427);
+  assert.equal(await win.locator('#modelSel option[value="cp_catalog:text-embedding-fixture"]').evaluate((option) => option.disabled), true);
+  await win.evaluate(() => openModelMenu());
+  await win.getByRole('textbox', { name: 'Search models' }).fill('last-chat-model');
+  await win.getByRole('button', { name: 'Last chat model', exact: true }).click();
+  assert.equal(await win.locator('#modelSel').inputValue(), 'cp_catalog:last-chat-model');
+  await win.evaluate(async () => {
+    S.settings = await window.drops.setSettings({ customProviders: [] });
+    await reloadModels();
+  });
 });

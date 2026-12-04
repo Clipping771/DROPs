@@ -274,6 +274,7 @@ async function reverifyStale(session, ctx, run) {
   session.emit('notice', { message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
   let broken = 0;
   for (const r of stale) {
+    if (ctx.signal?.aborted) break;
     if (!r.lastCheck || r.lastCheck.kind === 'browser') {
       r.status = 'stale';
       r.evidence = { ...(r.evidence || {}), passed: false, summary: 'Evidence requires a fresh check after project changes.' };
