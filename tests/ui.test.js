@@ -312,6 +312,9 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
       if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest', details: { parameter_size: '4B' } }] }));
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
       if (req.url === '/api/chat') {
+        if (JSON.parse(body).messages.at(-1)?.content === 'hi') {
+          return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Hello! Ready to help.' }, done: true }) + '\n');
+        }
         chatCalls++;
         if (chatCalls === 1) {
           return res.end(JSON.stringify({
@@ -340,6 +343,10 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
       document.querySelector('#modelSel').value = 'ollama:fake:latest';
       syncPills();
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
+    await win.fill('#input', 'hi');
+    await win.keyboard.press('Enter');
+    await win.getByText('Hello! Ready to help.', { exact: true }).waitFor();
+    assert.equal(await win.textContent('#sessionTitle'), 'New session');
     await win.fill('#input', 'What is in hello.txt?');
     await win.keyboard.press('Enter');
     await win.locator('#threads .assistant .md:not(.is-streaming) strong').filter({ hasText: 'Hello from the fake project!' }).waitFor({ timeout: 15000 });
@@ -350,6 +357,10 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.match(threadText, /I read hello\.txt: Hello from the fake project!/);
     assert.equal(chatCalls, 2, 'one tool call round-trip, then the final answer');
     assert.match(secondBody, /Hello from the fake project!/, 'the tool output was sent to the model');
+    assert.equal(await win.textContent('#sessionTitle'), 'What is in hello.txt?');
+    assert.match(await win.textContent('#sessionList .row.session.on .tt'), /What is in hello\.txt\?/);
+    const title = await win.evaluate(async () => (await window.drops.loadSession(S.current)).title);
+    assert.equal(title, 'What is in hello.txt?');
 
     const orb = await win.locator('#heroOrb').elementHandle();
     const sessionCount = await win.evaluate(async () => (await window.drops.listSessions()).length);

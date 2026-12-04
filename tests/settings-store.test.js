@@ -27,6 +27,20 @@ test('file lock is reentrant and never reclaims an old lock owned by a live proc
   assert.equal(fs.readFileSync(lock, 'utf8'), `${process.pid}:1`);
 });
 
+test('legacy greeting titles recover the first task and manual titles remain usable', () => {
+  const store = require('../src/main/store');
+  const data = store.newSession(tmp);
+  data.title = 'hi';
+  data.turns = [{ text: 'hi' }, { text: 'hello there 👋' }, { text: 'ki holo' }, { text: 'Fix the settings panel' }];
+  store.saveSession(data);
+  assert.equal(store.listSessions().find(({ id }) => id === data.id).title, 'Fix the settings panel');
+  assert.equal(store.loadSession(data.id).title, 'Fix the settings panel');
+  data.titleSource = 'manual';
+  store.saveSession(data);
+  assert.equal(store.loadSession(data.id).title, 'hi');
+  assert.equal(store.listSessions().find(({ id }) => id === data.id).title, 'hi');
+});
+
 test('store: DEFAULTS includes UI & safety keys and setSettings strips encrypted fields', () => {
   const store = require('../src/main/store');
   const s = store.getSettings();

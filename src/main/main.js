@@ -1373,7 +1373,7 @@ handle('session:delete', (id) => {
   return true;
 });
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
-handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.save(true); return true; });
+handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.data.titleSource = 'manual'; a.save(true); return true; });
 handle('session:setOptions', (id, opts) => {
   const a = getAgent(id);
   if (!a) return false;

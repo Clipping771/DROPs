@@ -8,6 +8,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const brand = require('./brand');
+const { resolveSessionTitle } = require('./session-title');
 const os = require('os');
 const tools = require('./tools');
 const providers = require('./providers');
@@ -585,6 +586,13 @@ class AgentSession {
   takeSteering() {
     if (!this.steerQueue.length) return [];
     const items = this.steerQueue.splice(0);
+    for (const item of items) {
+      const title = resolveSessionTitle(this.data, item.text);
+      if (title === this.data.title) continue;
+      this.data.title = title;
+      this.save(true);
+      this.emit('session-title', { title });
+    }
     const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` }]);
     this.steeringInRequest.push({ items, blocks });
     return blocks;
@@ -696,7 +704,7 @@ class AgentSession {
     const onProgress = extra.onProgress || (() => {});
     const s = this.settings();
     Object.assign(this.data, { model: opts.model, effort: opts.effort, mode: opts.mode });
-    if (!this.data.title || this.data.title === 'New session') this.data.title = text.replace(/\s+/g, ' ').trim().slice(0, 64) || 'New session';
+    this.data.title = resolveSessionTitle(this.data, text);
 
     const corr = lessons.fromUserCorrection?.(text);
     if (corr) {

@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { DEFAULT_SESSION_TITLE, isPlaceholderTitle, resolveSessionTitle } = require('./session-title');
 
 const dir = () => (app?.isReady?.() ? app.getPath('userData') : require('./brand').appDataDir());
 const sessionsDir = () => path.join(dir(), 'sessions');
@@ -703,7 +704,7 @@ function newSession(projectDir, opts = {}) {
   const s = getSettingsRaw();
   return {
     id: crypto.randomUUID(),
-    title: 'New session',
+    title: DEFAULT_SESSION_TITLE,
     projectDir,
     created: Date.now(),
     updated: Date.now(),
@@ -731,7 +732,8 @@ function sessionSummary(d) {
   const lastText = last && last.role === 'assistant' && Array.isArray(last.content) ? last.content.map((b) => b.text || '').join(' ') : '';
   return {
     id: d.id,
-    title: d.title,
+    title: resolveSessionTitle(d),
+    titleResolved: true,
     projectDir: d.projectDir,
     updated: d.updated,
     cost: d.usage?.cost || 0,
@@ -931,7 +933,11 @@ function saveSession(data) {
   idx.entries[path.basename(file)] = { stamp: fileStamp(file), summary: sessionSummary(data) };
   writeIndexSoon();
 }
-function loadSession(id) { return unpackSession(readJson(sessionFile(id), null)); }
+function loadSession(id) {
+  const data = unpackSession(readJson(sessionFile(id), null));
+  if (data) data.title = resolveSessionTitle(data);
+  return data;
+}
 function deleteSession(id) {
   const file = sessionFile(id);
   withFileLockSync(file, () => fs.rmSync(file, { force: true }));
@@ -956,7 +962,8 @@ function listSessions() {
   for (const f of files) {
     const stamp = fileStamp(path.join(sessionsDir(), f));
     let e = idx.entries[f];
-    if (!e || e.stamp !== stamp || typeof e.summary?.hasHistory !== 'boolean') {
+    if (!e || e.stamp !== stamp || typeof e.summary?.hasHistory !== 'boolean'
+      || (!e.summary.titleResolved && isPlaceholderTitle(e.summary.title))) {
       const d = readJson(path.join(sessionsDir(), f), null);
       if (!d) { if (e?.summary) out.push(e.summary); continue; }
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };

@@ -1275,7 +1275,7 @@ function renderDiff(diff) {
 // ---------- live events ----------
 function onEvent(ev) {
   const v = S.views.get(ev.sessionId);
-  if (!v) { if (ev.type === 'status' || ev.type === 'done') Panels.renderSessions(); return; }
+  if (!v) { if (ev.type === 'status' || ev.type === 'done' || ev.type === 'session-title') Panels.renderSessions(); return; }
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
@@ -1297,6 +1297,11 @@ function onEvent(ev) {
       if (cur) Panels.renderStatus();
       break;
     }
+    case 'session-title':
+      v.data.title = ev.title;
+      if (cur) $('#sessionTitle').textContent = ev.title;
+      Panels.renderSessions();
+      break;
     case 'status':
       v.busy = ev.busy;
       setWorking(v, ev.busy);

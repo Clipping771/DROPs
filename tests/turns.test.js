@@ -99,7 +99,7 @@ test('the token budget caps generation and stops pending tool calls', async () =
 });
 
 test('a message typed while a tool runs joins the same user turn as the tool results', async () => {
-  const { agent, data } = session();
+  const { agent, data, events } = session();
   let calls = 0;
   providers.callModel = async () => {
     calls++;
@@ -111,10 +111,12 @@ test('a message typed while a tool runs joins the same user turn as the tool res
     return { content: [{ type: 'text', text: 'Done.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
   };
   try {
-    await agent.send('look around', opts);
+    await agent.send('hi', opts);
     const withResult = data.messages.find((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
     assert.equal(withResult.content[0].type, 'tool_result', 'tool results come first');
     assert.match(textOf(withResult), /\[User steering\] also add a README/);
+    assert.equal(data.title, 'also add a README');
+    assert.ok(events.some((event) => event.type === 'session-title' && event.title === data.title));
     for (let i = 1; i < data.messages.length; i++) assert.ok(!(data.messages[i].role === 'user' && data.messages[i - 1].role === 'user'), `two user turns in a row at ${i}`);
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
