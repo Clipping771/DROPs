@@ -2662,6 +2662,7 @@ function showCurrent() {
   setMode(d.mode || 'ask');
   syncPills(); updateComposer(); updateCtx();
   renderMissionBar(v); updateFloatIsland(); renderApprovalDock();
+  renderQueue();
   renderCrashRecoveryBanner(v);
   Panels.renderSessions(); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();

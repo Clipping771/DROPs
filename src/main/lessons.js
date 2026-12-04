@@ -35,6 +35,12 @@ function load() {
   return loadStore().lessons;
 }
 
+function clearHistory() {
+  const target = file();
+  fs.rmSync(`${target}.bak`, { force: true });
+  fs.rmSync(target, { force: true });
+}
+
 function saveStore(lessons, taste) {
   const curTaste = taste !== undefined ? taste : loadStore().taste;
   require('./store').writeJson(file(), { version: 3, lessons, taste: curTaste || {} }, { pretty: true, backup: true });
@@ -490,6 +496,7 @@ function fromUserCorrection(text) {
 module.exports = {
   file,
   load,
+  clearHistory,
   add,
   list,
   remove,

@@ -48,6 +48,7 @@ before(async () => {
   for (const k of Object.keys(env)) if (/^(DROPS|H2O)_|_API_KEY$/.test(k)) delete env[k]; // no keys: nothing can call a model
   delete env.ELECTRON_RUN_AS_NODE; // launch as Electron even when invoked from an Electron-hosted terminal
   env.DROPS_USER_DIR = home;
+  env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   win = await app.firstWindow();
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
@@ -2030,4 +2031,55 @@ test('a saved provider loads every catalog page, including a slow first response
     S.settings = await window.drops.setSettings({ customProviders: [] });
     await reloadModels();
   });
+});
+
+test('clear local history requires confirmation and leaves the project usable', async () => {
+  const project = path.join(tmp, 'private-project');
+  const projectFile = path.join(project, 'DROPs.md');
+  fs.mkdirSync(project);
+  fs.writeFileSync(projectFile, 'Project instructions');
+  const userData = await app.evaluate(({ app }) => app.getPath('userData'));
+  const checkpoint = path.join(userData, 'sessions', 'blobs', 'fixture.txt');
+  const progress = path.join(tmp, 'appdata', 'DROPs', 'progress', 'fixture.json');
+  const lesson = path.join(tmp, 'home', 'lessons.json');
+  for (const file of [checkpoint, progress, lesson, `${lesson}.bak`]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{}');
+  }
+  const session = await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir], shareOtherProjectNames: true, customInstructions: 'Keep this setting.' });
+    await setProject(dir);
+    await newSession();
+    SettingsUI.openSettings('privacy');
+    return currentView().id;
+  }, project);
+  const clear = win.getByRole('button', { name: 'Clear history…', exact: true });
+  const confirm = win.locator('.overlay').getByRole('dialog').filter({ hasText: 'Clear local history?' });
+  await clear.click();
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.ok((await win.evaluate(() => window.drops.listSessions())).some((entry) => entry.id === session));
+  assert.ok(fs.existsSync(checkpoint));
+  await clear.click();
+  await confirm.getByRole('button', { name: 'Clear history', exact: true }).click();
+  await win.locator('#toast').filter({ hasText: 'Local history cleared' }).waitFor();
+
+  const state = await win.evaluate(async () => ({
+    sessions: await window.drops.listSessions(), tasks: await window.drops.taskList(), settings: await window.drops.getSettings(), active: S.current,
+  }));
+  assert.deepEqual(state.sessions, []);
+  assert.deepEqual(state.tasks, []);
+  assert.deepEqual(state.settings.recentProjects, []);
+  assert.equal(state.settings.lastProject, null);
+  assert.equal(state.settings.shareOtherProjectNames, false);
+  assert.equal(state.settings.customInstructions, 'Keep this setting.');
+  assert.equal(state.active, null);
+  const backup = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json.bak'), 'utf8'));
+  assert.deepEqual(backup.recentProjects, []);
+  assert.equal(backup.lastProject, null);
+  for (const file of [checkpoint, progress, lesson, `${lesson}.bak`]) assert.equal(fs.existsSync(file), false, file);
+  assert.equal(fs.readFileSync(projectFile, 'utf8'), 'Project instructions');
+
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => newSession());
+  assert.ok(await win.evaluate(() => currentView()?.id));
 });

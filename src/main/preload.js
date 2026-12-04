@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('drops', {
   typeCheck: invoke('codegraph:typeCheck'),
   checkAllProblems: invoke('codegraph:checkAll'),
   listSessions: invoke('session:list'),
+  clearLocalHistory: invoke('history:clear'),
   searchSessions: invoke('session:search'),
   newSession: invoke('session:new'),
   loadSession: invoke('session:load'),

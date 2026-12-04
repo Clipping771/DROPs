@@ -46,7 +46,7 @@ window.SettingsUI = (() => {
     let activeTab = tab || 'general';
     const sections = [
       ['general', 'General', 'sliders'], ['providers', 'API keys & providers', 'key'], ['models', 'Models & cost', 'cpu'], ['agent', 'Agent', 'bot'],
-      ['tools', 'Tools & MCP', 'plug'], ['safety', 'Safety & sandbox', 'shield'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'], ['about', 'About', 'info'],
+      ['tools', 'Tools & MCP', 'plug'], ['safety', 'Safety & sandbox', 'shield'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'], ['privacy', 'Privacy & data', 'shield'], ['about', 'About', 'info'],
     ];
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
 
@@ -180,6 +180,12 @@ window.SettingsUI = (() => {
         </section>
         <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Available everywhere in DROPs.</p>
           <div class="set-card"><div class="kbd-list">${SHORTCUTS.map(([d, k]) => `<div>${esc(d)}</div><div>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</div>`).join('')}</div></div>
+        </section>
+        <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2>
+          <div class="set-card">
+            ${setItem('Share other project names with the model', 'Include names and paths from recent projects and nearby folders in agent requests.', tgl('setShareOtherProjects'))}
+            ${setItem('Clear local history', 'Remove saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.', '<button type="button" class="btn danger sm" id="clearLocalHistory" aria-label="Clear history…">Clear history…</button>')}
+          </div>
         </section>
         <section class="set-sec" data-sp="about"><h2>About</h2>
           <div class="set-card">
@@ -767,6 +773,31 @@ window.SettingsUI = (() => {
       else { note.textContent = r.error; note.className = 'dl-note err-text'; bar.hidden = true; }
     };
 
+    const shareOtherProjects = tog('#setShareOtherProjects', s.shareOtherProjectNames !== false);
+    const clearHistory = $('#clearLocalHistory', m);
+    clearHistory.onclick = async () => {
+      clearHistory.disabled = true;
+      try {
+        const confirmed = await confirmBox('Clear local history?', 'This permanently removes chats, checkpoints, queued and past tasks, recent projects, unfinished work, and learned lessons. It turns off sharing other project names with the model.\n\nYour current project, source files, API keys and schedules are kept.', 'Clear history');
+        if (!confirmed) return;
+        const result = await api.clearLocalHistory();
+        if (!result?.ok) throw new Error(result?.error || 'DROPs could not clear local history.');
+        S.settings = await api.getSettings();
+        for (const view of S.views.values()) view.el.remove();
+        S.views.clear();
+        S.unread?.clear();
+        S.sessions = [];
+        S.current = null;
+        S.split = null;
+        showCurrent();
+        Panels.renderTasks?.();
+        shareOtherProjects.classList.remove('on');
+        syncToggleA11y(shareOtherProjects);
+        toast('Local history cleared');
+      } catch (error) { toast(error.message); }
+      finally { clearHistory.disabled = false; }
+    };
+
     // About section utility buttons
     $('#aboutLessonsBtn', m).onclick = async () => { await close(); if (!$('.settings-page') && typeof lessonsBox === 'function') lessonsBox(); };
     $('#aboutLogsBtn', m).onclick = () => api.diagnosticsOpenLogs?.();
@@ -792,6 +823,7 @@ window.SettingsUI = (() => {
       const num = (id, d, min = 0) => Math.max(min, Number($(id, m).value) || d);
       const patch = {
         theme,
+        shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
         autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,

@@ -419,11 +419,12 @@ class AgentSession {
         ? `\`shell\` runs ${host.label} on ${osName} (use $env:VAR, ';' to chain, check $LASTEXITCODE${host.label.includes('5.1') ? '; no && / || in Windows PowerShell 5.1' : ''}).`
         : `\`shell\` runs ${host.label} on ${osName} (POSIX syntax).`;
     const mcp = this.deps.mcp?.status().filter((x) => x.status === 'connected') || [];
-    const recentProjs = (s.recentProjects || []).filter((p) => p && p !== root).slice(0, 6);
+    const shareOtherProjects = s.shareOtherProjectNames !== false;
+    const recentProjs = shareOtherProjects ? (s.recentProjects || []).filter((p) => p && p !== root).slice(0, 6) : [];
     let siblingDirs = [];
     try {
       const parent = path.dirname(root);
-      if (parent && parent !== root) {
+      if (shareOtherProjects && parent && parent !== root) {
         siblingDirs = fs.readdirSync(parent, { withFileTypes: true })
           .filter((e) => e.isDirectory() && !e.name.startsWith('.') && path.join(parent, e.name) !== root)
           .slice(0, 8)

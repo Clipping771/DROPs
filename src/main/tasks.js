@@ -752,6 +752,19 @@ class TaskManager {
     return removedIds.size;
   }
 
+  clearHistory() {
+    if (this.activeTasks.size) throw new Error('Stop running tasks before clearing history.');
+    this._ensureLoaded();
+    this._flushGen++;
+    this._loaded = false;
+    this._resetIndexForDir(this._dir);
+    this.queues.clear();
+    this.subscribers.clear();
+    this.eventLogs.clear();
+    this.seqCounters.clear();
+    fs.rmSync(this._dir, { recursive: true, force: true });
+  }
+
   // Reorder task in session queue
   reorderQueue(sessionId, fromIndex, toIndex) {
     const queue = this.queues.get(sessionId);

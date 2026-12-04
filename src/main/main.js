@@ -1259,6 +1259,22 @@ function sessionsUsingWorktree(wtDir, excludeId = null) {
 }
 
 // ---------- sessions ----------
+handle('history:clear', () => {
+  if (taskManager.activeTasks.size || [...agents.values()].some((agent) => agent.busy || agent.inlineRequests.size)) {
+    return { error: 'Wait for running tasks and replies to finish, or stop them before clearing history.' };
+  }
+  // Fixed, app-owned stores only. Project files, schedules, and provider settings are separate.
+  store.clearProjectHistory();
+  taskManager.clearHistory();
+  fs.rmSync(path.join(brand.appDataDir(), 'progress'), { recursive: true, force: true });
+  require('./lessons').clearHistory();
+  for (const agent of agents.values()) agent.dispose();
+  agents.clear();
+  releasedAllows.clear();
+  store.clearSessionHistory();
+  store.clearProjectHistory();
+  return { ok: true };
+});
 handle('session:list', () => store.listSessions());
 handle('session:search', (q) => store.searchSessions(q));
 handle('session:new', async (projectDir, opts = {}) => {

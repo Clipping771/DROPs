@@ -19,6 +19,7 @@ const DEFAULTS = {
   mode: 'ask',
   customInstructions: '',
   recentProjects: [],
+  shareOtherProjectNames: true,
   apiKeyEnc: null,
   theme: 'dark',
   autoVerify: true,
@@ -685,6 +686,15 @@ function addRecentProject(p) {
   });
 }
 
+function clearProjectHistory() {
+  withFileLockSync(settingsFile(), () => {
+    const settings = { ...getSettingsRaw(), recentProjects: [], lastProject: null, shareOtherProjectNames: false };
+    writeJson(`${settingsFile()}.bak`, settings, { privateFile: true });
+    writeJson(settingsFile(), settings, { privateFile: true });
+    settingsCache = null;
+  });
+}
+
 function newSession(projectDir, opts = {}) {
   const s = getSettingsRaw();
   return {
@@ -924,6 +934,14 @@ function deleteSession(id) {
   const idx = readIndex();
   if (idx.entries[path.basename(sessionFile(id))]) { delete idx.entries[path.basename(sessionFile(id))]; writeIndexSoon(); }
 }
+function clearSessionHistory() {
+  clearTimeout(indexTimer);
+  indexTimer = null;
+  indexCache = null;
+  blobHashes.clear();
+  blobHashesBytes = 0;
+  fs.rmSync(sessionsDir(), { recursive: true, force: true });
+}
 function listSessions() {
   pruneMissingProjects();
   let files = [];
@@ -1010,4 +1028,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, newSession, saveSession, loadSession, deleteSession, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, clearProjectHistory, newSession, saveSession, loadSession, deleteSession, clearSessionHistory, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
