@@ -290,6 +290,33 @@ test('"Tell agent now" on a queued message steers the running agent instead of w
   assert.deepEqual(m.queuedFor(sid), []);
 });
 
+test('implicit design requests amend the running task while questions and explicit queues keep their routes', async () => {
+  const sid = 'current-design-brief';
+  const agent = createFakeAgent(sid);
+  agent.busy = true;
+  const inlinePrompts = [];
+  const manager = new TaskManager({
+    getAgent: () => agent,
+    answerInline: (_sid, prompt) => {
+      inlinePrompts.push(prompt);
+      return { replyId: 'inline-design-question' };
+    },
+  });
+  for (const prompt of ['I need a apple style website', 'Website er design aro clean koro', 'Make it cleaner', 'Aro ektu smooth koro']) {
+    const result = await manager.submitTask({ session_id: sid, prompt }, { action: 'inline' });
+    assert.equal(result.steered, true, prompt);
+    assert.equal(agent.data.messages.at(-1).content, `[User steering] ${prompt}`);
+  }
+  const question = 'What did you change in the website layout?';
+  const reply = await manager.submitTask({ session_id: sid, prompt: question }, { action: 'inline' });
+  assert.equal(reply.replyId, 'inline-design-question');
+  assert.deepEqual(inlinePrompts, [question]);
+
+  const queued = await manager.submitTask({ session_id: sid, prompt: 'I want a darker theme' }, { action: 'queue' });
+  assert.equal(queued.queued, true);
+  assert.equal(manager.queuedFor(sid)[0].task_id, queued.task.task_id);
+});
+
 test('sending a queued question now tracks the reply separately and records an unanswered attempt', async () => {
   const sid = 'queued-question-now';
   const agent = createFakeAgent(sid);

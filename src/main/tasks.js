@@ -8,18 +8,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const brand = require('./brand');
+const { classifyMidRunRequest, isStandaloneQuestion } = require('../shared/mid-run-intent');
 
 const TASKS_DIR = () => path.join(brand.appDataDir(), 'tasks');
 const MAX_TASK_CACHE = 500;
 const MAX_EVENT_LOG_TASKS = 100;
 const fileStamp = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
-
-function isStandaloneQuestion(prompt) {
-  const text = prompt.trim();
-  const asksForExplanation = /^(?:why|what|how|when|where|which|who|is|are|does|did)\s|^(?:please\s+)?(?:explain|can you explain)\b|\b(?:keno|kivabe|kibhabe|ki mone hoy)\b|(?:কেন|কীভাবে|কিভাবে)/i.test(text);
-  const asksForAction = /(?:^|[.!?\n,]\s*|\b(?:and|then|please|can you|could you)\s+)(?:fix|solve|repair|debug|edit|change|update|add|build|write|run|test|commit|push|remove|delete|stop|cancel)\b|\b(?:thik\s*koro|baniye\s*dao|banao|fix\s*koro|kore\s*dao)\b|(?:ঠিক করো|করে দাও)/i.test(text);
-  return asksForExplanation && !asksForAction;
-}
 
 const STATUS = {
   PENDING: 'pending',
@@ -418,20 +412,12 @@ class TaskManager {
     if (existing) return { task: existing, queued: existing.status === STATUS.QUEUED };
     const task = this.createTask(taskParams);
     const sid = task.session_id;
-    const isActionableMidRunRequest = (prompt, images = []) => {
-      if (Array.isArray(images) && images.length > 0) return true;
-      const s = String(prompt || '').trim().toLowerCase();
-      if (!s) return false;
-      if (/\b(fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|implement|write|remove|delete|refactor|rename|install|run|test|deploy|commit|push|revert|undo|stop|cancel)\b/.test(s)) return true;
-      if (/\b(thik\s*koro|fix\s*koro|solve\s*koro|baniye\s*dao|banao|add\s*koro|change\s*koro|update\s*koro|remove\s*koro|delete\s*koro|run\s*koro|test\s*koro|check\s*koro|dekho\s*to)\b/.test(s)) return true;
-      if (/\b(failed to fetch|not working|doesn'?t work|broken|crashed?|exception|kaj korche na|kaaj korche na|error (hocche|asche|docche))\b/.test(s)) return true;
-      return false;
-    };
-
     if (!this.queues.has(sid)) this.queues.set(sid, []);
     const queue = this.queues.get(sid);
 
     const isRunning = this.isSessionRunning(sid);
+
+    if (isRunning && action === 'inline') action = classifyMidRunRequest(task.prompt, task.images);
 
     if (action === 'steer' && isRunning) {
       // Steer active agent safely at turn boundary
@@ -447,7 +433,7 @@ class TaskManager {
       }
     }
 
-    if (isRunning && action === 'inline' && !isActionableMidRunRequest(task.prompt, task.images) && typeof this.deps.answerInline === 'function') {
+    if (isRunning && action === 'inline' && typeof this.deps.answerInline === 'function') {
       return this.startInlineReply(task);
     }
 

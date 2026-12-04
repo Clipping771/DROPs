@@ -469,6 +469,9 @@ test('session changes show file paths, additions and removals, and the selected 
 test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells it now; the sidebar and a live line show it working', async () => {
   const http = require('node:http');
   let calls = 0; const bodies = [];
+  const design = 'I need a apple style website';
+  const css = 'body { font-family: system-ui; }\n';
+  let receivedDesign = false;
   let holdStep = false;
   const heldSteps = [];
   const releaseSteps = () => { holdStep = false; heldSteps.splice(0).forEach((complete) => complete()); };
@@ -480,10 +483,15 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
       if (req.url !== '/api/chat') return res.end('{}');
       const n = ++calls; bodies.push(body);
+      const request = JSON.parse(body);
+      const applyDesign = !receivedDesign && body.includes(`[User steering] ${design}`)
+        && request.tools?.some((tool) => tool.function?.name === 'write_file');
+      if (applyDesign) receivedDesign = true;
       // Three slow tool steps, then an answer: time to type while it works.
-      const complete = () => res.end(JSON.stringify(n < 4
-        ? { message: { role: 'assistant', tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] }, done: true, prompt_eval_count: 5, eval_count: 5 }
-        : { message: { role: 'assistant', content: `Answer ${n}.` }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+      const tool = applyDesign ? { name: 'write_file', arguments: { path: 'style.css', content: css } }
+        : n < 4 ? { name: 'list_dir', arguments: { path: '.' } } : null;
+      const message = tool ? { role: 'assistant', tool_calls: [{ function: tool }] } : { role: 'assistant', content: `Answer ${n}.` };
+      const complete = () => res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
       setTimeout(() => { if (holdStep) heldSteps.push(complete); else complete(); }, 1500);
     });
   });
@@ -494,6 +502,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.evaluate(async ({ url, projDir }) => {
       await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [projDir], autoVerify: false, completionAudit: false });
       await setProject(projDir); await reloadModels(); await newSession();
+      setMode('yolo');
       document.querySelector('#modelSel').value = 'ollama:fake:latest'; syncPills();
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
     await win.fill('#input', 'Look around the project');
@@ -517,8 +526,13 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForSelector('#queueBar', { state: 'hidden' });
     await win.waitForFunction(() => !document.querySelector('.msg-user .send-now'), null, { timeout: 5000 });
 
-    // Alt+Enter: delivered to the running agent at its next step (steer).
     holdStep = true;
+    // A design correction with plain Enter updates the current task.
+    await win.fill('#input', design);
+    await win.keyboard.press('Enter');
+    const designRequest = win.locator('.msg-user').filter({ hasText: design });
+    await designRequest.getByRole('status').getByText('Waiting for the next agent step').waitFor();
+    // Alt+Enter explicitly steers the running agent.
     await win.fill('#input', 'Steer: also check README');
     await win.keyboard.press('Alt+Enter');
     const steering = win.locator('.msg-user').filter({ hasText: 'Steer: also check README' });
@@ -532,6 +546,8 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await promoted.getByRole('status').getByText('Delivered to the agent').waitFor();
     await win.waitForFunction(() => /Delivered to the agent/.test(document.querySelector('#threads')?.textContent || ''), null, { timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
+    assert.equal(fs.readFileSync(path.join(proj, 'style.css'), 'utf8'), css, 'plain Enter applied the design brief through the active agent');
+    assert.equal(await win.locator('.thread:not([hidden]) .inline-reply').count(), 0);
     assert.ok(bodies.some((b) => b.includes('[User steering] Steer: also check README')), 'the model got the steering');
     assert.ok(bodies.some((b) => b.includes('[User steering] Promote: also check package scripts')), 'the model got the promoted message');
     assert.ok(!bodies.some((b) => b.includes('Queued then cancelled')), 'the cancelled message never reached the model');

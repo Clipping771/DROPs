@@ -3354,20 +3354,10 @@ async function send(action = 'inline') {
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
 }
-/** Returns true when a mid-run message asks to fix, change, build, or inspect files/bugs (needs tools, not text-only inline reply). */
-function isActionableMidRunRequest(text, images = []) {
-  if (Array.isArray(images) && images.length > 0) return true;
-  const s = String(text || '').trim().toLowerCase();
-  if (!s) return false;
-  if (/\b(fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|implement|write|remove|delete|refactor|rename|install|run|test|deploy|commit|push|revert|undo|stop|cancel)\b/.test(s)) return true;
-  if (/\b(thik\s*koro|fix\s*koro|solve\s*koro|baniye\s*dao|banao|add\s*koro|change\s*koro|update\s*koro|remove\s*koro|delete\s*koro|run\s*koro|test\s*koro|check\s*koro|dekho\s*to)\b/.test(s)) return true;
-  if (/\b(failed to fetch|not working|doesn'?t work|broken|crashed?|exception|kaj korche na|kaaj korche na|error (hocche|asche|docche))\b/.test(s)) return true;
-  return false;
-}
 async function doSend(v, text, images, action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
-  if (v.busy && action === 'inline' && isActionableMidRunRequest(text, images)) {
-    action = 'queue';
+  if (v.busy && action === 'inline') {
+    action = window.MidRunIntent.classifyMidRunRequest(text, images);
   }
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
