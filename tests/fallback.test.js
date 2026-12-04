@@ -5,23 +5,66 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const providers = require('../src/main/providers');
 
-test('native model discovery keeps paginated Claude and Gemini catalogs, including models outside the shortcuts', async () => {
+test('native Claude discovery keeps models outside the shortcuts', async () => {
   const claude = await providers.listAnthropicModels('fixture-key', { models: { async *list() {
     yield { id: 'claude-opus-5-5', display_name: 'Opus' };
     yield { id: 'claude-fixture-version', display_name: 'New Claude version' };
   } } });
   assert.deepEqual(claude.map(({ id }) => id), ['claude-opus-5-5', 'claude-fixture-version']);
 
-  const gemini = await require('../src/main/gemini').listModels('fixture-key', { models: { async *list() {
-    yield { name: 'models/gemini-fixture', supportedActions: ['generateContent'] };
-    yield { name: 'models/gemma-fixture', supportedActions: ['generateContent'] };
-    yield { name: 'models/learnlm-fixture', supportedActions: ['generateContent'] };
-    yield { name: 'models/text-embedding-fixture', supportedActions: ['embedContent'] };
-  } } });
-  assert.equal(gemini.length, 4);
-  assert.equal(gemini.find(({ id }) => id === 'gemini:text-embedding-fixture').disabled, true);
+});
+
+test('Gemini reads every page from both API versions, de-duplicates IDs, and retains the chat endpoint', async (t) => {
+  const { GoogleGenAI } = require('@google/genai');
+  const paths = [];
+  const model = (name, supportedGenerationMethods = ['generateContent']) => ({ name: `models/${name}`, supportedGenerationMethods });
+  let failStable = false;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    paths.push(`${url.pathname}:${url.searchParams.get('pageToken') || 'first'}`);
+    res.setHeader('content-type', 'application/json');
+    if (req.headers['x-goog-api-key'] !== 'fixture-key') return res.writeHead(401).end('{}');
+    if (url.pathname === '/v1/models') {
+      if (failStable) return res.writeHead(403).end(JSON.stringify({ error: { message: 'Stable catalog denied' } }));
+      return res.end(JSON.stringify({ models: [model('gemini-common'), model('gemini-stable-only'), model('learnlm-fixture')] }));
+    }
+    if (url.pathname === '/v1beta/models' && url.searchParams.get('pageToken') === 'beta-page-2') {
+      return res.end(JSON.stringify({ models: [model('gemini-preview-only'), model('text-embedding-fixture', ['embedContent'])] }));
+    }
+    if (url.pathname === '/v1beta/models') {
+      return res.end(JSON.stringify({ models: [model('gemini-common'), model('gemma-fixture')], nextPageToken: 'beta-page-2' }));
+    }
+    return res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const client = (opts) => new GoogleGenAI({ ...opts, httpOptions: { ...opts.httpOptions, baseUrl: `http://127.0.0.1:${server.address().port}` } });
+  const { listModels } = require('../src/main/gemini');
+  const { models, warning } = await listModels('fixture-key', client);
+  assert.equal(warning, null);
+  assert.deepEqual(paths.sort(), ['/v1/models:first', '/v1beta/models:beta-page-2', '/v1beta/models:first']);
+  assert.equal(models.length, 6);
+  assert.deepEqual(models.find(({ id }) => id === 'gemini-common').apiVersions, ['v1beta', 'v1']);
+  assert.equal(models.find(({ id }) => id === 'gemini-stable-only').apiVersion, 'v1');
+  assert.equal(models.find(({ id }) => id === 'gemini-preview-only').apiVersion, 'v1beta');
+  assert.equal(models.find(({ id }) => id === 'gemini:text-embedding-fixture').disabled, true);
   assert.equal(providers.providerOf('gemini:learnlm-fixture'), 'gemini');
-  assert.ok(gemini.some(({ id, disabled }) => id === 'gemma-fixture' && !disabled));
+  assert.ok(models.some(({ id, disabled }) => id === 'gemma-fixture' && !disabled));
+
+  const { streamTurn } = require('../src/main/gemini');
+  const answer = await streamTurn({ model: 'gemini-stable-only', getApiVersion: (id) => models.find((m) => m.id === id)?.apiVersion }, {
+    waits: [], once: async ({ model, apiVersion }) => {
+      assert.equal(model, 'gemini-stable-only');
+      assert.equal(apiVersion, 'v1');
+      return { content: [{ type: 'text', text: 'Stable version replied.' }] };
+    },
+  });
+  assert.equal(answer.content[0].text, 'Stable version replied.');
+
+  failStable = true;
+  const partial = await listModels('fixture-key', client);
+  assert.equal(partial.models.length, 4);
+  assert.match(partial.warning, /v1 catalog did not load/);
 });
 
 test('a discovered Gemma model can answer chat without unsupported tool or system fields', async () => {

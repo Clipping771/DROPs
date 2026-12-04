@@ -1422,6 +1422,49 @@ test('the terminal runs commands and keeps each shell tab output separate', asyn
   await terminal.getByRole('button', { name: 'Stop', exact: true }).click();
 });
 
+test('Windows nested CLI commands share the agent’s hidden console and keep piped output', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'quiet-console-'));
+  fs.writeFileSync(path.join(project, 'console-probe.ps1'), `
+param([switch] $Nested)
+$ErrorActionPreference = 'Stop'
+if (-not ('DropsConsoleProbe' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DropsConsoleProbe {
+  [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+  [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList([Out] uint[] ids, uint size);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
+}
+'@
+}
+$hwnd = [DropsConsoleProbe]::GetConsoleWindow()
+if ($Nested) {
+  $ids = New-Object 'UInt32[]' 128
+  [void][DropsConsoleProbe]::GetConsoleProcessList($ids, $ids.Length)
+  $shared = $ids -contains [uint32]$env:DROPS_CONSOLE_TEST_PID
+  [Console]::WriteLine("nested-shared=$shared nested-visible=$([DropsConsoleProbe]::IsWindowVisible($hwnd))")
+  [Console]::Error.WriteLine('nested-stderr')
+  exit 7
+}
+$env:DROPS_CONSOLE_TEST_PID = "$PID"
+[Console]::WriteLine("host-console=$($hwnd -ne [IntPtr]::Zero) host-visible=$([DropsConsoleProbe]::IsWindowVisible($hwnd))")
+& $env:ComSpec /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1 -Nested
+exit $LASTEXITCODE
+`);
+  const result = await app.evaluate(({ app: electronApp }, cwd) => {
+    const requireFromApp = process.getBuiltinModule('module').createRequire(`${electronApp.getAppPath()}/package.json`);
+    const shell = requireFromApp('./src/main/shell.js');
+    return shell.run('& .\\console-probe.ps1; exit $LASTEXITCODE', { cwd, timeoutMs: 20_000 });
+  }, project);
+  assert.equal(result.code, 7, result.output);
+  assert.match(result.output, /host-console=True host-visible=False/i);
+  assert.match(result.output, /nested-shared=True nested-visible=False/i);
+  assert.match(result.output, /nested-stderr/);
+});
+
 test('the preview address bar opens a local app without a chat session', async (t) => {
   const http = require('node:http');
   const server = http.createServer((_req, res) => {
@@ -1802,6 +1845,7 @@ test('live chat follows large streamed updates, pauses while reading, and resume
   });
   emit(lines('Initial diagnostic'));
   await win.getByText('Initial diagnostic 48', { exact: true }).waitFor();
+  assert.equal(await win.locator('.md.is-streaming').evaluate((el) => getComputedStyle(el, '::after').content), 'none');
   await atBottom();
 
   const wrap = win.locator('#threadWrap');
@@ -1892,6 +1936,43 @@ test('a saved provider loads every catalog page, including a slow first response
   await win.getByRole('textbox', { name: 'Search models' }).fill('last-chat-model');
   await win.getByRole('button', { name: 'Last chat model', exact: true }).click();
   assert.equal(await win.locator('#modelSel').inputValue(), 'cp_catalog:last-chat-model');
+
+  const project = fs.mkdtempSync(path.join(tmp, 'catalog-question-'));
+  await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd] });
+    await setProject(cwd);
+    await newSession();
+    const v = currentView();
+    v.busy = true;
+    showCurrent();
+    onEvent({ sessionId: v.id, type: 'question', toolId: 'catalog-question', reqId: 'catalog-question:ask',
+      question: 'Which business should I build the site for?', options: ['Bakery', 'Cafe', 'Tailor', 'Salon'] });
+  }, project);
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w.webContents.setZoomFactor(1);
+    w.setMinimumSize(300, 300);
+    w.setBounds({ x: 0, y: 0, width: 1100, height: 540 });
+  });
+  await win.waitForFunction(() => innerHeight < 600);
+  await win.locator('#homeModelBtn').click({ timeout: 5000 });
+  const picker = win.locator('.home-model-menu');
+  const bounds = await picker.evaluate((menu) => {
+    const list = menu.querySelector('.mm-list');
+    const frame = menu.getBoundingClientRect();
+    return { top: frame.top, right: frame.right, bottom: frame.bottom,
+      titleBottom: document.querySelector('.titlebar').getBoundingClientRect().bottom,
+      viewportHeight: innerHeight, viewportWidth: innerWidth, scrollable: list.scrollHeight > list.clientHeight,
+      searchTop: menu.querySelector('input').getBoundingClientRect().top };
+  });
+  assert.ok(bounds.top >= bounds.titleBottom, JSON.stringify(bounds));
+  assert.ok(bounds.right <= bounds.viewportWidth && bounds.bottom <= bounds.viewportHeight, JSON.stringify(bounds));
+  assert.ok(bounds.searchTop >= bounds.titleBottom && bounds.scrollable, JSON.stringify(bounds));
+  await picker.getByRole('button', { name: 'Refresh model catalogs' }).waitFor();
+  await win.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
+  assert.equal(await win.locator('#approvalDock .question').isVisible(), true);
+  await fitDesktop();
   await win.evaluate(async () => {
     S.settings = await window.drops.setSettings({ customProviders: [] });
     await reloadModels();

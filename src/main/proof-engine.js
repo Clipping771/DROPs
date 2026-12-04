@@ -282,7 +282,7 @@ async function runProof(rootDir, opts = {}) {
       const cmd = profileSteps.find((s) => s.name === 'typecheck')?.cmd || 'npm run typecheck';
       const env = { ...process.env };
       delete env.DROPS_ACCEPTANCE_DIR;
-      childProcess.execSync(cmd, { cwd: rootDir, stdio: 'pipe', windowsHide: true, timeout: timeoutMs, env });
+      require('./shell').withCapturedStdio((stdio) => childProcess.execSync(cmd, { cwd: rootDir, stdio, windowsHide: true, timeout: timeoutMs, env }));
     } catch (err) {
       const errMsg = err.stdout ? err.stdout.toString() : err.message;
       regressions.push(`Typecheck failed: ${errMsg.slice(-300)}`);

@@ -850,7 +850,7 @@ function renderSavedInlineReply(v, reply) {
   if (reply.error) md.textContent = reply.error;
   else if (reply.text) renderMd(md, reply.text, true, v.data.projectDir);
   else {
-    md.classList.add('cursor');
+    md.classList.add('is-streaming');
     (v.inlineReplies ||= new Map()).set(reply.replyId, { wrap, md, text: '' });
   }
   place(v, wrap);
@@ -1289,7 +1289,7 @@ function onEvent(ev) {
     case 'block-start': {
       const g = v.group || makeAssistantGroup(v, true);
       const rec = { type: ev.blockType, text: '' };
-      if (ev.blockType === 'text') { rec.el = h('div', 'md cursor'); g.appendChild(rec.el); setWorking(v, true, 'Writing'); }
+      if (ev.blockType === 'text') { rec.el = h('div', 'md is-streaming'); g.appendChild(rec.el); setWorking(v, true, 'Writing'); }
       else if (ev.blockType === 'thinking') { rec.el = thinkingEl('', true); rec.started = Date.now(); stepsHost(g).appendChild(rec.el); setWorking(v, true, 'Thinking'); }
       else if (ev.blockType === 'tool_use') {
         if (ev.name !== 'todo_write' && ev.name !== 'wrap_up' && ev.name !== 'mark_chapter') {
@@ -1315,7 +1315,7 @@ function onEvent(ev) {
       if (!r.pending) {
         r.pending = true;
         const wait = Math.min(400, Math.max(0, (r.text.length - 4000) / 50)) - (performance.now() - (r.renderedAt || 0));
-        const draw = () => requestAnimationFrame(() => { r.pending = false; r.renderedAt = performance.now(); if (r.el.classList.contains('cursor')) renderMd(r.el, r.text, false, v.data.projectDir); autoScroll(v); });
+        const draw = () => requestAnimationFrame(() => { r.pending = false; r.renderedAt = performance.now(); if (r.el.classList.contains('is-streaming')) renderMd(r.el, r.text, false, v.data.projectDir); autoScroll(v); });
         if (wait > 0) setTimeout(draw, wait); else draw();
       }
       break;
@@ -1342,7 +1342,7 @@ function onEvent(ev) {
     case 'input-delta': { const r = v.blocks.get(ev.index); if (!r) break; r.text += ev.partial; if (r.card && r.type === 'tool_use') r.card.liveInput(ev.partial); break; }
     case 'block-stop': {
       const r = v.blocks.get(ev.index); if (!r) break;
-      if (r.type === 'text') { r.el.classList.remove('cursor'); renderMd(r.el, r.text, true, v.data.projectDir); }
+      if (r.type === 'text') { r.el.classList.remove('is-streaming'); renderMd(r.el, r.text, true, v.data.projectDir); }
       else if (r.type === 'thinking') {
         r.el.classList.remove('is-live');
         setThinkInfo(r.el, r.text, Math.round((Date.now() - (r.started || Date.now())) / 1000));
@@ -1657,7 +1657,7 @@ function onEvent(ev) {
       if (!entry) {
         const wrap = h('div', 'msg msg-assistant inline-reply');
         wrap.dataset.inlineId = ev.replyId;
-        const md = h('div', 'md cursor');
+        const md = h('div', 'md is-streaming');
         wrap.appendChild(md);
         const user = ev.queuedTaskId && v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.queuedTaskId)}"]`);
         const tag = user?.querySelector('.tag');
@@ -1681,7 +1681,7 @@ function onEvent(ev) {
         entry.pending = true;
         requestAnimationFrame(() => {
           entry.pending = false;
-          if (entry.md.classList.contains('cursor')) renderMd(entry.md, entry.text, false);
+          if (entry.md.classList.contains('is-streaming')) renderMd(entry.md, entry.text, false);
           autoScroll(v);
         });
       }
@@ -1693,7 +1693,7 @@ function onEvent(ev) {
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
-      entry.md.classList.remove('cursor');
+      entry.md.classList.remove('is-streaming');
       if (ev.error) {
         entry.md.textContent = ev.error;
         if (entry.tag) entry.tag.textContent = 'Reply failed';
@@ -1750,7 +1750,7 @@ function onEvent(ev) {
       }
       if (cur) renderBrowserActivity(v);
       setWorking(v, false);
-      for (const el of v.el.querySelectorAll('.md.cursor')) if (!el.closest('.inline-reply')) el.classList.remove('cursor');
+      for (const el of v.el.querySelectorAll('.md.is-streaming')) if (!el.closest('.inline-reply')) el.classList.remove('is-streaming');
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
       renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
@@ -2697,13 +2697,17 @@ function setMode(mode) {
     hmd.textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${eff}`;
   }
 }
-function openModelMenu(anchor) {
-  const existing = $('.home-model-menu');
-  if (existing) { existing.remove(); return; }
+let closeModelMenu;
+function openModelMenu(anchor = $('#homeModelBtn')) {
+  if (closeModelMenu) { closeModelMenu(); return; }
+  closeOptsMenu();
   const sel = $('#modelSel');
-  if (!sel) return;
+  const composer = $('.composer-wrap');
+  const titlebar = $('.titlebar');
+  if (!sel || !composer || !anchor) return;
   const menu = h('div', 'opts-menu home-model-menu');
-  menu.setAttribute('role', 'menu');
+  menu.setAttribute('role', 'dialog');
+  menu.setAttribute('aria-label', 'Select model');
   const groups = [...sel.children].filter((el) => el.tagName === 'OPTGROUP');
   const searchWrap = h('div', 'mm-search');
   searchWrap.innerHTML = `${icon('search', 'xs mm-search-ic')}<input type="text" class="mm-search-input" placeholder="Search models…" aria-label="Search models" />`;
@@ -2717,6 +2721,7 @@ function openModelMenu(anchor) {
     const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
     btn.type = 'button';
     btn.disabled = opt.disabled;
+    btn.title = opt.textContent;
     btn.dataset.label = `${opt.textContent || ''} ${opt.value}`.toLowerCase();
     btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
     $('b', btn).textContent = opt.textContent;
@@ -2725,7 +2730,7 @@ function openModelMenu(anchor) {
       sel.dispatchEvent(new Event('change'));
       const hm = $('#homeModelBtn');
       if (hm) hm.textContent = opt.value === 'auto' ? 'Auto · cost-optimized' : opt.textContent;
-      menu.remove();
+      closeModelMenu?.(true);
     };
     return btn;
   };
@@ -2745,14 +2750,16 @@ function openModelMenu(anchor) {
       head.setAttribute('aria-expanded', sec.classList.contains('open') ? 'true' : 'false');
       const body = h('div', 'mm-group-body');
       for (const opt of opts) body.appendChild(makeRow(opt));
+      const group = { sec, head, body, label: grp.label.toLowerCase(), expanded: hasActive || isAuto };
       head.onclick = () => {
         const next = !sec.classList.contains('open');
         sec.classList.toggle('open', next);
         head.setAttribute('aria-expanded', next ? 'true' : 'false');
+        if (!searchInput.value.trim()) group.expanded = next;
       };
       sec.append(head, body);
       listWrap.appendChild(sec);
-      groupEls.push({ sec, head, body, label: grp.label.toLowerCase() });
+      groupEls.push(group);
     }
   } else {
     listWrap.appendChild(h('div', 'om-title', 'Model'));
@@ -2767,6 +2774,7 @@ function openModelMenu(anchor) {
 
   searchInput.oninput = () => {
     const q = searchInput.value.trim().toLowerCase();
+    listWrap.scrollTop = 0;
     let anyVisible = false;
     if (groupEls.length) {
       for (const g of groupEls) {
@@ -2779,7 +2787,9 @@ function openModelMenu(anchor) {
           if (hit) matchCount++;
         }
         g.sec.hidden = matchCount === 0;
-        if (q && matchCount > 0) g.sec.classList.add('open');
+        const expanded = q ? matchCount > 0 : g.expanded;
+        g.sec.classList.toggle('open', expanded);
+        g.head.setAttribute('aria-expanded', String(expanded));
         if (matchCount > 0) anyVisible = true;
       }
     } else {
@@ -2793,52 +2803,88 @@ function openModelMenu(anchor) {
   };
   searchInput.onkeydown = (e) => {
     if (e.key === 'Enter') {
-      const first = [...listWrap.querySelectorAll('.om-row:not(:disabled)')].find((r) => !r.hidden && !r.closest('.mm-group[hidden]'));
+      const first = [...listWrap.querySelectorAll('.om-row:not(:disabled)')].find((r) => !r.hidden && r.getClientRects().length);
       if (first) { e.preventDefault(); first.click(); }
-    } else if (e.key === 'Escape') {
-      e.stopPropagation();
-      if (searchInput.value) { searchInput.value = ''; searchInput.dispatchEvent(new Event('input')); }
-      else menu.remove();
     }
   };
 
-  const refresh = h('button', 'om-row mm-foot-btn', 'Refresh model catalogs');
+  const footer = h('div', 'mm-footer');
+  const refresh = h('button', 'icon-btn mm-refresh');
   refresh.type = 'button';
+  refresh.title = 'Refresh model catalogs';
+  refresh.setAttribute('aria-label', refresh.title);
+  refresh.innerHTML = icon('refresh', 'sm');
   refresh.onclick = async () => {
     refresh.disabled = true;
-    refresh.textContent = 'Refreshing model catalogs…';
+    refresh.setAttribute('aria-busy', 'true');
     try {
       await reloadModels(true);
       if (!menu.isConnected) return;
       const search = searchInput.value;
-      menu.remove();
+      closeModelMenu?.();
       openModelMenu(anchor);
       const nextSearch = $('.mm-search-input');
       if (nextSearch) { nextSearch.value = search; nextSearch.dispatchEvent(new Event('input')); }
     } catch (e) { toast(e.message || 'Could not refresh models'); }
-    finally { refresh.disabled = false; refresh.textContent = 'Refresh model catalogs'; }
+    finally { refresh.disabled = false; refresh.removeAttribute('aria-busy'); }
   };
-  menu.appendChild(refresh);
-  const footBtn = h('button', 'om-row mm-foot-btn');
+  const footBtn = h('button', 'om-row mm-settings');
   footBtn.type = 'button';
-  footBtn.innerHTML = `${icon('settings', 'sm')}<span class="om-text"><b>Configure providers &amp; custom models</b></span>`;
-  footBtn.onclick = () => { menu.remove(); Panels.openSettings('providers'); };
-  menu.appendChild(footBtn);
-  const host = $('.composer-wrap') || document.body;
-  host.appendChild(menu);
-  if (anchor) {
-    const r = anchor.getBoundingClientRect(), w = host.getBoundingClientRect();
-    menu.style.left = Math.max(8, r.left - w.left) + 'px';
-  }
-  setTimeout(() => searchInput.focus(), 0);
-  const close = (e) => { if (!(/** @type {Element} */ (e.target)).closest('.home-model-menu, #homeModelBtn')) { menu.remove(); document.removeEventListener('mousedown', close); } };
-  setTimeout(() => document.addEventListener('mousedown', close), 0);
+  footBtn.innerHTML = `${icon('settings', 'sm')}<span>Manage providers</span>`;
+  footBtn.onclick = () => { closeModelMenu?.(); Panels.openSettings('providers'); };
+  footer.append(footBtn, refresh);
+  menu.appendChild(footer);
+
+  const listeners = new AbortController();
+  const position = () => {
+    if (!anchor.getClientRects().length || !composer.getClientRects().length) { closeModelMenu?.(); return; }
+    const gap = 8;
+    const top = (titlebar?.getBoundingClientRect().bottom || 0) + gap;
+    const viewportBottom = innerHeight - gap;
+    const frame = composer.getBoundingClientRect();
+    const trigger = anchor.getBoundingClientRect();
+    // Prefer the space above the question dock. In a short window, give the list room to scroll.
+    const bottom = Math.min(viewportBottom, Math.max(frame.top - gap, top + 224));
+    const left = Math.max(gap, frame.left + gap);
+    const right = Math.min(innerWidth - gap, frame.right - gap);
+    menu.style.maxHeight = `${Math.min(420, bottom - top)}px`;
+    menu.style.maxWidth = `${right - left}px`;
+    menu.style.bottom = `${innerHeight - bottom}px`;
+    menu.style.left = `${Math.max(left, Math.min(trigger.left, right - menu.offsetWidth))}px`;
+  };
+  const observer = new ResizeObserver(position);
+  closeModelMenu = (restoreFocus = false) => {
+    listeners.abort();
+    observer.disconnect();
+    menu.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    closeModelMenu = undefined;
+    if (restoreFocus) anchor.focus({ preventScroll: true });
+  };
+  document.body.appendChild(menu);
+  anchor.setAttribute('aria-expanded', 'true');
+  position();
+  if (!menu.isConnected) return;
+  observer.observe(composer);
+  if (titlebar) observer.observe(titlebar);
+  window.addEventListener('resize', position, { signal: listeners.signal });
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.contains(/** @type {Node} */ (e.target)) && !anchor.contains(/** @type {Node} */ (e.target))) closeModelMenu?.();
+  }, { signal: listeners.signal });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeModelMenu?.(true);
+  }, { capture: true, signal: listeners.signal });
+  searchInput.focus({ preventScroll: true });
 }
 window.openModelMenu = openModelMenu;
 // Permission mode and reasoning effort popover.
 let cleanupOptsMenu;
 function openOptsMenu(anchor) {
-  if ($('.opts-menu')) { closeOptsMenu(); return; }
+  closeModelMenu?.();
+  if ($('.opts-menu.opts-panel')) { closeOptsMenu(); return; }
   const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
   const keyboardOpened = btn.matches(':focus-visible');
   const menu = h('div', 'opts-menu opts-panel');
@@ -2940,7 +2986,7 @@ function openOptsMenu(anchor) {
 }
 window.openOptsMenu = openOptsMenu;
 function closeOptsMenu() {
-  $('.opts-menu')?.remove();
+  $('.opts-menu.opts-panel')?.remove();
   cleanupOptsMenu?.();
   cleanupOptsMenu = undefined;
   document.removeEventListener('mousedown', outsideOpts);
@@ -3339,7 +3385,7 @@ async function doSend(v, text, images, action = 'inline') {
     if (!v.inlineReplies) v.inlineReplies = new Map();
     const tmpId = `pending_${Date.now()}`;
     const wrap = h('div', 'msg msg-assistant inline-reply');
-    const md = h('div', 'md cursor');
+    const md = h('div', 'md is-streaming');
     wrap.appendChild(md);
     place(v, wrap);
     const entry = { wrap, md, text: '' };
@@ -3355,7 +3401,7 @@ async function doSend(v, text, images, action = 'inline') {
       }
     } else if (r?.error) {
       v.inlineReplies.delete(tmpId);
-      md.classList.remove('cursor');
+      md.classList.remove('is-streaming');
       renderMd(md, `_${r.error}_`, false);
     }
     return;

@@ -8,22 +8,42 @@ function GoogleGenAI(opts) { if (!_genai) _genai = require('@google/genai').Goog
 const isGemini = (model) => /^gemini|^gemma/.test(model || '');
 
 const SPECIALIZED = /^(?:imagen|veo|lyria|aqa)|(?:^|-)(?:embedding|image|tts|live)(?:-|$)/i;
-async function listModels(apiKey, ai = GoogleGenAI({ apiKey, httpOptions: { timeout: 15_000 } })) {
+const DEVELOPER_API_VERSIONS = ['v1beta', 'v1'];
+async function listModels(apiKey, createClient = GoogleGenAI) {
+  const results = await Promise.allSettled(DEVELOPER_API_VERSIONS.map(async (apiVersion) => {
+    const ai = createClient({ apiKey, apiVersion, vertexai: false, httpOptions: { timeout: 15_000 } });
+    const pager = await ai.models.list({ config: { queryBase: true, pageSize: 200, abortSignal: AbortSignal.timeout(30_000) } });
+    const entries = [];
+    for await (const model of pager) entries.push(model);
+    return entries;
+  }));
+  if (results[0].status === 'rejected' && results[1].status === 'rejected') throw results[0].reason;
+
   const models = new Map();
-  const pager = await ai.models.list({ config: { pageSize: 200, abortSignal: AbortSignal.timeout(30_000) } });
-  for await (const m of pager) {
-    const id = (m.name || '').replace(/^models\//, '');
-    if (!id) continue;
-    const nonChat = SPECIALIZED.test(id) || (Array.isArray(m.supportedActions) && !m.supportedActions.includes('generateContent'));
-    models.set(id, { id: isGemini(id) ? id : `gemini:${id}`, label: m.displayName || id,
-      ...(nonChat ? { disabled: true, note: 'Not a chat model' } : /^gemma/i.test(id) ? { note: 'No tool support' } : {}) });
+  const unavailable = [];
+  for (const [index, result] of results.entries()) {
+    const version = DEVELOPER_API_VERSIONS[index];
+    if (result.status === 'rejected') { unavailable.push(version); continue; }
+    for (const model of result.value) {
+      const name = (model.name || '').replace(/^models\//, '');
+      if (!name) continue;
+      const id = isGemini(name) ? name : `gemini:${name}`;
+      const canChat = !SPECIALIZED.test(name) && (!Array.isArray(model.supportedActions) || model.supportedActions.includes('generateContent'));
+      const entry = models.get(id) || { id, label: model.displayName || name, apiVersions: [], chatVersions: [] };
+      if (!entry.apiVersions.includes(version)) entry.apiVersions.push(version);
+      if (canChat && !entry.chatVersions.includes(version)) entry.chatVersions.push(version);
+      models.set(id, entry);
+    }
   }
-  const out = [...models.values()];
+  const out = [...models.values()].map(({ chatVersions, ...model }) => ({ ...model,
+    ...(chatVersions.length ? { apiVersion: chatVersions[0], ...(/^gemma/i.test(model.id) ? { note: 'No tool support' } : {}) }
+      : { disabled: true, note: 'Not a chat model' }),
+  }));
   // newest first: gemini-4 > 3.x (higher minor first) > 2.5
   const rank = (id) => { const m = id.match(/gemini-(\d+)(?:\.(\d+))?/); return m ? Number(m[1]) * 100 + Number(m[2] || 0) : 0; };
   const pref = (id) => { const i = FALLBACKS.indexOf(id); return i < 0 ? 99 : i; };
   out.sort((a, b) => pref(a.id) - pref(b.id) || rank(b.id) - rank(a.id) || a.id.localeCompare(b.id));
-  return out;
+  return { models: out, warning: unavailable.length ? `Google’s ${unavailable.join(', ')} catalog did not load. Refresh to retry.` : null };
 }
 
 function thinkingConfig(model, effort) {
@@ -161,7 +181,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
       const model = chain[i];
       try {
         if (model !== opts.model || round > 0) opts.onModel?.({ model, phase: 'requesting' });
-        const res = await once({ ...opts, model });
+        const res = await once({ ...opts, model, apiVersion: opts.getApiVersion?.(model) || 'v1beta' });
         res.model = model;
         return res;
       } catch (e) {
@@ -184,9 +204,9 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });
 }
 
-async function streamOnce({ apiKey, model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
+async function streamOnce({ apiKey, apiVersion = 'v1beta', model, system, messages, tools, effort, signal, emit, maxOutputTokens = 65536, firstTokenTimeoutMs, streamStallMs, onModel, _client }) {
   // One quick retry, then fall back to another model instead of the SDK's long backoff.
-  const ai = _client || GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
+  const ai = _client || GoogleGenAI({ apiKey, apiVersion, vertexai: false, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 3 } } });
   const firstMs = Math.max(50, Number(firstTokenTimeoutMs ?? streamStallMs) || FIRST_CHUNK_TIMEOUT);
   const stallMs = Math.max(50, Number(streamStallMs) || FIRST_CHUNK_TIMEOUT);
   // Our own controller: aborts on user stop, or if no data arrives in time.

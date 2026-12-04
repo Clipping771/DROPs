@@ -4,7 +4,7 @@
 // bounded history ring buffer, dynamic terminal resizing, and complete process-tree cleanup.
 const { spawn, execFileSync } = require('child_process');
 const path = require('path');
-const { detectHostShell, scrubEnv, createStreamRedactor, redact, stripAnsi, killTree, killPosixTree } = require('./shell');
+const { detectHostShell, withCapturedStdio, scrubEnv, createStreamRedactor, redact, stripAnsi, killTree, killPosixTree } = require('./shell');
 
 let _ptyMod = undefined;
 function ensureMacSpawnHelperExecutable() {
@@ -214,12 +214,13 @@ class PtyTerminalManager {
       : sh.kind === 'cmd'
         ? ['/Q']
         : ['-i'];
-    const child = spawn(sh.file, pipeArgs, {
+    const child = withCapturedStdio((stdio) => spawn(sh.file, pipeArgs, {
       cwd: dir,
+      stdio,
       windowsHide: true,
       detached: process.platform !== 'win32',
       env,
-    });
+    }));
     this.proc = child;
     this.backend = 'pipe';
     this.pid = child.pid || null;

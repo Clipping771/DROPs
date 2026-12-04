@@ -86,7 +86,7 @@ const deps = {
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
-  getModelCapabilities: (model) => modelCatalogs.get(oai.providerId(model))?.models.find((entry) => entry.id === model),
+  getModelCapabilities: (model) => modelCatalogs.get(gemini.isGemini(model) && !oai.isOai(model) ? 'gemini' : oai.providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
   resend: (sessionId, text, opts, images) => taskManager.submitTask({
@@ -643,12 +643,16 @@ function notify(title, body) {
 }
 // ---------- models ----------
 const modelCatalogs = new Map();
+/** @param {string} id @param {() => Promise<any[] | {models: any[], warning?: string}>} fetchModels */
 function loadModelCatalog(id, fetchModels, force = false) {
   const prior = modelCatalogs.get(id);
   if (prior?.pending) return prior.pending;
-  if (!force && prior && Date.now() - prior.at < (prior.error ? 15_000 : 300_000)) return Promise.resolve(prior);
-  const entry = { at: 0, pending: null, models: prior?.models || [], error: null };
-  entry.pending = Promise.resolve().then(fetchModels).then((models) => { entry.models = models; }, (error) => {
+  if (!force && prior && Date.now() - prior.at < (prior.error || prior.warning ? 15_000 : 300_000)) return Promise.resolve(prior);
+  const entry = { at: 0, pending: null, models: prior?.models || [], error: null, warning: null };
+  entry.pending = Promise.resolve().then(fetchModels).then((result) => {
+    entry.models = Array.isArray(result) ? result : result.models;
+    entry.warning = Array.isArray(result) ? null : result.warning;
+  }, (error) => {
     entry.error = String(error?.message || error);
   }).then(() => {
     entry.at = Date.now();
@@ -667,7 +671,7 @@ function getNativeCatalog(id, force = false) {
 }
 function catalogRows(id, label, entry) {
   const rows = entry.models.map((model) => ({ ...model, provider: label }));
-  const note = entry.error || (rows.length ? '' : 'The provider returned no models');
+  const note = entry.error || entry.warning || (rows.length ? '' : 'The provider returned no models');
   if (note) rows.unshift({ id: `__${id}:catalog`, label: note.slice(0, 140), provider: label, disabled: true });
   return rows;
 }
@@ -995,7 +999,7 @@ handle('theme:set', (mode) => {
 handle('settings:testKey', async (provider) => {
   const r = await getNativeCatalog(provider === 'gemini' ? 'gemini' : 'anthropic', true);
   if (r.error) return { ok: false, error: r.error };
-  return { ok: true, detail: `${r.models.length} models in the catalog` };
+  return { ok: true, detail: `${r.models.length} models in the catalog${r.warning ? ` · ${r.warning}` : ''}` };
 });
 
 // ---------- project & files ----------

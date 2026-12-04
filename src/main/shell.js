@@ -143,13 +143,22 @@ async function destroyAllSandboxes() {
 }
 
 // ---------- spawning ----------
+/** Keep a hidden console available to nested Windows CLI processes without losing the three pipes. */
+function withCapturedStdio(launch) {
+  if (!IS_WIN) return launch('pipe');
+  // libuv's windowsHide normally requests CREATE_NO_WINDOW for an all-pipe launch.
+  // Inheriting a harmless NUL descriptor keeps SW_HIDE while allowing console inheritance.
+  const fd = fs.openSync(require('node:os').devNull, 'r');
+  try { return launch(['pipe', 'pipe', 'pipe', fd]); }
+  finally { fs.closeSync(fd); }
+}
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
   let file, args;
   if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd, cwd); } else[file, args] = hostArgs(cmd);
-  return spawn(file, args, {
-    cwd, windowsHide: true, detached: !IS_WIN,
+  return withCapturedStdio((stdio) => spawn(file, args, {
+    cwd, stdio, windowsHide: true, detached: !IS_WIN,
     env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env }),
-  });
+  }));
 }
 function listPosixDescendants(rootPid) {
   try {
@@ -495,4 +504,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

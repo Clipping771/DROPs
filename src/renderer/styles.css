@@ -789,19 +789,6 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .md ul, .md ol { padding-left: 1.5em; margin: 0 0 .85em; }
 .md li { margin: .25em 0; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.3em 0; }
-.cursor::after {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 14px;
-  background: var(--accent);
-  margin-left: 2px;
-  vertical-align: -2px;
-  border-radius: 2px;
-  animation: blink 1s steps(2) infinite;
-}
-@keyframes blink { 50% { opacity: 0; } }
-
 /* Precision hairline working spinner */
 .work-spin {
   width: 13px;
@@ -5803,7 +5790,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 
 .water-drop .drop-body { fill: var(--text); }
 .water-drop .drop-ripple { stroke: var(--text); }
-.cursor::after { background: var(--text); }
 .mission-bar:not([hidden]) {
   display: flex;
 }
@@ -7139,15 +7125,19 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 
 /* Model menu: search box + collapsible provider groups */
-.home-model-menu {
+.opts-menu.home-model-menu {
+  position: fixed;
   display: flex;
   flex-direction: column;
-  width: 310px;
+  width: 336px;
   max-height: 420px;
+  overflow: hidden;
+  border-radius: 16px;
   padding: 8px !important;
 }
 .mm-search {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
@@ -7180,6 +7170,7 @@ body:not(.is-home) #body.browser-wide .chat {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .mm-group {
   margin-bottom: 4px;
@@ -7238,16 +7229,25 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 12.5px;
   color: var(--text-3);
 }
-.mm-foot-btn {
-  margin-top: 6px;
-  border-top: 1px solid var(--hairline) !important;
-  border-radius: 0 0 8px 8px !important;
-  padding-top: 10px !important;
+.mm-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding-top: 5px;
+  margin-top: 5px;
+  border-top: 1px solid var(--hairline);
 }
+.home-model-menu .mm-settings { flex: 1; min-width: 0; }
+.mm-refresh { flex-shrink: 0; }
+.mm-refresh[aria-busy="true"] { opacity: .55; }
 .home-model-menu .om-row .om-text b {
   font-weight: 400;
   font-size: 13px;
   color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .home-model-menu .om-row:disabled { opacity: .6; cursor: default; }
 .home-model-menu .om-row:disabled:hover { background: transparent; }

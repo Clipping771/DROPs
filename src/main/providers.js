@@ -731,6 +731,7 @@ async function callOne(opts) {
     return gemini.streamTurn({
       ...opts,
       apiKey,
+      getApiVersion: (model) => opts.deps.getModelCapabilities?.(model)?.apiVersion,
       firstTokenTimeoutMs: opts.firstTokenTimeoutMs ?? st.firstTokenTimeoutMs,
       streamStallMs: opts.streamStallMs ?? st.streamStallMs,
       maxRetryBudgetMs: innerRetryBudgetMs,
