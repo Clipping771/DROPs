@@ -770,3 +770,42 @@ test('Fix 3: 40-step fallback with verification reserves a slot for verify-plan 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG scheduler on Proceed turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-spec-sched-'));
+  const originalCall = providers.callModel;
+  let workerCalls = 0;
+  providers.callModel = async ({ system }) => {
+    if (String(system).includes('You are an edit sub-agent')) {
+      workerCalls++;
+      return { content: [{ type: 'text', text: 'Done.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    }
+    return { content: [{ type: 'text', text: 'Approved plan executed.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'plan' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, specFirst: true }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    // Simulate a plan saved in Spec-First / Plan Mode, then approved and switched to code mode
+    data.plan = {
+      goal: 'Spec-first DAG',
+      structuredDag: true,
+      updated: Date.now(),
+      tasks: [
+        { id: 'step-a', content: 'Implement A', status: 'pending', dependsOn: [], files: ['a.js'], acceptance: 'node -e "process.exit(0)"' },
+      ],
+    };
+    data.todos = data.plan.tasks.map((t) => ({ ...t }));
+    data.specApproved = { updated: data.plan.updated };
+    data.mode = 'code';
+    await agent.send('Proceed with the approved plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
+    assert.equal(workerCalls, 1);
+    assert.equal(data.todos[0].status, 'completed');
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

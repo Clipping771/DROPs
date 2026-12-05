@@ -912,6 +912,23 @@ class AgentSession {
       for (;;) {
         if (signal.aborted) throw new Error('aborted');
         run.steps++;
+        if (run.steps === 1 && !run.planDrivenOnEntry && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && !this.isSpecLocked()
+          && this.data.plan?.structuredDag && this.data.plan?.tasks?.some((t) => t.status === 'pending')) {
+          run.planDrivenOnEntry = true;
+          const planOutcome = await require('./planner').drivePlanExecution(this, { ctx, opts, run });
+          if (signal.aborted) throw new Error('aborted');
+          if (planOutcome.status === 'replan') {
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
+            this.save();
+          } else if (planOutcome.status === 'escalated') {
+            this.emit('notice', { message: planOutcome.message });
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning and report the blocker and completed work clearly to the user.` }] });
+            this.save();
+          } else if (planOutcome.status === 'completed') {
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.' }] });
+            this.save();
+          }
+        }
         if (maxSteps > 0 && run.steps > maxSteps) {
           runError = { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` };
           this.emit('error', runError); this.sealTranscript(); break;
