@@ -96,11 +96,17 @@ function verifyAuthenticode(filePath) {
   if (process.platform !== 'win32') return Promise.reject(new Error('Authenticode verification is only supported on Windows.'));
   return new Promise((resolve, reject) => {
     const { execFile } = require('child_process');
-    const ps = "$ErrorActionPreference='Stop'; $sig = Get-AuthenticodeSignature -LiteralPath $env:DROPS_VERIFY_FILE; if (!$sig -or $sig.Status -ne 'Valid') { $msg = if ($sig) { \"$($sig.StatusMessage) ($($sig.Status))\" } else { 'No signature' }; Write-Error $msg; exit 1 }";
+    const ps = [
+      "$ErrorActionPreference='Stop'",
+      '$current = Get-AuthenticodeSignature -LiteralPath $env:DROPS_RUNNING_BINARY',
+      '$update = Get-AuthenticodeSignature -LiteralPath $env:DROPS_VERIFY_FILE',
+      "if ($current.Status -ne 'Valid' -or $update.Status -ne 'Valid' -or !$current.SignerCertificate -or !$update.SignerCertificate) { throw 'Both binaries must have valid Authenticode signatures.' }",
+      "if ($current.SignerCertificate.Subject -cne $update.SignerCertificate.Subject) { throw 'The update signer does not match the installed application publisher.' }",
+    ].join('; ');
     execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], {
       windowsHide: true,
       timeout: 15_000,
-      env: require('./shell').scrubEnv({ DROPS_VERIFY_FILE: filePath }),
+      env: require('./shell').scrubEnv({ DROPS_VERIFY_FILE: filePath, DROPS_RUNNING_BINARY: process.execPath }),
     }, (err, _stdout, stderr) => {
       if (err) return reject(new Error(`Installer signature verification failed: ${(stderr || err.message || '').trim()}`));
       resolve(true);

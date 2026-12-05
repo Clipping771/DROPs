@@ -18,7 +18,7 @@ function detectStagesInDirectory(root, inheritedManager = 'npm') {
       const manager = packageManager(root, pkg.packageManager, inheritedManager);
       for (const name of ['lint', 'typecheck', 'check', 'test', 'build']) {
         if (typeof scripts[name] === 'string' && scripts[name].trim()) {
-          stages.push({ name, command: `${manager} run ${name}` });
+          stages.push({ name, command: `${manager} run ${name}`, scriptBodies: [scripts['pre' + name], scripts[name], scripts['post' + name]].filter((body) => typeof body === 'string') });
         }
       }
     } catch { /* ignore invalid package.json */ }
@@ -119,6 +119,10 @@ async function runBuildVerification(root, opts = {}) {
       if (opts.signal?.aborted) throw new Error('Verification stopped.');
       if (fs.realpathSync(s.cwd) !== s.cwd || manifest(s.cwd) !== s.packageJson) {
         throw new Error(`Verification scope changed in ${s.scope}. Select and approve the updated checks.`);
+      }
+      const executable = [s.command, ...(s.scriptBodies || [])];
+      if (executable.some((command) => shell.assessCommand(command, s.cwd).dangerous)) {
+        throw new Error('Verification contains a blocked command in ' + s.scope + '.');
       }
       const res = await shell.run(s.command, { cwd: s.cwd, timeoutMs, sandbox: opts.sandbox, signal: opts.signal, env: { CI: '1' } });
       if (opts.signal?.aborted) throw new Error('Verification stopped.');

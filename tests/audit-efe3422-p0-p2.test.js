@@ -139,7 +139,7 @@ test('N2 / H4 / P2: verify_build, check_requirement, and runEditHook prompt befo
     };
     const vAsk = await session.runOne({ id: 'v2', name: 'verify_build', input: {} }, ctx, { model: session.data.model, mode: 'auto-edit' }, run);
     assert.equal(vAsk.is_error, true);
-    assert.deepEqual(prompts, ['Run project verification: npm run test (in .)']);
+    assert.deepEqual(prompts, ['Run project verification: npm run test (in .)\n  node index.js']);
 
     const hAsk = await session.runEditHook('index.js', ctx.signal);
     assert.match(hAsk, /Denied by user/);

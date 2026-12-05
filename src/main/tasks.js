@@ -289,7 +289,7 @@ class TaskManager {
       const f = path.join(this._dir, `${task.task_id}.json`);
       if (isNew || (!this._taskCache.has(task.task_id) && !fs.existsSync(f))) {
         const raw = JSON.stringify(task);
-        fs.writeFileSync(f, raw, 'utf8');
+        require('./store').writeJson(f, task, { privateFile: true });
         if (isNew) {
           this._cacheTask(task, null, Buffer.byteLength(raw, 'utf8'));
         } else {

@@ -64,7 +64,7 @@ async function ensureServer(projectDir) {
       const secHeaders = {
         'X-Content-Type-Options': 'nosniff',
         'Cross-Origin-Resource-Policy': 'same-origin',
-        'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* ws://localhost:* http://localhost:*;",
+        'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self';",
       };
       const deny = (code, msg) => {
         res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', ...secHeaders });
@@ -85,7 +85,7 @@ async function ensureServer(projectDir) {
         let originOk = false;
         try {
           const u = new URL(String(req.headers.origin));
-          originOk = (u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
+          originOk = u.origin === state.baseUrl;
         } catch { originOk = false; }
         if (!originOk) { deny(403, 'Forbidden'); return; }
       }

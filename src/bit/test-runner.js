@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { scrubAgentEnv } = require('./security');
+const { scrubText } = require('./scrub');
 
 function verificationEnv() {
   const env = scrubAgentEnv();
@@ -32,6 +33,7 @@ async function runNodeTests(cwd, files, timeoutMs = TEST_TIMEOUT_MS, signal = un
     ran: true, completed, exitCode, source: 'node-test-events',
     passed: completed ? summary.passed : 0, failed: completed ? summary.failed : 0,
     skipped: completed ? summary.skipped + summary.todo : 0,
+    skippedNames: completed && Array.isArray(report.skipped) ? report.skipped.map(scrubText) : [],
     cancelled: completed ? summary.cancelled : 0,
     output: completed
       ? [...(Array.isArray(report.failures) ? report.failures : []), JSON.stringify(summary)].join('\n')
@@ -132,7 +134,7 @@ function parseTestCounts(output, exitCode) {
 /**
  * Run host.testCommand inside the isolated worktree directory.
  * @param {{ testCommand: string, cwd: string, timeoutMs?: number, signal?: AbortSignal }} opts
- * @returns {Promise<{ ran: boolean, completed: boolean, source: string, passed: number, failed: number, cancelled?: number, skipped?: number, exitCode: number, output: string }>}
+ * @returns {Promise<{ ran: boolean, completed: boolean, source: string, passed: number, failed: number, cancelled?: number, skipped?: number, skippedNames?: string[], exitCode: number, output: string }>}
  */
 async function runHostTests({ testCommand, cwd, timeoutMs = TEST_TIMEOUT_MS, signal = undefined }) {
   if (!testCommand || testCommand === 'TODO-CONFIRM') {
@@ -147,7 +149,9 @@ async function runHostTests({ testCommand, cwd, timeoutMs = TEST_TIMEOUT_MS, sig
   const output = `${result.stdout}\n${result.stderr}`.trim();
   const counts = parseTestCounts(output, 0);
   const completed = result.completed && counts.passed + counts.failed > 0;
-  return { ran: true, completed, source: 'reported-counts', ...counts, exitCode: result.exitCode, output };
+  const skippedNames = counts.skipped ? [...output.matchAll(/^(?:not )?ok[ \t]+\d+[ \t]+-[ \t]+([^\r\n]+?)[ \t]+#[ \t]*(?:skip|todo)\b/gim)]
+    .slice(0, 8).map((match) => scrubText(match[1].slice(0, 120))) : [];
+  return { ran: true, completed, source: 'reported-counts', ...counts, skippedNames, exitCode: result.exitCode, output };
 }
 
 module.exports = { captureTestProcess, runHostTests, parseTestCounts, runNodeTests, verificationEnv };

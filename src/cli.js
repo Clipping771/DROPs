@@ -187,8 +187,8 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   for (const provider of customProviders) {
     compatibleProviders[provider.id] = { enabled: true, hasKey: Boolean(getProviderKey(provider.id)) };
   }
-  if ((!anthropicKey && store.hasUnreadableOsKey?.('apiKeyEnc')) || (!geminiKey && store.hasUnreadableOsKey?.('geminiKeyEnc'))) {
-    print('notice', 'Saved API key is encrypted with the OS keyring. Run npm run headless:desktop -- [options] locally, or set ANTHROPIC_API_KEY / GEMINI_API_KEY in the environment for plain Node runs.');
+  if ((!anthropicKey && store.hasUnreadableOsKey?.('apiKeyEnc')) || (!geminiKey && store.hasUnreadableOsKey?.('geminiKeyEnc')) || store.hasUnreadableOsKey?.('providerKeysEnc')) {
+    print('notice', 'Saved API key is encrypted with the OS keyring. Run npm run headless:desktop -- [options] locally, or set the environment variable for the selected provider when running plain Node.');
   }
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
@@ -226,6 +226,9 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   if (o.mcpConfig) {
     mcp = new McpManager();
     const servers = JSON.parse(fs.readFileSync(o.mcpConfig, 'utf8').replace(/^\uFEFF/, '')).mcpServers || {};
+    if (!require('./main/mcp').isProjectTrusted(data.projectDir, servers)) {
+      throw new Error('This MCP configuration is not trusted for the project. Review and trust the same configuration in DROPs before running it.');
+    }
     for (const st of await mcp.sync(servers)) print('notice', `MCP ${st.name}: ${st.status}${st.error ? ' — ' + st.error : ` (${st.tools.length} tools)`}`);
   }
 

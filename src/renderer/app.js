@@ -2775,27 +2775,32 @@ function showPermission(v, ev) {
   const instruct = h('button', 'btn sm', 'Tell DROPs instead');
   instruct.hidden = true;
   fb.oninput = () => { instruct.hidden = !fb.value.trim(); };
-  const answer = (decision) => {
-    Promise.resolve(api.permission(v.id, ev.reqId, decision, fb.value.trim())).then((ok) => {
-      if (ok === false) { toast('That approval had already expired: DROPs is no longer waiting on it.'); setWorking(v, !!v.busy, 'Working'); }
-    }).catch(() => {});
-    removePendingPrompt(v, ev.toolId);
-    v.waiting.delete(ev.toolId); Panels.markSession(v);
-    c.setStatus(decision === 'deny' ? 'denied' : 'running');
-    if (decision !== 'deny') setWorking(v, true, 'Working');
+  let submitting = false;
+  const answer = async (decision) => {
+    if (submitting) return;
+    submitting = true;
+    try {
+      const ok = await api.permission(v.id, ev.reqId, decision, fb.value.trim());
+      if (ok === false) toast('That approval is no longer pending.');
+      removePendingPrompt(v, ev.toolId);
+      v.waiting.delete(ev.toolId);
+      Panels.markSession(v);
+    } catch (error) {
+      toast(error.message || 'Could not send approval. Try again.');
+    } finally { submitting = false; }
   };
   allow.onclick = () => answer('allow');
   if (alwaysPrefix) alwaysPrefix.onclick = () => answer('always-prefix');
   always.onclick = () => answer('always');
   deny.onclick = () => answer('deny');
   instruct.onclick = () => answer('deny');
-  fb.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+  p.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && (e.target === fb || !e.target.closest('button'))) {
       e.preventDefault();
       e.stopPropagation();
     }
-  };
-  if (ev.dangerous || ev.kind === 'computer' || ev.kind === 'schedule') always.hidden = true;
+  });
+  always.hidden = true;
   btns.append(deny, instruct, always, ...(alwaysPrefix ? [alwaysPrefix] : []), allow);
   p.append(fb, btns);
   pushPendingPrompt(v, { el: p, toolId: ev.toolId, reqId: ev.reqId, kind: 'permission' });

@@ -330,6 +330,8 @@ async function wake(opts = {}) {
           updateConfidence(memory, { fingerprint: f.fingerprint, kind: f.kind, templateId: p.templateId, outcome: 'rollback', files: p.filesChanged, note: gate.reasons.join('; '), nowMs: opts.nowMs });
           log('rollback', { actor: 'system', proposalId: p.proposalId, policyClass: p.policyClass, details: { reasons: gate.reasons } });
         } else {
+          const stop = checkKillSwitch(rootDir, loadConfig(rootDir).config);
+          if (stop.killed || stop.disabled) throw new Error(stop.reason);
           if (useGit) {
             if (!patch.equals(templatePatch(workDir))) throw new Error('Tests modified the candidate patch.');
             applyTemplatePatch(rootDir, { baseCommit, files: actualFiles, patch });
@@ -342,8 +344,15 @@ async function wake(opts = {}) {
           log('apply', { actor: approvedBy, proposalId: p.proposalId, policyClass: p.policyClass, details: { filesChanged: p.filesChanged, tests: p.tests } });
         }
       } catch (err) {
-        if (rbHandle) await executeRollback({ rootDir, handle: rbHandle, worktreeDir: useGit ? wtDir : undefined }).catch(() => {});
-        else if (useGit) discardWorktree(rootDir, wtDir, branchName);
+        try {
+          if (rbHandle) await executeRollback({ rootDir, handle: rbHandle, worktreeDir: useGit ? wtDir : undefined });
+          else if (useGit) discardWorktree(rootDir, wtDir, branchName);
+        } catch (rollbackError) {
+          p.status = 'rollback-failed';
+          saveProposal(proposalsDir, p);
+          log('rollback-failed', { proposalId: p.proposalId, details: { error: rollbackError.message, originalError: err.message } });
+          throw new Error('Bit could not finish the rollback. Review the working files and recovery snapshot before retrying.');
+        }
         p.status = 'rolled-back';
         saveProposal(proposalsDir, p);
         updateConfidence(memory, { fingerprint: f.fingerprint, kind: f.kind, templateId: p.templateId, outcome: 'rollback', note: err.message, nowMs: opts.nowMs });

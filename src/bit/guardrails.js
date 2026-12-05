@@ -49,6 +49,22 @@ function isBitProtectedPath(relOrAbs, rootDir = '') {
   return FORBIDDEN_PATH_RES.some((re) => re.test(norm));
 }
 
+/** Resolve an existing regular file without following links anywhere in its path. */
+function resolveTemplateFile(root, relative) {
+  const parts = String(relative).split(/[\\/]/);
+  if (path.posix.isAbsolute(relative) || path.win32.isAbsolute(relative) || parts.some((part) => !part || part === '.' || part === '..' || part.includes(':'))) {
+    throw new Error('Unsafe template path.');
+  }
+  if (isBitProtectedPath(relative)) throw new Error('Protected template path.');
+  let target = fs.realpathSync(root);
+  for (const part of parts) {
+    target = path.join(target, part);
+    if (fs.lstatSync(target).isSymbolicLink()) throw new Error('Template paths cannot traverse links.');
+  }
+  if (!fs.lstatSync(target).isFile()) throw new Error('Template target is not a regular file.');
+  return target;
+}
+
 function isBitAllowedShellCommand(cmd) {
   const s = String(cmd || '').trim();
   if (!s) return { allowed: false, reason: 'Empty command' };
@@ -89,6 +105,10 @@ function auditFinalDiff({ diffText = '', filesChanged = [], maxFiles = 8, maxLin
     if (line.startsWith('diff --git ')) {
       const m = line.match(/ b\/(.+)$/);
       currentFile = m ? m[1] : '';
+      continue;
+    }
+    if (/^(?:(?:old|new|deleted file) mode (?!100644$)|new file mode (?!100644$)|rename (?:from|to) |copy (?:from|to) |GIT binary patch$)/.test(line)) {
+      reasons.push('Patch contains an unsupported file type or operation.');
       continue;
     }
     if (line.startsWith('deleted file mode ') && /\.(?:test|spec)\.[jt]sx?$|^tests?\//i.test(currentFile)) {
@@ -261,6 +281,7 @@ function applyWorktreePatch({ rootDir, worktreeDir, filesChanged, baseHashes }) 
 }
 
 module.exports = {
+  resolveTemplateFile,
   isBitProtectedPath,
   isBitAllowedShellCommand,
   auditFinalDiff,

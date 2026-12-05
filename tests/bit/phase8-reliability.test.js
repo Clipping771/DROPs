@@ -60,8 +60,7 @@ test('Phase 0.2/0.3/0.5: verifier profile, repro spec, verification level, and r
   assert.equal(prof.noVerifierPolicy, 'enforce');
 
   const repro = buildReproSpec({ id: '1', kind: 'api-404', fingerprint: 'sha256:x', severity: 'high', confidence: 0.5, summary: '404', evidence: ['HTTP 404 POST http://localhost:3000/api/auth'], detectedAt: '' });
-  assert.equal(repro.type, 'http');
-  assert.equal(repro.method, 'POST');
+  assert.equal(repro.type, 'none', 'URLs from error evidence cannot trigger requests');
 
   assert.equal(determineVerificationLevel({ reproRanBefore: true, reproBefore: true, reproAfter: false, genericPassed: true }), 'VERIFIED_REPRO');
   assert.equal(determineVerificationLevel({ reproRanBefore: false, genericPassed: true }), 'VERIFIED_GENERIC');
@@ -97,8 +96,8 @@ test('Phase 3, 4, 5, 6 & 7: critic, trust, canary, journal, integrity, doctor, a
   fs.writeFileSync(path.join(root, 'bit.config.json'), fs.readFileSync(path.resolve(__dirname, '../../bit.config.json'), 'utf8'), 'utf8');
 
   assert.equal(reviewDiffCritic({ diffText: '+try { a(); } catch {}' }).ok, false);
-  assert.equal(evaluateTrustLevel({ fixes: [{ kind: 'api-404', successCount: 3, rollbackCount: 0 }] }, 'api-404').level, 'auto-apply');
-  assert.equal(evaluateTrustLevel({ fixes: [{ kind: 'api-404', successCount: 3, rollbackCount: 1 }] }, 'api-404').level, 'propose-only');
+  assert.equal(evaluateTrustLevel({ fixes: [{ kind: 'api-404', succeeded: 3, rolledBack: 0 }] }, 'api-404').level, 'auto-apply');
+  assert.equal(evaluateTrustLevel({ fixes: [{ kind: 'api-404', succeeded: 3, rolledBack: 1 }] }, 'api-404').level, 'propose-only');
   assert.equal(isDryRunActive({ dryRunDays: 3, installedAt: new Date().toISOString() }), true);
 
   recordCanaryWatch(root, { proposalId: 'p1', fingerprint: 'sha256:abc', filesChanged: ['a.js'] });

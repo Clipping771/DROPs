@@ -213,3 +213,14 @@ test('store: writeJson writes atomically with unique temp files and leaves no .t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('approval does not widen package runner commands or allow sensitive Git revisions', () => {
+  const shell = require('../src/main/shell');
+  assert.equal(shell.prefixPatternFor('npm run test'), 'npm run test');
+  assert.equal(shell.matchRule(['npm run*'], 'npm run build'), null);
+  assert.equal(shell.matchRule(['node*'], 'node --version'), null);
+  assert.equal(shell.isSafeCommand('git show HEAD:.env'), false);
+  assert.equal(shell.isSafeCommand('git branch temporary-name'), false);
+  assert.equal(shell.isSafeCommand('git branch --list'), true);
+});

@@ -46,18 +46,23 @@ const oai = require('./oai');
 const report = require('./report');
 const browser = require('./browser');
 const preview = require('./preview');
-const { McpManager, projectServers, isProjectTrusted, trustProject, untrustedRows } = require('./mcp');
+const { McpManager, projectServers, isProjectTrusted, trustProject, areSettingsServersTrusted, trustSettingsServers, untrustedRows } = require('./mcp');
 const { IGNORE, resolveInRoot } = require('./tools');
 const { listCommands } = require('./commands');
 
 let win = null;
 let notificationSession = null;
 let notificationRendererReady = false;
+let terminalEpoch = 0;
 const activeNotifications = new Set();
 const agents = new Map();
 const mcp = new McpManager();
 let currentProject = null;
 let clearingHistory = false;
+
+function pendingSettingsMcp(servers) {
+  return untrustedRows(servers, 'Save Settings to approve this server.').map((row) => ({ ...row, untrusted: false, status: 'approval required' }));
+}
 
 // Connects the MCP servers from Settings, plus the project's .mcp.json when the user allowed it.
 async function syncMcp() {
@@ -65,8 +70,11 @@ async function syncMcp() {
   // A project's own servers run only when project MCP is allowed AND this exact config was trusted.
   const proj = s.allowProjectMcp && currentProject ? projectServers(currentProject) : {};
   const trusted = Object.keys(proj).length > 0 && isProjectTrusted(currentProject, proj);
-  const configs = { ...(trusted ? proj : {}), ...(s.mcpServers || {}) };
-  const status = [...await mcp.sync(configs), ...(Object.keys(proj).length && !trusted ? untrustedRows(proj) : [])];
+  const globalServers = s.mcpServers || {};
+  const globalTrusted = Object.keys(globalServers).length > 0 && areSettingsServersTrusted(globalServers);
+  const configs = { ...(trusted ? proj : {}), ...(globalTrusted ? globalServers : {}) };
+  const status = [...await mcp.sync(configs), ...(Object.keys(proj).length && !trusted ? untrustedRows(proj) : []),
+    ...(!globalTrusted ? pendingSettingsMcp(globalServers) : [])];
   if (win && !win.isDestroyed()) win.webContents.send('mcp:status', status);
   return status;
 }
@@ -240,9 +248,7 @@ function detachSessionToBackground(sid) {
   const runningAgent = agents.get(sid);
   if (!runningAgent) throw new Error(`Session ${sid} is not active.`);
   const bgId = require('crypto').randomUUID();
-  runningAgent.data.id = bgId;
-  runningAgent.data.isBackground = true;
-  runningAgent.data.parentSessionId = sid;
+  runningAgent.data = { ...runningAgent.data, id: bgId, isBackground: true, parentSessionId: sid };
   agents.delete(sid);
   agents.set(bgId, runningAgent);
   store.saveSession(runningAgent.data);
@@ -544,7 +550,7 @@ function createWindow({ reveal = false } = {}) {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   notificationRendererReady = false;
-  win.webContents.on('did-start-loading', () => { notificationRendererReady = false; });
+  win.webContents.on('did-start-loading', () => { notificationRendererReady = false; terminalEpoch++; });
   try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
   win.removeMenu();
   win.webContents.on('context-menu', (_e, params) => {
@@ -660,17 +666,19 @@ function gracefulShutdown() {
   taskManager?.flush();
   const tasks = [
     ...[...agents.values()].map((a) => Promise.resolve(a.dispose())),
-    store.flushSessionWrites().then(() => store.flushIndex()),
-    require('./logger').flush(),
     mcp.closeAll(),
     preview.closeAll(),
     browser.closeAll(),
     require('./lsp').closeAll(),
     require('./shell').destroyAllSandboxes(),
   ];
-  shutdownPromise = Promise.race([
-    Promise.allSettled(tasks),
-    new Promise((r) => { const t = setTimeout(r, 3000); t.unref?.(); }),
+  shutdownPromise = Promise.allSettled([
+    store.flushSessionWrites().then(() => store.flushIndex()),
+    require('./logger').flush(),
+    Promise.race([Promise.allSettled(tasks), new Promise((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      timer.unref?.();
+    })]),
   ]);
   return shutdownPromise;
 }
@@ -794,6 +802,22 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   if (url && !url.startsWith('file://')) throw new Error('Unauthorized IPC frame origin.');
   return fn(...args);
 });
+let nativeApprovalPending = false;
+async function confirmNative(message, detail) {
+  const owner = win;
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || !owner.isFocused() || nativeApprovalPending) return false;
+  nativeApprovalPending = true;
+  try {
+    const safeDetail = require('./shell').redact(String(detail || '')).text
+      .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
+    const result = await dialog.showMessageBox(owner, {
+      type: 'warning', title: 'DROPs approval', message, detail: safeDetail,
+      buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    return result.response === 1 && win === owner && !owner.isDestroyed();
+  } finally { nativeApprovalPending = false; }
+}
+
 handle('notification:show', (title, body, sessionId, silent) => {
   notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true });
 });
@@ -935,9 +959,18 @@ handle('ollama:pull', async (name) => {
 handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
+  const previous = store.getSettings();
+  const executableSettings = ['mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands'];
+  const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
+  const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
+  const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) => `${name}: ${command}`) : [];
+  if ((changed.length || needsServerTrust) && !await confirmNative('Approve executable settings?', [...changed, ...serverDetails].join('\n'))) {
+    throw new Error('Executable settings were not approved.');
+  }
   if (Array.isArray(patch.recentProjects)) for (const p of patch.recentProjects) if (p && typeof p === 'string' && fs.existsSync(p)) store.addRecentProject(p);
   delete patch.recentProjects; delete patch.lastProject; // only changed by opening a project
   const s = await store.setSettingsAsync(patch);
+  if (needsServerTrust) trustSettingsServers(s.mcpServers);
   if (patch.geminiKey !== undefined) modelCatalogs.delete('gemini');
   if (patch.apiKey !== undefined) modelCatalogs.delete('anthropic');
   if (patch.ollamaUrl !== undefined || patch.ollamaEnabled !== undefined) { ollamaModels = null; ollamaSeq++; }
@@ -956,7 +989,10 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
-handle('mcp:status', () => mcp.status());
+handle('mcp:status', () => {
+  const servers = store.getSettings().mcpServers || {};
+  return [...mcp.status(), ...(areSettingsServersTrusted(servers) ? [] : pendingSettingsMcp(servers))];
+});
 handle('mcp:reconnect', async () => { await mcp.closeAll(); return syncMcp(); });
 handle('lessons:list', () => require('./lessons').list());
 handle('lessons:add', (text) => {
@@ -977,9 +1013,18 @@ handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChai
 handle('swarm:run', (root, url, opts = {}) => require('./user-swarm').runUserSwarm(url, { ...opts, projectDir: projectRoot(root || currentProject) }));
 handle('timeline:list', (root) => require('./timeline').listSnapshots(projectRoot(root || currentProject)));
 handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnapshots(projectRoot(root || currentProject), idA, idB));
-handle('dream:run', (root, opts = {}) => require('./dream').runDreamCycle(projectRoot(root || currentProject), opts || {}));
+handle('dream:run', (root) => require('./dream').runDreamCycle(projectRoot(root || currentProject)));
 handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
-handle('mcp:trustProject', async () => { if (!currentProject) return { error: 'No project open.' }; trustProject(currentProject, projectServers(currentProject)); return syncMcp(); });
+handle('mcp:trustProject', async () => {
+  const project = currentProject;
+  if (!project) return { error: 'No project open.' };
+  const servers = projectServers(project);
+  if (!await confirmNative('Trust project MCP servers?', project + '\n' + Object.keys(servers).join(', '))) {
+    return { error: 'Project MCP servers were not approved.' };
+  }
+  trustProject(project, servers);
+  return syncMcp();
+});
 handle('checkpoints:list', (sessionId) => require('./checkpoint').listCheckpoints(sessionId));
 handle('checkpoints:restore', (sessionId, root, checkpointId) => require('./checkpoint').restoreCheckpoint(sessionId, projectRoot(root || currentProject), checkpointId));
 handle('wiki:generate', (root) => {
@@ -1026,6 +1071,7 @@ const bitCtrl = createBitController({
   AgentSession,
   deps,
   resolveUtilityModel,
+  confirmNative,
 });
 const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = bitCtrl;
 
@@ -1038,7 +1084,7 @@ handle('skills:trust', (filePath, sha256) => {
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
   return { ok: true };
 });
-handle('session:approveSpec', (sessionId, expectedVersion) => {
+handle('session:approveSpec', async (sessionId, expectedVersion) => {
   const agent = agents.get(sessionId);
   if (agent?.busy) return { error: 'Wait for the current turn to finish before approving.' };
   const data = agent?.data || store.loadSession(sessionId);
@@ -1048,6 +1094,10 @@ handle('session:approveSpec', (sessionId, expectedVersion) => {
   if (expectedVersion != null && data.plan.updated !== expectedVersion) {
     return { error: 'The plan has changed. Open the latest version before approving.' };
   }
+  if (!await confirmNative('Approve this implementation plan?', [data.projectDir, data.plan.goal].filter(Boolean).join('\n'))) {
+    return { error: 'Plan approval was cancelled.' };
+  }
+  if (agent?.busy || planHash(data.plan) !== hash) return { error: 'The session or plan changed during approval.' };
   data.specApproved = true;
   data.specApprovedHash = hash;
   if (agent) agent.save(true);
@@ -1190,8 +1240,16 @@ handle('fs:readImage', async (root, rel) => {
     return { error: error?.code === 'ENOENT' ? 'Image file not found.' : 'Could not read this project image.' };
   }
 });
-handle('fs:write', async (root, rel, content) => require('./tools').safeWriteFile(projectRoot(root), rel, content));
-const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms)$/i;
+handle('fs:write', async (root, rel, content) => {
+  const dir = projectRoot(root);
+  const tools = require('./tools');
+  const target = tools.resolveInRoot(dir, rel);
+  if (tools.isSensitiveFile(rel) && !await confirmNative('Save a sensitive project file?', target)) {
+    throw new Error('Sensitive file write was not approved.');
+  }
+  return tools.safeWriteFile(dir, rel, content);
+});
+const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms|desktop|app|appimage|command|sh|scpt|workflow|dmg|pkg|deb|rpm)$/i;
 handle('fs:openPath', (root, rel) => {
   const target = resolveInRoot(projectRoot(root), rel || '.');
   if (EXEC_EXT.test(target.replace(/[. ]+$/, ''))) { shell.showItemInFolder(target); return ''; }
@@ -1578,7 +1636,21 @@ handle('task:clear', (sessionId) => tasks().clearFinishedTasks(sessionId || null
 handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
 handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
-handle('agent:permission', (id, reqId, decision, feedback) => !!getAgent(id)?.respond(reqId, decision, feedback));
+handle('agent:permission', async (id, reqId, decision, feedback) => {
+  const agent = agents.get(id);
+  const pending = agent?.pending.get(reqId);
+  if (!pending) return false;
+  if (decision === 'deny') return agent.respond(reqId, 'deny', String(feedback || '').slice(0, 2000));
+  if (reqId.endsWith(':ask') && ['answer', 'skip'].includes(decision)) return agent.respond(reqId, decision, String(feedback || '').slice(0, 2000));
+  if (!['allow', 'always', 'always-prefix'].includes(decision)) return false;
+  const request = agent.permissionDetails.get(reqId);
+  if (!request || (request.dangerous && decision !== 'allow')) return false;
+  if (!await confirmNative('Approve this agent action?', [agent.data.projectDir, request.summary, request.command].filter(Boolean).join('\n'))) {
+    return agent.pending.get(reqId) === pending && agent.respond(reqId, 'deny', 'Declined in the native approval dialog.');
+  }
+  if (agent.pending.get(reqId) !== pending) return false;
+  return agent.respond(reqId, decision === 'always' ? 'allow' : decision, '');
+});
 handle('agent:bringToForeground', (bgId) => {
   const bg = getAgent(bgId);
   if (!bg) return { error: 'Background session not found.' };
@@ -1674,6 +1746,7 @@ function getOrCreateTerm(id = activeTermId) {
   const idx = ++termSeq;
   const entry = {
     id: key,
+    epoch: -1,
     title: `Shell ${idx}`,
     mgr: new PtyTerminalManager({
       onData: (text) => {
@@ -1703,14 +1776,23 @@ getOrCreateTerm('t1');
 
 handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
 const MAX_TERMINALS = 16;
-handle('term:create', (root, opts = {}) => {
+async function startApprovedTerminal(entry, dir, opts) {
+  if (entry.mgr.status().running && entry.mgr.cwd === dir && entry.epoch === terminalEpoch) return entry.mgr.status();
+  const epoch = terminalEpoch;
+  if (!await confirmNative('Open an interactive host shell?', dir)) return { running: false, denied: true };
+  if (termSessions.get(entry.id) !== entry || epoch !== terminalEpoch) return { running: false, denied: true };
+  entry.epoch = epoch;
+  return entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+}
+
+handle('term:create', async (root, opts = {}) => {
   if (termSessions.size >= MAX_TERMINALS) throw new Error(`Maximum of ${MAX_TERMINALS} open terminals reached.`);
   const id = `t${++termSeq}`;
   const entry = getOrCreateTerm(id);
   activeTermId = id;
   if (opts?.start !== false && (root || currentProject)) {
     const dir = projectRoot(root || currentProject);
-    const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+    const res = await startApprovedTerminal(entry, dir, opts);
     return { id, title: entry.title, ...res };
   }
   return { id, title: entry.title, ...entry.mgr.status() };
@@ -1725,21 +1807,26 @@ handle('term:close', (id) => {
   if (!termSessions.has(activeTermId)) activeTermId = termSessions.keys().next().value;
   return [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() }));
 });
-handle('term:start', (root, opts = {}) => {
+handle('term:start', async (root, opts = {}) => {
   const id = opts?.id || activeTermId;
+  const entry = termSessions.get(id);
+  if (!entry) throw new Error('Unknown terminal.');
   activeTermId = id;
   const dir = projectRoot(root || currentProject);
-  const entry = getOrCreateTerm(id);
-  const res = entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
+  const res = await startApprovedTerminal(entry, dir, opts);
   try { require('./logger').info('terminal', `Started terminal ${id} (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
   return { id, title: entry.title, ...res };
 });
-handle('term:input', (line, id) => getOrCreateTerm(id || activeTermId).mgr.inputLine(line));
-handle('term:write', (raw, id) => getOrCreateTerm(id || activeTermId).mgr.write(raw));
-handle('term:resize', (cols, rows, id) => getOrCreateTerm(id || activeTermId).mgr.resize(cols, rows));
-handle('term:interrupt', (id) => getOrCreateTerm(id || activeTermId).mgr.interrupt());
-handle('term:status', (id) => { const e = getOrCreateTerm(id || activeTermId); return { id: e.id, title: e.title, ...e.mgr.status() }; });
-handle('term:stop', (id) => getOrCreateTerm(id || activeTermId).mgr.stop());
+function authorisedTerminal(id) {
+  const terminal = termSessions.get(id || activeTermId);
+  return terminal?.epoch === terminalEpoch ? terminal.mgr : null;
+}
+handle('term:input', (line, id) => authorisedTerminal(id)?.inputLine(line) ?? false);
+handle('term:write', (raw, id) => authorisedTerminal(id)?.write(raw) ?? false);
+handle('term:resize', (cols, rows, id) => termSessions.get(id || activeTermId)?.mgr.resize(cols, rows));
+handle('term:interrupt', (id) => termSessions.get(id || activeTermId)?.mgr.interrupt());
+handle('term:status', (id) => { const e = termSessions.get(id || activeTermId); return e ? { id: e.id, title: e.title, ...e.mgr.status() } : null; });
+handle('term:stop', (id) => termSessions.get(id || activeTermId)?.mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).

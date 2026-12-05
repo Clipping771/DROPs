@@ -10,6 +10,7 @@ const PATTERNS = [
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_JWT]'],
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED_TOKEN]'],
+  [/("(?:password|passwd|pwd|secret|token|api_?key|access_?token|auth_?token)"\s*:\s*)"(?:\\.|[^"\\])*"/gi, '$1"[REDACTED]"'],
   [/\b(password|passwd|pwd|secret|token|api_?key|access_?token|auth_?token)\s*[:=]\s*(['"]?)[^\s'",;]{4,}\2/gi, '$1=$2[REDACTED]$2'],
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
   [/(?<!\d)(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)/g, '[REDACTED_PHONE]'],

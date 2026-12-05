@@ -152,8 +152,11 @@ function writeAtomicFile(file, text, { backup = false, privateFile = false } = {
       const existing = fs.readFileSync(file, 'utf8');
       JSON.parse(existing); // never overwrite a good .bak with already-corrupted JSON
       const bakTmp = `${file}.bak.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(bakTmp, existing, 'utf8');
-      fs.renameSync(bakTmp, `${file}.bak`);
+      if (privateFile) writeAtomicFile(file + '.bak', existing, { privateFile: true });
+      else {
+        fs.writeFileSync(bakTmp, existing, 'utf8');
+        fs.renameSync(bakTmp, file + '.bak');
+      }
     } catch { /* ignore */ }
   }
   let lastErr;
@@ -223,7 +226,7 @@ function readSettingsFile() {
   }
   return structuredClone(settingsCache.saved);
 }
-function writeSettingsFile(data) { writeJson(settingsFile(), data, { backup: true }); settingsCache = null; }
+function writeSettingsFile(data) { writeJson(settingsFile(), data, { backup: true, privateFile: true }); settingsCache = null; }
 
 function getSettingsRaw() {
   let saved = readSettingsFile();
@@ -674,7 +677,8 @@ function isExistingDir(p) {
 function hasUnreadableOsKey(field) {
   if (safeStorage) return false;
   const raw = getSettingsRaw();
-  return typeof raw[field] === 'string' && raw[field].startsWith('enc:');
+  const encrypted = field === 'providerKeysEnc' ? Object.values(raw.providerKeysEnc || {}) : [raw[field]];
+  return encrypted.some((value) => typeof value === 'string' && value.startsWith('enc:'));
 }
 function pruneMissingProjects() {
   withFileLockSync(settingsFile(), () => {

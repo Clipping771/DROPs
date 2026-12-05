@@ -109,8 +109,8 @@ function reviewDiffCritic({ diffText = '' }) {
  */
 function evaluateTrustLevel(memory, kind) {
   const matching = (memory?.fixes || []).filter((f) => f.kind === kind);
-  const successes = matching.reduce((acc, f) => acc + (f.successCount || 0), 0);
-  const rollbacks = matching.reduce((acc, f) => acc + (f.rollbackCount || 0), 0);
+  const successes = matching.reduce((acc, f) => acc + (f.succeeded ?? f.successCount ?? 0), 0);
+  const rollbacks = matching.reduce((acc, f) => acc + (f.rolledBack ?? f.rollbackCount ?? 0), 0);
   if (rollbacks > 0) return { level: 'propose-only', successes, rollbacks };
   if (successes >= 3) return { level: 'auto-apply', successes, rollbacks };
   return { level: 'propose-only', successes, rollbacks };

@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const { POLICY_CLASSES } = require('./types');
 const { isSuppressed } = require('./memory-store');
 const { findMatchingTemplate } = require('./templates');
@@ -46,11 +47,15 @@ function loadProposals(proposalsDir) {
 }
 
 function saveProposal(proposalsDir, proposal) {
-  fs.mkdirSync(proposalsDir, { recursive: true });
+  fs.mkdirSync(proposalsDir, { recursive: true, mode: 0o700 });
   const target = path.join(proposalsDir, `${proposal.proposalId}.json`);
-  const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(proposal, null, 2), 'utf8');
-  fs.renameSync(tmp, target);
+  const tmp = `${target}.tmp.${randomUUID()}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(proposal, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 }
 
 /**
@@ -130,7 +135,7 @@ async function planProposal({ finding, rootDir, config, memory, proposalsDir, wo
       proposal.action = 'drops-code-change';
       proposal.policyClass = POLICY_CLASSES.REVIEW;
       proposal.filesChanged = Array.isArray(res.output.filesChanged) ? res.output.filesChanged : [];
-      proposal.diffSummary = String(res.output.diffSummary || res.output.summary || finding.summary).slice(0, 1000);
+      proposal.diffSummary = require('./scrub').scrubText(res.output.diffSummary || res.output.summary || finding.summary).slice(0, 1000);
       if (res.output.tests) proposal.tests = res.output.tests;
     } else if (res.status === 'refused') {
       proposal.source = 'drops';

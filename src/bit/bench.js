@@ -247,10 +247,10 @@ async function runBitBench() {
     },
   });
   cases.push({
-    name: 'repro-spec-http-post',
+    name: 'repro-spec-ignores-log-url',
     run: () => {
       const r = buildReproSpec({ id: '1', kind: 'api-404', fingerprint: 'sha256:x', severity: 'high', confidence: 0.5, summary: '404', evidence: ['HTTP 404 POST http://localhost:3000/api/auth'], detectedAt: '' });
-      return r.type === 'http' && r.method === 'POST';
+      return r.type === 'none';
     },
   });
   cases.push({

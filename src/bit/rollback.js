@@ -11,7 +11,7 @@ function isGitRepo(rootDir) {
 }
 
 function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 /**
@@ -77,7 +77,7 @@ async function prepareWorktreeDependencies(rootDir, worktreeDir) {
  */
 function readWorktreeChangedFiles(worktreeDir) {
   const out = execFileSync('git', ['status', '--porcelain', '--no-renames', '--untracked-files=all', '-z'], {
-    cwd: worktreeDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: worktreeDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   return out.split('\0').filter(Boolean).map((line) => line.slice(3));
 }
@@ -125,7 +125,8 @@ function restoreSnapshot(rootDir, snapDir) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   for (const item of manifest) {
     const abs = path.join(rootDir, item.rel);
-    if (item.existed && item.snapFile && fs.existsSync(item.snapFile)) {
+    if (item.existed && (!item.snapFile || !fs.existsSync(item.snapFile))) throw new Error('Checkpoint file missing from rollback snapshot.');
+    if (item.existed) {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.copyFileSync(item.snapFile, abs);
     } else if (!item.existed && fs.existsSync(abs)) {
@@ -155,7 +156,10 @@ async function prepareRollback(opts) {
 async function executeRollback({ rootDir, handle, worktreeDir }) {
   if (!handle) throw new Error('Rollback handle required');
   if (handle.kind === 'git') {
-    if (worktreeDir) discardWorktree(rootDir, worktreeDir, handle.branchName);
+    if (worktreeDir) {
+      discardWorktree(rootDir, worktreeDir, handle.branchName);
+      if (fs.existsSync(worktreeDir)) throw new Error('Bit could not remove the rollback worktree.');
+    }
     if (handle.commitSha) {
       git(rootDir, ['revert', '--no-edit', handle.commitSha]);
     } else if (!worktreeDir) {
@@ -213,7 +217,7 @@ function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
     throw new Error('The target revision or files changed during verification. Bit left the checkout intact.');
   }
   execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
-    cwd: rootDir, input: patch, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: rootDir, input: patch, timeout: 30_000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
 }
 

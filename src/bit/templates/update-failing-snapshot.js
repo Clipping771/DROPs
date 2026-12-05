@@ -2,7 +2,7 @@
 'use strict';
 
 const fs = require('fs');
-const path = require('path');
+const { resolveTemplateFile } = require('../guardrails');
 
 const id = 'update-failing-snapshot';
 
@@ -16,8 +16,9 @@ function transform(worktreeDir, finding) {
   const m = ev.match(/Snapshot\s+([^\s:]+\.snap)\s+expected\s+"([^"]+)"\s+got\s+"([^"]+)"/i);
   if (!m) return { applied: false, filesChanged: [], reason: 'Could not extract snapshot diff' };
   const [, relSnap, oldVal, newVal] = m;
-  const abs = path.join(worktreeDir, relSnap);
-  if (!fs.existsSync(abs)) return { applied: false, filesChanged: [], reason: `Snapshot file not found: ${relSnap}` };
+  let abs;
+  try { abs = resolveTemplateFile(worktreeDir, relSnap); }
+  catch (error) { return { applied: false, filesChanged: [], reason: error.message }; }
   const raw = fs.readFileSync(abs, 'utf8');
   if (!raw.includes(oldVal)) return { applied: false, filesChanged: [], reason: 'Previous snapshot value not found' };
   fs.writeFileSync(abs, raw.replace(oldVal, newVal), 'utf8');

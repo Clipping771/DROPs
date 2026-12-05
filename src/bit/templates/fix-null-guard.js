@@ -2,7 +2,7 @@
 'use strict';
 
 const fs = require('fs');
-const path = require('path');
+const { resolveTemplateFile } = require('../guardrails');
 
 const id = 'fix-null-guard';
 
@@ -16,10 +16,12 @@ function transform(worktreeDir, finding) {
   if (!locM) return { applied: false, filesChanged: [], reason: 'No file:line location in finding' };
   const rel = locM[1].replace(/\\/g, '/');
   const lineNo = Number(locM[2]);
-  const abs = path.join(worktreeDir, rel);
-  if (!fs.existsSync(abs)) return { applied: false, filesChanged: [], reason: `File not found: ${rel}` };
+  let abs;
+  try { abs = resolveTemplateFile(worktreeDir, rel); }
+  catch (error) { return { applied: false, filesChanged: [], reason: error.message }; }
 
-  const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+  const raw = fs.readFileSync(abs, 'utf8');
+  const lines = raw.split(/\r?\n/);
   const idx = lineNo - 1;
   if (idx < 0 || idx >= lines.length) return { applied: false, filesChanged: [], reason: 'Line out of range' };
   const line = lines[idx];
@@ -30,7 +32,7 @@ function transform(worktreeDir, finding) {
   if (!propAccess) return { applied: false, filesChanged: [], reason: 'No simple property access found on line' };
   lines[idx] = line.replace(`${propAccess[1]}.${propAccess[2]}`, `${propAccess[1]}?.${propAccess[2]}`);
   if (lines[idx] === line) return { applied: false, filesChanged: [], reason: 'Line unchanged' };
-  fs.writeFileSync(abs, lines.join('\n'), 'utf8');
+  fs.writeFileSync(abs, lines.join(raw.includes('\r\n') ? '\r\n' : '\n'), 'utf8');
   return { applied: true, filesChanged: [rel], linesChanged: 1 };
 }
 

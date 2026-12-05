@@ -33,7 +33,7 @@ function atomicWriteFile(filePath, content) {
  */
 function appendJournal(journalPath, entry) {
   fs.mkdirSync(path.dirname(journalPath), { recursive: true });
-  const rec = { ts: new Date().toISOString(), ...entry };
+  const rec = require('./scrub').scrubValue({ ts: new Date().toISOString(), ...entry });
   fs.appendFileSync(journalPath, JSON.stringify(rec) + '\n', 'utf8');
   if (entry.status !== 'begin' && fs.statSync(journalPath).size > 512 * 1024) {
     const pending = readIncompleteJournals(journalPath);

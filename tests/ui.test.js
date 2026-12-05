@@ -51,6 +51,11 @@ before(async () => {
   if (process.env.DROPS_BUNDLED_RENDERER === '1') env.DROPS_BUNDLED_RENDERER = '1';
   env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
+  await app.evaluate(({ dialog }) => {
+    const show = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = (owner, options) => options?.title === 'DROPs approval'
+      ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
+  });
   win = await app.firstWindow();
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
@@ -393,7 +398,8 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     const copy = win.locator('#threads [title="Copy response"]').last();
     await copy.click();
     await copy.getByText('Copied').waitFor();
-    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), answer);
+    const copiedAnswer = await app.evaluate(({ clipboard }) => clipboard.readText());
+    assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
     const notes = formatted.getByRole('link', { name: /Project notes/ });
     assert.equal(await notes.getAttribute('title'), 'Open docs/project notes.txt:2 in editor');
     await notes.click();
@@ -2400,4 +2406,29 @@ test('large saved chat mounts only nearby history and opens an offscreen chapter
   await win.getByRole('button', { name: 'Chapter 0' }).click();
   await win.getByText('Archived reply 0', { exact: true }).waitFor();
   assert.equal(await win.getByText('Archived reply 30', { exact: true }).count(), 0);
+});
+
+
+test('the renderer cannot start or write to a host terminal when native approval is declined', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'terminal-native-deny-'));
+  await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd] });
+    await setProject(cwd);
+  }, project);
+  await app.evaluate(({ dialog }) => {
+    globalThis.restoreTerminalConfirmation = dialog.showMessageBox;
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+  });
+  try {
+    const denied = await win.evaluate(async (cwd) => {
+      const tab = await window.drops.termCreate(cwd, { start: false });
+      try {
+        const start = await window.drops.termStart(cwd, { id: tab.id });
+        return { running: start.running, denied: start.denied, acceptedInput: await window.drops.termWrite('echo fixture', tab.id) };
+      } finally { await window.drops.termClose(tab.id); }
+    }, project);
+    assert.deepEqual(denied, { running: false, denied: true, acceptedInput: false });
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.restoreTerminalConfirmation; });
+  }
 });

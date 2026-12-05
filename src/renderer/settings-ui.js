@@ -428,7 +428,7 @@ window.SettingsUI = (() => {
         const r = h('div', 'mcp-row');
         r.innerHTML = `<span class="state ${x.status === 'connected' ? 'on' : x.status === 'error' ? 'bad' : ''}"></span><b></b><span class="muted"></span>`;
         $('b', r).textContent = x.name;
-        $('.muted', r).textContent = x.status === 'connected' ? `${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}${x.trusted ? ' · trusted' : ''}` : x.status === 'error' ? x.error : x.status;
+        $('.muted', r).textContent = x.status === 'connected' ? `${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}${x.trusted ? ' · trusted' : ''}` : x.status === 'error' || x.status === 'approval required' ? x.error : x.status;
         r.title = x.untrusted ? x.command : (x.tools || []).join(', ');
         if (x.untrusted) {
           const b = h('button', 'btn sm'); b.type = 'button'; b.innerHTML = icon('shield', 'xs') + 'Review and trust';

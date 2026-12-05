@@ -67,41 +67,10 @@ function detectVerifyProfile(rootDir) {
  * @param {{ source?: string, command?: string, url?: string }} [ctx]
  */
 function buildReproSpec(finding, ctx = {}) {
-  const evidence = (finding?.evidence || []).join('\n');
-  const urlMatch = evidence.match(/https?:\/\/[^\s)'"]+/i);
-  const testFileMatch = evidence.match(/([a-zA-Z0-9_./-]+\.(?:test|spec)\.[jt]sx?)/i);
-
-  if (finding.kind === 'api-404' || finding.kind === 'api-5xx' || finding.kind === 'dead-internal-link' || ctx.url || urlMatch) {
-    const methodMatch = evidence.match(/\b(GET|POST|PUT|PATCH|DELETE)\s+https?:\/\//i);
-    return {
-      type: 'http',
-      method: methodMatch ? methodMatch[1].toUpperCase() : 'GET',
-      url: ctx.url || (urlMatch ? urlMatch[0] : ''),
-      source: ctx.source || 'browser',
-    };
-  }
-  if (finding.kind === 'test-failure' || testFileMatch) {
-    return {
-      type: 'test',
-      command: ctx.command || (testFileMatch ? `node --test ${testFileMatch[1]}` : ''),
-      target: testFileMatch?.[1] || '',
-      source: ctx.source || 'test-runner',
-    };
-  }
-  if (ctx.command) {
-    return {
-      type: 'command',
-      command: ctx.command,
-      source: ctx.source || 'terminal',
-    };
-  }
-  const fileMatch = evidence.match(/([a-zA-Z0-9_./-]+\.[jt]sx?)(?::\d+)?/);
-  return {
-    type: fileMatch ? 'syntax' : 'none',
-    command: fileMatch ? `node --check "${fileMatch[1]}"` : '',
-    target: fileMatch?.[1] || '',
-    source: ctx.source || 'runtime',
-  };
+  if (ctx.url) return { type: 'http', method: 'GET', url: ctx.url, source: 'configured' };
+  if (ctx.command) return { type: 'command', command: ctx.command, source: 'configured' };
+  // Finding evidence describes a failure. It cannot nominate a program or endpoint to execute.
+  return { type: 'none' };
 }
 
 async function runCmd(cmd, cwd, timeoutMs, signal) {
@@ -124,9 +93,14 @@ async function runReproCheck(reproSpec, cwd, signal = undefined) {
     return { ran: false, reproduced: false, output: 'No repro spec' };
   }
   if (reproSpec.type === 'http' && reproSpec.url) {
+    const url = new URL(reproSpec.url);
+    if (reproSpec.source !== 'configured' || url.protocol !== 'http:' ||
+        !['127.0.0.1', '[::1]'].includes(url.hostname) || !url.port || url.username || url.password) {
+      return { ran: false, reproduced: false, output: 'HTTP reproduction requires a configured local test endpoint.' };
+    }
     try {
       const deadline = AbortSignal.timeout(8000);
-      const res = await fetch(reproSpec.url, { method: reproSpec.method || 'GET', signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+      const res = await fetch(reproSpec.url, { method: 'GET', redirect: 'error', signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
       await res.body?.cancel();
       const reproduced = res.status >= 400;
       return { ran: true, reproduced, status: res.status, output: `${reproSpec.method || 'GET'} ${reproSpec.url} -> ${res.status}` };

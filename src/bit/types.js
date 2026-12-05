@@ -67,7 +67,7 @@ const SILENCE_IS_APPROVAL = false;
  * @property {string[]} filesChanged
  * @property {string} diffSummary
  * @property {{ ran: boolean, passed: number, failed: number }} tests
- * @property {'pending'|'approved'|'rejected'|'snoozed'|'applied'|'rolled-back'|'expired'|'refused'} status
+ * @property {'pending'|'approved'|'rejected'|'snoozed'|'applied'|'rolled-back'|'rollback-failed'|'expired'|'refused'} status
  * @property {string|null} actor - Approver or rejector role/identifier; null while pending.
  * @property {string} createdAt
  */

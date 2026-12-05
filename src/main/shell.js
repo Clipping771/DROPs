@@ -277,7 +277,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
 // Commands that require review or are blocked by the permission profile.
 const DANGEROUS = [
   // destructive file operations
-  /\brm(\.exe|\.com)?\s+(-\w*r\w*f|-\w*f\w*r|-r\b|--recursive)/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
+  /\brm(?:\.exe|\.com)?\b[^\r\n;|&]*?(?:\s--recursive\b|\s-[a-z]*r[a-z]*\b)/i, /\bfind\b[^\r\n;|&]*\s-(?:delete|execdir)\b/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
   /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
   /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
@@ -286,6 +286,8 @@ const DANGEROUS = [
   // remote code execution / exfiltration
   /\b(Invoke-Expression|iex)\b/i, /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(sh|bash|iex|pwsh|powershell|python)\b/i,
   /\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|nc|ncat)\b[^\n]*(\$env:|\$\{?[A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)|\.env\b|id_rsa|\.ssh|credentials)/i,
+  /\b(?:curl|wget)\b[^\r\n;|&]*?(?:@-|--upload-file[=\s]+-)(?=$|\s)/i,
+  /\b(?:python[\d.]*|py)(?:\.exe)?\b[^\r\n]*?\s-c\b[^\r\n]*?\b(?:subprocess\.|os\.(?:system|popen|exec\w*|spawn\w*))/i,
   // irreversible project / infra operations
   /\bgit\s+push\b[^\n]*(--force|-f\b|--mirror|--delete|:\S)/i, /\bgit\s+reset\s+--hard\b/i, /\bgit\s+clean\s+-\w*f/i, /\bgit\s+branch\s+-D\b/i, /\bgit\s+(filter-branch|filter-repo)\b/i, /\bgit\s+checkout\s+--\s+\./i,
   /\b(npm|pnpm|yarn)\s+publish\b/i, /\bcargo\s+publish\b/i, /\btwine\s+upload\b/i, /\bdotnet\s+nuget\s+push\b/i,
@@ -327,7 +329,7 @@ function writesOutsideRoot(cmd, root) {
     .map((match) => match[1] ?? match[2] ?? match[3]);
   return paths.some((p) => {
     const posixN = path.posix.normalize(String(p || '').replace(/\\/g, '/'));
-    if (posixN === '/dev/null' || posixN === '/workspace' || posixN.startsWith('/workspace/')) return false;
+    if (posixN === '/dev/null') return false;
     const n = norm(p);
     return !within(n, rootN) && !tmp.some((t) => within(n, t));
   });
@@ -349,6 +351,9 @@ function assessCommand(cmd, root) {
   const norm = normalizeForSecurity(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
     for (const r of DANGEROUS) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
+    if (WRITE_VERB.test(candidate) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
+      return { dangerous: true, reason: 'The command may write a sensitive project file.' };
+    }
     if (root && writesOutsideRoot(candidate, root)) return { dangerous: true, reason: 'This command writes or deletes files outside the project folder.' };
   }
   return { dangerous: false };
@@ -359,8 +364,9 @@ const SAFE = /^\s*(git\s+(status|diff|log|show|branch|remote -v|rev-parse)|Get-C
 // `git diff/log --output=<file>` writes a file; `git branch -d/-D/-m/...` changes branches.
 const SAFE_EXCEPT = /--output\b|\bgit\s+branch\b[^\n]*\s(-[dDmMcCfu]\b|--(delete|move|copy|force|set-upstream-to|unset-upstream)\b)/;
 // Even read-only commands must ask before touching parent/home/absolute paths or sensitive files.
-const SAFE_UNSAFE_ARG = /(?:^|[\s"'=])(?:\.[\\/])?\.\.(?:[\\/]|$|\s)|(?:^|[\s"'=])~(?:[\\/]|$|\s)|%[A-Za-z_][A-Za-z0-9_]*%|(?:^|[\s"'=])(?:[A-Za-z]:[\\/]|\\\\|\/(?:etc|root|home|var|proc|sys|tmp|usr|opt|Users|Windows|Program|mnt|Volumes)(?:[\\/]|$|\s)|\/[^\s/]+\/[^\s]*)|(?:^|[\\/\s"'=])(?:\.env(?:\.[^\s"'`]+)?|\.npmrc|\.netrc|\.git-credentials|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|credentials\.json|[^\s"'\\/]+\.(?:pem|key|pfx|p12|keystore))(?=$|[\s"'`])/i;
-const isSafeCommand = (cmd) => SAFE.test(cmd) && !cmd.includes('\n') && !SAFE_EXCEPT.test(cmd) && !SAFE_UNSAFE_ARG.test(cmd);
+const SAFE_UNSAFE_ARG = /(?:^|[\s"'=])(?:\.[\\/])?\.\.(?:[\\/]|$|\s)|(?:^|[\s"'=])~(?:[\\/]|$|\s)|%[A-Za-z_][A-Za-z0-9_]*%|(?:^|[\s"'=])(?:[A-Za-z]:[\\/]|\\\\|\/(?:etc|root|home|var|proc|sys|tmp|usr|opt|Users|Windows|Program|mnt|Volumes)(?:[\\/]|$|\s)|\/[^\s/]+\/[^\s]*)|(?:^|[\\/\s"':=])(?:\.env(?:\.[^\s"'`]+)?|\.npmrc|\.netrc|\.git-credentials|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|credentials\.json|[^\s"'\\/]+\.(?:pem|key|pfx|p12|keystore))(?=$|[\s"'`])/i;
+const isSafeCommand = (cmd) => !/^\s*git\s+branch\s+(?!-a\s*$|-r\s*$|--list(?:\s|$))\S/i.test(cmd) &&
+  !/(?:--ext-diff|--textconv|--no-index)\b/i.test(cmd) && SAFE.test(cmd) && !cmd.includes('\n') && !SAFE_EXCEPT.test(cmd) && !SAFE_UNSAFE_ARG.test(cmd);
 
 // ---------- user command rules ----------
 // One pattern per line (or comma-separated in a list); `*` matches anything. Lines starting with # are ignored.
@@ -382,24 +388,18 @@ function matchRule(patterns, cmd, { anySegment = false } = {}) {
   if (!c || !patterns?.length) return null;
   const parts = anySegment ? [c, ...c.split(/\s*(?:&&|\|\||[;|&\n])\s*/).map((x) => x.trim()).filter(Boolean)] : [c];
   for (const p of patterns) {
-    if (!anySegment && chained && !CHAIN.test(p)) continue;
+    if (!anySegment && (chained || /^\s*(?:(?:npm|pnpm|yarn)\s+run\s*\*|(?:node|python[\d.]*|py|deno|bun|perl|ruby|bash|sh|pwsh|powershell)\s*\*)$/i.test(p))) continue;
     const re = ruleRe(p.replace(/\s+/g, ' '));
     if (parts.some((x) => re.test(x))) return p;
   }
   return null;
 }
 
-/** Builds a safe wildcard prefix rule (e.g. "npm test*") for a non-chained command, or null. */
+/** Stores only the exact single command the user reviewed. */
 function prefixPatternFor(cmd) {
-  const raw = String(cmd || '');
-  const c = raw.trim().replace(/\s+/g, ' ');
-  if (!c || CHAIN.test(raw)) return null;
-  const words = c.split(' ');
-  if (!/^[a-z0-9._-]+$/i.test(words[0])) return null;
-  if (words.length >= 2 && /^[a-z0-9][a-z0-9._:-]*$/i.test(words[1])) {
-    return `${words[0]} ${words[1]}*`;
-  }
-  return `${words[0]}*`;
+  const raw = String(cmd || '').trim();
+  if (!raw || CHAIN.test(raw) || /[\r*]/.test(raw)) return null;
+  return raw;
 }
 
 // ---------- secret shield ----------

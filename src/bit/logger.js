@@ -88,7 +88,7 @@ function appendAudit(auditPath, record, opts = {}) {
   const safeRecord = scrubValue(record);
   const payloadStr = JSON.stringify({ ...safeRecord, prevHash });
   const hash = crypto.createHash('sha256').update(payloadStr).digest('hex');
-  fs.appendFileSync(auditPath, JSON.stringify({ ...safeRecord, prevHash, hash }) + '\n', 'utf8');
+  fs.appendFileSync(auditPath, JSON.stringify({ ...safeRecord, prevHash, hash }) + '\n', { encoding: 'utf8', mode: 0o600 });
   return { rotated };
 }
 

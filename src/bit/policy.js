@@ -92,7 +92,10 @@ function g2TestsGreen(testResult) {
   if (testResult.completed !== true || testResult.exitCode !== 0 || testResult.cancelled) {
     return { pass: false, reason: 'The test runner did not complete successfully' };
   }
-  if (testResult.skipped) return { pass: false, reason: 'The test runner skipped one or more checks' };
+  if (testResult.skipped) {
+    const names = testResult.skippedNames?.join(', ');
+    return { pass: false, reason: `The test runner skipped ${testResult.skipped} check(s)${names ? `: ${names}` : ''}` };
+  }
   if ((testResult.passed || 0) <= 0) return { pass: false, reason: 'No passing tests for touched area (G2 fails closed)' };
   return { pass: true };
 }

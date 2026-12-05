@@ -26,6 +26,16 @@ test('sandbox: containers get memory, CPU and process limits, adjustable by envi
   try { assert.equal(sandboxLimitArgs()[1], '6g'); } finally { delete process.env.DROPS_SANDBOX_MEMORY; }
 });
 
+test('MCP: Settings approval is bound to the exact server configuration', () => {
+  const mcp = require('../src/main/mcp');
+  const servers = { tools: { command: 'node', args: ['tools.cjs'] } };
+  assert.equal(mcp.areSettingsServersTrusted(servers), false);
+  mcp.trustSettingsServers(servers);
+  assert.equal(mcp.areSettingsServersTrusted(servers), true);
+  assert.equal(mcp.areSettingsServersTrusted({ tools: { command: 'node', args: ['other.cjs'] } }), false);
+  assert.equal(mcp.isProjectTrusted(os.tmpdir(), servers), false);
+});
+
 test('lessons: an automatic lesson stays out of the prompt until the mistake repeats; removing one works', () => {
   const lessons = require('../src/main/lessons');
   const f = lessons.file();

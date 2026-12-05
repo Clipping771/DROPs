@@ -183,8 +183,8 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
 
     assertEnabled();
     const cliPath = cfg.drops.cliPath;
-    const remainingCost = cfg.budget.maxCostPerDayUsd - (memory.daily.costUsd || 0);
-    const remainingTokens = cfg.budget.maxTokensPerDay - (memory.daily.tokensUsed || 0);
+    const remainingCost = (cfg.budget?.maxCostPerDayUsd ?? 1) - (memory.daily.costUsd || 0);
+    const remainingTokens = (cfg.budget?.maxTokensPerDay ?? 50_000) - (memory.daily.tokensUsed || 0);
     if (remainingCost <= 0 || remainingTokens <= 0) throw new Error('Bit model budget is exhausted.');
     const result = await invokeDropsOnce({
       cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,

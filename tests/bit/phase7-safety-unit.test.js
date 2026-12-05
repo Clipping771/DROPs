@@ -11,14 +11,14 @@ const { execFileSync } = require('node:child_process');
 const { validateConfig } = require('../../src/bit/config');
 const { scrubText } = require('../../src/bit/scrub');
 const { classifyObservation } = require('../../src/bit/classifier');
-const { checkBudgetAndBreaker, g1Scope, g4BudgetHealthy, g5RollbackReady } = require('../../src/bit/policy');
+const { checkBudgetAndBreaker, g1Scope, g2TestsGreen, g4BudgetHealthy, g5RollbackReady } = require('../../src/bit/policy');
 const { emptyMemory } = require('../../src/bit/memory-store');
 const { checkKillSwitch } = require('../../src/bit/killswitch');
 const { recoverIncompleteWorktrees, createWorktree } = require('../../src/bit/rollback');
 const { wake } = require('../../src/bit/index');
 const { BIT_STATES } = require('../../src/bit/types');
 const { buildDailySummary, recordDecision } = require('../../src/bit/approval');
-const { parseTestCounts } = require('../../src/bit/test-runner');
+const { parseTestCounts, runHostTests } = require('../../src/bit/test-runner');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bit-p7u-'));
 const baseCfg = () => JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../bit.config.json'), 'utf8'));
@@ -125,6 +125,19 @@ test('unit 22: parseTestCounts parses Node 22 spec output and TAP output', () =>
   assert.deepEqual(parseTestCounts('test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out', 0),
     { passed: 2, failed: 0, skipped: 1 });
 });
+test('Bit reports which Node check was skipped and requires valid verification', async () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'checks.test.cjs'), "const test = require('node:test');\ntest('Working check', () => {});\ntest.skip('Browser unavailable', () => {});\n");
+    const result = await runHostTests({ cwd: dir, testCommand: 'node --test checks.test.cjs' });
+    assert.equal(result.passed, 1);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(g2TestsGreen(result), { pass: false, reason: 'The test runner skipped 1 check(s): Browser unavailable' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('integration 23: chaos recoverIncompleteWorktrees cleans leftover worktrees', () => {
   const gitDir = tmpDir();
   try {
@@ -191,4 +204,27 @@ test('regression 26: fix-null-guard targets the failing property (reading "name"
     assert.equal(tr.applied, true);
     assert.equal(fs.readFileSync(path.join(dir, 'app.js'), 'utf8'), 'function f(user) {\n  console.log(user?.name);\n}\n');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('templates reject linked or escaping files before writing', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'bit-path-audit-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const root = path.join(folder, 'project');
+  fs.mkdirSync(root);
+  const external = path.join(folder, 'external.snap');
+  fs.writeFileSync(external, 'expected value');
+  const template = require('../../src/bit/templates/update-failing-snapshot');
+  const apply = (relative) => template.transform(root, {
+    summary: 'Snapshot ' + relative + ' expected "expected value" got "changed"',
+    evidence: [],
+  });
+  assert.equal(apply('../external.snap').applied, false);
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(external, path.join(root, 'linked.snap'));
+    assert.equal(apply('linked.snap').applied, false);
+  }
+  assert.equal(fs.readFileSync(external, 'utf8'), 'expected value');
+  const { auditFinalDiff } = require('../../src/bit/guardrails');
+  assert.equal(auditFinalDiff({ diffText: 'new file mode 120000', filesChanged: ['link'] }).ok, false);
 });
