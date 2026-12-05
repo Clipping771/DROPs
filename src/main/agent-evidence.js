@@ -333,7 +333,7 @@ function buildExecutionLedger(data = {}) {
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) lines.push('Ready tasks: ' + ready.join(', '));
   }
-  if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}).`);
+  if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
   if (Array.isArray(data.gateDecisions) && data.gateDecisions.length) {
     lines.push('Cross-model gate decisions:\n' + data.gateDecisions.slice(-5).map((g) =>
       `- worker=${g.workerModel} (${g.workerFamily}), critic=${g.criticModel || 'none'} (${g.criticFamily || 'none'}), mode=${g.mode}, verdict=${g.verdict}`

@@ -1878,9 +1878,12 @@ function onEvent(ev) {
       tm.type = 'button'; tm.title = 'View changed files';
       tm.onclick = () => Panels.switchTab?.('changes');
       card.append(rt, ct, tm);
-      if (ev.criticModel) {
-        const label = ev.criticMode === 'same-family' ? `Checked by ${ev.criticModel} (same-family)` : `Checked by ${ev.criticModel}`;
-        const gk = h('span', `verify-pill-item ${ev.gateVerdict === 'unavailable' ? 'warn' : 'ok'}`, ev.gateVerdict === 'unavailable' ? 'Independent check unavailable' : label);
+      if (ev.criticModel || ev.criticMode === 'unavailable' || ev.gateVerdict === 'unavailable') {
+        const isUnavail = !ev.criticModel || ev.criticMode === 'unavailable' || ev.gateVerdict === 'unavailable';
+        const label = isUnavail
+          ? 'Independent check unavailable'
+          : (ev.criticMode === 'same-family' ? `Checked by ${ev.criticModel} (same-family)` : `Checked by ${ev.criticModel}`);
+        const gk = h('span', `verify-pill-item ${isUnavail ? 'warn' : 'ok'}`, label);
         card.append(gk);
       }
       place(v, card);

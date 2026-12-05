@@ -530,7 +530,7 @@ test('budget-model P2: criticModelFor routes budget/local workers to stronger cr
   const providers = require('../src/main/providers');
   const critic = providers.criticModelFor('ollama:qwen3:8b', { hasAnthropic: true, hasGemini: true });
   assert.notEqual(critic, 'ollama:qwen3:8b');
-  assert.equal(providers.providerOf(critic), 'anthropic');
+  assert.ok(['anthropic', 'gemini'].includes(providers.providerOf(critic)));
   assert.equal(providers.criticModelFor('ollama:qwen3:8b', { ollamaEnabled: true }), 'ollama:qwen3:8b');
   const frontierCritic = providers.criticModelFor('claude-opus-5-5', { hasAnthropic: true, hasGemini: true });
   assert.notEqual(providers.familyOf(frontierCritic), 'anthropic');
@@ -769,6 +769,8 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
   assert.equal(agreed.data.gateDecisions[0].verdict, 'done');
   assert.equal(agreed.data.gateDecisions[0].mode, 'cross-family');
   assert.match(agreed.ledger, /Cross-model gate decisions:/);
+  // Lower-cost tiebreak picks gemini-4-hydrogen over claude-opus-5-5 for openai:gpt-5
+  assert.equal(providers.criticSelectionFor('openai:gpt-5', { hasAnthropic: true, hasGemini: true }).model, 'gemini-4-hydrogen');
 
   // 2. Critic disagrees once then agrees -> agent sent back then proceeds
   const retried = await makeRun({ criticResponses: ['{"done": false, "remaining": ["Add edge test"]}', '{"done": true, "remaining": []}'] });

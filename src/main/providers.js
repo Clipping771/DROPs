@@ -302,7 +302,7 @@ const criticSelectionFor = (workerModel, settings = {}) => {
   pool.sort((a, b) => {
     const aDiff = a.family !== wFam ? 1 : 0;
     const bDiff = b.family !== wFam ? 1 : 0;
-    return (bDiff - aDiff) || (b.tier - a.tier) || (b.cost - a.cost);
+    return (bDiff - aDiff) || (b.tier - a.tier) || (a.cost - b.cost);
   });
   const picked = pool[0];
   return {

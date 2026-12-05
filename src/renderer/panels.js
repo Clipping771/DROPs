@@ -2288,7 +2288,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const box = $('#planBody');
     const v = currentView();
     const todos = v?.data.todos || [];
-    const sig = JSON.stringify([v?.id, v?.data.plan?.goal, v?.data.specApproved, todos, v?.data.usage,
+    const sig = JSON.stringify([v?.id, v?.data.plan?.goal, v?.data.plan?.warning, v?.data.specApproved, todos, v?.data.usage,
       Object.entries(v?.data.changes || {}).map(([path, change]) => [path, change.added, change.removed]),
       v?.data.requirements, v?.busy, v?.workLabel, v?.waiting?.size, v?.lastTurnIndex, v?.data.turns?.length,
       v && [...v.procs.values()].map(({ id, running }) => [id, running])]);

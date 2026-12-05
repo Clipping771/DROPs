@@ -885,6 +885,7 @@ window.SettingsUI = (() => {
         catch (e) { showTab('agent'); $('#hooksErr', m).className = 'err-text'; $('#hooksErr', m).textContent = 'Invalid Hooks JSON: ' + e.message; return; }
       }
       const num = (id, d, min = 0) => Math.max(min, Number($(id, m).value) || d);
+      /** @type {Record<string, any>} */
       const patch = {
         theme,
         providerTimeouts, toolTimeoutSeconds: Number($('#setToolTimeoutSeconds', m).value),
@@ -892,9 +893,6 @@ window.SettingsUI = (() => {
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
         autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'),
-        ...(typeof s.crossModelGate === 'boolean' || T.crossModelGate.classList.contains('on') !== gateDefaultOn
-          ? { crossModelGate: T.crossModelGate.classList.contains('on') }
-          : {}),
         computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
@@ -915,6 +913,9 @@ window.SettingsUI = (() => {
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
       };
+      if (typeof s.crossModelGate === 'boolean' || T.crossModelGate.classList.contains('on') !== gateDefaultOn) {
+        patch.crossModelGate = T.crossModelGate.classList.contains('on');
+      }
       const provKeys = {};
       for (const [pid, inp] of Object.entries(provInputs)) { const k = inp?.value.trim(); if (k) provKeys[pid] = k; }
       if (Object.keys(provKeys).length) patch.providerKeys = provKeys;

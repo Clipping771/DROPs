@@ -516,6 +516,11 @@ test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verif
     const verifyRes = await agent.runTaskAcceptance(verifyTask, ctx, { editedFiles: new Set() });
     assert.equal(verifyRes.passed, true);
     assert.ok(verifyTask.evidence);
+
+    const noAccTask = { id: 't-no-acc' };
+    const noAccRes = await agent.runTaskAcceptance(noAccTask, ctx, { editedFiles: new Set() });
+    assert.equal(noAccRes.passed, false);
+    assert.match(noAccRes.output, /No acceptance check/);
   } finally {
     await agent.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -622,7 +627,7 @@ test('Phase 2: failing task retries once, never marks completed, triggers re-pla
             files: ['a.js'],
             steps: [
               { id: 'ok-step', content: 'Passes', dependsOn: [], files: ['a.js'], acceptance: 'node -e "process.exit(0)"' },
-              { id: 'bad-step', content: 'Always fails', dependsOn: ['ok-step'], files: ['a.js'], acceptance: 'node -e "process.exit(1)"' },
+              { id: 'bad-step', content: `Always fails ${leadTurn}`, dependsOn: ['ok-step'], files: ['a.js'], acceptance: 'node -e "process.exit(1)"' },
             ],
             verification: 'node -e "process.exit(0)"',
           },
@@ -663,6 +668,7 @@ test('Phase 3: plan and task statuses survive compaction ledger and app restart'
   const sessionData = cli.initSessionData({ project: dir, mode: 'yolo' });
   sessionData.plan = {
     goal: 'Persist DAG',
+    warning: 'Plan fell back to sequential steps: cycle',
     tasks: [
       { id: 't1', content: 'Done task', status: 'completed', dependsOn: [], evidence: 'tests passed' },
       { id: 't2', content: 'Interrupted task', status: 'in_progress', dependsOn: ['t1'] },
@@ -675,6 +681,7 @@ test('Phase 3: plan and task statuses survive compaction ledger and app restart'
   assert.match(ledger, /completed=1, in_progress=1, pending=0, blocked=1, failed=0/);
   assert.match(ledger, /evidence: tests passed/);
   assert.match(ledger, /blocked: missing env/);
+  assert.match(ledger, /warning: Plan fell back to sequential steps: cycle/);
 
   // Simulate app restart via JSON round-trip and a fresh AgentSession
   const reloaded = JSON.parse(JSON.stringify(sessionData));
@@ -799,6 +806,9 @@ test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG schedule
     };
     data.todos = data.plan.tasks.map((t) => ({ ...t }));
     data.specApproved = { updated: data.plan.updated };
+    data.specApprovedHash = require('node:crypto').createHash('sha256').update(JSON.stringify({
+      goal: data.plan.goal, architecture: '', files: [], steps: [], verification: '', tasks: data.plan.tasks,
+    })).digest('hex');
     data.mode = 'code';
     await agent.send('Proceed with the approved plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
     assert.equal(workerCalls, 1);

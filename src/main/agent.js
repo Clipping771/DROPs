@@ -852,6 +852,7 @@ class AgentSession {
     run.category = providers.inferTaskCategory(text);
     run.initialTier = providers.initialTier(text);
     run.fusion = opts.model === 'fusion' || !!(opts.model === 'auto' && (s.fusionRouting || s.autoProvider === 'fusion' || (Array.isArray(s.fusionModels) && s.fusionModels.length > 0)));
+    this._activeRunState = run;
     run.auto = opts.model === 'auto' || opts.model === 'fusion';
     run.triedModels = new Set();
     run.escalatedCrossFamily = false;
@@ -1197,6 +1198,7 @@ class AgentSession {
                   criticModel: null, criticFamily: null, mode: 'unavailable', verdict: 'skipped', remaining: [],
                 };
                 this.data.gateDecisions.push(entry);
+                if (this.data.gateDecisions.length > 20) this.data.gateDecisions = this.data.gateDecisions.slice(-20);
                 run.gateDecision = entry;
                 this.emit('notice', { message: 'Cross-model gate skipped: work was not independently checked (no second model configured).' });
                 this.emit('gate-verdict', entry);
@@ -1216,6 +1218,7 @@ class AgentSession {
                     verdict: 'unavailable', remaining: [],
                   };
                   this.data.gateDecisions.push(entry);
+                  if (this.data.gateDecisions.length > 20) this.data.gateDecisions = this.data.gateDecisions.slice(-20);
                   run.gateDecision = entry;
                   this.emit('notice', { message: `Completion audit unavailable (${sel.model}); independent check did not run.` });
                   this.emit('gate-verdict', entry);
@@ -1227,6 +1230,7 @@ class AgentSession {
                     verdict: verdict.done ? 'done' : 'not_done', remaining: verdict.remaining || [],
                   };
                   this.data.gateDecisions.push(entry);
+                  if (this.data.gateDecisions.length > 20) this.data.gateDecisions = this.data.gateDecisions.slice(-20);
                   run.gateDecision = entry;
                   if (verdict.done && workerFailed) {
                     entry.verdict = 'escalated';
@@ -1405,7 +1409,7 @@ class AgentSession {
       if (this.deps.recordModelOutcome) this.deps.recordModelOutcome(outcome);
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
-      this.finish(opts, run);
+      this.finish(opts);
       const finalFingerprint = signal.aborted ? null : fingerprint?.();
       const strictMissing = strictVerification && (
         !verificationBaseline || !finalFingerprint ||
@@ -1424,7 +1428,7 @@ class AgentSession {
     } finally {
       if (!this._finishedTurn) {
         this._finishedTurn = true;
-        try { this.finish(opts, typeof run !== 'undefined' ? run : null); } catch {
+        try { this.finish(opts); } catch {
           this.busy = false;
           this.abort = null;
           this.emit('status', { busy: false });
@@ -1489,7 +1493,10 @@ class AgentSession {
         }
       }
     }
-    if (!acc) return { passed: true, output: 'No explicit acceptance check.' };
+    if (!acc) {
+      task.evidence = 'No acceptance check defined for task.';
+      return { passed: false, output: task.evidence };
+    }
     const reqMatch = acc.match(/^Run\s+check_requirement\s+for\s+([a-z0-9_-]+)$/i);
     if (reqMatch) {
       const reqId = reqMatch[1];
@@ -1555,7 +1562,9 @@ class AgentSession {
     }
   }
 
-  finish(opts, run = null) {
+  finish(opts) {
+    const run = this._activeRunState || null;
+    this._activeRunState = null;
     this._finishedTurn = true;
     if (this.steeringInRequest.length) {
       const unanswered = this.steeringInRequest.splice(0);
@@ -2014,6 +2023,9 @@ class AgentSession {
           if (prev?.status === 'completed') {
             t.status = 'completed';
             if (prev.evidence) t.evidence = prev.evidence;
+          } else if ((prev?.status === 'blocked' || prev?.status === 'failed') && prev.content === t.content && prev.acceptance === t.acceptance) {
+            t.status = prev.status;
+            if (prev.blocker) t.blocker = prev.blocker;
           }
         }
         plan.tasks = tasks;
