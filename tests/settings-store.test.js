@@ -107,4 +107,6 @@ test('crossModelGate and parallelPlanning settings validate booleans and persist
   const saved = store.getSettings();
   assert.equal(saved.crossModelGate, true);
   assert.equal(saved.parallelPlanning, false);
+  const uiSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-ui.js'), 'utf8');
+  assert.match(uiSrc, /defaultCrossModelGate\(s\)/);
 });

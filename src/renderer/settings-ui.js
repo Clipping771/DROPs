@@ -388,9 +388,27 @@ window.SettingsUI = (() => {
       t.onclick = () => { t.classList.toggle('on'); syncToggleA11y(t); };
       return t;
     };
+    const defaultCrossModelGate = (cfg) => {
+      const fams = new Set();
+      if (cfg.hasAnthropic) fams.add('anthropic');
+      if (cfg.hasGemini) fams.add('gemini');
+      for (const [pid, info] of Object.entries(cfg.providers || {})) {
+        if (info?.enabled || info?.hasKey) fams.add(pid);
+      }
+      if (Array.isArray(cfg.fusionModels)) {
+        for (const m of cfg.fusionModels) {
+          const s0 = String(m || '').toLowerCase();
+          if (s0.includes('claude') || s0.includes('haiku') || s0.includes('sonnet') || s0.includes('opus')) fams.add('anthropic');
+          else if (s0.includes('gemini')) fams.add('gemini');
+          else if (s0.includes(':')) fams.add(s0.split(':')[0]);
+        }
+      }
+      return fams.size >= 2;
+    };
+    const gateDefaultOn = defaultCrossModelGate(s);
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
-      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', s.crossModelGate === true), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
+      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
       ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
@@ -873,7 +891,11 @@ window.SettingsUI = (() => {
         shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
-        autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), crossModelGate: T.crossModelGate.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
+        autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'),
+        ...(typeof s.crossModelGate === 'boolean' || T.crossModelGate.classList.contains('on') !== gateDefaultOn
+          ? { crossModelGate: T.crossModelGate.classList.contains('on') }
+          : {}),
+        computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
         ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
