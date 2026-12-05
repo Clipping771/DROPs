@@ -1878,8 +1878,27 @@ function onEvent(ev) {
       tm.type = 'button'; tm.title = 'View changed files';
       tm.onclick = () => Panels.switchTab?.('changes');
       card.append(rt, ct, tm);
+      if (ev.criticModel) {
+        const label = ev.criticMode === 'same-family' ? `Checked by ${ev.criticModel} (same-family)` : `Checked by ${ev.criticModel}`;
+        const gk = h('span', `verify-pill-item ${ev.gateVerdict === 'unavailable' ? 'warn' : 'ok'}`, ev.gateVerdict === 'unavailable' ? 'Independent check unavailable' : label);
+        card.append(gk);
+      }
       place(v, card);
       autoScroll(v);
+      break;
+    }
+    case 'gate-verdict': {
+      if (ev.escalated) {
+        const box = h('div', 'gate-escalation-card');
+        box.innerHTML = `<div class="ge-head"><strong>Cross-Model Gate Escalation</strong></div>`
+          + `<div class="ge-cols"><div class="ge-col"><div class="ge-lbl">Worker</div><div class="ge-val"></div></div>`
+          + `<div class="ge-col"><div class="ge-lbl">Critic</div><div class="ge-val"></div></div></div>`;
+        const cols = box.querySelectorAll('.ge-val');
+        if (cols[0]) cols[0].textContent = ev.workerClaim || ev.workerModel || '';
+        if (cols[1]) cols[1].textContent = ev.criticFindings || ev.criticModel || '';
+        place(v, box);
+        autoScroll(v);
+      }
       break;
     }
     case 'usage':

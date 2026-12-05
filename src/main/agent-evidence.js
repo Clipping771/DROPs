@@ -211,7 +211,7 @@ function decomposePlan({ steps = [], requirements = [], verification = '' }) {
     return step && typeof step === 'object' && String(step.content ?? step.text ?? step.step ?? '').trim().length > 0;
   });
   const hasExplicitDeps = rawSteps.some((step) => step && typeof step === 'object' && Array.isArray(step.dependsOn));
-  /** @type {{ id: string, content: string, status: string, dependsOn: string[], acceptance?: string, files?: string[] }[]} */
+  /** @type {{ id: string, content: string, status: string, dependsOn: string[], acceptance?: string, files?: string[], evidence?: string, blocker?: string }[]} */
   const tasks = rawSteps.map((step, index) => {
     if (typeof step === 'string') {
       return {

@@ -97,3 +97,14 @@ test('desktop sessions and blobs have owner-only permissions', { skip: process.p
   assert.ok(fs.readdirSync(blobs).some((name) => name.endsWith('.txt')));
   for (const name of fs.readdirSync(blobs)) assert.equal(fs.statSync(path.join(blobs, name)).mode & 0o777, 0o600);
 });
+
+test('crossModelGate and parallelPlanning settings validate booleans and persist', () => {
+  const store = require('../src/main/store');
+  assert.equal(store.getSettings().parallelPlanning, true);
+  assert.throws(() => store.setSettings({ crossModelGate: 'yes' }), /must be a boolean/);
+  assert.throws(() => store.setSettings({ parallelPlanning: 1 }), /must be a boolean/);
+  store.setSettings({ crossModelGate: true, parallelPlanning: false });
+  const saved = store.getSettings();
+  assert.equal(saved.crossModelGate, true);
+  assert.equal(saved.parallelPlanning, false);
+});

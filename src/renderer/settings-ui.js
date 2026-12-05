@@ -143,6 +143,7 @@ window.SettingsUI = (() => {
             ${setItem('Keep running for scheduled tasks', 'With scheduled tasks, closing the window keeps DROPs in the tray so they still run. Quit from the tray icon.', tgl('setBackground'))}
             ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
             ${setItem('Independent QA agent', 'When a task names SPEC.md, a separate QA call writes browser or HTTP checks from the spec alone before coding starts.', tgl('setQaAgent'))}
+            ${setItem('Cross-model gate', 'Reviews completed edits with a model from a different family before finishing (defaults on when 2+ families are configured).', tgl('setCrossModelGate'))}
             ${setItem('Auto-compact context at (tokens)', 'Older turns are summarised past this size. Lower is cheaper; higher keeps more detail.', '<input class="input num" type="number" id="setCompact" min="20000" step="10000">')}
             ${setItem('Maximum steps per request', 'Safety limit on agent iterations for one message.', '<input class="input num" type="number" id="setSteps" min="10" step="10">')}
             ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
@@ -150,6 +151,7 @@ window.SettingsUI = (() => {
           </div>
           <div class="set-card"><div class="set-sub">Automation & Autonomy</div>
             ${setItem('Spec-First workflow', 'Require a saved implementation plan & approval before editing files.', tgl('setSpecFirst'))}
+            ${setItem('Parallel plan execution', 'Runs independent planned steps with disjoint files in parallel (up to 3 at once).', tgl('setParallelPlanning'))}
             ${setItem('Autonomous mode', 'Raise the default step budget for longer tasks. Uses the selected permission profile.', tgl('setAutonomous'))}
             ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
             ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
@@ -388,9 +390,9 @@ window.SettingsUI = (() => {
     };
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
-      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
+      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', s.crossModelGate === true), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
       ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
-      specFirst: tog('#setSpecFirst', s.specFirst), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
+      specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
     const toggleAutonomous = T.autonomous.onclick;
     T.autonomous.onclick = (event) => {
@@ -871,11 +873,12 @@ window.SettingsUI = (() => {
         shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
-        autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
+        autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'), crossModelGate: T.crossModelGate.classList.contains('on'), computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
         ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
         specFirst: $('#setSpecFirst', m).classList.contains('on'),
+        parallelPlanning: T.parallelPlanning.classList.contains('on'),
         autonomousMode: T.autonomous.classList.contains('on'),
         predictEnabled: $('#setPredictLevel', m).value !== 'off',
         predictLevel: $('#setPredictLevel', m).value === 'off' ? 'L1' : $('#setPredictLevel', m).value,

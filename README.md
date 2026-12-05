@@ -35,6 +35,7 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 | Loops | **Loop guard** catches identical repeats *and* repeated failures with varied arguments (same file, same command family). Real progress resets it. |
 | Long sessions lose track | Auto-compaction into a structured handoff. Full history stays visible. |
 | Context bloat | Parallel **sub-agents** with their own context. |
+| Blind spots & linear plans | **Plan DAG scheduler** (executes dependency-aware plans, runs disjoint-file steps in parallel, verifies per-task acceptance, retries/re-plans on failure; toggle via **Parallel plan execution** in Settings) and **Cross-model gate** (checks edited work with a different model family before finishing, capped at 8,000 input tokens, showing `Checked by <critic model>`; toggle via **Cross-model gate** in Settings). |
 
 ## Safety
 - **Desktop permission profiles** offer Read only for inspection, Sandbox for Docker-isolated commands with standard approvals, Auto review for automatic approval of standard verification inside Docker, and Full auto for routine work with confirmation on sensitive actions. Sandbox and Auto review require Docker and disable container network access. Risky commands are declined by Auto review. Legacy sessions keep their saved permissions.

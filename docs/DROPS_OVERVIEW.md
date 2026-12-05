@@ -341,7 +341,12 @@ Free-tier runs mix models as quotas run out, so they are not single-model measur
 | **Screenshots for text-only models** | When the model in use cannot read images (DeepSeek, local Qwen and similar), a Gemini vision model describes each screenshot (layout, visible text, anything broken) and the description goes to the model instead. |
 | **Chat interface** | Sidebar status per session, a live line while the agent works, Enter steers and Ctrl+Enter queues during a task, Send now, Claude-style task list, background tasks, chapters with a table of contents in the title bar, a live browser pane, split view (Ctrl+\\), icon tabs in the right panel. |
 
-## 15. Known limits (short)
+## 15. Planning Engine & Cross-Model Gate
+
+- **Plan Panel & DAG Scheduler**: When the agent saves a structured plan (`save_plan` with `id`, `dependsOn`, `acceptance`, and `files`), DROPs validates the task graph (up to 40 tasks, 6 levels deep; invalid graphs trigger up to 2 repair attempts or fall back to sequential steps with a warning). Ready tasks execute in dependency order, running up to 3 independent tasks in parallel only when their target files are disjoint and they do not run shared-state shell commands. Each task completes only when its `acceptance` check passes (with `verify-plan` running `verify.js`). Failed tasks retry once, then mark `blocked` and trigger up to 2 re-plans before escalating. Turn off parallel execution anytime in **Settings → Parallel plan execution**.
+- **Cross-Model Gate**: When enabled (`crossModelGate`, on by default whenever 2+ model families are configured), completion audits and QA checks use a model from a **different family** than the worker (e.g., Claude worker → Gemini/GPT critic), falling back to a labelled same-family check if only one family is configured, or skipping with a notice if no second model exists. The gate caps critic input at 8,000 tokens (tracked in session usage), retries once on parse/network error, escalates side-by-side if the worker and critic disagree twice or contradict verification, and displays `Checked by <critic model>` on completion. Turn it off in **Settings → Cross-model gate**.
+
+## 16. Known limits (short)
 
 - **Quality depends on the model.** Small free models vary a lot from run to run.
 - **Still missing:**

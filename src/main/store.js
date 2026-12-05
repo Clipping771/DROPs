@@ -73,6 +73,7 @@ const DEFAULTS = {
   sandboxNetwork: true,
   autonomousMode: false,
   specFirst: false,
+  parallelPlanning: true,
   predictEnabled: true,
   predictLevel: 'L1',
   predictBudgetRatio: 0.20,
@@ -519,6 +520,8 @@ const SETTABLE_KEYS = new Set([
   ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
   'scheduleAnswerMinutes',
   'completionAudit',
+  'crossModelGate',
+  'parallelPlanning',
   'uiCheck',
   'crossFileGuard',
   'specPlan',
@@ -564,7 +567,7 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       ...rest
     } = patch || {};
     if (!internal) delete rest.trustedSkillHashes;
-    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
+    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
     for (const [k, v] of Object.entries(rest)) {
       const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
       if (!allowed) {
