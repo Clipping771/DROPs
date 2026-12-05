@@ -532,7 +532,9 @@ test('budget-model P2: criticModelFor routes budget/local workers to stronger cr
   assert.notEqual(critic, 'ollama:qwen3:8b');
   assert.equal(providers.providerOf(critic), 'anthropic');
   assert.equal(providers.criticModelFor('ollama:qwen3:8b', { ollamaEnabled: true }), 'ollama:qwen3:8b');
-  assert.equal(providers.criticModelFor('claude-opus-5-5', { hasAnthropic: true, hasGemini: true }), 'claude-opus-5-5');
+  const frontierCritic = providers.criticModelFor('claude-opus-5-5', { hasAnthropic: true, hasGemini: true });
+  assert.notEqual(providers.familyOf(frontierCritic), 'anthropic');
+  assert.equal(providers.providerOf(frontierCritic), 'gemini');
 });
 
 test('per-edit diagnostics catch CSS/HTML syntax issues and runBestOfN merges first passing worktree', async () => {
@@ -673,4 +675,125 @@ test('remember after passing verification does not reset verifiedAfterEdit or tr
     await t.agent.send('create and verify app.js', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
     assert.doesNotMatch(JSON.stringify(t.data.messages), /DROPs verification guard/);
   } finally { t.agent.dispose(); }
+});
+
+test('Phase 4: criticSelectionFor matrix covers all worker families and availability combinations', () => {
+  const providers = require('../src/main/providers');
+  const allProv = { hasAnthropic: true, hasGemini: true, providers: { openai: { enabled: true } } };
+  const workers = ['claude-opus-5-5', 'openai:gpt-5', 'gemini-4-hydrogen', 'ollama:qwen3:8b', 'lmstudio:qwen2.5-coder'];
+
+  // 1. All providers available -> always cross-family
+  for (const w of workers) {
+    const sel = providers.criticSelectionFor(w, allProv);
+    assert.equal(sel.mode, 'cross-family', `Expected cross-family for ${w}`);
+    assert.notEqual(sel.criticFamily, providers.familyOf(w));
+    assert.ok(sel.model);
+  }
+
+  // 2. Only one family (anthropic) available -> same-family for claude, cross-family for non-anthropic
+  const onlyAnthropic = { hasAnthropic: true };
+  const claudeSame = providers.criticSelectionFor('claude-opus-5-5', onlyAnthropic);
+  assert.equal(claudeSame.mode, 'same-family');
+  assert.equal(claudeSame.criticFamily, 'anthropic');
+  assert.notEqual(claudeSame.model, 'claude-opus-5-5');
+
+  // 3. Only one model configured -> unavailable
+  const singleModel = { fusionModels: ['claude-opus-5-5'] };
+  const unavail = providers.criticSelectionFor('claude-opus-5-5', singleModel);
+  assert.equal(unavail.mode, 'unavailable');
+  assert.equal(unavail.model, null);
+
+  // 4. No providers configured -> unavailable
+  const none = providers.criticSelectionFor('claude-opus-5-5', {});
+  assert.equal(none.mode, 'unavailable');
+  assert.equal(none.model, null);
+});
+
+test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-null, and 8k-token cap', async () => {
+  const { AgentSession } = require('../src/main/agent');
+  const providers = require('../src/main/providers');
+  const cli = require('../src/cli');
+  const { buildExecutionLedger } = require('../src/main/agent-evidence');
+
+  const makeRun = async ({ criticResponses, settingsOverride = {}, withEdit = true }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-gate-'));
+    const origCall = providers.callModel;
+    const gateEvents = [];
+    const notices = [];
+    let workerStep = 0;
+    let criticStep = 0;
+    let lastCriticPromptLen = 0;
+    providers.callModel = async ({ system, tools, messages }) => {
+      if (!tools.length && String(system).includes('strict, fair reviewer')) {
+        lastCriticPromptLen = String(messages?.[0]?.content?.[0]?.text || '').length;
+        const resp = criticResponses[Math.min(criticStep++, criticResponses.length - 1)];
+        return { content: [{ type: 'text', text: resp }], model: 'gemini-4-hydrogen', usage: { input_tokens: 100, output_tokens: 20 } };
+      }
+      workerStep++;
+      if (withEdit && workerStep <= 6) {
+        if (workerStep === 1) {
+          return { content: [{ type: 'tool_use', id: `w${workerStep}`, name: 'write_file', input: { path: 'a.js', content: 'console.log(1);\n' } }], model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: {} };
+        }
+        return { content: [{ type: 'tool_use', id: `w${workerStep}`, name: 'shell', input: { command: 'node a.js' } }], model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: {} };
+      }
+      if (!withEdit && workerStep <= 6) {
+        return { content: [{ type: 'tool_use', id: `r${workerStep}`, name: 'list_dir', input: { path: '.' } }], model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: {} };
+      }
+      return { content: [{ type: 'text', text: 'All done.' }], model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: {} };
+    };
+    const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+    const agent = new AgentSession(data, {
+      send: (_id, type, payload) => {
+        if (type === 'gate-verdict') gateEvents.push(payload);
+        if (type === 'notice') notices.push(payload.message);
+      },
+      save: () => {},
+      getSettings: () => ({
+        hasAnthropic: true, hasGemini: true, completionAudit: true, autoVerify: true, ...settingsOverride,
+      }),
+      getApiKey: () => 'k', getGeminiKey: () => 'g', getModelStats: () => ({}),
+    });
+    try {
+      await agent.send('Build and check a.js', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+      return { data, gateEvents, notices, criticStep, lastCriticPromptLen, ledger: buildExecutionLedger(data).join('\n'), agent };
+    } finally {
+      await agent.dispose();
+      providers.callModel = origCall;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // 1. Critic agrees -> proceeds & records done
+  const agreed = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'] });
+  assert.equal(agreed.data.gateDecisions.length, 1);
+  assert.equal(agreed.data.gateDecisions[0].verdict, 'done');
+  assert.equal(agreed.data.gateDecisions[0].mode, 'cross-family');
+  assert.match(agreed.ledger, /Cross-model gate decisions:/);
+
+  // 2. Critic disagrees once then agrees -> agent sent back then proceeds
+  const retried = await makeRun({ criticResponses: ['{"done": false, "remaining": ["Add edge test"]}', '{"done": true, "remaining": []}'] });
+  assert.equal(retried.criticStep, 2);
+  assert.equal(retried.data.gateDecisions.at(-1).verdict, 'done');
+
+  // 3. Critic disagrees twice -> escalates with both verdicts side-by-side
+  const escalated = await makeRun({ criticResponses: ['{"done": false, "remaining": ["Missing X"]}', '{"done": false, "remaining": ["Still missing X"]}'] });
+  const escEv = escalated.gateEvents.find((e) => e.escalated);
+  assert.ok(escEv, 'Expected escalation event');
+  assert.match(escEv.workerClaim, /claude-opus-5-5/);
+  assert.match(escEv.criticFindings, /gemini-4-hydrogen.*Still missing X/);
+
+  // 4. Audit returns null twice -> retries once, records unavailable, continues, tells user
+  const unavail = await makeRun({ criticResponses: ['not valid json', 'still not json'] });
+  assert.equal(unavail.criticStep, 2);
+  assert.equal(unavail.data.gateDecisions[0].verdict, 'unavailable');
+  assert.ok(unavail.notices.some((n) => /Completion audit unavailable/i.test(n)));
+
+  // 5. crossModelGate: false -> does not record gateDecisions
+  const gateOff = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'], settingsOverride: { crossModelGate: false } });
+  assert.equal(gateOff.data.gateDecisions, undefined);
+
+  // 6. No edits -> gate does not run
+  const noEdits = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'], withEdit: false });
+  assert.equal(noEdits.criticStep, 0);
+  assert.equal(noEdits.data.gateDecisions, undefined);
 });

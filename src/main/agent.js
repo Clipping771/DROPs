@@ -383,15 +383,19 @@ class AgentSession {
         }
       };
       walk(root, 0);
-      const plan = (this.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n');
-      const prompt = [
-        `# Task given to the coding agent\n${String(task).slice(0, 6000)}`,
-        docs.length ? `# Documents the task refers to\n${docs.join('\n\n')}` : '',
-        `# Source files in the project now (line counts)\n${files.join('\n') || '(none)'}`,
+      const plan = (this.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n').slice(0, 4000);
+      const filesText = (files.join('\n') || '(none)').slice(0, 8000);
+      const docsText = docs.join('\n\n').slice(0, 8000);
+      let prompt = [
+        `# Task given to the coding agent\n${String(task).slice(0, 4000)}`,
+        docsText ? `# Documents the task refers to\n${docsText}` : '',
+        `# Source files in the project now (line counts)\n${filesText}`,
         plan ? `# The agent's plan\n${plan}` : '',
         `# The agent's final answer\n${String(finalAnswer).slice(0, 4000)}`,
         `Is the WHOLE task finished? Judge strictly from the task and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).`,
       ].filter(Boolean).join('\n\n');
+      // Per-gate 8,000-token input cap (~32,000 chars)
+      if (prompt.length > 32000) prompt = prompt.slice(0, 32000);
       const res = await this.requestModel('Completion check', {
         model, system: 'You are a strict, fair reviewer of a coding agent\'s work. You reply with JSON only.',
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
@@ -1127,10 +1131,13 @@ class AgentSession {
               msg = `[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`;
               this.emit('notice', { message: 'Verification guard: task plan has unfinished items; sending the agent back to finish or update the plan.' });
             }
-            // Completion audit: an independent reviewer call judges whether the whole task is done,
-            // from the task, the project's files and the final answer — not from the agent's wording.
-            if (!msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
-              && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)))) {
+            // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
+            const gateOn = typeof s.crossModelGate === 'boolean'
+              ? s.crossModelGate
+              : new Set(providers.fusionPool(s).map((c) => c.family)).size >= 2;
+            const auditEligible = !msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
+              && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)));
+            if (auditEligible && !gateOn) {
               run.audits = (run.audits || 0) + 1;
               const verdict = await this.auditCompletion(text, replyText, providers.criticModelFor(opts.model, s), signal);
               signal.throwIfAborted();
@@ -1138,6 +1145,71 @@ class AgentSession {
                 msg = `[DROPs completion audit] An independent review of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
                 this.emit('notice', { message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
                 this.autoLesson('Before the final answer, compare the finished work against every requirement in the task; partial work or placeholder pages are not done.', 'completion-audit');
+              }
+            } else if (auditEligible && gateOn) {
+              const sel = providers.criticSelectionFor(opts.model, s);
+              this.data.gateDecisions ||= [];
+              if (sel.mode === 'unavailable' || !sel.model) {
+                const entry = {
+                  at: Date.now(), workerModel: opts.model, workerFamily: sel.workerFamily,
+                  criticModel: null, criticFamily: null, mode: 'unavailable', verdict: 'skipped', remaining: [],
+                };
+                this.data.gateDecisions.push(entry);
+                this.emit('notice', { message: 'Cross-model gate skipped: work was not independently checked (no second model configured).' });
+                this.emit('gate-verdict', entry);
+              } else {
+                run.audits = (run.audits || 0) + 1;
+                let verdict = await this.auditCompletion(text, replyText, sel.model, signal);
+                signal.throwIfAborted();
+                if (!verdict) {
+                  // Retry once on error or bad JSON
+                  verdict = await this.auditCompletion(text, replyText, sel.model, signal);
+                  signal.throwIfAborted();
+                }
+                if (!verdict) {
+                  const entry = {
+                    at: Date.now(), workerModel: opts.model, workerFamily: sel.workerFamily,
+                    criticModel: sel.model, criticFamily: sel.criticFamily, mode: sel.mode,
+                    verdict: 'unavailable', remaining: [],
+                  };
+                  this.data.gateDecisions.push(entry);
+                  this.emit('notice', { message: `Completion audit unavailable (${sel.model}); independent check did not run.` });
+                  this.emit('gate-verdict', entry);
+                } else {
+                  const workerFailed = run.lastVerify === 'fail' || run.diagErrors.size > 0;
+                  const entry = {
+                    at: Date.now(), workerModel: opts.model, workerFamily: sel.workerFamily,
+                    criticModel: sel.model, criticFamily: sel.criticFamily, mode: sel.mode,
+                    verdict: verdict.done ? 'done' : 'not_done', remaining: verdict.remaining || [],
+                  };
+                  this.data.gateDecisions.push(entry);
+                  if (verdict.done && workerFailed) {
+                    const workerClaim = run.lastVerify === 'fail' ? 'Verification failed' : `Diagnostic errors in ${[...run.diagErrors.keys()].join(', ')}`;
+                    const escPayload = {
+                      ...entry, escalated: true,
+                      workerClaim: `${opts.model}: ${workerClaim}`,
+                      criticFindings: `${sel.model}: Critic reported done, contradicting worker verification.`,
+                    };
+                    this.emit('gate-verdict', escPayload);
+                    this.emit('notice', { message: `Cross-model gate escalated: ${escPayload.workerClaim} vs ${escPayload.criticFindings}` });
+                    break;
+                  } else if (!verdict.done && verdict.remaining.length && run.audits >= 2) {
+                    const escPayload = {
+                      ...entry, escalated: true,
+                      workerClaim: `${opts.model}: Claimed task complete — ${String(replyText || '').slice(0, 180)}`,
+                      criticFindings: `${sel.model}: ${verdict.remaining.join('; ')}`,
+                    };
+                    this.emit('gate-verdict', escPayload);
+                    this.emit('notice', { message: `Cross-model gate escalated after 2 audits: ${opts.model} claimed done, ${sel.model} found ${verdict.remaining.length} remaining item(s).` });
+                    break;
+                  } else if (!verdict.done && verdict.remaining.length) {
+                    msg = `[DROPs completion audit (${sel.mode}: ${sel.model})] An independent review of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
+                    this.emit('notice', { message: `Completion audit (${sel.model}): ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
+                    this.autoLesson('Before the final answer, compare the finished work against every requirement in the task; partial work or placeholder pages are not done.', 'completion-audit');
+                  } else {
+                    this.emit('gate-verdict', entry);
+                  }
+                }
               }
             }
             if (msg) {
@@ -1463,12 +1535,16 @@ class AgentSession {
             testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
             redTeamScore: rt.score,
           });
+          const lastGate = Array.isArray(this.data.gateDecisions) ? this.data.gateDecisions.at(-1) : null;
           this.emit('verify-scorecard', {
             redTeamScore: rt.score,
             redTeamFindings: rt.findings.length,
             contractViolations: cRes.violations.length,
             changedCount: changedFiles.length,
             snapshotId: snap?.id || '',
+            criticModel: lastGate?.criticModel || null,
+            criticMode: lastGate?.mode || null,
+            gateVerdict: lastGate?.verdict || null,
           });
         }
       } catch { /* timeline snapshot is best-effort */ }

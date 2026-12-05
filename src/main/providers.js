@@ -288,21 +288,34 @@ const cheapModelFor = (model, settings = {}) => {
   if (prov === 'ollama' && model !== 'auto') return model;
   return TIERS[prov] ? TIERS[prov][0] : model;
 };
-/** Picks a stronger or cross-family critic/QA model when the worker is a budget/local model. */
-const criticModelFor = (workerModel, settings = {}) => {
+/**
+ * Selects the best critic/QA model for a given worker model.
+ * Prefers the strongest available model from a DIFFERENT family (cross-family),
+ * falling back to same-family if only one family is configured, or unavailable if no second model exists.
+ */
+const criticSelectionFor = (workerModel, settings = {}) => {
   const wFam = familyOf(workerModel);
-  const wCost = unitCost(workerModel);
-  const isBudget = providerOf(workerModel) === 'ollama' || String(workerModel || '').startsWith('lmstudio:') || wCost <= 1.5;
-  if (!isBudget) return workerModel;
   const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model) !== 'ollama');
-  if (!pool.length) return workerModel;
+  if (!pool.length) {
+    return { model: null, workerModel, workerFamily: wFam, criticFamily: null, mode: 'unavailable' };
+  }
   pool.sort((a, b) => {
     const aDiff = a.family !== wFam ? 1 : 0;
     const bDiff = b.family !== wFam ? 1 : 0;
-    return (b.tier - a.tier) || (bDiff - aDiff) || (b.cost - a.cost);
+    return (bDiff - aDiff) || (b.tier - a.tier) || (b.cost - a.cost);
   });
-  return pool[0].model;
+  const picked = pool[0];
+  return {
+    model: picked.model,
+    workerModel,
+    workerFamily: wFam,
+    criticFamily: picked.family,
+    mode: picked.family !== wFam ? 'cross-family' : 'same-family',
+  };
 };
+
+/** Picks a cross-family critic/QA model for any worker (frontier or budget) when available. */
+const criticModelFor = (workerModel, settings = {}) => criticSelectionFor(workerModel, settings).model || workerModel;
 const contextWindow = (model, settings = {}) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
@@ -753,4 +766,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
