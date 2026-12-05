@@ -4,13 +4,14 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 
 function isGitRepo(rootDir) {
   return fs.existsSync(path.join(rootDir, '.git'));
 }
 
 function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 /**
@@ -28,13 +29,55 @@ function createWorktree(rootDir, branchName, worktreeDir) {
 }
 
 /**
+ * Stage the installed dependencies for an unchanged checkout. Copy-on-write is used where the
+ * filesystem supports it. Tests can write caches or reinstall without mutating the host install.
+ */
+async function prepareWorktreeDependencies(rootDir, worktreeDir) {
+  const source = path.join(rootDir, 'node_modules');
+  const target = path.join(worktreeDir, 'node_modules');
+  const targetStat = await fs.promises.lstat(target).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (targetStat?.isSymbolicLink()) throw new Error('Bit cannot verify with a linked worktree node_modules directory.');
+  if (targetStat || !fs.existsSync(source)) return;
+  const manifests = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+  for (const manifest of manifests) {
+    const read = (dir) => fs.promises.readFile(path.join(dir, manifest)).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    const [host, checkout] = await Promise.all([read(rootDir), read(worktreeDir)]);
+    if (host === null && checkout === null) continue;
+    const matches = host && checkout && (host.equals(checkout) ||
+      (manifest !== 'bun.lockb' && host.toString('utf8').replace(/\r\n/g, '\n') === checkout.toString('utf8').replace(/\r\n/g, '\n')));
+    if (!matches) {
+      throw new Error('Installed dependencies do not match the Bit worktree manifests.');
+    }
+  }
+  const installed = await fs.promises.realpath(source);
+  await fs.promises.cp(installed, target, {
+    recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
+    filter: async (entry, destination) => {
+      if (!(await fs.promises.lstat(entry)).isSymbolicLink()) return true;
+      const link = await fs.promises.readlink(entry);
+      const relative = path.relative(worktreeDir, path.resolve(path.dirname(destination), link));
+      if (path.isAbsolute(link) || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+        throw new Error(`Bit cannot isolate the dependency link ${path.relative(installed, entry)}.`);
+      }
+      return true;
+    },
+  });
+}
+
+/**
  * Independently read modified/untracked files inside a worktree.
  * @param {string} worktreeDir
  * @returns {string[]}
  */
 function readWorktreeChangedFiles(worktreeDir) {
   const out = execFileSync('git', ['status', '--porcelain', '--no-renames', '--untracked-files=all', '-z'], {
-    cwd: worktreeDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: worktreeDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   return out.split('\0').filter(Boolean).map((line) => line.slice(3));
 }
@@ -139,7 +182,7 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
   for (const record of registered.split('\0\0')) {
     const [worktree, ...fields] = record.split('\0');
     if (!worktree.startsWith('worktree ') || fields.some((field) => /^locked(?: |$)/.test(field))) continue;
-    const abs = worktree.slice('worktree '.length);
+    const abs = path.normalize(worktree.slice('worktree '.length));
     const name = path.basename(abs);
     const branch = `${branchPrefix}${name}`;
     if (!fields.includes(`branch refs/heads/${branch}`)) continue;
@@ -150,7 +193,8 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
     }
     // path.relative uses case-insensitive path comparison on Windows. Git and realpath can
     // report different casing and separators for the same registered path.
-    if (path.relative(owner, path.dirname(real)) !== '' || path.relative(root, real) === '') continue;
+    const expected = path.join(owner, name);
+    if (path.relative(expected, real) !== '' || path.relative(root, real) === '') continue;
     discardWorktree(rootDir, abs, branch);
     if (!fs.existsSync(abs)) recovered.push(name);
   }
@@ -173,7 +217,7 @@ function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
   });
 }
 
-module.exports = {
+module.exports = { prepareWorktreeDependencies,
   isGitRepo,
   git,
   createWorktree,

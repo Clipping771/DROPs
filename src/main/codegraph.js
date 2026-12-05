@@ -401,20 +401,28 @@ async function typeCheckAsync(root, targetFiles = null, signal = undefined) {
 
   let ts = null;
   try { ts = require('typescript'); } catch { /* not installed as CJS */ }
-  if (!signal && ts && typeof ts.createLanguageService === 'function' && typeof ts.createDocumentRegistry === 'function') {
+  if ((!signal || checkList.length <= 12) && ts && typeof ts.createLanguageService === 'function' && typeof ts.createDocumentRegistry === 'function') {
     const ls = createTsService(g, ts, tsFiles);
     const diags = [];
-    for (const f of checkList) {
-      const abs = path.join(g.root, f);
-      const all = [...ls.getSyntacticDiagnostics(abs), ...ls.getSemanticDiagnostics(abs)];
-      for (const d of all) {
+    try {
+      for (const f of checkList) {
+        if (signal) {
+          await new Promise((resolve) => setImmediate(resolve));
+          signal.throwIfAborted();
+        }
+        const abs = path.join(g.root, f);
+        const all = [...ls.getSyntacticDiagnostics(abs), ...ls.getSemanticDiagnostics(abs)];
+        for (const d of all) {
+          if (diags.length >= 60) break;
+          const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+          let line = 1;
+          if (d.file && typeof d.start === 'number') line = d.file.getLineAndCharacterOfPosition(d.start).line + 1;
+          diags.push(`${f}:${line} — TS${d.code}: ${msg}`);
+        }
         if (diags.length >= 60) break;
-        const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
-        let line = 1;
-        if (d.file && typeof d.start === 'number') line = d.file.getLineAndCharacterOfPosition(d.start).line + 1;
-        diags.push(`${f}:${line} — TS${d.code}: ${msg}`);
       }
-      if (diags.length >= 60) break;
+    } finally {
+      ls.dispose();
     }
     return diags.length ? `TypeScript diagnostics (${diags.length}):\n${diags.join('\n')}` : `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
   }

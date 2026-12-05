@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { atomicWriteFile } = require('./reliability');
 const { classifyAction } = require('./policy');
-const { createWorktree, discardWorktree, git, isGitRepo } = require('./rollback');
+const { prepareWorktreeDependencies, createWorktree, discardWorktree, git, isGitRepo } = require('./rollback');
 const { auditFinalDiff, computeDiffRiskScore } = require('./guardrails');
 const { createBitPrPayload } = require('./maintenance');
 const { checkKillSwitch } = require('./killswitch');
@@ -54,7 +54,7 @@ function assertCompletedRepairChecks(incident) {
 
 
 /** Call under the Bit wake lock. Interrupted attempts require explicit operator retry. */
-async function processMaintenance({ rootDir, cfg, findings, logPositions = new Map(), commitObservations = () => {}, approvedBy, canRun, retryId, memory, saveMemory, nowMs = Date.now() }) {
+async function processMaintenance({ rootDir, cfg, findings, logPositions = new Map(), commitObservations = () => {}, approvedBy, canRun, retryId, memory, saveMemory, signal = undefined, nowMs = Date.now() }) {
   const byId = new Map(listIncidents(rootDir).map((incident) => [incident.id, incident]));
   for (const incident of byId.values()) {
     if (incident.status === 'running') {
@@ -112,13 +112,13 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
   if (incident) {
     memory.daily.proposalsCreated = (memory.daily.proposalsCreated || 0) + 1;
     saveMemory();
-    await verifyIncident(rootDir, cfg, incident, memory, saveMemory);
+    await verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal);
   }
   await notify();
   return [...byId.values()];
 }
 
-async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
+async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal) {
   if (!isGitRepo(rootDir)) throw new Error('Bit maintenance requires a Git checkout');
   const worktree = path.join(rootDir, '.bit', 'worktrees', `maintenance-${incident.id}`);
   const branchName = `${cfg.host.branchPrefix || 'bit/'}maintenance-${incident.id}`;
@@ -141,6 +141,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
   let created = false;
   const verifiedPolicy = policyDigest(cfg);
   const assertEnabled = () => {
+    signal?.throwIfAborted();
     const current = loadConfig(rootDir);
     if (!current.valid || policyDigest(current.config) !== verifiedPolicy) {
       throw new Error('Bit maintenance policy changed during verification.');
@@ -148,7 +149,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     const state = checkKillSwitch(rootDir, current.config);
     if (state.disabled || state.killed) throw new Error(state.reason);
   };
-  const run = (testCommand) => runHostTests({ testCommand, cwd: worktree });
+  const run = (testCommand) => runHostTests({ testCommand, cwd: worktree, signal });
   try {
     assertEnabled();
     const handover = cfg.maintenance.requireHandover ? readHandover(rootDir) : null;
@@ -160,6 +161,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
     if (previousAttempts && fs.existsSync(worktree)) discardWorktree(rootDir, worktree, branchName);
     incident.baseCommit = createWorktree(rootDir, branchName, worktree).baseHead;
     created = true;
+    await prepareWorktreeDependencies(rootDir, worktree);
 
     const repetitions = cfg.maintenance.reproRuns ?? 2;
     const baselineRuns = [];
@@ -181,21 +183,26 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory) {
 
     assertEnabled();
     const cliPath = cfg.drops.cliPath;
+    const remainingCost = cfg.budget.maxCostPerDayUsd - (memory.daily.costUsd || 0);
+    const remainingTokens = cfg.budget.maxTokensPerDay - (memory.daily.tokensUsed || 0);
+    if (remainingCost <= 0 || remainingTokens <= 0) throw new Error('Bit model budget is exhausted.');
     const result = await invokeDropsOnce({
       cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,
+      cliRuntime: cfg.drops.cliRuntime,
       proposalDir: dir,
       worktreeDir: worktree,
       timeoutSeconds: cfg.drops.timeoutSeconds,
+      signal,
       worktreeInput: true,
-      extraArgs: ['--max-steps', '20', '--max-cost', String(cfg.budget.maxCostPerDayUsd - (memory.daily.costUsd || 0)), '--max-tokens', String(cfg.budget.maxTokensPerDay - (memory.daily.tokensUsed || 0))],
+      extraArgs: ['--max-steps', '20', '--max-cost', String(remainingCost), '--max-tokens', String(remainingTokens)],
       inputPayload: { finding: incident.finding, baseline: incident.checks.before, baseCommit: incident.baseCommit },
     });
     const usage = result.output?.usage;
-    if (usage) {
-      memory.daily.costUsd += Math.max(0, Number(usage.cost) || 0);
-      for (const field of ['input', 'output', 'cacheRead', 'cacheWrite']) {
-        memory.daily.tokensUsed += Math.max(0, Number(usage[field]) || 0);
-      }
+    if (result.status !== 'unavailable') {
+      const tokens = usage ? ['input', 'output', 'cacheRead', 'cacheWrite']
+        .reduce((sum, field) => sum + Math.max(0, Number(usage[field]) || 0), 0) : remainingTokens;
+      const costUsd = usage && Number.isFinite(usage.cost) && !usage.costUnknown ? usage.cost : remainingCost;
+      require('./reliability').recordUsage(memory, { tokens, costUsd });
       saveMemory();
     }
     if (!result.ok || result.output?.ok === false) throw new Error(result.error || 'DROPs CLI reported an unsuccessful run.');

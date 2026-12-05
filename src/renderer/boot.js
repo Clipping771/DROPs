@@ -348,7 +348,7 @@ async function init() {
     }
   };
   nameIconButtons(document);
-  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) nameIconButtons(n); })
+  new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n instanceof Element && !n.classList.contains('response-preview')) nameIconButtons(n); })
     .observe(document.body, { childList: true, subtree: true });
   api.onSchedule?.((ev) => { toast(`Scheduled task started: ${ev.name}`); Panels.renderSessions(); Panels.renderTasks(); });
   api.onBit?.((ev) => Panels.onBitEvent?.(ev));
@@ -600,6 +600,8 @@ async function init() {
   if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();
   t.focus();
+  api.onNotificationSession((id) => { openSession(id).catch(() => {}); });
+  await api.notificationReady();
 
   // Load provider/model catalog once in background without blocking UI buttons.
   await reloadModels();
@@ -617,8 +619,8 @@ async function init() {
   if (eff && !eff.options.length) {
     for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; eff.appendChild(o); }
   }
-  if (eff) eff.value = S.settings.effort || 'high';
-  setMode(S.settings.mode || 'ask');
+  if (eff) eff.value = currentView()?.data.effort || S.settings.effort || 'high';
+  setMode(currentView()?.data.mode || S.settings.mode || 'ask');
   syncPills();
 }
 init().catch((err) => {

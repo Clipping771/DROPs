@@ -6155,6 +6155,14 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 }
 .inline-reply .md:not(.is-streaming) + .reply-typing,
 .inline-reply .md:not(:empty) + .reply-typing { display: none; }
+.inline-reply-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  color: var(--text-2);
+  font-size: 13px;
+}
 .reply-typing-dots { display: inline-flex; align-items: center; gap: 5px; }
 .reply-typing-dots > span {
   width: 4px;
@@ -7006,6 +7014,27 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .assistant .md strong { font-weight: 600; color: var(--text); }
 .assistant .md p { margin: 10px 0; }
+.assistant > .chat-answer,
+.inline-reply > .md {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.assistant > .chat-answer > :first-child,
+.inline-reply > .md > :first-child { margin-top: 0; }
+.assistant > .chat-answer > :last-child,
+.inline-reply > .md > :last-child { margin-bottom: 0; }
+.steps-body > .step-note {
+  color: var(--text-2);
+  font-size: 13px;
+  padding: 2px 8px;
+}
+.steps-body > .step-note p { margin: 4px 0; }
+.md-table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.md th[align="right"], .md td[align="right"] { text-align: right; }
+.md th[align="center"], .md td[align="center"] { text-align: center; }
 .assistant .md h1,
 .assistant .md h2,
 .assistant .md h3,
@@ -8298,3 +8327,25 @@ body:not(.is-home) #body.browser-wide .chat {
 
 .busy-chat-shortcuts { margin: 6px 0 0; color: var(--text-2); font-size: 11px; text-align: center; }
 .busy-chat-shortcuts[hidden] { display: none; }
+
+
+.md > .response-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thread > .history-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 120px;
+}
+
+.history-page {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+.history-placeholder {
+  align-self: center;
+  margin-top: 12px;
+}

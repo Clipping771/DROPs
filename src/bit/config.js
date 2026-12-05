@@ -14,7 +14,7 @@ const TOP_KEYS = new Set([
 
 const NESTED_KEYS = {
   model: new Set(['source', 'frontier', 'note', 'maxInputTokensPerCall', 'temperature']),
-  drops: new Set(['cliPath', 'headless', 'timeoutSeconds', 'worktreeRoot']),
+  drops: new Set(['cliPath', 'cliRuntime', 'headless', 'timeoutSeconds', 'worktreeRoot']),
   host: new Set(['testCommand', 'logFiles', 'branchPrefix']),
   budget: new Set(['maxFixesPerDay', 'maxProposalsPerDay', 'maxTokensPerDay', 'maxCostPerDayUsd']),
   circuitBreaker: new Set(['maxRollbacksPer24h']),
@@ -107,6 +107,9 @@ function validateConfig(raw) {
 
   if (cfg.drops?.cliPath === 'TODO-CONFIRM') {
     reportOnlyReasons.push('drops.cliPath is TODO-CONFIRM (report-only)');
+  }
+  if (cfg.drops?.cliRuntime !== undefined && !require('./drops-adapter').bundledArchive(cfg.drops.cliPath, cfg.drops.cliRuntime)) {
+    errors.push('drops.cliRuntime must point to the installed DROPs executable beside the configured CLI archive.');
   }
 
   if (cfg.observability !== undefined) {

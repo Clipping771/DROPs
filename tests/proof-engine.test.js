@@ -106,10 +106,17 @@ test('Proof Engine runs project typechecks without a Windows console and reports
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
     scripts: { typecheck: 'node typecheck.js' },
   }));
-  fs.writeFileSync(path.join(root, 'typecheck.js'), "console.log('Fixture typecheck failed'); process.exitCode = 1;\n");
+  fs.writeFileSync(path.join(root, 'typecheck.js'), "if (process.env.DROPS_TEST_API_KEY) throw new Error('Inherited provider credential'); console.log('Fixture typecheck failed'); process.exitCode = 1;\n");
 
   const exec = t.mock.method(childProcess, 'execSync');
-  const report = await runProof(root);
+  const previous = process.env.DROPS_TEST_API_KEY;
+  process.env.DROPS_TEST_API_KEY = 'fixture-only';
+  let report;
+  try { report = await runProof(root); }
+  finally {
+    if (previous === undefined) delete process.env.DROPS_TEST_API_KEY;
+    else process.env.DROPS_TEST_API_KEY = previous;
+  }
   const call = exec.mock.calls.find(({ arguments: [cmd] }) => cmd === 'npm run typecheck');
   assert.equal(call?.arguments[1]?.windowsHide, true);
   assert.equal(report.overallStatus, 'FAIL');

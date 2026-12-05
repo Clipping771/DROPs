@@ -226,7 +226,7 @@ class StructuredLogger {
    * @param {any} [data]
    */
   log(level, subsystem, message, data = undefined) {
-    if (!this._ensureDir()) return null;
+    if (!this.logDir) return null;
     const entry = {
       ts: new Date().toISOString(),
       level: String(level || 'info'),
@@ -236,6 +236,11 @@ class StructuredLogger {
       pid: process.pid,
       version: this.version,
     };
+    return this.writeEntry(entry);
+  }
+
+  writeEntry(entry) {
+    if (!this._ensureDir()) return null;
     const line = JSON.stringify(entry) + '\n';
     const byteLen = Buffer.byteLength(line, 'utf8');
 
@@ -367,8 +372,18 @@ class StructuredLogger {
 }
 
 const defaultLogger = new StructuredLogger();
+const storage = require('./storage-queue');
+const writeEntry = defaultLogger.writeEntry.bind(defaultLogger);
+defaultLogger.writeEntry = (entry) => {
+  if (!storage.enabled()) return writeEntry(entry);
+  storage.run('writeEntry', entry).catch((error) => console.error('Could not write DROPs log:', error.message));
+  return entry;
+};
+const flush = () => storage.enabled() ? storage.run('barrier') : Promise.resolve();
+
 
 module.exports = {
+  flush,
   StructuredLogger,
   logger: defaultLogger,
   sanitizeValue,

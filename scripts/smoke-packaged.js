@@ -47,7 +47,7 @@ function verifyPackagingConfig(root = ROOT) {
   }
 
   const files = Array.isArray(build.files) ? build.files : [];
-  for (const glob of ['src/**/*', 'node_modules/**/*', 'package.json', 'bit.config.json']) {
+  for (const glob of ['src/**/*', 'package.json', 'bit.config.json']) {
     if (!files.includes(glob)) {
       errors.push(`build.files is missing "${glob}"`);
     }
@@ -73,12 +73,14 @@ function findUnpackedBinary(root = ROOT) {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
+function unpackedResources(binaryPath) {
+  const binDir = path.dirname(binaryPath);
+  return path.basename(binDir) === 'MacOS' ? path.resolve(binDir, '..', 'Resources') : path.join(binDir, 'resources');
+}
+
 function verifyUnpackedResources(binaryPath) {
   const errors = [];
-  let resourcesDir = path.join(path.dirname(binaryPath), 'resources');
-  if (binaryPath.includes('.app')) {
-    resourcesDir = path.resolve(path.dirname(binaryPath), '..', 'Resources');
-  }
+  const resourcesDir = unpackedResources(binaryPath);
   const asarPath = path.join(resourcesDir, 'app.asar');
   const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
   if (!fs.existsSync(asarPath)) errors.push(`Missing app.asar at ${asarPath}`);
@@ -108,6 +110,15 @@ function runSmokeLaunch(exePath, args, env = {}) {
   return out.trim();
 }
 
+function smokeBundledCli(binaryPath) {
+  const cli = path.join(unpackedResources(binaryPath), 'app.asar', 'src', 'cli.js');
+  const out = execFileSync(binaryPath, [cli, '--help'], {
+    cwd: ROOT, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  });
+  if (!out.includes('DROPs — autonomous coding agent (headless)')) throw new Error('The bundled headless CLI did not start.');
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const configOnly = argv.includes('--config-only');
@@ -131,6 +142,8 @@ function main() {
     }
     const out = runSmokeLaunch(unpackedBin, []);
     console.log(`[smoke-packaged] Packaged binary smoke test passed: ${out}`);
+    smokeBundledCli(unpackedBin);
+    console.log('[smoke-packaged] Bundled headless CLI passed.');
     return;
   }
 

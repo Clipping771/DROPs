@@ -12,7 +12,7 @@ function killProcessTree(child) {
   if (!pid) return;
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
     } else {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* ignore */ }
     }
@@ -20,17 +20,36 @@ function killProcessTree(child) {
   try { child.kill('SIGKILL'); } catch { /* ignore */ }
 }
 
+/** Return the archive only when the entry belongs to the configured installed DROPs binary. */
+function bundledArchive(cliPath, cliRuntime) {
+  if (typeof cliPath !== 'string' || typeof cliRuntime !== 'string' || !path.isAbsolute(cliPath) || !path.isAbsolute(cliRuntime)) return null;
+  const binDir = path.dirname(cliRuntime);
+  for (const resources of [path.join(binDir, 'resources'), path.join(binDir, '..', 'Resources')]) {
+    const archive = path.join(resources, 'app.asar');
+    if (path.relative(path.join(archive, 'src', 'cli.js'), cliPath) === '') return archive;
+  }
+  return null;
+}
+
 /**
  * Invoke DROPs CLI safely using an argument array (never shell string interpolation).
  * Writes scrubbed input.json into proposalDir and validates JSON output + exit code.
- * @param {{ cliPath: string, proposalDir: string, worktreeDir: string, inputPayload: Record<string, unknown>, timeoutSeconds?: number, extraArgs?: string[], worktreeInput?: boolean }} opts
+ * @param {{ cliPath: string, cliRuntime?: string, proposalDir: string, worktreeDir: string, inputPayload: Record<string, unknown>, timeoutSeconds?: number, extraArgs?: string[], worktreeInput?: boolean, signal?: AbortSignal }} opts
  * @returns {Promise<{ ok: boolean, status: 'proposed'|'failed'|'refused'|'failed_timeout'|'unavailable', output: any, error: string|null }>}
  */
-async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload, timeoutSeconds = 600, extraArgs = [], worktreeInput = false }) {
+async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, inputPayload, timeoutSeconds = 600, extraArgs = [], worktreeInput = false, signal = undefined }) {
+  if (signal?.aborted) return { ok: false, status: 'failed_timeout', output: null, error: 'Bit pass timed out' };
   if (!cliPath || cliPath === 'TODO-CONFIRM') {
     return { ok: false, status: 'unavailable', output: null, error: 'DROPs cliPath is not configured' };
   }
-  if (!fs.existsSync(cliPath) && !/^[a-zA-Z0-9_.-]+$/.test(cliPath)) {
+  if (cliRuntime !== undefined) {
+    const archive = bundledArchive(cliPath, cliRuntime);
+    // Electron exposes the archive as a virtual directory through its patched fs module.
+    const hostFs = process.versions.electron ? require('original-fs') : fs;
+    if (!archive || !hostFs.statSync(archive, { throwIfNoEntry: false })?.isFile() || !hostFs.statSync(cliRuntime, { throwIfNoEntry: false })?.isFile()) {
+      return { ok: false, status: 'unavailable', output: null, error: 'Bundled DROPs CLI was not found. Reconnect the installed DROPs runtime in Bit setup.' };
+    }
+  } else if (!fs.existsSync(cliPath) && !/^[a-zA-Z0-9_.-]+$/.test(cliPath)) {
     return { ok: false, status: 'unavailable', output: null, error: `DROPs cliPath not found: ${cliPath}` };
   }
 
@@ -51,7 +70,7 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
     : `Fix finding from ${reference}`;
   const mode = worktreeInput ? 'auto-edit' : 'yolo';
   const isJs = /\.[cm]?js$/i.test(cliPath);
-  const cmd = isJs ? process.execPath : cliPath;
+  const cmd = isJs ? cliRuntime || process.execPath : cliPath;
   const args = isJs
     ? [cliPath, ...extraArgs, '-p', worktreeDir, '--mode', mode, '--json', '--timeout', String(timeoutSeconds), prompt]
     : [...extraArgs, '-p', worktreeDir, '--mode', mode, '--json', '--timeout', String(timeoutSeconds), prompt];
@@ -67,7 +86,9 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
     let child;
     try {
       const env = { ...process.env };
-      delete env.DROPS_ACCEPTANCE_DIR;
+      for (const key of Object.keys(env)) {
+        if (/^(?:DROPS_ACCEPTANCE_DIR|NODE_OPTIONS|NODE_PATH|ELECTRON_NO_ASAR|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
+      }
       if (isJs) env.ELECTRON_RUN_AS_NODE = '1';
       child = spawn(cmd, args, {
         cwd: worktreeDir,
@@ -81,16 +102,19 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
       return resolve({ ok: false, status: 'unavailable', output: null, error: e.message });
     }
 
-    const timer = setTimeout(() => {
+    const abort = () => {
+      if (settled || timedOut) return;
       timedOut = true;
       killProcessTree(child);
       setTimeout(() => finish(-1), 150);
-    }, Math.max(50, timeoutSeconds * 1000));
+    };
+    const timer = setTimeout(abort, Math.max(50, timeoutSeconds * 1000));
 
     const finish = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       if (outputTooLarge) {
         return resolve({ ok: false, status: 'failed', output: null, error: 'DROPs CLI exceeded its output limit' });
       }
@@ -143,6 +167,7 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
         if (!settled) {
           settled = true;
           clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
           resolve({ ok: false, status: 'unavailable', output: null, error: `DROPs CLI not found: ${cliPath}` });
         }
         return;
@@ -151,6 +176,8 @@ async function invokeDropsOnce({ cliPath, proposalDir, worktreeDir, inputPayload
       finish(-1);
     });
     child.on('close', (code) => finish(code ?? -1));
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
   }));
   if (worktreeInputPath) fs.rmSync(worktreeInputPath, { force: true });
   return result;
@@ -166,4 +193,4 @@ async function invokeDrops(opts) {
   return await invokeDropsOnce(opts);
 }
 
-module.exports = { mapping, invokeDrops, invokeDropsOnce };
+module.exports = { killProcessTree, mapping, bundledArchive, invokeDrops, invokeDropsOnce };

@@ -86,8 +86,7 @@ async function sendIncidentAlert(alert, event, kind, incidentId) {
   } catch { return { ok: false, reason: 'Alert delivery could not complete' }; }
 }
 
-function repairMetrics(rootDir) {
-  const incidents = require('./incident-maintenance').listIncidents(rootDir);
+function repairMetrics(rootDir, incidents = require('./incident-maintenance').listIncidents(rootDir)) {
   const attempted = incidents.filter((incident) => incident.attempts > 0);
   const terminal = attempted.filter((incident) => ['verified', 'blocked', 'interrupted'].includes(incident.status));
   const verified = terminal.filter((incident) => incident.status === 'verified').length;
@@ -110,10 +109,12 @@ function repairMetrics(rootDir) {
 /**
  * Phase G: Build live Bit Dashboard telemetry snapshot.
  */
-function buildBitDashboard(rootDir) {
-  const proposals = loadProposals(path.join(rootDir, '.bit', 'proposals'));
+function buildBitDashboard(rootDir, {
+  proposals = loadProposals(path.join(rootDir, '.bit', 'proposals')),
+  inbox = listInboxTasks(rootDir),
+  incidents = undefined,
+} = {}) {
   const { memory } = loadMemory(path.join(rootDir, '.bit', 'memory', 'bit-memory.json'));
-  const inbox = listInboxTasks(rootDir);
   const radarPath = path.join(rootDir, '.bit', 'radar-report.json');
   const radar = fs.existsSync(radarPath) ? JSON.parse(fs.readFileSync(radarPath, 'utf8')) : null;
 
@@ -127,7 +128,7 @@ function buildBitDashboard(rootDir) {
     appliedProposals: proposals.filter((p) => p.status === 'applied').length,
     rolledBackProposals: proposals.filter((p) => p.status === 'rolled-back').length,
     daily: memory.daily,
-    repairMetrics: repairMetrics(rootDir),
+    repairMetrics: repairMetrics(rootDir, incidents),
     topErrorClasses: Object.entries(byClass).sort((a, b) => b[1] - a[1]).slice(0, 5),
     inboxCount: inbox.filter((x) => x.status === 'pending').length,
     radarSummary: radar ? { generatedAt: radar.generatedAt, total: radar.total } : null,

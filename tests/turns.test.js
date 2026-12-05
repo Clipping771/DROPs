@@ -248,6 +248,8 @@ test('rewind also undoes what shell commands changed, but keeps files the user e
     assert.ok(data.turns[0].snap, 'a snapshot was taken before the turn');
     await agent.endSnap;
     fs.writeFileSync(path.join(dir, 'user.txt'), 'the user changed it again\n'); // after the turn
+    await agent.send('report the status', opts);
+    assert.equal(data.turns[1].snap, undefined, 'a turn that only answers skips both Git snapshots');
     const r = await agent.rewind(0);
     assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'hello\n', 'shell edit undone');
     assert.ok(!fs.existsSync(path.join(dir, 'gen.txt')), 'file the shell created is removed');

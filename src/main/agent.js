@@ -56,6 +56,7 @@ const { responseStyle } = require('./chat-response');
 const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app closed or the request failed).';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
 const SUMMARY_PREFIX = '[Context summary of the earlier conversation — older messages were compacted]';
+const FULL_AUTO_SKIP = 'Full auto skipped this action because it requires explicit authorization.';
 // In-turn compaction: messages kept verbatim, and how long a turn must be before it can be compacted.
 const IN_TURN_KEEP = 6;
 const IN_TURN_MIN_MESSAGES = 16;
@@ -155,6 +156,7 @@ function planHash(plan) {
 class AgentSession {
   isSpecLocked() {
     const mode = this.data?.mode;
+    if (mode === 'yolo') return false;
     const specRequired = mode === 'spec' || !!this.settings?.()?.specFirst;
     if (!specRequired) return false;
     const curHash = planHash(this.data?.plan);
@@ -396,7 +398,7 @@ class AgentSession {
   save(now = false) {
     clearTimeout(this.saveTimer);
     this.data.updated = Date.now();
-    if (now) this.deps.save(this.data);
+    if (now) return this.deps.save(this.data);
     else this.saveTimer = setTimeout(() => this.deps.save(this.data), 400);
   }
 
@@ -417,7 +419,7 @@ class AgentSession {
     const shellNote = sandbox
       ? `\`shell\` runs **bash inside a Docker sandbox** (image ${sandbox.image}${sandbox.network ? '' : ', no network'}); the project is mounted at /workspace and that is the working directory. Install tools with the image's package manager if needed. File tools still edit the same project files.`
       : host.kind === 'powershell'
-        ? `\`shell\` runs ${host.label} on ${osName} (use $env:VAR, ';' to chain, check $LASTEXITCODE${host.label.includes('5.1') ? '; no && / || in Windows PowerShell 5.1' : ''}).`
+        ? `\`shell\` runs ${host.label} on ${osName} (use $env:VAR, ';' to chain, check $LASTEXITCODE${host.label.includes('5.1') ? '; no && / || in Windows PowerShell 5.1' : ''}). Invoke CLI programs directly and use \`start_process\` for background servers to keep output in DROPs. Avoid \`Start-Process\` and \`cmd start\` for routine task commands.`
         : `\`shell\` runs ${host.label} on ${osName} (POSIX syntax).`;
     const mcp = this.deps.mcp?.status().filter((x) => x.status === 'connected') || [];
     const shareOtherProjects = s.shareOtherProjectNames !== false;
@@ -435,6 +437,7 @@ class AgentSession {
     const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);
     return [
       `You are DROPs, an elite autonomous software engineer working inside the user's project. You plan, read and search code, edit files, run commands, and verify your work end to end. You are precise, fast, and honest about what you did and did not verify.`,
+      responseStyle,
       `# Visual results\nFor screenshots, use the available browser or app tool with action "screenshot" and a short label for each view. DROPs presents labeled captures in the chat, so custom screenshot scripts, a gallery webpage or a running local server are unnecessary for showing them. Start UI polish by opening the existing view and capturing "Before — <screen>" before the first visual change. Once the updated view is ready, capture "After — <screen>" with the exact same screen name, viewport, theme and app state. If you iterate, use that same After label and submit the final capture as the comparison. If the baseline is unavailable, report that and caption standalone results with the screen name. Never relabel a post-edit screenshot as Before. If the user requests saved files and you have them, link to actual project-relative image paths.`,
       `# Environment\n- OS: ${osName} ${os.release()}\n- ${shellNote}\n- Active project: ${path.basename(root)} (${root}) — file tools take paths relative to it and cannot leave it${recentProjs.length ? `\n- Other recent projects in DROPs: ${recentProjs.map((p) => `${path.basename(p)} (${p})`).join(', ')}` : ''}${siblingDirs.length ? `\n- Sibling folders next to active project: ${siblingDirs.join(', ')}` : ''}\n- Today: ${day}\n- Model: ${model}`,
       ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
@@ -460,7 +463,6 @@ class AgentSession {
 4. Edit cleanly: read target files and local imports before editing, preserve style, guard edge cases (null/empty/0/bounds), and use \`edit_file\` / \`multi_edit\` / \`apply_patch\` (or \`write_file\` for new files). Fix instant syntax/type diagnostics immediately.
 5. Verify end-to-end: run real tests, linter, type-checker, and build via \`shell\`. For web apps, start the server (\`start_process\`) and verify real user flows in \`browser\` (render, clicks, API responses, zero console/network errors). For auth/APIs/DB code, run \`audit\` and fix high findings.
 6. Batch independent read-only calls in parallel. Never run destructive/irreversible actions unless explicitly asked. Never claim checks pass unless you ran them.`,
-      responseStyle,
       `# Conversation
 - Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
 - Review every [User steering] message added during this turn. Answer its questions explicitly and account for every requested change before finishing. If anything is blocked, say which request and why.
@@ -473,8 +475,8 @@ class AgentSession {
       isPlanMode(this.data.mode)
         ? `# PLAN MODE IS ON\nPerform a thorough, senior-engineer analysis before proposing changes:\n1. Inspect relevant files, call sites, and dependencies with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`).\n2. Analyze WHY this plan is needed (\`rationale\`: root problem, alternatives considered, and trade-offs) and verify WHETHER it meets every user goal (\`goalAlignment\`: requirement-by-requirement coverage, gaps, and acceptance criteria).\n3. Call \`save_plan\` with a well-organized plan containing: \`goal\`, \`rationale\`, \`goalAlignment\`, \`architecture\` (state/data flow, contracts, and impact), exact \`files\`, specific \`steps\` naming real functions/components and edge cases (never vague 3-word bullets), \`risks\` with mitigations, and exact \`verification\` checks.\nDo not modify files or run state-changing commands. End by asking the user to approve or refine the plan.`
         : isReviewMode(this.data.mode)
-          ? `# REVIEW MODE IS ON\nYou are in read-only code review mode. Inspect files, search code, and run non-destructive read/test checks, then provide a structured review with findings, severity, and file/line references. Do NOT modify, write, or delete any files.`
-          : ((this.data.mode === 'spec' || (this.settings().specFirst && !this.data.specApproved))
+          ? `# REVIEW MODE IS ON\nYou are in read-only mode. You can inspect files, search code, and run non-destructive read/test checks. For a review request, present the findings with severity and file/line references. For a direct question, answer it directly. Do NOT modify, write, or delete any files.`
+          : (this.isSpecLocked()
             ? `# SPEC-FIRST WORKFLOW IS ON\nBefore modifying any file or running state-changing commands, inspect the codebase with read-only tools (\`read_file\`, \`code_search\`, \`find_references\`, \`impact\`) and call \`save_plan\` with a complete, analyzed specification (\`goal\`, \`rationale\`, \`goalAlignment\`, \`architecture\`, \`files\`, \`steps\`, \`risks\`, \`verification\`). File edits are blocked until the user approves the specification.`
             : ''),
       s.customInstructions ? `# User's global instructions\n${s.customInstructions}` : '',
@@ -610,14 +612,18 @@ class AgentSession {
     // Context mentions: @git, @diff, @errors/@problems, @terminal, @codebase, @folder:<dir>, @url:<http(s)://...>
     if (/(?:^|\s)@git(?=\s|$|[.,!?])/i.test(text) && fs.existsSync(path.join(root, '.git'))) {
       try {
-        const st = require('child_process').execFileSync('git', ['status', '--short', '--branch'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
-        const lg = require('child_process').execFileSync('git', ['log', '-n', '5', '--oneline'], { cwd: root, encoding: 'utf8', timeout: 8000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
+        const [status, log] = await Promise.allSettled([
+          git.git(root, ['status', '--short', '--branch'], { timeout: 8000, signal }),
+          git.git(root, ['log', '-n', '5', '--oneline'], { timeout: 8000, signal }),
+        ]);
+        const st = status.status === 'fulfilled' ? status.value.trim() : '';
+        const lg = log.status === 'fulfilled' ? log.value.trim() : '';
         addBlock('mentioned_git', `Status:\n${st || '(clean)'}\n\nRecent commits:\n${lg || '(none)'}`);
       } catch { /* not a git repo */ }
     }
     if (/(?:^|\s)@diff(?=\s|$|[.,!?])/i.test(text) && fs.existsSync(path.join(root, '.git'))) {
       try {
-        const diff = require('child_process').execFileSync('git', ['diff'], { cwd: root, encoding: 'utf8', timeout: 10000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: shell.scrubEnv() }).trim();
+        const diff = (await git.git(root, ['diff', '--no-ext-diff', '--no-textconv'], { timeout: 10000, signal })).trim();
         addBlock('mentioned_diff', diff || '(no uncommitted diff)');
       } catch { /* not a git repo */ }
     }
@@ -749,9 +755,6 @@ class AgentSession {
     this.pushUser(userBlocks);
     const turn = { msgIndex: this.data.messages.length - 1, text, files: {}, at: Date.now() };
     this.data.turns.push(turn);
-    // A snapshot of the folder before the turn, so a rewind can also undo what shell commands changed
-    // (formatters, generators, installs, sed): file-tool edits have their own checkpoints.
-    if (s.shellCheckpoints !== false && !signal.aborted) turn.snap = await git.snapshot(this.data.projectDir, { signal });
     this.data.activeRun = {
       turnIndex: this.data.turns.length - 1,
       userText: String(text || '').slice(0, 400),
@@ -771,6 +774,16 @@ class AgentSession {
       this.finish(opts); return;
     }
     const ctx = this.makeCtx(turn, signal);
+    if (s.shellCheckpoints !== false && !isPlanMode(opts.mode)) {
+      let startSnapshot;
+      ctx.startShellCheckpoint = () => startSnapshot ||= (async () => {
+        // Finish any pending end snapshot before this turn can mutate the project.
+        await this.endSnap;
+        signal.throwIfAborted();
+        turn.snap = await git.snapshot(this.data.projectDir, { signal });
+      })();
+      if (hookList.length) await ctx.startShellCheckpoint();
+    }
     const strictVerification = s.requireVerification === true && !isPlanMode(opts.mode) && !isReviewMode(opts.mode);
     const fingerprint = strictVerification ? () => sourceFingerprint(this.data.projectDir, s.verificationOutput) : null;
     const verificationBaseline = fingerprint?.();
@@ -850,6 +863,7 @@ class AgentSession {
     const tokensUsed = () => tok(this.data.usage) - tok(u0);
     const budgetHit = () => {
       const u = this.data.usage || {};
+      if (s.stopOnUnknownCost && u.costUnknown) return 'Bit stopped because the provider did not report a known price.';
       const costDelta = (Number(u.cost) || 0) - (Number(u0.cost) || 0);
       if (s.maxCostPerTask > 0 && costDelta >= s.maxCostPerTask) return `Budget limit reached: this task has cost $${costDelta.toFixed(2)} (limit $${s.maxCostPerTask}).`;
       if (s.maxTokensPerTask > 0 && tokensUsed() >= s.maxTokensPerTask) return `Token budget reached: this task used ${tokensUsed()} tokens (limit ${s.maxTokensPerTask}).`;
@@ -1281,7 +1295,15 @@ class AgentSession {
     if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
     // The folder as this turn left it: a rewind leaves alone whatever changed after this (the user's edits).
     const endTurn = this.data.turns[this.data.turns.length - 1];
-    if (endTurn?.snap) this.endSnap = git.snapshot(this.data.projectDir).then((t) => { if (t) { endTurn.endSnap = t; this.save(); } return t; }).catch(() => null);
+    if (endTurn?.snap && !endTurn.endSnap) {
+      this.endSnap = git.snapshot(this.data.projectDir).then((tree) => {
+        if (tree && this.data.turns.includes(endTurn)) {
+          endTurn.endSnap = tree;
+          this.save();
+        }
+        return tree;
+      }).catch(() => null);
+    }
     const stoppedByUser = !!this.abort?.signal?.aborted;
     if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
@@ -1389,6 +1411,7 @@ class AgentSession {
     return {
       root: this.data.projectDir,
       turn,
+      startShellCheckpoint: /** @type {(() => Promise<void>)|undefined} */ (undefined),
       signal,
       toolTimeoutSeconds: this.settings().toolTimeoutSeconds,
       bitGuardrails: !!this.data.bitGuardrails,
@@ -1614,6 +1637,10 @@ class AgentSession {
           || (u.name === 'task' && u.input.mode === 'edit'))) {
       return fail('This tool requires a host integration and is unavailable in this sandbox profile.', true);
     }
+    if (!tools.READ_ONLY.has(u.name) || u.name === 'ship_check' || (u.name === 'task' && u.input.mode === 'edit')) {
+      await ctx.startShellCheckpoint?.();
+      ctx.signal.throwIfAborted();
+    }
     if (u.name === 'task') return u.input.mode === 'edit' ? this.runWorker(u, meta, opts, ctx, run) : this.runTask(u, meta, opts);
     if (u.name === 'web_search') return this.runWebSearch(u, meta, opts, ctx.signal);
     if (u.name === 'ask_user') return this.runAskUser(u, meta);
@@ -1724,7 +1751,7 @@ class AgentSession {
       this.emit('tool-running', { id: u.id });
       try {
         const profile = ctxEngine.projectProfile(this.data.projectDir);
-        const testCommand = String(u.input?.testCommand || profile.verify?.[0] || 'npm test');
+        const testCommand = u.input?.testCommand || profile.verify?.[0];
         const logFiles = Array.isArray(u.input?.logFiles) ? u.input.logFiles.map(String) : [];
         const res = require('../bit/installer').installBitIntoProject(this.data.projectDir, {
           approved: true,
@@ -1935,6 +1962,7 @@ class AgentSession {
         return fail('The selected permission profile requires Docker. Command blocked.');
       }
       if (dangerous && mode === 'auto-review') return fail(`Auto review declined: ${risk.reason || 'risky operation'}.`, true);
+      if (dangerous && mode === 'yolo') return fail(`Full auto blocked this action. ${risk.reason || 'Choose a safer way to complete the task.'}`, true);
       if (autoCheck) {
         try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
         this.emit('notice', { message: 'Auto review approved a verification command inside Docker.' });
@@ -2060,6 +2088,11 @@ class AgentSession {
           const cRes = contracts.verifyFiles(this.data.projectDir, cPaths);
           if (cRes.violations.length) {
             text += contracts.formatViolations(cRes);
+            this._turnHadContractOrToolError = true;
+          }
+          const regressions = require('./never-again').verifyFiles(this.data.projectDir, cPaths);
+          if (regressions.length) {
+            text += '\n[Never-Again] ' + regressions.join('\n');
             this._turnHadContractOrToolError = true;
           }
         } catch { /* best-effort */ }
@@ -2340,19 +2373,16 @@ class AgentSession {
   }
 
   // ---------- hooks ----------
-  /** The hooks for this request. Project hooks are repository code: outside full auto the user approves them. */
+  /** Project hooks require trust before they can run. */
   async prepareHooks(signal) {
     const hk = require('./hooks');
     const set = hk.loadHooks(this.data.projectDir, this.settings());
     if (set.error) this.emit('notice', { message: `Hooks: ${set.error}` });
     let list = set.hooks;
     const proj = list.filter((h) => h.source === 'project');
-    // A project's hooks are code from the repository that runs by itself, so they need the user's yes in
-    // every mode, Full auto included (a cloned repo must not run commands just by being opened). The
-    // question comes once per session and again whenever the hooks file changes; a destructive hook marks
-    // it dangerous (the headless CLI then refuses it without --allow-dangerous).
+    // Project hooks run automatically at lifecycle events. Full auto skips untrusted hooks.
     if (proj.length && this.trustedHookHash !== set.projectHash) {
-      if (this.deniedHookHash === set.projectHash) list = list.filter((h) => h.source !== 'project');
+      if (this.data.mode === 'yolo' || this.deniedHookHash === set.projectHash) list = list.filter((h) => h.source !== 'project');
       else {
         const u = { id: `hooks-${Date.now()}`, name: 'hooks', input: { command: proj.map((h) => `[${h.event}${h.matcher ? ` ${h.matcher}` : ''}] ${h.command}`).join('\n') } };
         const risky = proj.find((h) => shell.assessCommand(h.command, this.data.projectDir).dangerous);
@@ -2405,7 +2435,7 @@ class AgentSession {
     if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
     if (!this.desktop) {
       const { Desktop } = require('./desktop');
-      // Every question goes to the user in every mode, full auto included.
+      // Desktop use can require live supervision.
       const ask = async (summary, dangerous, reason) => {
         meta.status = 'waiting';
         const r = await this.askPermission(this.desktopUse, { kind: 'computer', summary }, dangerous, reason);
@@ -2930,6 +2960,7 @@ class AgentSession {
   askPermission(u, prep, dangerous, reason) {
     const signal = this.abort?.signal;
     if (signal?.aborted) return Promise.resolve({ decision: 'deny', feedback: 'Cancelled.' });
+    if (this.data.mode === 'yolo') return Promise.resolve({ decision: 'deny', feedback: FULL_AUTO_SKIP });
     return new Promise((resolve) => {
       const reqId = `${u.id}:perm`;
       // A scheduled run often happens with nobody at the computer: a question nobody answers is declined
@@ -3012,6 +3043,13 @@ class AgentSession {
     this.pending.delete(reqId);
     r({ decision, feedback });
     return true;
+  }
+  skipPendingApprovals() {
+    for (const reqId of this.pending.keys()) {
+      if (reqId.endsWith(':perm') && this.respond(reqId, 'deny', FULL_AUTO_SKIP)) {
+        this.emit('permission-expired', { reqId, toolId: reqId.slice(0, -':perm'.length) });
+      }
+    }
   }
   drainPending(feedback = 'Cancelled.') {
     if (!this.pending.size) return 0;
@@ -3114,7 +3152,28 @@ class AgentSession {
     if (!t) throw new Error('Unknown turn');
     if (t.msgIndex == null) throw new Error('This message is from before the context was compacted and can no longer be rewound.');
     const restored = new Set(), kept = new Set();
+    await this.endSnap;
+    const root = this.data.projectDir;
+    const pathKey = (file) => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
     for (let i = turns.length - 1; i >= turnIndex; i--) {
+      const turn = turns[i];
+      if (turn.snap && turn.endSnap) {
+        try {
+          const covered = new Set(Object.keys(turn.files || {}).map(pathKey));
+          for (const rel of await git.snapshotDiff(root, turn.snap, turn.endSnap)) {
+            const abs = path.join(root, rel);
+            if (kept.has(abs) || covered.has(pathKey(abs))) continue;
+            if (await git.currentBlob(root, rel) !== await git.snapshotBlob(root, turn.endSnap, rel)) {
+              kept.add(abs);
+              continue;
+            }
+            await git.restoreFromSnapshot(root, turn.snap, rel);
+            restored.add(abs);
+          }
+        } catch (e) {
+          this.emit('notice', { message: `Rewind could not undo every shell change: ${String(e.message || e).slice(0, 160)}` });
+        }
+      }
       for (const [abs, orig] of Object.entries(turns[i].files)) {
         if (kept.has(abs)) continue;
         try {
@@ -3129,24 +3188,6 @@ class AgentSession {
           restored.add(abs);
         } catch { /* best effort */ }
       }
-    }
-    // Files changed by shell commands in these turns (no file-tool checkpoint): back to the snapshot taken
-    // before turn `turnIndex`, unless they changed again after the agent's last turn (then they are the user's).
-    if (t.snap) {
-      try {
-        await this.endSnap?.catch(() => null);
-        const last = turns[turns.length - 1];
-        const end = last.endSnap || await git.snapshot(this.data.projectDir);
-        const root = this.data.projectDir;
-        const covered = new Set(turns.slice(turnIndex).flatMap((x) => Object.keys(x.files || {})).map((a) => path.resolve(a).toLowerCase()));
-        for (const rel of end ? await git.snapshotDiff(root, t.snap, end) : []) {
-          const abs = path.join(root, rel);
-          if (covered.has(path.resolve(abs).toLowerCase())) continue;
-          if (last.endSnap && (await git.currentBlob(root, rel)) !== (await git.snapshotBlob(root, end, rel))) { kept.add(abs); continue; }
-          await git.restoreFromSnapshot(root, t.snap, rel);
-          restored.add(abs);
-        }
-      } catch (e) { this.emit('notice', { message: `Rewind could not undo every shell change: ${String(e.message || e).slice(0, 160)}` }); }
     }
     this.data.messages.length = t.msgIndex;
     turns.length = turnIndex;

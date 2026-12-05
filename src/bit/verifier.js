@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { exec } = require('child_process');
+const { captureTestProcess } = require('./test-runner');
 
 /**
  * Auto-detect a verification profile for any Node/TS/Python/Go/Rust project.
@@ -56,7 +56,7 @@ function detectVerifyProfile(rootDir) {
   const hasDetected = steps.length > 0;
   return {
     steps,
-    timeoutSec: 300,
+    timeoutSec: 480,
     noVerifierPolicy: hasDetected ? 'enforce' : 'propose-only',
   };
 }
@@ -104,16 +104,13 @@ function buildReproSpec(finding, ctx = {}) {
   };
 }
 
-function runCmd(cmd, cwd, timeoutMs = 60_000) {
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  return new Promise((resolve) => {
-    exec(cmd, { cwd, env, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
-      const output = `${stdout || ''}\n${stderr || ''}`.trim();
-      const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-      resolve({ exitCode, output: output.slice(0, 4000) });
-    });
-  });
+async function runCmd(cmd, cwd, timeoutMs, signal) {
+  const result = await captureTestProcess(cmd, [], { cwd, timeoutMs, signal, shell: true });
+  return {
+    completed: result.completed,
+    exitCode: result.exitCode,
+    output: `${result.stdout}\n${result.stderr}`.trim().slice(0, 4000),
+  };
 }
 
 /**
@@ -121,25 +118,25 @@ function runCmd(cmd, cwd, timeoutMs = 60_000) {
  * @param {ReturnType<typeof buildReproSpec>} reproSpec
  * @param {string} cwd
  */
-async function runReproCheck(reproSpec, cwd) {
+async function runReproCheck(reproSpec, cwd, signal = undefined) {
+  signal?.throwIfAborted();
   if (!reproSpec || reproSpec.type === 'none') {
     return { ran: false, reproduced: false, output: 'No repro spec' };
   }
   if (reproSpec.type === 'http' && reproSpec.url) {
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(reproSpec.url, { method: reproSpec.method || 'GET', signal: controller.signal });
-      clearTimeout(t);
+      const deadline = AbortSignal.timeout(8000);
+      const res = await fetch(reproSpec.url, { method: reproSpec.method || 'GET', signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+      await res.body?.cancel();
       const reproduced = res.status >= 400;
       return { ran: true, reproduced, status: res.status, output: `${reproSpec.method || 'GET'} ${reproSpec.url} -> ${res.status}` };
     } catch (e) {
-      return { ran: true, reproduced: false, output: `HTTP repro unreachable: ${e.message}` };
+      return { ran: false, reproduced: false, output: `HTTP repro unreachable: ${e.message}` };
     }
   }
   if (reproSpec.command) {
-    const r = await runCmd(reproSpec.command, cwd, 60_000);
-    return { ran: true, reproduced: r.exitCode !== 0, exitCode: r.exitCode, output: r.output };
+    const r = await runCmd(reproSpec.command, cwd, 60_000, signal);
+    return { ran: r.completed, reproduced: r.completed && r.exitCode !== 0, exitCode: r.exitCode, output: r.output };
   }
   return { ran: false, reproduced: false, output: 'No runnable repro command' };
 }
@@ -149,20 +146,21 @@ async function runReproCheck(reproSpec, cwd) {
  * @param {{ steps?: Array<{ name: string, cmd: string, required?: boolean }>, timeoutSec?: number }} profile
  * @param {string} cwd
  */
-async function runVerifyProfile(profile, cwd) {
+async function runVerifyProfile(profile, cwd, signal = undefined) {
   const steps = Array.isArray(profile?.steps) ? profile.steps : [];
   if (!steps.length) {
     return { ran: false, allRequiredPassed: false, steps: [], passedCount: 0, failedCount: 0 };
   }
-  const timeoutMs = Math.max(10_000, Number(profile?.timeoutSec || 300) * 1000);
+  const timeoutMs = Math.max(10_000, Number(profile?.timeoutSec || 480) * 1000);
   const results = [];
   let allRequiredPassed = true;
   let passedCount = 0;
   let failedCount = 0;
 
   for (const step of steps) {
-    const r = await runCmd(step.cmd, cwd, timeoutMs);
-    const passed = r.exitCode === 0;
+    if (signal?.aborted) { allRequiredPassed = false; break; }
+    const r = await runCmd(step.cmd, cwd, timeoutMs, signal);
+    const passed = r.completed && r.exitCode === 0;
     if (passed) passedCount += 1;
     else {
       failedCount += 1;
@@ -170,7 +168,7 @@ async function runVerifyProfile(profile, cwd) {
     }
     results.push({ name: step.name, cmd: step.cmd, required: step.required !== false, passed, exitCode: r.exitCode, output: r.output.slice(0, 800) });
   }
-  return { ran: true, allRequiredPassed, steps: results, passedCount, failedCount };
+  return { ran: true, allRequiredPassed: allRequiredPassed && !signal?.aborted, steps: results, passedCount, failedCount };
 }
 
 /**

@@ -18,33 +18,55 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        suite: [core-1, core-2, electron]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
+      - name: Configure binary cache paths
+        shell: bash
+        run: |
+          printf '%s\n' "electron_config_cache=$RUNNER_TEMP/drops-binaries/electron" "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/drops-binaries/playwright" >> "$GITHUB_ENV"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4
+        with:
+          path: ${{ runner.temp }}/drops-binaries
+          key: drops-binaries-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - run: npm ci
       - run: node node_modules/electron/install.js
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: ''
       - run: node node_modules/playwright-core/cli.js install chromium --only-shell
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm run check
+        if: matrix.suite == 'core-1'
       - run: npm run lint
+        if: runner.os == 'Linux' && matrix.suite == 'core-1'
       - run: npm run typecheck
+        if: runner.os == 'Linux' && matrix.suite == 'core-1'
       - run: npm audit --omit=dev --audit-level=high
+        if: runner.os == 'Linux' && matrix.suite == 'core-1'
       - run: node scripts/smoke-packaged.js --config-only
+        if: matrix.suite == 'core-1'
       # Core and Bit suites. Linux runners use a virtual X display.
       - name: Environment-independent test suite (test:ci)
+        if: matrix.suite != 'electron'
         id: unit
+        env:
+          TEST_SUITE: ${{ matrix.suite }}
         shell: bash
         run: |
           set -o pipefail
+          shard="${TEST_SUITE#core-}/2"
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ci -- --test-concurrency=2 2>&1 | tee test.log
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:ci:shard -- "$shard" 2>&1 | tee test.log
           else
-            npm run test:ci -- --test-concurrency=2 2>&1 | tee test.log
+            npm run test:ci:shard -- "$shard" 2>&1 | tee test.log
           fi
       - name: Show test suite failures
         if: failure() && steps.unit.outcome == 'failure'
@@ -52,6 +74,7 @@ jobs:
         run: node scripts/ci-annotate.js test.log "Test suite (${{ runner.os }})"
       # Isolated Electron app-tool tests (avoids GPU/process contention with concurrent suites).
       - name: Electron app tests (test:electron)
+        if: matrix.suite == 'electron'
         id: electron
         shell: bash
         timeout-minutes: 15
@@ -67,8 +90,14 @@ jobs:
         shell: bash
         run: node scripts/ci-annotate.js electron-test.log "Electron app test (${{ runner.os }})"
       # The window itself: composer, sessions, settings, approvals (Electron, driven by Playwright).
+      - name: Bundle desktop renderer
+        if: matrix.suite == 'electron'
+        run: npm run bundle:renderer
       - name: UI tests
+        if: matrix.suite == 'electron'
         id: ui
+        env:
+          DROPS_BUNDLED_RENDERER: '1'
         shell: bash
         timeout-minutes: 15
         run: |

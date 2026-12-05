@@ -33,7 +33,7 @@ function scripted(script, settings = {}, onEvent = () => {}) {
   return { agent, data, dir, events, results, userTexts, done };
 }
 
-// `& $var` is flagged dangerous (dynamic invocation), so it asks even in Full auto.
+// Dynamic invocation is classified as dangerous.
 const DYNAMIC = "$n = 'node'; & $n -e \"process.stdout.write('RAN')\"";
 
 test('approval: identical non-risky commands reuse explicit session approval', async () => {
@@ -55,7 +55,7 @@ test('approval: identical risky commands still require approval each time', asyn
     tool: 'shell', input: { command },
   })), {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'allow')); } });
   try {
-    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
     assert.strictEqual(perms.length, 3, 'each risky invocation asks for a fresh decision');
     assert.ok(perms.every((p) => p.dangerous));
   } finally { t.done(); }
@@ -68,7 +68,7 @@ test('approval: a denied command is not remembered as allowed', async () => {
     { tool: 'shell', input: { command: DYNAMIC } },
   ], {}, (agent, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, 'deny')); } });
   try {
-    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
     assert.strictEqual(perms.length, 2);
   } finally { t.done(); }
 });
@@ -77,7 +77,7 @@ test('approval: a message typed while a prompt waits answers it instead of sitti
   const t = scripted([{ tool: 'shell', input: { command: DYNAMIC } }], {},
     (agent, type) => { if (type === 'permission') setImmediate(() => assert.strictEqual(agent.steer('use npm test instead'), true)); });
   try {
-    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
     assert.match(String(t.results()[0].content), /denied this command\. Their instructions: use npm test instead/);
     const perm = t.events.find((e) => e.type === 'permission');
     const expired = t.events.find((e) => e.type === 'permission-expired');
@@ -86,6 +86,20 @@ test('approval: a message typed while a prompt waits answers it instead of sitti
     assert.strictEqual(expired.toolId, perm.toolId);
     assert.ok(t.events.some((e) => e.type === 'steer-delivered'));
     assert.strictEqual(t.agent.steerQueue.length, 0, 'nothing left undelivered');
+  } finally { t.done(); }
+});
+
+test('approval: switching to Full auto dismisses a pending approval without running the action', async () => {
+  const t = scripted([{ tool: 'shell', input: { command: DYNAMIC } }], {}, (agent, type) => {
+    if (type !== 'permission') return;
+    agent.data.mode = 'yolo';
+    agent.skipPendingApprovals();
+  });
+  try {
+    await t.agent.send('run it', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
+    assert.ok(t.events.some((e) => e.type === 'permission-expired'));
+    assert.match(t.results()[0].content, /Full auto skipped this action/);
+    assert.equal(t.agent.pending.size, 0);
   } finally { t.done(); }
 });
 

@@ -17,17 +17,15 @@ const { planProposal, loadProposals, saveProposal } = require('./planner');
 const { checkBudgetAndBreaker, evaluateGates } = require('./policy');
 const { runHostTests } = require('./test-runner');
 const { getTemplate, checkTemplateCaps } = require('./templates');
-const { createWorktree, readWorktreeChangedFiles, discardWorktree, prepareRollback, executeRollback, recoverIncompleteWorktrees, isGitRepo, templatePatch, applyTemplatePatch } = require('./rollback');
+const { prepareWorktreeDependencies, createWorktree, readWorktreeChangedFiles, discardWorktree, prepareRollback, executeRollback, recoverIncompleteWorktrees, isGitRepo, templatePatch, applyTemplatePatch } = require('./rollback');
 const { presentProposal, recordDecision, expireStaleProposals, buildDailySummary } = require('./approval');
 const { installBitIntoProject } = require('./installer');
 
-function status(rootDir = process.cwd()) {
-  const loaded = loadConfig(rootDir);
+function status(rootDir = process.cwd(), { proposals = loadProposals(path.join(rootDir, '.bit', 'proposals')), includeAuditTail = true, loaded = loadConfig(rootDir) } = {}) {
   const ks = checkKillSwitch(rootDir, loaded.config);
   const memPath = path.join(rootDir, loaded.config.memory?.path || '.bit/memory/bit-memory.json');
   const auditPath = path.join(rootDir, loaded.config.logging?.auditPath || '.bit/logs/bit-audit.jsonl');
   const { memory } = fs.existsSync(memPath) ? loadMemory(memPath) : { memory: null };
-  const proposals = loadProposals(path.join(rootDir, '.bit', 'proposals'));
   const breaker = memory ? checkBudgetAndBreaker(loaded.config, memory) : { breakerTripped: false, ok: true };
 
   let state = BIT_STATES.SLEEPING;
@@ -51,7 +49,7 @@ function status(rootDir = process.cwd()) {
       topFingerprints: [...memory.fixes].sort((a, b) => b.confidence - a.confidence).slice(0, 5).map((f) => ({ fingerprint: f.fingerprint, kind: f.kind, confidence: f.confidence })),
     } : null,
     waitingProposals: proposals.filter((p) => p.status === 'pending').length,
-    auditTail: readAuditTail(auditPath, 5),
+    auditTail: includeAuditTail ? readAuditTail(auditPath, 5) : [],
   };
 }
 
@@ -63,7 +61,7 @@ async function wake(opts = {}) {
   const loaded = loadConfig(rootDir);
   const cfg = loaded.config;
   const dryRun = Boolean(opts.dryRun || opts.observeOnly);
-  const recordIncidents = Boolean(cfg.maintenance || opts.observeOnly);
+  const recordIncidents = !opts.proposalId && Boolean(cfg.maintenance || opts.observeOnly);
   const auditPath = path.join(rootDir, cfg.logging?.auditPath || '.bit/logs/bit-audit.jsonl');
   const memPath = path.join(rootDir, cfg.memory?.path || '.bit/memory/bit-memory.json');
   const lockPath = path.join(rootDir, '.bit', 'bit.lock');
@@ -102,6 +100,7 @@ async function wake(opts = {}) {
     return { state: BIT_STATES.SLEEPING, reason: lock.reason, findings: [], proposals: [] };
   }
   const hbTimer = startLockHeartbeat(lockPath);
+  const signal = AbortSignal.timeout(Math.max(1, Math.min(2_147_483_647, Math.trunc(cfg.passTimeoutMinutes * 60_000))));
   try {
     appendJournal(journalPath, { traceId, phase: 'wake', status: 'begin', details: { trigger: opts.trigger || 'manual' } });
 
@@ -121,6 +120,13 @@ async function wake(opts = {}) {
     if (recoveredWt.length) log('chaos-recovery', { details: { recoveredWorktrees: recoveredWt } });
 
     expireStaleProposals(proposalsDir, auditPath, opts.nowMs);
+    const pending = loadProposals(proposalsDir).filter((p) => p.status === 'pending');
+    const selected = opts.proposalId ? pending.find((p) => p.proposalId === opts.proposalId && p.source === 'template') : null;
+    if (opts.proposalId && !selected) {
+      appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit' });
+      return { state: BIT_STATES.SLEEPING, reason: 'The template proposal is no longer pending.', findings: [], proposals: [] };
+    }
+    const pendingByFingerprint = new Map(pending.map((p) => [p.findingFingerprint, p]));
 
     const breaker = checkBudgetAndBreaker(cfg, memory, opts.nowMs);
     if (breaker.breakerTripped && !opts.observeOnly) {
@@ -130,7 +136,7 @@ async function wake(opts = {}) {
 
     // OBSERVING
     let commitObservations = () => {};
-    const observations = collectObservations({
+    const observations = selected?.finding ? [] : collectObservations({
       rootDir,
       logFiles: cfg.host?.logFiles || [],
       testOutput: opts.testOutput || '',
@@ -161,7 +167,7 @@ async function wake(opts = {}) {
         rawLineCount: 1,
       });
     }
-    if (!observations.length && !recordIncidents) {
+    if (!observations.length && !recordIncidents && !selected?.finding) {
       log('sleep', { details: { reason: 'no new observations' } });
       appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit' });
       return { state: BIT_STATES.SLEEPING, findings: [], proposals: [] };
@@ -169,9 +175,10 @@ async function wake(opts = {}) {
 
     // CLASSIFYING
     const canModel = !opts.observeOnly && Boolean(opts.useModel) && (memory.daily.tokensUsed < (cfg.budget?.maxTokensPerDay ?? 50000)) && (memory.daily.costUsd < (cfg.budget?.maxCostPerDayUsd ?? 1.0));
-    const findings = [];
+    const findings = selected?.finding ? [selected.finding] : [];
     const logPositions = new Map();
     for (const obs of observations) {
+      signal.throwIfAborted();
       const ks = checkKillSwitch(rootDir, cfg);
       if (ks.killed) { log('kill-check', { details: { reason: ks.reason } }); return { state: BIT_STATES.KILLED, findings, proposals: [] }; }
       const f = await classifyObservation(obs, { useModel: canModel, modelFn: opts.modelFn || null });
@@ -183,9 +190,10 @@ async function wake(opts = {}) {
       }
     }
 
+    signal.throwIfAborted();
     if (recordIncidents) {
       const incidents = await maintenance.processMaintenance({
-        rootDir, cfg, findings, logPositions, commitObservations, approvedBy: dryRun ? null : opts.approvedBy,
+        rootDir, cfg, findings, logPositions, commitObservations, signal, approvedBy: dryRun ? null : opts.approvedBy,
         canRun: breaker.ok && !opts.observeOnly, retryId: opts.retryIncidentId, memory, nowMs: opts.nowMs,
         saveMemory: () => saveMemory(memPath, memory),
       });
@@ -207,17 +215,21 @@ async function wake(opts = {}) {
     // PLANNING + APPLYING
     const proposals = [];
     for (const f of findings) {
+      signal.throwIfAborted();
+      if (selected && f.fingerprint !== selected.findingFingerprint) continue;
       const ks = checkKillSwitch(rootDir, cfg);
       if (ks.killed) { log('kill-check', { details: { reason: ks.reason } }); return { state: BIT_STATES.KILLED, findings, proposals }; }
-      if ((memory.daily.proposalsCreated || 0) >= (cfg.budget?.maxProposalsPerDay ?? 10)) {
+      if (!pendingByFingerprint.has(f.fingerprint) && (memory.daily.proposalsCreated || 0) >= (cfg.budget?.maxProposalsPerDay ?? 10)) {
         log('budget-paused', { details: { reason: 'maxProposalsPerDay reached' } });
         break;
       }
 
-      const planRes = await planProposal({ finding: f, rootDir, config: cfg, memory, proposalsDir, dryRun });
+      const planRes = selected ? { proposal: selected, deduplicated: true, skipped: false }
+        : await planProposal({ finding: f, rootDir, config: cfg, memory, proposalsDir, dryRun, pendingByFingerprint });
       if (planRes.skipped) continue;
       const p = planRes.proposal;
       if (!planRes.deduplicated) memory.daily.proposalsCreated += 1;
+      pendingByFingerprint.set(f.fingerprint, p);
       proposals.push(p);
       log('proposal', { proposalId: p.proposalId, policyClass: p.policyClass, details: { source: p.source, templateId: p.templateId, deduplicated: planRes.deduplicated } });
 
@@ -234,7 +246,7 @@ async function wake(opts = {}) {
         approvedBy = cfg.approvers[0];
       }
 
-      if (!approvedBy) {
+      if (!approvedBy || (opts.proposalId && p.proposalId !== opts.proposalId)) {
         // WAITING_APPROVAL: never apply without explicit approval
         continue;
       }
@@ -288,9 +300,11 @@ async function wake(opts = {}) {
 
         // VERIFYING
         const patch = useGit ? templatePatch(workDir) : null;
+        if (useGit && !opts.forceVerifyFail) await prepareWorktreeDependencies(rootDir, workDir);
         const testRes = opts.forceVerifyFail
           ? { ran: true, passed: 0, failed: 1, exitCode: 1, output: 'Forced verify failure' }
-          : await runHostTests({ testCommand: cfg.host.testCommand, cwd: workDir });
+          : await runHostTests({ testCommand: cfg.host.testCommand, cwd: workDir, signal });
+        signal.throwIfAborted();
         p.tests = { ran: testRes.ran, passed: testRes.passed, failed: testRes.failed };
 
         const actualFiles = useGit ? readWorktreeChangedFiles(workDir) : tr.filesChanged;
@@ -346,6 +360,10 @@ async function wake(opts = {}) {
     const waiting = proposals.some((x) => x.status === 'pending');
     appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit', details: { findings: findings.length, proposals: proposals.length } });
     return { state: waiting ? BIT_STATES.WAITING_APPROVAL : BIT_STATES.SLEEPING, traceId, findings, proposals, summary: buildDailySummary({ proposals, memory }) };
+  } catch (error) {
+    appendJournal(journalPath, { traceId, phase: 'wake', status: 'rollback', details: { reason: String(error.message || error) } });
+    if (!signal.aborted) throw error;
+    return { state: BIT_STATES.PAUSED, reason: 'Bit pass timed out.', findings: [], proposals: [] };
   } finally {
     clearInterval(hbTimer);
     releaseLock(lockPath);

@@ -69,6 +69,8 @@ For a new task without a repository, run `npm run headless -- --scratch "Build a
 
 For automated editing tasks, add `--require-verification` to exit with status 2 when changes lack a fresh check. JSON and JSONL output include the verification status and outstanding checks. Time limits exit with status 3 and user interrupts exit with status 130.
 
+Use `npm run headless -- --never-again ./rule.json` to protect a source file against a known text regression. Supply a project-relative `filePath`, a regular expression in `pattern`, a `reason`, and an optional `failingSnippet` the pattern must match. The command prints the generated Node test path. Run that test directly or include it in your verification suite. The Proof Engine also checks registered files.
+
 ## VS Code
 After installing the DROPs checkout dependencies, start VS Code with `code --extensionDevelopmentPath=/absolute/path/to/DROPs/extensions/vscode`. Set **DROPs: Cli Path** to the checkout's `src/cli.js` in User Settings. **DROPs: Run Task** opens the local CLI in the task terminal with Ask mode. **DROPs: Verify Workspace** runs local checks for the workspace and the active file's package.
 
@@ -126,7 +128,7 @@ Set `maintenance.watchDeployment` to `true` if Bit should recheck an operator-re
 
 **Enable Bit** in DROPs installs Bit into the project and starts a separate observation worker. For an existing installation, use **Bit → Setup & Verification → Start monitoring**. Bit can collect incidents before repair is configured. Use the configured repair workflow when you are ready to approve and verify a fix.
 
-When Bit is installed by the packaged desktop app, set `drops.cliPath` to the standalone DROPs CLI before using model-assisted repair.
+Bit installed from a persistent DROPs desktop installation uses the bundled repair CLI. For an existing Bit project with an unconfigured or moved repair CLI, open **Setup & Verification** and choose **Update Bit and connect DROPs**. Bit keeps the configured test command and monitoring settings. Re-verify pending repairs if the policy changed. Portable DROPs installations need a separately configured `drops.cliPath`. Standalone repairs can use a provider key from the operator's environment or a local Ollama server.
 
 Run `node /path/to/DROPs/src/bit/cli.js worker` from the project to monitor without DROPs desktop or a model. Set `host.logFiles` and `wakeIntervalMinutes` in `bit.config.json`. The worker records observations and any configured deployment checks. Set `maintenance.monitorHealth` and `maintenance.healthUrl` to check an application's HTTP health even before a deployment has been registered. This read-only HEAD check records failed responses or an unreachable endpoint as incidents. For continuous service across reboots, run it in the foreground under the host service manager with the project as its working directory. Use `worker-status` for the heartbeat, last result, next check, and local host memory and filesystem readings. An external supervisor can run `worker-health` from the same project. It returns exit 1 if the worker is stale, disabled, retrying, or missing a successful observation within its configured time budget. Bit observes its kill switch and stops scheduling new passes on SIGTERM or SIGINT.
 

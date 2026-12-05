@@ -10,7 +10,7 @@ const { atomicWriteFile } = require('./reliability');
 const { acquireLock, releaseLock, isPidAlive } = require('./waker');
 const { scrubText } = require('./scrub');
 
-const heartbeatMs = 5000;
+const heartbeatMs = 15_000;
 const statePath = (rootDir) => path.join(rootDir, '.bit', 'worker.json');
 
 function readWorkerStatus(rootDir) {

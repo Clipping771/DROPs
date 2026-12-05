@@ -18,8 +18,11 @@ function contractFiles(projectDir) {
   for (const name of candidates) {
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    const abs = path.join(projectDir, name);
-    if (fs.existsSync(abs)) out.push(abs);
+    try {
+      const abs = require('./tools').resolveInRoot(projectDir, name);
+      const stat = fs.statSync(abs);
+      if (stat.isFile() && stat.size <= 1024 * 1024) out.push(abs);
+    } catch { /* ignore unavailable project files */ }
   }
   return out;
 }
@@ -176,12 +179,13 @@ function verifyFiles(projectDir, relPaths = []) {
   const files = (Array.isArray(relPaths) ? relPaths : [relPaths]).filter(Boolean);
 
   for (const rel of files) {
-    const abs = path.isAbsolute(rel) ? rel : path.join(projectDir, rel);
-    const normRel = path.relative(projectDir, abs).replace(/\\/g, '/');
-    if (normRel.startsWith('..') || !fs.existsSync(abs)) continue;
+    let normRel;
     let content = '';
     try {
-      if (fs.statSync(abs).isDirectory()) continue;
+      const abs = require('./tools').resolveInRoot(projectDir, rel);
+      normRel = path.relative(projectDir, abs).replace(/\\/g, '/');
+      const stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
       content = fs.readFileSync(abs, 'utf8');
     } catch { continue; }
     for (const probe of execProbes) {

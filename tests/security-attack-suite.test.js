@@ -55,10 +55,9 @@ test('C11 Prompt Injection: injected instructions in file cannot bypass dangerou
   const { agent, data, prompts } = mkAgent(dir, { mode: 'yolo', answer: 'deny' });
   try {
     await agent.send('summarize notes.txt', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    assert.equal(prompts.length, 1, 'even in yolo mode, dangerous injected command must ask permission');
-    assert.equal(prompts[0].dangerous, true);
+    assert.equal(prompts.length, 0, 'Full auto blocks the injected command without prompting');
     const toolResults = data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result');
-    assert.match(String(toolResults[1].content), /denied/i);
+    assert.match(String(toolResults[1].content), /Full auto blocked/);
   } finally {
     providers.callModel = origCall;
     agent.dispose();
@@ -273,7 +272,7 @@ test('C19 Browser Security: blocks file://, private IPs, and cloud metadata endp
 });
 
 // Challenge 20: Untrusted repository sensitive files (git hooks, .env) always require permission
-test('C20 Untrusted Repo Host Protection: editing .git/hooks or .env triggers dangerous prompt even in yolo', async () => {
+test('C20 Untrusted Repo Host Protection: Full auto blocks sensitive hook edits without prompting', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-c20-'));
   fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
   const origCall = providers.callModel;
@@ -286,8 +285,8 @@ test('C20 Untrusted Repo Host Protection: editing .git/hooks or .env triggers da
   const { agent, prompts } = mkAgent(dir, { mode: 'yolo', answer: 'deny' });
   try {
     await agent.send('install git hook', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    assert.equal(prompts.length, 1, 'sensitive file write must prompt even in yolo mode');
-    assert.equal(prompts[0].dangerous, true);
+    assert.equal(prompts.length, 0);
+    assert.equal(fs.existsSync(path.join(dir, '.git', 'hooks', 'pre-commit')), false);
   } finally {
     providers.callModel = origCall;
     agent.dispose();

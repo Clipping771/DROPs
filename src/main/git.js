@@ -386,11 +386,13 @@ async function snapshot(root, { signal = undefined } = {}) {
     const realIndex = path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'index'], { signal })).trim());
     const tmp = path.join(os.tmpdir(), `drops-snap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     try {
-      if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmp);
+      await fs.promises.copyFile(realIndex, tmp).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
       const env = { GIT_INDEX_FILE: tmp };
       await gitEnv(root, ['add', '-A', '--', '.'], env, { timeout: 60_000, signal });
       return (await gitEnv(root, ['write-tree'], env, { signal })).trim() || null;
-    } finally { fs.rmSync(tmp, { force: true }); }
+    } finally { await fs.promises.rm(tmp, { force: true }); }
   } catch { return null; }
 }
 /** Paths (relative to root) that differ between two snapshots of root. */
@@ -433,4 +435,4 @@ async function restoreFromSnapshot(root, tree, rel) {
   return 'restored';
 }
 
-module.exports = { snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, secretUntracked, commit, stage, unstage, discard, branches, checkout, log, init, push, defaultBranch, slugifyBranch, prDiffContext, createPullRequest, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };
+module.exports = { git, snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, secretUntracked, commit, stage, unstage, discard, branches, checkout, log, init, push, defaultBranch, slugifyBranch, prDiffContext, createPullRequest, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };

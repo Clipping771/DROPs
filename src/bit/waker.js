@@ -78,7 +78,7 @@ function acquireLock(lockPath, opts = {}) {
   }
 }
 
-function startLockHeartbeat(lockPath, intervalMs = 5000) {
+function startLockHeartbeat(lockPath, intervalMs = 15_000) {
   const timer = setInterval(() => {
     try {
       if (!fs.existsSync(lockPath)) return;

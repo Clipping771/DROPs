@@ -53,11 +53,11 @@ async function probeMutation(projectDir, opts = {}) {
   if (!fs.existsSync(srcAbs)) {
     return { skipped: true, caught: false, reason: `Target not found: ${relFile}` };
   }
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-dream-mut-'));
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drops-dream-mut-'));
   try {
-    fs.cpSync(projectDir, tmpDir, {
+    await fs.promises.cp(projectDir, tmpDir, {
       recursive: true,
-      filter: (s) => !/node_modules|\.git[\\/]|dist[\\/]/.test(s),
+      filter: (file) => !path.relative(projectDir, file).split(path.sep).some((name) => ['node_modules', '.git', '.bit', 'dist', 'build', '.next', 'coverage'].includes(name)),
     });
     const mutAbs = resolveInRoot(tmpDir, relFile);
     const orig = fs.readFileSync(mutAbs, 'utf8');
@@ -69,7 +69,7 @@ async function probeMutation(projectDir, opts = {}) {
     // If tests failed on the mutated copy, the test suite successfully caught the bug!
     return { skipped: false, caught: !res.ok, relFile };
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
 }
 

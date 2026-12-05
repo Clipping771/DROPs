@@ -628,9 +628,7 @@ const Panels = (() => {
   function notifyBit(msg) {
     if (!msg) return;
     toast(msg);
-    if (!document.hasFocus() && S.settings?.notifyApproval !== false && typeof Notification === 'function') {
-      try { new Notification('DROPs Bit', { body: msg, silent: true }); } catch { /* ignore */ }
-    }
+    notifyDesktop('DROPs Bit', msg, null, true);
   }
   async function onBitEvent(ev) {
     if (!ev) return;
@@ -862,7 +860,7 @@ const Panels = (() => {
 
     const render = async () => {
       const generation = ++request;
-      const data = await api.bitDetails?.(project).catch((error) => ({ error: error.message }));
+      const data = await api.bitDetails?.(project, tab).catch((error) => ({ error: error.message }));
       if (!bg.isConnected || generation !== request) return;
       if (S.project !== project) { closeModal(); return; }
       if (!data?.installed) { closeModal(); toast(data?.error || 'Bit is not installed in this project'); return; }
@@ -940,6 +938,14 @@ const Panels = (() => {
 
         const ownership = h('section', 'bit-sec');
         ownership.append(h('h3', '', 'Handover and monitoring'));
+        row('Repair CLI', setupAction === 'repair-cli' ? 'Connecting…' : setup.repairCli || 'Setup required', ownership);
+        if (setup.canConnectCli) {
+          const connect = h('button', 'btn ghost sm', 'Update Bit and connect DROPs');
+          connect.type = 'button';
+          connect.disabled = Boolean(setupAction);
+          connect.onclick = () => runSetup('repair-cli', () => api.bitConnectBundledCli(project));
+          ownership.append(connect);
+        }
         row('Handover', setupAction === 'handover' ? 'Verifying…' : setup.handover?.accepted ? 'Accepted' : data.maintenanceEnabled ? 'Awaiting acceptance' : 'Maintenance setup required', ownership);
         if (setup.handover?.accepted) row('Accepted revision', setup.handover.revision, ownership);
         const workerLabels = {
@@ -1794,6 +1800,7 @@ const Panels = (() => {
     } else if (isStage) {
       api.browserStream?.(bKey, 'stop').catch(() => {});
     }
+    if (name === 'terminal') renderProcs();
     if (name === 'plan') renderPlan();
     if (name === 'tasks') renderTasks();
     if (name === 'changes') renderChanges();
@@ -2150,11 +2157,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           toast('Removed from queue');
           renderTasks();
         };
-        $('.btn-steer-task', card).onclick = async () => {
-          await api.send(t.session_id, t.prompt, t.opts, t.images, { action: 'steer' });
-          await api.taskCancel(t.task_id);
-          toast('Task injected as steering instruction');
-          renderTasks();
+        const sendNow = $('.btn-steer-task', card);
+        sendNow.onclick = async () => {
+          sendNow.disabled = true;
+          try {
+            const result = await api.taskRunNow(t.task_id);
+            if (result?.error) toast(result.error);
+            else if (result?.steered) toast('Moved to the current task');
+          } catch (error) { toast(error.message || 'DROPs could not send the queued message.'); }
+          finally { renderTasks(); }
         };
         wrap.appendChild(card);
       });
@@ -2585,8 +2596,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const pre = document.querySelector(`.proc[data-id="${ev.id}"] pre`);
     if (pre) { const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40; pre.textContent = p.out.slice(-20000); if (stick) pre.scrollTop = pre.scrollHeight; }
   }
-  let termLog = '', termRunning = false, termShellLabel = 'Shell', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
-  let xtermInst = null, xtermFit = null, xtermResizeObs = null;
+  let termRunning = false, termShellLabel = 'Shell', termCwd = '', termHistory = [], termHistIdx = -1, termHooked = false;
+  let xtermInst = null, xtermFit = null, xtermResizeObs = null, xtermFitFrame = 0;
+  let termLayoutKey = '';
   const termStarts = new Map();
 
   function xtermTheme(mode = S.theme || 'dark') {
@@ -2641,17 +2653,18 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
 
   function syncTermTheme(mode = S.theme || 'dark') {
-    if (xtermInst) {
-      try { xtermInst.options.theme = xtermTheme(mode); } catch { /* ignore */ }
+    for (const tab of termTabs.values()) {
+      if (tab.terminal) tab.terminal.options.theme = xtermTheme(mode);
     }
   }
 
   function fitXtermSoon() {
-    if (!xtermInst || !xtermFit || $('#stageResize')?.classList.contains('dragging')) return;
-    requestAnimationFrame(() => {
+    if (xtermFitFrame || !xtermInst || !xtermFit || $('#termBody').hidden || $('#stageResize')?.classList.contains('dragging')) return;
+    xtermFitFrame = requestAnimationFrame(() => {
+      xtermFitFrame = 0;
       try {
         const host = $('#termXtermHost');
-        if (!host || !host.offsetParent || $('#stageResize')?.classList.contains('dragging')) return;
+        if (!host?.offsetParent || !xtermInst || !xtermFit || $('#stageResize')?.classList.contains('dragging')) return;
         xtermFit.fit();
         if (termRunning && xtermInst.cols && xtermInst.rows) {
           api.termResize?.(xtermInst.cols, xtermInst.rows, activeTermId).catch(() => {});
@@ -2660,9 +2673,30 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     });
   }
 
-  const termTabs = new Map([['t1', { id: 't1', title: 'Shell 1', log: '', running: false, cwd: '', backend: '', label: 'Shell' }]]);
+  const makeTermTab = (id, title) => ({ id, title, chunks: [], size: 0, running: false, cwd: '', backend: '', label: 'Shell' });
+  const termTabs = new Map([['t1', makeTermTab('t1', 'Shell 1')]]);
   let activeTermId = 't1';
   const curTerm = () => termTabs.get(activeTermId) || termTabs.values().next().value;
+
+  function appendTermOutput(tab, text) {
+    if (!text) return;
+    tab.chunks.push(text);
+    tab.size += text.length;
+    if (tab.size > 100000 || tab.chunks.length > 1024) {
+      const tail = tab.chunks.join('').slice(-80000);
+      tab.chunks = [tail];
+      tab.size = tail.length;
+    }
+    if (tab.terminal) {
+      tab.terminal.write(text);
+    } else if (tab.id === activeTermId) {
+      const pre = $('#termLiveOut');
+      if (pre && !pre.hidden && pre.offsetParent) {
+        pre.textContent = tab.chunks.join('').slice(-20000);
+        pre.scrollTop = pre.scrollHeight;
+      }
+    }
+  }
 
   function ensureTermHook() {
     if (termHooked) return;
@@ -2672,18 +2706,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const str = String(typeof payload === 'object' && payload ? payload.text : (payload || ''));
       const tab = termTabs.get(id);
       if (!tab) return;
-      tab.log += str;
-      if (tab.log.length > 100000) tab.log = tab.log.slice(-80000);
-      if (/\[terminal exited:/.test(str)) { tab.running = false; if (tab.id === activeTermId) { termRunning = false; syncTermHeadUi(); } }
-      if (tab.id !== activeTermId) return;
-      termLog = tab.log;
-      if (xtermInst) {
-        try { xtermInst.write(str); } catch { /* ignore */ }
-      }
-      const pre = $('#termLiveOut');
-      if (pre) {
-        pre.textContent = tab.log.slice(-20000);
-        pre.scrollTop = pre.scrollHeight;
+      appendTermOutput(tab, str);
+      if (/\[terminal exited:/.test(str)) {
+        tab.running = false;
+        if (tab.id === activeTermId) { termRunning = false; syncTermHeadUi(); }
       }
     });
   }
@@ -2702,7 +2728,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
   }
   function renderBgProcs() {
     let listBox = $('#bgProcList');
-    if (!listBox) { renderProcs(); return; }
+    if (!listBox || $('#termBody').hidden) return;
     listBox.innerHTML = '';
     const v = currentView();
     const procs = v ? [...v.procs.values()] : [];
@@ -2726,8 +2752,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
 
   function renderProcs() {
     ensureTermHook();
+    const box = $('#termBody');
+    if (box.hidden) return;
     const tab = curTerm();
-    termLog = tab.log;
     termRunning = tab.running;
     termCwd = tab.cwd;
     termShellLabel = tab.label || 'Shell';
@@ -2735,16 +2762,17 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       termRunning = tab.running = false;
       termCwd = tab.cwd = '';
     }
-    if (xtermResizeObs) {
-      try { xtermResizeObs.disconnect(); } catch { /* ignore */ }
-      xtermResizeObs = null;
+    const layoutKey = JSON.stringify([S.project, activeTermId, [...termTabs.keys()]]);
+    if (layoutKey === termLayoutKey && $('#termLiveCard', box)) {
+      syncTermHeadUi();
+      renderBgProcs();
+      fitXtermSoon();
+      return;
     }
-    if (xtermInst) {
-      try { xtermInst.dispose(); } catch { /* ignore */ }
-      xtermInst = null;
-      xtermFit = null;
-    }
-    const box = $('#termBody'); box.innerHTML = '';
+    termLayoutKey = layoutKey;
+    xtermInst = null;
+    xtermFit = null;
+    box.replaceChildren();
     const hasXtermLib = typeof window.Terminal === 'function';
     const termCard = h('div', 'term-card');
     termCard.id = 'termLiveCard';
@@ -2807,6 +2835,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         x.onclick = async (ev) => {
           ev.stopPropagation();
           await api.termClose?.(t.id).catch(() => {});
+          t.terminal?.dispose();
           termTabs.delete(t.id);
           if (activeTermId === t.id) activeTermId = termTabs.keys().next().value;
           renderProcs();
@@ -2825,7 +2854,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       addTermBtn.disabled = true;
       try {
         const r = await api.termCreate(project || undefined, { start: false });
-        termTabs.set(r.id, { id: r.id, title: r.title, log: '', running: false, cwd: '', backend: '', label: 'Shell' });
+        termTabs.set(r.id, makeTermTab(r.id, r.title));
         activeTermId = r.id;
         renderProcs();
         if (project && S.project === project) $('#termLiveCard .term-start')?.click();
@@ -2838,15 +2867,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const xtermHost = $('#termXtermHost', termCard);
     const preLive = $('.term-live', termCard);
     const defaultBanner = S.project ? 'Enter a command to start the shell.' : 'Open a project to use the terminal.';
-    preLive.textContent = termLog.slice(-20000) || defaultBanner;
+    if (!hasXtermLib) preLive.textContent = tab.chunks.join('').slice(-20000) || defaultBanner;
 
     const startShell = async () => {
       if (!S.project) { toast('Open a project folder first'); return false; }
       if (termStarts.has(tab.id)) return termStarts.get(tab.id);
       const starting = (async () => {
         try {
-          const cols = xtermInst?.cols || 100;
-          const rows = xtermInst?.rows || 28;
+          const cols = tab.terminal?.cols || 100;
+          const rows = tab.terminal?.rows || 28;
           const r = await api.termStart?.(S.project, { cols, rows, id: tab.id });
           tab.running = !!r?.running;
           if (r?.label) tab.label = r.label;
@@ -2868,7 +2897,12 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       return starting;
     };
 
-    if (hasXtermLib && xtermHost) {
+    if (tab.terminal) {
+      xtermHost.replaceWith(tab.host);
+      xtermInst = tab.terminal;
+      xtermFit = tab.fit;
+      fitXtermSoon();
+    } else if (hasXtermLib && xtermHost) {
       try {
         const TermCtor = window.Terminal;
         const FitCtor = window.FitAddon?.FitAddon || window.FitAddon;
@@ -2886,7 +2920,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           xtermInst.loadAddon(xtermFit);
         }
         xtermInst.open(xtermHost);
-        xtermInst.write(termLog ? termLog.slice(-40000) : defaultBanner + '\r\n');
+        xtermInst.write(tab.chunks.join('').slice(-80000) || defaultBanner + '\r\n');
         xtermInst.onData(async (data) => {
           if (!tab.running) {
             try {
@@ -2898,31 +2932,34 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
           }
           api.termWrite?.(data, tab.id).catch(() => {});
         });
-        if (typeof ResizeObserver !== 'undefined') {
+        tab.terminal = xtermInst;
+        tab.fit = xtermFit;
+        tab.host = xtermHost;
+        if (!xtermResizeObs && typeof ResizeObserver !== 'undefined') {
           xtermResizeObs = new ResizeObserver(() => fitXtermSoon());
-          xtermResizeObs.observe(xtermHost);
+          xtermResizeObs.observe(box);
         }
         fitXtermSoon();
       } catch {
+        xtermInst?.dispose();
+        xtermInst = xtermFit = null;
         xtermHost.hidden = true;
         preLive.hidden = false;
+        preLive.textContent = tab.chunks.join('').slice(-20000) || defaultBanner;
       }
     }
 
     $('.term-clear', termCard).onclick = () => {
-      termLog = tab.log = '';
+      tab.chunks = [];
+      tab.size = 0;
       preLive.textContent = '';
       try { xtermInst?.clear(); xtermInst?.reset(); } catch { /* ignore */ }
     };
-    $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(tab.log || ''); toast('Copied terminal output'); };
+    $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(tab.chunks.join('')); toast('Copied terminal output'); };
     $('.term-int', termCard).onclick = async () => {
       if (!tab.running) return;
       await api.termInterrupt?.(tab.id);
-      tab.log += '^C\n';
-      if (activeTermId !== tab.id) return;
-      termLog = tab.log;
-      preLive.textContent = tab.log.slice(-20000);
-      preLive.scrollTop = preLive.scrollHeight;
+      appendTermOutput(tab, '^C\n');
     };
     $('.term-start', termCard).onclick = async () => {
       if (tab.running) {
@@ -2960,15 +2997,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         e.preventDefault();
         const cmd = inp.value;
         if (!cmd.trim()) return;
-        termHistory.push(cmd); termHistIdx = -1; inp.value = '';
+        termHistory.push(cmd);
+        if (termHistory.length > 200) termHistory.shift();
+        termHistIdx = -1;
+        inp.value = '';
         if (!tab.running) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
         if (tab.backend !== 'pty') {
-          const echoLine = `${tab.log && !tab.log.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`;
-          tab.log += echoLine;
-          if (tab.id === activeTermId) termLog = tab.log;
-          preLive.textContent = tab.log.slice(-20000);
-          preLive.scrollTop = preLive.scrollHeight;
-          try { if (tab.id === activeTermId) xtermInst?.write(echoLine); } catch { /* ignore */ }
+          const last = tab.chunks.at(-1);
+          appendTermOutput(tab, `${last && !last.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`);
         }
         await api.termInput?.(cmd, tab.id);
       }

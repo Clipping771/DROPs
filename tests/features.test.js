@@ -612,6 +612,9 @@ test('CLI: --jsonl and --resume parseArgs, initSessionData, and event streaming'
   fs.writeFileSync(sessFile, JSON.stringify({
     id: 'prev-123',
     projectDir: dir,
+    model: 'claude-opus-5-5',
+    effort: 'low',
+    mode: 'plan',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'earlier prompt' }] }],
     turns: [{ id: 't1' }],
   }));
@@ -623,24 +626,67 @@ test('CLI: --jsonl and --resume parseArgs, initSessionData, and event streaming'
     return { content: [{ type: 'text', text: 'resumed ok' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
   };
   try {
-    const o = parseArgs(['--jsonl', '--resume', sessFile, '-p', dir, '-m', 'claude-opus-5-5', 'continue task']);
+    const o = parseArgs(['--jsonl', '--resume', sessFile, 'continue task']);
     assert.strictEqual(o.jsonl, true);
     assert.strictEqual(o.resume, path.resolve(sessFile));
     const loaded = initSessionData(o);
     assert.strictEqual(loaded.id, 'prev-123');
     assert.strictEqual(loaded.messages.length, 1);
+    assert.equal(loaded.model, 'claude-opus-5-5');
+    assert.equal(loaded.effort, 'low');
+    assert.equal(loaded.mode, 'plan');
+    const override = initSessionData(parseArgs(['--resume', sessFile, '--model', 'auto', '--effort', 'high', '--mode', 'ask', 'continue']));
+    assert.deepEqual([override.model, override.effort, override.mode], ['auto', 'high', 'ask']);
 
     const events = [];
     const r = await runHeadless(o, { onEvent: (ev) => events.push(ev) });
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.answer, 'resumed ok');
     assert.strictEqual(r.session.id, 'prev-123');
+    assert.equal(r.session.mode, 'plan');
+    assert.equal(r.session.effort, 'low');
     assert.ok(r.session.messages.length >= 3);
     assert.ok(events.some((e) => e.type === 'text-delta' && e.text === 'resumed ok'));
   } finally {
     providers.callModel = origCall;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('CLI Auto can use a configured compatible provider without Claude, Gemini or Ollama', async (t) => {
+  const { createServer } = require('node:http');
+  const store = require('../src/main/store');
+  const brand = require('../src/main/brand');
+  const { parseArgs, runHeadless } = require('../src/cli');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-cli-compatible-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const observed = [];
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    observed.push({ url: request.url, model: JSON.parse(Buffer.concat(chunks)).model });
+    response.setHeader('Content-Type', 'text/event-stream');
+    const reply = { model: 'fixture-chat', choices: [{ delta: { content: 'Compatible provider reply.' }, finish_reason: 'stop' }] };
+    response.end(`data: ${JSON.stringify(reply)}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  const saved = {
+    defaultModel: 'cp_fixture:fixture-chat',
+    customProviders: [{ id: 'cp_fixture', baseURL: `http://127.0.0.1:${server.address().port}/v1`, models: ['fixture-chat'] }],
+  };
+  t.mock.method(store, 'getSettings', () => saved);
+  for (const name of ['getApiKey', 'getGeminiKey', 'getProviderKey']) t.mock.method(store, name, () => null);
+  t.mock.method(brand, 'env', () => undefined);
+  for (const key of ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY']) {
+    const prior = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (prior !== undefined) process.env[key] = prior; });
+  }
+  const result = await runHeadless(parseArgs(['--project', dir, '--mode', 'review', 'How does this project work?']));
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+  assert.equal(result.answer, 'Compatible provider reply.');
+  assert.ok(observed.some((request) => request.url === '/v1/chat/completions' && request.model === 'fixture-chat'));
 });
 
 test('CLI Ask mode requires approval and saves snapshots privately', async (t) => {

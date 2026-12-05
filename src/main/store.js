@@ -1,5 +1,10 @@
 // Persistence: settings (API key encrypted with Windows DPAPI via safeStorage) and sessions.
-const electron = require('electron');
+let electron;
+try { electron = require('electron'); }
+catch (error) {
+  // The packaged Bit adapter uses the Electron executable in Node mode, without Electron's API.
+  if (error.code !== 'MODULE_NOT_FOUND') throw error;
+}
 const app = electron && typeof electron === 'object' ? electron.app : null;
 const safeStorage = electron && typeof electron === 'object' ? electron.safeStorage : null;
 const fs = require('fs');
@@ -7,9 +12,12 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { DEFAULT_SESSION_TITLE, isPlaceholderTitle, resolveSessionTitle } = require('./session-title');
+const { isMainThread, workerData } = require('node:worker_threads');
+const storage = require('./storage-queue');
+const { DEFAULT_SESSION_TITLE, resolveSessionTitle } = require('./session-title');
 
-const dir = () => (app?.isReady?.() ? app.getPath('userData') : require('./brand').appDataDir());
+const dir = () => (!isMainThread && workerData?.dropsStorageDir) ||
+  (app?.isReady?.() ? app.getPath('userData') : require('./brand').appDataDir());
 const sessionsDir = () => path.join(dir(), 'sessions');
 const settingsFile = () => path.join(dir(), 'settings.json');
 const modelStatsFile = () => path.join(dir(), 'model-stats.json');
@@ -239,8 +247,8 @@ const geminiEnv = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
 function getSettings() {
   const s = getSettingsRaw();
   const { apiKeyEnc, geminiKeyEnc, providerKeysEnc, ...pub } = s;
-  const hasAnthropic = !!getApiKey();
-  const hasGemini = !!getGeminiKey();
+  const hasAnthropic = !!(apiKeyEnc ? decrypt(apiKeyEnc) : process.env.ANTHROPIC_API_KEY);
+  const hasGemini = !!(geminiKeyEnc ? decrypt(geminiKeyEnc) : geminiEnv());
   const { PROVIDERS } = require('./oai');
   const providers = {};
   for (const [id, p] of Object.entries(PROVIDERS)) {
@@ -726,6 +734,7 @@ const indexFile = () => path.join(sessionsDir(), '_index.json');
 
 // The sidebar's list of sessions comes from a small index instead of parsing every (possibly large)
 // session file. Each entry remembers the file's size and time; a file changed by anything else is re-read.
+const SESSION_TITLE_VERSION = 2;
 function sessionSummary(d) {
   // The last turn stopped on an error (agent.js STOPPED_BY_ERROR), so the sidebar can say so.
   const last = (d.messages || [])[d.messages?.length - 1];
@@ -733,7 +742,7 @@ function sessionSummary(d) {
   return {
     id: d.id,
     title: resolveSessionTitle(d),
-    titleResolved: true,
+    titleVersion: SESSION_TITLE_VERSION,
     projectDir: d.projectDir,
     updated: d.updated,
     cost: d.usage?.cost || 0,
@@ -751,32 +760,38 @@ function readIndex() {
   return indexCache;
 }
 let indexTimer = null;
+let indexWrite = Promise.resolve();
+function persistSessionIndex(index) {
+  return withFileLockSync(index.file, () => {
+    const folder = path.dirname(index.file);
+    const saved = readJson(index.file, {}).entries || {};
+    const entries = {};
+    for (const name of fs.readdirSync(folder)) {
+      if (name === path.basename(index.file) || !name.endsWith('.json')) continue;
+      const sessionPath = path.join(folder, name);
+      const stamp = fileStamp(sessionPath);
+      if (!stamp) continue;
+      const cached = index.entries[name];
+      if (cached?.stamp === stamp) entries[name] = cached;
+      else if (saved[name]?.stamp === stamp) entries[name] = saved[name];
+      else {
+        const data = readJson(sessionPath, null);
+        if (data) entries[name] = { stamp, summary: sessionSummary(data) };
+      }
+    }
+    writeJson(index.file, { entries });
+    return entries;
+  });
+}
 function flushIndex() {
   clearTimeout(indexTimer);
   indexTimer = null;
-  if (!indexCache) return;
-  try {
-    withFileLockSync(indexCache.file, () => {
-      const folder = path.dirname(indexCache.file);
-      const saved = readJson(indexCache.file, {}).entries || {};
-      const entries = {};
-      for (const name of fs.readdirSync(folder)) {
-        if (name === path.basename(indexCache.file) || !name.endsWith('.json')) continue;
-        const sessionPath = path.join(folder, name);
-        const stamp = fileStamp(sessionPath);
-        if (!stamp) continue;
-        const cached = indexCache.entries[name];
-        if (cached?.stamp === stamp) entries[name] = cached;
-        else if (saved[name]?.stamp === stamp) entries[name] = saved[name];
-        else {
-          const data = readJson(sessionPath, null);
-          if (data) entries[name] = { stamp, summary: sessionSummary(data) };
-        }
-      }
-      writeJson(indexCache.file, { entries });
-      indexCache.entries = entries;
-    });
-  } catch { /* rebuilt next time */ }
+  if (!indexCache) return indexWrite;
+  if (storage.enabled()) {
+    indexWrite = storage.run('persistSessionIndex', indexCache).then(() => {}, () => {});
+    return indexWrite;
+  }
+  try { indexCache.entries = persistSessionIndex(indexCache); } catch { /* rebuilt next time */ }
 }
 function writeIndexSoon() {
   clearTimeout(indexTimer);
@@ -925,26 +940,99 @@ function gcBlobs() {
   return removed;
 }
 
-function saveSession(data) {
-  const file = sessionFile(data.id);
-  ensurePrivateDirectory(sessionsDir());
-  withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true }));
+const sessionWrites = new Map();
+const activeSessionWrites = new Set();
+
+function indexSession(file, summary) {
   const idx = readIndex();
-  idx.entries[path.basename(file)] = { stamp: fileStamp(file), summary: sessionSummary(data) };
+  idx.entries[path.basename(file)] = { stamp: fileStamp(file), summary };
   writeIndexSoon();
 }
+
+function stageSession(data, target) {
+  ensurePrivateDirectory(sessionsDir());
+  writeJson(target, packSession(data), { privateFile: true });
+  return sessionSummary(data);
+}
+
+function saveSession(data) {
+  const file = sessionFile(data.id);
+  if (!storage.enabled()) {
+    ensurePrivateDirectory(sessionsDir());
+    withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true }));
+    indexSession(file, sessionSummary(data));
+    return;
+  }
+  let job = sessionWrites.get(file);
+  if (job) { job.data = data; return job.task; }
+  job = { data };
+  sessionWrites.set(file, job);
+  const write = async () => {
+    try {
+      while (job.data && sessionWrites.get(file) === job) {
+        const snapshot = job.data;
+        job.data = null;
+        job.inFlight = snapshot;
+        const staged = `${file}.${crypto.randomUUID()}.pending`;
+        try {
+          const summary = await storage.run('stageSession', snapshot, staged);
+          const { acquireLock, releaseLock } = require('../bit/waker');
+          const lock = file + '.lock';
+          const deadline = Date.now() + 5000;
+          while (sessionWrites.get(file) === job) {
+            if (acquireLock(lock, { staleMs: 15000 }).acquired) {
+              try {
+                fs.renameSync(staged, file);
+                indexSession(file, summary);
+                break;
+              } catch (error) {
+                if (!['EACCES', 'EBUSY', 'EPERM'].includes(error.code) || Date.now() >= deadline) throw error;
+              } finally {
+                releaseLock(lock);
+              }
+            }
+            if (Date.now() >= deadline) throw new Error('Timed out saving the session');
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        } finally {
+          await fs.promises.rm(staged, { force: true }).catch(() => {});
+        }
+      }
+      return true;
+    } catch (error) {
+      console.error('Could not save DROPs session:', error.message);
+      return false;
+    } finally {
+      if (sessionWrites.get(file) === job) sessionWrites.delete(file);
+    }
+  };
+  const task = job.task = write();
+  activeSessionWrites.add(task);
+  task.finally(() => activeSessionWrites.delete(task));
+  return task;
+}
+
+async function flushSessionWrites() {
+  while (activeSessionWrites.size) await Promise.all(activeSessionWrites);
+  await indexWrite;
+}
+
 function loadSession(id) {
-  const data = unpackSession(readJson(sessionFile(id), null));
+  const file = sessionFile(id);
+  const pending = sessionWrites.get(file);
+  const data = pending ? structuredClone(pending.data || pending.inFlight) : unpackSession(readJson(file, null));
   if (data) data.title = resolveSessionTitle(data);
   return data;
 }
 function deleteSession(id) {
   const file = sessionFile(id);
+  sessionWrites.delete(file);
   withFileLockSync(file, () => fs.rmSync(file, { force: true }));
   const idx = readIndex();
   if (idx.entries[path.basename(sessionFile(id))]) { delete idx.entries[path.basename(sessionFile(id))]; writeIndexSoon(); }
 }
 function clearSessionHistory() {
+  sessionWrites.clear();
   clearTimeout(indexTimer);
   indexTimer = null;
   indexCache = null;
@@ -955,15 +1043,14 @@ function clearSessionHistory() {
 function listSessions() {
   pruneMissingProjects();
   let files = [];
-  try { files = fs.readdirSync(sessionsDir()).filter((f) => f.endsWith('.json') && f !== '_index.json'); } catch { return []; }
+  try { files = fs.readdirSync(sessionsDir()).filter((f) => f.endsWith('.json') && f !== '_index.json'); } catch { /* newly created session may still be writing */ }
   const idx = readIndex();
   let changed = false;
   const out = [];
   for (const f of files) {
     const stamp = fileStamp(path.join(sessionsDir(), f));
     let e = idx.entries[f];
-    if (!e || e.stamp !== stamp || typeof e.summary?.hasHistory !== 'boolean'
-      || (!e.summary.titleResolved && isPlaceholderTitle(e.summary.title))) {
+    if (!e || e.stamp !== stamp || typeof e.summary?.hasHistory !== 'boolean' || e.summary.titleVersion !== SESSION_TITLE_VERSION) {
       const d = readJson(path.join(sessionsDir(), f), null);
       if (!d) { if (e?.summary) out.push(e.summary); continue; }
       e = idx.entries[f] = { stamp, summary: sessionSummary(d) };
@@ -972,9 +1059,16 @@ function listSessions() {
     const projectExists = !e.summary?.projectDir || isExistingDir(e.summary.projectDir);
     out.push({ ...e.summary, projectExists });
   }
+  const summaries = new Map(out.map((entry) => [entry.id, entry]));
+  for (const [file, job] of sessionWrites) {
+    if (path.dirname(file) !== sessionsDir()) continue;
+    const data = job.data || job.inFlight;
+    const summary = sessionSummary(data);
+    summaries.set(summary.id, { ...summary, projectExists: !summary.projectDir || isExistingDir(summary.projectDir) });
+  }
   for (const f of Object.keys(idx.entries)) if (!files.includes(f)) { delete idx.entries[f]; changed = true; }
   if (changed) writeIndexSoon();
-  return out.sort((a, b) => b.updated - a.updated);
+  return [...summaries.values()].sort((a, b) => b.updated - a.updated);
 }
 
 /** Searches all saved sessions by title and conversation text (without unpacking checkpoint blobs). */
@@ -984,14 +1078,18 @@ async function searchSessions(query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return [];
   let files = [];
-  try { files = (await fs.promises.readdir(sessionsDir())).filter((f) => f.endsWith('.json') && f !== '_index.json'); } catch { return []; }
+  try { files = (await fs.promises.readdir(sessionsDir())).filter((f) => f.endsWith('.json') && f !== '_index.json'); } catch { /* a queued first save may not have reached disk */ }
+  const pending = new Map([...sessionWrites].filter(([file]) => path.dirname(file) === sessionsDir())
+    .map(([file, job]) => [path.basename(file), job.data || job.inFlight]));
   const hits = [];
   const blockText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b?.type === 'text' && b.text ? b.text : '')).filter(Boolean).join(' ') : '');
-  for (const f of files) {
-    let d = null;
-    try { d = JSON.parse(await fs.promises.readFile(path.join(sessionsDir(), f), 'utf8')); } catch { continue; }
+  for (const f of new Set([...files, ...pending.keys()])) {
+    let d = pending.get(f);
+    if (!d) {
+      try { d = JSON.parse(await fs.promises.readFile(path.join(sessionsDir(), f), 'utf8')); } catch { continue; }
+    }
     if (!d?.id) continue;
-    const titleHit = (d.title || '').toLowerCase().includes(q);
+    const titleHit = String(resolveSessionTitle(d) || '').toLowerCase().includes(q);
     let snippet = '';
     for (const m of [...(d.messages || []), ...(d.archive || [])]) {
       const t = blockText(m?.content);
@@ -1039,4 +1137,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, clearProjectHistory, newSession, saveSession, loadSession, deleteSession, clearSessionHistory, listSessions, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

@@ -263,7 +263,7 @@ function agentWith(script, settings = {}, onEvent = () => {}) {
 }
 const results = (data) => data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => String(b.content));
 
-test('computer tool: asks for each app even in full auto, then reads and clicks; off in Settings means off', { skip: !WIN, timeout: 240_000 }, async (t) => {
+test('computer tool: asks for each app in Ask mode, then reads and clicks; off in Settings means off', { skip: !WIN, timeout: 240_000 }, async (t) => {
   const exe = buildApp();
   const perms = []; let pid;
   const { agent, data } = agentWith([
@@ -273,9 +273,9 @@ test('computer tool: asks for each app even in full auto, then reads and clicks;
     { text: 'Done' },
   ], {}, (a, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => a.respond(p.reqId, 'allow')); } });
   try {
-    await agent.send('Open the test app and press Add', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    await agent.send('Open the test app and press Add', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
     pid = agent.desktop?.target?.pid;
-    assert.equal(perms.length, 1, 'one question, in full auto too');
+    assert.equal(perms.length, 1);
     assert.equal(perms[0].kind, 'computer');
     assert.match(perms[0].summary, /Let DROPs use dropsdesktest/);
     const r = results(data);

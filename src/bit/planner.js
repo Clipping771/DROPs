@@ -6,7 +6,11 @@ const path = require('path');
 const { POLICY_CLASSES } = require('./types');
 const { isSuppressed } = require('./memory-store');
 const { findMatchingTemplate } = require('./templates');
+const { scrubValue } = require('./scrub');
 const { invokeDrops } = require('./drops-adapter');
+
+const proposalCache = new Map();
+const PROPOSAL_CACHE_DIRS = 16;
 
 /**
  * Load open proposals from .bit/proposals/ to dedupe by findingFingerprint.
@@ -14,15 +18,30 @@ const { invokeDrops } = require('./drops-adapter');
  * @returns {import('./types').Proposal[]}
  */
 function loadProposals(proposalsDir) {
-  if (!fs.existsSync(proposalsDir)) return [];
+  if (!fs.existsSync(proposalsDir)) {
+    proposalCache.delete(proposalsDir);
+    return [];
+  }
+  const previous = proposalCache.get(proposalsDir);
+  const current = new Map();
   const out = [];
   for (const name of fs.readdirSync(proposalsDir)) {
     if (!name.endsWith('.json')) continue;
     try {
-      const p = JSON.parse(fs.readFileSync(path.join(proposalsDir, name), 'utf8'));
-      if (p && p.proposalId) out.push(p);
-    } catch { /* ignore */ }
+      const file = path.join(proposalsDir, name);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile()) continue;
+      const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      const cached = previous?.get(name);
+      const proposal = cached?.stamp === stamp ? cached.proposal : JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!proposal?.proposalId) continue;
+      current.set(name, { stamp, proposal });
+      out.push(structuredClone(proposal));
+    } catch { /* ignore disappearing or invalid records */ }
   }
+  proposalCache.delete(proposalsDir);
+  proposalCache.set(proposalsDir, current);
+  if (proposalCache.size > PROPOSAL_CACHE_DIRS) proposalCache.delete(proposalCache.keys().next().value);
   return out;
 }
 
@@ -37,18 +56,22 @@ function saveProposal(proposalsDir, proposal) {
 /**
  * Plan a Proposal for a Finding: template match first, otherwise DROPs CLI (or report-only).
  * Deduplicates against open proposals with the same fingerprint.
- * @param {{ finding: import('./types').Finding, rootDir: string, config: any, memory: any, proposalsDir?: string, worktreeDir?: string, dryRun?: boolean }} opts
+ * @param {{ finding: import('./types').Finding, rootDir: string, config: any, memory: any, proposalsDir?: string, worktreeDir?: string, dryRun?: boolean, pendingByFingerprint?: Map<string, import('./types').Proposal> }} opts
  */
-async function planProposal({ finding, rootDir, config, memory, proposalsDir, worktreeDir, dryRun = false }) {
+async function planProposal({ finding, rootDir, config, memory, proposalsDir, worktreeDir, dryRun = false, pendingByFingerprint }) {
   const pDir = proposalsDir || path.join(rootDir, '.bit', 'proposals');
   if (isSuppressed(memory, finding.fingerprint)) {
     return { skipped: true, reason: 'suppressed (3 consecutive failures)' };
   }
 
-  const existing = loadProposals(pDir).find((p) => p.findingFingerprint === finding.fingerprint && p.status === 'pending');
+  const existing = pendingByFingerprint ? pendingByFingerprint.get(finding.fingerprint)
+    : loadProposals(pDir).find((p) => p.findingFingerprint === finding.fingerprint && p.status === 'pending');
   if (existing) {
-    existing.diffSummary = existing.diffSummary || finding.summary;
-    saveProposal(pDir, existing);
+    if (!existing.finding || !existing.diffSummary) {
+      existing.finding = scrubValue(finding);
+      existing.diffSummary ||= finding.summary;
+      saveProposal(pDir, existing);
+    }
     return { skipped: false, deduplicated: true, proposal: existing };
   }
 
@@ -60,6 +83,7 @@ async function planProposal({ finding, rootDir, config, memory, proposalsDir, wo
   const proposal = {
     proposalId,
     findingFingerprint: finding.fingerprint,
+    finding: scrubValue(finding),
     source: tpl ? 'template' : 'report-only',
     templateId: tpl ? tpl.id : null,
     action: tpl ? 'apply-template-fix' : 'propose',
@@ -77,6 +101,7 @@ async function planProposal({ finding, rootDir, config, memory, proposalsDir, wo
     const cliPath = config.drops.cliPath;
     const res = await invokeDrops({
       cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,
+      cliRuntime: config.drops.cliRuntime,
       proposalDir: propDir,
       worktreeDir: wt,
       worktreeInput: true,

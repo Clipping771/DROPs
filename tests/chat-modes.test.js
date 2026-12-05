@@ -143,7 +143,7 @@ test('spec mode locks edits, generate_wiki, verify_build, and non-readOnly MCP u
   }
 });
 
-test('auto-edit skips edit prompts, asks on unsafe shell; yolo skips unsafe shell but asks on dangerous commands', async () => {
+test('auto-edit asks on shell commands and Full auto runs routine commands without asking', async () => {
   const { session: autoEdit, dir: dir1 } = makeSession('auto-edit');
   const { session: yolo, dir: dir2 } = makeSession('yolo');
   try {
@@ -164,9 +164,12 @@ test('auto-edit skips edit prompts, asks on unsafe shell; yolo skips unsafe shel
       prompts2.push({ tool: u.name, kind: prep.kind, dangerous });
       return { decision: 'deny', feedback: 'denied in test' };
     };
-    await yolo.runOne({ id: 'y1', name: 'shell', input: { command: 'rm -rf /' } }, makeCtx(yolo), { model: yolo.data.model, mode: 'yolo' }, makeRun());
-    assert.equal(prompts2.length, 1);
-    assert.equal(prompts2[0].dangerous, true, 'yolo still asks on dangerous commands');
+    const routine = await yolo.runOne({ id: 'y0', name: 'shell', input: { command: 'node -e "console.log(123)"' } }, makeCtx(yolo), { model: yolo.data.model, mode: 'yolo' }, makeRun());
+    assert.ok(!routine.is_error);
+    assert.match(routine.content, /123/);
+    const risky = await yolo.runOne({ id: 'y1', name: 'shell', input: { command: 'rm -rf build' } }, makeCtx(yolo), { model: yolo.data.model, mode: 'yolo' }, makeRun());
+    assert.equal(prompts2.length, 0);
+    assert.match(risky.content, /Full auto blocked/);
   } finally {
     fs.rmSync(dir1, { recursive: true, force: true });
     fs.rmSync(dir2, { recursive: true, force: true });

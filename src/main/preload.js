@@ -6,6 +6,9 @@ const on = (ch) => (cb) => { const h = (_e, ev) => cb(ev); ipcRenderer.on(ch, h)
 contextBridge.exposeInMainWorld('drops', {
   info: invoke('app:info'),
   getSettings: invoke('settings:get'),
+  showNotification: invoke('notification:show'),
+  onNotificationSession: on('notification:open-session'),
+  notificationReady: invoke('notification:ready'),
   setSettings: invoke('settings:set'),
   setTheme: invoke('theme:set'),
   testKey: invoke('settings:testKey'),
@@ -113,6 +116,7 @@ contextBridge.exposeInMainWorld('drops', {
   bitInstall: invoke('bit:install'),
   bitCheck: invoke('bit:check'),
   bitVerifyProject: invoke('bit:verify-project'),
+  bitConnectBundledCli: invoke('bit:connect-bundled-cli'),
   bitAcceptHandover: invoke('bit:accept-handover'),
   bitDetails: invoke('bit:details'),
   bitIncidentPatch: invoke('bit:incidentPatch'),

@@ -21,7 +21,9 @@
     "dist:linux": "electron-builder --linux",
     "test:ui": "node --test tests/ui.test.js",
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "bundle:renderer": "node scripts/bundle-renderer.js",
+    "test:ci:shard": "node scripts/test-ci-shard.js"
   },
   "keywords": [],
   "license": "ISC",
@@ -36,15 +38,12 @@
     "diff": "^9.0.0",
     "dompurify": "^3.4.18",
     "fast-glob": "^3.3.3",
-    "lucide-react": "^1.78.0",
     "marked": "^18.2.0",
     "monaco-editor": "^0.57.0",
     "node-pty": "^1.1.0",
     "openai": "^7.57.0",
     "pdfjs-dist": "6.4.299",
     "playwright-core": "1.64.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "undici": "^7.30.2"
   },
@@ -52,14 +51,11 @@
     "@eslint/js": "^9.39.5",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "acorn": "^8.19.0",
     "electron": "^45.3.2",
     "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
-    "globals": "^15.15.0",
-    "vite": "^8.3.8"
+    "globals": "^15.15.0"
   },
   "productName": "DROPs",
   "build": {
@@ -77,7 +73,6 @@
       "src/**/*",
       "!src/renderer/gallery.html",
       "bit.config.json",
-      "node_modules/**/*",
       "package.json"
     ],
     "win": {
@@ -125,7 +120,8 @@
       "icon": "src/assets/icon.png",
       "category": "Development",
       "maintainer": "DROPs <noreply@drops.dev>"
-    }
+    },
+    "beforePack": "scripts/bundle-renderer.js"
   },
   "bin": {
     "drops": "src/cli.js",

@@ -32,9 +32,17 @@ function statusQuestionLanguage(prompt) {
   return '';
 }
 
+function testResultQuestionLanguage(prompt) {
+  const text = normalizeQuestion(prompt);
+  if (/^(?:tests?|test suite) (?:ki |kee )?(?:pass|fail) (?:hoise|hoyeche|korse|korche)$/.test(text) ||
+      /^(?:টেস্ট|টেস্টগুলো) (?:কি |কী )?(?:পাস|ফেল) (?:হয়েছে|হয়েছে|করেছে)$/.test(text)) return 'bn';
+  if (/^(?:did|do|have|has) (?:the )?(?:tests?|test suite) (?:pass|fail|passed|failed)$/.test(text)) return 'en';
+  return '';
+}
+
 function isStandaloneQuestion(prompt) {
   const text = prompt.trim();
   return !!statusQuestionLanguage(text) || resultQuestion.test(text) || (question.test(text) && !hasActionRequest(text));
 }
 
-module.exports = { isStandaloneQuestion, statusQuestionLanguage, nextStepQuestionLanguage };
+module.exports = { isStandaloneQuestion, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };

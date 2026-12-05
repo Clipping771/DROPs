@@ -591,7 +591,9 @@ test('P0-14: package.json packs node_modules/typescript as a runtime dependency'
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.ok(Array.isArray(pkg.build?.files));
   assert.ok(!pkg.build.files.includes('!node_modules/typescript/**'));
-  assert.ok(pkg.build.files.includes('node_modules/**/*'));
+  // Electron Builder collects production dependencies from package.json. The compiler must
+  // still be unpacked because DROPs launches tsc as a real process.
+  assert.ok(pkg.build.asarUnpack.includes('node_modules/typescript/**/*'));
   assert.ok(Boolean(pkg.dependencies?.typescript));
   assert.ok(!pkg.devDependencies?.typescript);
 });

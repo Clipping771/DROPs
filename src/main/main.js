@@ -16,17 +16,24 @@ app.on('second-instance', () => { if (app.isReady()) showWindow(); });
 // Crash reports stay on this computer (see crash.js).
 const crash = require('./crash');
 const previousCrash = crash.init({ dataDir: app.getPath('userData'), appVersion: app.getVersion(), app, crashReporter });
+require('./storage-queue').enable(app.getPath('userData'), {
+  logDir: require('./logger').dir(), version: app.getVersion(),
+});
 
 // The portable .exe unpacks the app into %TEMP% on every start. If that folder's ACL lists an
 // AppContainer package (left there by some other app) but not ALL APPLICATION PACKAGES,
 // Chromium's sandboxed processes cannot read the app files and Electron aborts at startup.
 // Give that group read access to our own unpacked folder, as Electron's error message advises.
-// Must run before the app is ready.
-if (process.platform === 'win32' && process.env.PORTABLE_EXECUTABLE_DIR && app.isPackaged) {
-  try {
-    require('child_process').spawnSync('icacls', [path.dirname(process.execPath), '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '/Q'], { windowsHide: true, timeout: 15000 });
-  } catch (e) { console.error('Could not grant sandbox read access to the app folder:', e); }
-}
+// Begin at startup and finish before creating the first Chromium window.
+const portableAcl = process.platform === 'win32' && process.env.PORTABLE_EXECUTABLE_DIR && app.isPackaged
+  ? new Promise((resolve) => {
+    require('child_process').execFile('icacls', [path.dirname(process.execPath), '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '/Q'],
+      { windowsHide: true, timeout: 15000 }, (error) => {
+        if (error) console.error('Could not grant sandbox read access to the app folder:', error.message);
+        resolve(undefined);
+      });
+  })
+  : Promise.resolve();
 
 const store = require('./store');
 const { AgentSession, planHash } = require('./agent');
@@ -44,9 +51,13 @@ const { IGNORE, resolveInRoot } = require('./tools');
 const { listCommands } = require('./commands');
 
 let win = null;
+let notificationSession = null;
+let notificationRendererReady = false;
+const activeNotifications = new Set();
 const agents = new Map();
 const mcp = new McpManager();
 let currentProject = null;
+let clearingHistory = false;
 
 // Connects the MCP servers from Settings, plus the project's .mcp.json when the user allowed it.
 async function syncMcp() {
@@ -77,9 +88,36 @@ function migrateFromForge() {
 }
 migrateFromForge();
 
+const streamEvents = new Map();
+const streamDeltaTypes = new Set(['text-delta', 'thinking-delta', 'input-delta']);
+function sendAgentEvent(sessionId, type, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send('agent:event', { sessionId, type, ...payload });
+}
+
+function flushAgentDeltas(sessionId) {
+  const pending = streamEvents.get(sessionId);
+  if (!pending) return;
+  streamEvents.delete(sessionId);
+  clearTimeout(pending.timer);
+  sendAgentEvent(sessionId, pending.type, pending.payload);
+}
+
 const deps = {
   send: (sessionId, type, payload) => {
-    if (win && !win.isDestroyed()) win.webContents.send('agent:event', { sessionId, type, ...payload });
+    const field = type === 'input-delta' ? 'partial' : 'text';
+    if (streamDeltaTypes.has(type) && typeof payload[field] === 'string') {
+      const pending = streamEvents.get(sessionId);
+      if (pending?.type === type && pending.payload.index === payload.index) {
+        pending.payload[field] += payload[field];
+      } else {
+        flushAgentDeltas(sessionId);
+        streamEvents.set(sessionId, { type, payload: { ...payload }, timer: setTimeout(() => flushAgentDeltas(sessionId), 32) });
+      }
+      if (streamEvents.get(sessionId).payload[field].length >= 2048) flushAgentDeltas(sessionId);
+      return;
+    }
+    flushAgentDeltas(sessionId);
+    sendAgentEvent(sessionId, type, payload);
   },
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
@@ -89,7 +127,7 @@ const deps = {
   getModelCapabilities: (model) => modelCatalogs.get(gemini.isGemini(model) && !oai.isOai(model) ? 'gemini' : oai.providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
-  resend: (sessionId, text, opts, images) => taskManager.submitTask({
+  resend: (sessionId, text, opts, images) => tasks().submitTask({
     session_id: sessionId, workspace_id: getAgent(sessionId)?.data.projectDir, prompt: text, images: images || [], opts: opts || {},
   }, { action: 'queue', front: true }),
   // The agent's `schedule` tool (it asks the user before saving or deleting).
@@ -130,6 +168,7 @@ function deleteSchedule(id) {
 }
 /** Starts one scheduled task in a new session of its project. */
 async function runSchedule(raw) {
+  if (clearingHistory) throw new Error('Local history is being cleared.');
   const s = schedule.normalize(raw, raw, { allowDue: true });
   if (!s.projectDir || !fs.existsSync(s.projectDir)) throw new Error('The project folder no longer exists.');
   const data = store.newSession(s.projectDir, {});
@@ -138,7 +177,7 @@ async function runSchedule(raw) {
   registerAgent(data.id, new AgentSession(data, deps));
   if (win && !win.isDestroyed()) win.webContents.send('schedule:ran', { id: s.id, sessionId: data.id, name: s.name });
   const st = store.getSettings();
-  await taskManager.submitTask({
+  await tasks().submitTask({
     session_id: data.id, workspace_id: s.projectDir, prompt: s.prompt, images: [],
     opts: { model: s.model || st.defaultModel || 'auto', effort: s.effort || st.effort || 'high', mode: s.mode || 'ask' },
   }, { action: 'queue' });
@@ -175,7 +214,7 @@ function evictIdleAgents(keepId) {
     if (agents.size <= MAX_LOADED) break;
     if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.inlineRequests.size || a.procs.list().some((p) => p.running)) continue;
     // Check the task record directly. isSessionRunning can load the agent and re-enter eviction.
-    if (taskManager.getActiveTaskForSession(id) || (taskManager.queues.get(id) || []).length) continue;
+    if (tasks().getActiveTaskForSession(id) || (tasks().queues.get(id) || []).length) continue;
     if (a.saveTimer) { clearTimeout(a.saveTimer); store.saveSession(a.data); }
     saveReleasedAllow(id, a.alwaysAllow);
     a.dispose();
@@ -183,6 +222,7 @@ function evictIdleAgents(keepId) {
   }
 }
 function getAgent(id) {
+  if (clearingHistory) return null;
   let a = agents.get(id);
   if (!a) {
     const data = store.loadSession(id);
@@ -208,12 +248,12 @@ function detachSessionToBackground(sid) {
   store.saveSession(runningAgent.data);
 
   let bgTaskId = runningAgent._currentTaskId || null;
-  for (const active of taskManager.activeTasks.values()) {
+  for (const active of tasks().activeTasks.values()) {
     if (active.task.session_id === sid && active.task.status === 'running') {
       active.task.session_id = bgId;
       active.task.isBackground = true;
       bgTaskId = active.task.task_id;
-      taskManager.saveTask(active.task);
+      tasks().saveTask(active.task);
     }
   }
 
@@ -254,21 +294,31 @@ function liveStatusReply(agent, language, asksNextStep) {
     if (next) return `${bn ? 'পরের ধাপ' : 'Next step'} — ${next.content || next.title}`;
     return bn ? 'পরের ধাপ এখনও ঠিক হয়নি। কাজ চলছে।' : 'The next step has not been decided yet. The task is still running.';
   }
+  const activeStep = agent.data.todos?.find((todo) => todo.status === 'in_progress' && (todo.content || todo.title));
+  if (activeStep) return `${bn ? 'এখন করছি' : 'Working on'} — ${activeStep.content || activeStep.title}`;
   if (agent.liveTools.size) return bn ? 'চলমান task-এর একটা ধাপ চালাচ্ছি।' : 'Running a tool for the current task.';
   if (agent.writing) return bn ? 'চলমান task-এর উত্তর লিখছি।' : 'Writing the response for the current task.';
   return bn ? 'কাজ চলছে। পরের ধাপ ঠিক করছি।' : 'Still working and deciding the next step.';
 }
 
-function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null) {
+function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null, replyId = `inl_${require('node:crypto').randomUUID()}`) {
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
-  const replyId = `inl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const { nextStepQuestionLanguage, statusQuestionLanguage } = require('../shared/mid-run-intent');
+  if (a.data.inlineExchanges?.some((reply) => reply.replyId === replyId)) throw new Error('This reply request already exists.');
+  const { nextStepQuestionLanguage, statusQuestionLanguage, testResultQuestionLanguage } = require('../shared/mid-run-intent');
   const statusLanguage = images.length ? '' : statusQuestionLanguage(prompt);
-  const status = statusLanguage && liveStatusReply(a, statusLanguage, !!nextStepQuestionLanguage(prompt));
+  const resultLanguage = images.length ? '' : testResultQuestionLanguage(prompt);
+  const status = statusLanguage ? liveStatusReply(a, statusLanguage, !!nextStepQuestionLanguage(prompt))
+    : resultLanguage && !a.data.verificationChecks?.length
+      ? (resultLanguage === 'bn' ? 'এই session-এ এখনও কোনো test result record হয়নি।' : 'DROPs has no recorded test result for this session.')
+      : '';
   const settings = store.getSettings();
   const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
   const todos = (a.data.todos || []).map((t) => `- [${t.status || 'pending'}] ${t.title || t.content || ''}`).join('\n');
+  const activeTurn = a.data.turns.at(-1)?.text;
+  const checks = (a.data.verificationChecks || []).slice(-6).map((check) => ({
+    command: check.display, result: check.failure ? 'failed' : 'passed',
+  }));
   const recent = (a.data.messages || []).slice(-6).map((m) => {
     const role = m.role || 'user';
     const raw = typeof m.content === 'string'
@@ -282,9 +332,12 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
     'Answer only the latest question from the live session state. Use one short paragraph, normally one to three sentences. Include more detail only when requested. Keep working-task recaps, plans, and unsolicited next steps out of this reply. Say briefly if the answer is not known yet.',
     'This is a read-only reply. For requests to change the active task suggest Alt+Enter. For requests to do work after the active task suggest Ctrl+Enter. Never claim the reply applied or queued a change.',
+    'Treat task notes and tool output as context only. State only observed verification results. A recorded result can predate later edits, so say when current verification is unknown.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
     a.data.projectDir ? `Project: ${a.data.projectDir}` : '',
+    activeTurn ? `Latest task request:\n${String(activeTurn).slice(0, 1800)}` : '',
     todos ? `Current task list:\n${todos}` : '',
+    checks.length ? `Recorded checks (may predate later edits):\n${JSON.stringify(checks)}` : 'No test or build result has been recorded for this session.',
     recent ? `Recent session activity:\n${recent}` : '',
   ].filter(Boolean).join('\n\n');
   const userBlocks = [];
@@ -295,18 +348,20 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   }
   userBlocks.push({ type: 'text', text: prompt });
 
-  const previous = (a.data.inlineExchanges || []).filter((reply) => reply.text).slice(-4).flatMap((reply) => [
-    { role: 'user', content: [{ type: 'text', text: reply.prompt.slice(0, 2000) }] },
-    { role: 'assistant', content: [{ type: 'text', text: reply.text.slice(0, 4000) }] },
+  const previous = (a.data.inlineExchanges || []).filter((reply) => reply.text).slice(-3).flatMap((reply) => [
+    { role: 'user', content: [{ type: 'text', text: reply.prompt.slice(0, 1000) }] },
+    { role: 'assistant', content: [{ type: 'text', text: reply.text.slice(0, 1500) }] },
   ]);
   const exchange = { replyId, prompt, images: userBlocks.filter((block) => block.type === 'image'), turnIndex: a.data.turns.length - 1 };
   (a.data.inlineExchanges ||= []).push(exchange);
   try { a.save(true); } catch (error) { a.data.inlineExchanges.pop(); throw error; }
   const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
   a.inlineRequests.set(replyId, controller);
   deps.send(sid, 'inline-start', { ...exchange, queuedTaskId });
   const completion = Promise.resolve().then(async () => {
     let result;
+    let partial = '';
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
       const res = status ? { content: [{ type: 'text', text: status }] } : await a.requestModel('Inline reply', {
@@ -317,9 +372,12 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
         effort: eff,
         // Cloud reasoning providers may include hidden thinking in this budget.
         maxOutputTokens: eff === false ? 384 : 3072,
-        signal: controller.signal,
+        signal,
         emit: (evName, payload) => {
-          if (!a.disposed && evName === 'text-delta' && payload?.text) deps.send(a.data.id, 'inline-delta', { replyId, text: payload.text });
+          if (!a.disposed && evName === 'text-delta' && payload?.text) {
+            partial += payload.text;
+            deps.send(a.data.id, 'inline-delta', { replyId, text: payload.text });
+          }
         },
         deps,
         state: { compat: false },
@@ -329,14 +387,17 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
       if (!text) throw new Error('The model sent no answer. You can retry this question.');
       result = { text };
     } catch (err) {
-      const msg = providers.friendlyError(err, useModel)?.message || err?.message || String(err);
-      result = { error: msg };
+      const msg = signal.reason?.name === 'TimeoutError' ? 'The quick reply timed out.'
+        : providers.friendlyError(err, useModel)?.message || err?.message || String(err);
+      result = { error: msg, ...(partial.trim() ? { partial } : {}) };
     } finally {
       a.inlineRequests.delete(replyId);
     }
     if (a.disposed || !a.data.inlineExchanges.includes(exchange)) return { error: 'The reply was interrupted.' };
     Object.assign(exchange, result);
-    try { a.save(true); } catch {
+    try {
+      if (await a.save(true) === false) throw new Error('Session save failed');
+    } catch {
       result = { ...result, saveError: 'DROPs could not save this reply to the session.' };
     }
     deps.send(a.data.id, 'inline-done', { replyId, ...result });
@@ -345,7 +406,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   return { replyId, completion };
 }
 
-const taskManager = getTaskManager({
+let taskManager;
+const tasks = () => taskManager ||= getTaskManager({
   getAgent,
   sendEvent: (id, type, p) => deps.send(id, type, p),
   store,
@@ -458,7 +520,7 @@ function resolveWindowIcon() {
   return undefined;
 }
 
-function createWindow() {
+function createWindow({ reveal = false } = {}) {
   const mode = brand.env('THEME') || store.getSettings().theme || 'dark';
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
   const t = effectiveTheme();
@@ -481,6 +543,8 @@ function createWindow() {
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
+  notificationRendererReady = false;
+  win.webContents.on('did-start-loading', () => { notificationRendererReady = false; });
   try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
   win.removeMenu();
   win.webContents.on('context-menu', (_e, params) => {
@@ -503,7 +567,7 @@ function createWindow() {
   const revealWindow = () => {
     if (!win || win.isDestroyed()) return;
     if (bounds.maximized) win.maximize();
-    if (!isSmokeTest && !win.hiddenToTray && !(startHidden && keepInBackground())) {
+    if (!isSmokeTest && !win.hiddenToTray && (reveal || !(startHidden && keepInBackground()))) {
       try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
       if (!win.isVisible()) win.show();
       win.focus();
@@ -546,9 +610,11 @@ function createWindow() {
       console.error('DROPS_SMOKE_RENDERER_GONE', details?.reason || '');
       app.exit(1);
     });
-    win.webContents.once('did-finish-load', () => {
-      clearTimeout(smokeTimer);
+    win.webContents.once('did-finish-load', async () => {
       try {
+        const rendererReady = await win.webContents.executeJavaScript("typeof Panels !== 'undefined' && typeof Editor !== 'undefined'");
+        if (!rendererReady) throw new Error('Desktop renderer failed to initialize');
+        clearTimeout(smokeTimer);
         require('./pty-terminal');
         require('./logger');
         const bitConfig = require('../../bit.config.json');
@@ -563,9 +629,11 @@ function createWindow() {
       }
     });
   }
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  const bundled = app.isPackaged || brand.env('BUNDLED_RENDERER') === '1';
+  const rendererEntry = path.join(__dirname, '..', 'renderer', bundled ? 'index.bundle.html' : 'index.html');
+  win.loadFile(rendererEntry);
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  const appPage = require('url').pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
+  const appPage = require('url').pathToFileURL(rendererEntry).href;
   win.webContents.on('will-navigate', (e, url) => {
     if (url.split('#')[0].split('?')[0] !== appPage) {
       e.preventDefault();
@@ -589,10 +657,11 @@ function gracefulShutdown() {
   try { stopBitWatch(); } catch { /* ignore */ }
   try { scheduler.stop?.(); } catch { /* ignore */ }
   try { stopAllTerminals(); } catch { /* ignore */ }
-  store.flushIndex?.();
-  taskManager.flush?.();
+  taskManager?.flush();
   const tasks = [
     ...[...agents.values()].map((a) => Promise.resolve(a.dispose())),
+    store.flushSessionWrites().then(() => store.flushIndex()),
+    require('./logger').flush(),
     mcp.closeAll(),
     preview.closeAll(),
     browser.closeAll(),
@@ -635,7 +704,13 @@ function trackBounds(w) {
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) w.on(ev, save);
 }
 const keepInBackground = () => { const st = store.getSettings(); return st.runInBackground !== false && (st.schedules || []).some((x) => x.enabled !== false); };
-function showWindow() { if (!win || win.isDestroyed()) createWindow(); else { win.hiddenToTray = false; if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+function showWindow() {
+  if (!win || win.isDestroyed()) { createWindow({ reveal: true }); return; }
+  win.hiddenToTray = false;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 function ensureTray() {
   if (tray) return tray;
   try {
@@ -650,14 +725,29 @@ function ensureTray() {
   } catch (e) { console.error('Tray icon failed:', e); tray = null; }
   return tray;
 }
-/** A desktop notification from the main process (the window sends its own for agent events), only when the window is not in front. */
-function notify(title, body) {
+function openNotificationSession() {
+  if (!notificationSession || !notificationRendererReady || !win || win.isDestroyed()) return;
+  win.webContents.send('notification:open-session', notificationSession);
+  notificationSession = null;
+}
+
+/** Desktop notifications are shown only while the DROPs window is in the background. */
+function notify(title, body, { sessionId = null, silent = false } = {}) {
   try {
     if (store.getSettings().notifyApproval === false || !Notification.isSupported()) return;
     if (win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return;
-    const n = new Notification({ title, body: String(body || '').slice(0, 200), silent: false });
-    n.on('click', showWindow);
-    n.show();
+    const n = new Notification({ title: String(title || 'DROPs').slice(0, 100), body: String(body || '').slice(0, 200), silent });
+    const release = () => activeNotifications.delete(n);
+    n.once('close', release);
+    n.once('failed', release);
+    n.once('click', () => {
+      release();
+      if (sessionId) notificationSession = sessionId;
+      showWindow();
+      openNotificationSession();
+    });
+    activeNotifications.add(n);
+    try { n.show(); } catch { release(); }
   } catch { /* notifications are best-effort */ }
 }
 // ---------- models ----------
@@ -703,6 +793,13 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   const url = e.senderFrame?.url;
   if (url && !url.startsWith('file://')) throw new Error('Unauthorized IPC frame origin.');
   return fn(...args);
+});
+handle('notification:show', (title, body, sessionId, silent) => {
+  notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true });
+});
+handle('notification:ready', () => {
+  notificationRendererReady = true;
+  openNotificationSession();
 });
 
 // Ollama state: 'off' (setting disabled), 'missing' (not installed), 'stopped' (installed, not running),
@@ -904,7 +1001,7 @@ handle('verify:build', async (root, opts = {}) => {
     if (sandbox?.ready) await sandbox.destroy();
   }
 });
-handle('events:query', (opts = {}) => require('./event-bus').queryEvents(opts || {}));
+handle('events:query', (opts = {}) => require('./storage-queue').run('queryEvents', opts || {}));
 handle('policy:classify', (input = {}) => require('./policy-engine').classifyChange(input || {}));
 handle('watchdog:template', (opts = {}) => require('./heal-watchdog').generateWatchdogTemplate(opts || {}));
 handle('predict:suggest', (root, opts = {}) => require('./predict').suggestNext({ projectDir: projectRoot(root || currentProject), ...(opts || {}) }));
@@ -1267,24 +1364,32 @@ function sessionsUsingWorktree(wtDir, excludeId = null) {
 }
 
 // ---------- sessions ----------
-handle('history:clear', () => {
-  if (taskManager.activeTasks.size || [...agents.values()].some((agent) => agent.busy || agent.inlineRequests.size)) {
+handle('history:clear', async () => {
+  if (clearingHistory || tasks().activeTasks.size || [...agents.values()].some((agent) => agent.busy || agent.inlineRequests.size)) {
     return { error: 'Wait for running tasks and replies to finish, or stop them before clearing history.' };
   }
-  // Fixed, app-owned stores only. Project files, schedules, and provider settings are separate.
-  store.clearProjectHistory();
-  taskManager.clearHistory();
-  fs.rmSync(path.join(brand.appDataDir(), 'progress'), { recursive: true, force: true });
-  require('./lessons').clearHistory();
-  for (const agent of agents.values()) agent.dispose();
-  agents.clear();
-  releasedAllows.clear();
-  store.clearSessionHistory();
-  return { ok: true };
+  clearingHistory = true;
+  try {
+    // Fixed, app-owned stores only. Project files, schedules, and provider settings are separate.
+    store.clearProjectHistory();
+    tasks().clearHistory();
+    fs.rmSync(path.join(brand.appDataDir(), 'progress'), { recursive: true, force: true });
+    require('./lessons').clearHistory();
+    for (const agent of agents.values()) agent.dispose();
+    agents.clear();
+    releasedAllows.clear();
+    await store.flushSessionWrites();
+    await store.flushIndex();
+    store.clearSessionHistory();
+    return { ok: true };
+  } finally {
+    clearingHistory = false;
+  }
 });
 handle('session:list', () => store.listSessions());
 handle('session:search', (q) => store.searchSessions(q));
 handle('session:new', async (projectDir, opts = {}) => {
+  if (clearingHistory) return { error: 'Local history is being cleared.' };
   try { projectDir = projectRoot(projectDir); } catch (e) { return { error: e.message }; }
   let dir = projectDir, worktree = null;
   if (opts.worktree) {
@@ -1322,7 +1427,7 @@ handle('worktree:remove', async (id) => {
   catch (e) { return { error: e.stderr?.trim() || e.message }; }
   agents.delete(id);
   releasedAllows.delete(id);
-  taskManager.cleanupSession(id);
+  tasks().cleanupSession(id);
   store.deleteSession(id);
   return { ok: true };
 });
@@ -1376,7 +1481,7 @@ handle('session:delete', (id) => {
   agents.get(id)?.dispose();
   agents.delete(id);
   releasedAllows.delete(id);
-  taskManager.cleanupSession(id);
+  tasks().cleanupSession(id);
   store.deleteSession(id);
   return true;
 });
@@ -1386,6 +1491,7 @@ handle('session:setOptions', (id, opts) => {
   const a = getAgent(id);
   if (!a) return false;
   for (const k of ['model', 'effort', 'mode']) if (opts[k]) a.data[k] = opts[k];
+  if (opts.mode === 'yolo') a.skipPendingApprovals();
   a.save();
   return true;
 });
@@ -1445,43 +1551,43 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found' };
   try {
-    return await taskManager.submitTask({
+    const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
+    return await tasks().submitTask({
       session_id: id,
       workspace_id: a.data.projectDir,
       prompt: text,
       images: images || [],
       opts: opts || {},
-    }, { action: extra?.action || 'queue' });
+    }, { action: extra?.action || 'queue', replyId });
   } catch (err) {
-    deps.send(id, 'error', { message: err.message });
     return { error: err.message };
   }
 });
 handle('agent:stop', (id) => {
-  const activeTask = taskManager.getActiveTaskForSession(id);
-  if (activeTask) taskManager.cancelTask(activeTask.task_id);
+  const activeTask = tasks().getActiveTaskForSession(id);
+  if (activeTask) tasks().cancelTask(activeTask.task_id);
   getAgent(id)?.stop();
   return true;
 });
-handle('task:list', (filter) => taskManager.listTasks(filter));
-handle('task:get', (taskId) => taskManager.getTask(taskId));
-handle('task:cancel', (taskId) => taskManager.cancelTask(taskId));
-handle('task:reorder', (sessionId, fromIdx, toIdx) => taskManager.reorderQueue(sessionId, fromIdx, toIdx));
-handle('task:remove', (sessionId, taskId) => taskManager.removeFromQueue(sessionId, taskId));
-handle('task:clear', (sessionId) => taskManager.clearFinishedTasks(sessionId || null));
-handle('task:queue', (sessionId) => taskManager.queues.get(sessionId) || []);
-handle('task:queued', (sessionId) => taskManager.queuedFor(sessionId));
-handle('task:runNow', (taskId) => taskManager.runQueuedNow(taskId));
+handle('task:list', (filter) => tasks().listTasks(filter));
+handle('task:get', (taskId) => tasks().getTask(taskId));
+handle('task:cancel', (taskId) => tasks().cancelTask(taskId));
+handle('task:reorder', (sessionId, fromIdx, toIdx) => tasks().reorderQueue(sessionId, fromIdx, toIdx));
+handle('task:remove', (sessionId, taskId) => tasks().removeFromQueue(sessionId, taskId));
+handle('task:clear', (sessionId) => tasks().clearFinishedTasks(sessionId || null));
+handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
+handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
+handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
 handle('agent:permission', (id, reqId, decision, feedback) => !!getAgent(id)?.respond(reqId, decision, feedback));
 handle('agent:bringToForeground', (bgId) => {
   const bg = getAgent(bgId);
   if (!bg) return { error: 'Background session not found.' };
   bg.data.isBackground = false;
   store.saveSession(bg.data);
-  for (const active of taskManager.activeTasks.values()) {
+  for (const active of tasks().activeTasks.values()) {
     if (active.task.session_id === bgId) {
       active.task.isBackground = false;
-      taskManager.saveTask(active.task);
+      tasks().saveTask(active.task);
     }
   }
   return { session: forRenderer(bg.data, { busy: bg.busy }) };
@@ -1648,6 +1754,7 @@ app.whenReady().then(async () => {
     store.init().catch((e) => console.error('Could not open the saved keys:', e)),
     new Promise((r) => setTimeout(r, 3000)),
   ]);
+  await portableAcl;
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
   if (startHidden && keepInBackground()) ensureTray();
@@ -1690,7 +1797,7 @@ handle('diagnostics:openLogs', async () => {
   await fs.promises.mkdir(dir, { recursive: true });
   return shell.openPath(dir);
 });
-handle('diagnostics:tail', (opts = {}) => logger.readRecent(opts || {}));
+handle('diagnostics:tail', async (opts = {}) => { await logger.flush(); return logger.readRecent(opts || {}); });
 handle('diagnostics:export', async () => {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const r = await dialog.showSaveDialog(win, {
@@ -1699,11 +1806,12 @@ handle('diagnostics:export', async () => {
     filters: [{ name: 'DROPs Diagnostics Bundle', extensions: ['json'] }],
   });
   if (r.canceled || !r.filePath) return null;
+  await logger.flush();
   logger.exportDiagnostics({
     destPath: r.filePath,
     settings: store.getSettings(),
     sessions: store.listSessions(),
-    tasks: taskManager.listTasks(),
+    tasks: tasks().listTasks(),
     crashes: crash.list(0),
     mcpStatus: mcp.status(),
   });

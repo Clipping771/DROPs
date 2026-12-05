@@ -13,3 +13,6 @@ coverage/
 
 # Local tool settings
 .claude/
+
+# Renderer packaging output
+/src/renderer/*.bundle.*

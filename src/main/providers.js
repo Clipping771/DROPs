@@ -66,6 +66,17 @@ function autoProvider(settings = {}) {
   if (settings.ollamaEnabled) return 'ollama';
   return 'gemini';
 }
+
+function compatibleAutoModel(settings = {}) {
+  const available = settings.providers || {};
+  const configured = settings.oaiDefaultModel;
+  if (configured && oai.isOai(configured, settings) && available[oai.providerId(configured)]?.enabled) return configured;
+  const custom = (settings.customProviders || []).find((provider) =>
+    available[provider?.id]?.enabled && Array.isArray(provider.models) && provider.models.some(Boolean));
+  if (custom) return `${custom.id}:${custom.models.find(Boolean)}`;
+  const builtin = ['openai', 'deepseek'].find((id) => available[id]?.enabled);
+  return builtin ? TIERS[builtin][1] : null;
+}
 // 0 = quick question / small change, 1 = normal coding task, 2 = large or hard task.
 function initialTier(prompt) {
   const p = prompt.toLowerCase();
@@ -76,6 +87,10 @@ function initialTier(prompt) {
   return 1;
 }
 const resolveAuto = (settings = {}, tier = 1) => {
+  if (!settings.hasAnthropic && !settings.hasGemini && settings.autoProvider !== 'ollama') {
+    const compatible = compatibleAutoModel(settings);
+    if (compatible) return compatible;
+  }
   const prov = autoProvider(settings);
   const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;
   if (prov === 'ollama' && ollamaModel) return ollamaModel;
@@ -100,13 +115,8 @@ function resolveConcreteModel(model, settings = {}) {
   if (pref === 'gemini' && settings.hasGemini) return resolveAuto(settings, 1);
   if (pref === 'ollama' && settings.ollamaEnabled) return resolveAuto(settings, 1);
   if (settings.hasAnthropic || settings.hasGemini) return resolveAuto(settings, 1);
-  const oaiProvs = settings.providers || {};
-  const enabledOai = Object.entries(oaiProvs).find(([id, p]) => p && p.enabled && id !== 'lmstudio');
-  if (enabledOai) {
-    if (/** @type {any} */ (settings).oaiDefaultModel) return /** @type {any} */ (settings).oaiDefaultModel;
-    const cp = (settings.customProviders || []).find((x) => x?.id === enabledOai[0] && Array.isArray(x.models) && x.models.length);
-    if (cp) return `${cp.id}:${cp.models[0]}`;
-  }
+  const compatible = compatibleAutoModel(settings);
+  if (compatible) return compatible;
   if (settings.ollamaEnabled && /** @type {any} */ (settings).ollamaDefaultModel) return /** @type {any} */ (settings).ollamaDefaultModel;
   return resolveAuto(settings, 1);
 }
@@ -170,6 +180,10 @@ function fusionPool(settings = {}) {
   const oaiProvs = settings.providers || {};
   if (oaiProvs.openai?.enabled || oaiProvs.openai?.hasKey) addTiered('openai', TIERS.openai);
   if (oaiProvs.deepseek?.enabled || oaiProvs.deepseek?.hasKey) addTiered('deepseek', TIERS.deepseek);
+  const compatible = compatibleAutoModel(settings);
+  if (compatible && (exhaustedUntil.get(compatible) || 0) <= now && !raw.some((candidate) => candidate.model === compatible)) {
+    raw.push({ model: compatible, family: familyOf(compatible), tier: 1, cost: unitCost(compatible) });
+  }
   if (!raw.length && settings.ollamaEnabled) {
     const om = /** @type {any} */ (settings).ollamaDefaultModel || TIERS.ollama[0];
     raw.push({ model: om, family: 'ollama', tier: 1, cost: 0 });
@@ -246,6 +260,10 @@ function selectOptimalModel({ prompt = '', category = '', settings = /** @type {
   const tier = initialTier(prompt);
   if (settings.fusionRouting || settings.autoProvider === 'fusion' || (Array.isArray(settings.fusionModels) && settings.fusionModels.length > 0)) {
     return selectFusionModel({ phase: tier === 0 ? 'explore' : 'work', tier, category, settings, stats });
+  }
+  if (!settings.hasAnthropic && !settings.hasGemini && settings.autoProvider !== 'ollama') {
+    const compatible = compatibleAutoModel(settings);
+    if (compatible) return compatible;
   }
   const prov = autoProvider(settings);
   const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;

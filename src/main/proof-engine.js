@@ -8,9 +8,10 @@ const contracts = require('./contracts');
 const codegraph = require('./codegraph');
 const neverAgain = require('./never-again');
 const { sourceFingerprint } = require('./agent-evidence');
-const { runNodeTests } = require('../bit/test-runner');
+const { runNodeTests, verificationEnv } = require('../bit/test-runner');
 const { runAcceptance, acceptancePassed } = require('../bit/acceptance');
 const { detectVerifyProfile } = require('../bit/verifier');
+const { resolveInRoot } = require('./tools');
 
 /**
  * @typedef {Object} Requirement
@@ -70,8 +71,9 @@ function extractRequirements(text, rootDir) {
     const fileMatches = content.match(/[\w./-]+\.(?:md|txt)\b/gi) || [];
     for (const file of fileMatches) {
       try {
-        const abs = path.resolve(rootDir, file);
-        if (fs.existsSync(abs)) {
+        const abs = resolveInRoot(rootDir, file);
+        const stat = fs.statSync(abs);
+        if (stat.isFile() && stat.size <= 1024 * 1024) {
           const doc = fs.readFileSync(abs, 'utf8');
           // Match markdown table: | FR-1 | Description |
           for (const m of doc.matchAll(/^\|\s*((?:FR|NFR|SEC|REQ)-\d+)\s*\|\s*([^|\r\n]+)/gm)) {
@@ -81,7 +83,7 @@ function extractRequirements(text, rootDir) {
             reqs.push({ id, text: desc, category: cat });
           }
         }
-      } catch { /* skip unreadable */ }
+      } catch { /* skip inaccessible or out-of-project specs */ }
     }
   }
 
@@ -199,7 +201,7 @@ function findWorkspaceTests(rootDir) {
  */
 function checkInvariants(rootDir, changedFiles = []) {
   const contractViolations = [];
-  const neverAgainViolations = [];
+  const neverAgainViolations = neverAgain.verifyFiles(rootDir, changedFiles, { includeRegisteredFiles: true });
   const impactWarnings = [];
 
   // 1. Check Living Contracts
@@ -213,23 +215,9 @@ function checkInvariants(rootDir, changedFiles = []) {
           contractViolations.push(`${fileLoc}:${v.line || 1} - [${v.kind || v.contractId || 'contract'}] ${v.reason || ''}`);
         }
       }
-    } catch { /* ignore contract probe errors */ }
+    } catch (error) { contractViolations.push(`Living Contracts could not run: ${error.message}`); }
 
-    // 2. Check Never-Again forbidden patterns
-    for (const f of changedFiles) {
-      try {
-        const full = path.join(rootDir, f);
-        if (fs.existsSync(full)) {
-          const content = fs.readFileSync(full, 'utf8');
-          const check = neverAgain.checkContentViolations(rootDir, f, content);
-          if (!check.ok && check.violation) {
-            neverAgainViolations.push(`${f} violates Never-Again rule [${check.violation.id}]: ${check.violation.reason}`);
-          }
-        }
-      } catch { /* skip unreadable */ }
-    }
-
-    // 3. Check AST Impact
+    // 2. Check AST Impact
     try {
       for (const f of changedFiles) {
         const rep = codegraph.impactReport(rootDir, f);
@@ -280,8 +268,7 @@ async function runProof(rootDir, opts = {}) {
   if (hasTypecheck) {
     try {
       const cmd = profileSteps.find((s) => s.name === 'typecheck')?.cmd || 'npm run typecheck';
-      const env = { ...process.env };
-      delete env.DROPS_ACCEPTANCE_DIR;
+      const env = verificationEnv();
       require('./shell').withCapturedStdio((stdio) => childProcess.execSync(cmd, { cwd: rootDir, stdio, windowsHide: true, timeout: timeoutMs, env }));
     } catch (err) {
       const errMsg = err.stdout ? err.stdout.toString() : err.message;

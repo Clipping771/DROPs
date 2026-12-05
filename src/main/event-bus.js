@@ -3,12 +3,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const storage = require('./storage-queue');
+const { workerData } = require('node:worker_threads');
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const subscribers = new Set(); // { pattern: string, fn: Function }
 
 function auditDir() {
-  return path.join(require('./brand').appDataDir(), 'audit');
+  return path.join(workerData?.dropsStorageDir || require('./brand').appDataDir(), 'audit');
 }
 
 function eventsFile() {
@@ -64,10 +66,8 @@ function emitEvent(type, payload = {}) {
     data: redactValue(payload.data !== undefined ? payload.data : payload),
   };
   try {
-    const file = eventsFile();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    rotateIfNeeded(file);
-    fs.appendFileSync(file, JSON.stringify(evt) + '\n', 'utf8');
+    if (storage.enabled()) storage.run('appendEvent', evt).catch(() => {});
+    else appendEvent(evt);
   } catch { /* non-fatal audit write */ }
 
   for (const sub of subscribers) {
@@ -76,6 +76,13 @@ function emitEvent(type, payload = {}) {
     }
   }
   return evt;
+}
+
+function appendEvent(evt) {
+  const file = eventsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  rotateIfNeeded(file);
+  fs.appendFileSync(file, JSON.stringify(evt) + '\n', 'utf8');
 }
 
 /**
@@ -113,4 +120,4 @@ function queryEvents(opts = {}) {
   return out;
 }
 
-module.exports = { emitEvent, subscribe, queryEvents, eventsFile };
+module.exports = { emitEvent, subscribe, queryEvents, eventsFile, appendEvent };

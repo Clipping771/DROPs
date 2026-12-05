@@ -34,6 +34,7 @@ test('P5 Never-Again Engine: intercepts recurrent forbidden patterns and produce
     pattern: 'eval\\(',
     reason: 'eval() is dangerous and violates security invariants',
     failingSnippet: 'const x = eval(code);',
+    filePath: 'app.js',
     approved: true,
   });
 
@@ -46,12 +47,24 @@ test('P5 Never-Again Engine: intercepts recurrent forbidden patterns and produce
   assert.equal(loaded[0].pattern, 'eval\\(');
 
   // Content violation check
-  const badCheck = checkContentViolations(tmpDir, 'src/bad.js', 'function run(code) { return eval(code); }');
+  const badCheck = checkContentViolations(tmpDir, 'app.js', 'function run(code) { return eval(code); }');
   assert.equal(badCheck.ok, false);
   assert.equal(badCheck.violation?.id, 'NAR-001');
 
-  const goodCheck = checkContentViolations(tmpDir, 'src/good.js', 'function run(code) { return JSON.parse(code); }');
+  const goodCheck = checkContentViolations(tmpDir, 'app.js', 'function run(code) { return JSON.parse(code); }');
   assert.equal(goodCheck.ok, true);
+  const runTest = () => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    return require('node:child_process').spawnSync(process.execPath, ['--test', '--', path.join(tmpDir, rule.regressionTestPath)], { cwd: tmpDir, env, encoding: 'utf8' });
+  };
+  fs.writeFileSync(path.join(tmpDir, 'app.js'), 'const value = eval(code);');
+  assert.equal(runTest().status, 1);
+  assert.match(require('../src/main/proof-engine').checkInvariants(tmpDir).neverAgainViolations[0], /NAR-001/);
+  fs.writeFileSync(path.join(tmpDir, 'app.js'), 'const value = JSON.parse(code);');
+  const passed = runTest();
+  assert.equal(passed.status, 0);
+  assert.match(passed.stdout, /NAR-001/);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

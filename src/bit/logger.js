@@ -8,6 +8,39 @@ const { scrubValue } = require('./scrub');
 
 const DEFAULT_ROTATE_BYTES = 5 * 1024 * 1024;
 
+// Read from the end in blocks, retaining complete UTF-8 lines across read boundaries.
+function tailLines(file, limit) {
+  if (limit <= 0) return [];
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  try {
+    const lines = [];
+    const buffer = Buffer.allocUnsafe(8192);
+    let offset = fs.fstatSync(fd).size;
+    let suffix = Buffer.alloc(0);
+    while (offset > 0 && lines.length < limit) {
+      const count = Math.min(buffer.length, offset);
+      offset -= count;
+      const read = fs.readSync(fd, buffer, 0, count, offset);
+      const data = Buffer.concat([buffer.subarray(0, read), suffix]);
+      let end = data.length;
+      for (let i = end - 1; i >= 0 && lines.length < limit; i--) {
+        if (data[i] !== 10) continue;
+        if (end > i + 1) lines.push(data.toString('utf8', i + 1, end).replace(/\r$/, ''));
+        end = i;
+      }
+      suffix = data.subarray(0, end);
+    }
+    if (suffix.length && lines.length < limit) lines.push(suffix.toString('utf8').replace(/\r$/, ''));
+    return lines.reverse();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Build a contract-shaped AuditRecord (always includes `actor`).
  * @param {{ event: string, actor?: string|null, proposalId?: string|null, policyClass?: import('./types').PolicyClass|null, traceId?: string|null, details?: Record<string, unknown> }} opts
@@ -47,11 +80,9 @@ function appendAudit(auditPath, record, opts = {}) {
   }
 
   let prevHash = 'GENESIS';
-  if (fs.existsSync(auditPath)) {
-    const lines = fs.readFileSync(auditPath, 'utf8').split(/\r?\n/).filter(Boolean);
-    if (lines.length) {
-      try { prevHash = JSON.parse(lines[lines.length - 1]).hash || prevHash; } catch { /* ignore */ }
-    }
+  const [lastLine] = tailLines(auditPath, 1);
+  if (lastLine) {
+    try { prevHash = JSON.parse(lastLine).hash || prevHash; } catch { /* legacy or incomplete record */ }
   }
 
   const safeRecord = scrubValue(record);
@@ -90,9 +121,7 @@ function verifyAuditChain(auditPath) {
  * @returns {import('./types').AuditRecord[]}
  */
 function readAuditTail(auditPath, limit = 10) {
-  if (!fs.existsSync(auditPath)) return [];
-  const lines = fs.readFileSync(auditPath, 'utf8').split(/\r?\n/).filter(Boolean);
-  return lines.slice(-limit).map((l) => {
+  return tailLines(auditPath, limit).map((l) => {
     try { return JSON.parse(l); } catch { return null; }
   }).filter(Boolean);
 }

@@ -69,14 +69,14 @@ test('scheduler: runs a due task once (a missed run is caught up once), moves it
   assert.deepEqual(ran, ['a', 'b', 'c']);
 });
 
-test('schedule tool: creating asks the user even in full auto; denied means nothing is saved', async () => {
+test('schedule tool: creating requires approval and Full auto skips it without prompting', async () => {
   process.env.APPDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sched-'));
   const providers = require('../src/main/providers');
   const { AgentSession } = require('../src/main/agent');
   const real = providers.callModel;
   const store = [];
   const schedules = { list: () => store.map((s) => ({ ...s, when: describe(s) })), save: (i) => { const s = normalize(i); store.push(s); return { ...s, when: describe(s) }; }, remove: () => true };
-  const runWith = async (answer) => {
+  const runWith = async (answer, mode = 'ask') => {
     let i = 0;
     const script = [{ tool: 'schedule', input: { action: 'create', name: 'Morning tests', prompt: 'Run npm test and report failures', repeat: 'weekdays', time: '09:00' } }, { tool: 'schedule', input: { action: 'list' } }, { text: 'ok' }];
     providers.callModel = async (o) => {
@@ -88,7 +88,7 @@ test('schedule tool: creating asks the user even in full auto; denied means noth
     const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sched-tool-'));
     const data = { id: 's', title: 'x', projectDir: projDir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: {} };
     const agent = new AgentSession(data, { schedules, send: (_id, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => agent.respond(p.reqId, answer)); } }, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false }), getApiKey: () => 'x', getGeminiKey: () => '' });
-    try { await agent.send('every weekday at 9 run the tests', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' }); } finally { await agent.dispose(); providers.callModel = real; fs.rmSync(projDir, { recursive: true, force: true }); }
+    try { await agent.send('every weekday at 9 run the tests', { model: 'claude-opus-5-5', effort: 'low', mode }); } finally { await agent.dispose(); providers.callModel = real; fs.rmSync(projDir, { recursive: true, force: true }); }
     const r = data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => String(b.content));
     return { perms, r };
   };
@@ -97,6 +97,10 @@ test('schedule tool: creating asks the user even in full auto; denied means noth
   assert.equal(no.perms[0].kind, 'schedule');
   assert.match(no.perms[0].summary, /Schedule "Morning tests" weekdays at 09:00/);
   assert.match(no.r[0], /did not schedule it/);
+  assert.equal(store.length, 0);
+  const fullAuto = await runWith('allow', 'yolo');
+  assert.equal(fullAuto.perms.length, 0);
+  assert.match(fullAuto.r[0], /Full auto skipped this action/);
   assert.equal(store.length, 0);
   const yes = await runWith('allow');
   assert.match(yes.r[0], /Scheduled "Morning tests" \(weekdays at 09:00\)/);

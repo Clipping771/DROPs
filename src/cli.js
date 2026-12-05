@@ -31,6 +31,7 @@ Options:
       --auto-commit       Auto-commit verified milestones with git (use --no-auto-commit to disable)
       --ship              Run autonomous PR Steward & Ship workflow (conflicts, CI fix, policy check, PR)
       --handover <file>  Verify a committed application and prepare Bit's handover record
+      --never-again <file>  Register a file-scoped regression rule from JSON without calling a model
       --verify            Run local project checks without calling a model
       --check <name>      Select a stage for --verify (repeatable)
       --file <path>       Include the package containing this file (repeatable)
@@ -54,7 +55,7 @@ Exit codes: 0 done · 1 error · 2 failed or missing verification · 3 stopped b
 const SHIP_TASK = 'Run the full DROPs Ship workflow using the deterministic `ship_check` tool: (1) Call `ship_check` first to inspect git conflicts, `.drops/ship-policy.json` rules, and open GitHub PR/CI status. (2) Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch, and resolve any merge conflicts or conflict markers cleanly. (3) Fix every blocker and address policy warnings (update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally. (4) Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`), and fix any failing CI checks (`gh run view <id> --log-failed`) until green. (5) Run `ship_check` again; if `Auto-Approve: YES`, run `gh pr review --approve`. Report the PR URL, CI status, and final `ship_check` verdict. Do not merge unless explicitly asked.';
 
 function parseArgs(argv) {
-  const o = { project: process.cwd(), model: 'auto', effort: 'high', mode: 'ask', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false, checks: [], files: [], verificationOnly: false };
+  const o = { project: process.cwd(), model: 'auto', modelExplicit: false, effort: 'high', effortExplicit: false, mode: 'ask', modeExplicit: false, maxSteps: null, autonomous: false, autoCommit: null, ship: false, shipCheck: false, json: false, jsonl: false, quiet: false, checks: [], files: [], verificationOnly: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -66,8 +67,8 @@ function parseArgs(argv) {
     if (a === '-h' || a === '--help') o.help = true;
     else if (a === '-p' || a === '--project') { o.project = path.resolve(next()); o.projectExplicit = true; }
     else if (a === '--scratch') o.scratch = true;
-    else if (a === '-m' || a === '--model') o.model = next();
-    else if (a === '-e' || a === '--effort') o.effort = next();
+    else if (a === '-m' || a === '--model') { o.model = next(); o.modelExplicit = true; }
+    else if (a === '-e' || a === '--effort') { o.effort = next(); o.effortExplicit = true; }
     else if (a === '--mode') { o.mode = next(); o.modeExplicit = true; }
     else if (a === '--allow-dangerous') o.allowDangerous = true;
     else if (a === '--autonomous') o.autonomous = true;
@@ -81,13 +82,14 @@ function parseArgs(argv) {
     else if (a === '--check') o.checks.push(next());
     else if (a === '--file') o.files.push(next());
     else if (a === '--handover') o.handover = path.resolve(next());
+    else if (a === '--never-again') o.neverAgain = path.resolve(next());
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--sandbox-network') o.sandboxNetwork = true;
     else if (a === '--max-cost') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-cost'); process.exit(2); } o.maxCost = v; }
     else if (a === '--fallback') o.fallback = next();
     else if (a === '--fusion') {
       o.fusion = true;
-      if (o.model === 'auto') o.model = 'fusion';
+      if (o.model === 'auto') { o.model = 'fusion'; o.modelExplicit = true; }
       if (argv[i + 1] && !argv[i + 1].startsWith('-') && argv[i + 1].includes(',')) o.fusionModels = next().split(',').map((x) => x.trim()).filter(Boolean);
     }
     else if (a === '--max-steps') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-steps'); process.exit(2); } o.maxSteps = v; }
@@ -118,24 +120,29 @@ function initSessionData(o) {
       throw new Error(`Invalid session file: ${o.resume}`);
     }
     const ALLOWED_MODES = new Set(['plan', 'sandbox', 'auto-review', 'spec', 'ask', 'auto-edit', 'review', 'yolo']);
-    const resumedDir = typeof raw.projectDir === 'string' && fs.existsSync(raw.projectDir) && fs.statSync(raw.projectDir).isDirectory()
-      ? raw.projectDir
-      : o.project;
+    const savedDir = typeof raw.projectDir === 'string' && raw.projectDir ? path.resolve(raw.projectDir) : null;
+    const resumedDir = o.projectExplicit ? o.project : savedDir || o.project;
+    if (!resumedDir || !fs.statSync(resumedDir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('The saved project folder is unavailable. Use --project to choose its current location.');
+    }
+    const sameProject = !savedDir || path.relative(savedDir, resumedDir) === '';
     const resumedMode = o.modeExplicit ? o.mode : (ALLOWED_MODES.has(raw.mode) ? raw.mode : o.mode);
+    const savedModel = typeof raw.model === 'string' ? raw.model : '';
+    const savedEffort = typeof raw.effort === 'string' ? raw.effort : '';
     return {
       id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
       title: typeof raw.title === 'string' ? raw.title : 'Resumed session',
       projectDir: resumedDir,
       created: Number.isFinite(raw.created) ? raw.created : Date.now(),
       updated: Date.now(),
-      model: o.model || (typeof raw.model === 'string' ? raw.model : 'auto'),
-      effort: o.effort || (typeof raw.effort === 'string' ? raw.effort : 'high'),
+      model: (o.modelExplicit ?? !!o.model) ? o.model : savedModel || o.model || 'auto',
+      effort: (o.effortExplicit ?? !!o.effort) ? o.effort : savedEffort || o.effort || 'high',
       mode: resumedMode,
       messages: raw.messages,
       archive: Array.isArray(raw.archive) ? raw.archive : [],
       compactions: Array.isArray(raw.compactions) ? raw.compactions : [],
       turns: Array.isArray(raw.turns) ? raw.turns : [],
-      verificationChecks: Array.isArray(raw.verificationChecks) ? raw.verificationChecks.filter((check) =>
+      verificationChecks: sameProject && Array.isArray(raw.verificationChecks) ? raw.verificationChecks.filter((check) =>
         check && typeof check.key === 'string' && typeof check.display === 'string') : [],
       unresolvedIssues: Array.isArray(raw.unresolvedIssues) ? raw.unresolvedIssues.filter((issue) => typeof issue === 'string') : [],
       plan: raw.plan && typeof raw.plan === 'object' ? raw.plan : null,
@@ -158,16 +165,35 @@ function initSessionData(o) {
 
 // Runs one task to completion. Used by the CLI and by the benchmark runner.
 async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ (() => {}), onEvent = null, signal = null, approve = null } = {}) {
+  const data = initSessionData(o);
   // Order: a key passed for this run (DROPS_*_API_KEY, or the older H2O_*_API_KEY) → the key saved in
   // DROPs Settings → the usual environment variable. The DROPS_ variables let scripts override a stale saved key or a stale
   // user-level GEMINI_API_KEY without touching either.
   const geminiKey = brand.env('GEMINI_API_KEY') || store.getGeminiKey() || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
   const anthropicKey = brand.env('ANTHROPIC_API_KEY') || store.getApiKey() || process.env.ANTHROPIC_API_KEY || null;
+  const oai = require('./main/oai');
+  const saved = store.getSettings();
+  const getProviderKey = (id) => {
+    const env = oai.PROVIDERS[id]?.env;
+    return brand.env(`${String(id).toUpperCase()}_API_KEY`) || (env && process.env[env]) || store.getProviderKey(id);
+  };
+  const customBaseUrl = brand.env('CUSTOM_BASE_URL') || saved.customBaseUrl || '';
+  const compatibleProviders = Object.fromEntries(Object.entries(oai.PROVIDERS).map(([id, provider]) => {
+    const hasKey = Boolean(getProviderKey(id));
+    const enabled = provider.local ? Boolean(process.env.LMSTUDIO_URL || saved.lmstudioEnabled) : provider.custom ? Boolean(customBaseUrl) : hasKey;
+    return [id, { hasKey, enabled }];
+  }));
+  const customProviders = (saved.customProviders || []).filter((provider) => provider?.id && provider.baseURL);
+  for (const provider of customProviders) {
+    compatibleProviders[provider.id] = { enabled: true, hasKey: Boolean(getProviderKey(provider.id)) };
+  }
   if ((!anthropicKey && store.hasUnreadableOsKey?.('apiKeyEnc')) || (!geminiKey && store.hasUnreadableOsKey?.('geminiKeyEnc'))) {
     print('notice', 'Saved API key is encrypted with the OS keyring. Run npm run headless:desktop -- [options] locally, or set ANTHROPIC_API_KEY / GEMINI_API_KEY in the environment for plain Node runs.');
   }
   const settings = {
     hasAnthropic: !!anthropicKey, hasGemini: !!geminiKey, autoProvider: 'auto', cheapSubagents: true,
+    providers: compatibleProviders, customProviders, providerTimeouts: saved.providerTimeouts,
+    oaiDefaultModel: saved.oaiDefaultModel || (oai.isOai(saved.defaultModel) ? saved.defaultModel : ''),
     hostedReview: !!o.hostedReview, autoVerify: true, requireVerification: !!o.requireVerification, verificationOutput: o.save, compactAt: 180000,
     autonomousMode: !!o.autonomous,
     milestoneCommit: o.autoCommit !== null && o.autoCommit !== undefined ? !!o.autoCommit : !!o.autonomous,
@@ -179,18 +205,21 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     responseLanguage: o.lang || 'en', explainMode: false, customInstructions: '',
     // Models to try, in order, when the chosen one is out of quota or credit (e.g. free models elsewhere).
     fallbackModels: (o.fallback || brand.env('FALLBACK_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
-    fusionRouting: !!(o.fusion || o.model === 'fusion'),
+    fusionRouting: !!(o.fusion || data.model === 'fusion'),
     fusionModels: Array.isArray(o.fusionModels) ? o.fusionModels : (brand.env('FUSION_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),
-    customBaseUrl: brand.env('CUSTOM_BASE_URL') || '', lmstudioUrl: process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234/v1',
+    customBaseUrl, lmstudioUrl: process.env.LMSTUDIO_URL || saved.lmstudioUrl || 'http://127.0.0.1:1234/v1',
   };
-  if ((o.model === 'auto' || o.model === 'fusion') && !anthropicKey && !geminiKey && !settings.fusionModels.length) {
-    let localModels = [];
-    try { localModels = await require('./main/ollama').listModels(settings.ollamaUrl); } catch { /* Ollama not running */ }
-    if (localModels.length) {
-      const preferred = localModels.find((m) => !m.cloud && m.tools !== false) || localModels[0];
-      settings.ollamaDefaultModel = preferred.id;
-    } else {
-      throw new Error('No API key: set ANTHROPIC_API_KEY or GEMINI_API_KEY, start Ollama locally, or use --model ollama:<name>.');
+  if ((data.model === 'auto' || data.model === 'fusion') && !anthropicKey && !geminiKey && !settings.fusionModels.length) {
+    const compatible = require('./main/providers').resolveConcreteModel('auto', settings);
+    if (!oai.isOai(compatible, settings)) {
+      let localModels = [];
+      try { localModels = await require('./main/ollama').listModels(settings.ollamaUrl); } catch { /* Ollama not running */ }
+      if (localModels.length) {
+        const preferred = localModels.find((m) => !m.cloud && m.tools !== false) || localModels[0];
+        settings.ollamaDefaultModel = preferred.id;
+      } else {
+        throw new Error('No model is ready for Auto. Configure a provider key and model, start Ollama locally, or select a specific model with --model.');
+      }
     }
   }
   let mcp = null;
@@ -200,7 +229,6 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     for (const st of await mcp.sync(servers)) print('notice', `MCP ${st.name}: ${st.status}${st.error ? ' — ' + st.error : ` (${st.tools.length} tools)`}`);
   }
 
-  const data = initSessionData(o);
   const result = { errors: [], notices: [], tools: 0, toolErrors: 0, questions: 0, approvalRequests: 0, models: new Set(), stoppedByLimit: false };
   let agent;
   const approvalSignal = new AbortController();
@@ -208,7 +236,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const deps = {
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
-    getProviderKey: (id) => { const env = require('./main/oai').PROVIDERS[id]?.env; return (env && process.env[env]) || brand.env(`${String(id).toUpperCase()}_API_KEY`) || store.getProviderKey(id); },
+    getProviderKey,
     ...(o.isolateModelHistory ? { getModelStats: () => ({}), recordModelOutcome: () => {} } : {}),
     save: () => { if (o.save) { try { store.writeJson(o.save, data, { privateFile: true }); } catch { /* the final save reports failures */ } } },
     send: (_id, type, p) => {
@@ -258,7 +286,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; onAbort(); }, timeoutMs) : null;
   try {
     if (!signal?.aborted) {
-      turnResult = await agent.send(o.task, { model: o.model, effort: o.effort, mode: o.mode || 'ask' });
+      turnResult = await agent.send(o.task, { model: data.model, effort: data.effort, mode: data.mode || 'ask' });
     }
   } finally {
     approvalSignal.abort();
@@ -327,7 +355,25 @@ async function main(argv = process.argv.slice(2)) {
     process.exitCode = 1;
     return;
   }
-  if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly && !o.neverAgain)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (o.neverAgain) {
+    try {
+      if (o.task || o.shipCheck || o.handover || o.verificationOnly || o.scratch || o.resume) {
+        throw new Error('Use --never-again on its own with an optional --project.');
+      }
+      const stat = fs.statSync(o.neverAgain);
+      if (!stat.isFile() || stat.size > 128 * 1024) throw new Error('Expected a rule JSON file up to 128 KiB.');
+      const { pattern, reason, filePath, failingSnippet } = JSON.parse(fs.readFileSync(o.neverAgain, 'utf8'));
+      if (typeof filePath !== 'string') throw new Error('The rule JSON must include a project-relative filePath.');
+      if (!fs.statSync(o.project).isDirectory()) throw new Error('Expected a project directory.');
+      const rule = require('./main/never-again').registerFailureRule(o.project, { pattern, reason, filePath, failingSnippet, approved: true });
+      console.log(JSON.stringify(rule, null, 2));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (o.scratch) {
     if (!o.task || o.projectExplicit || o.resume || o.verificationOnly || o.handover || o.shipCheck || o.ship) {
       console.error('--scratch is for a new task without --project or --resume.');

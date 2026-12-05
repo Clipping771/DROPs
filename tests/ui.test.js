@@ -48,6 +48,7 @@ before(async () => {
   for (const k of Object.keys(env)) if (/^(DROPS|H2O)_|_API_KEY$/.test(k)) delete env[k]; // no keys: nothing can call a model
   delete env.ELECTRON_RUN_AS_NODE; // launch as Electron even when invoked from an Electron-hosted terminal
   env.DROPS_USER_DIR = home;
+  if (process.env.DROPS_BUNDLED_RENDERER === '1') env.DROPS_BUNDLED_RENDERER = '1';
   env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   win = await app.firstWindow();
@@ -78,6 +79,7 @@ after(async () => {
 
 test('the window opens with the DROPs title and the home screen', async () => {
   assert.match(await win.title(), /DROPs/);
+  if (process.env.DROPS_BUNDLED_RENDERER === '1') assert.match(win.url(), /index\.bundle\.html$/);
   const hero = await win.textContent('#hero');
   assert.ok(hero.trim().length > 20, 'the home screen has content');
   assert.ok(await win.isVisible('#composer'), 'the composer is shown');
@@ -304,6 +306,22 @@ test('Ctrl+, opens Settings, each section can be shown, and the Independent QA a
 test('a full chat turn with a fake model runs a tool and renders the reply in the window', async () => {
   const http = require('node:http');
   let chatCalls = 0, secondBody = '';
+  const answer = [
+    'I read hello.txt: **Hello from the fake project!**',
+    '',
+    '### Details',
+    '',
+    '1. Open [Project notes](docs/project%20notes.txt#L2).',
+    '2. Read the result.',
+    '',
+    '| Check | Count |',
+    '| --- | ---: |',
+    '| Read | 1 |',
+    '',
+    '```js',
+    'console.log("Hello");',
+    '```',
+  ].join('\n');
   const srv = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -318,13 +336,13 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
         chatCalls++;
         if (chatCalls === 1) {
           return res.end(JSON.stringify({
-            message: { role: 'assistant', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'hello.txt' } } }] },
+            message: { role: 'assistant', content: 'I’ll read the file first.', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'hello.txt' } } }] },
             done: true, prompt_eval_count: 12, eval_count: 6,
           }) + '\n');
         }
         secondBody = body;
         return res.end(JSON.stringify({
-          message: { role: 'assistant', content: 'I read hello.txt: **Hello from the fake project!**' },
+          message: { role: 'assistant', content: answer },
           done: true, prompt_eval_count: 24, eval_count: 10,
         }) + '\n');
       }
@@ -334,7 +352,9 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const proj = path.join(tmp, 'proj');
   fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(path.join(proj, 'docs'));
   fs.writeFileSync(path.join(proj, 'hello.txt'), 'Hello from the fake project!\n');
+  fs.writeFileSync(path.join(proj, 'docs', 'project notes.txt'), 'Line one\nLine two\n');
   try {
     await win.evaluate(async ({ url, projDir }) => {
       await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [projDir] });
@@ -357,6 +377,38 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.match(threadText, /I read hello\.txt: Hello from the fake project!/);
     assert.equal(chatCalls, 2, 'one tool call round-trip, then the final answer');
     assert.match(secondBody, /Hello from the fake project!/, 'the tool output was sent to the model');
+    assert.match(secondBody, /Lead with the answer or outcome/);
+    const formatted = win.locator('#threads .chat-answer').filter({ hasText: 'Hello from the fake project!' });
+    await formatted.getByRole('heading', { name: 'Details' }).waitFor();
+    assert.equal(await formatted.locator('ol > li').count(), 2);
+    const table = formatted.getByRole('region', { name: 'Scrollable table' });
+    assert.equal(await table.getAttribute('tabindex'), '0');
+    assert.equal(await table.locator('td').last().evaluate((cell) => getComputedStyle(cell).textAlign), 'right');
+    assert.match(await formatted.locator('pre > code').textContent(), /console\.log/);
+    const activityNote = win.locator('#threads .step-note').filter({ hasText: 'read the file first' });
+    assert.equal(await activityNote.count(), 1);
+    assert.equal(await activityNote.isVisible(), false);
+    await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]/button').click();
+    await activityNote.waitFor({ state: 'visible' });
+    const copy = win.locator('#threads [title="Copy response"]').last();
+    await copy.click();
+    await copy.getByText('Copied').waitFor();
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), answer);
+    const notes = formatted.getByRole('link', { name: /Project notes/ });
+    assert.equal(await notes.getAttribute('title'), 'Open docs/project notes.txt:2 in editor');
+    await notes.click();
+    await win.locator('#editorPane').waitFor({ state: 'visible' });
+    await win.waitForFunction(() => document.getElementById('edPos')?.textContent === 'Ln 2, Col 1');
+    await win.evaluate(() => Editor.closeAll());
+    const sid = await win.evaluate(() => S.current);
+    await win.evaluate(async (id) => {
+      S.views.get(id).el.remove();
+      S.views.delete(id);
+      await openSession(id);
+    }, sid);
+    await formatted.getByRole('heading', { name: 'Details' }).waitFor();
+    assert.equal(await activityNote.count(), 1);
+    assert.equal(await activityNote.isVisible(), false);
     assert.equal(await win.textContent('#sessionTitle'), 'What is in hello.txt?');
     assert.match(await win.textContent('#sessionList .row.session.on .tt'), /What is in hello\.txt\?/);
     const title = await win.evaluate(async () => (await window.drops.loadSession(S.current)).title);
@@ -380,6 +432,46 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
   } finally {
     srv.close();
   }
+});
+
+test('a web tool and its final answer can share a model response without hiding the answer', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'chat-server-tools-'));
+  const notes = 'I’ll look up the documentation.';
+  const answer = 'The documentation gives a concrete answer.';
+  await win.evaluate(async ({ project, notes, answer }) => {
+    await window.drops.setSettings({ recentProjects: [project] });
+    await setProject(project);
+    await newSession();
+    const v = currentView();
+    v.data.messages.push({ role: 'user', content: 'What does the documentation say?' });
+    showCurrent();
+    const event = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    const text = (index, value) => {
+      event('block-start', { blockType: 'text', index });
+      event('text-delta', { index, text: value });
+      event('block-stop', { index });
+    };
+    event('iteration-start');
+    text(0, notes);
+    event('block-start', { blockType: 'server_tool_use', id: 'search-tool', name: 'web_search', index: 1 });
+    event('block-start', { blockType: 'web_search_tool_result', index: 2 });
+    text(3, answer);
+    v.data.messages.push({ role: 'assistant', content: [
+      { type: 'text', text: notes },
+      { type: 'server_tool_use', id: 'search-tool', name: 'web_search', input: { query: 'documentation' } },
+      { type: 'web_search_tool_result', content: [] },
+      { type: 'text', text: answer },
+    ] });
+  }, { project, notes, answer });
+  const final = win.locator('.thread:not([hidden]) .chat-answer').getByText(answer, { exact: true });
+  const narration = win.locator('.thread:not([hidden]) .step-note').getByText(notes, { exact: true });
+  await final.waitFor();
+  assert.equal(await narration.count(), 1);
+  assert.equal(await narration.isVisible(), false);
+  await win.evaluate(() => renderHistory(currentView()));
+  await final.waitFor();
+  assert.equal(await narration.count(), 1);
+  assert.equal(await narration.isVisible(), false);
 });
 
 test('session changes show file paths, additions and removals, and the selected file diff', async () => {
@@ -1024,7 +1116,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   let followUpContext;
   let quickRequest;
   let statusModelCalls = 0;
-  const quickQuestion = 'tests ki pass hoise';
+  let retryCalls = 0;
+  const quickQuestion = 'Why are we still waiting?';
+  const retryQuestion = 'Why did this reply stop?';
+  const askBeforeSteer = 'Pause for a steering answer';
   const deferredQuestion = 'After this finishes, answer my queued question';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
@@ -1036,13 +1131,27 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
       const lastUser = user?.content || '';
-      if (['ki korcho', 'ki holo', 'porer dhap ki'].includes(lastUser)) statusModelCalls++;
+      if (['ki korcho', 'ki holo', 'porer dhap ki', 'tests ki pass hoise'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
         setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 500);
         return;
       }
       const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
+      if (lastUser === askBeforeSteer && !parsed.messages.some((message) => message.role === 'tool')) {
+        return res.end(JSON.stringify({ message: { role: 'assistant', tool_calls: [
+          { function: { name: 'ask_user', arguments: { question: 'Which project should I inspect?' } } },
+        ] }, done: true }) + '\n');
+      }
+      if (lastUser === 'First overlapping question') {
+        setTimeout(() => reply('First overlapping answer.'), 350);
+        return;
+      }
+      if (lastUser === 'Second overlapping question') return reply('Second overlapping answer.');
+      if (lastUser === retryQuestion) {
+        if (++retryCalls === 1) return res.end(JSON.stringify({ message: { role: 'assistant', content: 'Partial output.' }, done: false }) + '\n');
+        return reply(user.images?.length ? 'Retried with the same attachment.' : 'Attachment missing.');
+      }
       if (lastUser.includes('keno chat e')) {
         promotedImages = user.images;
         return reply('The model added blank lines between sentences.');
@@ -1091,6 +1200,9 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.fill('#input', 'porer dhap ki');
     await win.keyboard.press('Enter');
     await win.getByText('পরের ধাপ এখনও ঠিক হয়নি। কাজ চলছে।', { exact: true }).waitFor({ timeout: 3000 });
+    await win.fill('#input', 'tests ki pass hoise');
+    await win.keyboard.press('Enter');
+    await win.getByText('এই session-এ এখনও কোনো test result record হয়নি।', { exact: true }).waitFor({ timeout: 3000 });
     assert.equal(statusModelCalls, 0);
     assert.equal(await win.locator('#composer.is-busy').count(), 1);
 
@@ -1116,9 +1228,43 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
     assert.equal(quickRequest.options.num_predict, 384, 'an inline question has a bounded reply budget');
     assert.equal(quickRequest.tools?.length || 0, 0, 'an inline question does not launch an agent run');
+    assert.ok(quickRequest.messages.some((message) => message.role === 'system' && message.content.includes('No test or build result has been recorded')));
     assert.equal(await win.evaluate(() => S.current), initialSid, 'stays in the same session without creating another session');
 
-    await promoted.getByRole('button', { name: 'Send now' }).click();
+    await win.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => 42;
+      try {
+        sendInlineReply(currentView(), 'First overlapping question', []);
+        sendInlineReply(currentView(), 'Second overlapping question', []);
+      } finally { Date.now = now; }
+    });
+    for (const ordinal of ['First', 'Second']) {
+      const adjacent = win.locator(`.msg-user:has-text("${ordinal} overlapping question") + .inline-reply`);
+      await adjacent.getByText(`${ordinal} overlapping answer.`, { exact: true }).waitFor();
+    }
+
+    await win.evaluate(({ question, image }) => sendInlineReply(currentView(), question, [
+      { source: { type: 'base64', media_type: 'image/png', data: image } },
+    ]), { question: retryQuestion, image: screenshot });
+    const incomplete = win.locator(`.msg-user:has-text("${retryQuestion}") + .inline-reply`).first();
+    await incomplete.getByRole('button', { name: 'Retry reply' }).waitFor();
+    assert.match(await incomplete.textContent(), /Incomplete reply/);
+    assert.match(await incomplete.textContent(), /Partial output/);
+    await incomplete.getByRole('button', { name: 'Retry reply' }).click();
+    await win.getByText('Retried with the same attachment.', { exact: true }).waitFor();
+    assert.equal(await win.locator('#composer.is-busy').count(), 1);
+
+    await win.evaluate(() => doSend(currentView(), 'x'.repeat(200001), [], 'queue'));
+    await win.getByText('Message failed to send', { exact: true }).waitFor();
+    assert.equal(await win.locator('#composer.is-busy').count(), 1, 'a rejected follow-up leaves the main task running');
+
+    await win.evaluate(async () => {
+      await Panels.renderTasks();
+      const queued = [...document.querySelectorAll('#tasksBody .task-card')].find((card) =>
+        card.querySelector('.task-title')?.textContent.includes('keno chat e') && card.querySelector('.btn-steer-task'));
+      queued.querySelector('.btn-steer-task').click();
+    });
     const promotedAnswer = win.locator('.msg-user:has-text("keno chat e") + .inline-reply');
     await promotedAnswer.getByText('The model added blank lines between sentences.').waitFor();
     assert.doesNotMatch(await promoted.textContent(), /Delivered to the agent/);
@@ -1157,6 +1303,17 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     assert.equal(await savedQuestion.locator('img').getAttribute('src'), `data:image/png;base64,${screenshot}`);
     await win.locator('.msg-user:has-text("keno chat e") + .inline-reply').getByText('The model added blank lines between sentences.').waitFor();
     await win.getByText('Those blank lines create separate paragraphs.').waitFor();
+    await win.locator(`.msg-user:has-text("${retryQuestion}") + .inline-reply`).first().getByText('Partial output.', { exact: true }).waitFor();
+    await win.evaluate(async (prompt) => {
+      await newSession();
+      setMode('ask');
+      await doSend(currentView(), prompt, []);
+    }, askBeforeSteer);
+    await win.locator('#approvalDock').getByText('Which project should I inspect?').waitFor();
+    await win.fill('#input', 'Inspect the current project');
+    await win.keyboard.press('Alt+Enter');
+    await win.locator('.msg-user:has-text("Inspect the current project")').getByText('Delivered to the agent', { exact: true }).waitFor();
+    await win.waitForFunction(() => !currentView()?.busy);
   } finally {
     releaseMain();
     srv.close();
@@ -1177,38 +1334,13 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
   assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
   assert.equal(await win.locator('.perm-summary').count(), 1);
-  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run. Asks before risky actions.');
+  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run without approval prompts. Blocks risky actions.');
 
   // The description stays available on the effort option without taking up a second heading.
   await win.click('.opts-panel [data-effort="medium"]');
   assert.equal(await win.getByRole('radio', { name: 'Medium', exact: true }).getAttribute('title'), 'Balanced speed and depth');
   assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
   assert.equal(await win.locator('.effort-current').textContent(), 'Medium');
-
-  // A tall approval dock can leave less vertical space than the menu needs.
-  // Add it while the menu is open so the test also covers the live repositioning.
-  await win.evaluate(() => {
-    const dock = document.querySelector('#approvalDock');
-    const prompt = document.createElement('div');
-    prompt.textContent = 'Approval needed';
-    dock.append(prompt);
-    dock.hidden = false;
-    dock.style.minHeight = 'calc(100vh - 285px)';
-  });
-  try {
-    await win.waitForFunction(() => {
-      const menu = document.querySelector('.opts-panel');
-      const { top, bottom } = menu.getBoundingClientRect();
-      const titlebarBottom = document.querySelector('.titlebar').getBoundingClientRect().bottom;
-      return top >= titlebarBottom && bottom <= innerHeight && menu.scrollHeight > menu.clientHeight;
-    }, null, { timeout: 5000 });
-    await win.click('.opts-panel [data-effort="medium"]');
-  } finally {
-    await win.evaluate(() => {
-      document.querySelector('#approvalDock').style.removeProperty('min-height');
-      renderApprovalDock();
-    });
-  }
 
   assert.equal(await win.getAttribute('.opts-panel [data-mode="plan"]', 'aria-checked'), 'true');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
@@ -1233,13 +1365,11 @@ test('chat text is selectable and clicking a chat image opens the lightbox with 
     appendUser(v, 'Selectable chat text', null, [{ source: { type: 'base64', media_type: 'image/png', data: b64 } }]);
   }, pngB64);
 
-  const userSelect = await win.evaluate(() => {
-    const b = document.querySelector('#threads .msg-user .bubble');
-    return b ? getComputedStyle(b).userSelect : '';
-  });
+  const message = win.locator('#threads .thread:not([hidden]) .msg-user').filter({ hasText: 'Selectable chat text' });
+  const userSelect = await message.locator('.bubble').evaluate((bubble) => getComputedStyle(bubble).userSelect);
   assert.equal(userSelect, 'text');
 
-  await win.click('#threads .msg-user .imgs img');
+  await message.locator('.imgs img').click();
   await win.waitForSelector('.img-lightbox', { state: 'visible', timeout: 5000 });
   assert.match(await win.textContent('.img-lightbox'), /Copy image/);
   await win.keyboard.press('Escape');
@@ -1467,6 +1597,94 @@ test('Enter in permission feedback leaves the approval open', async () => {
   await approval.waitFor({ state: 'detached' });
 });
 
+test('the permission picker stays above its trigger and overlays a newly arrived approval', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'permission-overlay-'));
+  await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd] });
+    await setProject(cwd);
+    await newSession();
+    currentView().busy = true;
+    showCurrent();
+  }, project);
+  const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';
+  try {
+    await win.locator(trigger).click();
+    await win.evaluate(() => {
+      showPermission(currentView(), {
+        toolId: 'permission-overlay-test', reqId: 'permission-overlay-test',
+        name: 'shell', kind: 'shell', summary: 'Echo overlay fixture', dangerous: true,
+        input: { command: 'echo overlay fixture' },
+      });
+    });
+    await win.waitForFunction((selector) => {
+      const menu = document.querySelector('.opts-panel');
+      const menuBounds = menu.getBoundingClientRect();
+      const approval = document.querySelector('#approvalDock .perm').getBoundingClientRect();
+      const trigger = document.querySelector(selector).getBoundingClientRect();
+      const titlebar = document.querySelector('.titlebar').getBoundingClientRect();
+      const overlapLeft = Math.max(menuBounds.left, approval.left);
+      const overlapRight = Math.min(menuBounds.right, approval.right);
+      const overlapTop = Math.max(menuBounds.top, approval.top);
+      const overlapBottom = Math.min(menuBounds.bottom, approval.bottom);
+      return menuBounds.top >= titlebar.bottom &&
+        Math.abs(trigger.top - menuBounds.bottom - 8) < 1 &&
+        overlapLeft < overlapRight && overlapTop < overlapBottom &&
+        document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)?.closest('.opts-panel') === menu;
+    }, trigger, { timeout: 5000 });
+    await win.locator('.opts-panel [data-effort="medium"]').click();
+    assert.equal(await win.locator('.opts-panel [data-effort="medium"]').getAttribute('aria-checked'), 'true');
+    assert.ok(await win.locator('#approvalDock .perm').isVisible());
+  } finally {
+    await win.evaluate(() => {
+      closeOptsMenu();
+      const view = currentView();
+      removePendingPrompt(view, 'permission-overlay-test');
+      view.waiting.delete('permission-overlay-test');
+      view.busy = false;
+      showCurrent();
+    });
+  }
+});
+
+test('clicking a desktop notification restores DROPs and opens the originating session', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'notification-project-'));
+  const sessionId = await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: true });
+    await setProject(cwd);
+    await newSession();
+    const id = currentView().id;
+    await newSession();
+    return id;
+  }, project);
+  await app.evaluate(({ BrowserWindow, Notification }) => {
+    const show = Notification.prototype.show;
+    const isSupported = Notification.isSupported;
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () { globalThis.testDesktopNotification = this; };
+    globalThis.restoreTestNotification = () => {
+      Notification.prototype.show = show;
+      Notification.isSupported = isSupported;
+      delete globalThis.testDesktopNotification;
+      delete globalThis.restoreTestNotification;
+    };
+    BrowserWindow.getAllWindows()[0].hide();
+  });
+  try {
+    await win.evaluate((id) => notifyDesktop('DROPs', 'Notification fixture', id), sessionId);
+    await app.evaluate(() => {
+      if (!globalThis.testDesktopNotification) throw new Error('No native notification was created');
+      globalThis.testDesktopNotification.emit('click');
+    });
+    await win.waitForFunction((id) => currentView()?.id === id, sessionId, { timeout: 5000 });
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true);
+  } finally {
+    await app.evaluate(({ BrowserWindow }) => {
+      globalThis.restoreTestNotification?.();
+      BrowserWindow.getAllWindows()[0].show();
+    });
+  }
+});
+
 test('the terminal runs commands and keeps each shell tab output separate', async () => {
   const project = path.join(tmp, 'proj-terminal-layout');
   fs.mkdirSync(project);
@@ -1483,25 +1701,33 @@ test('the terminal runs commands and keeps each shell tab output separate', asyn
   // ConPTY may position output using VT cursor controls instead of a newline in the raw buffer.
   await command.fill(`node -e "console.log(['drops','terminal','fixture'].join('_'))"`);
   await command.press('Enter');
-  await win.waitForFunction(() => document.querySelector('#termLiveOut')?.textContent.includes('drops_terminal_fixture'), null, { timeout: 10000 });
+  const output = terminal.locator('#termXtermHost .xterm-rows');
+  await win.waitForFunction(() => document.querySelector('#termXtermHost .xterm-rows')?.textContent.includes('drops_terminal_fixture'),
+    null, { timeout: process.platform === 'win32' ? 30000 : 10000 });
+  await output.evaluate((rows) => { rows.dataset.kept = 'true'; });
   await terminal.getByRole('button', { name: 'New shell' }).click();
   await terminal.getByRole('button', { name: 'Stop', exact: true }).waitFor();
   assert.equal(await terminal.locator('.term-tab.on .term-tab-select').getAttribute('aria-pressed'), 'true');
-  assert.doesNotMatch(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  assert.doesNotMatch(await output.textContent(), /drops_terminal_fixture/);
   await terminal.locator('.term-tab.on .tx').click();
   await terminal.getByRole('button', { name: first, exact: true }).click();
-  assert.match(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  assert.match(await output.textContent(), /drops_terminal_fixture/);
+  assert.equal(await output.getAttribute('data-kept'), 'true');
   await terminal.getByRole('button', { name: 'Clear terminal output' }).click();
-  assert.doesNotMatch(await terminal.locator('#termLiveOut').textContent(), /drops_terminal_fixture/);
+  await win.waitForFunction(() => !document.querySelector('#termXtermHost .xterm-rows')?.textContent.includes('drops_terminal_fixture'));
   await terminal.getByRole('button', { name: 'Stop', exact: true }).click();
 });
 
-test('Windows nested CLI commands share the agent’s hidden console and keep piped output', {
+test('Windows shell and background npm commands keep nested consoles hidden and preserve output', {
   skip: process.platform !== 'win32',
 }, async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'quiet-console-'));
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({
+    private: true,
+    scripts: { 'console-probe': 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1 -Nested' },
+  }));
   fs.writeFileSync(path.join(project, 'console-probe.ps1'), `
-param([switch] $Nested)
+param([switch] $Nested, [switch] $ViaNpm)
 $ErrorActionPreference = 'Stop'
 if (-not ('DropsConsoleProbe' -as [type])) {
   Add-Type -TypeDefinition @'
@@ -1525,18 +1751,35 @@ if ($Nested) {
 }
 $env:DROPS_CONSOLE_TEST_PID = "$PID"
 [Console]::WriteLine("host-console=$($hwnd -ne [IntPtr]::Zero) host-visible=$([DropsConsoleProbe]::IsWindowVisible($hwnd))")
-& $env:ComSpec /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1 -Nested
+if ($ViaNpm) {
+  $env:npm_config_script_shell = $env:ComSpec
+  & npm.cmd run --silent console-probe
+} else {
+  & $env:ComSpec /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1 -Nested
+}
 exit $LASTEXITCODE
 `);
-  const result = await app.evaluate(({ app: electronApp }, cwd) => {
+  const results = await app.evaluate(async ({ app: electronApp }, cwd) => {
     const requireFromApp = process.getBuiltinModule('module').createRequire(`${electronApp.getAppPath()}/package.json`);
     const shell = requireFromApp('./src/main/shell.js');
-    return shell.run('& .\\console-probe.ps1; exit $LASTEXITCODE', { cwd, timeoutMs: 20_000 });
+    const foreground = await shell.run('& .\\console-probe.ps1; exit $LASTEXITCODE', { cwd, timeoutMs: 30_000 });
+    const { ProcessManager } = requireFromApp('./src/main/tools.js');
+    const processes = new ProcessManager(cwd);
+    const npm = await processes.start('& .\\console-probe.ps1 -ViaNpm; exit $LASTEXITCODE');
+    try {
+      if (npm.running) await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error(`Console probe timed out: ${npm.output}`)), 30_000);
+        npm.onExit = () => { clearTimeout(timeout); resolve(); };
+      });
+      return [foreground, { code: npm.code, output: npm.output }];
+    } finally { processes.stopAll(); }
   }, project);
-  assert.equal(result.code, 7, result.output);
-  assert.match(result.output, /host-console=True host-visible=False/i);
-  assert.match(result.output, /nested-shared=True nested-visible=False/i);
-  assert.match(result.output, /nested-stderr/);
+  for (const result of results) {
+    assert.equal(result.code, 7, result.output);
+    assert.match(result.output, /host-console=True host-visible=False/i);
+    assert.match(result.output, /nested-shared=True nested-visible=False/i);
+    assert.match(result.output, /nested-stderr/);
+  }
 });
 
 test('the preview address bar opens a local app without a chat session', async (t) => {
@@ -2126,4 +2369,35 @@ test('clear local history requires confirmation and leaves the project usable', 
   await win.keyboard.press('Escape');
   await win.evaluate(() => newSession());
   assert.ok(await win.evaluate(() => currentView()?.id));
+});
+
+
+test('large saved chat mounts only nearby history and opens an offscreen chapter', async () => {
+  const project = path.join(tmp, 'long-history');
+  fs.mkdirSync(project, { recursive: true });
+  const userData = await app.evaluate(({ app }) => app.getPath('userData'));
+  const sessions = path.join(userData, 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  const id = 'ui-long-history';
+  const messages = [];
+  const turns = [];
+  for (let i = 0; i < 120; i++) {
+    turns.push({ text: `Question ${i}`, msgIndex: messages.length, files: {}, at: i });
+    messages.push({ role: 'user', content: `Question ${i}` });
+    const blocks = [{ type: 'text', text: `Archived reply ${i}` }];
+    if (i === 0 || i === 60) blocks.unshift({ type: 'tool_use', name: 'mark_chapter', id: `chapter-${i}`, input: { title: `Chapter ${i}` } });
+    messages.push({ role: 'assistant', content: blocks });
+  }
+  fs.writeFileSync(path.join(sessions, id + '.json'), JSON.stringify({
+    id, title: 'Long chat', titleSource: 'manual', projectDir: project, turns, messages, archive: [], updated: Date.now(),
+    model: 'ollama:fake', mode: 'review', toolMeta: {}, todos: [], usage: {}, changes: {},
+  }));
+  await win.evaluate((sessionId) => openSession(sessionId), id);
+  await win.getByText('Archived reply 119', { exact: true }).waitFor();
+  const mounted = await win.locator('#threads .thread:not([hidden]) .msg-user').count();
+  assert.ok(mounted < 70, `only nearby groups mount, found ${mounted} prompts`);
+  await win.getByRole('button', { name: '2 chapters' }).click();
+  await win.getByRole('button', { name: 'Chapter 0' }).click();
+  await win.getByText('Archived reply 0', { exact: true }).waitFor();
+  assert.equal(await win.getByText('Archived reply 30', { exact: true }).count(), 0);
 });

@@ -406,7 +406,7 @@ class TaskManager {
 
   // Submit a task into the system. If session has an active running task,
   // queue it by default, unless action === 'steer' or concurrent === true.
-  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false } = {}) {
+  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined } = {}) {
     this._ensureLoaded();
     const existing = this.reusableTask(taskParams.idempotency_key);
     if (existing) return { task: existing, queued: existing.status === STATUS.QUEUED };
@@ -432,7 +432,7 @@ class TaskManager {
     }
 
     if (action === 'inline' && typeof this.deps.answerInline === 'function') {
-      return this.startInlineReply(task);
+      return this.startInlineReply(task, false, replyId);
     }
 
     if (isRunning && action === 'split' && typeof this.deps.detachToBackground === 'function') {
@@ -485,7 +485,7 @@ class TaskManager {
     return null;
   }
 
-  async startInlineReply(task, fromQueue = false) {
+  async startInlineReply(task, fromQueue = false, replyId = undefined) {
     task.status = STATUS.PENDING;
     task.started_at = Date.now();
     task.execution_metadata.inline = true;
@@ -501,7 +501,7 @@ class TaskManager {
       this.notifySession(task.session_id, 'task-ended', { task_id: task.task_id, status: task.status, error });
     };
     try {
-      const reply = await this.deps.answerInline(task.session_id, task.prompt, task.images, task.opts, fromQueue ? task.task_id : null);
+      const reply = await this.deps.answerInline(task.session_id, task.prompt, task.images, task.opts, fromQueue ? task.task_id : null, replyId);
       Promise.resolve(reply.completion).then((result) => finish(result?.error), (error) => finish(String(error?.message || error)));
       return { task, queued: false, inline: true, replyId: reply.replyId };
     } catch (err) {

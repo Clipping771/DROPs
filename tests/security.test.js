@@ -97,6 +97,14 @@ test('shell: abbreviated PowerShell flags and inline delete code always ask', ()
   }
 });
 
+test('shell: a quoted Windows project path with spaces is checked as one path', () => {
+  const { assessCommand } = require('../src/main/shell');
+  const root = String.raw`C:\My Project\App`;
+  const check = (dir) => `cd "${dir}" && node -e "require('fixture')" 2>&1 | head -5`;
+  assert.equal(assessCommand(check(root), root).dangerous, false);
+  assert.equal(assessCommand(check(String.raw`C:\My Project\Another App`), root).dangerous, true);
+});
+
 test('shell: read-only list excludes git commands that write files or change branches', () => {
   const { isSafeCommand } = require('../src/main/shell');
   for (const c of ['git diff', 'git branch', 'git branch -a', 'git branch --list', 'git log --oneline']) assert.ok(isSafeCommand(c), c);

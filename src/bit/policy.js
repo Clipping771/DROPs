@@ -89,6 +89,10 @@ function g1Scope({ branchName = '', filesChanged = [], config }) {
 function g2TestsGreen(testResult) {
   if (!testResult || !testResult.ran) return { pass: false, reason: 'Tests were not run' };
   if (testResult.failed > 0) return { pass: false, reason: `${testResult.failed} test(s) failed` };
+  if (testResult.completed !== true || testResult.exitCode !== 0 || testResult.cancelled) {
+    return { pass: false, reason: 'The test runner did not complete successfully' };
+  }
+  if (testResult.skipped) return { pass: false, reason: 'The test runner skipped one or more checks' };
   if ((testResult.passed || 0) <= 0) return { pass: false, reason: 'No passing tests for touched area (G2 fails closed)' };
   return { pass: true };
 }
@@ -115,7 +119,7 @@ function g5RollbackReady(rollbackReady) {
 
 /**
  * Evaluate policy class and Gates G1-G5 before applying any change.
- * @param {{ action: string, branchName?: string, proposalFiles?: string[], actualFiles?: string[], testResult?: { ran: boolean, passed: number, failed: number }, rollbackReady?: boolean, approvedBy?: string|null, config: any, memory: any, nowMs?: number }} opts
+ * @param {{ action: string, branchName?: string, proposalFiles?: string[], actualFiles?: string[], testResult?: { ran: boolean, passed: number, failed: number, completed?: boolean, exitCode?: number, cancelled?: number, skipped?: number }, rollbackReady?: boolean, approvedBy?: string|null, config: any, memory: any, nowMs?: number }} opts
  */
 function evaluateGates(opts) {
   const { action, config, memory, approvedBy = null, nowMs = Date.now() } = opts;

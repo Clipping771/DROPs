@@ -10,5 +10,6 @@
     "strictBuiltinIteratorReturn": true,
     "skipLibCheck": true
   },
-  "include": ["src/main/**/*.js", "src/bit/**/*.js", "src/cli.js", "src/renderer/**/*.js", "src/renderer/**/*.d.ts", "bench/dashboard.js"]
+  "include": ["src/main/**/*.js", "src/bit/**/*.js", "src/cli.js", "src/renderer/**/*.js", "src/renderer/**/*.d.ts", "bench/dashboard.js"],
+  "exclude": ["src/renderer/renderer.bundle.js"]
 }

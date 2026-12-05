@@ -114,6 +114,16 @@ test('unit 21: buildDailySummary returns non-null when activity occurred', () =>
 test('unit 22: parseTestCounts parses Node 22 spec output and TAP output', () => {
   assert.deepEqual(parseTestCounts('ℹ tests 8\nℹ pass 8\nℹ fail 0', 0), { passed: 8, failed: 0 });
   assert.deepEqual(parseTestCounts('# pass 5\n# fail 1', 1), { passed: 5, failed: 1 });
+  assert.deepEqual(parseTestCounts('ℹ pass 5\nℹ fail 0\nℹ cancelled 1\nℹ skipped 2\nℹ todo 1', 1),
+    { passed: 5, failed: 0, cancelled: 1, skipped: 3 });
+  assert.deepEqual(parseTestCounts('ok 1 - ran\nnot ok 2 - deferred # TODO\nok 3 - skipped # SKIP', 0),
+    { passed: 1, failed: 0, skipped: 2 });
+  assert.deepEqual(parseTestCounts('Tests: 1 failed, 1 skipped, 4 passed, 6 total', 1),
+    { passed: 4, failed: 1, skipped: 1 });
+  assert.deepEqual(parseTestCounts('=== 1 failed, 2 passed, 1 skipped in 0.20s ===', 1),
+    { passed: 2, failed: 1, skipped: 1 });
+  assert.deepEqual(parseTestCounts('test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out', 0),
+    { passed: 2, failed: 0, skipped: 1 });
 });
 test('integration 23: chaos recoverIncompleteWorktrees cleans leftover worktrees', () => {
   const gitDir = tmpDir();

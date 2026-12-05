@@ -100,3 +100,28 @@ test('sessions: long tool output and pictures are stored as blobs, and come back
   assert.deepEqual(back.toolMeta.t1.screenshot, screenshot);
   assert.equal(store.listSessions().find((x) => x.id === d.id).title, 'New session');
 });
+
+
+test('background persistence coalesces session writes and cannot resurrect a deleted session', async () => {
+  const queue = require('../src/main/storage-queue');
+  const logs = path.join(dataDir, 'background-logs');
+  const logger = require('../src/main/logger');
+  logger.init({ logDir: logs });
+  queue.enable(dataDir, { logDir: logs });
+  const first = store.newSession(dataDir, {});
+  const removed = store.newSession(dataDir, {});
+  first.titleSource = 'manual';
+  first.title = 'Original';
+  store.saveSession(first);
+  first.title = 'Latest';
+  store.saveSession(first);
+  store.saveSession(removed);
+  store.deleteSession(removed.id);
+  assert.equal(store.loadSession(first.id).title, 'Latest');
+  assert.ok(store.listSessions().some((entry) => entry.title === 'Latest'));
+  logger.info('storage-test', 'Written in the worker');
+  await Promise.all([store.flushSessionWrites(), logger.flush()]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'sessions', first.id + '.json'), 'utf8')).title, 'Latest');
+  assert.equal(store.loadSession(removed.id), null);
+  assert.match(fs.readFileSync(path.join(logs, 'drops.jsonl'), 'utf8'), /Written in the worker/);
+});

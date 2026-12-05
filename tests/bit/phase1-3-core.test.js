@@ -265,6 +265,18 @@ test('Phase 3 circuit breaker: 3 rollbacks in 24h trips breaker and blocks 4th a
   assert.ok(gate.reasons.some((r) => /Circuit breaker tripped/i.test(r)));
 });
 
+test('Bit template policy refuses interrupted or partial verification even with passing counts', () => {
+  const config = { approvers: ['owner'], allowedActions: ['apply-template-fix'], host: { branchPrefix: 'bit/' }, budget: { maxFixesPerDay: 10, maxProposalsPerDay: 20, maxTokensPerDay: 50000, maxCostPerDayUsd: 1 } };
+  const clean = { ran: true, completed: true, exitCode: 0, passed: 4, failed: 0 };
+  const verify = (testResult) => evaluateGates({ action: 'apply-template-fix', branchName: 'bit/1', proposalFiles: ['a.js'], actualFiles: ['a.js'], testResult, rollbackReady: true, approvedBy: 'owner', config, memory: emptyMemory() });
+  assert.equal(verify(clean).gates.G2.pass, true);
+  for (const partial of [{ completed: false }, { exitCode: 1 }, { cancelled: 1 }, { skipped: 1 }]) {
+    const gate = verify({ ...clean, ...partial });
+    assert.equal(gate.gates.G2.pass, false);
+    assert.equal(gate.allowed, false);
+  }
+});
+
 test('Bit watcher reads a replacement log of the same size', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-bit-rotation-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

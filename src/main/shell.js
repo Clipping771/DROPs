@@ -146,10 +146,11 @@ async function destroyAllSandboxes() {
 /** Keep a hidden console available to nested Windows CLI processes without losing the three pipes. */
 function withCapturedStdio(launch) {
   if (!IS_WIN) return launch('pipe');
-  // libuv's windowsHide normally requests CREATE_NO_WINDOW for an all-pipe launch.
-  // Inheriting a harmless NUL descriptor keeps SW_HIDE while allowing console inheritance.
+  // Keep SW_HIDE and let descendants inherit the host console. Windows libuv
+  // sets CREATE_NO_WINDOW when the first inherited descriptor is the last entry.
+  // The ignored slot after NUL keeps the descriptor away from that branch.
   const fd = fs.openSync(require('node:os').devNull, 'r');
-  try { return launch(['pipe', 'pipe', 'pipe', fd]); }
+  try { return launch(['pipe', 'pipe', 'pipe', fd, 'ignore']); }
   finally { fs.closeSync(fd); }
 }
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
@@ -273,7 +274,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
 }
 
 // ---------- security ----------
-// Always ask, in every permission mode.
+// Commands that require review or are blocked by the permission profile.
 const DANGEROUS = [
   // destructive file operations
   /\brm(\.exe|\.com)?\s+(-\w*r\w*f|-\w*f\w*r|-r\b|--recursive)/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
@@ -321,7 +322,9 @@ function writesOutsideRoot(cmd, root) {
   const within = (n, base) => !!base && (n === base || n.startsWith(base + '\\'));
   const rootN = norm(root);
   const tmp = [process.env.TEMP, process.env.TMP, '/tmp'].filter(Boolean).map(norm);
-  const paths = [...cmd.matchAll(/(?:^|[\s"'=(>]|-[oO])((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^\s"';|&<>()]*)/g)].map((m) => m[1]);
+  // Preserve spaces in quoted paths so a path inside the project compares against the complete root.
+  const paths = [...cmd.matchAll(/(?:^|[\s"'=(>]|-[oO])(?:"((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^"\r\n]*)"|'((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^'\r\n]*)'|((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^\s"';|&<>()]*))/g)]
+    .map((match) => match[1] ?? match[2] ?? match[3]);
   return paths.some((p) => {
     const posixN = path.posix.normalize(String(p || '').replace(/\\/g, '/'));
     if (posixN === '/dev/null' || posixN === '/workspace' || posixN.startsWith('/workspace/')) return false;

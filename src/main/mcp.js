@@ -237,12 +237,11 @@ class McpManager {
     const defs = [];
     for (const s of this.servers.values()) {
       if (s.status !== 'connected') continue;
-      for (const t of s.tools) {
-        if (!toolAllowed(t.name, s.config)) continue;
+      if (!s.definitions) s.definitions = s.tools.filter((tool) => toolAllowed(tool.name, s.config)).map((t) => {
         const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : { type: 'object', properties: {} };
         if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
         delete schema.$schema;
-        defs.push({
+        return {
           name: toolName(s.name, t.name),
           description: `[MCP server "${s.name}"] ${(t.description || t.name).slice(0, 1000)}`,
           input_schema: schema,
@@ -253,8 +252,9 @@ class McpManager {
             readOnly: !!t.annotations?.readOnlyHint,
             destructive: !!t.annotations?.destructiveHint,
           },
-        });
-      }
+        };
+      });
+      defs.push(...s.definitions);
     }
     return defs;
   }

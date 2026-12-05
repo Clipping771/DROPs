@@ -67,11 +67,11 @@ test('Phase B: smoke monitor, token-protected webhook ingest, and bundle perf ba
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('Phase C & F: testgen, deps upgrade, inbox, multi-candidate, PR payload, and web/env security', () => {
+test('Phase C & F: testgen, deps upgrade, inbox, multi-candidate, PR payload, and web/env security', async () => {
   const root = tmpDir('bit-pCF-');
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
   fs.writeFileSync(path.join(root, 'src', 'billing.js'), 'export const x = 1;', 'utf8');
-  const tg = planTestGeneration(root);
+  const tg = await planTestGeneration(root);
   assert.equal(tg.length, 1);
   assert.equal(tg[0].sourceFile, 'src/billing.js');
 
@@ -185,7 +185,7 @@ test('Bit maintenance verifies HTTP regressions through the CLI boundary and sur
     if (!input || !JSON.parse(fs.readFileSync(input)).baseCommit) process.exit(2);
     fs.appendFileSync(${JSON.stringify(path.join(root, 'invocations'))}, '1\\n');
     fs.writeFileSync('app.js', 'module.exports = (req, res) => res.writeHead(404).end();\\n');
-    console.log(JSON.stringify({ok: true}));
+    console.log(JSON.stringify({ ok: true, usage: { input: 75, output: 25, cost: 0.01 } }));
   `);
   git(root, ['init']);
   git(root, ['add', '--all']);
@@ -219,6 +219,9 @@ test('Bit maintenance verifies HTTP regressions through the CLI boundary and sur
   const verified = fixed.incidents[0];
   assert.equal(verified.status, 'verified', verified.reason);
   assert.equal(verified.attempts, 2);
+  const usage = JSON.parse(fs.readFileSync(path.join(root, '.bit/memory/bit-memory.json'), 'utf8')).daily;
+  assert.equal(usage.tokensUsed, 200);
+  assert.equal(usage.costUsd, 0.02);
   assert.equal(verified.baseCommit, base);
   assert.deepEqual(verified.reproduction.baseline.map((result) => result.failed), [1, 1]);
   assert.deepEqual(verified.reproduction.candidate.map((result) => result.passed), [1, 1]);
@@ -924,7 +927,7 @@ test('reviewer acceptance gates handover, repairs and a complete local rollout a
   const writeModelFixture = (source) => fs.writeFileSync(config.drops.cliPath, `
     if (process.env.DROPS_ACCEPTANCE_DIR) throw new Error('Reviewer configuration leaked to the repair CLI');
     require('node:fs').writeFileSync('app.js', ${JSON.stringify(source)});
-    console.log(JSON.stringify({ ok: true }));
+    console.log(JSON.stringify({ ok: true, usage: { input: 75, output: 25, cost: 0.01 } }));
   `);
   writeModelFixture(badSource);
   fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(config));

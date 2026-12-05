@@ -59,6 +59,7 @@ const SILENCE_IS_APPROVAL = false;
  * @typedef {object} Proposal
  * @property {string} proposalId
  * @property {string} findingFingerprint
+ * @property {Finding} [finding]
  * @property {string} source - 'template' | 'drops' | 'report-only'
  * @property {string|null} templateId
  * @property {string} action

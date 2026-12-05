@@ -4,7 +4,7 @@ const { statusQuestionLanguage } = require('../shared/mid-run-intent');
 const DEFAULT_SESSION_TITLE = 'New session';
 const LIMIT = 64;
 const greeting = /^(?:(?:hi+|hey+|hello|yo|good morning|good evening|salam|assalamu\s*alaikum|হাই|হ্যালো|সালাম|আসসালামু\s*আলাইকুম)(?:\s+(?:drops|there|bro|bhai|vai|ভাই))?)(?:[\s,!.?।:]+|$)/i;
-const acknowledgement = /^(?:ok(?:ay)?|yes|yep|no|sure|thanks?|thank you|continue|go ahead|go on|proceed|do it|can you help(?: me)?|i need help|how are you|thik ache|chaliye jao|ঠিক আছে|ধন্যবাদ|কেমন আছো|চালিয়ে যাও|চালিয়ে যাও)$/i;
+const acknowledgement = /^(?:ok(?:ay)?|yes|yep|no|sure|thanks?|thank you|continue|go ahead|go on|proceed|do it|run it|try again|can you help(?: me)?|i need help|how are you|thik ache|chaliye jao|ঠিক আছে|ধন্যবাদ|কেমন আছো|চালিয়ে যাও|চালিয়ে যাও)$/i;
 const compact = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 
 function titleFromPrompt(prompt) {
@@ -36,13 +36,14 @@ function resolveSessionTitle(data, prompt = '') {
   if (data.titleSource === 'manual') return current;
   const worktreePrefix = data.worktree?.branch ? `[${data.worktree.branch}] ` : '';
   const placeholder = worktreePrefix + DEFAULT_SESSION_TITLE;
-  if (current && current !== placeholder && !isPlaceholderTitle(current)) return current;
+  const titleBody = worktreePrefix && current?.startsWith(worktreePrefix) ? current.slice(worktreePrefix.length) : current;
+  if (titleBody && !isPlaceholderTitle(titleBody)) return current;
 
   const history = userPrompts(data);
   // Legacy titles have no provenance. Only repair a low-information name the
   // old auto-namer could have copied from the opening prompt.
-  if (current && current !== placeholder && current !== DEFAULT_SESSION_TITLE
-    && current !== compact(history[0]).slice(0, LIMIT)) return current;
+  if (titleBody && titleBody !== DEFAULT_SESSION_TITLE
+    && titleBody !== compact(history[0]).slice(0, LIMIT)) return current;
 
   for (const entry of [...history, prompt]) {
     const title = titleFromPrompt(entry);

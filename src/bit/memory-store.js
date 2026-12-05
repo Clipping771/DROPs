@@ -186,36 +186,25 @@ function compactMemory(memory, opts = {}) {
   const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
   let removed = 0;
 
-  const overLimit = () => memory.fixes.length > maxFixRecords || Buffer.byteLength(JSON.stringify(memory), 'utf8') > maxBytes;
-  if (!overLimit()) return { removed: 0 };
+  let size = Buffer.byteLength(JSON.stringify(memory), 'utf8');
+  if (memory.fixes.length <= maxFixRecords && size <= maxBytes) return { removed: 0 };
 
-  const eligibleLow = memory.fixes
-    .map((f, idx) => ({ f, idx }))
-    .filter(({ f }) => !openSet.has(f.fingerprint) && f.confidence < 0.3 && (!f.lastSuccessAt || (nowMs - Date.parse(f.lastSuccessAt)) > ninetyDaysMs))
-    .sort((a, b) => Date.parse(a.f.lastSeen || '0') - Date.parse(b.f.lastSeen || '0'));
+  const candidates = memory.fixes.map((fix, index) => ({
+    index,
+    fix,
+    low: fix.confidence < 0.3 && (!fix.lastSuccessAt || nowMs - Date.parse(fix.lastSuccessAt) > ninetyDaysMs),
+    seen: Date.parse(fix.lastSeen || '0'),
+  })).filter(({ fix }) => !openSet.has(fix.fingerprint))
+    .sort((a, b) => Number(b.low) - Number(a.low) || a.seen - b.seen);
 
-  const dropSet = new Set();
-  for (const item of eligibleLow) {
-    if (memory.fixes.length - dropSet.size <= maxFixRecords && Buffer.byteLength(JSON.stringify({ ...memory, fixes: memory.fixes.filter((_, i) => !dropSet.has(i)) }), 'utf8') <= maxBytes) break;
-    dropSet.add(item.idx);
-    removed++;
+  const drop = new Set();
+  for (const { fix, index } of candidates) {
+    if (memory.fixes.length - drop.size <= maxFixRecords && size <= maxBytes) break;
+    size -= Buffer.byteLength(JSON.stringify(fix), 'utf8') + (memory.fixes.length - drop.size > 1 ? 1 : 0);
+    drop.add(index);
   }
-  if (dropSet.size) memory.fixes = memory.fixes.filter((_, i) => !dropSet.has(i));
-
-  // If still over limit, remove oldest non-open records
-  if (overLimit()) {
-    const rest = memory.fixes
-      .map((f, idx) => ({ f, idx }))
-      .filter(({ f }) => !openSet.has(f.fingerprint))
-      .sort((a, b) => Date.parse(a.f.lastSeen || '0') - Date.parse(b.f.lastSeen || '0'));
-    const drop2 = new Set();
-    for (const item of rest) {
-      if (memory.fixes.length - drop2.size <= maxFixRecords && Buffer.byteLength(JSON.stringify({ ...memory, fixes: memory.fixes.filter((_, i) => !drop2.has(i)) }), 'utf8') <= maxBytes) break;
-      drop2.add(item.idx);
-      removed++;
-    }
-    if (drop2.size) memory.fixes = memory.fixes.filter((_, i) => !drop2.has(i));
-  }
+  removed = drop.size;
+  if (removed) memory.fixes = memory.fixes.filter((_, index) => !drop.has(index));
 
   return { removed };
 }

@@ -67,6 +67,20 @@ function contextMax() { const id = $('#modelSel')?.value; return S.info?.models.
 marked.use({ gfm: true, breaks: false });
 const PROJECT_IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
 const IMAGE_DATA = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
+const PROJECT_DOCUMENT = /(?:\.(?:js|jsx|ts|tsx|mjs|cjs|py|json|md|html|htm|css|scss|less|yml|yaml|toml|sh|bash|ps1|sql|go|rs|java|cs|c|cpp|h|hpp|rb|php|vue|svelte|env|txt|xml|lock)|(?:^|\/)(?:dockerfile|makefile))$/i;
+function markdownFileReference(value) {
+  let path = String(value || '').trim();
+  if (/^file:\/\/\//i.test(path)) path = path.slice('file://'.length).replace(/^\/(?=[a-z]:[\\/])/i, '');
+  else if (/^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return null;
+  const lineAnchor = path.match(/#L(\d+)(?:-L\d+)?$/i);
+  const withoutAnchor = path.split('#', 1)[0];
+  if (withoutAnchor.includes('?')) return null;
+  try { path = decodeURIComponent(withoutAnchor).replace(/\\/g, '/'); } catch { return null; }
+  const match = path.match(/^(.*?)(?::(\d+))?$/);
+  if (!match || /[\x00-\x1f]/.test(match[1]) || (!PROJECT_DOCUMENT.test(match[1]) && !PROJECT_IMAGE.test(match[1]))) return null;
+  return { file: match[1], line: Number(lineAnchor?.[1] || match[2] || 0) || 0 };
+}
+
 function projectImagePath(value) {
   let file = String(value || '').trim();
   if (/^file:\/\/\//i.test(file)) {
@@ -84,6 +98,13 @@ DOMPurify.addHook('uponSanitizeElement', (node, data) => {
   if (data.tagName === 'a') {
     const file = projectImagePath(node.getAttribute('href'));
     if (file) node.setAttribute('data-project-image', file);
+    else {
+      const ref = markdownFileReference(node.getAttribute('href'));
+      if (ref) {
+        node.setAttribute('data-project-file', ref.file);
+        node.setAttribute('data-project-line', String(ref.line));
+      }
+    }
     return;
   }
   if (data.tagName !== 'img') return;
@@ -209,11 +230,35 @@ function groupMarkdownImages(el, root) {
   flush();
 }
 
+const renderedMarkdown = new WeakMap();
+function bindMarkdownFile(el, project, file, line, image = false) {
+  line = Number.isSafeInteger(line) && line > 0 ? line : 0;
+  const ext = file.match(/\.([a-z0-9]+)$/i)?.[1]?.toUpperCase().slice(0, 4) || 'FILE';
+  const label = image ? `View ${file}` : `Open ${file}${line ? `:${line}` : ''} in editor`;
+  el.classList.add('md-file-ref');
+  el.dataset.ext = ext === 'JSON' ? '{}' : ext;
+  el.title = label;
+  const activate = (event) => {
+    event.preventDefault();
+    if (image) openProjectImage(project, file, baseName(file), el);
+    else if (project !== S.project) toast('Open this project to view its file.');
+    else Editor.openFile(file, line);
+  };
+  el.onclick = activate;
+  if (el.tagName === 'A') el.href = '#';
+  else {
+    el.tabIndex = 0;
+    el.setAttribute('role', 'link');
+    el.setAttribute('aria-label', file + (line ? `:${line}` : ''));
+    el.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') activate(event); };
+  }
+}
+
 function renderMd(el, text, final, project = S.project) {
+  if (final) renderedMarkdown.set(el, text || '');
   el.innerHTML = DOMPurify.sanitize(marked.parse(text || ''));
   if (final) groupMarkdownImages(el, project);
   el.querySelectorAll('a').forEach((a) => {
-    const href = a.getAttribute('href') || '';
     const imageFile = a.dataset.projectImage;
     if (imageFile) {
       a.href = '#';
@@ -224,20 +269,8 @@ function renderMd(el, text, final, project = S.project) {
       };
       return;
     }
-    if (/^file:\/\//i.test(href)) {
-      const cleanPath = decodeURIComponent(href.replace(/^file:\/\/\/?/i, '')).replace(/#L(\d+)(?:-L\d+)?$/i, ':$1');
-      const m = cleanPath.match(/^(.*?)(?::(\d+))?$/);
-      const filePath = (m?.[1] || cleanPath).replace(/^([a-zA-Z]:)/, '$1');
-      const lineNum = Number(m?.[2] || 0);
-      const extMatch = filePath.match(/\.([a-z0-9]+)$/i);
-      const rawExt = extMatch ? extMatch[1].toUpperCase().slice(0, 4) : 'FILE';
-      a.classList.add('md-file-ref');
-      a.dataset.ext = rawExt === 'JSON' ? '{}' : rawExt;
-      a.title = `Open ${filePath}${lineNum ? `:${lineNum}` : ''} in editor`;
-      a.onclick = (e) => {
-        e.preventDefault();
-        if (S.project && typeof Editor?.openFile === 'function') Editor.openFile(filePath, lineNum);
-      };
+    if (project && a.dataset.projectFile) {
+      bindMarkdownFile(a, project, a.dataset.projectFile, Number(a.dataset.projectLine || 0));
       return;
     }
     a.setAttribute('target', '_blank');
@@ -246,6 +279,12 @@ function renderMd(el, text, final, project = S.project) {
   el.querySelectorAll('table').forEach((tbl) => {
     if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
     const wrap = h('div', 'md-table-wrap');
+    if (final) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Scrollable table');
+      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+    }
     tbl.replaceWith(wrap);
     wrap.appendChild(tbl);
   });
@@ -278,27 +317,10 @@ function renderMd(el, text, final, project = S.project) {
     c.parentElement.prepend(head);
   });
   // file:line references open in the editor (only for real file paths/extensions, not console.log or e.g.)
-  const FILE_EXT = /\.(?:js|jsx|ts|tsx|mjs|cjs|py|json|md|html|htm|css|scss|less|yml|yaml|toml|sh|bash|ps1|sql|go|rs|java|cs|c|cpp|h|hpp|rb|php|vue|svelte|env|txt|xml| lock|dockerfile)$/i;
   el.querySelectorAll('code').forEach((c) => {
-    if (c.closest('pre')) return;
-    const raw = c.textContent.trim();
-    const m = raw.match(/^([\w./\\-]+\.[\w-]+)(?::(\d+))?$/);
-    const imageFile = m && projectImagePath(m[1]);
-    if (m && project && (imageFile || m[1].includes('/') || m[1].includes('\\') || FILE_EXT.test(m[1]))) {
-      const extMatch = m[1].match(/\.([a-z0-9]+)$/i);
-      const rawExt = extMatch ? extMatch[1].toUpperCase().slice(0, 4) : 'FILE';
-      const ext = rawExt === 'JSON' ? '{}' : rawExt;
-      c.classList.add('md-file-ref');
-      c.dataset.ext = ext;
-      c.style.cursor = 'pointer';
-      c.title = imageFile ? `View ${imageFile}` : `Open ${raw} in editor`;
-      c.tabIndex = 0;
-      c.setAttribute('role', 'link');
-      if (imageFile) c.setAttribute('aria-label', raw);
-      const openRef = () => imageFile ? openProjectImage(project, imageFile, baseName(imageFile), c) : Editor.openFile(m[1], Number(m[2]) || 0);
-      c.onclick = openRef;
-      c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRef(); } };
-    }
+    if (!project || c.closest('pre, a')) return;
+    const ref = markdownFileReference(c.textContent);
+    if (ref) bindMarkdownFile(c, project, ref.file, ref.line, PROJECT_IMAGE.test(ref.file));
   });
 }
 
@@ -351,7 +373,9 @@ function makeAssistantGroup(v, working = false) {
   const row = h('div', 'agent-turn-row');
   const orbWrap = h('div', 'agent-turn-orb');
   if (window.DROPsUI?.DropletOrb) {
-    orbWrap.appendChild(window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' }));
+    v.latestOrb?.setState?.('idle');
+    v.latestOrb = window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' });
+    orbWrap.appendChild(v.latestOrb);
   }
   const body = h('div', 'assistant agent-turn-body');
   row.append(orbWrap, body);
@@ -381,6 +405,7 @@ function emptyResponseEl(v) {
   return box;
 }
 function place(v, el) {
+  if (v.historyTarget) return v.historyTarget.appendChild(el);
   if (v.working && v.working.parentElement === v.el) v.el.insertBefore(el, v.working);
   else v.el.appendChild(el);
   autoScroll(v);
@@ -391,15 +416,43 @@ const reducedChatMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const responsePaints = new WeakMap();
 const responseGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+// Preview the append-only stream as text. Resolve Markdown once the complete block is known
+// (a closing fence, table separator or link definition can change how earlier lines parse).
+function appendResponsePreview(el, paint, chunk) {
+  for (const part of chunk.split(/(\n+)/)) {
+    if (!part) continue;
+    if (part[0] === '\n') {
+      paint.newlines += part.length;
+      continue;
+    }
+    if (!paint.node || paint.newlines >= 2) {
+      paint.node = el.appendChild(h('p', 'response-preview')).appendChild(document.createTextNode(''));
+    } else if (paint.newlines) {
+      paint.node.appendData('\n');
+    }
+    paint.newlines = 0;
+    paint.node.appendData(part);
+  }
+}
+
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0 };
+    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, node: null, newlines: 0, segments: null };
     responsePaints.set(el, paint);
   }
-  paint.text = text;
+  if (text !== paint.text) {
+    if (!text.startsWith(paint.text)) {
+      paint.shown = 0;
+      paint.node = null;
+      paint.newlines = 0;
+      el.replaceChildren();
+    }
+    paint.segments = null;
+    paint.text = text;
+  }
   paint.final = final;
   if (paint.scheduled) return;
 
@@ -410,12 +463,14 @@ function paintResponse(v, el, text, final = false) {
     // Large chunks catch up in under a second while slow streams remain responsive.
     paint.stride = Math.max(paint.stride, 4, Math.ceil(remaining / 17));
     const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
-    const grapheme = end > 0 && end < paint.text.length ? responseGraphemes.segment(paint.text).containing(end - 1) : null;
+    const grapheme = end > 0 && end < paint.text.length ? (paint.segments ||= responseGraphemes.segment(paint.text)).containing(end - 1) : null;
     if (!paint.shown && end > 0 && !skipMotion) el.classList.add('response-reveal');
+    const previous = paint.shown;
     paint.shown = grapheme ? grapheme.index + grapheme.segment.length : end;
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
-    renderMd(el, paint.text.slice(0, paint.shown), finished, v.data.projectDir);
+    if (finished) renderMd(el, paint.text, true, v.data.projectDir);
+    else appendResponsePreview(el, paint, paint.text.slice(previous, paint.shown));
     const interval = 45 + Math.min(75, Math.max(0, paint.shown - 4000) / 100);
     paint.nextDraw = performance.now() + interval;
     autoScroll(v);
@@ -467,14 +522,15 @@ function autoScroll(v, force = false) {
   if (v !== chatScrollView || S.current !== v.id) return;
   const wrap = $('#threadWrap');
   if (force) setChatFollow(v, true);
-  updateFloatIsland();
-  if (!v.scroll.following || chatScrollFrame || !wrap.clientHeight) return;
+  if (chatScrollFrame) return;
 
   // Keep one animation targeting the latest measured bottom as text, cards and images arrive.
   chatScrollAt = performance.now();
   const advance = (now) => {
     chatScrollFrame = 0;
-    if (v !== chatScrollView || !v.scroll.following || !wrap.clientHeight) return;
+    if (v !== chatScrollView || !wrap.clientHeight) return;
+    updateFloatIsland();
+    if (!v.scroll.following) return;
     const bottom = chatBottom(wrap);
     const remaining = bottom - wrap.scrollTop;
     if (reducedChatMotion.matches || remaining <= 2) {
@@ -576,8 +632,7 @@ function setWorking(v, on, label = 'Working') {
     v.recentFiles?.clear();
     if (S.current === v.id) Panels.refreshTreeMarks?.();
   }
-  const orbs = [...v.el.querySelectorAll('.droplet-orb.is-mini')];
-  orbs.forEach((o, idx) => o.setState?.(on && idx === orbs.length - 1 ? 'working' : 'idle'));
+  v.latestOrb?.setState?.(on ? 'working' : 'idle');
   if (S.current === v.id) {
     renderMissionBar(v);
     Panels.renderStatus?.();
@@ -587,7 +642,7 @@ function setWorking(v, on, label = 'Working') {
 }
 function fmtElapsed(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; }
 function tickWorking(v) {
-  if (!v.working) return;
+  if (!v.working || v.el.hidden) return;
   const out = Math.max(0, (v.data.usage?.output || 0) - (v.turnStartOut || 0));
   v.working.querySelector('.wl-label').textContent = (v.workLabel || 'Working') + '…';
   v.working.querySelector('.wl-meta').textContent = `${fmtElapsed(Date.now() - (v.started || Date.now()))}${out ? ` · ${fmtTok(out)} tokens` : ''}`;
@@ -798,8 +853,87 @@ function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
   if (row.childElementCount) place(v, row);
 }
 
+const HISTORY_PAGE_MESSAGES = 24;
+const HISTORY_EAGER_MESSAGES = 32;
+
+function historyPages(messages, live) {
+  const pages = [];
+  let start = 0;
+  for (let i = 1; i < messages.length; i++) {
+    const message = messages[i];
+    const content = message.content;
+    // Keep tool calls, their results, screenshots and steering with the turn that owns them.
+    const startsTurn = message.role === 'user' && !message._summary && !message._summaryAck &&
+      (typeof content === 'string' || content?.some?.((block) => block.type === 'text' && !block._toolImage &&
+        !String(block.text).startsWith('[User steering]') && !String(block.text).startsWith('[DROPs')));
+    if (startsTurn && i - start >= HISTORY_PAGE_MESSAGES) {
+      pages.push({ messages: messages.slice(start, i), start, live });
+      start = i;
+    }
+  }
+  if (start < messages.length) pages.push({ messages: messages.slice(start), start, live });
+  return pages;
+}
+
+function mountHistoryPage(v, page) {
+  if (page.mounted) return;
+  const saved = Object.fromEntries(['latestOrb', 'tools', 'lastCard', 'lastWeb', 'turnScreenshots', 'turnVerification', 'histWrapUp', 'inlineReplies']
+    .map((key) => [key, v[key]]));
+  Object.assign(v, { historyTarget: page.el, latestOrb: null, tools: new Map(), lastCard: null, lastWeb: null,
+    turnScreenshots: [], turnVerification: null, histWrapUp: null, inlineReplies: new Map() });
+  page.el.replaceChildren();
+  page.el.style.removeProperty('min-height');
+  try { page.render(); }
+  finally { Object.assign(v, saved, { historyTarget: null }); }
+  page.mounted = true;
+}
+
+function unmountHistoryPage(page) {
+  if (!page.mounted || page.el.contains(document.activeElement) ||
+      page.el.contains(window.getSelection()?.anchorNode) || $('.img-lightbox')) return;
+  const height = page.el.getBoundingClientRect().height;
+  if (height > 0) page.height = height;
+  page.el.style.minHeight = `${page.height}px`;
+  page.el.replaceChildren(page.placeholder);
+  page.mounted = false;
+}
+
+// Observe only the visible session and its split pane. Archived pages retain their measured
+// height while detached so scrolling across long histories does not rebuild every message.
+let historyObserver;
+const historyTargets = new WeakMap();
+const observedHistoryPages = new Set();
+function observeHistory(v, side) {
+  historyObserver ||= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const item = historyTargets.get(entry.target);
+      if (!item || !observedHistoryPages.has(item.page)) continue;
+      if (entry.isIntersecting) mountHistoryPage(item.view, item.page);
+      else unmountHistoryPage(item.page);
+    }
+  }, { rootMargin: '900px 0px' });
+  const wanted = new Set([...(v?.historyPages || []), ...(side?.historyPages || [])]);
+  for (const page of observedHistoryPages) {
+    if (wanted.has(page)) continue;
+    historyObserver.unobserve(page.el);
+    observedHistoryPages.delete(page);
+    unmountHistoryPage(page);
+  }
+  for (const page of wanted) {
+    if (observedHistoryPages.has(page)) continue;
+    historyObserver.observe(page.el);
+    observedHistoryPages.add(page);
+  }
+}
+
 function renderHistory(v) {
+  for (const page of v.historyPages || []) {
+    historyObserver?.unobserve(page.el);
+    observedHistoryPages.delete(page);
+  }
+  v.historyPages = [];
   v.el.innerHTML = '';
+  v.latestOrb = null;
   v.inlineReplies?.clear();
   v.tools.clear();
   v.turnVerification = null;
@@ -811,8 +945,9 @@ function renderHistory(v) {
     if (!inlineByTurn.has(reply.turnIndex)) inlineByTurn.set(reply.turnIndex, []);
     inlineByTurn.get(reply.turnIndex).push(reply);
   }
-  const renderMsgs = (msgs, live) => {
+  const renderMsgs = (msgs, live, start = 0) => {
     let group = null;
+    const shownInline = new Set();
     msgs.forEach((m, mi) => {
       if (m._summaryAck) return;
       if (m.role === 'user') {
@@ -835,28 +970,39 @@ function renderHistory(v) {
             v.turnVerification = null;
           }
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
-          appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(mi) : null, imgs, steer ? 'Steered mid-run' : null);
-          const turnIndex = live && !steer ? turnAt.get(mi) : undefined;
-          if (inlineByTurn.has(turnIndex)) {
+          appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(start + mi) : null, imgs, steer ? 'Steered mid-run' : null);
+          const turnIndex = live && !steer ? turnAt.get(start + mi) : undefined;
+          if (!shownInline.has(turnIndex) && inlineByTurn.has(turnIndex)) {
             for (const reply of inlineByTurn.get(turnIndex)) renderSavedInlineReply(v, reply);
-            inlineByTurn.delete(turnIndex);
+            shownInline.add(turnIndex);
           }
           group = null;
         }
         return;
       }
-      if (!group) group = makeAssistantGroup(v, false);
-      for (const b of m.content || []) {
+      const content = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : [];
+      const hasWork = content.some((b) => isActivityBlock(b.type, b.name));
+      const lastServerTool = content.findLastIndex((b) => b.type === 'server_tool_use');
+      for (const [index, b] of content.entries()) {
+        if (b.type === 'tool_use' && b.name === 'mark_chapter') {
+          place(v, chapterEl(b.id, String(b.input?.title || 'Chapter'), String(b.input?.summary || '')));
+          group = null;
+          continue;
+        }
+        if (!group) group = makeAssistantGroup(v, false);
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
           if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', 'Stopped by an error: ' + b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
           if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v)); continue; }
-          const md = h('div', 'md'); renderMd(md, b.text, true, d.projectDir); group.appendChild(md);
+          if (!b.text.trim()) continue;
+          const activity = hasWork || index < lastServerTool;
+          const md = h('div', activity ? 'md step-note' : 'md chat-answer');
+          renderMd(md, b.text, true, d.projectDir);
+          (activity ? stepsHost(group) : group).appendChild(md);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
-          if (b.name === 'mark_chapter') { place(v, chapterEl(b.id, String(b.input?.title || 'Chapter'), String(b.input?.summary || ''))); group = null; continue; }
           if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: (b.input?.options || []).slice(0, 3) }; continue; }
           const meta = d.toolMeta[b.id] || { status: 'done', input: b.input };
           if (meta.screenshot) rememberScreenshot(v, meta.screenshot.label, meta.screenshot.source);
@@ -883,20 +1029,54 @@ function renderHistory(v) {
       }
     });
   };
-  if (d.archive?.length) renderMsgs(d.archive, false);
-  for (const [index, replies] of inlineByTurn) {
-    if (d.turns[index]?.msgIndex != null) continue;
-    for (const reply of replies) renderSavedInlineReply(v, reply);
-    inlineByTurn.delete(index);
+  const archive = d.archive || [];
+  const pages = [...historyPages(archive, false), ...historyPages(d.messages, true)];
+  const last = pages.at(-1);
+  const orphanReplies = [...inlineByTurn].filter(([index]) => d.turns[index]?.msgIndex == null).flatMap(([, replies]) => replies);
+  if (archive.length + d.messages.length > HISTORY_EAGER_MESSAGES && pages.length > 1) {
+    for (const chunk of pages.slice(0, -1)) {
+      const el = h('section', 'history-page');
+      const placeholder = h('button', 'btn ghost sm history-placeholder', 'Show earlier messages');
+      placeholder.type = 'button';
+      const chapters = chunk.messages.flatMap((msg) => Array.isArray(msg.content) ? msg.content.filter((block) =>
+        block.type === 'tool_use' && block.name === 'mark_chapter').map((block) =>
+        ({ id: block.id, title: String(block.input?.title || 'Chapter') })) : []);
+      const page = { el, placeholder, chapters, mounted: false, height: Math.max(150, chunk.messages.length * 90), render: () => {
+        renderMsgs(chunk.messages, chunk.live, chunk.start);
+        appendTurnScreenshots(v);
+        if (v.histWrapUp) place(v, wrapUpCard(v, v.histWrapUp, false));
+      } };
+      el.style.minHeight = `${page.height}px`;
+      placeholder.onclick = () => {
+        mountHistoryPage(v, page);
+        const focus = el.querySelector('button, a, summary') || el;
+        if (focus === el) el.tabIndex = -1;
+        focus.focus({ preventScroll: true });
+      };
+      el.appendChild(placeholder);
+      v.historyPages.push(page);
+      historyTargets.set(el, { view: v, page });
+      place(v, el);
+    }
+    if (last.live) for (const reply of orphanReplies) renderSavedInlineReply(v, reply);
+    renderMsgs(last.messages, last.live, last.start);
+    if (!last.live) for (const reply of orphanReplies) renderSavedInlineReply(v, reply);
+  } else {
+    if (archive.length) renderMsgs(archive, false);
+    for (const reply of orphanReplies) renderSavedInlineReply(v, reply);
+    renderMsgs(d.messages, true);
   }
-  renderMsgs(d.messages, true);
   if (!v.busy) { appendTurnScreenshots(v); turnEvidenceChips(v); }
   // The last turn's next-step box stays usable after a reload.
   if (v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, !v.busy)); v.histWrapUp = null; }
   if (d.messages.length) maybePlanCta(v);
+  for (const row of Array.from(v.el.children).slice(0, -12)) {
+    if (!row.classList.contains('history-page')) row.classList.add('history-row');
+  }
+  if (v.id === S.current || v.id === S.split) observeHistory(currentView(), S.views.get(S.split));
 }
 
-function createInlineReply(streaming = true) {
+function createInlineReply(prompt, images, streaming = true) {
   const wrap = h('div', 'msg msg-assistant inline-reply');
   const md = h('div', streaming ? 'md is-streaming' : 'md');
   const waiting = h('div', 'reply-typing');
@@ -907,15 +1087,46 @@ function createInlineReply(streaming = true) {
   dots.append(h('span'), h('span'), h('span'));
   waiting.appendChild(dots);
   wrap.append(md, waiting);
-  return { wrap, md, text: '' };
+  return { wrap, md, text: '', prompt, images, tag: null };
+}
+
+function applySteerStatus(tag, type) {
+  if (type === 'steer-delivered') {
+    tag.classList.add('done');
+    tag.innerHTML = icon('check', 'xs') + 'Delivered to the agent';
+  } else if (type === 'steer-resend') {
+    tag.innerHTML = icon('list', 'xs') + 'Queued for the next turn';
+  } else {
+    tag.classList.add('done');
+    tag.innerHTML = icon('undo', 'xs') + 'Returned to the message box';
+  }
+}
+
+function showInlineReplyError(v, entry, message, partial = '') {
+  responsePaints.delete(entry.md);
+  entry.md.classList.remove('is-streaming');
+  if (partial) renderMd(entry.md, partial, true, v.data.projectDir);
+  const failure = h('div', 'inline-reply-error');
+  const status = h('span', '', partial ? `Incomplete reply. ${message}` : message);
+  status.setAttribute('role', 'status');
+  const retry = h('button', 'ui-text-btn', 'Retry reply');
+  retry.type = 'button';
+  retry.onclick = () => {
+    retry.remove();
+    sendInlineReply(v, entry.prompt, entry.images);
+  };
+  failure.append(status, retry);
+  entry.wrap.append(failure);
+  if (entry.tag) entry.tag.textContent = 'Reply failed';
+  autoScroll(v);
 }
 
 function renderSavedInlineReply(v, reply) {
   appendUser(v, reply.prompt, null, reply.images || []);
-  const entry = createInlineReply(!reply.text && !reply.error);
+  const entry = createInlineReply(reply.prompt, reply.images || [], !reply.text && !reply.error);
   const { wrap, md } = entry;
   wrap.dataset.inlineId = reply.replyId;
-  if (reply.error) md.textContent = reply.error;
+  if (reply.error) showInlineReplyError(v, entry, reply.error, reply.partial);
   else if (reply.text) renderMd(md, reply.text, true, v.data.projectDir);
   else (v.inlineReplies ||= new Map()).set(reply.replyId, entry);
   place(v, wrap);
@@ -1097,7 +1308,8 @@ function stepsGroup(parent) {
     update() {
       const cards = [...body.querySelectorAll(':scope > .tool')];
       const thinks = [...body.querySelectorAll(':scope > .thinking')];
-      el.hidden = !cards.length && !thinks.length;
+      const hasNotes = !!body.querySelector(':scope > .step-note:not(:empty)');
+      el.hidden = !cards.length && !thinks.length && !hasNotes;
       const running = cards.find((c) => c.classList.contains('running')) || thinks.find((t) => t.classList.contains('is-live'));
       const waiting = cards.some((c) => c.classList.contains('waiting'));
       const lastThink = thinks[thinks.length - 1];
@@ -1105,7 +1317,7 @@ function stepsGroup(parent) {
       const thought = !thinks.length ? '' : lastThink.dataset.heading ? lastThink.dataset.heading.replace(/^./, (c) => c.toLowerCase()) : secs ? `thought for ${secs}s` : 'thought';
       const phrase = stepsPhrase(cards, thought);
       const waitFor = cards.some((c) => c.classList.contains('waiting') && c.dataset.name !== 'ask_user') ? 'approval' : 'answer';
-      $('.steps-sum', head).textContent = waiting ? (phrase ? `${phrase} · waiting for your ${waitFor}` : `Waiting for your ${waitFor}`) : phrase || 'Thinking';
+      $('.steps-sum', head).textContent = waiting ? (phrase ? `${phrase} · waiting for your ${waitFor}` : `Waiting for your ${waitFor}`) : phrase || (hasNotes ? 'Activity' : 'Thinking');
       const now = running?.classList.contains('tool') ? `${toolInfo(running.dataset.name)[0]} ${running.dataset.sum || ''}`.trim() : '';
       $('.steps-now', head).textContent = now ? (now.length > 60 ? now.slice(0, 60) + '…' : now) + '…' : '';
       const add = cards.reduce((n, c) => n + Number(c.dataset.added || 0), 0), del = cards.reduce((n, c) => n + Number(c.dataset.removed || 0), 0);
@@ -1133,6 +1345,23 @@ function stepsGroup(parent) {
 function stepsHost(parent) {
   const last = parent.lastElementChild;
   return (last?.classList.contains('step-group') ? last._g : stepsGroup(parent)).body;
+}
+
+function isActivityBlock(type, name) {
+  return type === 'tool_use' && name !== 'wrap_up' && name !== 'mark_chapter';
+}
+
+function putNarrationInActivity(v, group) {
+  if (v.progressHost?.closest('.assistant') === group) return;
+  const textBlocks = [...v.blocks.values()].filter((block) => block.type === 'text' && block.el.parentElement === group);
+  const previous = textBlocks[0]?.el.previousElementSibling;
+  const last = group.lastElementChild;
+  v.progressHost = last?.classList.contains('step-group') ? last._g.body
+    : previous?.classList.contains('step-group') ? previous._g.body : stepsHost(group);
+  for (const { el } of textBlocks) {
+    el.classList.replace('chat-answer', 'step-note');
+    v.progressHost.appendChild(el);
+  }
 }
 
 // Thinking models write headings like "**Verifying the syntax**". The newest one is the best
@@ -1172,7 +1401,14 @@ function toolCard(v, id, name, parent) {
   el.dataset.name = name;
   el.classList.add('collapsed');
   (parent ? stepsHost(parent) : v.el).appendChild(el);
-  let out = null, raw = '', steps = null, file = null;
+  let out = null, raw = '', steps = null, file = null, outputNode = null, outputScroll = 0, inputSize = 0;
+  const scrollOutput = () => {
+    if (outputScroll || el.classList.contains('collapsed') || v.el.hidden) return;
+    outputScroll = requestAnimationFrame(() => {
+      outputScroll = 0;
+      if (body.offsetParent) body.scrollTop = body.scrollHeight;
+    });
+  };
   // Elapsed time while a tool runs (shown from 2 s), kept after it ends when it took a while.
   let t0 = 0, timer = null;
   const timeEl = $('.tool-time', head);
@@ -1218,20 +1454,25 @@ function toolCard(v, id, name, parent) {
     },
     setCommand: (cmd) => { body.querySelector('.cmd')?.remove(); const p = h('pre', 'tool-out cmd', cmd); body.prepend(p); },
     liveInput: (chunk) => {
-      raw += chunk;
+      inputSize += chunk.length;
+      raw = (raw + chunk).slice(-2400);
       if (!out) { out = h('pre', 'tool-out live'); body.appendChild(out); }
-      out.textContent = raw.length > 2400 ? '…' + raw.slice(-2400) : raw;
-      meta.textContent = raw.length > 300 ? `${(raw.length / 1024).toFixed(1)} KB` : '';
-      body.scrollTop = body.scrollHeight;
+      out.textContent = inputSize > raw.length ? '…' + raw : raw;
+      meta.textContent = inputSize > 300 ? `${(inputSize / 1024).toFixed(1)} KB` : '';
+      scrollOutput();
     },
-    clearLive: () => { out?.remove(); out = null; raw = ''; meta.textContent = ''; },
-    setOutput: (text) => { if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; },
+    clearLive: () => { out?.remove(); out = outputNode = null; raw = ''; inputSize = 0; meta.textContent = ''; },
+    setOutput: (text) => { if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; outputNode = null; },
     appendOutput: (chunk) => {
       if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); }
       out.className = 'tool-out';
-      out.textContent += chunk;
-      if (out.textContent.length > 60000) out.textContent = out.textContent.slice(-50000);
-      body.scrollTop = body.scrollHeight;
+      if (!outputNode) {
+        outputNode = document.createTextNode(out.textContent);
+        out.replaceChildren(outputNode);
+      }
+      outputNode.appendData(chunk);
+      if (outputNode.length > 60000) outputNode.deleteData(0, outputNode.length - 50000);
+      scrollOutput();
     },
     setDiff: (diff) => {
       body.querySelector('.diff')?.remove();
@@ -1339,6 +1580,13 @@ function onEvent(ev) {
       } else if (u && ev.type === 'task-cancelled') {
         const t = u.querySelector('.tag');
         if (t) t.innerHTML = icon('x', 'xs') + 'Cancelled — not sent';
+      } else if (u && ev.type === 'task-ended' && ev.status === 'failed') {
+        const tag = u.querySelector('.tag');
+        if (tag && !tag.classList.contains('done')) {
+          tag.setAttribute('role', 'status');
+          tag.textContent = 'Failed to complete';
+          tag.title = ev.error || '';
+        }
       }
       if (ev.type === 'task-ended' && (ev.isBackground || v.data?.isBackground) && S.current !== ev.sessionId) {
         showBgDoneCard(ev);
@@ -1354,15 +1602,22 @@ function onEvent(ev) {
     case 'iteration-start':
       if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v, true);
       v.blocks.clear();
+      v.progressHost = null;
       setWorking(v, true, 'Thinking');
       break;
     case 'block-start': {
       const g = v.group || makeAssistantGroup(v, true);
       const rec = { type: ev.blockType, text: '' };
-      if (ev.blockType === 'text') { rec.el = h('div', 'md is-streaming'); g.appendChild(rec.el); setWorking(v, true, 'Writing'); }
+      if (ev.blockType === 'server_tool_use' || isActivityBlock(ev.blockType, ev.name)) putNarrationInActivity(v, g);
+      if (ev.blockType === 'text') {
+        const activity = v.progressHost?.closest('.assistant') === g ? v.progressHost : null;
+        rec.el = h('div', `md is-streaming ${activity ? 'step-note' : 'chat-answer'}`);
+        (activity || g).appendChild(rec.el);
+        setWorking(v, true, 'Writing');
+      }
       else if (ev.blockType === 'thinking') { rec.el = thinkingEl('', true); rec.started = Date.now(); stepsHost(g).appendChild(rec.el); setWorking(v, true, 'Thinking'); }
       else if (ev.blockType === 'tool_use') {
-        if (ev.name !== 'todo_write' && ev.name !== 'wrap_up' && ev.name !== 'mark_chapter') {
+        if (isActivityBlock(ev.blockType, ev.name) && ev.name !== 'todo_write') {
           rec.card = toolCard(v, ev.id, ev.name, g);
           rec.card.setStatus('composing'); rec.card.setSummary('');
         }
@@ -1371,8 +1626,13 @@ function onEvent(ev) {
         rec.card = toolCard(v, ev.id, ev.name, g); rec.card.setStatus('running'); rec.card.collapse(true);
         v.lastWeb = rec.card;
         setWorking(v, true, ev.name === 'web_search' ? 'Searching the web' : 'Fetching');
-      } else if (ev.blockType === 'web_search_tool_result') { if (v.lastWeb) { v.lastWeb.setStatus('done'); if (ev.results) v.lastWeb.setSources(ev.results); } }
-      else if (ev.blockType === 'web_fetch_tool_result') v.lastWeb?.setStatus('done');
+      } else if (ev.blockType === 'web_search_tool_result') {
+        v.progressHost = null;
+        if (v.lastWeb) { v.lastWeb.setStatus('done'); if (ev.results) v.lastWeb.setSources(ev.results); }
+      } else if (ev.blockType === 'web_fetch_tool_result') {
+        v.progressHost = null;
+        v.lastWeb?.setStatus('done');
+      }
       v.blocks.set(ev.index, rec);
       autoScroll(v);
       break;
@@ -1676,17 +1936,14 @@ function onEvent(ev) {
     case 'steer-delivered':
     case 'steer-returned':
     case 'steer-resend': {
-      const ids = new Set(ev.taskIds || []);
-      for (const tag of $$('.msg-user .tag.steer:not(.done)', v.el)) {
-        if (!ids.has(tag.closest('.msg-user').dataset.task)) continue;
-        if (ev.type === 'steer-delivered') {
-          tag.classList.add('done');
-          tag.innerHTML = icon('check', 'xs') + 'Delivered to the agent';
-        } else if (ev.type === 'steer-resend') {
-          tag.innerHTML = icon('list', 'xs') + 'Queued for the next turn';
-        } else {
-          tag.classList.add('done');
-          tag.innerHTML = icon('undo', 'xs') + 'Returned to the message box';
+      for (const id of ev.taskIds || []) {
+        if (!id) continue;
+        const tag = v.el.querySelector(`.msg-user[data-task="${CSS.escape(id)}"] .tag.steer`);
+        if (tag) applySteerStatus(tag, ev.type);
+        else {
+          const early = v.earlySteerStatus ||= new Map();
+          early.set(id, ev.type);
+          if (early.size > 50) early.delete(early.keys().next().value);
         }
       }
       if (ev.type === 'steer-returned') {
@@ -1708,17 +1965,8 @@ function onEvent(ev) {
       }
       if (!v.inlineReplies) v.inlineReplies = new Map();
       let entry = v.inlineReplies.get(ev.replyId);
-      if (!entry && !ev.queuedTaskId) {
-        const pending = [...v.inlineReplies.entries()].find(([k]) => k.startsWith('pending_'));
-        if (pending) {
-          v.inlineReplies.delete(pending[0]);
-          entry = pending[1];
-          entry.wrap.dataset.inlineId = ev.replyId;
-          v.inlineReplies.set(ev.replyId, entry);
-        }
-      }
       if (!entry) {
-        entry = createInlineReply();
+        entry = createInlineReply(ev.prompt, ev.images || []);
         const { wrap } = entry;
         wrap.dataset.inlineId = ev.replyId;
         const user = ev.queuedTaskId && v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.queuedTaskId)}"]`);
@@ -1744,15 +1992,12 @@ function onEvent(ev) {
     }
     case 'inline-done': {
       const savedReply = v.data.inlineExchanges?.find((reply) => reply.replyId === ev.replyId);
-      if (savedReply) Object.assign(savedReply, { text: ev.text, error: ev.error });
+      if (savedReply) Object.assign(savedReply, { text: ev.text, error: ev.error, partial: ev.partial });
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
       if (ev.error) {
-        responsePaints.delete(entry.md);
-        entry.md.classList.remove('is-streaming');
-        entry.md.textContent = ev.error;
-        if (entry.tag) entry.tag.textContent = 'Reply failed';
+        showInlineReplyError(v, entry, ev.error, ev.partial || entry.text);
       } else {
         entry.tag?.remove();
         paintResponse(v, entry.md, ev.text, true);
@@ -1826,28 +2071,15 @@ function onEvent(ev) {
         if (!(v.data.usage.costUnknown && !spent)) pills.push(`<span class="tf-pill">${fmtCost(spent)}</span>`);
         pills.push(`<span class="tf-pill">${fmtTok(v.data.usage.context)} context</span>`);
         f.innerHTML = pills.join('');
-        const responseParts = [];
-        let prev = v.el.lastElementChild;
-        while (prev && !prev.classList.contains('msg-user')) {
-          if (prev.classList.contains('assistant') || prev.classList.contains('agent-turn-row') || prev.classList.contains('msg-assistant')) {
-            const parts = [...prev.querySelectorAll('.md')].filter((md) => (responsePaints.get(md)?.text || md.textContent || '').trim());
-            responseParts.unshift(...parts);
-          }
-          prev = prev.previousElementSibling;
-        }
+        const responseParts = v.group ? [...v.group.querySelectorAll(':scope > .chat-answer')]
+          .map((md) => responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim()) : [];
         if (responseParts.length) {
           const copyResp = h('button', 'btn ghost sm');
           copyResp.title = 'Copy response';
           copyResp.innerHTML = icon('copy', 'xs') + 'Copy';
-          copyResp.onclick = () => {
-            const text = responseParts.map((md) => {
-              const pending = responsePaints.get(md);
-              if (!pending || pending.shown === pending.text.length) return (md.innerText || md.textContent || '').trim();
-              const full = h('div');
-              renderMd(full, pending.text, false, v.data.projectDir);
-              return full.textContent.trim();
-            }).join('\n\n');
-            navigator.clipboard.writeText(text);
+          copyResp.onclick = async () => {
+            try { await navigator.clipboard.writeText(responseParts.join('\n\n')); }
+            catch { toast('Could not copy this response.'); return; }
             copyResp.innerHTML = icon('check', 'xs') + 'Copied';
             setTimeout(() => { copyResp.innerHTML = icon('copy', 'xs') + 'Copy'; }, 1400);
           };
@@ -1882,7 +2114,7 @@ function onEvent(ev) {
         if (!ev.aborted && S.bitPending?.project === S.project && S.bitPending?.sessionId === v.id && !S.bit?.installed) {
           Panels.activateOrCheckBit?.({ fromArmed: true });
         }
-        if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs', { body: `${v.data.title} — finished`, silent: true });
+        if (!ev.aborted) notifyDesktop('DROPs', `${v.data.title} — finished`, v.id, true);
       }
       Panels.markSession(v);
       Panels.renderSessions();
@@ -1958,7 +2190,14 @@ let tocOutsideBound = false;
 function renderToc(v) {
   const toc = $('#toc');
   if (!toc) return;
-  const chapters = v ? [...v.el.querySelectorAll('.chapter-div')] : [];
+  const archived = (v?.historyPages || []).flatMap((page) => page.chapters.map((chapter) => ({
+    title: chapter.title, virtual: true, element: () => {
+      mountHistoryPage(v, page);
+      return [...page.el.querySelectorAll('.chapter-div')].find((el) => el.dataset.chapter === chapter.id);
+    },
+  })));
+  const chapters = v ? [...archived, ...[...v.el.querySelectorAll('.chapter-div')].filter((el) => !el.closest('.history-page'))
+    .map((el) => ({ title: el.querySelector('.ch-title').textContent, virtual: false, element: () => el }))] : [];
   toc.hidden = chapters.length < 2;
   if (toc.hidden) return;
   toc.innerHTML = '';
@@ -1968,10 +2207,10 @@ function renderToc(v) {
   chapters.forEach((c, i) => {
     const it = h('button', 'toc-item');
     it.innerHTML = `<span class="toc-n">${i + 1}</span><span class="toc-t"></span>`;
-    it.querySelector('.toc-t').textContent = c.querySelector('.ch-title').textContent;
+    it.querySelector('.toc-t').textContent = c.title;
     it.onclick = () => {
       if (chatScrollView === v) setChatFollow(v, false);
-      c.scrollIntoView({ behavior: reducedChatMotion.matches ? 'instant' : 'smooth', block: 'start' });
+      c.element()?.scrollIntoView({ behavior: c.virtual || reducedChatMotion.matches ? 'instant' : 'smooth', block: 'start' });
       list.hidden = true;
     };
     list.appendChild(it);
@@ -2444,6 +2683,10 @@ function renderApprovalDock() {
   for (const it of items) dock.appendChild(it.el);
 }
 
+function notifyDesktop(title, body, sessionId = null, silent = false) {
+  return api.showNotification(title, body, sessionId, silent).catch(() => {});
+}
+
 function pushPendingPrompt(v, item) {
   v.pendingPrompts = v.pendingPrompts || [];
   v.pendingPrompts = v.pendingPrompts.filter((x) => x.toolId !== item.toolId);
@@ -2509,7 +2752,7 @@ function showQuestion(v, ev) {
   autoScroll(v);
   if (S.current === v.id && v.scroll.following) (opts.firstChild || fb).focus({ preventScroll: true });
   if (S.current !== v.id) toast(`“${v.data.title}” has a question for you`);
-  if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs has a question', { body: `${v.data.title}: ${ev.question}`.slice(0, 140) });
+  notifyDesktop('DROPs has a question', `${v.data.title}: ${ev.question}`, v.id);
 }
 function showPermission(v, ev) {
   let c = v.tools.get(ev.toolId);
@@ -2565,7 +2808,7 @@ function showPermission(v, ev) {
   if (S.current !== v.id) {
     showBgApprovalCard(v, ev, what, answer);
   }
-  if (!document.hasFocus() && S.settings?.notifyApproval !== false) new Notification('DROPs needs approval', { body: `${v.data.title}: ${ev.kind === 'shell' ? ev.input.command : ev.summary}`.slice(0, 140) });
+  notifyDesktop('DROPs needs approval', `${v.data.title}: ${ev.kind === 'shell' ? ev.input?.command : ev.summary}`, v.id);
 }
 
 function getBgNotifyStack() {
@@ -2660,6 +2903,7 @@ function showCurrent() {
     // Clicking the side session makes it the one you work in (the other moves to the side).
     x.el.onclick = x === side ? () => { const was = S.current; S.current = side.id; S.split = was; showCurrent(); } : null;
   }
+  observeHistory(v, side);
   renderToc(v);
   renderBrowserPane(v, false);
   const empty = !v || (!v.data.messages.length && !v.data.archive?.length && !v.busy);
@@ -2679,7 +2923,7 @@ function showCurrent() {
   renderMissionBar(v); updateFloatIsland(); renderApprovalDock();
   renderQueue();
   renderCrashRecoveryBanner(v);
-  Panels.renderSessions(); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
+  Panels.renderSessions(false); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
   syncChatScroll(v);
@@ -2747,7 +2991,7 @@ const MODES = {
   plan: { label: 'Read only', icon: 'eye', desc: 'Inspect files and plan.' },
   sandbox: { label: 'Sandbox', icon: 'box', desc: 'Run commands in Docker with approval prompts.' },
   'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Approve routine Docker checks. Block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run. Asks before risky actions.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run without approval prompts. Blocks risky actions.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
@@ -3022,18 +3266,17 @@ function openOptsMenu(anchor) {
     if (!wrap.getClientRects().length || !btn.getClientRects().length) { closeOptsMenu(); return; }
     const gap = 8;
     const bounds = wrap.getBoundingClientRect();
+    const anchorBounds = btn.getBoundingClientRect();
     const top = titlebar.getBoundingClientRect().bottom + gap;
-    const viewportBottom = window.innerHeight - gap;
-    // Give the menu room to scroll even when a tall approval dock takes up the space above the composer.
-    const bottom = Math.min(viewportBottom, Math.max(bounds.top - gap, top + 200));
-    menu.style.maxHeight = `${Math.min(520, bottom - top)}px`;
+    // The approval dock is part of the composer wrap. Anchor to the trigger so the menu can overlap it.
+    const bottom = Math.min(window.innerHeight - gap, anchorBounds.top - gap);
+    menu.style.maxHeight = `${Math.max(0, Math.min(520, bottom - top))}px`;
     menu.style.bottom = `${window.innerHeight - bottom}px`;
 
     const left = Math.max(gap, bounds.left + gap);
     const right = Math.min(window.innerWidth - gap, bounds.right - gap);
     menu.style.maxWidth = `${right - left}px`;
-    const anchorLeft = btn.getBoundingClientRect().left;
-    menu.style.left = `${Math.max(left, Math.min(anchorLeft, right - menu.offsetWidth))}px`;
+    menu.style.left = `${Math.max(left, Math.min(anchorBounds.left, right - menu.offsetWidth))}px`;
   };
   const observer = new ResizeObserver(positionMenu);
   cleanupOptsMenu = () => {
@@ -3421,6 +3664,27 @@ async function send(action = 'inline') {
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
 }
+
+async function sendInlineReply(v, text, images) {
+  const replyId = `inl_${crypto.randomUUID()}`;
+  appendUser(v, text, null, images);
+  const entry = createInlineReply(text, images);
+  entry.wrap.dataset.inlineId = replyId;
+  (v.inlineReplies ||= new Map()).set(replyId, entry);
+  place(v, entry.wrap);
+  autoScroll(v, true);
+  updateComposer();
+  const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
+  let error;
+  try {
+    const result = await api.send(v.id, text, opts, images, { action: 'inline', replyId });
+    if (result?.replyId !== replyId) error = result?.error || 'DROPs could not start this reply.';
+  } catch (err) {
+    error = err?.message || 'DROPs could not start this reply.';
+  }
+  if (error && v.inlineReplies.delete(replyId)) showInlineReplyError(v, entry, error, entry.text);
+}
+
 async function doSend(v, text, images, action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
@@ -3433,31 +3697,8 @@ async function doSend(v, text, images, action = 'inline') {
   const isInline = isRunning && action === 'inline';
   const isSplit = isRunning && action === 'split';
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }
+  if (isInline) return sendInlineReply(v, text, images);
   const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
-  if (isInline) {
-    appendUser(v, text, null, images);
-    if (!v.inlineReplies) v.inlineReplies = new Map();
-    const tmpId = `pending_${Date.now()}`;
-    const entry = createInlineReply();
-    const { wrap, md } = entry;
-    place(v, wrap);
-    v.inlineReplies.set(tmpId, entry);
-    autoScroll(v, true);
-    updateComposer();
-    const r = await api.send(v.id, text, opts, images, { action: 'inline' });
-    if (r?.replyId) {
-      if (v.inlineReplies.has(tmpId)) {
-        v.inlineReplies.delete(tmpId);
-        wrap.dataset.inlineId = r.replyId;
-        v.inlineReplies.set(r.replyId, entry);
-      }
-    } else if (r?.error) {
-      v.inlineReplies.delete(tmpId);
-      md.classList.remove('is-streaming');
-      renderMd(md, `_${r.error}_`, false);
-    }
-    return;
-  }
   if (isSplit) {
     const r = await api.send(v.id, text, opts, images, { action: 'split' });
     if (r?.split) {
@@ -3514,8 +3755,10 @@ async function doSend(v, text, images, action = 'inline') {
   if (!isRunning) { v.busy = true; v.started = Date.now(); setWorking(v, true, 'Thinking'); }
   updateComposer();
   Object.assign(v.data, opts);
-  if (!isRunning) v.data.messages.push({ role: 'user', content: text });
-  const r = await api.send(v.id, text, opts, images, { action: isRunning ? action : 'queue' });
+  const message = { role: 'user', content: text };
+  if (!isRunning) v.data.messages.push(message);
+  const r = await api.send(v.id, text, opts, images, { action: isRunning ? action : 'queue' })
+    .catch((err) => ({ error: err?.message || 'DROPs could not send the message.' }));
   if (r?.queued) {
     if (r.task?.task_id) {
       u.dataset.task = r.task.task_id;
@@ -3527,10 +3770,29 @@ async function doSend(v, text, images, action = 'inline') {
     toast(`Message queued (#${r.position})`);
     Panels.renderTasks?.();
   } else if (r?.steered) {
-    if (r.task?.task_id) u.dataset.task = r.task.task_id;
+    if (r.task?.task_id) {
+      u.dataset.task = r.task.task_id;
+      const status = v.earlySteerStatus?.get(r.task.task_id);
+      const tag = u.querySelector('.tag.steer');
+      if (status && tag) applySteerStatus(tag, status);
+      v.earlySteerStatus?.delete(r.task.task_id);
+    }
     Panels.renderTasks?.();
   } else if (r?.error) {
-    v.busy = false; setWorking(v, false); onEvent({ sessionId: v.id, type: 'error', message: r.error }); updateComposer();
+    const tag = u.querySelector('.tag') || u.appendChild(h('span', 'tag'));
+    tag.classList.remove('steer');
+    tag.setAttribute('role', 'status');
+    tag.textContent = 'Message failed to send';
+    tag.title = r.error;
+    if (!isRunning && u.classList.contains('pending')) {
+      u.classList.remove('pending');
+      const index = v.data.messages.indexOf(message);
+      if (index >= 0) v.data.messages.splice(index, 1);
+      v.busy = false;
+      setWorking(v, false);
+      updateComposer();
+    }
+    if (v.id === S.current) toast(r.error);
   }
 }
 

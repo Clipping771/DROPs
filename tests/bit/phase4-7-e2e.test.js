@@ -332,6 +332,39 @@ test('Phase 7 installer: installBitIntoProject requires explicit approval and in
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('Bit requires a bundled CLI entry to belong to its installed runtime', async (t) => {
+  const { bundledArchive, invokeDropsOnce } = require('../../src/bit/drops-adapter');
+  const root = tmpDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cliRuntime = path.join(root, 'drops');
+  const archive = path.join(root, 'resources', 'app.asar');
+  const cliPath = path.join(archive, 'src', 'cli.js');
+  assert.equal(bundledArchive(cliPath, cliRuntime), archive);
+  assert.equal(bundledArchive(path.join(root, 'fixture.js'), cliRuntime), null);
+  const proposalDir = path.join(root, 'proposal');
+  const result = await invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir: root, inputPayload: {} });
+  assert.equal(result.status, 'unavailable');
+  assert.match(result.error, /Bundled DROPs CLI was not found/);
+  assert.equal(fs.existsSync(proposalDir), false);
+});
+
+test('Bit installer leaves unconfigured tests report-only and refuses linked destinations', (t) => {
+  const { installBitIntoProject } = require('../../src/bit/installer');
+  const root = tmpDir();
+  const outside = tmpDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const linked = path.join(root, 'src');
+  fs.symlinkSync(outside, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => installBitIntoProject(root, { approved: true }), /regular directory/);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  assert.equal(fs.existsSync(path.join(root, 'bit.config.json')), false);
+  fs.rmSync(linked);
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'echo build' } }));
+  const result = installBitIntoProject(root, { approved: true });
+  assert.equal(JSON.parse(fs.readFileSync(result.configPath, 'utf8')).host.testCommand, 'TODO-CONFIRM');
+});
+
 
 test('Bit applies a verified template to Git without overwriting current work', async (t) => {
   const { git } = require('../../src/bit/rollback');
@@ -339,8 +372,19 @@ test('Bit applies a verified template to Git without overwriting current work', 
     const root = tmpDir();
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.cpSync(path.resolve(__dirname, 'fixture-app'), root, { recursive: true });
-    writeBaseConfig(root, { host: { testCommand: 'node --test app.test.js', logFiles: [], branchPrefix: 'bit/' } });
-    fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+    writeBaseConfig(root, { host: { testCommand: 'npm test', logFiles: [], branchPrefix: 'bit/' } });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node --test app.test.js' } }));
+    fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\nnode_modules/\n');
+    const dependency = path.join(root, 'node_modules', 'bit-fixture-dependency');
+    fs.mkdirSync(dependency, { recursive: true });
+    fs.writeFileSync(path.join(dependency, 'index.js'), 'module.exports = 42;');
+    fs.appendFileSync(path.join(root, 'app.test.js'), `
+require('node:test')('uses isolated dependencies', () => {
+  require('node:assert/strict').equal(require('bit-fixture-dependency'), 42);
+  require('node:fs').writeFileSync(require.resolve('bit-fixture-dependency'), 'working copy only');
+  console.log('x'.repeat(1_100_000));
+});
+`);
     const app = path.join(root, 'src/app.js');
     const fixed = fs.readFileSync(app, 'utf8');
     const broken = fixed.replace('./lib/helpers', './wrong/helpers');
@@ -351,11 +395,10 @@ test('Bit applies a verified template to Git without overwriting current work', 
     const userText = '// User edit\n' + broken;
     if (withUserEdit) fs.writeFileSync(app, userText);
     fs.appendFileSync(path.join(root, 'app.test.js'), '\n// Unrelated working tree edit\n');
-    const result = await wake({
-      rootDir: root,
-      testOutput: "Error: Cannot find module './wrong/helpers'",
-      approvedBy: 'owner',
-    });
+    const pending = await wake({ rootDir: root, testOutput: "Error: Cannot find module './wrong/helpers'" });
+    const proposalId = pending.proposals[0].proposalId;
+    const result = await wake({ rootDir: root, approvedBy: 'owner', proposalId });
+    assert.equal(fs.readFileSync(path.join(dependency, 'index.js'), 'utf8'), 'module.exports = 42;');
     assert.equal(result.proposals[0].status, withUserEdit ? 'rolled-back' : 'applied', fs.readFileSync(path.join(root, '.bit/logs/bit-audit.jsonl'), 'utf8'));
     assert.equal(fs.readFileSync(app, 'utf8'), withUserEdit ? userText : fixed);
     assert.match(fs.readFileSync(path.join(root, 'app.test.js'), 'utf8'), /Unrelated working tree edit/);

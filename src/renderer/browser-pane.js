@@ -1,4 +1,5 @@
 // ---------- live browser pane (live CDP stream & stage) ----------
+'use strict';
 function ensureBrowserStageOpen(v) {
   if (S.lens === 'mission' || S.lens === 'focus' || S.userClosedInsp || S.userInspLock || v?._autoOpenedBrowser) {
     const bd = $('#browserBadge');

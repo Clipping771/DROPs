@@ -35,6 +35,10 @@ function appendJournal(journalPath, entry) {
   fs.mkdirSync(path.dirname(journalPath), { recursive: true });
   const rec = { ts: new Date().toISOString(), ...entry };
   fs.appendFileSync(journalPath, JSON.stringify(rec) + '\n', 'utf8');
+  if (entry.status !== 'begin' && fs.statSync(journalPath).size > 512 * 1024) {
+    const pending = readIncompleteJournals(journalPath);
+    atomicWriteFile(journalPath, pending.map((record) => JSON.stringify(record) + '\n').join(''));
+  }
   return rec;
 }
 

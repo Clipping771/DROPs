@@ -11,36 +11,39 @@ const { isGitRepo, git } = require('./rollback');
  * Phase C.1: Identify source files lacking unit tests and generate test task specs.
  * @param {string} rootDir
  */
-function planTestGeneration(rootDir) {
+async function planTestGeneration(rootDir) {
   const srcDir = path.join(rootDir, 'src');
-  if (!fs.existsSync(srcDir)) return [];
   const testFiles = new Set();
-  const collectTests = (dir) => {
-    if (!fs.existsSync(dir)) return;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (ent.name === 'node_modules' || ent.name === '.git') continue;
-      const abs = path.join(dir, ent.name);
-      if (ent.isDirectory()) collectTests(abs);
-      else if (/\.(?:test|spec)\.[jt]sx?$/i.test(ent.name)) testFiles.add(ent.name.replace(/\.(?:test|spec)\.[jt]sx?$/i, ''));
+  async function* walk(dir, ignore) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    });
+    for (const entry of entries) {
+      if (ignore.has(entry.name)) continue;
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) yield* walk(abs, ignore);
+      else if (entry.isFile()) yield abs;
     }
-  };
-  collectTests(path.join(rootDir, 'tests'));
-  collectTests(srcDir);
-
+  }
+  const ignore = new Set(['node_modules', '.git']);
+  const testSuffix = /\.(?:test|spec)\.[jt]sx?$/i;
+  for (const dir of [path.join(rootDir, 'tests'), srcDir]) {
+    for await (const abs of walk(dir, ignore)) {
+      const name = path.basename(abs);
+      if (testSuffix.test(name)) testFiles.add(name.replace(testSuffix, ''));
+    }
+  }
   const untested = [];
-  const walkSrc = (dir) => {
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (ent.name === 'node_modules' || ent.name === 'bit') continue;
-      const abs = path.join(dir, ent.name);
-      if (ent.isDirectory()) walkSrc(abs);
-      else if (/\.[jt]sx?$/i.test(ent.name) && !/\.(?:test|spec)\./i.test(ent.name)) {
-        const stem = ent.name.replace(/\.[jt]sx?$/i, '');
-        if (!testFiles.has(stem)) untested.push(path.relative(rootDir, abs).replace(/\\/g, '/'));
-      }
+  ignore.add('bit');
+  for await (const abs of walk(srcDir, ignore)) {
+    const name = path.basename(abs);
+    if (/\.[jt]sx?$/i.test(name) && !/\.(?:test|spec)\./i.test(name) && !testFiles.has(name.replace(/\.[jt]sx?$/i, ''))) {
+      untested.push(path.relative(rootDir, abs).replace(/\\/g, '/'));
+      if (untested.length === 10) break;
     }
-  };
-  walkSrc(srcDir);
-  return untested.slice(0, 10).map((rel) => ({
+  }
+  return untested.map((rel) => ({
     sourceFile: rel,
     suggestedTest: `tests/${path.basename(rel).replace(/\.[jt]sx?$/i, '.test.js')}`,
     reason: 'Missing dedicated unit test',

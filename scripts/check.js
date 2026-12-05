@@ -1,5 +1,7 @@
 // Syntax-checks every source file recursively (including src/cli.js and scripts/).
 const { execFileSync } = require('child_process');
+const { Script } = require('node:vm');
+const { wrap } = require('node:module');
 const fs = require('fs');
 const path = require('path');
 
@@ -15,6 +17,13 @@ function walkJs(dir) {
 }
 
 for (const dir of ['src', 'scripts']) {
-  for (const f of walkJs(dir)) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });
+  for (const file of walkJs(dir)) {
+    if (file.endsWith('.mjs')) {
+      execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
+    } else {
+      const source = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/^#![^\r\n]*/, '');
+      new Script(file.startsWith(path.join('src', 'renderer') + path.sep) ? source : wrap(source), { filename: file });
+    }
+  }
 }
 console.log('All files OK');

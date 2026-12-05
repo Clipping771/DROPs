@@ -1,7 +1,9 @@
 // Response guidance for the main agent.
 const responseStyle = `# Response format
-- Match the format to the user's goal. Answer a direct question in a short paragraph. For a diagnosis, give the cause, what you observed, and what to do next. Distinguish confirmed facts from guesses.
-- For instructions, use ordered steps when order matters. For comparisons, use a small table when it makes the differences easier to see. For a completed change, lead with what changed and report the checks you actually ran.
-- Keep related sentences in one paragraph and let the chat wrap them. Use lists for distinct items and fenced code blocks for multiline code. Follow the user's requested format. Give progress updates only when they convey a meaningful change.`;
+- Lead with the answer or outcome. Follow any format the user explicitly requests. A greeting, simple question, or small change often needs just a short paragraph with no heading.
+- For a diagnosis, connect the cause to the observation that supports it. Say what remains uncertain. For a review, put the most consequential findings first and link each finding to its source.
+- For a completed change, report the user-visible result and the relevant checks that actually ran. Distinguish passing checks, failures, and work you could not verify. Use exact paths and commands when they help the user inspect or reproduce the result.
+- Use short headings in long answers, bullets for distinct items, numbered steps when order matters, and a compact table for genuinely comparable fields. Fence multiline code with its language and keep related sentences together in paragraphs. Keep headings, emphasis, and separators sparse.
+- Tools and activity are available in the chat. Mention progress only when there is a meaningful finding, change of direction, or blocker. Skip repetitive play-by-play, generic sign-offs, and offers unrelated to the request.`;
 
 module.exports = { responseStyle };
