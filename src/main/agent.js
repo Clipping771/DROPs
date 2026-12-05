@@ -1243,9 +1243,11 @@ class AgentSession {
           // A turn that changed files and finished cleanly carried the plan out: it must not stay pinned into
           // later, unrelated requests. A turn that only planned (plan mode, "plan this") keeps it for the next
           // request, and so do a stop, an error, a budget limit, or an answer that says work is left.
-          const hasOpenPlanTasks = !!this.data.plan?.structuredDag
-            && Array.isArray(this.data.plan?.tasks)
-            && this.data.plan.tasks.some((t) => ['pending', 'in_progress', 'blocked', 'failed'].includes(t.status));
+          const planTasks = Array.isArray(this.data.plan?.tasks) ? this.data.plan.tasks : [];
+          const hasBlockedOrActive = planTasks.some((t) => ['in_progress', 'blocked', 'failed'].includes(t.status));
+          const hasPartialProgress = planTasks.some((t) => t.status === 'completed') && planTasks.some((t) => t.status === 'pending');
+          const hasOpenDag = !!this.data.plan?.structuredDag && planTasks.some((t) => t.status === 'pending');
+          const hasOpenPlanTasks = hasBlockedOrActive || hasPartialProgress || hasOpenDag;
           if (this.data.plan && run.edited && !admitsUnfinished(finalText) && !hasOpenPlanTasks) this.data.plan = null;
           break;
         }

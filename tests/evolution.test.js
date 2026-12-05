@@ -685,3 +685,42 @@ test('Phase 3: plan and task statuses survive compaction ledger and app restart'
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Fix 1: string-step or pre-Phase-1 plan with blocked/partial tasks is not wiped on a clean edited turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-keep-'));
+  const originalCall = providers.callModel;
+  let step = 0;
+  providers.callModel = async () => {
+    step++;
+    if (step === 1) {
+      return {
+        content: [{ type: 'tool_use', id: 'w1', name: 'write_file', input: { path: 'a.js', content: 'console.log(1);\n' } }],
+        model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'Updated a.js.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+  data.plan = {
+    goal: 'String plan with blocker',
+    steps: ['Step 1', 'Step 2'],
+    tasks: [
+      { id: 'step-1', content: 'Step 1', status: 'completed', dependsOn: [] },
+      { id: 'step-2', content: 'Step 2', status: 'blocked', dependsOn: ['step-1'], blocker: 'needs key' },
+    ],
+  };
+  data.todos = data.plan.tasks.map((t) => ({ ...t }));
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Edit a.js', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(data.plan, 'String-step plan with blocked task must remain pinned');
+    assert.equal(data.plan.tasks[1].status, 'blocked');
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
