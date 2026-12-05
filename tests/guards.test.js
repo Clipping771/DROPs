@@ -796,4 +796,30 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
   const noEdits = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'], withEdit: false });
   assert.equal(noEdits.criticStep, 0);
   assert.equal(noEdits.data.gateDecisions, undefined);
+
+  // 7. Fix 6: real 8,000-token cap fires on large inputs and preserves JSON instruction tail
+  const { AgentSession: AS2 } = require('../src/main/agent');
+  const providers2 = require('../src/main/providers');
+  const cli2 = require('../src/cli');
+  const bigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-gate-cap-'));
+  fs.writeFileSync(path.join(bigDir, 'SPEC.md'), 'R'.repeat(20000));
+  const origCall2 = providers2.callModel;
+  let capturedPrompt = '';
+  providers2.callModel = async ({ messages }) => {
+    capturedPrompt = String(messages?.[0]?.content?.[0]?.text || '');
+    return { content: [{ type: 'text', text: '{"done": true, "remaining": []}' }], model: 'gemini-4-hydrogen', usage: {} };
+  };
+  const capAgent = new AS2(cli2.initSessionData({ project: bigDir, mode: 'yolo' }), {
+    send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => null, getGeminiKey: () => 'g', getModelStats: () => ({}),
+  });
+  try {
+    const v = await capAgent.auditCompletion(`Read SPEC.md ${'T'.repeat(25000)}`, 'A'.repeat(15000), 'gemini-4-hydrogen', new AbortController().signal);
+    assert.deepEqual(v, { done: true, remaining: [] });
+    assert.ok(Math.ceil(capturedPrompt.length / 4) <= 8000, `Expected <= 8000 tokens, got ${Math.ceil(capturedPrompt.length / 4)}`);
+    assert.match(capturedPrompt, /Reply with JSON only:/);
+  } finally {
+    await capAgent.dispose();
+    providers2.callModel = origCall2;
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
 });

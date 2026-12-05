@@ -383,19 +383,36 @@ class AgentSession {
         }
       };
       walk(root, 0);
-      const plan = (this.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n').slice(0, 4000);
-      const filesText = (files.join('\n') || '(none)').slice(0, 8000);
-      const docsText = docs.join('\n\n').slice(0, 8000);
-      let prompt = [
-        `# Task given to the coding agent\n${String(task).slice(0, 4000)}`,
-        docsText ? `# Documents the task refers to\n${docsText}` : '',
-        `# Source files in the project now (line counts)\n${filesText}`,
-        plan ? `# The agent's plan\n${plan}` : '',
-        `# The agent's final answer\n${String(finalAnswer).slice(0, 4000)}`,
-        `Is the WHOLE task finished? Judge strictly from the task and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).`,
+      const MAX_GATE_TOKENS = 8000;
+      const estTokens = (s) => Math.ceil(String(s || '').length / 4);
+      const instr = 'Is the WHOLE task finished? Judge strictly from the task and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).';
+      let taskPart = String(task || '').slice(0, 12000);
+      let docsPart = docs.join('\n\n').slice(0, 16000);
+      let filesPart = (files.join('\n') || '(none)').slice(0, 12000);
+      let planPart = (this.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n').slice(0, 6000);
+      let ansPart = String(finalAnswer || '').slice(0, 10000);
+      const buildPrompt = () => [
+        `# Task given to the coding agent\n${taskPart}`,
+        docsPart ? `# Documents the task refers to\n${docsPart}` : '',
+        `# Source files in the project now (line counts)\n${filesPart}`,
+        planPart ? `# The agent's plan\n${planPart}` : '',
+        `# The agent's final answer\n${ansPart}`,
+        instr,
       ].filter(Boolean).join('\n\n');
-      // Per-gate 8,000-token input cap (~32,000 chars)
-      if (prompt.length > 32000) prompt = prompt.slice(0, 32000);
+      let prompt = buildPrompt();
+      if (estTokens(prompt) > MAX_GATE_TOKENS) {
+        const shrink = (val, keep) => (val.length > keep ? `${val.slice(0, keep)}\n…[truncated]` : val);
+        docsPart = shrink(docsPart, 6000);
+        filesPart = shrink(filesPart, 6000);
+        planPart = shrink(planPart, 3000);
+        ansPart = shrink(ansPart, 4000);
+        taskPart = shrink(taskPart, 6000);
+        prompt = buildPrompt();
+        if (estTokens(prompt) > MAX_GATE_TOKENS) {
+          const maxBodyChars = Math.max(1000, MAX_GATE_TOKENS * 4 - instr.length - 16);
+          prompt = `${prompt.slice(0, maxBodyChars)}\n\n${instr}`;
+        }
+      }
       const res = await this.requestModel('Completion check', {
         model, system: 'You are a strict, fair reviewer of a coding agent\'s work. You reply with JSON only.',
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
