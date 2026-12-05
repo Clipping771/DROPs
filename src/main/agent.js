@@ -1938,8 +1938,13 @@ class AgentSession {
           return fail(`Invalid task plan: ${reason} Repair the plan and call save_plan again (attempt ${run.planRepairAttempts}/2).`);
         }
         run.planRepairAttempts = 0;
-        const linearSteps = plan.steps.slice(0, 40);
-        tasks = decomposePlan({ steps: linearSteps, requirements: requirements.slice(0, Math.max(0, 40 - linearSteps.length - 1)), verification: plan.verification });
+        const verifyReserve = plan.verification ? 1 : 0;
+        const linearSteps = plan.steps.slice(0, Math.max(1, 40 - verifyReserve));
+        tasks = decomposePlan({
+          steps: linearSteps,
+          requirements: requirements.slice(0, Math.max(0, 40 - linearSteps.length - verifyReserve)),
+          verification: plan.verification,
+        });
         plannedTodos(tasks, { allowDeepLinear: true });
         plan.warning = `Plan fell back to sequential steps: ${reason}`;
       }

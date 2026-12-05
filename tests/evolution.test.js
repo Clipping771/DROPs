@@ -724,3 +724,41 @@ test('Fix 1: string-step or pre-Phase-1 plan with blocked/partial tasks is not w
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Fix 3: 40-step fallback with verification reserves a slot for verify-plan without exceeding 40 tasks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-40-'));
+  const originalCall = providers.callModel;
+  let turn = 0;
+  const steps40 = Array.from({ length: 40 }, (_, i) => ({
+    id: `s${i + 1}`, content: `Step ${i + 1}`, dependsOn: i === 0 ? ['s2'] : [`s${i}`],
+  }));
+  providers.callModel = async () => {
+    turn++;
+    if (turn <= 3) {
+      return {
+        content: [{
+          type: 'tool_use', id: `p-${turn}`, name: 'save_plan',
+          input: { goal: '40 steps + verify', files: ['a.js'], steps: steps40, verification: 'npm test' },
+        }],
+        model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'Fallback saved.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'plan' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Plan 40 steps', { model: 'claude-haiku-5-5', effort: 'low', mode: 'plan' });
+    assert.ok(data.plan, 'Plan should save cleanly');
+    assert.equal(data.plan.tasks.length, 40);
+    assert.equal(data.plan.tasks.at(-1).id, 'verify-plan');
+    assert.match(data.plan.warning || '', /Plan fell back to sequential steps:/);
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
