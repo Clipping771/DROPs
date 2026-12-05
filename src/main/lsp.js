@@ -4,6 +4,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
+const { scrubEnv, withCapturedStdio } = require('./shell');
 
 const SERVERS = {
   typescript: {
@@ -163,13 +164,13 @@ class LspClient {
         } catch { /* fall back to cmd */ }
       }
       this._usedShell = process.platform === 'win32' && !this.spawnOpts.cmd && /\.(cmd|bat)$/i.test(resolvedCmd);
-      this.proc = spawn(resolvedCmd, args, {
+      this.proc = withCapturedStdio((stdio) => spawn(resolvedCmd, args, {
         cwd: this.root,
         shell: this._usedShell,
         windowsHide: true,
-        env: require('./shell').scrubEnv(),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+        env: scrubEnv(),
+        stdio,
+      }));
       await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
         const onErr = (e) => reject(e.code === 'ENOENT'
           ? new Error(`Language server "${cmd}" not found. Install it with: ${this.spec.installHint || cmd}`)

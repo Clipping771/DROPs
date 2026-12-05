@@ -1326,12 +1326,11 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'read', summary: 'git status',
         run: async () => {
-          const { execFileSync } = require('child_process');
-          const runGit = (args) => {
-            try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true, env: shell.scrubEnv() }).trim(); } catch (e) { return String(e.stderr || e.message || '').trim(); }
+          const { git } = require('./git');
+          const runGit = async (args) => {
+            try { return (await git(root, args, { timeout: 10_000, signal: ctx.signal })).trim(); } catch (e) { return String(e.stderr || e.message || '').trim(); }
           };
-          const st = runGit(['status', '--short', '--branch']);
-          const log = runGit(['log', '-n', '5', '--oneline']);
+          const [st, log] = await Promise.all([runGit(['status', '--short', '--branch']), runGit(['log', '-n', '5', '--oneline'])]);
           return `Status:\n${st || '(clean)'}\n\nRecent commits:\n${log || '(none)'}`;
         },
       };
@@ -1340,12 +1339,11 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'read', summary: input.path || (input.staged ? 'staged' : 'working tree'),
         run: async () => {
-          const { execFileSync } = require('child_process');
           const args = ['diff'];
           if (input.staged) args.push('--cached');
           if (input.stat) args.push('--stat');
           if (input.path) args.push('--', relOf(root, resolveInRoot(root, input.path)));
-          const out = execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15_000, windowsHide: true, env: shell.scrubEnv() }).trim();
+          const out = (await require('./git').git(root, args, { timeout: 15_000, signal: ctx.signal })).trim();
           return trunc(out || '(no diff)');
         },
       };

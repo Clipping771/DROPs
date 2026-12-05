@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { withCapturedStdio } = require('../main/shell');
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 
 function isGitRepo(rootDir) {
@@ -11,7 +12,9 @@ function isGitRepo(rootDir) {
 }
 
 function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return withCapturedStdio((stdio) => execFileSync('git', args, {
+    cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio,
+  }), ['ignore', 'pipe', 'pipe']).trim();
 }
 
 /**
@@ -76,9 +79,9 @@ async function prepareWorktreeDependencies(rootDir, worktreeDir) {
  * @returns {string[]}
  */
 function readWorktreeChangedFiles(worktreeDir) {
-  const out = execFileSync('git', ['status', '--porcelain', '--no-renames', '--untracked-files=all', '-z'], {
-    cwd: worktreeDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const out = withCapturedStdio((stdio) => execFileSync('git', ['status', '--porcelain', '--no-renames', '--untracked-files=all', '-z'], {
+    cwd: worktreeDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, timeout: 30_000, windowsHide: true, stdio,
+  }), ['ignore', 'pipe', 'pipe']);
   return out.split('\0').filter(Boolean).map((line) => line.slice(3));
 }
 
@@ -206,9 +209,9 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
 }
 
 function templatePatch(worktree) {
-  return execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], {
-    cwd: worktree, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  return withCapturedStdio((stdio) => execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], {
+    cwd: worktree, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio,
+  }), ['ignore', 'pipe', 'pipe']);
 }
 
 function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
@@ -216,9 +219,9 @@ function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
       || git(rootDir, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', ...files])) {
     throw new Error('The target revision or files changed during verification. Bit left the checkout intact.');
   }
-  execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
-    cwd: rootDir, input: patch, timeout: 30_000, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  withCapturedStdio((stdio) => execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
+    cwd: rootDir, input: patch, timeout: 30_000, windowsHide: true, stdio,
+  }));
 }
 
 module.exports = { prepareWorktreeDependencies,

@@ -129,7 +129,10 @@ class Helper {
     const { dll, shaFile, cs } = artifacts;
     const script = Helper.buildPowerShellScript(artifacts);
     const enc = Buffer.from(script, 'utf16le').toString('base64');
-    this.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true, env: require('./shell').scrubEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const shell = require('./shell');
+    this.proc = shell.withCapturedStdio((stdio) => spawn('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { windowsHide: true, env: shell.scrubEnv(), stdio }));
     let err = '';
     this.proc.stderr.on('data', (d) => { if (err.length < 8192) err += String(d).slice(0, 8192 - err.length); });
     this.ready = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {

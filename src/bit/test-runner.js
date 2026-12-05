@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { scrubAgentEnv } = require('./security');
 const { scrubText } = require('./scrub');
+const { withCapturedStdio } = require('../main/shell');
 
 function verificationEnv() {
   const env = scrubAgentEnv();
@@ -54,7 +55,9 @@ function captureTestProcess(command, args, { cwd, env = verificationEnv(), timeo
       resolve({ exitCode: 1, completed: false, stdout: '', stderr: String(signal.reason) });
       return;
     }
-    const child = spawn(command, args, { cwd, env, shell, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = withCapturedStdio((stdio) => spawn(command, args, {
+      cwd, env, shell, detached: process.platform !== 'win32', windowsHide: true, stdio,
+    }), ['ignore', 'pipe', 'pipe']);
     let stdout = '', stderr = '', bytes = 0, stopped = false, done = false, killTimer;
     const stop = (reason) => {
       if (stopped || done) return;

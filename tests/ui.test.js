@@ -1724,7 +1724,7 @@ test('the terminal runs commands and keeps each shell tab output separate', asyn
   await terminal.getByRole('button', { name: 'Stop', exact: true }).click();
 });
 
-test('Windows shell and background npm commands keep nested consoles hidden and preserve output', {
+test('Windows tasks, terminals, Bit, MCP and Git hooks keep nested consoles hidden', {
   skip: process.platform !== 'win32',
 }, async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'quiet-console-'));
@@ -1765,8 +1765,10 @@ if ($ViaNpm) {
 }
 exit $LASTEXITCODE
 `);
-  const results = await app.evaluate(async ({ app: electronApp }, cwd) => {
+  const results = await app.evaluate(async ({ app: electronApp }, { cwd, mcpFixture }) => {
     const requireFromApp = process.getBuiltinModule('module').createRequire(`${electronApp.getAppPath()}/package.json`);
+    const fs = requireFromApp('fs');
+    const path = requireFromApp('path');
     const shell = requireFromApp('./src/main/shell.js');
     const foreground = await shell.run('& .\\console-probe.ps1; exit $LASTEXITCODE', { cwd, timeoutMs: 30_000 });
     const { ProcessManager } = requireFromApp('./src/main/tools.js');
@@ -1777,11 +1779,54 @@ exit $LASTEXITCODE
         const timeout = setTimeout(() => reject(new Error(`Console probe timed out: ${npm.output}`)), 30_000);
         npm.onExit = () => { clearTimeout(timeout); resolve(); };
       });
-      return [foreground, { code: npm.code, output: npm.output }];
+      const { captureTestProcess } = requireFromApp('./src/bit/test-runner.js');
+      const verification = await captureTestProcess(
+        'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1 -ViaNpm', [],
+        { cwd, timeoutMs: 30_000, shell: true },
+      );
+      if (!verification.completed || !verification.stderr.includes('nested-stderr')) {
+        throw new Error(`Bit verification did not capture nested stderr: ${verification.stderr}`);
+      }
+      const { PtyTerminalManager } = requireFromApp('./src/main/pty-terminal.js');
+      const terminals = [];
+      for (const forcePipe of [false, true]) {
+        const terminal = new PtyTerminalManager();
+        try {
+          terminals.push(await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error(`Terminal probe timed out: ${terminal.getOutput({ plain: true })}`)), 30_000);
+            terminal.start({ cwd, forcePipe, onExit: (code) => {
+              clearTimeout(timeout);
+              resolve({ code, output: terminal.getOutput({ plain: true }) });
+            } });
+            terminal.inputLine('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File console-probe.ps1; exit $LASTEXITCODE');
+          }));
+        } finally { terminal.stop(); }
+      }
+      const git = requireFromApp('./src/main/git.js').git;
+      await git(cwd, ['init']);
+      fs.writeFileSync(path.join(cwd, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File console-probe.ps1 >git-console.txt 2>&1 || true\n');
+      await git(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=.git/hooks', 'commit', '--allow-empty', '-m', 'console probe']);
+      const gitOutput = fs.readFileSync(path.join(cwd, 'git-console.txt'), 'utf8');
+      fs.writeFileSync(path.join(cwd, 'mcp-probe.cmd'), [
+        '@echo off',
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -File console-probe.ps1 >mcp-console.txt 2>&1',
+        `"${process.execPath}" "${mcpFixture}"`,
+      ].join('\r\n'));
+      const { McpManager } = requireFromApp('./src/main/mcp.js');
+      const mcp = new McpManager();
+      let mcpOutput;
+      try {
+        const entry = await mcp.connect('probe', { command: path.join(cwd, 'mcp-probe.cmd'), cwd, env: { ELECTRON_RUN_AS_NODE: '1' } });
+        if (entry.status !== 'connected') throw new Error(entry.error);
+        mcpOutput = fs.readFileSync(path.join(cwd, 'mcp-console.txt'), 'utf8');
+      } finally { await mcp.closeAll(); }
+      return [foreground, { code: npm.code, output: npm.output },
+        { code: verification.exitCode, output: `${verification.stdout}\n${verification.stderr}` }, ...terminals,
+        { output: gitOutput }, { output: mcpOutput }];
     } finally { processes.stopAll(); }
-  }, project);
+  }, { cwd: project, mcpFixture: path.join(__dirname, 'fixtures', 'mcp-test-server.js') });
   for (const result of results) {
-    assert.equal(result.code, 7, result.output);
+    if ('code' in result) assert.equal(result.code, 7, result.output);
     assert.match(result.output, /host-console=True host-visible=False/i);
     assert.match(result.output, /nested-shared=True nested-visible=False/i);
     assert.match(result.output, /nested-stderr/);

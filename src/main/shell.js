@@ -143,14 +143,14 @@ async function destroyAllSandboxes() {
 }
 
 // ---------- spawning ----------
-/** Keep a hidden console available to nested Windows CLI processes without losing the three pipes. */
-function withCapturedStdio(launch) {
-  if (!IS_WIN) return launch('pipe');
+/** Keep a hidden console available to nested Windows CLI processes and preserve their stdio. */
+function withCapturedStdio(launch, streams = ['pipe', 'pipe', 'pipe']) {
+  if (!IS_WIN) return launch(streams);
   // Keep SW_HIDE and let descendants inherit the host console. Windows libuv
   // sets CREATE_NO_WINDOW when the first inherited descriptor is the last entry.
   // The ignored slot after NUL keeps the descriptor away from that branch.
   const fd = fs.openSync(require('node:os').devNull, 'r');
-  try { return launch(['pipe', 'pipe', 'pipe', fd, 'ignore']); }
+  try { return launch([...streams, fd, 'ignore']); }
   finally { fs.closeSync(fd); }
 }
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {

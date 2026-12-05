@@ -207,7 +207,8 @@ class McpManager {
         const opts = { requestInit: { headers: cfg.headers || {} }, fetch: ssrfSafeFetch };
         transport = cfg.transport === 'sse' ? new SSEClientTransport(url, opts) : new StreamableHTTPClientTransport(url, opts);
       } else if (cfg.command) {
-        transport = new StdioClientTransport({ command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd, stderr: 'pipe' });
+        const StdioTransport = process.platform === 'win32' ? require('./mcp-stdio').WindowsMcpStdioTransport : StdioClientTransport;
+        transport = new StdioTransport({ command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd, stderr: 'pipe' });
       } else throw new Error('Server needs "command" (stdio) or "url" (HTTP).');
       await withTimeout(client.connect(transport), 30000, 'connect');
       const tools = [];

@@ -36,6 +36,22 @@ test('MCP: Settings approval is bound to the exact server configuration', () => 
   assert.equal(mcp.isProjectTrusted(os.tmpdir(), servers), false);
 });
 
+test('MCP: the captured stdio transport connects, calls a tool, and closes', async () => {
+  const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+  const { WindowsMcpStdioTransport } = require('../src/main/mcp-stdio');
+  const transport = new WindowsMcpStdioTransport({
+    command: process.execPath,
+    args: [path.join(__dirname, 'fixtures', 'mcp-test-server.js')],
+  });
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name: 'add', arguments: { a: 2, b: 3 } });
+    assert.deepEqual(result.content, [{ type: 'text', text: '5' }]);
+  } finally { await client.close(); }
+  assert.equal(transport.child, null);
+});
+
 test('lessons: an automatic lesson stays out of the prompt until the mistake repeats; removing one works', () => {
   const lessons = require('../src/main/lessons');
   const f = lessons.file();

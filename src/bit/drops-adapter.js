@@ -90,14 +90,14 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
         if (/^(?:DROPS_ACCEPTANCE_DIR|NODE_OPTIONS|NODE_PATH|ELECTRON_NO_ASAR|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
       }
       if (isJs) env.ELECTRON_RUN_AS_NODE = '1';
-      child = spawn(cmd, args, {
+      child = require('../main/shell').withCapturedStdio((stdio) => spawn(cmd, args, {
         cwd: worktreeDir,
         shell: false,
         env,
         detached: process.platform !== 'win32',
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+        stdio,
+      }), ['ignore', 'pipe', 'pipe']);
     } catch (e) {
       return resolve({ ok: false, status: 'unavailable', output: null, error: e.message });
     }

@@ -166,7 +166,7 @@ class PtyTerminalManager {
     const pty = opts?.forcePipe ? null : loadNodePty();
     if (pty && typeof pty.spawn === 'function') {
       try {
-        const ptyArgs = sh.kind === 'powershell' ? ['-NoLogo'] : sh.kind === 'cmd' ? [] : ['-i'];
+        const ptyArgs = sh.kind === 'powershell' ? ['-NoLogo', '-NoProfile'] : sh.kind === 'cmd' ? ['/D', '/Q'] : ['-i'];
         const ptyProc = pty.spawn(sh.file, ptyArgs, {
           name: 'xterm-256color',
           cols,
@@ -210,9 +210,9 @@ class PtyTerminalManager {
     }
 
     const pipeArgs = sh.kind === 'powershell'
-      ? ['-NoLogo', '-NoExit', '-Command', '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8']
+      ? ['-NoLogo', '-NoProfile', '-NoExit', '-Command', '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8']
       : sh.kind === 'cmd'
-        ? ['/Q']
+        ? ['/D', '/Q']
         : ['-i'];
     const child = withCapturedStdio((stdio) => spawn(sh.file, pipeArgs, {
       cwd: dir,

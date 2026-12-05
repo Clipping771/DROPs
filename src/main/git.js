@@ -1,16 +1,58 @@
 // Minimal git service for the Source Control panel.
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input = undefined, signal = undefined } = {}) {
+function runGit(root, args, { maxBuffer, timeout, input = undefined, signal = undefined, env = {}, encoding = 'utf8' }) {
+  const shell = require('./shell');
+  const gitArgs = ['-C', root, '-c', 'core.quotepath=false', ...args];
+  const options = { windowsHide: true, env: shell.scrubEnv(env), signal };
+  if (shell.IS_WIN) return new Promise((resolve, reject) => {
+    const child = shell.withCapturedStdio((stdio) => spawn('git', gitArgs, { ...options, stdio }));
+    const stdout = [], stderr = [];
+    let stdoutBytes = 0, stderrBytes = 0;
+    let failure;
+    const stop = (message) => {
+      if (failure) return;
+      failure = new Error(message);
+      shell.killTree(child);
+    };
+    const timer = setTimeout(() => stop('Git command timed out.'), timeout);
+    child.stdout.on('data', (chunk) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxBuffer) stop('Git stdout exceeded its output limit.');
+      else stdout.push(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderrBytes += chunk.length;
+      if (stderrBytes > maxBuffer) stop('Git stderr exceeded its output limit.');
+      else stderr.push(chunk);
+    });
+    child.on('error', (error) => { failure ||= error; });
+    child.stdin.on('error', (error) => { if (error.code !== 'EPIPE') stop(error.message); });
+    child.once('close', (code, signalName) => {
+      clearTimeout(timer);
+      const errors = Buffer.concat(stderr).toString('utf8');
+      if (failure || code !== 0) {
+        reject(Object.assign(failure || new Error(errors.trim() || `Git exited with ${code ?? signalName}.`), { code: failure?.code ?? code, signal: signalName, stderr: errors }));
+        return;
+      }
+      const output = Buffer.concat(stdout);
+      resolve(encoding === 'buffer' ? output : output.toString(/** @type {BufferEncoding} */ (encoding)));
+    });
+    child.stdin.end(input);
+  });
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, timeout, signal, encoding: 'utf8', env: require('./shell').scrubEnv() }, (err, stdout, stderr) => {
+    const child = execFile('git', gitArgs, { ...options, maxBuffer, timeout, encoding: /** @type {BufferEncoding} */ (encoding) }, (err, stdout, stderr) => {
       if (err) { err.stderr = stderr; return reject(err); }
       resolve(stdout);
     });
     if (input != null) { child.stdin.write(input); child.stdin.end(); }
   });
+}
+
+function git(root, args, { maxBuffer = 20 * 1024 * 1024, timeout = 60_000, input = undefined, signal = undefined } = {}) {
+  return runGit(root, args, { maxBuffer, timeout, input, signal });
 }
 
 async function status(root) {
@@ -373,12 +415,7 @@ async function worktreeRemove(wt, deleteBranch = true) {
 // area, branches and history are never touched. Unreferenced objects are cleaned up by git's own gc.
 const os = require('os');
 function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000, signal = undefined } = {}) {
-  return new Promise((resolve, reject) => {
-    execFile('git', ['-C', root, '-c', 'core.quotepath=false', ...args], { windowsHide: true, maxBuffer, encoding: /** @type {BufferEncoding} */ (encoding), timeout, signal, env: require('./shell').scrubEnv(env) }, (err, stdout, stderr) => {
-      if (err) { err.stderr = stderr; return reject(err); }
-      resolve(stdout);
-    });
-  });
+  return runGit(root, args, { encoding, maxBuffer, timeout, signal, env });
 }
 /** Tree id of the folder's current files, or null when it is not in a git repository (or git fails). */
 async function snapshot(root, { signal = undefined } = {}) {
