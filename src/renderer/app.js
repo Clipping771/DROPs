@@ -1926,7 +1926,7 @@ function onEvent(ev) {
       v.activeModelRequests ||= new Map();
       if (ev.phase === 'ended') {
         v.activeModelRequests.delete(ev.id);
-        v.lastModelRequest = ev;
+        if (ev.activity === 'Response' || !v.lastModelRequest) v.lastModelRequest = ev;
       } else {
         v.activeModelRequests.set(ev.id, ev);
       }

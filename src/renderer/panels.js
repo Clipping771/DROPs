@@ -3038,12 +3038,16 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const working = v.busy || requests.length > 0;
         const singlePhase = requests.length && requests.every((request) => request.phase === requests[0].phase)
           ? requests[0].phase : null;
+        const singleActivity = requests.length && requests.every((request) => request.activity === requests[0].activity)
+          ? requests[0].activity : null;
         const stateText = v.stopping && v.busy ? 'Stopping' : waiting
           ? 'Needs approval'
           : isPlanning
             ? 'Planning'
             : working
-              ? ({ requesting: 'Connecting', waiting: 'Waiting for model', retrying: 'Retrying' }[singlePhase] || 'Working')
+              ? (singleActivity && singleActivity !== 'Response'
+                ? singleActivity
+                : ({ requesting: 'Connecting', waiting: 'Waiting for model', retrying: 'Retrying' }[singlePhase] || 'Working'))
               : v.lastAborted
                 ? 'Stopped'
                 : v.lastError
