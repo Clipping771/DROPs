@@ -3,30 +3,38 @@
 // Drives ready tasks from plannedTodos(), runs disjoint-file tasks in parallel (max 3),
 // enforces per-task acceptance, retries once on failure, and triggers up to 2 re-plans.
 
+const path = require('node:path');
 const { plannedTodos } = require('./agent-evidence');
 
 const MAX_PARALLEL_TASKS = 3;
 const MAX_REPLANS = 2;
 
 /**
- * Returns normalized target file paths for a task, or null if target files are unknown.
+ * Returns canonicalized target file paths for a task, or null if target files are unknown.
  * Unknown target files must never run in parallel.
  */
 function targetFilesOf(task) {
   const files = Array.isArray(task?.files) ? task.files : [];
-  const norm = files.map((f) => String(f || '').trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean);
+  const norm = files
+    .map((f) => {
+      const raw = String(f || '').trim().replace(/\\/g, '/');
+      if (!raw) return '';
+      const clean = path.posix.normalize(raw).replace(/^\.\//, '');
+      return process.platform === 'win32' ? clean.toLowerCase() : clean;
+    })
+    .filter(Boolean);
   return norm.length ? new Set(norm) : null;
 }
 
 /**
  * Conservative check for whether a task runs a shell command that touches shared state
- * (package managers, git, DB migrations, build/test suites, or verify-plan).
+ * (package managers, git, DB migrations, build/test suites, dev servers, or verify-plan).
  */
 function touchesSharedShellState(task) {
   if (!task) return true;
   if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return true;
   const text = `${task.acceptance || ''}\n${task.content || ''}`;
-  return /\b(npm\s+(?:install|ci|test|run\s+build)|pnpm|yarn|pip\s+install|git\s+|prisma|migrate|docker|start_process)\b/i.test(text);
+  return /\b(npm\s+(?:install|ci|test|run\b)|npx\b|pnpm\b|yarn\b|pip\s+install|pytest\b|go\s+test\b|cargo\s+(?:test|build|check)\b|vitest\b|jest\b|mocha\b|git\s+|prisma\b|migrate\b|docker\b|start_process|node\s+(?:--test\b|[^\s-][^\s]*\.[cm]?js\b))/i.test(text);
 }
 
 /**

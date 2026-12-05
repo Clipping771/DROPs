@@ -536,6 +536,14 @@ test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecut
   assert.deepEqual(selectExecutableBatch([tShared, tB]).map((t) => t.id), ['e']);
   assert.deepEqual(selectExecutableBatch([tA, tB], { parallelEnabled: false }).map((t) => t.id), ['a']);
 
+  // Fix 4: canonical path collision (./src//a.js, src/../src/a.js) and expanded shared shell checks
+  const tCanon = { id: 'canon', content: 'Edit A via ..', status: 'pending', files: ['./src//sub/../a.js'] };
+  assert.deepEqual(selectExecutableBatch([tA, tCanon]).map((t) => t.id), ['a']);
+  for (const cmd of ['npm run dev', 'npx vitest', 'pytest', 'go test ./...', 'cargo test']) {
+    const tCmd = { id: 'cmd', content: 'Run cmd', status: 'pending', files: ['src/z.js'], acceptance: cmd };
+    assert.deepEqual(selectExecutableBatch([tCmd, tB]).map((t) => t.id), ['cmd'], `Expected sequential for ${cmd}`);
+  }
+
   // End-to-end parallel execution in AgentSession
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-parallel-'));
   const originalCall = providers.callModel;
