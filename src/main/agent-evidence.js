@@ -306,12 +306,13 @@ function plannedTodos(todos, opts = {}) {
 function buildExecutionLedger(data = {}) {
   const lines = [];
   if (data.todos?.length) {
-    const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0 };
+    const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
-    lines.push(`Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}):\n`
+    lines.push(`Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}, failed=${counts.failed}):\n`
       + data.todos.map((t) => `- [${t.status}] ${t.id ? `${t.id} · ` : ''}${t.content}${t.blocker ? ` (blocked: ${t.blocker})` : ''}`
         + (t.dependsOn?.length ? ` (depends on ${t.dependsOn.join(', ')})` : '')
-        + (t.acceptance ? ` (verify with ${t.acceptance})` : '')).join('\n'));
+        + (t.acceptance ? ` (verify with ${t.acceptance})` : '')
+        + (t.evidence ? ` (evidence: ${String(t.evidence).slice(0, 120)})` : '')).join('\n'));
   }
   const changed = Object.keys(data.changes || {});
   if (changed.length) lines.push('Files modified in this session: ' + changed.join(', '));

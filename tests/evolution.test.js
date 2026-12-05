@@ -648,3 +648,40 @@ test('Phase 2: failing task retries once, never marks completed, triggers re-pla
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Phase 3: plan and task statuses survive compaction ledger and app restart', async () => {
+  const { buildExecutionLedger } = require('../src/main/agent-evidence');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-persist-'));
+  const sessionData = cli.initSessionData({ project: dir, mode: 'yolo' });
+  sessionData.plan = {
+    goal: 'Persist DAG',
+    tasks: [
+      { id: 't1', content: 'Done task', status: 'completed', dependsOn: [], evidence: 'tests passed' },
+      { id: 't2', content: 'Interrupted task', status: 'in_progress', dependsOn: ['t1'] },
+      { id: 't3', content: 'Blocked task', status: 'blocked', dependsOn: ['t1'], blocker: 'missing env' },
+    ],
+  };
+  sessionData.todos = sessionData.plan.tasks.map((t) => ({ ...t }));
+
+  const ledger = buildExecutionLedger(sessionData).join('\n');
+  assert.match(ledger, /completed=1, in_progress=1, pending=0, blocked=1, failed=0/);
+  assert.match(ledger, /evidence: tests passed/);
+  assert.match(ledger, /blocked: missing env/);
+
+  // Simulate app restart via JSON round-trip and a fresh AgentSession
+  const reloaded = JSON.parse(JSON.stringify(sessionData));
+  reloaded.todos = [];
+  const resumedAgent = new AgentSession(reloaded, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    assert.equal(reloaded.todos.length, 3);
+    assert.equal(reloaded.todos.find((t) => t.id === 't1').status, 'completed');
+    assert.equal(reloaded.todos.find((t) => t.id === 't2').status, 'pending');
+    assert.equal(reloaded.todos.find((t) => t.id === 't3').status, 'blocked');
+  } finally {
+    await resumedAgent.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

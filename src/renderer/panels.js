@@ -2303,6 +2303,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       const card = h('div', 'plan-artifact-card');
       card.innerHTML = `<div class="pa-head"><span class="pa-badge">${icon('list', 'xs')} Active Plan</span><button class="btn primary sm pa-proceed">Proceed</button></div><div class="pa-goal"></div>`;
       $('.pa-goal', card).textContent = p.goal;
+      if (p.warning) {
+        const warn = h('div', 'pa-warning muted', p.warning);
+        card.appendChild(warn);
+      }
       $('.pa-proceed', card).onclick = () => approveAndRunPlan(v, null, p);
       container.appendChild(card);
     }
@@ -2317,10 +2321,14 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const taskPlan = h('section', 'ov-sec ov-task-plan');
     taskPlan.append(head, pr);
     for (const t of todos) {
-      const tSt = ['completed', 'in_progress', 'pending'].includes(t.status) ? t.status : 'pending';
+      const tSt = ['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending';
       const r = h('div', 'todo ' + tSt);
       r.innerHTML = `<span class="box">${window.taskMark ? window.taskMark(tSt) : ''}</span>`;
-      r.appendChild(h('span', 't', t.content));
+      const label = t.id ? `${t.id}: ${t.content}` : t.content;
+      r.appendChild(h('span', 't', label));
+      if (t.dependsOn?.length) r.appendChild(h('span', 'muted todo-deps', `after ${t.dependsOn.join(', ')}`));
+      if (t.blocker) r.appendChild(h('span', 'err-text todo-blocker', `Blocked: ${t.blocker}`));
+      else if (t.status === 'completed' && t.evidence) r.appendChild(h('span', 'muted todo-evidence', String(t.evidence).slice(0, 80)));
       taskPlan.appendChild(r);
     }
     container.appendChild(taskPlan);

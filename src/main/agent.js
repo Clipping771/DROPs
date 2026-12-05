@@ -199,6 +199,18 @@ class AgentSession {
     this.disposed = false;
     liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
+    if (Array.isArray(data.plan?.tasks) && data.plan.tasks.length) {
+      for (const t of data.plan.tasks) {
+        if (t.status === 'in_progress') t.status = 'pending';
+      }
+      if (!Array.isArray(data.todos) || !data.todos.length) {
+        data.todos = data.plan.tasks.map((t) => ({ ...t }));
+      } else {
+        for (const t of data.todos) {
+          if (t.status === 'in_progress') t.status = 'pending';
+        }
+      }
+    }
   }
 
   /** Normalized lock keys for file-mutating tools so parallel edit subagents never race on the same file. */
@@ -1159,7 +1171,9 @@ class AgentSession {
           // A turn that changed files and finished cleanly carried the plan out: it must not stay pinned into
           // later, unrelated requests. A turn that only planned (plan mode, "plan this") keeps it for the next
           // request, and so do a stop, an error, a budget limit, or an answer that says work is left.
-          if (this.data.plan && run.edited && !admitsUnfinished(finalText)) this.data.plan = null;
+          const hasOpenPlanTasks = Array.isArray(this.data.plan?.tasks)
+            && this.data.plan.tasks.some((t) => ['pending', 'in_progress', 'blocked', 'failed'].includes(t.status));
+          if (this.data.plan && run.edited && !admitsUnfinished(finalText) && !hasOpenPlanTasks) this.data.plan = null;
           break;
         }
 
@@ -1832,9 +1846,10 @@ class AgentSession {
         updated: Date.now(),
       };
       const requirements = (this.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
+      const hasExplicitDeps = rawSteps.some((st) => st && typeof st === 'object' && Array.isArray(st.dependsOn));
       let tasks = decomposePlan({ steps: rawSteps, requirements, verification: plan.verification });
       try {
-        plannedTodos(tasks);
+        plannedTodos(tasks, { allowDeepLinear: !hasExplicitDeps });
         run.planRepairAttempts = 0;
       } catch (err) {
         const reason = String(err?.message || err);

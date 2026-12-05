@@ -2167,10 +2167,12 @@ function renderTaskCard(v) {
   v.taskCard.innerHTML = '';
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   for (const t of todos) {
-    const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending' : t.status;
+    const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending'
+      : (['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending');
     const r = h('div', 'tci-row ' + visualStatus);
     r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
-    r.appendChild(h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content));
+    const text = t.status === 'in_progress' && t.activeForm ? t.activeForm : (t.blocker ? `${t.content} (blocked: ${t.blocker})` : t.content);
+    r.appendChild(h('span', 'tci-t', text));
     v.taskCard.appendChild(r);
   }
   if (v.busy) place(v, v.taskCard); // keep live checklist at bottom only while working
