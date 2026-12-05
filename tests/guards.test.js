@@ -775,12 +775,14 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
   assert.equal(retried.criticStep, 2);
   assert.equal(retried.data.gateDecisions.at(-1).verdict, 'done');
 
-  // 3. Critic disagrees twice -> escalates with both verdicts side-by-side
+  // 3. Critic disagrees twice -> escalates with both verdicts side-by-side in card & chat text, verdict !== 'done'
   const escalated = await makeRun({ criticResponses: ['{"done": false, "remaining": ["Missing X"]}', '{"done": false, "remaining": ["Still missing X"]}'] });
   const escEv = escalated.gateEvents.find((e) => e.escalated);
   assert.ok(escEv, 'Expected escalation event');
   assert.match(escEv.workerClaim, /claude-opus-5-5/);
   assert.match(escEv.criticFindings, /gemini-4-hydrogen.*Still missing X/);
+  assert.equal(escalated.data.gateDecisions.at(-1).verdict, 'escalated');
+  assert.match(JSON.stringify(escalated.data.messages), /Cross-model gate escalation/);
 
   // 4. Audit returns null twice -> retries once, records unavailable, continues, tells user
   const unavail = await makeRun({ criticResponses: ['not valid json', 'still not json'] });

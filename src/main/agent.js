@@ -1221,21 +1221,35 @@ class AgentSession {
                   this.data.gateDecisions.push(entry);
                   run.gateDecision = entry;
                   if (verdict.done && workerFailed) {
+                    entry.verdict = 'escalated';
                     const workerClaim = run.lastVerify === 'fail' ? 'Verification failed' : `Diagnostic errors in ${[...run.diagErrors.keys()].join(', ')}`;
                     const escPayload = {
                       ...entry, escalated: true,
                       workerClaim: `${opts.model}: ${workerClaim}`,
                       criticFindings: `${sel.model}: Critic reported done, contradicting worker verification.`,
                     };
+                    const escText = `\n\n[Cross-model gate escalation]\n- Worker (${opts.model}): ${workerClaim}\n- Critic (${sel.model}): Critic reported done, contradicting worker verification.`;
+                    this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: escText.trim() }] });
+                    this.emit('iteration-start', {});
+                    this.emit('block-start', { index: 0, blockType: 'text' });
+                    this.emit('text-delta', { index: 0, text: escText.trim() });
+                    this.emit('block-stop', { index: 0 });
                     this.emit('gate-verdict', escPayload);
                     this.emit('notice', { message: `Cross-model gate escalated: ${escPayload.workerClaim} vs ${escPayload.criticFindings}` });
                     break;
                   } else if (!verdict.done && verdict.remaining.length && run.audits >= 2) {
+                    entry.verdict = 'escalated';
                     const escPayload = {
                       ...entry, escalated: true,
                       workerClaim: `${opts.model}: Claimed task complete — ${String(replyText || '').slice(0, 180)}`,
                       criticFindings: `${sel.model}: ${verdict.remaining.join('; ')}`,
                     };
+                    const escText = `\n\n[Cross-model gate escalation]\n- Worker (${opts.model}): ${String(replyText || '').slice(0, 180)}\n- Critic (${sel.model}): ${verdict.remaining.join('; ')}`;
+                    this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: escText.trim() }] });
+                    this.emit('iteration-start', {});
+                    this.emit('block-start', { index: 0, blockType: 'text' });
+                    this.emit('text-delta', { index: 0, text: escText.trim() });
+                    this.emit('block-stop', { index: 0 });
                     this.emit('gate-verdict', escPayload);
                     this.emit('notice', { message: `Cross-model gate escalated after 2 audits: ${opts.model} claimed done, ${sel.model} found ${verdict.remaining.length} remaining item(s).` });
                     break;
