@@ -1189,6 +1189,7 @@ class AgentSession {
                   criticModel: null, criticFamily: null, mode: 'unavailable', verdict: 'skipped', remaining: [],
                 };
                 this.data.gateDecisions.push(entry);
+                run.gateDecision = entry;
                 this.emit('notice', { message: 'Cross-model gate skipped: work was not independently checked (no second model configured).' });
                 this.emit('gate-verdict', entry);
               } else {
@@ -1207,6 +1208,7 @@ class AgentSession {
                     verdict: 'unavailable', remaining: [],
                   };
                   this.data.gateDecisions.push(entry);
+                  run.gateDecision = entry;
                   this.emit('notice', { message: `Completion audit unavailable (${sel.model}); independent check did not run.` });
                   this.emit('gate-verdict', entry);
                 } else {
@@ -1217,6 +1219,7 @@ class AgentSession {
                     verdict: verdict.done ? 'done' : 'not_done', remaining: verdict.remaining || [],
                   };
                   this.data.gateDecisions.push(entry);
+                  run.gateDecision = entry;
                   if (verdict.done && workerFailed) {
                     const workerClaim = run.lastVerify === 'fail' ? 'Verification failed' : `Diagnostic errors in ${[...run.diagErrors.keys()].join(', ')}`;
                     const escPayload = {
@@ -1380,7 +1383,7 @@ class AgentSession {
       if (this.deps.recordModelOutcome) this.deps.recordModelOutcome(outcome);
       else { try { require('./store').recordModelOutcome(outcome); } catch { /* ignore */ } }
     }
-      this.finish(opts);
+      this.finish(opts, run);
       const finalFingerprint = signal.aborted ? null : fingerprint?.();
       const strictMissing = strictVerification && (
         !verificationBaseline || !finalFingerprint ||
@@ -1399,7 +1402,7 @@ class AgentSession {
     } finally {
       if (!this._finishedTurn) {
         this._finishedTurn = true;
-        try { this.finish(opts); } catch {
+        try { this.finish(opts, typeof run !== 'undefined' ? run : null); } catch {
           this.busy = false;
           this.abort = null;
           this.emit('status', { busy: false });
@@ -1530,7 +1533,7 @@ class AgentSession {
     }
   }
 
-  finish(opts) {
+  finish(opts, run = null) {
     this._finishedTurn = true;
     if (this.steeringInRequest.length) {
       const unanswered = this.steeringInRequest.splice(0);
@@ -1561,7 +1564,7 @@ class AgentSession {
     const stoppedByUser = !!this.abort?.signal?.aborted;
     if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
-        const changedFiles = Object.keys(endTurn.files).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
+        const changedFiles = Object.keys(endTurn.files).filter((f) => fs.existsSync(path.resolve(this.data.projectDir, f)));
         if (changedFiles.length) {
           const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
           const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
@@ -1572,7 +1575,7 @@ class AgentSession {
             testStatus: this._turnHadContractOrToolError ? 'warning' : 'ok',
             redTeamScore: rt.score,
           });
-          const lastGate = Array.isArray(this.data.gateDecisions) ? this.data.gateDecisions.at(-1) : null;
+          const lastGate = run?.gateDecision || null;
           this.emit('verify-scorecard', {
             redTeamScore: rt.score,
             redTeamFindings: rt.findings.length,

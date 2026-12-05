@@ -822,4 +822,39 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
     providers2.callModel = origCall2;
     fs.rmSync(bigDir, { recursive: true, force: true });
   }
+
+  // 8. Fix 7: verify-scorecard does not leak previous turn's criticModel when gate did not run
+  const scorecards = [];
+  const dir7 = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-gate-turn-'));
+  const origCall7 = providers2.callModel;
+  let t7 = 0;
+  let gateEnabled = true;
+  providers2.callModel = async ({ system, tools }) => {
+    if (!tools.length && String(system).includes('strict, fair reviewer')) {
+      return { content: [{ type: 'text', text: '{"done": true, "remaining": []}' }], model: 'gemini-4-hydrogen', usage: {} };
+    }
+    t7++;
+    if (t7 <= 6 || (t7 >= 8 && t7 <= 13)) {
+      if (t7 === 1 || t7 === 8) return { content: [{ type: 'tool_use', id: `w${t7}`, name: 'write_file', input: { path: 'a.js', content: `console.log(${t7});\n` } }], model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: {} };
+      return { content: [{ type: 'tool_use', id: `s${t7}`, name: 'shell', input: { command: 'node a.js' } }], model: 'claude-opus-5-5', stop_reason: 'tool_use', usage: {} };
+    }
+    return { content: [{ type: 'text', text: 'Done.' }], model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const a7 = new AS2(cli2.initSessionData({ project: dir7, mode: 'yolo' }), {
+    send: (_id, type, payload) => { if (type === 'verify-scorecard') scorecards.push(payload); },
+    save: () => {},
+    getSettings: () => ({ hasAnthropic: true, hasGemini: true, completionAudit: true, crossModelGate: gateEnabled, autoVerify: true }),
+    getApiKey: () => 'k', getGeminiKey: () => 'g', getModelStats: () => ({}),
+  });
+  try {
+    await a7.send('Turn 1 with gate', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.equal(scorecards[0].criticModel, 'gemini-4-hydrogen');
+    gateEnabled = false;
+    await a7.send('Turn 2 without gate', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.equal(scorecards[1].criticModel, null);
+  } finally {
+    await a7.dispose();
+    providers2.callModel = origCall7;
+    fs.rmSync(dir7, { recursive: true, force: true });
+  }
 });
