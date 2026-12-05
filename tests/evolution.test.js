@@ -521,3 +521,130 @@ test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verif
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecution runs independent tasks in parallel', async () => {
+  const { selectExecutableBatch } = require('../src/main/planner');
+  const tA = { id: 'a', content: 'Edit a', status: 'pending', files: ['src/a.js'], acceptance: 'node -e "process.exit(0)"' };
+  const tB = { id: 'b', content: 'Edit b', status: 'pending', files: ['src/b.js'], acceptance: 'node -e "process.exit(0)"' };
+  const tOverlap = { id: 'c', content: 'Edit a+c', status: 'pending', files: ['src/a.js', 'src/c.js'] };
+  const tUnknown = { id: 'd', content: 'Edit unknown', status: 'pending' };
+  const tShared = { id: 'e', content: 'Run npm install', status: 'pending', files: ['package.json'], acceptance: 'npm install' };
+
+  assert.deepEqual(selectExecutableBatch([tA, tB]).map((t) => t.id), ['a', 'b']);
+  assert.deepEqual(selectExecutableBatch([tA, tOverlap]).map((t) => t.id), ['a']);
+  assert.deepEqual(selectExecutableBatch([tUnknown, tB]).map((t) => t.id), ['d']);
+  assert.deepEqual(selectExecutableBatch([tShared, tB]).map((t) => t.id), ['e']);
+  assert.deepEqual(selectExecutableBatch([tA, tB], { parallelEnabled: false }).map((t) => t.id), ['a']);
+
+  // End-to-end parallel execution in AgentSession
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-parallel-'));
+  const originalCall = providers.callModel;
+  let activeWorkers = 0;
+  let maxConcurrentWorkers = 0;
+  let leadTurn = 0;
+  providers.callModel = async ({ system, tools }) => {
+    if (String(system).includes('You are an edit sub-agent')) {
+      activeWorkers++;
+      if (activeWorkers > maxConcurrentWorkers) maxConcurrentWorkers = activeWorkers;
+      await new Promise((r) => setTimeout(r, 40));
+      activeWorkers--;
+      return { content: [{ type: 'text', text: 'Task done.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    }
+    leadTurn++;
+    if (leadTurn === 1) {
+      return {
+        content: [{
+          type: 'tool_use',
+          id: 'save-dag',
+          name: 'save_plan',
+          input: {
+            goal: 'Parallel DAG',
+            files: ['a.js', 'b.js', 'c.js'],
+            steps: [
+              { id: 't1', content: 'Build A', dependsOn: [], files: ['a.js'], acceptance: 'node -e "process.exit(0)"' },
+              { id: 't2', content: 'Build B', dependsOn: [], files: ['b.js'], acceptance: 'node -e "process.exit(0)"' },
+              { id: 't3', content: 'Wire C', dependsOn: ['t1', 't2'], files: ['c.js'], acceptance: 'node -e "process.exit(0)"' },
+            ],
+            verification: 'node -e "process.exit(0)"',
+          },
+        }],
+        model: 'claude-haiku-5-5',
+        stop_reason: 'tool_use',
+        usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'All planned tasks done.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, parallelPlanning: true }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Run parallel plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(maxConcurrentWorkers >= 2, `Expected >= 2 concurrent workers, got ${maxConcurrentWorkers}`);
+    assert.ok(data.todos.every((t) => t.status === 'completed'), 'All DAG tasks should complete');
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 2: failing task retries once, never marks completed, triggers re-plan, and escalates after 2 re-plans', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-replan-'));
+  const originalCall = providers.callModel;
+  let workerCalls = 0;
+  let leadTurn = 0;
+  const notices = [];
+  providers.callModel = async ({ system }) => {
+    if (String(system).includes('You are an edit sub-agent')) {
+      workerCalls++;
+      return { content: [{ type: 'text', text: 'Attempted.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    }
+    leadTurn++;
+    if (leadTurn <= 3) {
+      return {
+        content: [{
+          type: 'tool_use',
+          id: `plan-${leadTurn}`,
+          name: 'save_plan',
+          input: {
+            goal: `Re-plan test ${leadTurn}`,
+            files: ['a.js'],
+            steps: [
+              { id: 'ok-step', content: 'Passes', dependsOn: [], files: ['a.js'], acceptance: 'node -e "process.exit(0)"' },
+              { id: 'bad-step', content: 'Always fails', dependsOn: ['ok-step'], files: ['a.js'], acceptance: 'node -e "process.exit(1)"' },
+            ],
+            verification: 'node -e "process.exit(0)"',
+          },
+        }],
+        model: 'claude-haiku-5-5',
+        stop_reason: 'tool_use',
+        usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'Escalated to user.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+  const agent = new AgentSession(data, {
+    send: (_id, type, payload) => { if (type === 'notice') notices.push(payload.message); },
+    save: () => {},
+    getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Run failing plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
+    const bad = data.todos.find((t) => t.id === 'bad-step');
+    const ok = data.todos.find((t) => t.id === 'ok-step');
+    assert.equal(ok.status, 'completed');
+    assert.equal(bad.status, 'blocked');
+    assert.notEqual(bad.status, 'completed');
+    assert.ok(workerCalls >= 4, `Expected ok-step + retried bad-step worker calls, got ${workerCalls}`);
+    assert.ok(notices.some((m) => /Plan blocked at "bad-step"/.test(m)), 'Expected escalation notice');
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

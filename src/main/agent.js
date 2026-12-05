@@ -1204,6 +1204,30 @@ class AgentSession {
           this.emit('block-stop', { index: 0 });
           break;
         }
+        const savedExecutablePlan = !planReady && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && !this.isSpecLocked()
+          && this.data.plan?.structuredDag
+          && this.data.plan?.tasks?.some((t) => t.status === 'pending')
+          && uses.some((use) => use.name === 'save_plan' && results.some((result) => result.tool_use_id === use.id && !result.is_error));
+        if (savedExecutablePlan && !this.steerQueue.length) {
+          const planOutcome = await require('./planner').drivePlanExecution(this, { ctx, opts, run });
+          if (signal.aborted) throw new Error('aborted');
+          if (planOutcome.status === 'replan') {
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
+            this.save();
+            continue;
+          }
+          if (planOutcome.status === 'escalated') {
+            this.emit('notice', { message: planOutcome.message });
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning and report the blocker and completed work clearly to the user.` }] });
+            this.save();
+            continue;
+          }
+          if (planOutcome.status === 'completed') {
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.' }] });
+            this.save();
+            continue;
+          }
+        }
         this.save();
       }
     } catch (err) {
@@ -1801,6 +1825,7 @@ class AgentSession {
         files: Array.isArray(u.input.files) ? u.input.files.map(String) : [],
         steps: rawSteps.map(stepText).filter(Boolean),
         rawSteps,
+        structuredDag: rawSteps.some((st) => st && typeof st === 'object'),
         risks: Array.isArray(u.input.risks) ? u.input.risks.map(String) : [],
         verification: String(u.input.verification || '').trim(),
         fileName: 'implementation_plan.md',
@@ -1825,6 +1850,14 @@ class AgentSession {
         plan.warning = `Plan fell back to sequential steps: ${reason}`;
       }
       if (tasks.length) {
+        const prevById = new Map((this.data.plan?.tasks || this.data.todos || []).map((t) => [t.id, t]));
+        for (const t of tasks) {
+          const prev = prevById.get(t.id);
+          if (prev?.status === 'completed') {
+            t.status = 'completed';
+            if (prev.evidence) t.evidence = prev.evidence;
+          }
+        }
         plan.tasks = tasks;
         this.data.todos = tasks.map((t) => ({ ...t }));
         this.emit('todos', { todos: this.data.todos });
