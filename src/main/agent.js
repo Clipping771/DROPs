@@ -767,7 +767,13 @@ class AgentSession {
       if (reqs.length) {
         this.data.requirements = mergeRequirements(this.data.requirements, reqs);
         if ((s.qaAgent === true || (s.qaAgent !== false && opts.mode === 'yolo')) && this.data.requirements.some((r) => !r.qa)) {
-          await this.writeQaChecks(/** @type {any} */ (reqs).doc, providers.criticModelFor(opts.model, s)).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+          const qaSel = providers.criticSelectionFor(opts.model, s);
+          if (qaSel.mode === 'unavailable') {
+            this.emit('notice', { message: 'QA checks written by the same model (no second model configured for independent QA).' });
+          } else if (qaSel.mode === 'same-family') {
+            this.emit('notice', { message: `QA checks written by same-family model (${qaSel.model}).` });
+          }
+          await this.writeQaChecks(/** @type {any} */ (reqs).doc, qaSel.model || opts.model).catch((e) => this.emit('notice', { message: `QA agent could not write checks: ${String(e.message || e).slice(0, 120)}` }));
         }
         this.emit('requirements', { requirements: this.data.requirements });
       }
@@ -1173,10 +1179,12 @@ class AgentSession {
               && (s.completionAudit === true || (s.completionAudit !== false && this.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)));
             if (auditEligible && !gateOn) {
               run.audits = (run.audits || 0) + 1;
-              const verdict = await this.auditCompletion(text, replyText, providers.criticModelFor(opts.model, s), signal);
+              const critic = providers.criticModelFor(opts.model, s);
+              const verdict = await this.auditCompletion(text, replyText, critic, signal);
               signal.throwIfAborted();
               if (verdict && verdict.done === false && verdict.remaining.length) {
-                msg = `[DROPs completion audit] An independent review of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
+                const reviewKind = critic === opts.model ? 'A self-review' : 'An independent review';
+                msg = `[DROPs completion audit] ${reviewKind} of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
                 this.emit('notice', { message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
                 this.autoLesson('Before the final answer, compare the finished work against every requirement in the task; partial work or placeholder pages are not done.', 'completion-audit');
               }

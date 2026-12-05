@@ -790,9 +790,14 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
   assert.equal(unavail.data.gateDecisions[0].verdict, 'unavailable');
   assert.ok(unavail.notices.some((n) => /Completion audit unavailable/i.test(n)));
 
-  // 5. crossModelGate: false -> does not record gateDecisions
-  const gateOff = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'], settingsOverride: { crossModelGate: false } });
+  // 5. crossModelGate: false -> does not record gateDecisions, and labels single-model audit as self-review
+  const gateOff = await makeRun({
+    criticResponses: ['{"done": false, "remaining": ["Add test"]}', '{"done": true, "remaining": []}'],
+    settingsOverride: { crossModelGate: false, hasAnthropic: false, hasGemini: false, fusionModels: ['claude-opus-5-5'] },
+  });
   assert.equal(gateOff.data.gateDecisions, undefined);
+  assert.match(JSON.stringify(gateOff.data.messages), /A self-review of the task/);
+  assert.doesNotMatch(JSON.stringify(gateOff.data.messages), /An independent review of the task/);
 
   // 6. No edits -> gate does not run
   const noEdits = await makeRun({ criticResponses: ['{"done": true, "remaining": []}'], withEdit: false });
