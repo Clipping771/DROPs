@@ -201,31 +201,63 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
 }
 
+const MAX_PLAN_TASKS = 40;
+const MAX_PLAN_DEPTH = 6;
+
 /** Turn a written implementation plan or a requirements list into an executable task graph. */
 function decomposePlan({ steps = [], requirements = [], verification = '' }) {
-  const ordered = steps.filter((step) => String(step).trim());
-  /** @type {{ id: string, content: string, status: string, dependsOn: string[], acceptance?: string }[]} */
-  const tasks = ordered.map((step, index) => ({
-    id: `step-${index + 1}`, content: String(step).trim(), status: 'pending',
-    dependsOn: index ? [`step-${index}`] : [],
-  }));
-  const dependencies = tasks.length ? [tasks.at(-1).id] : [];
+  const rawSteps = (Array.isArray(steps) ? steps : []).filter((step) => {
+    if (typeof step === 'string') return step.trim().length > 0;
+    return step && typeof step === 'object' && String(step.content ?? step.text ?? step.step ?? '').trim().length > 0;
+  });
+  const hasExplicitDeps = rawSteps.some((step) => step && typeof step === 'object' && Array.isArray(step.dependsOn));
+  /** @type {{ id: string, content: string, status: string, dependsOn: string[], acceptance?: string, files?: string[] }[]} */
+  const tasks = rawSteps.map((step, index) => {
+    if (typeof step === 'string') {
+      return {
+        id: `step-${index + 1}`,
+        content: step.trim(),
+        status: 'pending',
+        dependsOn: !hasExplicitDeps && index ? [`step-${index}`] : [],
+      };
+    }
+    const id = String(step.id || '').trim() || `step-${index + 1}`;
+    const content = String(step.content ?? step.text ?? step.step ?? '').trim();
+    const dependsOn = Array.isArray(step.dependsOn)
+      ? step.dependsOn.map((d) => String(d).trim()).filter(Boolean)
+      : (!hasExplicitDeps && index ? [String(rawSteps[index - 1]?.id || '').trim() || `step-${index}`] : []);
+    const task = { id, content, status: 'pending', dependsOn };
+    if (step.acceptance && String(step.acceptance).trim()) task.acceptance = String(step.acceptance).trim();
+    if (Array.isArray(step.files) && step.files.length) {
+      task.files = step.files.map((f) => String(f).trim().replace(/\\/g, '/')).filter(Boolean);
+    }
+    return task;
+  });
+
+  const dependedOn = new Set(tasks.flatMap((t) => t.dependsOn || []));
+  const leafIds = tasks.filter((t) => !dependedOn.has(t.id)).map((t) => t.id);
+  const reqDeps = leafIds.length ? leafIds : (tasks.length ? [tasks.at(-1).id] : []);
   for (const req of new Map(requirements.map((req) => [req.id, req])).values()) {
     tasks.push({
-      id: req.id, content: req.text, status: 'pending', dependsOn: dependencies,
+      id: req.id, content: req.text, status: 'pending', dependsOn: [...reqDeps],
       acceptance: `Run check_requirement for ${req.id}`,
     });
   }
-  if (verification && tasks.length) tasks.push({
-    id: 'verify-plan', content: 'Verify the combined result', status: 'pending',
-    dependsOn: tasks.map(({ id }) => id), acceptance: verification,
-  });
+  if (verification && tasks.length) {
+    tasks.push({
+      id: 'verify-plan', content: 'Verify the combined result', status: 'pending',
+      dependsOn: tasks.map(({ id }) => id), acceptance: verification,
+    });
+  }
   return tasks;
 }
 
 /** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */
-function plannedTodos(todos) {
-  if (!todos.some((item) => item.id || item.dependsOn?.length || item.acceptance)) return null;
+function plannedTodos(todos, opts = {}) {
+  if (!Array.isArray(todos) || !todos.some((item) => item.id || item.dependsOn?.length || item.acceptance)) return null;
+  if (todos.length > MAX_PLAN_TASKS) {
+    throw new Error(`Plan has ${todos.length} tasks, exceeding the maximum of ${MAX_PLAN_TASKS}. Split the work into smaller phases.`);
+  }
   const byId = new Map();
   for (const item of todos) {
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(item.id || '') || byId.has(item.id)) {
@@ -233,19 +265,32 @@ function plannedTodos(todos) {
     }
     byId.set(item.id, item);
   }
-  const complete = new Set();
+  const depths = new Map();
   const visiting = new Set();
   const visit = (id) => {
-    if (complete.has(id)) return;
+    if (depths.has(id)) return depths.get(id);
     if (visiting.has(id)) throw new Error(`Task dependencies contain a cycle at ${id}.`);
     const item = byId.get(id);
     if (!item) throw new Error(`Unknown task dependency: ${id}.`);
     visiting.add(id);
-    for (const dependency of item.dependsOn || []) visit(dependency);
+    let maxDepDepth = 0;
+    for (const dependency of item.dependsOn || []) {
+      const d = visit(dependency);
+      if (d > maxDepDepth) maxDepDepth = d;
+    }
     visiting.delete(id);
-    complete.add(id);
+    const depth = 1 + maxDepDepth;
+    depths.set(id, depth);
+    return depth;
   };
-  for (const id of byId.keys()) visit(id);
+  let maxDepth = 0;
+  for (const id of byId.keys()) {
+    const d = visit(id);
+    if (d > maxDepth) maxDepth = d;
+  }
+  if (!opts.allowDeepLinear && maxDepth > MAX_PLAN_DEPTH) {
+    throw new Error(`Plan dependency graph is ${maxDepth} levels deep, exceeding the maximum of ${MAX_PLAN_DEPTH} levels. Parallelize independent steps or split the work.`);
+  }
   const ready = [];
   for (const item of todos) {
     const unmet = (item.dependsOn || []).filter((id) => byId.get(id).status !== 'completed');

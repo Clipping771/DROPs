@@ -48,7 +48,7 @@ function modelSeesImages(model) {
 const {
   unprovenClaimNote, sourceFingerprint, verifiedCount, evidenceNudgeAllowed,
   specFacts, specRequirements, mergeRequirements,
-  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan,
+  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan, plannedTodos,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 const { responseStyle } = require('./chat-response');
@@ -1261,6 +1261,102 @@ class AgentSession {
     }
   }
 
+  /** Formats and persists implementation_plan.md for the active plan. */
+  writePlanMarkdown(plan) {
+    if (!plan) return;
+    const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
+    const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal || ''}`];
+    if (plan.warning) mdSections.push(`> **Warning:** ${plan.warning}`);
+    if (plan.rationale) mdSections.push(`## Why This Plan (Rationale & Trade-offs)\n${plan.rationale}`);
+    if (plan.goalAlignment) mdSections.push(`## Goal Alignment & Completeness Check\n${plan.goalAlignment}`);
+    if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
+    if (plan.files?.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
+    if (plan.steps?.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((st, i) => `${i + 1}. ${st}`).join('\n')}`);
+    if (tasks.length) {
+      mdSections.push('## Task Dependencies\n' + tasks.map((task) =>
+        `- [${task.status || 'pending'}] ${task.id}: ${task.content}`
+        + (task.dependsOn?.length ? ` (after ${task.dependsOn.join(', ')})` : '')
+        + (task.acceptance ? ` (verify with ${task.acceptance})` : '')
+        + (task.blocker ? ` — blocked: ${task.blocker}` : '')
+        + (task.evidence ? ` — evidence: ${String(task.evidence).slice(0, 120)}` : '')).join('\n'));
+    }
+    if (plan.risks?.length) mdSections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
+    if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
+    plan.markdown = mdSections.join('\n\n') + '\n';
+    try {
+      const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
+      fs.mkdirSync(planDir, { recursive: true });
+      const planPath = path.join(planDir, 'implementation_plan.md');
+      fs.writeFileSync(planPath, plan.markdown, 'utf8');
+      plan.filePath = planPath;
+    } catch { /* non-fatal in mocked/read-only environments */ }
+  }
+
+  /** Runs a task's acceptance check (verify-plan via verify.js, check_requirement, or shell command). */
+  async runTaskAcceptance(task, ctx, run) {
+    if (!task) return { passed: true, output: '' };
+    const acc = String(task.acceptance || '').trim();
+    if (task.id === 'verify-plan') {
+      try {
+        const verify = require('./verify');
+        const res = await verify.runBuildVerification(this.data.projectDir, {
+          files: [...(run?.editedFiles || [])],
+          sandbox: ctx?.sandbox || null,
+          signal: ctx?.signal,
+        });
+        if (res && Array.isArray(res.stages) && res.stages.length > 0) {
+          const summary = res.stages.map((st) => `${st.name}: ${st.failed === 0 ? 'pass' : `fail (${st.lastFailure || st.lastCode})`}`).join('; ');
+          task.evidence = summary.slice(0, 400);
+          return { passed: !!res.ok, output: summary };
+        }
+      } catch (e) {
+        if (!acc) {
+          const msg = String(e?.message || e);
+          task.evidence = msg.slice(0, 400);
+          return { passed: false, output: msg };
+        }
+      }
+    }
+    if (!acc) return { passed: true, output: 'No explicit acceptance check.' };
+    const reqMatch = acc.match(/^Run\s+check_requirement\s+for\s+([a-z0-9_-]+)$/i);
+    if (reqMatch) {
+      const reqId = reqMatch[1];
+      const req = (this.data.requirements || []).find((r) => r.id === reqId);
+      if (req?.status === 'verified') {
+        task.evidence = req.evidence || `Requirement ${reqId} verified`;
+        return { passed: true, output: task.evidence };
+      }
+      if (typeof this.runCheckRequirement === 'function') {
+        try {
+          const checkInput = req?.lastCheck ? { ...req.lastCheck, id: reqId } : { id: reqId };
+          const u = { id: `acc-${reqId}-${Date.now()}`, name: 'check_requirement', input: checkInput };
+          const meta = { name: 'check_requirement', input: checkInput, status: 'running', output: '' };
+          const res = await this.runCheckRequirement(u, meta, ctx, run);
+          const updated = (this.data.requirements || []).find((r) => r.id === reqId);
+          const passed = updated ? updated.status === 'verified' : !res?.is_error;
+          task.evidence = String(res?.content || meta.output || '').slice(0, 400);
+          return { passed, output: task.evidence };
+        } catch (e) {
+          const msg = String(e?.message || e);
+          task.evidence = msg.slice(0, 400);
+          return { passed: false, output: msg };
+        }
+      }
+    }
+    try {
+      const prep = await tools.prepare(ctx, 'shell', { command: acc });
+      const out = await prep.run();
+      const text = String(typeof out === 'string' ? out : (out?.text ?? out?.output ?? '')).trim();
+      const failed = !!(out?.isError || /\bexit code [1-9]\d*\b/i.test(text) || /^Command failed\b/i.test(text));
+      task.evidence = text.slice(0, 400) || 'Acceptance command passed';
+      return { passed: !failed, output: task.evidence };
+    } catch (e) {
+      const msg = String(e?.message || e);
+      task.evidence = msg.slice(0, 400);
+      return { passed: false, output: msg };
+    }
+  }
+
   /**
    * Commits a verified milestone checkpoint in autonomous mode, skipping secret files
    * and persisting progress/session state so multi-hour runs can resume safely.
@@ -1638,7 +1734,10 @@ class AgentSession {
     }
 
     // Loop guard: identical repeats and repeated failures on the same target.
-    const blocked = run.guard.check(u.name, u.input);
+    // Allow save_plan up to 2 repair attempts + 1 linear fallback without LoopGuard blocking.
+    const blocked = u.name === 'save_plan' && (run.planRepairAttempts || 0) <= 2
+      ? null
+      : run.guard.check(u.name, u.input);
     if (blocked) {
       this.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: 'blocked by loop guard' });
       this.emit('notice', { message: blocked.split(':')[0] + ': blocked a repeated failing approach.' });
@@ -1692,43 +1791,50 @@ class AgentSession {
       return { type: 'tool_result', tool_use_id: u.id, content: out };
     }
     if (u.name === 'save_plan') {
+      const rawSteps = Array.isArray(u.input.steps) ? u.input.steps : [];
+      const stepText = (s) => (typeof s === 'string' ? s : String(s?.content ?? s?.text ?? s?.step ?? '')).trim();
       const plan = {
         goal: String(u.input.goal || '').trim(),
         rationale: String(u.input.rationale || '').trim(),
         goalAlignment: String(u.input.goalAlignment || '').trim(),
         architecture: String(u.input.architecture || '').trim(),
         files: Array.isArray(u.input.files) ? u.input.files.map(String) : [],
-        steps: Array.isArray(u.input.steps) ? u.input.steps.map(String) : [],
+        steps: rawSteps.map(stepText).filter(Boolean),
+        rawSteps,
         risks: Array.isArray(u.input.risks) ? u.input.risks.map(String) : [],
         verification: String(u.input.verification || '').trim(),
         fileName: 'implementation_plan.md',
         updated: Date.now(),
       };
       const requirements = (this.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
-      const tasks = decomposePlan({ steps: plan.steps, requirements, verification: plan.verification });
-      if (tasks.length) plan.tasks = tasks;
-      const mdSections = [`# Implementation Plan\n\n## Goal\n${plan.goal}`];
-      if (plan.rationale) mdSections.push(`## Why This Plan (Rationale & Trade-offs)\n${plan.rationale}`);
-      if (plan.goalAlignment) mdSections.push(`## Goal Alignment & Completeness Check\n${plan.goalAlignment}`);
-      if (plan.architecture) mdSections.push(`## Architecture & Design\n${plan.architecture}`);
-      if (plan.files.length) mdSections.push(`## Target Files\n${plan.files.map((f) => `- \`${f}\``).join('\n')}`);
-      if (plan.steps.length) mdSections.push(`## Implementation Steps\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`);
-      if (tasks.length) mdSections.push('## Task Dependencies\n' + tasks.map((task) =>
-        `- ${task.id}: ${task.content}${task.dependsOn.length ? ` (after ${task.dependsOn.join(', ')})` : ''}${task.acceptance ? ` (verify with ${task.acceptance})` : ''}`).join('\n'));
-      if (plan.risks.length) mdSections.push(`## Risks & Edge Cases\n${plan.risks.map((r) => `- ${r}`).join('\n')}`);
-      if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
-      plan.markdown = mdSections.join('\n\n') + '\n';
+      let tasks = decomposePlan({ steps: rawSteps, requirements, verification: plan.verification });
       try {
-        const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
-        fs.mkdirSync(planDir, { recursive: true });
-        const planPath = path.join(planDir, 'implementation_plan.md');
-        fs.writeFileSync(planPath, plan.markdown, 'utf8');
-        plan.filePath = planPath;
-      } catch { /* non-fatal in mocked/read-only environments */ }
+        plannedTodos(tasks);
+        run.planRepairAttempts = 0;
+      } catch (err) {
+        const reason = String(err?.message || err);
+        run.planRepairAttempts = (run.planRepairAttempts || 0) + 1;
+        if (run.planRepairAttempts <= 2) {
+          this.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary: 'invalid plan' });
+          return fail(`Invalid task plan: ${reason} Repair the plan and call save_plan again (attempt ${run.planRepairAttempts}/2).`);
+        }
+        run.planRepairAttempts = 0;
+        const linearSteps = plan.steps.slice(0, 40);
+        tasks = decomposePlan({ steps: linearSteps, requirements: requirements.slice(0, Math.max(0, 40 - linearSteps.length - 1)), verification: plan.verification });
+        plannedTodos(tasks, { allowDeepLinear: true });
+        plan.warning = `Plan fell back to sequential steps: ${reason}`;
+      }
+      if (tasks.length) {
+        plan.tasks = tasks;
+        this.data.todos = tasks.map((t) => ({ ...t }));
+        this.emit('todos', { todos: this.data.todos });
+      }
+      this.writePlanMarkdown(plan);
       this.data.plan = plan;
       this.save();
       this.emit('plan-updated', { plan });
-      const out = `Plan saved to implementation_plan.md (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}). It will stay pinned in your context.`;
+      const warnNote = plan.warning ? ` Warning: ${plan.warning}` : '';
+      const out = `Plan saved to implementation_plan.md (${plan.steps.length} steps${plan.files.length ? `, ${plan.files.length} files` : ''}).${warnNote} It will stay pinned in your context.`;
       meta.summary = plan.goal.slice(0, 60); meta.status = 'done'; meta.output = out;
       this.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary: meta.summary });
       this.emit('tool-end', { id: u.id, ok: true, output: out });

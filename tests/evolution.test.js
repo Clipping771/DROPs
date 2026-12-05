@@ -409,3 +409,115 @@ test('Step 3: AgentSession preserves QA delegation methods after agent-qa.js ext
     assert.equal(typeof AgentSession.prototype[fn], 'function', `AgentSession.${fn} missing`);
   }
 });
+
+test('Phase 1: decomposePlan builds real DAGs, plannedTodos enforces caps, and save_plan repairs or falls back with warning', async () => {
+  const { decomposePlan, plannedTodos } = require('../src/main/agent-evidence');
+
+  // 1. Real DAG with parallel branches and leaf-linked requirements
+  const dagTasks = decomposePlan({
+    steps: [
+      { id: 'api', content: 'Build API route', dependsOn: [], acceptance: 'node -e "process.exit(0)"', files: ['src/api.js'] },
+      { id: 'ui', content: 'Build UI view', dependsOn: [], acceptance: 'node -e "process.exit(0)"', files: ['src/ui.js'] },
+      { id: 'wire', content: 'Wire UI to API', dependsOn: ['api', 'ui'], acceptance: 'npm test', files: ['src/app.js'] },
+    ],
+    requirements: [{ id: 'FR-1', text: 'End-to-end flow works' }],
+    verification: 'npm test',
+  });
+  assert.deepEqual(dagTasks.map(({ id, dependsOn }) => [id, dependsOn]), [
+    ['api', []],
+    ['ui', []],
+    ['wire', ['api', 'ui']],
+    ['FR-1', ['wire']],
+    ['verify-plan', ['api', 'ui', 'wire', 'FR-1']],
+  ]);
+  assert.deepEqual(plannedTodos(dagTasks), ['api', 'ui']);
+  assert.deepEqual(dagTasks[0].files, ['src/api.js']);
+
+  // 2. Cap enforcement: > 40 tasks and > 6 levels deep
+  const tooMany = Array.from({ length: 41 }, (_, i) => ({ id: `t-${i}`, content: `Task ${i}`, status: 'pending', dependsOn: [] }));
+  assert.throws(() => plannedTodos(tooMany), /maximum of 40/);
+
+  const tooDeep = Array.from({ length: 7 }, (_, i) => ({
+    id: `d-${i}`, content: `Depth ${i}`, status: 'pending', dependsOn: i ? [`d-${i - 1}`] : [],
+  }));
+  assert.throws(() => plannedTodos(tooDeep), /maximum of 6 levels/);
+
+  // 3. save_plan 2-attempt repair loop -> linear fallback with warning on 3rd failure
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-repair-'));
+  const originalCall = providers.callModel;
+  let turn = 0;
+  providers.callModel = async () => {
+    turn++;
+    if (turn <= 3) {
+      return {
+        content: [{
+          type: 'tool_use',
+          id: `plan-${turn}`,
+          name: 'save_plan',
+          input: {
+            goal: 'Test repair',
+            files: ['a.js'],
+            steps: [
+              { id: 'a', content: 'Step A', dependsOn: ['b'] },
+              { id: 'b', content: 'Step B', dependsOn: ['a'] },
+            ],
+            verification: 'node -e "process.exit(0)"',
+          },
+        }],
+        model: 'claude-haiku-5-5',
+        stop_reason: 'tool_use',
+        usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'Plan saved.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'plan' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => 'test-key', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Create a plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'plan' });
+    assert.ok(data.plan, 'plan should be saved after fallback');
+    assert.match(data.plan.warning || '', /Plan fell back to sequential steps:.*cycle/);
+    assert.equal(data.plan.tasks[0].id, 'step-1');
+    assert.deepEqual(data.plan.tasks[1].dependsOn, ['step-1']);
+    assert.equal(data.todos.length, data.plan.tasks.length);
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verify.js', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-acc-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+    name: 'acc-test',
+    scripts: { test: 'node -e "console.log(\'all good\')"' },
+  }));
+  const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    const ctx = { root: dir, signal: new AbortController().signal, procs: new Map() };
+    const passTask = { id: 't1', acceptance: 'node -e "console.log(\'ok\')"' };
+    const passRes = await agent.runTaskAcceptance(passTask, ctx, { editedFiles: new Set() });
+    assert.equal(passRes.passed, true);
+    assert.match(passTask.evidence, /ok/);
+
+    const failTask = { id: 't2', acceptance: 'node -e "process.exit(1)"' };
+    const failRes = await agent.runTaskAcceptance(failTask, ctx, { editedFiles: new Set() });
+    assert.equal(failRes.passed, false);
+
+    const verifyTask = { id: 'verify-plan', acceptance: 'npm test' };
+    const verifyRes = await agent.runTaskAcceptance(verifyTask, ctx, { editedFiles: new Set() });
+    assert.equal(verifyRes.passed, true);
+    assert.ok(verifyTask.evidence);
+  } finally {
+    await agent.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

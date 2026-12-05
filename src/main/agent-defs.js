@@ -147,7 +147,26 @@ const SAVE_PLAN_DEF = {
       goalAlignment: { type: 'string', description: 'Completeness & goal-coverage analysis: map each user requirement/goal to the planned steps and files, confirming whether the plan fully meets all goals and noting any assumptions or out-of-scope items' },
       architecture: { type: 'string', description: 'Concrete architecture: data/DB schema, API endpoints/contracts, state & auth flow, module boundaries, and dependency/impact analysis' },
       files: { type: 'array', items: { type: 'string' }, description: 'Exact relative file paths to create or modify' },
-      steps: { type: 'array', items: { type: 'string' }, description: 'Detailed ordered steps naming exact files, functions/components, schemas, and edge-case handling (never vague 3-word bullets)' },
+      steps: {
+        type: 'array',
+        items: {
+          oneOf: [
+            { type: 'string' },
+            {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Stable task ID (1-40 chars: letters, digits, underscores, hyphens)' },
+                content: { type: 'string', description: 'Detailed step description naming exact files, functions, and edge cases' },
+                dependsOn: { type: 'array', items: { type: 'string' }, description: 'IDs of prerequisite steps that must complete before this step' },
+                acceptance: { type: 'string', description: 'Shell command or "Run check_requirement for <id>" that proves this step done' },
+                files: { type: 'array', items: { type: 'string' }, description: 'Relative file paths this step will create or modify' },
+              },
+              required: ['content'],
+            },
+          ],
+        },
+        description: 'Ordered or dependency-aware steps (strings or objects with id, content, dependsOn, acceptance, files) naming exact files, functions/components, schemas, and edge-case handling',
+      },
       risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, security/concurrency/regression risks, and concrete mitigations' },
       verification: { type: 'string', description: 'Exact test/lint/typecheck commands, API assertions, and browser UI flows to verify everything works' },
     },
