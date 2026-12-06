@@ -1082,10 +1082,16 @@ function createInlineReply(prompt, images, streaming = true) {
   const waiting = h('div', 'reply-typing');
   waiting.setAttribute('role', 'status');
   waiting.setAttribute('aria-label', 'DROPs is preparing a reply');
-  const dots = h('span', 'reply-typing-dots');
-  dots.setAttribute('aria-hidden', 'true');
-  dots.append(h('span'), h('span'), h('span'));
-  waiting.appendChild(dots);
+  const orb = window.DROPsUI?.DropletOrb
+    ? window.DROPsUI.DropletOrb({ size: 'mini', state: 'working' })
+    : (() => {
+      const o = h('span', 'reply-typing-orb');
+      o.innerHTML = '<span class="rto-ring"></span><span class="rto-core"></span>';
+      return o;
+    })();
+  orb.setAttribute('aria-hidden', 'true');
+  const lbl = h('span', 'reply-typing-label', 'Thinking');
+  waiting.append(orb, lbl);
   wrap.append(md, waiting);
   return { wrap, md, text: '', prompt, images, tag: null };
 }
