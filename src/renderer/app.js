@@ -3396,7 +3396,10 @@ function currentOpts() { return { model: $('#modelSel').value, effort: $('#effor
 function persistOpts() {
   const v = currentView(); const o = currentOpts();
   syncPills();
-  if (v) { Object.assign(v.data, o); api.setSessionOptions(v.id, o); }
+  if (v) {
+    if (v.lastModelRequest && v.lastModelRequest.model !== o.model) v.lastModelRequest = null;
+    Object.assign(v.data, o); api.setSessionOptions(v.id, o);
+  }
   Object.assign(S.settings, { defaultModel: o.model, effort: o.effort, mode: o.mode });
   api.setSettings({ defaultModel: o.model, effort: o.effort, mode: o.mode });
   Panels.renderStatus();

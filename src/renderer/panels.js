@@ -3055,7 +3055,15 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
                   : hasMsgs
                     ? 'Done'
                     : 'Idle';
-        const displayed = requests.length ? requests : !working && !waiting && v.lastModelRequest ? [v.lastModelRequest] : [];
+        const matchingLast = v.lastModelRequest && (!v.data?.model || v.lastModelRequest.model === v.data.model || v.data.model === 'auto' || v.data.model === 'fusion')
+          ? v.lastModelRequest : null;
+        const displayed = requests.length
+          ? requests
+          : !waiting && matchingLast
+            ? [matchingLast]
+            : !waiting && v.data?.model
+              ? [{ model: v.data.model, activity: 'Selected', phase: 'ended', completed: true }]
+              : [];
         const modelName = ({ model, reportedModel }) => {
           if (!reportedModel || model === reportedModel || model.slice(model.indexOf(':') + 1) === reportedModel) return model;
           return model.includes(':') && !reportedModel.startsWith(model.slice(0, model.indexOf(':') + 1))
