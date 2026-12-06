@@ -1920,7 +1920,14 @@ function onEvent(ev) {
     }
     case 'permission': showPermission(v, ev); break;
     case 'question': showQuestion(v, ev); break;
-    case 'todos': v.data.todos = ev.todos; renderTaskCard(v); if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
+    case 'todos': {
+      const follows = (v.data.todos || []).some(isUserFollowUp) || ev.todos.some(isUserFollowUp);
+      v.data.todos = ev.todos;
+      renderTaskCard(v);
+      if (follows && v.data.plan) renderPlanArtifact(v, v.data.plan);
+      if (cur) { Panels.renderPlan(); renderMissionBar(v); }
+      break;
+    }
     case 'plan-updated': {
       v.data.plan = ev.plan;
       renderPlanArtifact(v, ev.plan);
@@ -2025,6 +2032,7 @@ function onEvent(ev) {
       }
       break;
     case 'notice': {
+      if (ev.planBlocked) break;
       const msg = String(ev.message || '');
       if (/^(Verification guard|Completion guard|Evidence check|Completion audit|Cross-file guard|Web contract guard|UI check|Loop guard|Debugging|Milestone checkpoint|Milestone commit):|^The same check failed twice:|^A tool call arrived malformed|^Output limit reached|^Context compaction failed/i.test(msg)) break;
       const key = /(?:switching to|falling back to)\s+\S+/i.test(msg)
@@ -2046,7 +2054,7 @@ function onEvent(ev) {
     }
     case 'model-switched': v.data.model = ev.model; if (cur) { $('#modelSel').value = ev.model; syncPills(); } toast(`Switched to ${ev.model}`); break;
     case 'steer-queued': {
-      if (!ev.taskId) break;
+      if (!ev.taskId || ev.quiet) break;
       const existing = v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.taskId)}"]`);
       const tag = existing?.querySelector('.tag') || $('.msg-user:not([data-task]) .tag.steer:not(.done)', v.el);
       if (tag && !tag.classList.contains('done')) {
@@ -2229,7 +2237,16 @@ function onEvent(ev) {
         if (!ev.aborted && S.bitPending?.project === S.project && S.bitPending?.sessionId === v.id && !S.bit?.installed) {
           Panels.activateOrCheckBit?.({ fromArmed: true });
         }
-        if (!ev.aborted) notifyDesktop('DROPs', `${v.data.title} — finished`, v.id, true);
+        if (!ev.aborted) {
+          const answer = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer') && element.textContent.trim()).at(-1);
+          const bn = S.settings.uiLanguage === 'bn';
+          const status = v.lastError
+            ? (bn ? 'কাজটি শেষ করতে পারেনি।' : 'The task ended with an error.')
+            : ev.emptyResponse
+              ? (bn ? 'কোনো উত্তর পাওয়া যায়নি।' : 'No reply was received.')
+              : (bn ? 'DROPs উত্তর দিয়েছে।' : 'DROPs responded.');
+          notifyDesktop(v.data.title, v.lastError ? status : answer?.textContent.trim() || status, v.id, true, true);
+        }
       }
       Panels.markSession(v);
       Panels.renderSessions();
@@ -2428,6 +2445,10 @@ function renderToc(v) {
   }
 }
 
+function isUserFollowUp(task) {
+  return String(task.id || '').startsWith('follow-up-');
+}
+
 function planToMarkdown(plan) {
   if (plan?.markdown) return plan.markdown;
   const sections = [`# Implementation Plan\n\n## Goal\n${plan?.goal || ''}`];
@@ -2471,7 +2492,9 @@ function openPlanModal(v, plan) {
   `;
   $('.pm-title', modal).textContent = fileName;
   $('.pm-sub', modal).textContent = `Implementation Plan · ${metaText}`;
-  const mdText = planToMarkdown(plan);
+  const follows = (v.data.todos || []).filter(isUserFollowUp);
+  const mdText = planToMarkdown(plan) + (follows.length
+    ? '\n## Follow-up work\n\n' + follows.map((task) => `- [${task.status === 'completed' ? 'x' : ' '}] ${task.content}`).join('\n') : '');
   renderMd($('.plan-modal-body', modal), mdText, true, v.data.projectDir);
 
   ov.appendChild(modal);
@@ -2521,7 +2544,9 @@ function openPlanModal(v, plan) {
 
 function renderPlanArtifact(v, plan) {
   if (!plan?.goal) return;
-  const tasks = Array.isArray(plan.tasks) && plan.tasks.length ? plan.tasks : (v.data.todos || []);
+  const todos = v.data.todos || [];
+  const tasks = Array.isArray(plan.tasks) && plan.tasks.length
+    ? [...plan.tasks, ...todos.filter(isUserFollowUp)] : todos;
   const done = tasks.filter((t) => t.status === 'completed').length;
   const inProg = tasks.some((t) => t.status === 'in_progress');
   const blocked = tasks.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
@@ -2908,8 +2933,8 @@ function renderApprovalDock() {
   for (const it of items) dock.appendChild(it.el);
 }
 
-function notifyDesktop(title, body, sessionId = null, silent = false) {
-  return api.showNotification(title, body, sessionId, silent).catch(() => {});
+function notifyDesktop(title, body, sessionId = null, silent = false, replyable = false) {
+  return api.showNotification(title, body, sessionId, silent, replyable).catch(() => {});
 }
 
 function pushPendingPrompt(v, item) {
@@ -3601,10 +3626,10 @@ function updateComposer() {
   const sendKey = !busy && sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
   const shortcuts = $('#busyChatShortcuts');
   const dict = window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en || {};
-  const hint = dict.busyHint || 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer';
+  const hint = dict.busyHint || 'Enter send · Ctrl+Enter queue · Alt+Enter steer';
   shortcuts.hidden = !busy;
   if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
-  $('#sendBtn').title = busy ? `${dict.replyNow || 'Reply now'} (Enter)` : `${dict.send || 'Send'} (${sendKey})`;
+  $('#sendBtn').title = `${dict.send || 'Send'} (${sendKey})`;
   $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
   $('#input').placeholder = askPh;
@@ -3759,7 +3784,7 @@ async function renderQueue() {
   const bar = $('#queueBar'); const v = currentView();
   if (!bar) return;
   const my = ++queueSeq;
-  const items = v && api.taskQueued ? await api.taskQueued(v.id).catch(() => []) : [];
+  const items = v && api.taskQueued ? (await api.taskQueued(v.id).catch(() => [])).filter((item) => !item.quiet) : [];
   if (my !== queueSeq) return;
   bar.innerHTML = '';
   bar.hidden = !items.length;
@@ -4140,6 +4165,9 @@ async function doSend(v, text, images, action = 'inline') {
   }
   renderMissionBar(v);
   const isRunning = v.busy;
+  const automaticAction = isRunning && action === 'inline' ? window.MidRunIntent.midRunAction(text) : action;
+  const quiet = automaticAction !== action;
+  action = automaticAction;
   const isInline = isRunning && action === 'inline';
   const isSplit = isRunning && action === 'split';
   if (!isRunning) { S.userInspLock = false; v._autoOpenedBrowser = false; }
@@ -4180,7 +4208,7 @@ async function doSend(v, text, images, action = 'inline') {
     return;
   }
   let tagText = null;
-  if (isRunning) {
+  if (isRunning && !quiet) {
     tagText = action === 'steer' ? 'Waiting for the next agent step' : 'Queued — runs after current task';
   }
   const u = appendUser(v, text, null, images, tagText);
@@ -4203,7 +4231,7 @@ async function doSend(v, text, images, action = 'inline') {
   Object.assign(v.data, opts);
   const message = { role: 'user', content: text };
   if (!isRunning) v.data.messages.push(message);
-  const r = await api.send(v.id, text, opts, images, { action: isRunning ? action : 'queue' })
+  const r = await api.send(v.id, text, opts, images, { action: isRunning ? action : 'queue', quiet })
     .catch((err) => ({ error: err?.message || 'DROPs could not send the message.' }));
   if (r?.queued) {
     if (r.task?.task_id) {
@@ -4211,9 +4239,9 @@ async function doSend(v, text, images, action = 'inline') {
       // Like Claude Code: a queued message can still be sent now, to the running agent.
       const now = h('button', 'btn ghost sm send-now'); now.innerHTML = icon('arrowUp', 'xs') + 'Send now';
       now.onclick = async () => { now.disabled = true; const x = await api.taskRunNow(r.task.task_id); if (x?.error) { toast(x.error); now.disabled = false; } else now.remove(); };
-      u.appendChild(now);
+      if (!quiet) u.appendChild(now);
     }
-    toast(`Message queued (#${r.position})`);
+    if (!quiet) toast(`Message queued (#${r.position})`);
     Panels.renderTasks?.();
   } else if (r?.steered) {
     if (r.task?.task_id) {

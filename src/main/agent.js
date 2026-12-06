@@ -9,6 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const brand = require('./brand');
 const { resolveSessionTitle } = require('./session-title');
+const { isWorkRequest } = require('../shared/mid-run-intent');
 const os = require('os');
 const tools = require('./tools');
 const providers = require('./providers');
@@ -49,10 +50,11 @@ function modelSeesImages(model) {
 const {
   unprovenClaimNote, sourceFingerprint, verifiedCount, evidenceNudgeAllowed,
   specFacts, specRequirements, mergeRequirements,
-  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan, plannedTodos,
+  CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, keepUserFollowUps, recordVerification, decomposePlan, plannedTodos,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 const { responseStyle, inlineConversationContext } = require('./chat-response');
+const { drivePlanExecution, isPlanContinuation } = require('./planner');
 
 const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app closed or the request failed).';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
@@ -506,6 +508,7 @@ class AgentSession {
 - Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
 - Review every [User steering] message added during this turn. Answer its questions explicitly and account for every requested change before finishing. If anything is blocked, say which request and why.
 - When steering supplies a correction or extra context, apply it and continue with the next tool step. Save the task recap for the end. Acknowledge mid-run changes briefly only if it helps the user follow the change in direction.
+- Work requests reported during a turn are listed with a follow-up ID in the task list. Preserve that ID when using todo_write. Reproduce reported UI issues, make the change, and verify the same interaction before marking a follow-up completed. Keep any blocked follow-up visible with its actual reason.
 - Treat new style, theme, or layout direction as an amendment to the active brief. Keep the existing subject, content, and compatible requirements unless the user asks to replace them. In an editing mode, apply the direction to the project and verify it before summarizing. Ask a clarifying question only when the missing answer blocks meaningful progress.
 - Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
@@ -604,11 +607,24 @@ class AgentSession {
   }
 
   // ---------- steering ----------
-  steer(text, images = [], taskId = null) {
+  steer(text, images = [], taskId = null, quiet = false) {
     if (!this.busy) return false;
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
     const said = String(text || '').trim();
+    if (isWorkRequest(said)) {
+      const content = shell.redact(said).text.replace(/\s+/g, ' ').slice(0, 200);
+      const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&
+        task.content === content && (task.status === 'pending' || task.status === 'in_progress'));
+      const id = existing?.id || `follow-up-${require('node:crypto').randomUUID().slice(0, 12)}`;
+      if (!existing) {
+        this.updateTodos([...(this.data.todos || []), { id, content, status: 'pending' }]);
+      }
+      if (this._activeRunState) {
+        (this._activeRunState.followUpIds ||= new Set()).add(id);
+        this._activeRunState.followUpNudged = false;
+      }
+    }
     if (said && this.pending.size === 1) {
       for (const reqId of [...this.pending.keys()]) {
         const isQuestion = /:ask$/.test(reqId);
@@ -616,13 +632,13 @@ class AgentSession {
           this.emit('permission-expired', { reqId, toolId: reqId.replace(/:(perm|ask)$/, '') });
         }
       }
-      this.emit('steer-queued', { text, taskId });
+      this.emit('steer-queued', { text, taskId, quiet });
       this.emit('steer-delivered', { count: 1, taskIds: [taskId] });
       if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });
       return true;
     }
     this.steerQueue.push({ text, images, taskId });
-    this.emit('steer-queued', { text, taskId });
+    this.emit('steer-queued', { text, taskId, quiet });
     return true;
   }
   takeSteering() {
@@ -937,17 +953,16 @@ class AgentSession {
       for (;;) {
         if (signal.aborted) throw new Error('aborted');
         run.steps++;
-        if (run.steps === 1 && !run.planDrivenOnEntry && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && !this.isSpecLocked()
-          && this.data.plan?.structuredDag && this.data.plan?.tasks?.some((t) => t.status === 'pending')) {
-          run.planDrivenOnEntry = true;
-          const planOutcome = await require('./planner').drivePlanExecution(this, { ctx, opts, run });
+        if (run.steps === 1 && isPlanContinuation(text) && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode) && !this.isSpecLocked()
+          && this.data.plan?.structuredDag && this.data.plan?.tasks?.some((task) => task.status !== 'completed')) {
+          const planOutcome = await drivePlanExecution(this, { ctx, opts, run });
           if (signal.aborted) throw new Error('aborted');
           if (planOutcome.status === 'replan') {
             this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
             this.save();
           } else if (planOutcome.status === 'escalated') {
-            this.emit('notice', { message: planOutcome.message });
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning and report the blocker and completed work clearly to the user.` }] });
+            this.emit('notice', { message: planOutcome.message, planBlocked: true });
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.` }] });
             this.save();
           } else if (planOutcome.status === 'completed') {
             this.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.' }] });
@@ -1085,6 +1100,16 @@ class AgentSession {
         if (!uses.length) {
           // Steering that arrived while the model was writing its final answer.
           if (this.steerQueue.length) continue;
+          if (run.followUpNudged === false) {
+            const open = (this.data.todos || []).filter((task) => run.followUpIds?.has(task.id) &&
+              (task.status === 'pending' || task.status === 'in_progress'));
+            if (open.length) {
+              run.followUpNudged = true;
+              this.data.messages.push({ role: 'user', content: [{ type: 'text',
+                text: `[DROPs] User follow-ups still open: ${open.map(({ id, content }) => `${id} · ${content}`).join('; ')}. Address them now. Update their existing IDs through todo_write after you verify the work, or record a real blocker and explain it briefly to the user.` }] });
+              continue;
+            }
+          }
           // Verification guard: only a real check after the last edit counts, and it must pass.
           if (s.evidenceCheck !== false && run.edited && (this.data.requirements || []).length && !isPlanMode(this.data.mode) && !isReviewMode(this.data.mode)) {
             await this.reverifyStale(ctx, run).catch(() => 0);
@@ -1365,7 +1390,7 @@ class AgentSession {
           && this.data.plan?.tasks?.some((t) => t.status === 'pending')
           && uses.some((use) => use.name === 'save_plan' && results.some((result) => result.tool_use_id === use.id && !result.is_error));
         if (savedExecutablePlan && !this.steerQueue.length) {
-          const planOutcome = await require('./planner').drivePlanExecution(this, { ctx, opts, run });
+          const planOutcome = await drivePlanExecution(this, { ctx, opts, run });
           if (signal.aborted) throw new Error('aborted');
           if (planOutcome.status === 'replan') {
             this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
@@ -1373,8 +1398,8 @@ class AgentSession {
             continue;
           }
           if (planOutcome.status === 'escalated') {
-            this.emit('notice', { message: planOutcome.message });
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning and report the blocker and completed work clearly to the user.` }] });
+            this.emit('notice', { message: planOutcome.message, planBlocked: true });
+            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.` }] });
             this.save();
             continue;
           }
@@ -1711,6 +1736,12 @@ class AgentSession {
     }
   }
 
+  updateTodos(todos) {
+    this.data.todos = keepUserFollowUps(this.data.todos, todos);
+    this.emit('todos', { todos: this.data.todos });
+    this.save();
+  }
+
   makeCtx(turn, signal) {
     return {
       root: this.data.projectDir,
@@ -1721,7 +1752,7 @@ class AgentSession {
       bitGuardrails: !!this.data.bitGuardrails,
       readFiles: this.readFiles,
       procs: this.procs,
-      onTodos: (todos) => { this.data.todos = todos; this.emit('todos', { todos }); },
+      onTodos: (todos) => this.updateTodos(todos),
       snapshot: async (abs) => {
         if (abs in turn.files) return;
         turn.files[abs] = await fsp.readFile(abs, 'utf8').catch(() => null);
@@ -2047,8 +2078,7 @@ class AgentSession {
           }
         }
         plan.tasks = tasks;
-        this.data.todos = tasks.map((t) => ({ ...t }));
-        this.emit('todos', { todos: this.data.todos });
+        this.updateTodos(tasks.map((t) => ({ ...t })));
       }
       this.writePlanMarkdown(plan);
       this.data.plan = plan;

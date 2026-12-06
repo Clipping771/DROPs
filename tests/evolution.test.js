@@ -654,11 +654,25 @@ test('Phase 2: failing task retries once, never marks completed, triggers re-pla
     assert.equal(bad.status, 'blocked');
     assert.notEqual(bad.status, 'completed');
     assert.ok(workerCalls >= 4, `Expected ok-step + retried bad-step worker calls, got ${workerCalls}`);
-    assert.ok(notices.some((m) => /Plan blocked at "bad-step"/.test(m)), 'Expected escalation notice');
+    assert.ok(notices.some((m) => /Plan paused at “Always fails 3”/.test(m)), 'Expected a notice naming the blocked task');
   } finally {
     await agent.dispose();
     providers.callModel = originalCall;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a saved blocked plan names the unfinished step and its recorded reason', async () => {
+  const { drivePlanExecution } = require('../src/main/planner');
+  const blocked = { id: 'step2', content: 'Run the project tests', status: 'blocked', blocker: 'Docker is unavailable.' };
+  const pending = { id: 'step3', content: 'Publish the result', status: 'pending', dependsOn: ['step2'] };
+  for (const tasks of [[blocked], [blocked, pending]]) {
+    const outcome = await drivePlanExecution({ data: { plan: { tasks } } }, { ctx: {}, opts: {}, run: {} });
+    assert.equal(outcome.status, 'escalated');
+    assert.match(outcome.message, /Run the project tests/);
+    assert.match(outcome.message, /Docker is unavailable/);
+    assert.doesNotMatch(outcome.message, /step2/);
+    assert.equal(outcome.message.includes('1 more step is still waiting.'), tasks.length === 2);
   }
 });
 
@@ -810,6 +824,9 @@ test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG schedule
       goal: data.plan.goal, architecture: '', files: [], steps: [], verification: '', tasks: data.plan.tasks,
     })).digest('hex');
     data.mode = 'code';
+    await agent.send('What did the previous check find?', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
+    assert.equal(workerCalls, 0, 'a new question must not start saved plan workers');
+    assert.equal(data.todos[0].status, 'pending');
     await agent.send('Proceed with the approved plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
     assert.equal(workerCalls, 1);
     assert.equal(data.todos[0].status, 'completed');

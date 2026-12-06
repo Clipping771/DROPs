@@ -11,7 +11,7 @@ const UI_STRINGS = {
     paletteHint: 'Search or run a command',
     askPlaceholder: 'Message DROPs…',
     hint: '@ mention files · / commands · Shift+Enter new line',
-    busyHint: 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer',
+    busyHint: 'Enter send · Ctrl+Enter queue · Alt+Enter steer',
     replyNow: 'Reply now', send: 'Send', queueMessage: 'Queue', steerMessage: 'Steer',
     plusBtnLabel: 'Add context or command',
     plusAttach: 'Attach file',
@@ -39,7 +39,7 @@ const UI_STRINGS = {
     paletteHint: 'কমান্ড খুঁজুন বা চালান',
     askPlaceholder: 'DROPs-কে মেসেজ লিখুন…',
     hint: '@ ফাইল মেনশন · / কমান্ড · Shift+Enter নতুন লাইন',
-    busyHint: 'Enter এখনই উত্তর · Ctrl+Enter পরে পাঠান · Alt+Enter দিকনির্দেশ দিন',
+    busyHint: 'Enter পাঠান · Ctrl+Enter পরে পাঠান · Alt+Enter দিকনির্দেশ দিন',
     replyNow: 'এখনই উত্তর', send: 'পাঠান', queueMessage: 'পরে পাঠান', steerMessage: 'দিকনির্দেশ দিন',
     plusBtnLabel: 'ফাইল, মেনশন বা কমান্ড যোগ করুন',
     plusAttach: 'ফাইল সংযুক্ত করুন',
@@ -63,7 +63,7 @@ const UI_STRINGS = {
 // Column order is shared by the workspace chrome labels below.
 const UI_LOCALES = ["hi", "ur", "ar", "es", "fr", "de", "pt", "zh", "ja", "id"];
 const UI_LABELS = {
-  busyHint: ['Enter अभी जवाब · Ctrl+Enter कतार · Alt+Enter दिशा दें', 'Enter ابھی جواب · Ctrl+Enter قطار · Alt+Enter رہنمائی', 'Enter رد الآن · Ctrl+Enter أضف إلى القائمة · Alt+Enter وجّه المهمة', 'Enter responder · Ctrl+Enter encolar · Alt+Enter guiar', 'Entrée répondre · Ctrl+Entrée mettre en file · Alt+Entrée orienter', 'Enter antworten · Strg+Enter einreihen · Alt+Enter lenken', 'Enter responder · Ctrl+Enter enfileirar · Alt+Enter orientar', 'Enter 立即回复 · Ctrl+Enter 排队 · Alt+Enter 引导', 'Enter 今すぐ返信 · Ctrl+Enter キュー · Alt+Enter 指示', 'Enter balas sekarang · Ctrl+Enter antrekan · Alt+Enter arahkan'],
+  busyHint: ['Enter भेजें · Ctrl+Enter कतार · Alt+Enter दिशा दें', 'Enter بھیجیں · Ctrl+Enter قطار · Alt+Enter رہنمائی', 'Enter أرسل · Ctrl+Enter أضف إلى القائمة · Alt+Enter وجّه المهمة', 'Enter enviar · Ctrl+Enter encolar · Alt+Enter guiar', 'Entrée envoyer · Ctrl+Entrée mettre en file · Alt+Entrée orienter', 'Enter senden · Strg+Enter einreihen · Alt+Enter lenken', 'Enter enviar · Ctrl+Enter enfileirar · Alt+Enter orientar', 'Enter 发送 · Ctrl+Enter 排队 · Alt+Enter 引导', 'Enter 送信 · Ctrl+Enter キュー · Alt+Enter 指示', 'Enter kirim · Ctrl+Enter antrekan · Alt+Enter arahkan'],
   replyNow: ['अभी जवाब', 'ابھی جواب', 'رد الآن', 'Responder ahora', 'Répondre maintenant', 'Jetzt antworten', 'Responder agora', '立即回复', '今すぐ返信', 'Balas sekarang'],
   send: ['भेजें', 'بھیجیں', 'إرسال', 'Enviar', 'Envoyer', 'Senden', 'Enviar', '发送', '送信', 'Kirim'],
   queueMessage: ['कतार', 'قطار', 'أضف إلى القائمة', 'Encolar', 'Mettre en file', 'Einreihen', 'Enfileirar', '排队', 'キュー', 'Antrekan'],

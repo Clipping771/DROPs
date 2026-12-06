@@ -1,5 +1,9 @@
 'use strict';
 
+(function (factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else window.MidRunIntent = factory();
+})(function () {
 // Recognize local status replies and questions promoted from the queue.
 const actionStart = /^(?:(?:and|then|also)\s+|(?:please|actually)[\s,]+|(?:can|could|would)\s+(?:you|we)\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+)*(?:fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|rebuild|implement|write|remove|delete|refactor|rename|install|run|rerun|re-run|test|deploy|commit|push|revert|undo|stop|cancel|make|restyle|redesign|polish|replace|check|review|inspect|use|keep|skip|switch to|don['’]t|do not|avoid)\b/i;
 const banglaAction = /\b(?:koro|kore\s*(?:dao|den)|banao|baniye\s*dao|dekho\s*to|chalao|dao)\b|(?:করো|করুন|করে\s*(?:দাও|দিন)|বানাও|চালাও|দেখো)/i;
@@ -42,7 +46,24 @@ function testResultQuestionLanguage(prompt) {
 
 function isStandaloneQuestion(prompt) {
   const text = prompt.trim();
-  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || (question.test(text) && !hasActionRequest(text));
+  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || (question.test(text) && !isWorkRequest(text));
 }
 
-module.exports = { isStandaloneQuestion, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+function isWorkRequest(prompt) {
+  const text = normalizeQuestion(prompt);
+  if (!text || statusQuestionLanguage(text) || resultQuestion.test(text) || /^(?:stop|cancel|continue|resume)$/.test(text)) return false;
+  if (hasActionRequest(text)) return true;
+  if (question.test(prompt.trim()) || /\b(?:ki|kee) (?:hocce|hocche|hochhe|hoitese)\b|(?:কি|কী) হচ্ছে/.test(text)) return false;
+  const desiredChange = /^(?:i (?:need|want) (?:a |the )?|ami (?:chai|chacchi|chacci) |আমি চাই ).+/.test(text);
+  const symptom = /\b(?:stops? working|doesn['’]t (?:work|load|open|save|respond)|is broken|keeps crashing|turns? white|goes white|not working|kaj kore na|shada dekha jay|sada dekha jay)\b|(?:কাজ করে না|সাদা হয়ে যায়|সাদা হয়ে যায়|খুলছে না)/.test(text);
+  return desiredChange || symptom;
+}
+
+function midRunAction(prompt) {
+  if (/^(?:after (?:this|the current task|you) (?:finishes?|is done|are done)|once (?:this|the current task) (?:finishes|is done)|kaj shesh hole)\b/i.test(prompt.trim()) ||
+      /^কাজ শেষ হলে(?:\s|[,।])/.test(prompt.trim())) return 'queue';
+  return isWorkRequest(prompt) ? 'steer' : 'inline';
+}
+
+return { isStandaloneQuestion, isWorkRequest, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+});

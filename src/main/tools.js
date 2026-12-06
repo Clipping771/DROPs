@@ -983,7 +983,8 @@ async function prepare(ctx, name, input) {
       return { kind: 'write', summary: String(input.lesson || '').slice(0, 80), run: async () => { const l = require('./lessons').add(input.lesson, 'agent'); return l.count > 1 ? `Lesson already known (now seen ${l.count}×).` : 'Lesson saved; it will be in every future session.'; } };
 
     case 'todo_write': {
-      const ready = require('./agent-evidence').plannedTodos(input.todos);
+      // Chat follow-ups are tracked alongside either plain todos or a dependency graph.
+      const ready = require('./agent-evidence').plannedTodos(input.todos.filter((task) => !String(task.id || '').startsWith('follow-up-')));
       return {
         kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
           ctx.onTodos(input.todos);

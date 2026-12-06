@@ -619,7 +619,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
-    assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer');
+    assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
@@ -702,11 +702,12 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
     await win.fill('#input', 'file ta ki bole?');
     await win.keyboard.press('Enter');
-    await win.waitForSelector('.task-card-inline', { state: 'visible', timeout: 15000 });
-    assert.match(await win.textContent('.task-card-inline'), /Read the file.*Explain it/s);
-    assert.equal(await win.getAttribute('.task-card-inline', 'aria-label'), 'Tasks: 1 of 2 done');
-    assert.equal(await win.locator('.task-card-inline .tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
-    assert.equal(await win.locator('.task-card-inline .tci-row.in_progress .tri-orbit').count(), 1, 'now: a 3-dot orbit-and-merge ring');
+    const taskCard = win.locator('.thread:not([hidden]) .task-card-inline');
+    await taskCard.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await taskCard.textContent(), /Read the file.*Explain it/s);
+    assert.equal(await taskCard.getAttribute('aria-label'), 'Tasks: 1 of 2 done');
+    assert.equal(await taskCard.locator('.tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
+    assert.equal(await taskCard.locator('.tci-row.in_progress .tri-orbit').count(), 1, 'now: a 3-dot orbit-and-merge ring');
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -1127,6 +1128,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   const retryQuestion = 'Why did this reply stop?';
   const askBeforeSteer = 'Pause for a steering answer';
   const deferredQuestion = 'After this finishes, answer my queued question';
+  const hoverBug = 'bg te mouse pointer rakhle shob sada dekha jay mouse pointer o';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -1135,8 +1137,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
       if (req.url !== '/api/chat') return res.end('{}');
       const parsed = JSON.parse(body || '{}');
-      const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
-      const [lastUser, liveContext] = (user?.content || '').split('\n[DROPs live session state]');
+      const users = (parsed.messages || []).filter((message) => message.role === 'user');
+      const user = users.at(-1);
+      const contextMarker = /(?:^|\n)\[DROPs live session state\]/;
+      const liveContext = user?.content?.split(contextMarker)[1];
+      const lastUser = users.map((message) => message.content.split(contextMarker)[0]).filter(Boolean).at(-1) || '';
       if (['ki korcho', 'ki holo', 'porer dhap ki', 'tests ki pass hoise'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
@@ -1170,7 +1175,15 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
         return reply(liveContext?.includes('Those blank lines create separate paragraphs.')
           ? 'The queued question was answered after the task.' : 'The recent inline answer was missing from context.');
       }
-      if (lastUser === 'Make the website cleaner') return reply('Use Alt+Enter to steer the design.');
+      if (lastUser.includes('[User steering] ' + hoverBug)) {
+        if (parsed.messages.some((message) => message.role === 'tool' && String(message.content).includes('Plan updated'))) {
+          return reply('I addressed the hover report in the current task.');
+        }
+        const id = liveContext?.match(/follow-up-[a-f0-9-]+/)?.[0];
+        return res.end(JSON.stringify({ message: { role: 'assistant', tool_calls: [
+          { function: { name: 'todo_write', arguments: { todos: [{ id, content: hoverBug, status: 'completed' }] } } },
+        ] }, done: true }) + '\n');
+      }
       mainFinished.then(() => reply('Long background task finished cleanly.'));
     });
   });
@@ -1285,21 +1298,26 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.getByText('Those blank lines create separate paragraphs.').waitFor();
     assert.ok(followUpContext.includes('The model added blank lines between sentences.'));
 
-    // The shortcut decides the route, even if the message sounds like an instruction.
-    await win.fill('#input', 'Make the website cleaner');
+    // A bug report joins the active work without adding a delivery badge.
+    await win.fill('#input', hoverBug);
     await win.keyboard.press('Enter');
-    await win.getByText('Use Alt+Enter to steer the design.').waitFor();
+    await win.locator('.task-card-inline .tci-row.pending').getByText(hoverBug, { exact: true }).waitFor();
+    assert.equal(await win.locator('.msg-user').filter({ hasText: hoverBug }).locator('.tag').count(), 0);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
 
     await win.fill('#input', deferredQuestion);
-    await win.keyboard.press('Control+Enter');
-    await win.locator('#queueBar .queue-item').getByText(deferredQuestion).waitFor();
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(async (text) => (await window.drops.taskQueued(currentView().id))
+      .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
+    assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
     }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
+    await win.getByText('I addressed the hover report in the current task.').waitFor();
+    await win.locator('.task-card-inline .tci-row.completed').getByText(hoverBug, { exact: true }).waitFor();
     await win.getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
     await win.evaluate(async (id) => {
@@ -1655,7 +1673,7 @@ test('the permission picker stays above its trigger and overlays a newly arrived
   }
 });
 
-test('clicking a desktop notification restores DROPs and opens the originating session', async () => {
+test('desktop notifications open the originating session and send its quick reply once', async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'notification-project-'));
   const sessionId = await win.evaluate(async (cwd) => {
     await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: true });
@@ -1686,7 +1704,43 @@ test('clicking a desktop notification restores DROPs and opens the originating s
     });
     await win.waitForFunction((id) => currentView()?.id === id, sessionId, { timeout: 5000 });
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true);
+
+    await win.evaluate(async () => {
+      document.querySelector('#input').value = 'Unsent draft';
+      const original = doSend;
+      window.testNotificationSends = [];
+      doSend = async (view, text, images, action) => {
+        window.testNotificationSends.push({ sessionId: view.id, text, images, action, draft: document.querySelector('#input').value });
+      };
+      window.restoreNotificationSend = () => { doSend = original; };
+      await newSession();
+    });
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].hide(); });
+    await win.evaluate((id) => {
+      const view = S.views.get(id);
+      view.data.title = 'Set up DROPs';
+      view.turnAnswerElements = [h('div', 'chat-answer', 'The requested change passed its checks.')];
+      onEvent({ sessionId: id, type: 'done' });
+    }, sessionId);
+    const options = await app.evaluate(() => {
+      const notice = globalThis.testDesktopNotification;
+      return { title: notice.title, body: notice.body, hasReply: notice.hasReply, replyPlaceholder: notice.replyPlaceholder };
+    });
+    assert.equal(options.title, 'Set up DROPs');
+    assert.equal(options.body, 'The requested change passed its checks.');
+    assert.equal(options.hasReply, true);
+    assert.equal(options.replyPlaceholder, 'Reply to DROPs');
+    await app.evaluate(() => {
+      const notice = globalThis.testDesktopNotification;
+      notice.emit('reply', { reply: '  Run the remaining checks.  ' });
+      notice.emit('reply', { reply: 'This duplicate should be ignored.' });
+    });
+    await win.waitForFunction(() => window.testNotificationSends.length === 1, null, { timeout: 5000 });
+    assert.deepEqual(await win.evaluate(() => window.testNotificationSends), [
+      { sessionId, text: 'Run the remaining checks.', images: [], action: 'queue', draft: 'Unsent draft' },
+    ]);
   } finally {
+    await win.evaluate(() => window.restoreNotificationSend?.());
     await app.evaluate(({ BrowserWindow }) => {
       globalThis.restoreTestNotification?.();
       BrowserWindow.getAllWindows()[0].show();
@@ -2138,6 +2192,11 @@ test('the plan dialog stays below the title bar and proceeds with the approved t
   await win.getByText('Approval fixture complete.', { exact: true }).waitFor();
   assert.equal(fs.readFileSync(path.join(project, 'approved.txt'), 'utf8'), 'approved');
   assert.equal(calls, 3);
+  await win.evaluate(() => {
+    onEvent({ sessionId: currentView().id, type: 'notice', message: 'Internal task step2', planBlocked: true });
+  });
+  assert.equal(await win.getByText('Internal task step2', { exact: true }).count(), 0);
+  assert.equal(await win.getByText('Approval fixture complete.', { exact: true }).count(), 1);
 });
 
 test('title bar tracks the live model and the provider-reported version', async (t) => {

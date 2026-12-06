@@ -4,10 +4,26 @@
 // enforces per-task acceptance, retries once on failure, and triggers up to 2 re-plans.
 
 const path = require('node:path');
-const { plannedTodos } = require('./agent-evidence');
+const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
+const { redact } = require('./shell');
 
 const MAX_PARALLEL_TASKS = 3;
 const MAX_REPLANS = 2;
+
+function isPlanContinuation(text) {
+  const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
+  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
+}
+
+function blockedPlanOutcome(tasks, blockedTask) {
+  const plain = (value, limit) => redact(String(value || '')).text.replace(/\s+/g, ' ').trim().slice(0, limit);
+  const step = plain(blockedTask?.content || blockedTask?.title, 110) || 'An unfinished plan step';
+  const reason = plain(blockedTask?.blocker, 240) || 'No specific error was recorded for this step.';
+  const remaining = tasks.filter((task) => task.status === 'pending' || task.status === 'in_progress').length;
+  const summary = remaining ? `${remaining} more ${remaining === 1 ? 'step is' : 'steps are'} still waiting.` : '';
+  return { status: 'escalated', blockedTask,
+    message: [`Plan paused at “${step}”.`, reason, summary].filter(Boolean).join(' ') };
+}
 
 /**
  * Returns canonicalized target file paths for a task, or null if target files are unknown.
@@ -71,13 +87,13 @@ function selectExecutableBatch(readyTasks, { maxParallel = MAX_PARALLEL_TASKS, p
 /** Syncs plan tasks, todos, implementation_plan.md, and UI events. */
 function syncPlanTasks(session, tasks) {
   if (!session?.data) return;
-  session.data.todos = tasks;
+  session.data.todos = keepUserFollowUps(session.data.todos, tasks);
   if (session.data.plan) {
     session.data.plan.tasks = tasks;
     session.data.plan.updated = Date.now();
     session.writePlanMarkdown?.(session.data.plan);
   }
-  session.emit?.('todos', { todos: tasks });
+  session.emit?.('todos', { todos: session.data.todos });
   if (session.data.plan) session.emit?.('plan-updated', { plan: session.data.plan });
   session.save?.();
 }
@@ -146,6 +162,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
   if (!Array.isArray(tasks) || !tasks.length) return { status: 'completed' };
 
   while (!ctx.signal?.aborted) {
+    if (session.steerQueue?.length) return { status: 'steered' };
     let readyIds;
     try {
       readyIds = plannedTodos(tasks);
@@ -153,14 +170,9 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
       return { status: 'replan', message: `Plan graph error: ${e.message}` };
     }
     if (!readyIds || !readyIds.length) {
-      const hasPending = tasks.some((t) => t.status === 'pending' || t.status === 'in_progress');
-      if (!hasPending) return { status: 'completed' };
-      const blocked = tasks.filter((t) => t.status === 'blocked' || t.status === 'failed');
-      return {
-        status: 'escalated',
-        blockedTask: blocked[0],
-        message: `Plan stopped: remaining tasks depend on blocked work (${blocked.map((b) => b.id).join(', ')}).`,
-      };
+      if (tasks.every((task) => task.status === 'completed')) return { status: 'completed' };
+      const blocked = tasks.find((task) => task.status === 'blocked' || task.status === 'failed');
+      return blockedPlanOutcome(tasks, blocked || tasks.find((task) => task.status !== 'completed'));
     }
 
     const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -194,10 +206,10 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
       run.replanCount = (run.replanCount || 0) + 1;
       const completed = tasks.filter((t) => t.status === 'completed').map((t) => t.id);
       if (run.replanCount > MAX_REPLANS) {
-        const msg = `Plan blocked at "${failedEntry.task.id}" (${failedEntry.task.blocker}) after ${MAX_REPLANS} re-plans. Completed: ${completed.join(', ') || 'none'}.`;
-        if (session.data.plan) session.data.plan.warning = msg;
+        const outcome = blockedPlanOutcome(tasks, failedEntry.task);
+        if (session.data.plan) session.data.plan.warning = outcome.message;
         syncPlanTasks(session, tasks);
-        return { status: 'escalated', blockedTask: failedEntry.task, message: msg };
+        return outcome;
       }
       return {
         status: 'replan',
@@ -218,5 +230,6 @@ module.exports = {
   touchesSharedShellState,
   selectExecutableBatch,
   syncPlanTasks,
+  isPlanContinuation,
   drivePlanExecution,
 };

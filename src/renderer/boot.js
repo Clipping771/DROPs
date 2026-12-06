@@ -610,7 +610,19 @@ async function init() {
   if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();
   t.focus();
-  api.onNotificationSession((id) => { openSession(id).catch(() => {}); });
+  let notificationQueue = Promise.resolve();
+  api.onNotificationSession(({ sessionId, reply }) => {
+    notificationQueue = notificationQueue.then(async () => {
+      await openSession(sessionId);
+      if (!reply) return;
+      const view = currentView();
+      if (view?.id !== sessionId || !view.data.projectDir || view.data.projectDir !== S.project) {
+        throw new Error('The notification’s project or conversation is no longer available.');
+      }
+      // The user pressed Reply in the OS notification. Send to that chat without touching its draft.
+      await doSend(view, reply, [], 'queue');
+    }).catch((error) => toast(error.message || 'Could not open this notification.'));
+  });
   await api.notificationReady();
 
   // Load provider/model catalog once in background without blocking UI buttons.

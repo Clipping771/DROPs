@@ -408,7 +408,7 @@ class TaskManager {
 
   // Submit a task into the system. If session has an active running task,
   // queue it by default, unless action === 'steer' or concurrent === true.
-  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined } = {}) {
+  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false } = {}) {
     this._ensureLoaded();
     const existing = this.reusableTask(taskParams.idempotency_key);
     if (existing) return { task: existing, queued: existing.status === STATUS.QUEUED };
@@ -423,7 +423,7 @@ class TaskManager {
       // Steer active agent safely at turn boundary
       const agent = this.deps.getAgent?.(sid);
       if (agent && agent.busy) {
-        agent.steer(task.prompt, task.images, task.task_id);
+        agent.steer(task.prompt, task.images, task.task_id, quiet);
         task.status = STATUS.STEERED;
         task.execution_metadata.steered = true;
         this.saveTask(task);
@@ -453,6 +453,7 @@ class TaskManager {
     if (isRunning && !concurrent) {
       // Default: Queue message without interrupting active task
       task.status = STATUS.QUEUED;
+      if (quiet) task.execution_metadata.quiet = true;
       // Steering left over from the turn that just ended goes first: the user sent it before anything queued.
       if (front) {
         const first = this.getTask(queue[0]);
@@ -640,7 +641,8 @@ class TaskManager {
   /** Queued messages of one session, in order (for the list above the composer). */
   queuedFor(sessionId) {
     return (this.queues.get(sessionId) || []).map((id) => this.getTask(id)).filter((t) => t && t.status === STATUS.QUEUED)
-      .map((t) => ({ task_id: t.task_id, title: t.title, prompt: t.prompt, created_at: t.created_at, restored: !!t.restored }));
+      .map((t) => ({ task_id: t.task_id, title: t.title, prompt: t.prompt, created_at: t.created_at, restored: !!t.restored,
+        ...(t.execution_metadata?.quiet ? { quiet: true } : {}) }));
   }
 
   updateQueued(sessionId, taskId, patch) {

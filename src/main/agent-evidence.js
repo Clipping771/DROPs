@@ -302,6 +302,12 @@ function plannedTodos(todos, opts = {}) {
   return ready;
 }
 
+// The model can update a tracked follow-up by ID, but replacing the rest of the plan must not drop it.
+function keepUserFollowUps(previous, todos) {
+  const ids = new Set(todos.map((task) => task.id));
+  return [...todos, ...(previous || []).filter((task) => String(task.id || '').startsWith('follow-up-') && !ids.has(task.id))];
+}
+
 /** Builds a structured execution ledger (todos, modified files, open requirements, decisions) for compaction handoffs. */
 function buildExecutionLedger(data = {}) {
   const lines = [];
@@ -356,6 +362,7 @@ module.exports = {
   specPlanNote,
   admitsUnfinished,
   buildExecutionLedger,
+  keepUserFollowUps,
   plannedTodos,
   decomposePlan,
   recordVerification,

@@ -6,7 +6,26 @@ const os = require('node:os');
 const path = require('node:path');
 const { AgentSession } = require('../src/main/agent');
 const { liveStatusReply, recordedTestReply, inlineConversationContext } = require('../src/main/chat-response');
+const { midRunAction } = require('../src/shared/mid-run-intent');
+const { keepUserFollowUps } = require('../src/main/agent-evidence');
 const schedule = require('../src/main/schedule');
+
+test('mid-run chat distinguishes a question, a bug report, and explicitly deferred work', () => {
+  assert.equal(midRunAction('Apple style ki hocce'), 'inline');
+  assert.equal(midRunAction('oita plan e update hoynai keno'), 'inline');
+  assert.equal(midRunAction('bg te mouse pointer rakhle shob sada dekha jay mouse pointer o'), 'steer');
+  assert.equal(midRunAction('Make the website cleaner'), 'steer');
+  assert.equal(midRunAction('After this finishes, run the checks again.'), 'queue');
+  assert.equal(midRunAction('কাজ শেষ হলে আবার টেস্ট চালাও'), 'queue');
+});
+
+test('rewriting a plan preserves a user follow-up until its own ID is updated', () => {
+  const tracked = { id: 'follow-up-123', content: 'Fix hover contrast', status: 'pending' };
+  const todo = { content: 'Verify layout', status: 'pending' };
+  assert.deepEqual(keepUserFollowUps([tracked], [todo]), [todo, tracked]);
+  const completed = { ...tracked, status: 'completed' };
+  assert.deepEqual(keepUserFollowUps([tracked], [todo, completed]), [todo, completed]);
+});
 
 test('live chat reports observed activity, approval, and recorded test results', () => {
   const agent = {
@@ -124,8 +143,9 @@ test('steering received during final checks is handled by the current turn', asy
     return { content: [{ type: 'text', text: 'Keeping the existing colors.' }], stop_reason: 'end_turn' };
   });
   await session.send('Update the layout.', { model: session.data.model, effort: 'medium', mode: 'ask' });
-  assert.deepEqual(observed, [false, true]);
+  assert.deepEqual(observed, [false, true, true], 'an unanswered follow-up gets one reminder before the turn ends');
   assert.equal(session.steerQueue.length, 0);
+  assert.equal(session.data.todos[0].status, 'pending', 'an acknowledgement alone does not complete the follow-up');
 });
 
 function makeRun() {
