@@ -1340,7 +1340,7 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
   assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
   assert.equal(await win.locator('.perm-summary').count(), 1);
-  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run without approval prompts. Blocks risky actions.');
+  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run routine commands automatically. Desktop access asks first.');
 
   // The description stays available on the effort option without taking up a second heading.
   await win.click('.opts-panel [data-effort="medium"]');
@@ -2534,4 +2534,104 @@ test('chat audit regressions preserve drafts, render streaming Markdown, and ret
   assert.deepEqual(result, { heading: 'Heading', bold: 'Bold', stable: true, paired: true,
     links: ['README', 'art.svg', 'notes.pdf'], resent: { id: before.id, text: 'Original prompt', images: 1 }, intactAttachment: true, pdfAttachment: true });
   await win.fill('#input', '');
+});
+
+test('a blocked command is shown as blocked without saying it ran', async () => {
+  const summary = await win.evaluate(() => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const view = { tools: new Map(), data: {} };
+      const card = toolCard(view, 'blocked-command-fixture', 'shell', host);
+      card.setStatus('denied');
+      const group = host.querySelector('.step-group');
+      group._g.update();
+      return group.querySelector('.steps-head').innerText;
+    } finally { host.remove(); }
+  });
+  assert.match(summary, /1 blocked/);
+  assert.doesNotMatch(summary, /ran a command|failed/i);
+});
+
+test('a direct Full auto request moves only the confirmed project to the Recycle Bin', async () => {
+  const project = path.join(tmp, 'proj-trash-fixture');
+  const recycled = path.join(tmp, 'recycled-project-fixture');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'keep.txt'), 'recoverable');
+  await app.evaluate(({ dialog, shell }, destination) => {
+    const originalDialog = dialog.showMessageBox;
+    const originalTrash = shell.trashItem;
+    globalThis.trashFixture = { allow: false, requests: [], paths: [], restore: () => {
+      dialog.showMessageBox = originalDialog; shell.trashItem = originalTrash;
+    } };
+    dialog.showMessageBox = (owner, options) => {
+      if (!options?.message?.includes('Recycle Bin')) return originalDialog(owner, options);
+      globalThis.trashFixture.requests.push(options.detail);
+      return Promise.resolve({ response: globalThis.trashFixture.allow ? 1 : 0, checkboxChecked: false });
+    };
+    shell.trashItem = async (source) => {
+      globalThis.trashFixture.paths.push(source);
+      process.getBuiltinModule('node:fs').renameSync(source, destination);
+    };
+  }, recycled);
+  try {
+    await win.evaluate(async (dir) => {
+      await window.drops.setSettings({ recentProjects: [dir] });
+      await setProject(dir);
+      setMode('yolo');
+    }, project);
+    assert.equal(await win.evaluate(() => requestsProjectTrash('you do')), false);
+    assert.equal(await win.evaluate(() => requestsProjectTrash('ei project folder ta recycle bin e dao')), true);
+    const wrong = await win.evaluate((root) => window.drops.trashProject(root), tmp);
+    assert.match(wrong.error, /open project/);
+    await win.fill('#input', 'Delete this project folder');
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => !projectTrashPending);
+    assert.equal(fs.existsSync(project), true);
+    assert.equal((await app.evaluate(() => globalThis.trashFixture.paths)).length, 0);
+    await app.evaluate(() => { globalThis.trashFixture.allow = true; });
+    await win.keyboard.press('Enter');
+    await win.getByText('proj-trash-fixture moved to the Recycle Bin.', { exact: true }).waitFor();
+    assert.equal(fs.existsSync(project), false);
+    assert.equal(fs.readFileSync(path.join(recycled, 'keep.txt'), 'utf8'), 'recoverable');
+    const activity = await app.evaluate(() => ({ paths: globalThis.trashFixture.paths, requests: globalThis.trashFixture.requests }));
+    const expected = fs.realpathSync.native(tmp) + path.sep + path.basename(project);
+    assert.deepEqual(activity.paths, [expected]);
+    assert.deepEqual(activity.requests, [expected, expected]);
+    assert.equal(await win.textContent('#projectName'), 'No project');
+  } finally {
+    await app.evaluate(() => globalThis.trashFixture.restore());
+  }
+});
+
+test('approval cards explain the action first and keep the exact command under details', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'plain-approval-'));
+  const command = 'npm test -- --runInBand';
+  const approval = require('../src/main/approval-copy').approvalCopy({ kind: 'shell', name: 'shell', command });
+  await win.evaluate(async ({ project, command, approval }) => {
+    await window.drops.setSettings({ recentProjects: [project] });
+    await setProject(project);
+    await newSession();
+    showPermission(currentView(), { toolId: 'plain-copy-fixture', reqId: 'plain-copy-fixture:perm',
+      kind: 'shell', name: 'shell', input: { command }, commandPreview: command, approval });
+  }, { project, command, approval });
+  try {
+    const card = win.locator('#approvalDock .perm');
+    await card.getByText('Run the project tests?', { exact: true }).waitFor();
+    await card.getByText('Project: ' + path.basename(project), { exact: true }).waitFor();
+    const details = card.locator('.perm-cmd');
+    assert.equal(await details.isVisible(), false);
+    const trigger = card.getByText('Show exact command', { exact: true });
+    await trigger.press('Enter');
+    assert.equal(await details.isVisible(), true);
+    assert.equal(await details.textContent(), command);
+    await trigger.click();
+    assert.equal(await details.isVisible(), false);
+  } finally {
+    await win.evaluate(() => {
+      const view = currentView();
+      removePendingPrompt(view, 'plain-copy-fixture');
+      view.waiting.delete('plain-copy-fixture');
+    });
+  }
 });

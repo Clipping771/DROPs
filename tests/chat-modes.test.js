@@ -170,6 +170,9 @@ test('auto-edit asks on shell commands and Full auto runs routine commands witho
     const risky = await yolo.runOne({ id: 'y1', name: 'shell', input: { command: 'rm -rf build' } }, makeCtx(yolo), { model: yolo.data.model, mode: 'yolo' }, makeRun());
     assert.equal(prompts2.length, 0);
     assert.match(risky.content, /Full auto blocked/);
+    assert.match(risky.content, /The action did not run/);
+    assert.match(risky.content, /Do not suggest that the user run the blocked command/);
+    assert.equal(yolo.data.toolMeta.y1.status, 'denied');
   } finally {
     fs.rmSync(dir1, { recursive: true, force: true });
     fs.rmSync(dir2, { recursive: true, force: true });
@@ -185,4 +188,30 @@ test('schedule.normalize defaults to ask, allows spec, and rejects yolo', () => 
 
   const yoloSched = schedule.normalize({ name: 'Unsafe', prompt: 'Run', projectDir: process.cwd(), mode: 'yolo' });
   assert.equal(yoloSched.mode, 'ask');
+});
+
+test('Full Auto desktop access needs native consent in the foreground and respects cancellation', async () => {
+  const { session, dir } = makeSession('yolo');
+  const tool = { id: 'desktop-test' };
+  let requests = 0;
+  try {
+    assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', undefined), false);
+    session.deps.confirmDesktop = async (project, summary) => {
+      requests++;
+      assert.equal(project, dir);
+      assert.equal(summary, 'Use Paint');
+      return true;
+    };
+    assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', undefined), true);
+    session.data.isBackground = true;
+    assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', undefined), false);
+    session.data.isBackground = false;
+    session.data.scheduleId = 'nightly';
+    assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', undefined), false);
+    delete session.data.scheduleId;
+    assert.equal(requests, 1);
+    const controller = new AbortController();
+    session.deps.confirmDesktop = async () => { controller.abort(); return true; };
+    assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', controller.signal), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

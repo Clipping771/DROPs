@@ -152,3 +152,16 @@ test('verification guard: a real edit still needs verification after scratch cle
     assert.doesNotMatch(nudge, /qa-tmp\.js/);
   } finally { t.done(); }
 });
+
+test('approval copy explains the purpose and separates command syntax from the visible question', () => {
+  const { approvalCopy } = require('../src/main/approval-copy');
+  const testCopy = approvalCopy({ kind: 'shell', name: 'shell', command: 'npm test -- --runInBand' });
+  assert.equal(testCopy.title, 'Run the project tests?');
+  assert.equal(testCopy.target, '');
+  assert.doesNotMatch(testCopy.description, /--runInBand/);
+  const chain = approvalCopy({ kind: 'shell', name: 'shell', command: 'npm test && npm run build' });
+  assert.equal(chain.title, 'Run a command?');
+  const outside = approvalCopy({ kind: 'shell', dangerous: true, reason: 'This command writes or deletes files outside the project folder.', language: 'bn' });
+  assert.match(outside.caution, /প্রজেক্টের বাইরের ফাইল/);
+  assert.equal(outside.allow, 'অনুমতি দিন');
+});

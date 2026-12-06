@@ -1906,12 +1906,12 @@ class AgentSession {
   async runOneInner(u, ctx, opts, run) {
     const meta = { name: u.name, input: u.input, status: 'running', output: '' };
     this.data.toolMeta[u.id] = meta;
-    const fail = (msg, blocked) => {
+    const fail = (msg, blocked, denied = false) => {
       if (!blocked) run.guard.record(u.name, u.input, false);
       run.errStreak = (run.errStreak || 0) + 1;
       if (run.errStreak >= 3) { run.errStreak = 0; run.escalate?.('it hit repeated tool errors'); }
-      meta.status = 'error'; meta.output = msg;
-      this.emit('tool-end', { id: u.id, ok: false, output: msg });
+      meta.status = denied ? 'denied' : 'error'; meta.output = msg;
+      this.emit('tool-end', { id: u.id, ok: false, output: msg, ...(denied ? { denied: true } : {}) });
       return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
     };
     if (this.settings().hostedReview && !HOSTED_REVIEW_TOOLS.has(u.name)) {
@@ -2297,8 +2297,12 @@ class AgentSession {
       if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
         return fail('The selected permission profile requires Docker. Command blocked.');
       }
-      if (dangerous && mode === 'auto-review') return fail(`Auto review declined: ${risk.reason || 'risky operation'}.`, true);
-      if (dangerous && mode === 'yolo') return fail(`Full auto blocked this action. ${risk.reason || 'Choose a safer way to complete the task.'}`, true);
+      if (dangerous && (mode === 'auto-review' || mode === 'yolo')) {
+        const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
+        const reason = risk.reason || 'This operation requires authorization.';
+        const result = fail(`${profile} ${reason} The action did not run.`, true, true);
+        return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval.` };
+      }
       if (autoCheck) {
         try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
         this.emit('notice', { message: 'Auto review approved a verification command inside Docker.' });
@@ -2760,6 +2764,18 @@ class AgentSession {
   }
 
   // ---------- computer use: the user's own desktop apps ----------
+  async approveDesktopAction(u, summary, dangerous, reason, signal) {
+    if (signal?.aborted || this.disposed || this.settings()?.computerUse === false) return false;
+    if (this.data.mode !== 'yolo') {
+      const response = await this.askPermission(u, { kind: 'computer', summary }, dangerous, reason);
+      return response.decision !== 'deny' && !signal?.aborted && !this.disposed;
+    }
+    if (this.data.isBackground || this.data.scheduleId || !this.deps.confirmDesktop) return false;
+    const allowed = await this.deps.confirmDesktop(this.data.projectDir, summary, dangerous);
+    return allowed === true && !signal?.aborted && !this.disposed && this.data.mode === 'yolo' &&
+      !this.data.isBackground && this.settings()?.computerUse !== false;
+  }
+
   async runComputer(u, meta, ctx, run) {
     const action = String(u.input.action || '');
     meta.summary = [action, u.input.app || u.input.target || (u.input.element !== undefined ? `#${u.input.element}` : '') || (u.input.keys || '') || (u.input.x !== undefined ? `${u.input.x},${u.input.y}` : '')].filter(Boolean).join(' ');
@@ -2769,16 +2785,22 @@ class AgentSession {
     if (this.settings()?.computerUse === false) return done('Computer use is turned off in Settings. Tell the user they can turn it on there.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot use apps.', false);
     if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
+    if (this.data.mode === 'yolo' && (this.data.isBackground || this.data.scheduleId || !this.deps.confirmDesktop)) {
+      return done('Desktop access in Full Auto requires an active DROPs desktop session and user authorization.', false);
+    }
+    if (this.desktopUse) return done('Finish the other desktop action before starting another.', false);
     if (!this.desktop) {
       const { Desktop } = require('./desktop');
       // Desktop use can require live supervision.
       const ask = async (summary, dangerous, reason) => {
-        meta.status = 'waiting';
-        const r = await this.askPermission(this.desktopUse, { kind: 'computer', summary }, dangerous, reason);
-        meta.status = 'running'; this.emit('tool-running', { id: this.desktopUse.id });
-        return r.decision !== 'deny';
+        const request = this.desktopUse;
+        if (!request) return false;
+        request.meta.status = 'waiting';
+        try { return await this.approveDesktopAction(request.tool, summary, dangerous, reason, request.signal); }
+        finally { request.meta.status = 'running'; this.emit('tool-running', { id: request.tool.id }); }
       };
       this.desktop = new Desktop({
+        bindApprovalToProcess: true,
         gate: {
           approveApp: (p, note) => ask(`Let DROPs use ${p} with the mouse and keyboard${note ? `. ${note}` : ''}`, !!note, 'Computer use: asked once per app in each session'),
           approveAction: (t) => ask(t, true, 'Computer use: this may not be undoable'),
@@ -2788,7 +2810,7 @@ class AgentSession {
       });
     }
     if (this.desktopTurn !== run) { this.desktopTurn = run; this.desktop.resetRequest(); }
-    this.desktopUse = u;
+    this.desktopUse = { tool: u, meta, signal: ctx.signal };
     try {
       const res = await this.desktop.act(u.input);
       if (ctx.signal?.aborted) return done('Stopped.', false);
@@ -2796,7 +2818,7 @@ class AgentSession {
     } catch (e) {
       const { Stop } = require('./desktop');
       return done(e instanceof Stop ? e.message : `Computer ${action} failed: ${String(e.message || e).split('\n')[0]}`, false);
-    }
+    } finally { this.desktopUse = null; }
   }
 
   // ---------- screenshots for models that cannot see images ----------
@@ -3326,7 +3348,11 @@ class AgentSession {
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, done);
-      this.permissionDetails.set(reqId, { summary: prep.summary, command: u.input?.command, dangerous });
+      const command = u.input?.command;
+      const details = command || (prep.kind === 'shell' ? prep.summary : '');
+      const approval = require('./approval-copy').approvalCopy({ kind: prep.kind, name: u.name, action: u.input?.action,
+        summary: prep.summary, command, dangerous, reason, isNew: prep.preview?.isNew, language: this.settings().uiLanguage });
+      this.permissionDetails.set(reqId, { approval, details, dangerous });
       if (this.data.scheduleId) {
         const rawMins = this.settings().scheduleAnswerMinutes;
         const mins = rawMins !== undefined && rawMins !== null && rawMins !== '' && Number.isFinite(Number(rawMins)) ? Math.max(0, Number(rawMins)) : 30;
@@ -3340,7 +3366,8 @@ class AgentSession {
         timer.unref?.();
       }
       const commandPrefix = prep.kind === 'shell' && !dangerous ? shell.prefixPatternFor(u.input?.command) : null;
-      this.emit('permission', { reqId, toolId: u.id, name: u.name, kind: prep.kind, input: u.input, summary: prep.summary, diff: prep.preview, dangerous, reason, commandPrefix });
+      this.emit('permission', { reqId, toolId: u.id, name: u.name, kind: prep.kind, input: u.input, summary: prep.summary, diff: prep.preview, dangerous, reason, commandPrefix,
+        approval, commandPreview: details ? shell.redact(String(details)).text : '' });
     });
   }
 

@@ -272,9 +272,10 @@ class Stop extends Error {}
  * resume(reason) — each returns true or false. `onFrame({data,title,step})` feeds the live pane.
  */
 class Desktop {
-  constructor({ gate = undefined, onFrame = undefined, ownPids = [process.pid], helper = undefined, debug = false } = {}) {
+  constructor({ gate = undefined, onFrame = undefined, ownPids = [process.pid], helper = undefined, debug = false, bindApprovalToProcess = false } = {}) {
     this.gate = gate; this.onFrame = onFrame || (() => {});
     this.ownPids = new Set(ownPids); this.h = helper || new Helper();
+    this.bindApprovalToProcess = bindApprovalToProcess;
     this.allowed = new Set(); this.target = null; this.lastShot = null;
     this.lastCursor = null; this.lastAutoCursor = null; this.lastInputMeta = null; this.lastCursorDiag = null;
     this.inputs = 0; this.debug = !!debug;
@@ -291,22 +292,24 @@ class Desktop {
     if (BLOCKED.has(p)) return `${win.process} is a system or security program: DROPs never controls it. Use the shell tools for files and commands.`;
     return null;
   }
+  approvalKey(win) { return this.bindApprovalToProcess ? `${norm(win.process)}:${win.pid}` : norm(win.process); }
   async approve(win) {
     const why = this.refuseReason(win); if (why) throw new Stop(why);
     const p = norm(win.process);
-    if (this.allowed.has(p)) return;
-    const note = isBrowser(p) ? 'This is your real web browser, with your sign-ins. For web pages the browser tool is safer.' : '';
+    const key = this.approvalKey(win);
+    if (this.allowed.has(key)) return;
+    const note = isBrowser(p) ? 'This browser uses your existing sign-ins.' : '';
     if (!(await this.gate.approveApp(win.process, note))) throw new Stop(`The user did not allow DROPs to control ${win.process}.`);
     this.clearCursorState();
-    this.allowed.add(p);
+    this.allowed.add(key);
   }
   async windows() { return (await this.h.call('windows')).windows; }
   async listText() {
     const ws = await this.windows();
     const lines = ws.map((w) => {
-      const p = norm(w.process), blocked = this.refuseReason(w);
+      const blocked = this.refuseReason(w);
       if (blocked) return `- ${w.process} (cannot be controlled)`;
-      return this.allowed.has(p) ? `- ${w.process}: "${w.title}"${w.minimized ? ' (minimized)' : ''}${this.target?.hwnd === w.hwnd ? ' ← current' : ''}` : `- ${w.process} (not approved yet; title hidden)`;
+      return this.allowed.has(this.approvalKey(w)) ? `- ${w.process}: "${w.title}"${w.minimized ? ' (minimized)' : ''}${this.target?.hwnd === w.hwnd ? ' ← current' : ''}` : `- ${w.process} (not approved yet; title hidden)`;
     });
     return `Open windows:\n${[...new Set(lines)].join('\n')}`;
   }
@@ -460,8 +463,11 @@ class Desktop {
     const base = norm(path.basename(app));
     if (BLOCKED.has(base)) throw new Stop(`${base} is a system or security program: DROPs never controls it.`);
     const appArgs = String(input.args || '').trim();
-    const approveLabel = appArgs ? `${base} (args: ${appArgs.slice(0, 80)})` : base;
-    if (!(await this.gate.approveApp(approveLabel, isBrowser(base) ? 'This is your real web browser, with your sign-ins. For web pages the browser tool is safer.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
+    if (/[\r\n\0]/.test(app + appArgs) || app.length + appArgs.length > 2000) {
+      throw new Stop('Use a single-line app path and short arguments so DROPs can show the whole launch request.');
+    }
+    const approveLabel = appArgs ? `${app}\nArguments: ${appArgs}` : app;
+    if (!(await this.gate.approveApp(approveLabel, isBrowser(base) ? 'This browser uses your existing sign-ins.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
     const before = new Set((await this.windows()).map((w) => w.hwnd));
     const r = await this.h.call('launch', { app, args: appArgs });
     let found = null;
@@ -472,7 +478,7 @@ class Desktop {
     }
     if (!found) throw new Stop(`${app} was started but no window showed up. Use action "windows" to look.`);
     const why = this.refuseReason(found); if (why) throw new Stop(why);
-    this.allowed.add(base); this.allowed.add(norm(found.process));
+    this.allowed.add(this.approvalKey(found));
     this.target = found; this.lastShot = null; this.clearCursorState();
     const f = await this.h.call('focus', { hwnd: found.hwnd }).catch(() => null);
     if (f?.window) this.target = f.window;

@@ -476,3 +476,16 @@ test('mouse takeover tracking: distinguishes automation moves from external move
     await reused.act({ action: 'click', x: ax, y: ay });
   }
 });
+
+test('desktop permission can be scoped to the approved process instead of its name', async () => {
+  const approvals = [];
+  const d = new Desktop({
+    bindApprovalToProcess: true,
+    gate: { approveApp: async (app) => { approvals.push(app); return approvals.length === 1; } },
+  });
+  const first = { process: 'Paint', pid: 111, hwnd: 'a' };
+  await d.approve(first);
+  await d.approve({ ...first, hwnd: 'b' });
+  await assert.rejects(d.approve({ ...first, pid: 222, hwnd: 'c' }), /did not allow/);
+  assert.deepEqual(approvals, ['Paint', 'Paint']);
+});

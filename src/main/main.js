@@ -132,6 +132,12 @@ const deps = {
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
+  confirmDesktop: async (projectDir, summary, dangerous) => {
+    if (projectDir !== currentProject) return false;
+    const copy = require('./approval-copy').approvalCopy({ kind: 'computer', summary, dangerous, language: store.getSettings().uiLanguage });
+    const allowed = await confirmNative(copy.title, [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${projectDir}`].filter(Boolean).join('\n\n'), copy.allow, true);
+    return allowed && projectDir === currentProject;
+  },
   getModelCapabilities: (model) => modelCatalogs.get(gemini.isGemini(model) && !oai.isOai(model) ? 'gemini' : oai.providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
@@ -807,16 +813,16 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   return fn(...args);
 });
 let nativeApprovalPending = false;
-async function confirmNative(message, detail) {
+async function confirmNative(message, detail, actionLabel = 'Allow', desktopAction = false) {
   const owner = win;
-  if (!owner || owner.isDestroyed() || !owner.isVisible() || !owner.isFocused() || nativeApprovalPending) return false;
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return false;
   nativeApprovalPending = true;
   try {
     const safeDetail = require('./shell').redact(String(detail || '')).text
       .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
     const result = await dialog.showMessageBox(owner, {
       type: 'warning', title: 'DROPs approval', message, detail: safeDetail,
-      buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+      buttons: ['Cancel', actionLabel], defaultId: 0, cancelId: 0, noLink: true,
     });
     return result.response === 1 && win === owner && !owner.isDestroyed();
   } finally { nativeApprovalPending = false; }
@@ -1177,6 +1183,7 @@ handle('settings:testKey', async (provider) => {
 // the user picked in the dialog (now or earlier: recent projects, saved sessions, their worktrees)
 // can become the project, and file calls only work inside the current project.
 const pathKey = (p) => { const r = path.resolve(String(p)); return process.platform === 'win32' ? r.toLowerCase() : r; };
+let trashingProject = null;
 function isKnownProject(p) {
   const k = pathKey(p);
   const s = store.getSettings();
@@ -1201,11 +1208,63 @@ handle('project:scratch', async () => {
   return project;
 });
 handle('project:use', (p) => {
+  if (trashingProject?.(p)) return null;
   if (!p || typeof p !== 'string' || !fs.existsSync(p) || !isKnownProject(p)) return null;
   try { if (!fs.statSync(p).isDirectory()) return null; } catch { return null; }
   store.addRecentProject(p);
   if (p !== currentProject) { currentProject = p; startBitWatch(p); if (store.getSettings().allowProjectMcp) syncMcp().catch(() => {}); }
   return p;
+});
+
+handle('project:trash', async (selectedRoot) => {
+  try {
+    if (trashingProject) throw new Error('Another project is already being moved to the Recycle Bin.');
+    const selected = projectRoot(selectedRoot);
+    const root = fs.realpathSync.native(selected);
+    const original = fs.lstatSync(selected);
+    const contains = (parent, child) => {
+      const rel = path.relative(pathKey(parent), pathKey(child));
+      return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
+    };
+    const systemFolders = process.platform === 'win32'
+      ? [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+      : ['/etc', '/usr', '/bin', '/sbin', '/lib', '/System', '/Applications', '/Library'];
+    if (!original.isDirectory() || original.isSymbolicLink() || pathKey(root) === pathKey(path.parse(root).root) ||
+        [app.getPath('home'), app.getPath('userData'), process.execPath, app.getAppPath()].some((protectedPath) => contains(root, protectedPath)) ||
+        systemFolders.some((protectedPath) => protectedPath && contains(protectedPath, root))) {
+      throw new Error('Choose a project folder that does not contain system files, your home folder, or DROPs data.');
+    }
+    const inProject = (candidate) => {
+      if (!candidate) return false;
+      try { return contains(root, fs.realpathSync.native(candidate)); } catch { return contains(selected, candidate); }
+    };
+    const assertIdle = () => {
+      if ([...agents.values()].some((a) => inProject(a.data.projectDir) && (a.busy || a.inlineRequests.size || a.procs.list().some((p) => p.running))) ||
+          [...(taskManager?.activeTasks.values() || [])].some(({ task }) => inProject(task.workspace_id)) ||
+          [...termSessions.values()].some(({ mgr }) => mgr.running && inProject(mgr.cwd)) ||
+          fs.existsSync(path.join(root, '.bit', 'bit.lock'))) {
+        throw new Error('Stop the running tasks and terminals in this project before moving it to the Recycle Bin.');
+      }
+    };
+    assertIdle();
+    if (!await confirmNative('Move this project folder to the Recycle Bin?', root, 'Move to Recycle Bin')) return { cancelled: true };
+    projectRoot(selected);
+    const now = fs.lstatSync(selected);
+    if (!now.isDirectory() || now.isSymbolicLink() || now.ino !== original.ino || now.dev !== original.dev ||
+        pathKey(fs.realpathSync.native(selected)) !== pathKey(root)) throw new Error('The project folder changed during confirmation.');
+    assertIdle();
+    stopBitWatch();
+    trashingProject = inProject;
+    currentProject = null;
+    try { await shell.trashItem(root); }
+    catch (error) {
+      if (!currentProject && fs.existsSync(selected)) { currentProject = selected; startBitWatch(selected); }
+      throw error;
+    } finally { trashingProject = null; }
+    try { store.pruneMissingProjects(); } catch { /* the regular project list refresh will retry */ }
+    syncMcp().catch(() => {});
+    return { ok: true };
+  } catch (error) { return { error: error.message }; }
 });
 
 const HIDDEN = new Set(['node_modules', '.git', '__pycache__', '.venv', '.next', 'obj', '.cache']);
@@ -1617,6 +1676,7 @@ handle('session:export', async (id, format = 'md') => {
 handle('agent:send', async (id, text, opts, images, extra = {}) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found' };
+  if (trashingProject?.(a.data.projectDir)) return { error: 'This project is being moved to the Recycle Bin.' };
   try {
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
     return await tasks().submitTask({
@@ -1655,7 +1715,10 @@ handle('agent:permission', async (id, reqId, decision, feedback) => {
   if (!['allow', 'always', 'always-prefix'].includes(decision)) return false;
   const request = agent.permissionDetails.get(reqId);
   if (!request || (request.dangerous && decision !== 'allow')) return false;
-  if (!await confirmNative('Approve this agent action?', [agent.data.projectDir, request.summary, request.command].filter(Boolean).join('\n'))) {
+  const copy = request.approval;
+  const detail = [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${agent.data.projectDir}`,
+    request.details ? `${copy.commandLabel}:\n${request.details}` : ''].filter(Boolean).join('\n\n');
+  if (!await confirmNative(copy.title, detail, copy.allow)) {
     return agent.pending.get(reqId) === pending && agent.respond(reqId, 'deny', 'Declined in the native approval dialog.');
   }
   if (agent.pending.get(reqId) !== pending) return false;

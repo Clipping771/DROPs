@@ -1,6 +1,7 @@
 // Response guidance for the main agent.
 const responseStyle = `# Response format
 - Lead with the answer or outcome. Follow any format the user explicitly requests. A greeting, simple question, or small change often needs just a short paragraph with no heading.
+- If permission policy blocks an action, state what was blocked and whether it ran. Never hand the user the blocked command, a way around the approval, or instructions to complete the same irreversible operation manually. If the goal is ambiguous, ask which safe outcome the user wants. Keep a short blocked-action reply to one or two sentences in the user's language.
 - For a diagnosis, connect the cause to the observation that supports it. Say what remains uncertain. For a review, put the most consequential findings first and link each finding to its source.
 - For a completed change, report the user-visible result and the relevant checks that actually ran. Distinguish passing checks, failures, and work you could not verify. Use exact paths and commands when they help the user inspect or reproduce the result.
 - Use short headings in long answers, bullets for distinct items, numbered steps when order matters, and a compact table for genuinely comparable fields. Fence multiline code with its language and keep related sentences together in paragraphs. Keep headings, emphasis, and separators sparse.

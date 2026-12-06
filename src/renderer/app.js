@@ -1357,7 +1357,7 @@ const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 function stepsPhrase(cards, thought) {
   const by = {};
   // Only finished steps are told in the past tense; one waiting for approval has not run yet.
-  for (const c of cards) if (!c.classList.contains('waiting')) (by[STEP_KIND(c.dataset.name || '')] ||= []).push(c);
+  for (const c of cards) if (!c.classList.contains('waiting') && c.dataset.status !== 'denied') (by[STEP_KIND(c.dataset.name || '')] ||= []).push(c);
   const parts = [];
   if (thought) parts.push(thought);
   const files = (list) => [...new Set(list.map((c) => c.dataset.path || c.dataset.sum).filter(Boolean))];
@@ -1410,13 +1410,14 @@ function stepsGroup(parent) {
       const thought = !thinks.length ? '' : lastThink.dataset.heading ? lastThink.dataset.heading.replace(/^./, (c) => c.toLowerCase()) : secs ? `thought for ${secs}s` : 'thought';
       const phrase = stepsPhrase(cards, thought);
       const waitFor = cards.some((c) => c.classList.contains('waiting') && c.dataset.name !== 'ask_user') ? 'approval' : 'answer';
-      $('.steps-sum', head).textContent = waiting ? (phrase ? `${phrase} · waiting for your ${waitFor}` : `Waiting for your ${waitFor}`) : phrase || (hasNotes ? 'Activity' : 'Thinking');
+      $('.steps-sum', head).textContent = waiting ? (phrase ? `${phrase} · waiting for your ${waitFor}` : `Waiting for your ${waitFor}`) : phrase || (cards.length || hasNotes ? 'Activity' : 'Thinking');
       const now = running?.classList.contains('tool') ? `${toolInfo(running.dataset.name)[0]} ${running.dataset.sum || ''}`.trim() : '';
       $('.steps-now', head).textContent = now ? (now.length > 60 ? now.slice(0, 60) + '…' : now) + '…' : '';
       const add = cards.reduce((n, c) => n + Number(c.dataset.added || 0), 0), del = cards.reduce((n, c) => n + Number(c.dataset.removed || 0), 0);
       $('.steps-diff', head).innerHTML = add || del ? `<span class="a">+${add}</span><span class="d">−${del}</span>` : '';
-      const failed = cards.filter((c) => c.classList.contains('error')).length;
-      $('.steps-err', head).textContent = failed ? `${failed} failed` : '';
+      const failed = cards.filter((c) => c.classList.contains('error') && c.dataset.status !== 'denied').length;
+      const blocked = cards.filter((c) => c.dataset.status === 'denied').length;
+      $('.steps-err', head).textContent = [failed && `${failed} failed`, blocked && `${blocked} blocked`].filter(Boolean).join(' · ');
       $('.steps-st', head).className = 'steps-st' + (running ? ' running' : waiting ? ' waiting' : '');
       el.classList.toggle('waiting', waiting);
       if (waiting && !el.classList.contains('open')) { g.autoOpened = true; g.open(true); }
@@ -1430,7 +1431,7 @@ function stepsGroup(parent) {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; g.update(); });
-  }).observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-sum', 'data-added'] });
+  }).observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-sum', 'data-added', 'data-status'] });
   g.open(false);
   return g;
 }
@@ -1529,6 +1530,7 @@ function toolCard(v, id, name, parent) {
       st.innerHTML = s === 'done' ? icon('check', 'xs') : s === 'error' || s === 'denied' ? icon('x', 'xs') : s === 'waiting' ? icon('clock', 'xs') : '';
       el.classList.toggle('running', s === 'running' || s === 'composing');
       el.classList.toggle('done', s === 'done');
+      el.dataset.status = s;
       el.classList.toggle('error', s === 'error' || s === 'denied');
       el.classList.toggle('waiting', s === 'waiting');
     },
@@ -2985,16 +2987,32 @@ function showPermission(v, ev) {
   Panels.markSession(v);
   setWorking(v, false);
   const p = h('div', 'perm');
-  const what = ev.kind === 'shell' ? 'Run this command?' : ev.kind === 'mcp' ? `Call MCP tool <b>${esc(ev.summary)}</b>?` : ev.kind === 'fetch' ? `Fetch <b>${esc(ev.summary)}</b>?` : ev.kind === 'search' ? `Search the web for <b>${esc(ev.summary)}</b>?` : (ev.kind === 'computer' || ev.kind === 'schedule') ? `<b>${esc(String(ev.summary).replace(/[.?]$/, ''))}</b>?` : ev.diff?.isNew ? `Create <b>${esc(ev.summary)}</b>?` : `Apply this change to <b>${esc(ev.summary)}</b>?`;
+  const copy = ev.approval || { title: ev.kind === 'shell' ? 'Run a command?' : 'Let DROPs continue?',
+    description: 'Review the action before allowing it.', target: ev.kind === 'shell' ? '' : ev.summary,
+    caution: ev.dangerous ? 'This action can make changes that are hard to undo.' : '' };
   p.classList.toggle('risky', !!ev.dangerous);
-  const cmdPreview = ev.kind === 'shell' && ev.input?.command ? `<code class="perm-cmd">${esc(String(ev.input.command).trim())}</code>` : '';
-  p.innerHTML = `<div class="q"><span class="q-label">Approval needed</span><span class="q-t">${what}</span></div>${cmdPreview}${ev.dangerous ? `<div class="perm-note">${icon('alert', 'xs')}<span>${esc(ev.reason || 'This action may be destructive or irreversible.')}</span></div>` : ''}`;
+  const question = h('div', 'q');
+  question.append(h('span', 'q-t', copy.title), h('span', 'perm-summary', copy.description));
+  if (copy.target) question.appendChild(h('span', 'perm-target', copy.target));
+  if (v.data.projectDir) question.appendChild(h('span', 'q-label', `${copy.projectLabel || 'Project'}: ${baseName(v.data.projectDir)}`));
+  p.appendChild(question);
+  if (copy.caution) {
+    const warning = h('div', 'perm-note');
+    warning.innerHTML = icon('alert', 'xs');
+    warning.appendChild(h('span', '', copy.caution)); p.appendChild(warning);
+  }
+  const command = ev.commandPreview ?? (ev.kind === 'shell' ? ev.input?.command : '');
+  if (command) {
+    const details = h('details', 'perm-details');
+    details.append(h('summary', '', copy.details || 'Show exact command'), h('code', 'perm-cmd', String(command).trim()));
+    p.appendChild(details);
+  }
   const btns = h('div', 'btns');
-  const allow = h('button', 'btn primary sm', 'Allow');
-  const alwaysPrefix = (!ev.dangerous && ev.kind === 'shell' && ev.commandPrefix) ? h('button', 'btn sm', `Allow "${ev.commandPrefix}"`) : null;
+  const allow = h('button', 'btn primary sm', copy.allow || 'Allow');
+  const alwaysPrefix = (!ev.dangerous && ev.kind === 'shell' && ev.commandPrefix) ? h('button', 'btn sm', 'Allow this command next time') : null;
   const always = h('button', 'btn sm', ev.kind === 'edit' ? 'Allow all edits' : ev.kind === 'mcp' ? 'Always allow this server' : ev.kind === 'fetch' ? 'Always allow this site' : ev.kind === 'search' ? 'Always allow web search' : 'Allow all commands');
   const fb = h('input'); fb.placeholder = 'Or tell DROPs what to do instead…';
-  const deny = h('button', 'btn sm', 'Deny');
+  const deny = h('button', 'btn sm', copy.deny || 'Deny');
   const instruct = h('button', 'btn sm', 'Tell DROPs instead');
   instruct.hidden = true;
   fb.oninput = () => { instruct.hidden = !fb.value.trim(); };
@@ -3018,7 +3036,7 @@ function showPermission(v, ev) {
   deny.onclick = () => answer('deny');
   instruct.onclick = () => answer('deny');
   p.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing && (e.target === fb || !e.target.closest('button'))) {
+    if (e.key === 'Enter' && !e.isComposing && (e.target === fb || !e.target.closest('button, summary'))) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -3034,9 +3052,9 @@ function showPermission(v, ev) {
     title.focus({ preventScroll: true });
   }
   if (S.current !== v.id) {
-    showBgApprovalCard(v, ev, what, answer);
+    showBgApprovalCard(v, ev, copy.title, answer);
   }
-  notifyDesktop('DROPs needs approval', `${v.data.title}: ${ev.kind === 'shell' ? ev.input?.command : ev.summary}`, v.id);
+  notifyDesktop(copy.notification || 'DROPs needs your approval', `${copy.title} ${v.data.title}`, v.id);
 }
 
 function getBgNotifyStack() {
@@ -3049,7 +3067,7 @@ function getBgNotifyStack() {
   return stack;
 }
 
-function showBgApprovalCard(v, ev, whatHtml, answer) {
+function showBgApprovalCard(v, ev, title, answer) {
   const stack = getBgNotifyStack();
   const card = h('div', 'bg-notify-card bg-approval');
   card.dataset.reqId = ev.reqId;
@@ -3058,13 +3076,14 @@ function showBgApprovalCard(v, ev, whatHtml, answer) {
       <span class="task-status-pill running">Background approval</span>
       <span class="bg-notify-title"></span>
     </div>
-    <div class="bg-notify-summary">${whatHtml}</div>
+    <div class="bg-notify-summary"></div>
     <div class="bg-notify-actions">
       <button type="button" class="btn sm ghost bg-deny">Deny</button>
       <button type="button" class="btn sm ghost bg-open">Open</button>
       <button type="button" class="btn sm primary bg-allow">Allow</button>
     </div>
   `;
+  $('.bg-notify-summary', card).textContent = title;
   $('.bg-notify-title', card).textContent = v.data?.title || 'Background task';
   $('.bg-allow', card).onclick = () => { card.remove(); answer('allow'); };
   $('.bg-deny', card).onclick = () => { card.remove(); answer('deny'); };
@@ -3220,7 +3239,7 @@ const MODES = {
   plan: { label: 'Read only', icon: 'eye', desc: 'Inspect files and plan.' },
   sandbox: { label: 'Sandbox', icon: 'box', desc: 'Run commands in Docker with approval prompts.' },
   'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Approve routine Docker checks. Block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run without approval prompts. Blocks risky actions.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run routine commands automatically. Desktop access asks first.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
@@ -3929,6 +3948,10 @@ const SLASH = [
   { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
+  { k: '/trash-project', d: 'Move the open project folder to the Recycle Bin', run: (args) => {
+    if (args) return toast('Open the project you want to move, then use /trash-project without a path.');
+    return trashCurrentProject();
+  } },
   { k: '/export', d: 'Export this conversation to Markdown', run: () => exportSession('md') },
   { k: '/report', d: 'Export an HTML review report to share', run: () => exportSession('html') },
   { k: '/share', d: 'Export a shareable session file', run: () => exportSession('json') },
@@ -3947,12 +3970,48 @@ function allSlash() {
 async function loadCustomCommands() { try { S.customCommands = await api.listCommands(S.project); } catch { S.customCommands = []; } }
 function sendText(text) { $('#input').value = text; send(); }
 
+function requestsProjectTrash(text) {
+  const request = String(text).trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
+  return /^(?:please )?(?:(?:delete|trash) (?:this|the current|the open) (?:project|workspace)(?: folder)?|move (?:this|the current|the open) (?:project|workspace)(?: folder)? to (?:the )?(?:recycle bin|trash))(?: please)?$/i.test(request) ||
+    /^(?:ei|current) project(?: folder)?(?: ta)? (?:delete koro|delete kore dao|recycle bin e dao)$/i.test(request) ||
+    /^(?:এই|বর্তমান) প্রজেক্ট(?: ফোল্ডার)?(?:টা|টি)? (?:মুছে দাও|ডিলিট করো|রিসাইকেল বিনে পাঠাও)$/.test(request);
+}
+
+let projectTrashPending = false;
+async function trashCurrentProject() {
+  const root = S.project;
+  if (!root) { toast('Open a project folder first.'); return; }
+  if (projectTrashPending) return;
+  if (currentView()?.busy) { toast('Stop the current task before moving the project to the Recycle Bin.'); return; }
+  projectTrashPending = true;
+  try {
+    const result = await api.trashProject(root);
+    if (result?.cancelled) return;
+    if (!result?.ok) throw new Error(result?.error || 'Could not move this project to the Recycle Bin.');
+    if (S.project === root) {
+      Editor.closeAll?.(true);
+      S.project = null; S.current = null; S.split = null;
+      S.git = null; S.bit = null; S.bitPending = null;
+      $('#input').value = ''; S.attachments = [];
+      $('#projectName').textContent = 'No project';
+      $('#projectBtn').title = 'Switch project (Ctrl+O)';
+      S.settings = await api.getSettings().catch(() => S.settings);
+      showCurrent();
+      await Panels.loadTree();
+    }
+    toast(`${baseName(root)} moved to the Recycle Bin.`);
+  } catch (error) { toast(error.message); }
+  finally { projectTrashPending = false; }
+}
+
 async function send(action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
   const t = $('#input');
   const text = t.value.trim();
   if (!text && !S.attachments.length) return;
   if (typeof closePop === 'function') closePop();
+  if (!S.attachments.length && (text === '/trash-project' ||
+      (action === 'inline' && currentOpts().mode === 'yolo' && requestsProjectTrash(text)))) return trashCurrentProject();
   const selModel = $('#modelSel').value || '';
   const isLocal = /^(ollama|lmstudio):/.test(selModel) || (selModel === 'auto' && (S.settings.ollamaEnabled || S.settings.lmstudioEnabled));
   if (!S.settings.hasKey && !isLocal) { toast('Add an API key in Settings before sending a message.'); Panels.openSettings('providers'); return; }

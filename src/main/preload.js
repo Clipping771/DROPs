@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('drops', {
   openProject: invoke('project:open'),
   createScratchProject: invoke('project:scratch'),
   useProject: invoke('project:use'),
+  trashProject: invoke('project:trash'),
   listDir: invoke('fs:list'),
   readFile: invoke('fs:read'),
   readProjectImage: invoke('fs:readImage'),
