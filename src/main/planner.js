@@ -103,7 +103,7 @@ function buildTaskPrompt(plan, task, retryError = '') {
  * Note: runWorker shares the working tree with prompt-level isolation; parallel safety
  * is enforced upstream by selectExecutableBatch's disjoint-file guard.
  */
-async function executeSingleTask(session, task, { ctx, opts, run }) {
+async function executeSingleTask(session, task, { ctx, opts, run, allowedFiles = null }) {
   let lastError = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     if (ctx.signal?.aborted) throw new Error('aborted');
@@ -116,6 +116,7 @@ async function executeSingleTask(session, task, { ctx, opts, run }) {
           mode: 'edit',
           description: `${task.id}: ${String(task.content || '').slice(0, 60)}`,
           prompt: buildTaskPrompt(session.data.plan, task, lastError),
+          ...(Array.isArray(allowedFiles) && allowedFiles.length ? { allowedFiles } : {}),
         },
       };
       const meta = { name: 'task', input: workerCall.input, status: 'running', output: '' };
@@ -169,7 +170,10 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
     syncPlanTasks(session, tasks);
 
     const outcomes = await Promise.all(
-      batch.map(async (task) => ({ task, result: await executeSingleTask(session, task, { ctx, opts, run }) }))
+      batch.map(async (task) => {
+        const allowedFiles = batch.length > 1 ? [...(targetFilesOf(task) || [])] : null;
+        return { task, result: await executeSingleTask(session, task, { ctx, opts, run, allowedFiles }) };
+      })
     );
 
     let failedEntry = null;

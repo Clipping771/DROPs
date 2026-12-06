@@ -1225,7 +1225,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     const typing = win.getByRole('status', { name: 'DROPs is preparing a reply' });
     await typing.waitFor({ state: 'visible' });
-    assert.equal(await typing.locator('.reply-typing-dots > span').count(), 3);
+    assert.equal(await typing.locator('.reply-typing-label').textContent(), 'Thinking');
 
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
       const text = el.textContent.trim();

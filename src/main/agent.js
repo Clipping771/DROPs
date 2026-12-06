@@ -1935,6 +1935,12 @@ class AgentSession {
           || (u.name === 'task' && u.input.mode === 'edit'))) {
       return fail('This tool requires a host integration and is unavailable in this sandbox profile.', true);
     }
+    if (run.allowedFiles && run.allowedFiles.size) {
+      const lockKeys = this.editLockKeys(u.name, u.input);
+      if (lockKeys.some((k) => k === '*' || !run.allowedFiles.has(k))) {
+        return fail(`Parallel worker is restricted to its declared files and cannot modify "${u.input?.path || u.input?.to || u.name}".`, true);
+      }
+    }
     if (!tools.READ_ONLY.has(u.name) || u.name === 'ship_check' || (u.name === 'task' && u.input.mode === 'edit')) {
       await ctx.startShellCheckpoint?.();
       ctx.signal.throwIfAborted();
@@ -3098,8 +3104,14 @@ class AgentSession {
     const defs = this.toolDefs(opts.model).filter((d) => !NO_WORKER.has(d.name));
     const system = `${this.systemPrompt(opts.model, prompt)}\n\n# You are an edit sub-agent\nA lead agent gave you the brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Do exactly this part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
     const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
+    const allowedFiles = Array.isArray(u.input.allowedFiles) && u.input.allowedFiles.length
+      ? new Set(u.input.allowedFiles.map((p) => {
+        const abs = path.resolve(this.data.projectDir, String(p));
+        return process.platform === 'win32' ? abs.toLowerCase() : abs;
+      }))
+      : null;
     const run = {
-      edited: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
+      edited: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0, allowedFiles,
       editedFiles: leadRun.editedFiles, diagErrors: leadRun.diagErrors, cross: leadRun.cross, guard: new guards.LoopGuard(3), verify: leadRun.verify, escalate: null,
     };
     const ctx = { ...leadCtx, readFiles: new Map(leadCtx.readFiles), onTodos: () => {} };

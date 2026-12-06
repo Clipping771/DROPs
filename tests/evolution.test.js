@@ -819,3 +819,66 @@ test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG schedule
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Parallel worker isolation: blocks undeclared file edits when running in parallel batch', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-parallel-scope-'));
+  const originalCall = providers.callModel;
+  let leadTurn = 0;
+  let wTurnA = 0;
+  let wTurnB = 0;
+  providers.callModel = async ({ system, messages }) => {
+    if (String(system).includes('You are an edit sub-agent')) {
+      const promptText = JSON.stringify(messages);
+      if (promptText.includes('Task: Edit A')) {
+        wTurnA++;
+        if (wTurnA === 1) {
+          // Attempt to edit undeclared 'b.js' -> must be blocked by allowedFiles
+          return { content: [{ type: 'tool_use', id: 'bad-a', name: 'write_file', input: { path: 'b.js', content: 'hijack' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+        }
+        if (wTurnA === 2) {
+          return { content: [{ type: 'tool_use', id: 'ok-a', name: 'write_file', input: { path: 'a.js', content: 'a\n' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+        }
+        return { content: [{ type: 'text', text: 'A done' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+      }
+      wTurnB++;
+      if (wTurnB === 1) {
+        return { content: [{ type: 'tool_use', id: 'ok-b', name: 'write_file', input: { path: 'b.js', content: 'b\n' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+      }
+      return { content: [{ type: 'text', text: 'B done' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    }
+    leadTurn++;
+    if (leadTurn === 1) {
+      return {
+        content: [{
+          type: 'tool_use', id: 'p-scope', name: 'save_plan',
+          input: {
+            goal: 'Parallel scope enforcement',
+            files: ['a.js', 'b.js'],
+            steps: [
+              { id: 'ta', content: 'Edit A', dependsOn: [], files: ['a.js'], acceptance: 'node -e "process.exit(0)"' },
+              { id: 'tb', content: 'Edit B', dependsOn: [], files: ['b.js'], acceptance: 'node -e "process.exit(0)"' },
+            ],
+            verification: 'node -e "process.exit(0)"',
+          },
+        }],
+        model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {},
+      };
+    }
+    return { content: [{ type: 'text', text: 'Done.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = cli.initSessionData({ project: dir, mode: 'yolo' });
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, parallelPlanning: true }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('Run scoped parallel plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
+    assert.equal(fs.readFileSync(path.join(dir, 'a.js'), 'utf8'), 'a\n');
+    assert.equal(fs.readFileSync(path.join(dir, 'b.js'), 'utf8'), 'b\n');
+    assert.ok(data.todos.every((t) => t.status === 'completed'));
+  } finally {
+    await agent.dispose();
+    providers.callModel = originalCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
