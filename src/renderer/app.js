@@ -3972,9 +3972,49 @@ function sendText(text) { $('#input').value = text; send(); }
 
 function requestsProjectTrash(text) {
   const request = String(text).trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
-  return /^(?:please )?(?:(?:permanently delete|delete|trash) (?:this|the current|the open) (?:project|workspace)(?: folder)?(?: permanently)?|move (?:this|the current|the open) (?:project|workspace)(?: folder)? to (?:the )?(?:recycle bin|trash))(?: please)?$/i.test(request) ||
+  return /^(?:please )?(?:(?:permanently delete|delete|trash) (?:this|the current|the open|the whole|the entire) (?:project|workspace)(?: folder)?(?: permanently)?|move (?:this|the current|the open) (?:project|workspace)(?: folder)? to (?:the )?(?:recycle bin|trash))(?: please)?$/i.test(request) ||
     /^(?:ei|current) project(?: folder)?(?: ta)? (?:(?:permanently )?delete koro|(?:permanently )?delete kore dao|recycle bin e dao)$/i.test(request) ||
     /^(?:এই|বর্তমান) প্রজেক্ট(?: ফোল্ডার)?(?:টা|টি)? (?:(?:স্থায়ীভাবে |স্থায়ীভাবে )?মুছে দাও|ডিলিট করো|রিসাইকেল বিনে পাঠাও)$/.test(request);
+}
+
+function isRemovalFollowUp(text) {
+  const request = text.trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
+  return /^(?:now delete|delete now|delete it(?: now)?|delete|trash it|(?:ekhon|ebar) delete koro|(?:এখন|এবার) (?:মুছে দাও|ডিলিট করো))$/i.test(request);
+}
+
+function lastRemovalRequest(view) {
+  if (!view || view.data.projectDir !== S.project) return '';
+  if (view.lastComposerRequest !== undefined) return view.lastComposerRequest;
+  const turns = view.data.turns || [];
+  const lastInline = view.data.inlineExchanges?.at(-1);
+  return lastInline?.turnIndex === turns.length - 1 ? lastInline.prompt : turns.at(-1)?.text || '';
+}
+
+function askWhatToDelete(view, text) {
+  if (!view || view.data.projectDir !== S.project) {
+    toast('Specify the files to delete, or use /trash-project to remove the entire open project folder.');
+    return;
+  }
+  const confirmedProject = S.project;
+  $('#hero').hidden = true;
+  view.el.hidden = false;
+  document.body.classList.remove('is-home');
+  appendUser(view, text);
+  const notice = noticeEl('info', 'Which files do you want to delete? If you mean the entire project folder, choose Remove project folder.');
+  const button = h('button', 'btn sm', 'Remove project folder');
+  button.type = 'button';
+  button.onclick = () => {
+    if (S.project !== confirmedProject || currentView() !== view) return;
+    view.lastComposerRequest = 'Delete this project folder';
+    trashCurrentProject();
+  };
+  notice.appendChild(button);
+  place(view, notice);
+  autoScroll(view);
+  const input = $('#input');
+  input.value = '';
+  autosize();
+  updateComposer();
 }
 
 let projectTrashPending = false;
@@ -4010,8 +4050,14 @@ async function send(action = 'inline') {
   const text = t.value.trim();
   if (!text && !S.attachments.length) return;
   if (typeof closePop === 'function') closePop();
-  if (!S.attachments.length && (text === '/trash-project' ||
-      (action === 'inline' && currentOpts().mode === 'yolo' && requestsProjectTrash(text)))) return trashCurrentProject();
+  const view = currentView();
+  const previous = lastRemovalRequest(view);
+  const followUp = !S.attachments.length && action === 'inline' && isRemovalFollowUp(text);
+  const removeProject = !S.attachments.length && (text === '/trash-project' ||
+    (action === 'inline' && (requestsProjectTrash(text) || (followUp && requestsProjectTrash(previous)))));
+  if (view && view.data.projectDir === S.project) view.lastComposerRequest = removeProject ? 'Delete this project folder' : text;
+  if (removeProject) return trashCurrentProject();
+  if (followUp) return askWhatToDelete(view, text);
   const selModel = $('#modelSel').value || '';
   const isLocal = /^(ollama|lmstudio):/.test(selModel) || (selModel === 'auto' && (S.settings.ollamaEnabled || S.settings.lmstudioEnabled));
   if (!S.settings.hasKey && !isLocal) { toast('Add an API key in Settings before sending a message.'); Panels.openSettings('providers'); return; }

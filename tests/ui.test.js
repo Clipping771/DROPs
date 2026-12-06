@@ -2584,18 +2584,28 @@ test('project removal confirms once and supports cancel, Recycle Bin, and perman
     await win.evaluate(async (dir) => {
       await window.drops.setSettings({ recentProjects: [dir], uiLanguage: 'en' });
       await setProject(dir);
-      setMode('yolo');
+      await newSession();
+      setMode('review');
     }, project);
     assert.equal(await win.evaluate(() => requestsProjectTrash('you do')), false);
     assert.equal(await win.evaluate(() => requestsProjectTrash('ei project folder ta recycle bin e dao')), true);
     const wrong = await win.evaluate((root) => window.drops.trashProject(root), tmp);
     assert.match(wrong.error, /open project/);
+    await win.evaluate(() => {
+      currentView().data.turns.push({ text: 'Delete only keep.txt' });
+    });
+    await win.fill('#input', 'now delete');
+    await win.keyboard.press('Enter');
+    await win.getByRole('button', { name: 'Remove project folder', exact: true }).waitFor();
+    assert.equal((await app.evaluate(() => globalThis.trashFixture.requests)).length, 0);
+    assert.equal(fs.existsSync(path.join(project, 'keep.txt')), true);
     await win.fill('#input', 'Delete this project folder');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => !projectTrashPending);
     assert.equal(fs.existsSync(project), true);
     assert.equal((await app.evaluate(() => globalThis.trashFixture.paths)).length, 0);
     await app.evaluate(() => { globalThis.trashFixture.response = 1; });
+    await win.fill('#input', 'now delete');
     await win.keyboard.press('Enter');
     await win.getByText('proj-trash-fixture moved to the Recycle Bin.', { exact: true }).waitFor();
     assert.equal(fs.existsSync(project), false);
