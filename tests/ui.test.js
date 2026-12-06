@@ -1136,7 +1136,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (req.url !== '/api/chat') return res.end('{}');
       const parsed = JSON.parse(body || '{}');
       const user = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user');
-      const lastUser = user?.content || '';
+      const [lastUser, liveContext] = (user?.content || '').split('\n[DROPs live session state]');
       if (['ki korcho', 'ki holo', 'porer dhap ki', 'tests ki pass hoise'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
@@ -1166,7 +1166,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
         followUpContext = parsed.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
         return reply('Those blank lines create separate paragraphs.');
       }
-      if (lastUser === deferredQuestion) return reply('The queued question was answered after the task.');
+      if (lastUser === deferredQuestion) {
+        return reply(liveContext?.includes('Those blank lines create separate paragraphs.')
+          ? 'The queued question was answered after the task.' : 'The recent inline answer was missing from context.');
+      }
       if (lastUser === 'Make the website cleaner') return reply('Use Alt+Enter to steer the design.');
       mainFinished.then(() => reply('Long background task finished cleanly.'));
     });

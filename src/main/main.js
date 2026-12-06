@@ -39,6 +39,7 @@ const store = require('./store');
 const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
 const providers = require('./providers');
+const { liveStatusReply, recordedTestReply } = require('./chat-response');
 const gemini = require('./gemini');
 const git = require('./git');
 const ollama = require('./ollama');
@@ -297,22 +298,6 @@ function detachSessionToBackground(sid) {
   return payload;
 }
 
-function liveStatusReply(agent, language, asksNextStep) {
-  const bn = language === 'bn';
-  if (!agent.busy) return bn ? 'এখন কোনো task চলছে না।' : 'There is no task running now.';
-  if (agent.pending.size) return bn ? 'তোমার ইনপুটের অপেক্ষায় আছি।' : 'Waiting for your input.';
-  if (asksNextStep) {
-    const next = agent.data.todos?.find((todo) => todo.status === 'pending' && (todo.content || todo.title));
-    if (next) return `${bn ? 'পরের ধাপ' : 'Next step'} — ${next.content || next.title}`;
-    return bn ? 'পরের ধাপ এখনও ঠিক হয়নি। কাজ চলছে।' : 'The next step has not been decided yet. The task is still running.';
-  }
-  const activeStep = agent.data.todos?.find((todo) => todo.status === 'in_progress' && (todo.content || todo.title));
-  if (activeStep) return `${bn ? 'এখন করছি' : 'Working on'} — ${activeStep.content || activeStep.title}`;
-  if (agent.liveTools.size) return bn ? 'চলমান task-এর একটা ধাপ চালাচ্ছি।' : 'Running a tool for the current task.';
-  if (agent.writing) return bn ? 'চলমান task-এর উত্তর লিখছি।' : 'Writing the response for the current task.';
-  return bn ? 'কাজ চলছে। পরের ধাপ ঠিক করছি।' : 'Still working and deciding the next step.';
-}
-
 function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null, replyId = `inl_${require('node:crypto').randomUUID()}`) {
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
@@ -321,9 +306,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const statusLanguage = images.length ? '' : statusQuestionLanguage(prompt);
   const resultLanguage = images.length ? '' : testResultQuestionLanguage(prompt);
   const status = statusLanguage ? liveStatusReply(a, statusLanguage, !!nextStepQuestionLanguage(prompt))
-    : resultLanguage && !a.data.verificationChecks?.length
-      ? (resultLanguage === 'bn' ? 'এই session-এ এখনও কোনো test result record হয়নি।' : 'DROPs has no recorded test result for this session.')
-      : '';
+    : resultLanguage ? recordedTestReply(a.data.verificationChecks, resultLanguage) : '';
   const settings = store.getSettings();
   const useModel = providers.resolveConcreteModel(opts.model || a.data.model || settings.defaultModel || 'auto', settings);
   const todos = (a.data.todos || []).map((t) => `- [${t.status || 'pending'}] ${t.title || t.content || ''}`).join('\n');

@@ -52,7 +52,7 @@ const {
   CHECK_REQUIREMENT_DEF, specPlanNote, admitsUnfinished, buildExecutionLedger, recordVerification, decomposePlan, plannedTodos,
 } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
-const { responseStyle } = require('./chat-response');
+const { responseStyle, inlineConversationContext } = require('./chat-response');
 
 const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app closed or the request failed).';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
@@ -173,7 +173,7 @@ class AgentSession {
     this.data.archive ||= [];
     this.data.compactions ||= [];
     this.busy = false;
-    this.liveTools = new Set();
+    this.liveTools = new Map();
     this.writing = false;
     this.abort = null;
     this.pending = new Map();
@@ -335,7 +335,7 @@ class AgentSession {
       this.liveTools.clear();
       this.writing = false;
     } else if (type === 'tool-start') {
-      this.liveTools.add(payload.id);
+      this.liveTools.set(payload.id, payload.name);
       this.writing = false;
     }
     else if (type === 'tool-end') this.liveTools.delete(payload.id);
@@ -989,7 +989,8 @@ class AgentSession {
         }
         let message;
         try {
-          const handoff = buildExecutionLedger(this.data).join('\n\n').slice(0, 8000);
+          const handoff = [buildExecutionLedger(this.data).join('\n\n').slice(0, 8000),
+            inlineConversationContext(this.data.inlineExchanges)].filter(Boolean).join('\n\n');
           const systemWithState = handoff
             ? `${system}\n\n# Model handoff\nUse the current session state and verify prior results against the workspace before claiming completion.\n<session_state>\n${handoff}\n</session_state>`
             : system;
@@ -1304,6 +1305,8 @@ class AgentSession {
               continue;
             }
           }
+          // Verification and stop hooks can take long enough for a new direction to arrive.
+          if (this.steerQueue.length) continue;
           // A turn that changed files and finished cleanly carried the plan out: it must not stay pinned into
           // later, unrelated requests. A turn that only planned (plan mode, "plan this") keeps it for the next
           // request, and so do a stop, an error, a budget limit, or an answer that says work is left.
