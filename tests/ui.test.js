@@ -620,13 +620,9 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
     assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
-    const mark = win.locator('.thread:not([hidden]) .working .chat-typing-mark');
-    await mark.waitFor();
-    assert.equal(await mark.locator('i').count(), 3);
-    assert.equal(await mark.locator('i').first().evaluate((stroke) => getComputedStyle(stroke).animationName), 'chat-stroke-drift');
-    await win.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await mark.locator('i').first().evaluate((stroke) => getComputedStyle(stroke).animationName), 'none');
-    await win.emulateMedia({ reducedMotion: null });
+    await win.locator('.thread:not([hidden]) .working .water-drop').waitFor();
+    await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor();
+    assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
@@ -676,7 +672,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
     assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
-    assert.equal(await win.locator('.thread:not([hidden]) .agent-turn-orb').count(), 0);
+    assert.ok(await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').count(), 'the DROPs logo stays with the main reply');
   } finally { releaseSteps(); srv.close(); }
 });
 
@@ -1153,7 +1149,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (['ki korcho', 'ki holo', 'porer dhap ki', 'tests ki pass hoise'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
-        setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 500);
+        setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 800);
         return;
       }
       const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
@@ -1251,6 +1247,24 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await typing.waitFor({ state: 'visible' });
     assert.equal(await typing.locator('.reply-typing-label').textContent(), 'Thinking');
     assert.equal(await typing.locator('.chat-typing-mark i').count(), 3);
+    const stroke = typing.locator('.chat-typing-mark i').first();
+    assert.equal(await stroke.evaluate((el) => getComputedStyle(el).animationName), 'chat-stroke-drift');
+    assert.deepEqual(await stroke.evaluate((el) => {
+      const root = document.documentElement;
+      const original = root.dataset.theme;
+      try {
+        return ['dark', 'light'].map((theme) => {
+          root.dataset.theme = theme;
+          return getComputedStyle(el).backgroundColor;
+        });
+      } finally {
+        if (original === undefined) delete root.dataset.theme;
+        else root.dataset.theme = original;
+      }
+    }), ['rgb(255, 255, 255)', 'rgb(0, 0, 0)']);
+    await win.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await stroke.evaluate((el) => getComputedStyle(el).animationName), 'none');
+    await win.emulateMedia({ reducedMotion: null });
 
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
       const text = el.textContent.trim();
