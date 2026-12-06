@@ -796,19 +796,23 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   return fn(...args);
 });
 let nativeApprovalPending = false;
-async function confirmNative(message, detail, actionLabel = 'Allow', desktopAction = false) {
+async function showNativeApproval(options, desktopAction = false) {
   const owner = win;
-  if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return false;
+  if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return 0;
   nativeApprovalPending = true;
   try {
-    const safeDetail = require('./shell').redact(String(detail || '')).text
-      .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
     const result = await dialog.showMessageBox(owner, {
-      type: 'warning', title: 'DROPs approval', message, detail: safeDetail,
-      buttons: ['Cancel', actionLabel], defaultId: 0, cancelId: 0, noLink: true,
+      type: 'warning', defaultId: 0, cancelId: 0, noLink: true, ...options,
     });
-    return result.response === 1 && win === owner && !owner.isDestroyed();
+    return win === owner && !owner.isDestroyed() ? result.response : 0;
   } finally { nativeApprovalPending = false; }
+}
+
+async function confirmNative(message, detail, actionLabel = 'Allow', desktopAction = false) {
+  const safeDetail = require('./shell').redact(String(detail || '')).text
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
+  return (await showNativeApproval({ title: 'DROPs approval', message, detail: safeDetail,
+    buttons: ['Cancel', actionLabel] }, desktopAction)) === 1;
 }
 
 handle('notification:show', (title, body, sessionId, silent) => {
@@ -1201,7 +1205,7 @@ handle('project:use', (p) => {
 
 handle('project:trash', async (selectedRoot) => {
   try {
-    if (trashingProject) throw new Error('Another project is already being moved to the Recycle Bin.');
+    if (trashingProject) throw new Error('Another project folder is already being removed.');
     const selected = projectRoot(selectedRoot);
     const root = fs.realpathSync.native(selected);
     const original = fs.lstatSync(selected);
@@ -1226,11 +1230,23 @@ handle('project:trash', async (selectedRoot) => {
           [...(taskManager?.activeTasks.values() || [])].some(({ task }) => inProject(task.workspace_id)) ||
           [...termSessions.values()].some(({ mgr }) => mgr.running && inProject(mgr.cwd)) ||
           fs.existsSync(path.join(root, '.bit', 'bit.lock'))) {
-        throw new Error('Stop the running tasks and terminals in this project before moving it to the Recycle Bin.');
+        throw new Error('Stop the running tasks and terminals in this project before removing it.');
       }
     };
     assertIdle();
-    if (!await confirmNative('Move this project folder to the Recycle Bin?', root, 'Move to Recycle Bin')) return { cancelled: true };
+    const bn = store.getSettings().uiLanguage === 'bn';
+    const visibleRoot = root.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    const choice = await showNativeApproval({
+      title: 'DROPs',
+      message: bn ? 'আপনি কি এই প্রজেক্ট ফোল্ডারটি মুছে ফেলতে চান?' : 'Are you sure you want to delete this project folder?',
+      detail: `${visibleRoot}\n\n${bn
+        ? 'ফোল্ডারটি ও এর ভেতরের সব ফাইল সরানো হবে। রিসাইকেল বিন থেকে ফেরত আনা যাবে। স্থায়ীভাবে মুছে ফেললে এই ফাইলগুলো রিসাইকেল বিনে যাবে না।'
+        : 'This removes the folder and everything inside it. You can restore it from the Recycle Bin. Permanent deletion skips the Recycle Bin.'}`,
+      buttons: bn ? ['বাতিল', 'রিসাইকেল বিনে পাঠান', 'স্থায়ীভাবে মুছুন'] : ['Cancel', 'Move to Recycle Bin', 'Delete Permanently'],
+    });
+    if (choice !== 1 && choice !== 2) return { cancelled: true };
+    const permanent = choice === 2;
     projectRoot(selected);
     const now = fs.lstatSync(selected);
     if (!now.isDirectory() || now.isSymbolicLink() || now.ino !== original.ino || now.dev !== original.dev ||
@@ -1239,14 +1255,18 @@ handle('project:trash', async (selectedRoot) => {
     stopBitWatch();
     trashingProject = inProject;
     currentProject = null;
-    try { await shell.trashItem(root); }
+    try {
+      if (permanent) await fs.promises.rm(root, { recursive: true });
+      else await shell.trashItem(root);
+    }
     catch (error) {
       if (!currentProject && fs.existsSync(selected)) { currentProject = selected; startBitWatch(selected); }
+      if (permanent) throw new Error(`Could not finish deleting the project. Some files may already have been removed. ${error.message}`);
       throw error;
     } finally { trashingProject = null; }
     try { store.pruneMissingProjects(); } catch { /* the regular project list refresh will retry */ }
     syncMcp().catch(() => {});
-    return { ok: true };
+    return { ok: true, permanent };
   } catch (error) { return { error: error.message }; }
 });
 
@@ -1659,7 +1679,7 @@ handle('session:export', async (id, format = 'md') => {
 handle('agent:send', async (id, text, opts, images, extra = {}) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found' };
-  if (trashingProject?.(a.data.projectDir)) return { error: 'This project is being moved to the Recycle Bin.' };
+  if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
   try {
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
     return await tasks().submitTask({

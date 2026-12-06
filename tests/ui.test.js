@@ -2556,21 +2556,24 @@ test('a blocked command is shown as blocked without saying it ran', async () => 
   assert.doesNotMatch(summary, /ran a command|failed/i);
 });
 
-test('a direct Full auto request moves only the confirmed project to the Recycle Bin', async () => {
+test('project removal confirms once and supports cancel, Recycle Bin, and permanent deletion', async () => {
   const project = path.join(tmp, 'proj-trash-fixture');
+  const permanent = path.join(tmp, 'proj-delete-fixture');
   const recycled = path.join(tmp, 'recycled-project-fixture');
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, 'keep.txt'), 'recoverable');
+  fs.mkdirSync(path.join(permanent, 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(permanent, 'nested', 'delete.txt'), 'temporary test file');
   await app.evaluate(({ dialog, shell }, destination) => {
     const originalDialog = dialog.showMessageBox;
     const originalTrash = shell.trashItem;
-    globalThis.trashFixture = { allow: false, requests: [], paths: [], restore: () => {
+    globalThis.trashFixture = { response: 0, requests: [], paths: [], restore: () => {
       dialog.showMessageBox = originalDialog; shell.trashItem = originalTrash;
     } };
     dialog.showMessageBox = (owner, options) => {
-      if (!options?.message?.includes('Recycle Bin')) return originalDialog(owner, options);
-      globalThis.trashFixture.requests.push(options.detail);
-      return Promise.resolve({ response: globalThis.trashFixture.allow ? 1 : 0, checkboxChecked: false });
+      if (!options?.buttons?.includes('Delete Permanently')) return originalDialog(owner, options);
+      globalThis.trashFixture.requests.push({ detail: options.detail, buttons: options.buttons, defaultId: options.defaultId });
+      return Promise.resolve({ response: globalThis.trashFixture.response, checkboxChecked: false });
     };
     shell.trashItem = async (source) => {
       globalThis.trashFixture.paths.push(source);
@@ -2579,7 +2582,7 @@ test('a direct Full auto request moves only the confirmed project to the Recycle
   }, recycled);
   try {
     await win.evaluate(async (dir) => {
-      await window.drops.setSettings({ recentProjects: [dir] });
+      await window.drops.setSettings({ recentProjects: [dir], uiLanguage: 'en' });
       await setProject(dir);
       setMode('yolo');
     }, project);
@@ -2592,15 +2595,32 @@ test('a direct Full auto request moves only the confirmed project to the Recycle
     await win.waitForFunction(() => !projectTrashPending);
     assert.equal(fs.existsSync(project), true);
     assert.equal((await app.evaluate(() => globalThis.trashFixture.paths)).length, 0);
-    await app.evaluate(() => { globalThis.trashFixture.allow = true; });
+    await app.evaluate(() => { globalThis.trashFixture.response = 1; });
     await win.keyboard.press('Enter');
     await win.getByText('proj-trash-fixture moved to the Recycle Bin.', { exact: true }).waitFor();
     assert.equal(fs.existsSync(project), false);
     assert.equal(fs.readFileSync(path.join(recycled, 'keep.txt'), 'utf8'), 'recoverable');
+
+    await win.evaluate(async (dir) => {
+      await window.drops.setSettings({ recentProjects: [dir] });
+      await setProject(dir);
+    }, permanent);
+    await app.evaluate(() => { globalThis.trashFixture.response = 2; });
+    await win.fill('#input', '/trash-project');
+    await win.keyboard.press('Enter');
+    await win.getByText('proj-delete-fixture permanently deleted.', { exact: true }).waitFor();
+    assert.equal(fs.existsSync(permanent), false);
+    assert.equal(fs.readFileSync(path.join(recycled, 'keep.txt'), 'utf8'), 'recoverable');
+
     const activity = await app.evaluate(() => ({ paths: globalThis.trashFixture.paths, requests: globalThis.trashFixture.requests }));
-    const expected = fs.realpathSync.native(tmp) + path.sep + path.basename(project);
+    const parent = fs.realpathSync.native(tmp);
+    const expected = path.join(parent, path.basename(project));
     assert.deepEqual(activity.paths, [expected]);
-    assert.deepEqual(activity.requests, [expected, expected]);
+    assert.deepEqual(activity.requests.map((request) => request.detail.split('\n')[0]), [expected, expected, path.join(parent, path.basename(permanent))]);
+    for (const request of activity.requests) {
+      assert.deepEqual(request.buttons, ['Cancel', 'Move to Recycle Bin', 'Delete Permanently']);
+      assert.equal(request.defaultId, 0);
+    }
     assert.equal(await win.textContent('#projectName'), 'No project');
   } finally {
     await app.evaluate(() => globalThis.trashFixture.restore());

@@ -3948,8 +3948,8 @@ const SLASH = [
   { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
-  { k: '/trash-project', d: 'Move the open project folder to the Recycle Bin', run: (args) => {
-    if (args) return toast('Open the project you want to move, then use /trash-project without a path.');
+  { k: '/trash-project', d: 'Choose how to remove the open project folder', run: (args) => {
+    if (args) return toast('Open the project you want to remove, then use /trash-project without a path.');
     return trashCurrentProject();
   } },
   { k: '/export', d: 'Export this conversation to Markdown', run: () => exportSession('md') },
@@ -3972,9 +3972,9 @@ function sendText(text) { $('#input').value = text; send(); }
 
 function requestsProjectTrash(text) {
   const request = String(text).trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
-  return /^(?:please )?(?:(?:delete|trash) (?:this|the current|the open) (?:project|workspace)(?: folder)?|move (?:this|the current|the open) (?:project|workspace)(?: folder)? to (?:the )?(?:recycle bin|trash))(?: please)?$/i.test(request) ||
-    /^(?:ei|current) project(?: folder)?(?: ta)? (?:delete koro|delete kore dao|recycle bin e dao)$/i.test(request) ||
-    /^(?:এই|বর্তমান) প্রজেক্ট(?: ফোল্ডার)?(?:টা|টি)? (?:মুছে দাও|ডিলিট করো|রিসাইকেল বিনে পাঠাও)$/.test(request);
+  return /^(?:please )?(?:(?:permanently delete|delete|trash) (?:this|the current|the open) (?:project|workspace)(?: folder)?(?: permanently)?|move (?:this|the current|the open) (?:project|workspace)(?: folder)? to (?:the )?(?:recycle bin|trash))(?: please)?$/i.test(request) ||
+    /^(?:ei|current) project(?: folder)?(?: ta)? (?:(?:permanently )?delete koro|(?:permanently )?delete kore dao|recycle bin e dao)$/i.test(request) ||
+    /^(?:এই|বর্তমান) প্রজেক্ট(?: ফোল্ডার)?(?:টা|টি)? (?:(?:স্থায়ীভাবে |স্থায়ীভাবে )?মুছে দাও|ডিলিট করো|রিসাইকেল বিনে পাঠাও)$/.test(request);
 }
 
 let projectTrashPending = false;
@@ -3982,12 +3982,12 @@ async function trashCurrentProject() {
   const root = S.project;
   if (!root) { toast('Open a project folder first.'); return; }
   if (projectTrashPending) return;
-  if (currentView()?.busy) { toast('Stop the current task before moving the project to the Recycle Bin.'); return; }
+  if (currentView()?.busy) { toast('Stop the current task before removing the project folder.'); return; }
   projectTrashPending = true;
   try {
     const result = await api.trashProject(root);
     if (result?.cancelled) return;
-    if (!result?.ok) throw new Error(result?.error || 'Could not move this project to the Recycle Bin.');
+    if (!result?.ok) throw new Error(result?.error || 'Could not remove this project folder.');
     if (S.project === root) {
       Editor.closeAll?.(true);
       S.project = null; S.current = null; S.split = null;
@@ -3999,7 +3999,7 @@ async function trashCurrentProject() {
       showCurrent();
       await Panels.loadTree();
     }
-    toast(`${baseName(root)} moved to the Recycle Bin.`);
+    toast(result.permanent ? `${baseName(root)} permanently deleted.` : `${baseName(root)} moved to the Recycle Bin.`);
   } catch (error) { toast(error.message); }
   finally { projectTrashPending = false; }
 }
