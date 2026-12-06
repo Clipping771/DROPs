@@ -2596,9 +2596,12 @@ test('project removal confirms once and supports cancel, Recycle Bin, and perman
     });
     await win.fill('#input', 'now delete');
     await win.keyboard.press('Enter');
-    await win.getByRole('button', { name: 'Remove project folder', exact: true }).waitFor();
+    const targetCard = win.getByRole('group', { name: 'What do you want to delete?' });
+    await targetCard.getByRole('button', { name: /Entire project folder/ }).getByText(path.basename(project), { exact: true }).waitFor();
     assert.equal((await app.evaluate(() => globalThis.trashFixture.requests)).length, 0);
     assert.equal(fs.existsSync(path.join(project, 'keep.txt')), true);
+    await targetCard.getByRole('button', { name: /Specific files/ }).click();
+    assert.equal(await win.locator('#input').inputValue(), 'Delete ');
     await win.fill('#input', 'Delete this project folder');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => !projectTrashPending);

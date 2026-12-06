@@ -3990,28 +3990,60 @@ function lastRemovalRequest(view) {
   return lastInline?.turnIndex === turns.length - 1 ? lastInline.prompt : turns.at(-1)?.text || '';
 }
 
-function askWhatToDelete(view, text) {
-  if (!view || view.data.projectDir !== S.project) {
-    toast('Specify the files to delete, or use /trash-project to remove the entire open project folder.');
-    return;
+async function askWhatToDelete(view, text) {
+  const project = S.project;
+  if (!project) { toast('Open a project folder first.'); return; }
+  if (!view || view.data.projectDir !== project) {
+    try { await newSession(); }
+    catch (error) { toast(error.message || 'Could not open a conversation.'); return; }
+    view = currentView();
+    if (S.project !== project || view?.data.projectDir !== project) return;
   }
-  const confirmedProject = S.project;
+  const bn = S.settings.uiLanguage === 'bn';
+  const say = (en, bangla) => bn ? bangla : en;
   $('#hero').hidden = true;
   view.el.hidden = false;
   document.body.classList.remove('is-home');
   appendUser(view, text);
-  const notice = noticeEl('info', 'Which files do you want to delete? If you mean the entire project folder, choose Remove project folder.');
-  const button = h('button', 'btn sm', 'Remove project folder');
-  button.type = 'button';
-  button.onclick = () => {
-    if (S.project !== confirmedProject || currentView() !== view) return;
-    view.lastComposerRequest = 'Delete this project folder';
-    trashCurrentProject();
-  };
-  notice.appendChild(button);
-  place(view, notice);
-  autoScroll(view);
+
   const input = $('#input');
+  const card = h('div', 'remove-target-card');
+  card.setAttribute('role', 'group');
+  const title = say('What do you want to delete?', 'কী মুছে ফেলতে চান?');
+  card.setAttribute('aria-label', title);
+  card.appendChild(h('h3', 'remove-target-title', title));
+  function choice(label, description, glyph, select) {
+    const button = h('button', 'remove-target-option');
+    button.type = 'button';
+    const leading = h('span', 'remove-target-icon');
+    leading.innerHTML = icon(glyph, 'sm');
+    const copy = h('span', 'remove-target-copy');
+    copy.append(h('span', 'remove-target-label', label), h('span', 'remove-target-detail', description));
+    const arrow = h('span', 'remove-target-arrow');
+    arrow.innerHTML = icon('chevronRight', 'xs');
+    button.append(leading, copy, arrow);
+    button.onclick = () => {
+      if (S.project === project && currentView() === view) select();
+    };
+    return button;
+  }
+  card.append(
+    choice(say('Specific files', 'নির্দিষ্ট ফাইল'), say('Enter the file names', 'ফাইলের নাম লিখুন'), 'file', () => {
+      card.remove();
+      if (!input.value.trim()) input.value = 'Delete ';
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      autosize();
+      updateComposer();
+    }),
+    choice(say('Entire project folder', 'পুরো প্রজেক্ট ফোল্ডার'), baseName(project), 'folder', () => {
+      view.lastComposerRequest = 'Delete this project folder';
+      trashCurrentProject();
+    }),
+  );
+  view.removalQuestion?.remove();
+  view.removalQuestion = card;
+  place(view, card);
   input.value = '';
   autosize();
   updateComposer();
@@ -4056,6 +4088,7 @@ async function send(action = 'inline') {
   const removeProject = !S.attachments.length && (text === '/trash-project' ||
     (action === 'inline' && (requestsProjectTrash(text) || (followUp && requestsProjectTrash(previous)))));
   if (view && view.data.projectDir === S.project) view.lastComposerRequest = removeProject ? 'Delete this project folder' : text;
+  if (!removeProject && !followUp) view?.removalQuestion?.remove();
   if (removeProject) return trashCurrentProject();
   if (followUp) return askWhatToDelete(view, text);
   const selModel = $('#modelSel').value || '';

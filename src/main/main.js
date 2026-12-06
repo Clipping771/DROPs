@@ -1239,10 +1239,10 @@ handle('project:trash', async (selectedRoot) => {
       (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
     const choice = await showNativeApproval({
       title: 'DROPs',
-      message: bn ? 'আপনি কি এই প্রজেক্ট ফোল্ডারটি মুছে ফেলতে চান?' : 'Are you sure you want to delete this project folder?',
+      message: bn ? 'পুরো প্রজেক্ট ফোল্ডারটি মুছে ফেলবেন?' : 'Delete the entire project folder?',
       detail: `${visibleRoot}\n\n${bn
-        ? 'ফোল্ডারটি ও এর ভেতরের সব ফাইল সরানো হবে। রিসাইকেল বিন থেকে ফেরত আনা যাবে। স্থায়ীভাবে মুছে ফেললে এই ফাইলগুলো রিসাইকেল বিনে যাবে না।'
-        : 'This removes the folder and everything inside it. You can restore it from the Recycle Bin. Permanent deletion skips the Recycle Bin.'}`,
+        ? 'স্থায়ীভাবে মুছলে ফাইলগুলো রিসাইকেল বিনে যাবে না।'
+        : 'Permanently deleted files skip the Recycle Bin.'}`,
       buttons: bn ? ['বাতিল', 'রিসাইকেল বিনে পাঠান', 'স্থায়ীভাবে মুছুন'] : ['Cancel', 'Move to Recycle Bin', 'Delete Permanently'],
     });
     if (choice !== 1 && choice !== 2) return { cancelled: true };
