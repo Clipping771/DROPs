@@ -286,8 +286,24 @@ test('"Tell agent now" on a queued message steers the running agent instead of w
   const q = await m.submitTask({ session_id: sid, prompt: 'use blue, not red' });
   const r = m.runQueuedNow(q.task.task_id);
   assert.equal(r.steered, true);
+  assert.equal(m.getTask(q.task.task_id).status, STATUS.STEERED);
   assert.ok(agent.data.messages.some((x) => x.content === '[User steering] use blue, not red'));
   assert.deepEqual(m.queuedFor(sid), []);
+});
+
+test('queued edits and priority survive a TaskManager restart', async () => {
+  const sid = 'sess_edit_queued';
+  const agent = createFakeAgent(sid);
+  agent.busy = true;
+  const m = new TaskManager({ getAgent: () => agent });
+  const first = await m.submitTask({ session_id: sid, prompt: 'Wait for the original task' });
+  const second = await m.submitTask({ session_id: sid, prompt: 'Old contents' });
+  assert.ok(m.updateQueued(sid, second.task.task_id, { prompt: 'Updated\ncontents', moveFirst: true }).ok);
+  assert.deepEqual(m.queuedFor(sid).map((task) => task.task_id), [second.task.task_id, first.task.task_id]);
+  await m.flush();
+  const after = new TaskManager({ getAgent: () => agent });
+  after.recoverStaleTasks();
+  assert.deepEqual(after.queuedFor(sid).map((task) => task.prompt), ['Updated\ncontents', 'Wait for the original task']);
 });
 
 test('explicit inline, queue, and steering choices apply regardless of message wording', async () => {

@@ -67,7 +67,7 @@ function contextMax() { const id = $('#modelSel')?.value; return S.info?.models.
 marked.use({ gfm: true, breaks: false });
 const PROJECT_IMAGE = /\.(?:png|jpe?g|gif|webp)$/i;
 const IMAGE_DATA = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
-const PROJECT_DOCUMENT = /(?:\.(?:js|jsx|ts|tsx|mjs|cjs|py|json|md|html|htm|css|scss|less|yml|yaml|toml|sh|bash|ps1|sql|go|rs|java|cs|c|cpp|h|hpp|rb|php|vue|svelte|env|txt|xml|lock)|(?:^|\/)(?:dockerfile|makefile))$/i;
+const PROJECT_DOCUMENT = /(?:\.(?:js|jsx|ts|tsx|mjs|cjs|py|json|md|mdx|html|htm|css|scss|less|yml|yaml|toml|sh|bash|ps1|sql|go|rs|java|cs|c|cpp|h|hpp|rb|php|vue|svelte|env|txt|xml|lock|svg|pdf|adoc|rst|csv)|(?:^|\/)(?:dockerfile|makefile|readme|license|changelog|notice|authors))$/i;
 function markdownFileReference(value) {
   let path = String(value || '').trim();
   if (/^file:\/\/\//i.test(path)) path = path.slice('file://'.length).replace(/^\/(?=[a-z]:[\\/])/i, '');
@@ -130,6 +130,10 @@ function imagePhase(label) {
   return '';
 }
 
+function screenshotKey(label) {
+  return label.replace(/^(?:before\b|after\b|আগে|পরে)\s*[:–—-]?\s*/i, '').trim().toLowerCase();
+}
+
 function screenshotGallery(entries, { comparison = false, missingBaseline = false } = {}) {
   const gallery = h('div', 'chat-screenshot-gallery');
   if (comparison) gallery.classList.add('is-comparison');
@@ -159,9 +163,9 @@ function screenshotGallery(entries, { comparison = false, missingBaseline = fals
   return gallery;
 }
 
-function rememberScreenshot(v, label, source) {
+function rememberScreenshot(v, label, source, comparisonId) {
   const src = `data:${source?.media_type};base64,${source?.data || ''}`;
-  if (label && source?.data && IMAGE_DATA.test(src)) (v.turnScreenshots ||= []).push({ caption: label, src });
+  if (label && source?.data && IMAGE_DATA.test(src)) (v.turnScreenshots ||= []).push({ caption: label, src, comparisonId });
 }
 
 function screenshotGalleries(shots) {
@@ -171,13 +175,20 @@ function screenshotGalleries(shots) {
   for (const shot of shots) {
     const phase = imagePhase(shot.caption);
     if (!phase) { unpaired.push(shot); continue; }
-    const key = shot.caption.replace(/^(?:before\b|after\b|আগে|পরে)\s*[:–—-]?\s*/i, '').trim().toLowerCase();
+    const key = shot.comparisonId || screenshotKey(shot.caption);
     const pair = screens.get(key) || {};
-    if (pair[phase]) unpaired.push(pair[phase]);
-    pair[phase] = shot;
+    if (phase === 'after' || !pair.before) pair[phase] = shot;
     screens.set(key, pair);
   }
   let missingBaseline = false;
+  for (const [key, pair] of screens) {
+    if (pair.before || !pair.after) continue;
+    const candidates = [...screens].filter(([candidate, before]) => before.before && !before.after && key.startsWith(candidate + ' '));
+    if (candidates.length === 1) {
+      candidates[0][1].after = pair.after;
+      screens.delete(key);
+    }
+  }
   for (const { before, after } of screens.values()) {
     if (before && after) galleries.appendChild(screenshotGallery([before, after], { comparison: true }));
     else {
@@ -196,8 +207,15 @@ function appendTurnScreenshots(v) {
 }
 
 async function loadProjectImage(root, file) {
-  try { return await api.readProjectImage(root, file); }
+  try { return await api.readProjectImage(root, projectRelativeReference(root, file)); }
   catch { return { error: 'Could not read this project image.' }; }
+}
+
+function projectRelativeReference(root, file) {
+  const scope = String(root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = file.replace(/\\/g, '/');
+  const key = (value) => /^[a-z]:\//i.test(value) ? value.toLowerCase() : value;
+  return scope && key(normalized).startsWith(key(scope + '/')) ? normalized.slice(scope.length + 1) : normalized;
 }
 
 async function openProjectImage(root, file, caption, trigger) {
@@ -232,6 +250,7 @@ function groupMarkdownImages(el, root) {
 
 const renderedMarkdown = new WeakMap();
 function bindMarkdownFile(el, project, file, line, image = false) {
+  file = projectRelativeReference(project, file);
   line = Number.isSafeInteger(line) && line > 0 ? line : 0;
   const ext = file.match(/\.([a-z0-9]+)$/i)?.[1]?.toUpperCase().slice(0, 4) || 'FILE';
   const label = image ? `View ${file}` : `Open ${file}${line ? `:${line}` : ''} in editor`;
@@ -242,6 +261,7 @@ function bindMarkdownFile(el, project, file, line, image = false) {
     event.preventDefault();
     if (image) openProjectImage(project, file, baseName(file), el);
     else if (project !== S.project) toast('Open this project to view its file.');
+    else if (/\.pdf$/i.test(file)) api.openPath(project, file).then((error) => { if (error) toast(error); }).catch((error) => toast(error.message));
     else Editor.openFile(file, line);
   };
   el.onclick = activate;
@@ -256,7 +276,23 @@ function bindMarkdownFile(el, project, file, line, image = false) {
 
 function renderMd(el, text, final, project = S.project) {
   if (final) renderedMarkdown.set(el, text || '');
-  el.innerHTML = DOMPurify.sanitize(marked.parse(text || ''));
+  const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
+  const old = [...el.childNodes];
+  const next = [...parsed.childNodes];
+  for (let i = 0; i < next.length; i++) {
+    if (!old[i]) el.appendChild(next[i]);
+    else if (!old[i].isEqualNode(next[i])) {
+      const before = old[i].firstChild;
+      const after = next[i].firstChild;
+      if (old[i].nodeName === next[i].nodeName && old[i].nodeName === 'P' &&
+          before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE &&
+          !before.nextSibling && !after.nextSibling && after.data.startsWith(before.data)) {
+        before.appendData(after.data.slice(before.length));
+      } else old[i].replaceWith(next[i]);
+    }
+  }
+  for (const node of old.slice(next.length)) node.remove();
+  if (!final) return;
   if (final) groupMarkdownImages(el, project);
   el.querySelectorAll('a').forEach((a) => {
     const imageFile = a.dataset.projectImage;
@@ -288,31 +324,44 @@ function renderMd(el, text, final, project = S.project) {
     tbl.replaceWith(wrap);
     wrap.appendChild(tbl);
   });
-  if (!final) return;
   el.querySelectorAll('pre > code').forEach((c) => {
     const lang = (c.className.match(/language-(\S+)/) || [])[1] || '';
     try { if (lang && hljs.getLanguage(lang)) hljs.highlightElement(c); else hljs.highlightElement(c); } catch { /* ignore */ }
     const head = h('div', 'code-head');
+    c.parentElement.tabIndex = 0;
+    c.parentElement.setAttribute('aria-label', lang ? `${lang} code block` : 'Code block');
     head.append(h('span', '', lang || 'code'));
     if (/^(html|svg)$/i.test(lang)) {
       const pv = h('button', 'btn ghost sm', 'Preview');
       pv.onclick = () => {
         const bg = h('div', 'modal-bg');
         const mod = h('div', 'modal'); mod.style.width = 'min(820px, 92vw)';
+        mod.setAttribute('role', 'dialog'); mod.setAttribute('aria-modal', 'true'); mod.setAttribute('aria-label', 'Artifact preview');
         const mh = h('div', 'modal-head'); mh.innerHTML = `<span>${esc(lang.toUpperCase())} Artifact Preview</span>`;
-        const cl = h('button', 'icon-btn'); cl.innerHTML = icon('x'); cl.onclick = () => bg.remove();
+        const cl = h('button', 'icon-btn'); cl.innerHTML = icon('x'); cl.setAttribute('aria-label', 'Close artifact preview');
         mh.appendChild(cl);
         const fr = h('iframe');
         fr.setAttribute('sandbox', '');
+        fr.title = 'Static artifact preview'; fr.tabIndex = -1;
         fr.style.cssText = 'width:100%;height:420px;border:0;background:#fff;border-radius:0 0 12px 12px';
         fr.srcdoc = /^svg$/i.test(lang) ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${c.textContent}</body></html>` : c.textContent;
         mod.append(mh, fr); bg.appendChild(mod); document.body.appendChild(bg);
-        bg.onclick = (e) => { if (e.target === bg) bg.remove(); };
+        const release = trapFocus(mod, pv);
+        const close = () => { document.removeEventListener('keydown', escape, true); bg.remove(); release(); };
+        const escape = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+        document.addEventListener('keydown', escape, true);
+        cl.onclick = close;
+        bg.onclick = (e) => { if (e.target === bg) close(); };
       };
       head.append(pv);
     }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
-    b.onclick = () => { navigator.clipboard.writeText(c.textContent); b.innerHTML = icon('check', 'xs') + 'Copied'; setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200); };
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(c.textContent); }
+      catch { toast('Could not copy this code block.'); return; }
+      b.innerHTML = icon('check', 'xs') + 'Copied';
+      setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200);
+    };
     head.append(b);
     c.parentElement.prepend(head);
   });
@@ -361,6 +410,7 @@ function makeView(data) {
     ? lastM.content.map((b) => b.text || '').join(' ')
     : '';
   const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), pendingPrompts: [], working: null, lastWeb: null, turnStartCost: 0, procs: new Map(), lastAborted: lastTxt.includes(INTERRUPTED), lastError: lastTxt.includes(STOPPED_BY_ERROR), scroll: { top: 0, bottom: 0, following: true } };
+  v.activeInlineIds = new Set(data.activeInlineIds || []);
   for (const p of data.procs || []) v.procs.set(p.id, { ...p, out: '' });
   S.views.set(data.id, v);
   renderHistory(v);
@@ -391,17 +441,13 @@ function friendlyErrorSummary(raw) {
   if (/timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i.test(s)) return 'The connection timed out. Please try again.';
   return 'Something went wrong while running this step.';
 }
-function emptyResponseEl(v) {
+function emptyResponseEl(v, prompt) {
   const box = h('div', 'empty-resp');
   box.append(h('span', 'empty-resp-txt', 'No response from the model.'));
   const retry = h('button', 'ui-text-btn empty-resp-retry', 'Retry');
   retry.type = 'button';
-  retry.onclick = () => {
-    const users = [...v.el.querySelectorAll('.msg-user .bubble')];
-    const lastPrompt = users.length ? (users[users.length - 1].textContent || '').trim() : '';
-    if (lastPrompt) doSend(v, lastPrompt, []);
-  };
-  box.appendChild(retry);
+  retry.onclick = () => resendPrompt(v, prompt);
+  if (prompt) box.appendChild(retry);
   return box;
 }
 function place(v, el) {
@@ -416,39 +462,17 @@ const reducedChatMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const responsePaints = new WeakMap();
 const responseGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-// Preview the append-only stream as text. Resolve Markdown once the complete block is known
-// (a closing fence, table separator or link definition can change how earlier lines parse).
-function appendResponsePreview(el, paint, chunk) {
-  for (const part of chunk.split(/(\n+)/)) {
-    if (!part) continue;
-    if (part[0] === '\n') {
-      paint.newlines += part.length;
-      continue;
-    }
-    if (!paint.node || paint.newlines >= 2) {
-      paint.node = el.appendChild(h('p', 'response-preview')).appendChild(document.createTextNode(''));
-    } else if (paint.newlines) {
-      paint.node.appendData('\n');
-    }
-    paint.newlines = 0;
-    paint.node.appendData(part);
-  }
-}
-
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, node: null, newlines: 0, segments: null };
+    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, segments: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
     if (!text.startsWith(paint.text)) {
       paint.shown = 0;
-      paint.node = null;
-      paint.newlines = 0;
-      el.replaceChildren();
     }
     paint.segments = null;
     paint.text = text;
@@ -465,12 +489,10 @@ function paintResponse(v, el, text, final = false) {
     const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
     const grapheme = end > 0 && end < paint.text.length ? (paint.segments ||= responseGraphemes.segment(paint.text)).containing(end - 1) : null;
     if (!paint.shown && end > 0 && !skipMotion) el.classList.add('response-reveal');
-    const previous = paint.shown;
     paint.shown = grapheme ? grapheme.index + grapheme.segment.length : end;
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
-    if (finished) renderMd(el, paint.text, true, v.data.projectDir);
-    else appendResponsePreview(el, paint, paint.text.slice(previous, paint.shown));
+    renderMd(el, paint.text.slice(0, paint.shown), finished, v.data.projectDir);
     const interval = 45 + Math.min(75, Math.max(0, paint.shown - 4000) / 100);
     paint.nextDraw = performance.now() + interval;
     autoScroll(v);
@@ -822,22 +844,21 @@ function changedFilesButton(v, count) {
   const button = h('button', 'done-chip done-changes', `${count} file${count === 1 ? '' : 's'} changed`);
   button.type = 'button';
   button.setAttribute('aria-controls', 'changesBody');
-  button.title = 'Open Changes';
+  button.title = 'Open session Changes';
   button.insertAdjacentHTML('beforeend', icon('arrowRight', 'xs'));
   button.onclick = (event) => { event.stopPropagation(); openSessionChanges(v); };
   return button;
 }
 
-function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
+function turnEvidenceChips(v, { changes = 0, browser = false } = {}) {
   const row = h('div', 'done-chips-row');
-  const count = Object.keys(v.data.changes || {}).length;
-  if (count) row.appendChild(changedFilesButton(v, count));
+  if (changes) row.appendChild(changedFilesButton(v, changes));
   if (v.turnVerification) {
     const { card, status } = v.turnVerification;
     const label = status === 'done' ? 'Verification passed' : status === 'denied' ? 'Verification blocked' : 'Verification failed';
     const button = h('button', 'done-chip done-changes', label);
     button.type = 'button';
-    button.title = 'View verification output';
+    button.title = 'View the recorded verification result when the command ran';
     button.insertAdjacentHTML('beforeend', icon('arrowRight', 'xs'));
     button.onclick = () => {
       const group = card.el.closest('.step-group');
@@ -849,7 +870,6 @@ function turnEvidenceChips(v, { checkpoint = false, browser = false } = {}) {
     row.appendChild(button);
   }
   if (browser) row.appendChild(h('span', 'done-chip', 'Browser preview available'));
-  if (checkpoint) row.appendChild(h('span', 'done-chip', 'Checkpoint saved'));
   if (row.childElementCount) place(v, row);
 }
 
@@ -890,7 +910,7 @@ function mountHistoryPage(v, page) {
 
 function unmountHistoryPage(page) {
   if (!page.mounted || page.el.contains(document.activeElement) ||
-      page.el.contains(window.getSelection()?.anchorNode) || $('.img-lightbox')) return;
+      page.el.contains(window.getSelection()?.anchorNode) || page.el.contains(window.getSelection()?.focusNode) || $('.img-lightbox')) return;
   const height = page.el.getBoundingClientRect().height;
   if (height > 0) page.height = height;
   page.el.style.minHeight = `${page.height}px`;
@@ -941,14 +961,41 @@ function renderHistory(v) {
   const d = v.data;
   const turnAt = new Map(d.turns.map((t, i) => [t.msgIndex, i]));
   const inlineByTurn = new Map();
+  const inlineByMessage = new Map();
   for (const reply of d.inlineExchanges || []) {
     if (!inlineByTurn.has(reply.turnIndex)) inlineByTurn.set(reply.turnIndex, []);
     inlineByTurn.get(reply.turnIndex).push(reply);
   }
+  for (const [index, replies] of inlineByTurn) {
+    const start = d.turns[index]?.msgIndex;
+    if (start == null) continue;
+    const nextStart = d.turns[index + 1]?.msgIndex ?? d.messages.length;
+    for (const reply of replies) {
+      const offset = Number.isSafeInteger(reply.messageOffset) ? Math.max(0, reply.messageOffset) : 0;
+      const position = Math.max(start, Math.min(start + offset, nextStart - 1));
+      if (!inlineByMessage.has(position)) inlineByMessage.set(position, []);
+      inlineByMessage.get(position).push(reply);
+    }
+  }
   const renderMsgs = (msgs, live, start = 0) => {
     let group = null;
-    const shownInline = new Set();
+    let prompt, turnIndex;
+    let responseParts = [];
+    let sources = [];
+    const footer = () => {
+      if (responseParts.length && !(v.busy && turnIndex === d.turns.length - 1)) {
+        const turn = d.turns[turnIndex];
+        const count = Object.keys(turn?.files || {}).length;
+        if (count) place(v, changedFilesButton(v, count));
+        place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources));
+      }
+      responseParts = [];
+      sources = [];
+    };
     msgs.forEach((m, mi) => {
+      const inline = () => {
+        if (live) for (const reply of inlineByMessage.get(start + mi) || []) renderSavedInlineReply(v, reply);
+      };
       if (m._summaryAck) return;
       if (m.role === 'user') {
         const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
@@ -966,22 +1013,21 @@ function renderHistory(v) {
           if (note) continue;
           const steer = t.text.startsWith('[User steering] ');
           if (!steer) {
+            footer();
+            turnIndex = live ? turnAt.get(start + mi) : undefined;
+            prompt = { text: t.text, images: imgs };
             appendTurnScreenshots(v);
             v.turnVerification = null;
           }
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
           appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(start + mi) : null, imgs, steer ? 'Steered mid-run' : null);
-          const turnIndex = live && !steer ? turnAt.get(start + mi) : undefined;
-          if (!shownInline.has(turnIndex) && inlineByTurn.has(turnIndex)) {
-            for (const reply of inlineByTurn.get(turnIndex)) renderSavedInlineReply(v, reply);
-            shownInline.add(turnIndex);
-          }
           group = null;
         }
+        inline();
         return;
       }
       const content = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : [];
-      const hasWork = content.some((b) => isActivityBlock(b.type, b.name));
+      const lastActivity = content.findLastIndex((b) => isActivityBlock(b.type, b.name));
       const lastServerTool = content.findLastIndex((b) => b.type === 'server_tool_use');
       for (const [index, b] of content.entries()) {
         if (b.type === 'tool_use' && b.name === 'mark_chapter') {
@@ -994,18 +1040,19 @@ function renderHistory(v) {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
           if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', 'Stopped by an error: ' + b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
-          if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v)); continue; }
+          if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v, prompt)); continue; }
           if (!b.text.trim()) continue;
-          const activity = hasWork || index < lastServerTool;
+          const activity = index < lastActivity || index < lastServerTool;
           const md = h('div', activity ? 'md step-note' : 'md chat-answer');
           renderMd(md, b.text, true, d.projectDir);
           (activity ? stepsHost(group) : group).appendChild(md);
+          if (!activity) responseParts.push(b.text);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
           if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: (b.input?.options || []).slice(0, 3) }; continue; }
           const meta = d.toolMeta[b.id] || { status: 'done', input: b.input };
-          if (meta.screenshot) rememberScreenshot(v, meta.screenshot.label, meta.screenshot.source);
+          if (meta.screenshot) rememberScreenshot(v, meta.screenshot.label, meta.screenshot.source, meta.screenshot.comparisonId);
           const c = toolCard(v, b.id, b.name, group);
           v.lastCard = c;
           c.setSummary(meta.summary || summarize(b.name, b.input));
@@ -1018,16 +1065,21 @@ function renderHistory(v) {
           }
           if (b.name === 'task') { (meta.steps || []).forEach((s) => c.addStep(s)); if (meta.output) c.setReport(meta.output); }
           else if (meta.output && !(meta.diff && meta.status === 'done')) c.setOutput(meta.output);
-          if (meta.sources) c.setSources(meta.sources);
+          if (meta.sources) { c.setSources(meta.sources); sources.push(...meta.sources); }
           c.setStatus(meta.status === 'running' || meta.status === 'waiting' ? 'error' : meta.status);
           c.collapse(true);
         } else if (b.type === 'server_tool_use') {
           const c = toolCard(v, b.id, b.name, group);
           c.setSummary(b.input?.query || b.input?.url || ''); c.setStatus('done'); c.collapse(true);
           v.lastWeb = c;
-        } else if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) v.lastWeb?.setSources(b.content.slice(0, 8));
+        } else if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
+          v.lastWeb?.setSources(b.content.slice(0, 8));
+          sources.push(...b.content);
+        }
       }
+      inline();
     });
+    footer();
   };
   const archive = d.archive || [];
   const pages = [...historyPages(archive, false), ...historyPages(d.messages, true)];
@@ -1041,7 +1093,7 @@ function renderHistory(v) {
       const chapters = chunk.messages.flatMap((msg) => Array.isArray(msg.content) ? msg.content.filter((block) =>
         block.type === 'tool_use' && block.name === 'mark_chapter').map((block) =>
         ({ id: block.id, title: String(block.input?.title || 'Chapter') })) : []);
-      const page = { el, placeholder, chapters, mounted: false, height: Math.max(150, chunk.messages.length * 90), render: () => {
+      const page = { el, placeholder, chapters, messages: chunk.messages, mounted: false, height: Math.max(150, chunk.messages.length * 90), render: () => {
         renderMsgs(chunk.messages, chunk.live, chunk.start);
         appendTurnScreenshots(v);
         if (v.histWrapUp) place(v, wrapUpCard(v, v.histWrapUp, false));
@@ -1076,6 +1128,31 @@ function renderHistory(v) {
   if (v.id === S.current || v.id === S.split) observeHistory(currentView(), S.views.get(S.split));
 }
 
+async function findInConversation(v) {
+  const query = await promptText('Find in conversation', 'Search messages and replies', v.chatQuery || '', 'Find');
+  if (!query || S.current !== v.id) return;
+  const needle = query.toLocaleLowerCase();
+  v.chatQuery = query;
+  const textOf = (message) => typeof message.content === 'string' ? message.content :
+    (message.content || []).filter((block) => block.type === 'text').map((block) => block.text).join('\n');
+  const pages = (v.historyPages || []).filter((page) => page.messages.some((message) => textOf(message).toLocaleLowerCase().includes(needle)));
+  const matchesIn = (node) => [...node.querySelectorAll('.bubble, .chat-answer, .inline-reply > .md')]
+    .filter((element) => element.textContent.toLocaleLowerCase().includes(needle));
+  const latest = matchesIn(v.el).filter((element) => !element.closest('.history-page'));
+  const targets = [...pages, ...latest];
+  if (!targets.length) { toast('No matching message in this conversation.'); return; }
+  v.chatMatchIndex = v.lastChatNeedle === needle ? (v.chatMatchIndex + 1) % targets.length : 0;
+  v.lastChatNeedle = needle;
+  const target = targets[v.chatMatchIndex];
+  if (target.el) mountHistoryPage(v, target);
+  const found = target.el ? matchesIn(target.el)[0] || target.el : target;
+  setChatFollow(v, false);
+  found.tabIndex = -1;
+  found.focus({ preventScroll: true });
+  found.scrollIntoView({ block: 'center' });
+  toast(`Match ${v.chatMatchIndex + 1} of ${targets.length}`);
+}
+
 function createInlineReply(prompt, images, streaming = true) {
   const wrap = h('div', 'msg msg-assistant inline-reply');
   const md = h('div', streaming ? 'md is-streaming' : 'md');
@@ -1100,6 +1177,7 @@ function applySteerStatus(tag, type) {
   if (type === 'steer-delivered') {
     tag.classList.add('done');
     tag.innerHTML = icon('check', 'xs') + 'Delivered to the agent';
+    tag.title = 'The agent received the instruction. Completion is tracked by the active task.';
   } else if (type === 'steer-resend') {
     tag.innerHTML = icon('list', 'xs') + 'Queued for the next turn';
   } else {
@@ -1129,12 +1207,14 @@ function showInlineReplyError(v, entry, message, partial = '') {
 
 function renderSavedInlineReply(v, reply) {
   appendUser(v, reply.prompt, null, reply.images || []);
-  const entry = createInlineReply(reply.prompt, reply.images || [], !reply.text && !reply.error);
+  const active = !!v.activeInlineIds?.has(reply.replyId);
+  const entry = createInlineReply(reply.prompt, reply.images || [], active);
   const { wrap, md } = entry;
   wrap.dataset.inlineId = reply.replyId;
   if (reply.error) showInlineReplyError(v, entry, reply.error, reply.partial);
   else if (reply.text) renderMd(md, reply.text, true, v.data.projectDir);
-  else (v.inlineReplies ||= new Map()).set(reply.replyId, entry);
+  else if (active) (v.inlineReplies ||= new Map()).set(reply.replyId, entry);
+  else showInlineReplyError(v, entry, 'DROPs closed before this reply finished.', reply.partial);
   place(v, wrap);
 }
 
@@ -1161,14 +1241,17 @@ function upsertNotice(v, key, ic, text) {
 
 function appendUser(v, text, turnIndex, images = [], tag = null) {
   const wrap = h('div', 'msg-user');
+  wrap._prompt = { text, images };
   if (images.length) {
     const im = h('div', 'imgs');
     for (const b of images) {
       const i = h('img');
       i.src = `data:${b.source.media_type};base64,${b.source.data}`;
-      i.title = 'Click to view or copy image';
-      i.onclick = () => openImageLightbox(i);
-      im.appendChild(i);
+      i.alt = 'Attached image';
+      const open = h('button', 'chat-user-image'); open.type = 'button';
+      open.setAttribute('aria-label', `View attached image ${im.childElementCount + 1}`);
+      open.onclick = () => openImageLightbox(i, open);
+      open.appendChild(i); im.appendChild(open);
     }
     wrap.appendChild(im);
   }
@@ -1178,11 +1261,15 @@ function appendUser(v, text, turnIndex, images = [], tag = null) {
   return place(v, wrap);
 }
 function addRewind(v, wrap, turnIndex) {
+  (v.turnPrompts ||= new Map()).set(turnIndex, wrap._prompt);
   const tools = h('div', 'tools');
   const r = h('button', 'btn ghost sm'); r.innerHTML = icon('undo', 'xs') + 'Rewind'; r.title = 'Restore files and conversation to just before this message';
   r.onclick = () => rewind(v, turnIndex);
   const c = h('button', 'btn ghost sm'); c.innerHTML = icon('copy', 'xs'); c.title = 'Copy message';
-  c.onclick = () => { navigator.clipboard.writeText($('.bubble', wrap).textContent); toast('Copied'); };
+  c.onclick = async () => {
+    try { await navigator.clipboard.writeText($('.bubble', wrap).textContent); toast('Copied'); }
+    catch { toast('Could not copy this message.'); }
+  };
   tools.append(r, c);
   wrap.prepend(tools);
 }
@@ -1539,6 +1626,9 @@ function onEvent(ev) {
     case 'turn-start': {
       v.browserAction = null;
       v.turnVerification = null;
+      v.turnChangedPaths = new Set();
+      v.turnSources = [];
+      v.turnAnswerElements = [];
       v.turnScreenshots = [];
       v.group = null;
       v._docCards = new Map();
@@ -1618,6 +1708,7 @@ function onEvent(ev) {
       if (ev.blockType === 'text') {
         const activity = v.progressHost?.closest('.assistant') === g ? v.progressHost : null;
         rec.el = h('div', `md is-streaming ${activity ? 'step-note' : 'chat-answer'}`);
+        v.turnAnswerElements?.push(rec.el);
         (activity || g).appendChild(rec.el);
         setWorking(v, true, 'Writing');
       }
@@ -1635,6 +1726,7 @@ function onEvent(ev) {
       } else if (ev.blockType === 'web_search_tool_result') {
         v.progressHost = null;
         if (v.lastWeb) { v.lastWeb.setStatus('done'); if (ev.results) v.lastWeb.setSources(ev.results); }
+        if (Array.isArray(ev.results)) v.turnSources?.push(...ev.results);
       } else if (ev.blockType === 'web_fetch_tool_result') {
         v.progressHost = null;
         v.lastWeb?.setStatus('done');
@@ -1679,6 +1771,7 @@ function onEvent(ev) {
         if (!r.text.trim()) r.el.remove();
       }
       else if (r.type === 'server_tool_use' && r.card) { try { const inp = JSON.parse(r.text || '{}'); r.card.setSummary(inp.query || inp.url || ''); } catch { /* partial */ } }
+      else if (r.type === 'tool_use') v.progressHost = null;
       setWorking(v, true, 'Working');
       break;
     }
@@ -1770,14 +1863,18 @@ function onEvent(ev) {
       removePendingPrompt(v, ev.id);
       const toolStatus = ev.denied ? 'denied' : ev.ok ? 'done' : 'error';
       c.setStatus(toolStatus);
-      if (ev.diff && ev.ok) v.turnVerification = null;
+      if (ev.diff && ev.ok) {
+        v.turnVerification = null;
+        if (ev.diff.path) v.turnChangedPaths?.add(ev.diff.path);
+      }
+      if (isShellTool(c.name) || ['start_process', 'apply_patch'].includes(c.name)) v.turnVerification = null;
       if (c.name === 'verify_build' && ev.output) v.turnVerification = { card: c, status: toolStatus };
       if (c.name === 'task') { if (ev.ok) c.setReport(ev.output); else c.setOutput(ev.output); }
       else if (ev.diff && ev.ok) { c.body.querySelectorAll('.tool-out:not(.cmd)').forEach((x) => x.remove()); const note = (ev.output.match(/Diagnostics:[\s\S]*/) || [])[0]; if (note) c.setOutput(note); }
       else c.setOutput(ev.output);
-      if (ev.sources) c.setSources(ev.sources);
+      if (Array.isArray(ev.sources)) { c.setSources(ev.sources); v.turnSources?.push(...ev.sources); }
       if (ev.images) c.setImages(ev.images);
-      if (ev.screenshotLabel) rememberScreenshot(v, ev.screenshotLabel, ev.images?.[0]?.source);
+      if (ev.screenshotLabel) rememberScreenshot(v, ev.screenshotLabel, ev.images?.[0]?.source, ev.screenshotComparisonId);
       if (ev.diff && ev.ok) Editor.reloadFile(ev.diff.path);
       if (ev.checkpointId && ev.ok && typeof api?.checkpointsRestore === 'function') {
         const undoBtn = h('button', 'btn ghost sm tool-cp-undo');
@@ -1870,7 +1967,13 @@ function onEvent(ev) {
       v.pendingWrapUp = { recap: ev.recap, ask: ev.ask, options: ev.options };
       break;
     }
-    case 'changes': v.data.changes = ev.changes; if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); if ($('#problemsBody') && !$('#problemsBody').hidden) Panels.renderProblems?.(); } if (S.lens === 'mission') Panels.renderMissionDeck?.(); break;
+    case 'changes': {
+      v.data.changes = ev.changes;
+      if (ev.path) { v.turnChangedPaths?.add(ev.path); v.turnVerification = null; }
+      if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); if ($('#problemsBody') && !$('#problemsBody').hidden) Panels.renderProblems?.(); }
+      if (S.lens === 'mission') Panels.renderMissionDeck?.();
+      break;
+    }
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
     case 'verify-scorecard': {
       const card = h('div', 'verify-pill');
@@ -1989,8 +2092,9 @@ function onEvent(ev) {
     case 'inline-start': {
       const replies = v.data.inlineExchanges ||= [];
       if (!replies.some((reply) => reply.replyId === ev.replyId)) {
-        replies.push({ replyId: ev.replyId, prompt: ev.prompt, images: ev.images, turnIndex: ev.turnIndex });
+        replies.push({ replyId: ev.replyId, prompt: ev.prompt, images: ev.images, turnIndex: ev.turnIndex, messageOffset: ev.messageOffset });
       }
+      (v.activeInlineIds ||= new Set()).add(ev.replyId);
       if (!v.inlineReplies) v.inlineReplies = new Map();
       let entry = v.inlineReplies.get(ev.replyId);
       if (!entry) {
@@ -2019,11 +2123,13 @@ function onEvent(ev) {
       break;
     }
     case 'inline-done': {
+      v.activeInlineIds?.delete(ev.replyId);
       const savedReply = v.data.inlineExchanges?.find((reply) => reply.replyId === ev.replyId);
       if (savedReply) Object.assign(savedReply, { text: ev.text, error: ev.error, partial: ev.partial });
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
+      if (cur) announceChat(ev.error ? 'Quick reply failed.' : 'Quick reply ready.');
       if (ev.error) {
         showInlineReplyError(v, entry, ev.error, ev.partial || entry.text);
       } else {
@@ -2064,6 +2170,12 @@ function onEvent(ev) {
         detailsBtn.textContent = rawPre.hidden ? 'Show details' : 'Hide details';
       };
       row.appendChild(detailsBtn);
+      const prompt = v.turnPrompts?.get(v.lastTurnIndex);
+      if (prompt) {
+        const retry = h('button', 'ui-text-btn', 'Restore draft');
+        retry.type = 'button'; retry.onclick = () => restoreComposerPrompt(v, prompt);
+        row.appendChild(retry);
+      }
       if (ev.action === 'ollama-download') { const b = h('button', 'btn sm primary'); b.innerHTML = icon('download', 'xs') + 'Download a free local model'; b.onclick = () => Panels.openSettings('models'); row.appendChild(b); }
       else if (ev.needsKey) { const b = h('button', 'btn sm', 'Open settings'); b.onclick = () => Panels.openSettings('providers'); row.appendChild(b); }
       e.append(row, rawPre);
@@ -2092,47 +2204,20 @@ function onEvent(ev) {
       appendTurnScreenshots(v);
       if (!ev.quiet) {
         const spent = v.data.usage.cost - v.turnStartCost;
-        const f = h('div', 'turn-footer');
         const secs = v.started ? Math.round((Date.now() - v.started) / 1000) : 0;
-        const pills = [];
-        if (secs) pills.push(`<span class="tf-pill">${secs}s</span>`);
-        if (!(v.data.usage.costUnknown && !spent)) pills.push(`<span class="tf-pill">${fmtCost(spent)}</span>`);
-        pills.push(`<span class="tf-pill">${fmtTok(v.data.usage.context)} context</span>`);
-        f.innerHTML = pills.join('');
-        const responseParts = v.group ? [...v.group.querySelectorAll(':scope > .chat-answer')]
-          .map((md) => responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim()) : [];
-        if (responseParts.length) {
-          const copyResp = h('button', 'btn ghost sm');
-          copyResp.title = 'Copy response';
-          copyResp.innerHTML = icon('copy', 'xs') + 'Copy';
-          copyResp.onclick = async () => {
-            try { await navigator.clipboard.writeText(responseParts.join('\n\n')); }
-            catch { toast('Could not copy this response.'); return; }
-            copyResp.innerHTML = icon('check', 'xs') + 'Copied';
-            setTimeout(() => { copyResp.innerHTML = icon('copy', 'xs') + 'Copy'; }, 1400);
-          };
-          f.appendChild(copyResp);
-        }
+        const f = turnFooterMetrics({ seconds: secs, cost: spent, context: v.data.usage.context, costUnknown: v.data.usage.costUnknown });
+        const responseParts = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer'))
+          .map((md) => responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
-        const changeCount = Object.keys(v.data.changes || {}).length;
-        if (!ev.aborted) turnEvidenceChips(v, { checkpoint: lastTurn >= 0, browser: !!v.browserFrame?.data && !v.browserFrame.errorPage });
-        if (ev.aborted && changeCount) {
-          const revBtn = h('button', 'btn-review-solid', 'Review changes');
-          revBtn.onclick = () => openSessionChanges(v);
-          f.appendChild(revBtn);
+        if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
+        if (!ev.aborted) turnEvidenceChips(v, { changes: v.turnChangedPaths?.size || 0, browser: !!v.browserFrame?.data && !v.browserFrame.errorPage });
+        if (ev.aborted && v.turnChangedPaths?.size) {
+          const review = h('button', 'btn-review-solid', 'Review changes');
+          review.onclick = () => openSessionChanges(v);
+          f.appendChild(review);
         }
-        if (lastTurn >= 0) {
-          const undoBtn = window.DROPsUI?.TextButton
-            ? window.DROPsUI.TextButton({ text: 'Undo to checkpoint', onClick: () => rewind(v, lastTurn) })
-            : h('button', 'btn ghost sm', 'Undo to checkpoint');
-          if (!window.DROPsUI?.TextButton) undoBtn.onclick = () => rewind(v, lastTurn);
-          f.appendChild(undoBtn);
-        }
-        const fork = h('button', 'btn ghost sm'); fork.innerHTML = icon('branch', 'xs') + 'Fork';
-        fork.title = 'Start a new session with this conversation so far';
-        fork.onclick = () => forkSession(v);
-        f.appendChild(fork);
-        place(v, f);
+        place(v, responseFooter(v, lastTurn, responseParts, f, v.turnSources));
+        if (cur) announceChat(ev.aborted ? 'Task stopped.' : v.lastError ? 'The response ended with an error.' : 'DROPs responded.');
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
         if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
@@ -2151,6 +2236,68 @@ function onEvent(ev) {
       break;
     }
   }
+}
+
+function announceChat(message) {
+  const status = $('#chatAnnouncement');
+  if (status) status.replaceChildren(document.createTextNode(message));
+}
+
+function turnFooterMetrics(metrics) {
+  const footer = h('div', 'turn-footer');
+  if (!metrics) return footer;
+  if (metrics.seconds > 0) footer.appendChild(h('span', 'tf-pill', `${metrics.seconds}s`));
+  if (!metrics.costUnknown || metrics.cost) footer.appendChild(h('span', 'tf-pill', fmtCost(metrics.cost)));
+  if (Number.isFinite(metrics.context)) footer.appendChild(h('span', 'tf-pill', `${fmtTok(metrics.context)} context`));
+  return footer;
+}
+
+function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), sources = []) {
+  const links = h('ul', 'chat-source-links');
+  const seen = new Set();
+  for (const source of sources) {
+    let url;
+    try { url = new URL(String(source?.url || '')); } catch { continue; }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || seen.has(url.href)) continue;
+    seen.add(url.href);
+    const li = h('li');
+    const link = h('a', '', String(source.title || url.hostname));
+    link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    li.appendChild(link); links.appendChild(li);
+    if (seen.size === 12) break;
+  }
+  if (links.childElementCount) {
+    const details = h('details', 'chat-response-sources');
+    details.append(h('summary', '', `Sources · ${links.childElementCount}`), links);
+    footer.appendChild(details);
+  }
+  if (parts.length) {
+    const copy = h('button', 'btn ghost sm');
+    copy.type = 'button'; copy.title = 'Copy response';
+    copy.innerHTML = icon('copy', 'xs') + 'Copy';
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(parts.join('\n\n')); }
+      catch { toast('Could not copy this response.'); return; }
+      copy.innerHTML = icon('check', 'xs') + 'Copied';
+      setTimeout(() => { copy.innerHTML = icon('copy', 'xs') + 'Copy'; }, 1400);
+    };
+    footer.appendChild(copy);
+  }
+  if (turnIndex >= 0) {
+    const retry = h('button', 'btn ghost sm', 'Retry');
+    retry.type = 'button';
+    retry.title = 'Send this prompt and its attachments again as a new turn';
+    retry.onclick = () => retryTurn(v, turnIndex);
+    const undo = h('button', 'btn ghost sm', 'Undo to checkpoint');
+    undo.type = 'button'; undo.onclick = () => rewind(v, turnIndex);
+    footer.append(retry, undo);
+  }
+  const fork = h('button', 'btn ghost sm');
+  fork.type = 'button'; fork.innerHTML = icon('branch', 'xs') + 'Fork';
+  fork.title = 'Start a new session with this conversation';
+  fork.onclick = () => forkSession(v);
+  footer.appendChild(fork);
+  return footer;
 }
 
 /** The next-step box: recap, optional question, answer buttons (a click sends the answer). */
@@ -2974,6 +3121,7 @@ async function newSession() {
 }
 function showCurrent() {
   const v = currentView();
+  syncComposerDraft(v);
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;
   $('#threads').classList.toggle('split', !!side);
@@ -3433,13 +3581,57 @@ function updateComposer() {
   $('#sendBtn').disabled = !hasText;
   const sendKey = !busy && sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
   const shortcuts = $('#busyChatShortcuts');
-  const hint = 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer';
+  const dict = window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en || {};
+  const hint = dict.busyHint || 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer';
   shortcuts.hidden = !busy;
   if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
-  $('#sendBtn').title = busy ? `Reply now (Enter)` : `Send (${sendKey})`;
+  $('#sendBtn').title = busy ? `${dict.replyNow || 'Reply now'} (Enter)` : `${dict.send || 'Send'} (${sendKey})`;
+  $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
-  $('#input').placeholder = busy ? 'Message DROPs…' : askPh;
+  $('#input').placeholder = askPh;
+  $('.composer-send-modes').hidden = !busy;
+  $('#queueMessageBtn').textContent = dict.queueMessage || 'Queue';
+  $('#steerMessageBtn').textContent = dict.steerMessage || 'Steer';
+  for (const button of $$('.composer-send-modes button')) button.disabled = !hasText;
   updateCtxMentions();
+}
+
+let composerDraftKey;
+const composerDrafts = new Map();
+function clearComposerDrafts() {
+  composerDrafts.clear();
+  $('#input').value = '';
+  S.attachments = [];
+  renderAttachments();
+}
+function syncComposerDraft(v) {
+  const next = JSON.stringify([S.project, v?.id || null]);
+  if (next === composerDraftKey) return;
+  const input = $('#input');
+  if (composerDraftKey != null) {
+    if (input.value || S.attachments.length) composerDrafts.set(composerDraftKey, { text: input.value, images: S.attachments });
+    else composerDrafts.delete(composerDraftKey);
+  }
+  composerDraftKey = next;
+  const draft = composerDrafts.get(next);
+  composerDrafts.delete(next);
+  input.value = draft?.text || '';
+  S.attachments = draft?.images || [];
+  autosize(); renderAttachments();
+}
+
+function resendPrompt(v, prompt) {
+  if (v.busy) { toast('Wait for the agent to finish.'); return; }
+  if (!prompt) { toast('This turn’s original message is unavailable.'); return; }
+  return doSend(v, prompt.text, prompt.images || []);
+}
+
+function restoreComposerPrompt(v, prompt) {
+  if (v.id !== S.current) return;
+  const input = $('#input');
+  input.value = [input.value, prompt.text].filter(Boolean).join('\n\n');
+  S.attachments.push(...(prompt.images || []));
+  autosize(); renderAttachments(); updateComposer(); input.focus();
 }
 
 function updateCtxMentions() {
@@ -3554,11 +3746,28 @@ async function renderQueue() {
   bar.hidden = !items.length;
   for (const it of items) {
     const row = h('div', 'queue-item');
-    row.innerHTML = `<span class="q-ic">${icon(it.restored ? 'history' : 'list', 'xs')}</span><span class="q-text"></span><span class="q-note"></span><button class="btn ghost sm q-run"></button><button class="btn ghost sm q-cancel" title="Cancel this message">${icon('x', 'xs')}</button>`;
+    row.innerHTML = `<span class="q-ic">${icon(it.restored ? 'history' : 'list', 'xs')}</span><span class="q-text"></span><span class="q-note"></span><button class="btn ghost sm q-edit" type="button">Edit</button><button class="btn ghost sm q-first" type="button" title="Move to front of queue">${icon('arrowUp', 'xs')}</button><button class="btn ghost sm q-run" type="button"></button><button class="btn ghost sm q-cancel" title="Cancel this message">${icon('x', 'xs')}</button>`;
     $('.q-text', row).textContent = it.prompt.replace(/\s+/g, ' ').slice(0, 140);
+    $('.q-text', row).title = it.prompt;
     $('.q-note', row).textContent = it.restored ? 'waiting since the app restarted' : '';
     $('.q-run', row).textContent = v.busy ? 'Send now' : 'Run now';
     $('.q-run', row).onclick = async () => { const r = await api.taskRunNow(it.task_id); if (r?.error) toast(r.error); else if (r?.steered) toast('Moved to the current task'); renderQueue(); };
+    $('.q-edit', row).onclick = async () => {
+      const prompt = await promptText('Edit queued message', '', it.prompt, 'Save', true);
+      if (prompt == null) return;
+      const result = await api.taskUpdateQueued(v.id, it.task_id, { prompt }).catch((error) => ({ error: error.message }));
+      if (result.error) { toast(result.error); return; }
+      const bubble = v.el.querySelector(`.msg-user[data-task="${CSS.escape(it.task_id)}"] .bubble`);
+      if (bubble) { bubble.textContent = result.prompt; bubble.parentElement._prompt.text = result.prompt; }
+      renderQueue();
+    };
+    const first = $('.q-first', row);
+    first.hidden = it === items[0];
+    first.onclick = async () => {
+      const result = await api.taskUpdateQueued(v.id, it.task_id, { moveFirst: true }).catch((error) => ({ error: error.message }));
+      if (result.error) toast(result.error);
+      renderQueue();
+    };
     $('.q-cancel', row).onclick = async () => {
       await api.taskCancel(it.task_id);
       const u = v.el.querySelector(`.msg-user[data-task="${CSS.escape(it.task_id)}"]`);
@@ -3596,13 +3805,15 @@ function updateCtx() {
 async function addAttachedFile(file) {
   if (!file) return;
   if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { return addImageFile(file); }
-  const fullPath = String(file.path || '');
+  const draft = composerDraftKey;
+  const fullPath = String(api.filePathFor?.(file) || file.path || '');
   const proj = String(S.project || '');
   const norm = (s) => s.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (fullPath && proj) {
+  const pdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+  if (!pdf && fullPath && proj) {
     const nf = norm(fullPath), np = norm(proj);
     const sameCase = nf.startsWith(np + '/') || (nf.toLowerCase().startsWith(np.toLowerCase() + '/'));
-    if (sameCase) {
+    if (sameCase && /^[\w./-]+\.\w+$/.test(nf.slice(np.length + 1))) {
       const rel = nf.slice(np.length + 1);
       const t = $('#input');
       if (t) {
@@ -3615,13 +3826,19 @@ async function addAttachedFile(file) {
       }
     }
   }
-  if (file.size > 512 * 1024) { toast(`${file.name} is larger than 512 KB`); return; }
-  const text = await file.text().catch(() => null);
+  const limit = pdf ? 5 * 1024 * 1024 : 512 * 1024;
+  if (file.size > limit) { toast(`${file.name} is larger than ${pdf ? '5 MB' : '512 KB'}`); return; }
+  let text;
+  try { text = pdf ? await api.readChatPdf(new Uint8Array(await file.arrayBuffer()), file.name) : await file.text(); }
+  catch (error) { toast(`Could not read ${file.name}: ${error.message}`); return; }
+  if (draft !== composerDraftKey) { toast('Attachment was not added because the conversation changed.'); return; }
   if (text == null || text.includes('\0')) { toast(`Cannot attach binary file ${file.name}`); return; }
   const t = $('#input');
   if (t) {
     const sep = t.value && !/\n$/.test(t.value) ? '\n\n' : '';
-    t.value = `${t.value}${sep}\`\`\`${file.name}\n${text.slice(0, 12000)}\n\`\`\`\n`;
+    if (t.value.length + text.length > 128 * 1024) { toast('This attachment would exceed the 128 KB composer limit.'); return; }
+    const fence = '\`'.repeat(Math.max(3, ...(text.match(/\`+/g) || []).map((run) => run.length + 1)));
+    t.value = `${t.value}${sep}Attached file: ${file.name.replace(/[\r\n]/g, ' ')}\n${fence}\n${text}\n${fence}\n`;
     t.dispatchEvent(new Event('input'));
     updateComposer();
   }
@@ -3629,7 +3846,9 @@ async function addAttachedFile(file) {
 async function addImageFile(file) {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) { toast('Only PNG, JPEG, GIF or WebP images'); return; }
   if (file.size > 5 * 1024 * 1024) { toast('Image is larger than 5 MB'); return; }
-  const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(file); });
+  const draft = composerDraftKey;
+  const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.onerror = fr.onabort = () => r(''); fr.readAsDataURL(file); });
+  if (!data || draft !== composerDraftKey) { toast('Unable to attach this image to the current conversation.'); return; }
   S.attachments.push({ type: 'image', source: { type: 'base64', media_type: file.type, data } });
   renderAttachments();
 }
@@ -3742,8 +3961,13 @@ async function send(action = 'inline') {
   const cmd = word.startsWith('/') ? allSlash().find((c) => c.k === word) : null;
   if (cmd) { if (S.attachments.length) { S.attachments.splice(0); renderAttachments(); } t.value = ''; autosize(); updateComposer(); cmd.run(text.slice(word.length).trim()); return; }
   let v = currentView();
-  if (!v) { await newSession(); v = currentView(); if (!v) return; }
   const images = S.attachments.splice(0);
+  t.value = '';
+  if (!v) {
+    try { await newSession(); v = currentView(); }
+    catch (error) { toast(error.message || 'Could not start a new conversation.'); }
+    if (!v) { t.value = text; S.attachments.push(...images); renderAttachments(); autosize(); updateComposer(); return; }
+  }
   renderAttachments();
   t.value = ''; autosize();
   doSend(v, text || 'See the attached image.', images, action);
@@ -3756,7 +3980,7 @@ async function sendInlineReply(v, text, images) {
   entry.wrap.dataset.inlineId = replyId;
   (v.inlineReplies ||= new Map()).set(replyId, entry);
   place(v, entry.wrap);
-  autoScroll(v, true);
+  autoScroll(v);
   updateComposer();
   const opts = v.id === S.current ? currentOpts() : { model: v.data.model, effort: v.data.effort, mode: v.data.mode };
   let error;
@@ -3835,7 +4059,7 @@ async function doSend(v, text, images, action = 'inline') {
     v.smallWarned = true;
     place(v, noticeEl('info', `${mi.label.split(' — ')[0]} is a small local model: fine for simple edits, weaker on big or complex projects. For those, pick Auto, Claude or a Gemini Pro model.`));
   }
-  autoScroll(v, true);
+  autoScroll(v);
   if (!isRunning) { v.busy = true; v.started = Date.now(); setWorking(v, true, 'Thinking'); }
   updateComposer();
   Object.assign(v.data, opts);
@@ -3868,6 +4092,9 @@ async function doSend(v, text, images, action = 'inline') {
     tag.setAttribute('role', 'status');
     tag.textContent = 'Message failed to send';
     tag.title = r.error;
+    const restore = h('button', 'ui-text-btn', 'Restore draft'); restore.type = 'button';
+    restore.onclick = () => restoreComposerPrompt(v, { text, images });
+    u.appendChild(restore);
     if (!isRunning && u.classList.contains('pending')) {
       u.classList.remove('pending');
       const index = v.data.messages.indexOf(message);
@@ -3896,15 +4123,7 @@ async function rewind(v, turnIndex) {
   Panels.refreshGitSoon();
 }
 async function retryTurn(v, turnIndex) {
-  if (v.busy) { toast('Wait for the agent to finish'); return; }
-  if (turnIndex !== (v.lastTurnIndex ?? v.data.turns.length - 1)) { toast('Only the latest answer can be retried'); return; }
-  const r = await api.rewind(v.id, turnIndex);
-  if (r.error) { toast(r.error); return; }
-  v.data = r.session;
-  renderHistory(v);
-  showCurrent();
-  Editor.reloadAll?.();
-  doSend(v, r.text, []);
+  return resendPrompt(v, v.turnPrompts?.get(turnIndex));
 }
 async function forkSession(v) {
   const r = await api.forkSession(v.id);
@@ -3958,7 +4177,7 @@ async function newWorktreeSession() {
   showCurrent();
   toast(`Working in ${data.worktree.branch} — other sessions keep running on their own branches`);
 }
-function promptText(title, placeholder, initialValue = '', okLabel = 'Create') {
+function promptText(title, placeholder, initialValue = '', okLabel = 'Create', multiline = false) {
   return new Promise((res) => {
     const o = h('div', 'overlay center');
     const m = h('div', 'modal'); m.style.width = 'min(440px, 92vw)';
@@ -3967,14 +4186,17 @@ function promptText(title, placeholder, initialValue = '', okLabel = 'Create') {
     const f = h('div', 'modal-foot'); const no = h('button', 'btn', 'Cancel'); const yes = h('button', 'btn primary', okLabel);
     f.append(no, yes); m.appendChild(f); o.appendChild(m); document.body.appendChild(o);
     const release = trapFocus(m);
-    const inp = $('input', m); inp.placeholder = placeholder || ''; inp.value = initialValue || ''; inp.setAttribute('aria-label', title); if (initialValue) inp.select(); inp.focus();
+    const original = $('input', m);
+    const inp = multiline ? h('textarea', 'input') : original;
+    if (multiline) { inp.rows = 6; inp.style.width = '100%'; original.replaceWith(inp); }
+    inp.placeholder = placeholder || ''; inp.value = initialValue || ''; inp.setAttribute('aria-label', title); if (initialValue) inp.select(); inp.focus();
     const done = (r) => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); res(r); };
     const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
     document.addEventListener('keydown', onEsc, true);
     no.onclick = () => done(null); $('.modal-close', m).onclick = () => done(null);
     yes.onclick = () => done(inp.value.trim() || null);
     o.onclick = (e) => { if (e.target === o) done(null); };
-    inp.onkeydown = (e) => { if (e.key === 'Enter') done(inp.value.trim() || null); };
+    inp.onkeydown = (e) => { if (!multiline && !e.isComposing && e.key === 'Enter') done(inp.value.trim() || null); };
   });
 }
 window.promptText = promptText;

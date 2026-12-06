@@ -21,6 +21,7 @@ const STATUS = {
   RUNNING: 'running',
   WAITING_FOR_APPROVAL: 'waiting_for_approval',
   PAUSED: 'paused',
+  STEERED: 'steered',
   COMPLETED: 'completed',
   FAILED: 'failed',
   CANCELLED: 'cancelled',
@@ -37,6 +38,7 @@ function summaryOf(task) {
     title: task.title,
     status: task.status,
     created_at: task.created_at,
+    queue_order: task.queue_order,
     started_at: task.started_at,
     completed_at: task.completed_at,
     error_info: task.error_info,
@@ -213,7 +215,7 @@ class TaskManager {
       this._ensureLoaded();
       const entries = this._sortedSummaries();
       let changed = false;
-      const waiting = entries.filter((e) => e.status === STATUS.QUEUED).sort((a, b) => a.created_at - b.created_at);
+      const waiting = entries.filter((e) => e.status === STATUS.QUEUED).sort((a, b) => (a.queue_order ?? a.created_at) - (b.queue_order ?? b.created_at));
       for (const entry of waiting) {
         if (!this.queues.has(entry.session_id)) this.queues.set(entry.session_id, []);
         const q = this.queues.get(entry.session_id);
@@ -422,8 +424,7 @@ class TaskManager {
       const agent = this.deps.getAgent?.(sid);
       if (agent && agent.busy) {
         agent.steer(task.prompt, task.images, task.task_id);
-        task.status = STATUS.COMPLETED;
-        task.completed_at = Date.now();
+        task.status = STATUS.STEERED;
         task.execution_metadata.steered = true;
         this.saveTask(task);
         this.emitTaskEvent(task.task_id, 'steered', { text: task.prompt });
@@ -453,7 +454,11 @@ class TaskManager {
       // Default: Queue message without interrupting active task
       task.status = STATUS.QUEUED;
       // Steering left over from the turn that just ended goes first: the user sent it before anything queued.
-      if (front) queue.unshift(task.task_id); else queue.push(task.task_id);
+      if (front) {
+        const first = this.getTask(queue[0]);
+        task.queue_order = (first?.queue_order ?? first?.created_at ?? task.created_at) - 1;
+        queue.unshift(task.task_id);
+      } else queue.push(task.task_id);
       const position = front ? 1 : queue.length;
       this.saveTask(task);
       this.emitTaskEvent(task.task_id, 'queued', { queuePosition: position });
@@ -638,6 +643,26 @@ class TaskManager {
       .map((t) => ({ task_id: t.task_id, title: t.title, prompt: t.prompt, created_at: t.created_at, restored: !!t.restored }));
   }
 
+  updateQueued(sessionId, taskId, patch) {
+    const queue = this.queues.get(sessionId);
+    const index = queue?.indexOf(taskId) ?? -1;
+    const task = index >= 0 && this.getTask(taskId);
+    if (!task || task.status !== STATUS.QUEUED) return { error: 'That message is no longer waiting.' };
+    if (typeof patch?.prompt === 'string' && patch.prompt.trim()) {
+      task.prompt = patch.prompt.trim();
+      task.title = task.prompt.split('\n')[0].slice(0, 80);
+    }
+    if (patch?.moveFirst === true && index > 0) {
+      const first = this.getTask(queue[0]);
+      task.queue_order = (first?.queue_order ?? first?.created_at ?? task.created_at) - 1;
+      queue.splice(index, 1);
+      queue.unshift(taskId);
+    }
+    this.saveTask(task);
+    this.notifySession(sessionId, 'queue-updated', { task_id: taskId });
+    return { ok: true, prompt: task.prompt };
+  }
+
   /** The user runs a queued message now: when the session is idle it starts at once; when it is busy,
    *  it is delivered to the running agent as steering. */
   runQueuedNow(taskId) {
@@ -656,8 +681,7 @@ class TaskManager {
           return this.startInlineReply(task, true);
         }
         agent.steer(task.prompt, task.images, task.task_id);
-        task.status = STATUS.COMPLETED;
-        task.completed_at = Date.now();
+        task.status = STATUS.STEERED;
         task.execution_metadata = { ...(task.execution_metadata || {}), steered: true };
         this.saveTask(task);
         this.notifySession(sid, 'queue-updated', { queue: q, steeredTask: taskId });
@@ -720,7 +744,7 @@ class TaskManager {
   /** Removes finished (completed/failed/cancelled) tasks from the index and disk, optionally scoped to one session. */
   clearFinishedTasks(sessionId = null) {
     this._ensureLoaded();
-    const done = new Set([STATUS.COMPLETED, STATUS.FAILED, STATUS.CANCELLED]);
+    const done = new Set([STATUS.COMPLETED, STATUS.FAILED, STATUS.CANCELLED, STATUS.STEERED]);
     const removedIds = new Set();
     for (const [id, t] of this._indexById) {
       if (done.has(t.status) && (!sessionId || t.session_id === sessionId)) {

@@ -118,9 +118,10 @@
           <div id="threads"></div>
           <section class="hero" id="hero"></section>
         </div>
+        <div class="sr-only" id="chatAnnouncement" role="status" aria-live="polite" aria-atomic="true"></div>
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
-          <div class="float-island" id="floatIsland" role="status" hidden></div>
+          <div class="float-island" id="floatIsland" hidden></div>
           <div class="approval-dock" id="approvalDock" hidden></div>
           <div class="queue-bar" id="queueBar" hidden></div>
           <div class="composer" id="composer">
@@ -146,7 +147,7 @@
               </div>
               <input type="file" id="fileInput" accept="image/png,image/jpeg,image/gif,image/webp,.txt,.md,.json,.js,.ts,.tsx,.jsx,.py,.go,.rs,.css,.html,.yml,.yaml,.pdf" multiple hidden />
               <label class="pill" title="Model"><span class="v" id="modelLabel"></span><span data-icon="chevronDown" class="xs"></span><select id="modelSel"></select></label>
-              <button class="pill" id="optsBtn" title="Permission mode and reasoning effort (Shift+Tab changes the mode)" aria-haspopup="menu"><span data-icon="shield" class="sm"></span><span class="v" id="optsLabel"></span><span data-icon="chevronDown" class="xs"></span></button>
+              <button class="pill" id="optsBtn" title="Permission mode and reasoning effort (Alt+Shift+M changes the mode)" aria-haspopup="menu"><span data-icon="shield" class="sm"></span><span class="v" id="optsLabel"></span><span data-icon="chevronDown" class="xs"></span></button>
               <div id="modeSeg" hidden>
                 <button data-mode="plan">Read only</button><button data-mode="sandbox">Sandbox</button><button data-mode="auto-review">Auto review</button><button data-mode="review">Review</button><button data-mode="spec">Spec-First</button><button data-mode="ask">Ask</button><button data-mode="auto-edit">Auto-edit</button><button data-mode="yolo">Full auto</button>
               </div>
@@ -157,6 +158,10 @@
               <button class="send" id="sendBtn" title="Send (Enter)"><span data-icon="arrowUp"></span></button>
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
+          </div>
+          <div class="composer-send-modes" hidden>
+            <button type="button" class="ui-text-btn" id="queueMessageBtn" title="Queue for after the current task (Ctrl+Enter)">Queue</button>
+            <button type="button" class="ui-text-btn" id="steerMessageBtn" title="Steer the current task (Alt+Enter)">Steer</button>
           </div>
           <p class="busy-chat-shortcuts" id="busyChatShortcuts" hidden></p>
           <div class="home-pickers" id="homePickers">

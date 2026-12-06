@@ -2082,7 +2082,7 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     const activeTasks = tasks.filter((t) => t.status === 'running');
     const queuedTasks = tasks.filter((t) => t.status === 'queued');
     const sessionTasks = S.current ? tasks.filter((t) => t.session_id === S.current) : tasks;
-    const pastTasks = sessionTasks.filter((t) => ['completed', 'failed', 'cancelled'].includes(t.status)).slice(0, 6);
+    const pastTasks = sessionTasks.filter((t) => ['completed', 'failed', 'cancelled', 'steered'].includes(t.status)).slice(0, 6);
 
     const activeCount = activeTasks.length + queuedTasks.length;
     const badge = $('#tasksBadge');
@@ -2186,11 +2186,11 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       wrap.appendChild(head);
       for (const t of pastTasks) {
         // One quiet row per finished task: a mark, the title, how long it took.
-        const st = ['completed', 'failed', 'cancelled', 'running', 'queued', 'pending'].includes(t.status) ? t.status : 'failed';
+        const st = t.status;
         const card = h('div', `task-row ${st}`);
         const dur = t.completed_at && t.started_at ? Math.round((t.completed_at - t.started_at) / 1000) : 0;
         const time = !dur ? '' : dur < 60 ? `${dur}s` : `${Math.round(dur / 60)}m`;
-        const mark = st === 'completed' ? taskMark('completed') : `<span class="tr-x" aria-hidden="true">${icon(st === 'failed' ? 'alert' : 'x', 'xs')}</span>`;
+        const mark = st === 'completed' ? taskMark('completed') : `<span class="tr-x" aria-hidden="true">${icon(st === 'steered' ? 'zap' : st === 'failed' ? 'alert' : 'x', 'xs')}</span>`;
         card.innerHTML = `<span class="tr-mark">${mark}</span><div class="tr-main"><div class="task-title"></div>${t.error_info ? '<div class="task-error"></div>' : ''}</div><span class="task-time">${st === 'completed' ? '' : esc(t.status) + (time ? ' · ' : '')}${esc(time)}</span>`;
         card.title = t.status;
         $('.task-title', card).textContent = t.title || t.prompt?.slice(0, 60);

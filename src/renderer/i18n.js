@@ -10,7 +10,9 @@ const UI_STRINGS = {
     filterFiles: 'Filter files…',
     paletteHint: 'Search or run a command',
     askPlaceholder: 'Message DROPs…',
-    hint: '@ mention files · / commands · Enter to send · Shift+Enter new line · messages sent while the agent works steer it live',
+    hint: '@ mention files · / commands · Shift+Enter new line',
+    busyHint: 'Enter reply now · Ctrl+Enter queue · Alt+Enter steer',
+    replyNow: 'Reply now', send: 'Send', queueMessage: 'Queue', steerMessage: 'Steer',
     plusBtnLabel: 'Add context or command',
     plusAttach: 'Attach file',
     plusMention: 'Mention file or folder',
@@ -36,7 +38,9 @@ const UI_STRINGS = {
     filterFiles: 'ফাইল খুঁজুন…',
     paletteHint: 'কমান্ড খুঁজুন বা চালান',
     askPlaceholder: 'DROPs-কে মেসেজ লিখুন…',
-    hint: '@ ফাইল মেনশন · / কমান্ড · Enter দিয়ে পাঠান · Shift+Enter নতুন লাইন · এজেন্ট চলার সময় মেসেজ দিলে সাথে সাথে দিক নির্দেশনা নেয়',
+    hint: '@ ফাইল মেনশন · / কমান্ড · Shift+Enter নতুন লাইন',
+    busyHint: 'Enter এখনই উত্তর · Ctrl+Enter পরে পাঠান · Alt+Enter দিকনির্দেশ দিন',
+    replyNow: 'এখনই উত্তর', send: 'পাঠান', queueMessage: 'পরে পাঠান', steerMessage: 'দিকনির্দেশ দিন',
     plusBtnLabel: 'ফাইল, মেনশন বা কমান্ড যোগ করুন',
     plusAttach: 'ফাইল সংযুক্ত করুন',
     plusMention: 'ফাইল বা ফোল্ডার মেনশন করুন',
@@ -59,6 +63,11 @@ const UI_STRINGS = {
 // Column order is shared by the workspace chrome labels below.
 const UI_LOCALES = ["hi", "ur", "ar", "es", "fr", "de", "pt", "zh", "ja", "id"];
 const UI_LABELS = {
+  busyHint: ['Enter अभी जवाब · Ctrl+Enter कतार · Alt+Enter दिशा दें', 'Enter ابھی جواب · Ctrl+Enter قطار · Alt+Enter رہنمائی', 'Enter رد الآن · Ctrl+Enter أضف إلى القائمة · Alt+Enter وجّه المهمة', 'Enter responder · Ctrl+Enter encolar · Alt+Enter guiar', 'Entrée répondre · Ctrl+Entrée mettre en file · Alt+Entrée orienter', 'Enter antworten · Strg+Enter einreihen · Alt+Enter lenken', 'Enter responder · Ctrl+Enter enfileirar · Alt+Enter orientar', 'Enter 立即回复 · Ctrl+Enter 排队 · Alt+Enter 引导', 'Enter 今すぐ返信 · Ctrl+Enter キュー · Alt+Enter 指示', 'Enter balas sekarang · Ctrl+Enter antrekan · Alt+Enter arahkan'],
+  replyNow: ['अभी जवाब', 'ابھی جواب', 'رد الآن', 'Responder ahora', 'Répondre maintenant', 'Jetzt antworten', 'Responder agora', '立即回复', '今すぐ返信', 'Balas sekarang'],
+  send: ['भेजें', 'بھیجیں', 'إرسال', 'Enviar', 'Envoyer', 'Senden', 'Enviar', '发送', '送信', 'Kirim'],
+  queueMessage: ['कतार', 'قطار', 'أضف إلى القائمة', 'Encolar', 'Mettre en file', 'Einreihen', 'Enfileirar', '排队', 'キュー', 'Antrekan'],
+  steerMessage: ['दिशा दें', 'رہنمائی', 'وجّه المهمة', 'Guiar', 'Orienter', 'Lenken', 'Orientar', '引导', '指示', 'Arahkan'],
   sessions: ["सत्र", "سیشنز", "الجلسات", "Sesiones", "Sessions", "Sitzungen", "Sessões", "会话", "セッション", "Sesi"],
   explorer: ["फ़ाइल एक्सप्लोरर", "فائل ایکسپلورر", "مستكشف الملفات", "Explorador", "Explorateur", "Datei-Explorer", "Explorador", "文件资源管理器", "ファイルエクスプローラー", "Penjelajah berkas"],
   scm: ["स्रोत नियंत्रण", "سورس کنٹرول", "التحكم بالمصدر", "Control de código fuente", "Contrôle de version", "Quellcodeverwaltung", "Controle de código-fonte", "源代码管理", "ソース管理", "Kontrol sumber"],

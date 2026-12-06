@@ -358,12 +358,15 @@ async function init() {
 
   const t = $('#input');
   t.addEventListener('input', () => { autosize(); updateComposer(); checkPop(); });
+  $('#queueMessageBtn').onclick = () => send('queue');
+  $('#steerMessageBtn').onclick = () => send('steer');
   t.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (Pop.open) {
       if (e.key === 'ArrowDown') { Pop.idx = (Pop.idx + 1) % Pop.items.length; drawPop(); $('#popup .opt.on')?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); return; }
       if (e.key === 'ArrowUp') { Pop.idx = (Pop.idx - 1 + Pop.items.length) % Pop.items.length; drawPop(); $('#popup .opt.on')?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { pickPop(Pop.idx); e.preventDefault(); return; }
+      if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) { pickPop(Pop.idx); e.preventDefault(); return; }
+      if (e.key === 'Tab' && e.shiftKey) closePop();
       if (e.key === 'Escape') { closePop(); e.preventDefault(); e.stopPropagation(); return; }
     }
     // While the agent works: Enter answers immediately in the same session;
@@ -378,7 +381,14 @@ async function init() {
     if (e.key === 'Enter' && !e.shiftKey && (sendWithCtrl() ? e.ctrlKey : !e.ctrlKey)) { e.preventDefault(); send(); }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f' &&
+        (e.target === t || (e.target instanceof Element && e.target.closest('.thread-wrap'))) && currentView()) {
+      e.preventDefault();
+      findInConversation(currentView());
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyM' || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
     if ($('.modal-backdrop') || $('.palette-backdrop')) return;
     const ae = document.activeElement;
     if (ae && ae.id !== 'input' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae instanceof HTMLElement && ae.isContentEditable))) return;

@@ -76,6 +76,7 @@ const APP_DEF = {
       target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string' }, seconds: { type: 'number' }, full: { type: 'boolean' },
       width: { type: 'integer' }, height: { type: 'integer' },
       label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
+      comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
     },
     required: ['action'],
   },

@@ -230,6 +230,7 @@ const TOOL_DEFS = [
         url: { type: 'string' }, target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
         seconds: { type: 'number' }, full: { type: 'boolean' }, width: { type: 'integer' }, height: { type: 'integer' },
         label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
+        comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
       },
       required: ['action'],
     },

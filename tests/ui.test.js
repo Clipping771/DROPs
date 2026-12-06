@@ -2477,3 +2477,61 @@ test('the renderer cannot start or write to a host terminal when native approval
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.restoreTerminalConfirmation; });
   }
 });
+
+test('chat audit regressions preserve drafts, render streaming Markdown, and retry without rewinding', async () => {
+  const project = path.join(tmp, 'proj-chat-audit-regressions');
+  fs.mkdirSync(project);
+  await win.evaluate(async (dir) => {
+    await setProject(dir);
+    await newSession();
+  }, project);
+  await win.fill('#input', 'Draft for the first conversation');
+  const before = await win.evaluate(() => ({ id: S.current, mode: currentOpts().mode }));
+  await win.keyboard.press('Shift+Tab');
+  assert.equal(await win.evaluate(() => currentOpts().mode), before.mode);
+  assert.notEqual(await win.evaluate(() => document.activeElement.id), 'input');
+  await win.evaluate(() => newSession());
+  assert.equal(await win.inputValue('#input'), '');
+  await win.evaluate((id) => openSession(id), before.id);
+  assert.equal(await win.inputValue('#input'), 'Draft for the first conversation');
+  const pdfBytes = [...require('./fixtures/pdf').makePdf(['Chat attachment from PDF'])];
+  const result = await win.evaluate(async (pdfBytes) => {
+    const view = currentView();
+    const host = document.createElement('div'); view.el.appendChild(host);
+    try {
+      const text = '# Heading\n\n**Bold**\n\n1. First\n2. Second';
+      paintResponse(view, host, text);
+      const deadline = performance.now() + 2500;
+      while (!host.querySelector('ol') && performance.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+      const heading = host.querySelector('h1');
+      const bold = host.querySelector('strong');
+      paintResponse(view, host, text, true);
+      await new Promise((r) => setTimeout(r, 200));
+      const stable = heading === host.querySelector('h1');
+      const shot = 'data:image/png;base64,aA==';
+      const gallery = screenshotGalleries([{ caption: 'Before — Home', src: shot }, { caption: 'After — Home Fixed Layout', src: shot }]);
+      const doc = document.createElement('div');
+      renderMd(doc, '[README](README) [SVG](art.svg) [PDF](notes.pdf)', true, view.data.projectDir);
+      const image = { type: 'image', source: { media_type: 'image/png', data: 'aA==' } };
+      view.turnPrompts = new Map([[0, { text: 'Original prompt', images: [image] }]]);
+      let resent;
+      const original = doSend;
+      try {
+        doSend = async (v, text, images) => { resent = { id: v.id, text, images: images.length }; };
+        await retryTurn(view, 0);
+      } finally { doSend = original; }
+      document.querySelector('#input').value = '';
+      await addAttachedFile(new File(['x'.repeat(15000) + 'END MARKER'], 'notes.txt', { type: 'text/plain' }));
+      const intactAttachment = document.querySelector('#input').value.includes('END MARKER');
+      document.querySelector('#input').value = '';
+      await addAttachedFile(new File([Uint8Array.from(pdfBytes)], 'notes.pdf', { type: 'application/pdf' }));
+      const pdfAttachment = document.querySelector('#input').value.includes('Chat attachment from PDF');
+      return { heading: heading?.textContent, bold: bold?.textContent, stable, paired: !!gallery.querySelector('.is-comparison'),
+        links: [...doc.querySelectorAll('a')].map((a) => a.dataset.projectFile), resent,
+        intactAttachment, pdfAttachment };
+    } finally { host.remove(); }
+  }, pdfBytes);
+  assert.deepEqual(result, { heading: 'Heading', bold: 'Bold', stable: true, paired: true,
+    links: ['README', 'art.svg', 'notes.pdf'], resent: { id: before.id, text: 'Original prompt', images: 1 }, intactAttachment: true, pdfAttachment: true });
+  await win.fill('#input', '');
+});

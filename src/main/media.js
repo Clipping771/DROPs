@@ -50,8 +50,11 @@ function loadPdfjs() {
 }
 
 async function readPdf(abs, pagesSpec) {
+  return readPdfData(new Uint8Array(await fsp.readFile(abs)), path.basename(abs), pagesSpec);
+}
+
+async function readPdfData(data, label, pagesSpec) {
   const pdfjs = await loadPdfjs();
-  const data = new Uint8Array(await fsp.readFile(abs));
   const task = pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
   const doc = await task.promise;
   try {
@@ -68,11 +71,11 @@ async function readPdf(abs, pagesSpec) {
       out.push(`--- Page ${p} ---\n${text || '[no text on this page: it may be a scanned image]'}`);
     }
     const shown = pages.length === total ? `all ${total}` : `${pages.join(', ')} of ${total}`;
-    let head = `[PDF ${path.basename(abs)}: pages ${shown}]`;
+    let head = `[PDF ${label}: pages ${shown}]`;
     if (!pagesSpec && total > pages.length) head += `\n[showing the first ${pages.length} pages; pass pages (e.g. "${pages.length + 1}-${Math.min(total, pages.length + 20)}") to read more]`;
     if (!chars) head += '\n[no extractable text: the PDF is probably scanned images]';
     return `${head}\n\n${out.join('\n\n')}`;
   } finally { await Promise.resolve(task.destroy?.()).catch(() => {}); }
 }
 
-module.exports = { IMAGE_TYPES, imageType, isPdf, readImage, readPdf, parsePages, MAX_IMAGE_BYTES };
+module.exports = { IMAGE_TYPES, imageType, isPdf, readImage, readPdf, readPdfData, parsePages, MAX_IMAGE_BYTES };

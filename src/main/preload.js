@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 const on = (ch) => (cb) => { const h = (_e, ev) => cb(ev); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); };
@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('drops', {
   listDir: invoke('fs:list'),
   readFile: invoke('fs:read'),
   readProjectImage: invoke('fs:readImage'),
+  readChatPdf: invoke('chat:readPdf'),
+  filePathFor: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   writeFile: invoke('fs:write'),
   openPath: invoke('fs:openPath'),
   reveal: invoke('fs:reveal'),
@@ -168,6 +170,7 @@ contextBridge.exposeInMainWorld('drops', {
   forkSession: invoke('session:fork'),
   taskQueued: invoke('task:queued'),
   taskRunNow: invoke('task:runNow'),
+  taskUpdateQueued: invoke('task:updateQueued'),
   scheduleList: invoke('schedule:list'),
   scheduleSave: invoke('schedule:save'),
   scheduleDelete: invoke('schedule:delete'),

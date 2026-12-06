@@ -840,6 +840,7 @@ window.SettingsUI = (() => {
         S.sessions = [];
         S.current = null;
         S.split = null;
+        clearComposerDrafts();
         showCurrent();
         Panels.renderTasks?.();
         const projectSharing = $('#setShareOtherProjects');

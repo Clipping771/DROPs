@@ -358,7 +358,10 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
     { role: 'user', content: [{ type: 'text', text: reply.prompt.slice(0, 1000) }] },
     { role: 'assistant', content: [{ type: 'text', text: reply.text.slice(0, 1500) }] },
   ]);
-  const exchange = { replyId, prompt, images: userBlocks.filter((block) => block.type === 'image'), turnIndex: a.data.turns.length - 1 };
+  const turnIndex = a.data.turns.length - 1;
+  const start = a.data.turns[turnIndex]?.msgIndex;
+  const exchange = { replyId, prompt, images: userBlocks.filter((block) => block.type === 'image'), turnIndex,
+    messageOffset: start == null ? 0 : Math.max(0, a.data.messages.length - start - 1) };
   (a.data.inlineExchanges ||= []).push(exchange);
   try { a.save(true); } catch (error) { a.data.inlineExchanges.pop(); throw error; }
   const controller = new AbortController();
@@ -370,6 +373,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
     let partial = '';
     try {
       const eff = providers.providerOf(useModel) === 'ollama' ? false : 'low';
+      const wantsDetail = /\b(?:in detail|step by step|with examples|full report|detailed|details|detail e|bistarito)\b|বিস্তারিত|ধাপে ধাপে/i.test(prompt);
       const res = status ? { content: [{ type: 'text', text: status }] } : await a.requestModel('Inline reply', {
         model: useModel,
         system,
@@ -377,7 +381,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
         tools: [],
         effort: eff,
         // Cloud reasoning providers may include hidden thinking in this budget.
-        maxOutputTokens: eff === false ? 384 : 3072,
+        maxOutputTokens: eff === false ? (wantsDetail ? 1536 : 384) : (wantsDetail ? 4096 : 3072),
         signal,
         emit: (evName, payload) => {
           if (!a.disposed && evName === 'text-delta' && payload?.text) {
@@ -1240,6 +1244,11 @@ handle('fs:readImage', async (root, rel) => {
     return { error: error?.code === 'ENOENT' ? 'Image file not found.' : 'Could not read this project image.' };
   }
 });
+handle('chat:readPdf', async (bytes, filename) => {
+  if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) throw new Error('PDF attachments must contain a file up to 5 MB.');
+  const name = path.basename(String(filename || 'document.pdf')).replace(/[\r\n]/g, ' ');
+  return require('./media').readPdfData(Uint8Array.from(bytes), name);
+});
 handle('fs:write', async (root, rel, content) => {
   const dir = projectRoot(root);
   const tools = require('./tools');
@@ -1534,7 +1543,7 @@ handle('session:fork', async (id) => {
   registerAgent(data.id, new AgentSession(data, deps));
   return { id: data.id };
 });
-handle('session:load', (id) => { const a = getAgent(id); return a ? forRenderer(a.data, { busy: a.busy, procs: a.procs.list() }) : null; });
+handle('session:load', (id) => { const a = getAgent(id); return a ? forRenderer(a.data, { busy: a.busy, procs: a.procs.list(), activeInlineIds: [...a.inlineRequests.keys()] }) : null; });
 handle('session:delete', (id) => {
   agents.get(id)?.dispose();
   agents.delete(id);
@@ -1636,6 +1645,7 @@ handle('task:clear', (sessionId) => tasks().clearFinishedTasks(sessionId || null
 handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
 handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
+handle('task:updateQueued', (sid, taskId, patch) => tasks().updateQueued(sid, taskId, patch));
 handle('agent:permission', async (id, reqId, decision, feedback) => {
   const agent = agents.get(id);
   const pending = agent?.pending.get(reqId);

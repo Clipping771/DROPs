@@ -33,7 +33,8 @@ function keepNamedScreenshot(input, meta, images, run) {
   const data = image?.source?.data;
   if (input?.action !== 'screenshot' || !label || typeof data !== 'string' || !data || data.length > 7_000_000 || (run.namedScreenshots || 0) >= 12) return '';
   run.namedScreenshots = (run.namedScreenshots || 0) + 1;
-  meta.screenshot = { ...image, label };
+  const comparisonId = String(input?.comparison_id || '').trim().slice(0, 80);
+  meta.screenshot = { ...image, label, comparisonId };
   return label;
 }
 
@@ -608,7 +609,7 @@ class AgentSession {
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
     const said = String(text || '').trim();
-    if (said && this.pending.size) {
+    if (said && this.pending.size === 1) {
       for (const reqId of [...this.pending.keys()]) {
         const isQuestion = /:ask$/.test(reqId);
         if (this.respond(reqId, isQuestion ? 'answer' : 'deny', said)) {
@@ -798,7 +799,7 @@ class AgentSession {
       if (add.length) userBlocks.push({ type: 'text', text: `[Context from the user's hooks]\n${add.join('\n\n')}` });
     }
     this.pushUser(userBlocks);
-    const turn = { msgIndex: this.data.messages.length - 1, text, files: {}, at: Date.now() };
+    const turn = { msgIndex: this.data.messages.length - 1, text, files: {}, at: Date.now(), startCost: this.data.usage.cost || 0 };
     this.data.turns.push(turn);
     this.data.activeRun = {
       turnIndex: this.data.turns.length - 1,
@@ -1647,6 +1648,11 @@ class AgentSession {
       this._injectedLessonTexts = [];
     }
     this._turnHadContractOrToolError = false;
+    if (endTurn) {
+      endTurn.metrics = { seconds: Math.round((Date.now() - endTurn.at) / 1000),
+        cost: Math.max(0, (this.data.usage.cost || 0) - (endTurn.startCost || 0)),
+        context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
+    }
     this.data.activeRun = null;
     for (const [, r] of this.pending) r({ decision: 'deny', feedback: 'Stopped.' });
     this.pending.clear();
@@ -1654,7 +1660,10 @@ class AgentSession {
     this.abort = null;
     this.save(true);
     this.emit('status', { busy: false });
-    this.emit('done', { aborted: stoppedByUser });
+    const lastAnswer = this.data.messages.findLast((message) => message.role === 'assistant');
+    const emptyResponse = !stoppedByUser && !endTurn?.error && Array.isArray(lastAnswer?.content) &&
+      lastAnswer.content.length === 1 && lastAnswer.content[0].text === '(no response)';
+    this.emit('done', { aborted: stoppedByUser, emptyResponse });
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
     const hadWrapUp = !!this._turnWrapUp;
     this._turnWrapUp = false;
@@ -1718,7 +1727,7 @@ class AgentSession {
         const c = this.data.changes[rel] || { added: 0, removed: 0, edits: 0 };
         c.added += diff.added; c.removed += diff.removed; c.edits++;
         this.data.changes[rel] = c;
-        this.emit('changes', { changes: this.data.changes });
+        this.emit('changes', { changes: this.data.changes, path: rel });
         this.scheduleLivePreview(rel);
       },
     };
@@ -2541,7 +2550,7 @@ class AgentSession {
         diff: prep.preview,
         ...(actionCheckpointId ? { checkpointId: actionCheckpointId } : {}),
         ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
-        ...(screenshotLabel ? { screenshotLabel } : {}),
+        ...(screenshotLabel ? { screenshotLabel, screenshotComparisonId: meta.screenshot.comparisonId } : {}),
       });
       try { require('./event-bus').emitEvent('session.tool_end', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { tool: u.name, kind: prep.kind, ok: !isError, files: editedPaths.slice(0, 10) } }); } catch { /* best-effort audit */ }
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(isError ? { is_error: true } : {}), ...(images ? { _images: images } : {}) };
@@ -2603,7 +2612,7 @@ class AgentSession {
       this.emit('tool-end', {
         id: u.id, ok, output: text,
         ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}),
-        ...(screenshotLabel ? { screenshotLabel } : {}),
+        ...(screenshotLabel ? { screenshotLabel, screenshotComparisonId: meta.screenshot.comparisonId } : {}),
       });
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) };
     };
