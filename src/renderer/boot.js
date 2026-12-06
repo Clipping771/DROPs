@@ -500,6 +500,43 @@ async function init() {
     document.body.classList.remove('menu-open');
     if (document.body.classList.contains('details-open')) Panels.renderPlan();
   };
+  const rightPanelToggleBtn = $('#rightPanelToggleBtn');
+  const syncRightPanelBtn = (hidden) => {
+    if (!rightPanelToggleBtn) return;
+    rightPanelToggleBtn.setAttribute('aria-pressed', hidden ? 'false' : 'true');
+    rightPanelToggleBtn.title = hidden ? 'Show right panel (Ctrl+J)' : 'Hide right panel (Ctrl+J)';
+    rightPanelToggleBtn.setAttribute('aria-label', rightPanelToggleBtn.title);
+    rightPanelToggleBtn.innerHTML = icon(hidden ? 'panelRightOpen' : 'panelRightClose');
+  };
+  const toggleStagePanel = (forceHidden, persist = true) => {
+    try {
+      const hidden = typeof forceHidden === 'boolean'
+        ? (document.body.classList.toggle('stage-hidden', forceHidden), forceHidden)
+        : document.body.classList.toggle('stage-hidden');
+      const cv = typeof currentView === 'function' ? currentView() : null;
+      if (persist && cv) cv._userHidPreviewStage = hidden;
+      if (hidden) {
+        $('#body')?.classList.remove('browser-wide');
+        if (S.activeStageTab === 'browser' && $('#browserBody') && !$('#browserBody').hidden && typeof api.browserStream === 'function') {
+          Promise.resolve(api.browserStream(cv?.data?.projectDir || S.project || 'default', 'stop')).catch(() => {});
+        }
+      }
+      if (persist) {
+        try { localStorage.setItem('drops.stageHidden', hidden ? '1' : '0'); } catch {}
+      }
+      syncRightPanelBtn(hidden);
+    } catch (err) {
+      console.error('toggleStagePanel failed:', err);
+    }
+  };
+  window.setStageHidden = (hidden, persist = false) => toggleStagePanel(hidden, persist);
+  try {
+    if (localStorage.getItem('drops.stageHidden') === '1') {
+      document.body.classList.add('stage-hidden');
+      syncRightPanelBtn(true);
+    }
+  } catch {}
+  if (rightPanelToggleBtn) rightPanelToggleBtn.onclick = () => toggleStagePanel();
   $('#detailsCloseBtn').onclick = () => {
     document.body.classList.remove('details-open');
     $('#moreMenuBtn').focus();
@@ -585,7 +622,7 @@ async function init() {
     else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'o') { if (!inTerm) { e.preventDefault(); pickProject(); } }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === '\\') { if (!inTerm) { e.preventDefault(); if (S.split) setSplit(null); else openSplitPicker(); } }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'b') { if (!inTerm) { e.preventDefault(); Panels.toggleSide(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'j') { if (!inTerm) { e.preventDefault(); toggleInspector(); } }
+    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'j') { if (!inTerm) { e.preventDefault(); toggleStagePanel(); } }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }

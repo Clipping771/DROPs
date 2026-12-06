@@ -1222,9 +1222,9 @@ class AgentSession {
                 : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`;
               this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
               this.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
-            } else if (!run.todoNudged && Array.isArray(this.data.todos) && this.data.todos.length > 0 && this.data.todos.some((t) => t.status !== 'completed')) {
-              run.todoNudged = true;
-              const pending = this.data.todos.filter((t) => t.status !== 'completed').map((t) => t.content).slice(0, 4).join('; ');
+            } else if ((run.todoNudges || 0) < 2 && Array.isArray(this.data.todos) && this.data.todos.length > 0 && this.data.todos.some((t) => t.status === 'pending' || t.status === 'in_progress')) {
+              run.todoNudges = (run.todoNudges || 0) + 1;
+              const pending = this.data.todos.filter((t) => t.status === 'pending' || t.status === 'in_progress').map((t) => t.content).slice(0, 4).join('; ');
               msg = `[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`;
               this.emit('notice', { message: 'Verification guard: task plan has unfinished items; sending the agent back to finish or update the plan.' });
             }

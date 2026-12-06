@@ -21,6 +21,7 @@
       <button class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
       <button type="button" class="ui-icon-btn" id="homeSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
       <button type="button" class="ui-icon-btn tb-more-btn" id="moreMenuBtn" title="More actions" aria-label="More actions" aria-expanded="false"><span data-icon="more"></span></button>
+      <button type="button" class="ui-icon-btn" id="rightPanelToggleBtn" title="Hide right panel (Ctrl+J)" aria-label="Hide right panel" aria-pressed="true"><span data-icon="panelRightClose"></span></button>
       <div class="tb-more-menu" id="moreMenu" role="menu" hidden>
         <button type="button" class="tb-menu-item" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Branch: <span id="branchName"></span></span></button>
         <div class="tb-menu-item tb-menu-lens" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
@@ -54,10 +55,10 @@
       <aside class="sidebar" id="sidebar">
         <div class="side-resize" id="sideResize" title="Drag to resize sidebar (double-click to reset)"></div>
         <div class="side-drawer-tabs" id="sideDrawerTabs" role="tablist" aria-label="Menu views">
-          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true">Sessions</button>
-          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false">Files</button>
-          <button type="button" data-side-tab="search" role="tab" aria-selected="false">Search</button>
-          <button type="button" data-side-tab="scm" role="tab" aria-selected="false">Git</button>
+          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true" title="Sessions"><span data-icon="chat" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Sessions</span></button>
+          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false" title="Files"><span data-icon="files" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Files</span></button>
+          <button type="button" data-side-tab="search" role="tab" aria-selected="false" title="Search"><span data-icon="search" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Search</span></button>
+          <button type="button" data-side-tab="scm" role="tab" aria-selected="false" title="Git"><span data-icon="branch" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Git</span></button>
         </div>
         <section class="side-view" data-side="sessions">
           <div class="side-top-acts">

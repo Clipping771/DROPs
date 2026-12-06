@@ -305,15 +305,26 @@ function plannedTodos(todos, opts = {}) {
 
 // The model can update a tracked follow-up by ID, but replacing the rest of the plan must not drop it.
 function keepUserFollowUps(previous, todos) {
-  const ids = new Set(todos.map((task) => task.id));
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const tracked = new Map((previous || []).filter((task) => String(task.id || '').startsWith('follow-up-')).map((task) => [task.id, task]));
-  const updated = todos.map((task) => {
-    const prior = tracked.get(task.id);
-    if (!prior?.requestKey) return task;
-    const echo = followUpRequestKey(task.content) === prior.requestKey;
-    return { ...task, requestKey: prior.requestKey, content: echo ? prior.content : task.content };
-  });
-  return [...updated, ...[...tracked.values()].filter((task) => !ids.has(task.id))];
+  const updated = [];
+  const seenIds = new Set();
+  const seenContents = new Set();
+  for (const raw of (todos || [])) {
+    const prior = tracked.get(raw.id);
+    let task = raw;
+    if (prior?.requestKey) {
+      const echo = followUpRequestKey(raw.content) === prior.requestKey;
+      task = { ...raw, requestKey: prior.requestKey, content: echo ? prior.content : raw.content };
+    }
+    const key = norm(task.content);
+    if ((task.id && seenIds.has(task.id)) || (key && seenContents.has(key))) continue;
+    if (task.id) seenIds.add(task.id);
+    if (key) seenContents.add(key);
+    updated.push(task);
+  }
+  const extra = [...tracked.values()].filter((task) => !seenIds.has(task.id) && !seenContents.has(norm(task.content)));
+  return [...updated, ...extra];
 }
 
 /** Builds a structured execution ledger (todos, modified files, open requirements, decisions) for compaction handoffs. */

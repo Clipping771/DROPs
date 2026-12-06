@@ -1159,7 +1159,7 @@ function createInlineReply(prompt, images, streaming = true) {
   const waiting = h('div', 'reply-typing');
   waiting.setAttribute('role', 'status');
   waiting.setAttribute('aria-label', 'DROPs is preparing a reply');
-  waiting.innerHTML = '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="reply-typing-label">Thinking</span>';
+  waiting.innerHTML = '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
   wrap.append(md, waiting);
   return { wrap, md, text: '', prompt, images, tag: null };
 }
@@ -1936,10 +1936,13 @@ function onEvent(ev) {
       break;
     }
     case 'preview-status': {
+      if (['building', 'updating'].includes(ev.state) && v.previewStatus?.state !== ev.state) {
+        v._userHidPreviewStage = false;
+      }
       v.previewStatus = ev;
       if (Array.isArray(ev.pages) && ev.pages.length) v.previewPages = ev.pages;
       if (cur) {
-        ensureBrowserStageOpen(v);
+        ensureBrowserStageOpen(v, { previewPopup: ['building', 'updating', 'live'].includes(ev.state) });
         renderBrowserPane(v, true);
       }
       break;
@@ -1957,7 +1960,7 @@ function onEvent(ev) {
         recordBrowserActivity(v, { step: ev.step, url: ev.url });
       }
       if (cur) {
-        ensureBrowserStageOpen(v);
+        ensureBrowserStageOpen(v, { previewPopup: !!ev.livePreview });
         renderBrowserPane(v, true);
       }
       break;
@@ -2349,41 +2352,67 @@ function renderTaskCard(v) {
   }
   const done = todos.filter((t) => t.status === 'completed').length;
   const blocked = todos.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
+  const actionable = todos.some((t) => t.status === 'pending' || t.status === 'in_progress');
   const allDone = done === todos.length;
+  const pct = todos.length ? Math.round((done / todos.length) * 100) : 0;
   if (!v.busy && allDone && !v.taskCard) return;
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
+  const collapsed = !!v._taskCardCollapsed;
   const previousFollowUps = new Set([...v.taskCard.querySelectorAll('[data-follow-up]')].map((row) => row.dataset.followUp));
   v.taskCard.innerHTML = '';
+  v.taskCard.classList.toggle('is-done', allDone);
+  v.taskCard.classList.toggle('is-collapsed', collapsed);
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   const head = h('div', 'tci-head');
   const titleText = allDone ? 'Plan completed' : blocked ? `Tasks (${blocked} blocked)` : 'Execution plan';
-  head.innerHTML = `<span>${esc(titleText)}</span><span class="tci-count">${done}/${todos.length}</span>`;
+  head.innerHTML = `<span class="tci-title">${esc(titleText)}</span><span class="tci-head-r"><span class="tci-count">${done}/${todos.length} · ${pct}%</span>${!v.busy && !allDone && actionable ? '<button type="button" class="btn sm primary tci-continue" title="Continue remaining tasks">Continue</button>' : ''}<button type="button" class="ui-icon-btn sm tci-toggle" title="${collapsed ? 'Expand plan' : 'Collapse plan'}" aria-expanded="${collapsed ? 'false' : 'true'}">${icon(collapsed ? 'chevronRight' : 'chevronDown', 'xs')}</button></span>`;
+  const contBtn = $('.tci-continue', head);
+  if (contBtn) {
+    contBtn.onclick = () => {
+      const inp = $('#input');
+      if (inp) {
+        inp.value = 'Continue and finish the remaining tasks in the execution plan.';
+        send();
+      }
+    };
+  }
+  const togBtn = $('.tci-toggle', head);
+  if (togBtn) {
+    togBtn.onclick = () => {
+      v._taskCardCollapsed = !v._taskCardCollapsed;
+      renderTaskCard(v);
+    };
+  }
   const bar = h('div', 'tci-bar');
   const fill = document.createElement('i');
-  fill.style.width = `${todos.length ? Math.round((done / todos.length) * 100) : 0}%`;
+  fill.style.width = `${pct}%`;
   bar.appendChild(fill);
   v.taskCard.append(head, bar);
-  for (const t of todos) {
-    const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending'
-      : (['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending');
-    const r = h('div', 'tci-row ' + visualStatus);
-    if (isUserFollowUp(t)) {
-      r.dataset.followUp = t.id;
-      if (v.busy && !previousFollowUps.has(t.id)) r.classList.add('tci-new-follow-up');
+  if (!collapsed) {
+    const list = h('div', 'tci-list');
+    for (const t of todos) {
+      const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending'
+        : (['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending');
+      const r = h('div', 'tci-row ' + visualStatus);
+      if (isUserFollowUp(t)) {
+        r.dataset.followUp = t.id;
+        if (v.busy && !previousFollowUps.has(t.id)) r.classList.add('tci-new-follow-up');
+      }
+      r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
+      const body = h('div', 'tci-body');
+      const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content);
+      body.appendChild(main);
+      if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
+        body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));
+      } else if (t.blocker) {
+        body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
+      } else if (visualStatus === 'completed' && t.evidence) {
+        body.appendChild(h('span', 'tci-meta', String(t.evidence).slice(0, 72)));
+      }
+      r.appendChild(body);
+      list.appendChild(r);
     }
-    r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
-    const body = h('div', 'tci-body');
-    const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content);
-    body.appendChild(main);
-    if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
-      body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));
-    } else if (t.blocker) {
-      body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
-    } else if (visualStatus === 'completed' && t.evidence) {
-      body.appendChild(h('span', 'tci-meta', String(t.evidence).slice(0, 72)));
-    }
-    r.appendChild(body);
-    v.taskCard.appendChild(r);
+    v.taskCard.appendChild(list);
   }
   if (v.busy) place(v, v.taskCard);
 }

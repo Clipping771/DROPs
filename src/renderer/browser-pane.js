@@ -1,6 +1,14 @@
 // ---------- live browser pane (live CDP stream & stage) ----------
 'use strict';
-function ensureBrowserStageOpen(v) {
+function ensureBrowserStageOpen(v, opts = {}) {
+  if (opts.previewPopup && !v?._userHidPreviewStage) {
+    if (document.body.classList.contains('stage-hidden')) {
+      window.setStageHidden?.(false, false);
+    }
+    if ($('#browserBody')?.hidden) Panels.switchTab('browser', { auto: true });
+    if (v) v._autoOpenedBrowser = true;
+    return;
+  }
   if (S.lens === 'mission' || S.lens === 'focus' || S.userClosedInsp || S.userInspLock || v?._autoOpenedBrowser) {
     const bd = $('#browserBadge');
     if (bd && $('#browserBody')?.hidden) bd.hidden = false;
@@ -249,16 +257,12 @@ function renderBrowserPane(v, fresh) {
       </div>
       <div class="bp-stage">
         <div class="bp-empty">
-          <h2 class="bp-empty-t">Open an app preview</h2>
-          <p>Enter the URL of a running app or try a common local port.</p>
+          <div class="bp-empty-ic">${icon('globe', 'md')}</div>
+          <h2 class="bp-empty-t">Preview</h2>
+          <p>Enter a URL above or start your app to preview it here.</p>
           <div class="bp-launch" hidden>
-            <button type="button" class="btn sm bp-launch-btn"></button>
+            <button type="button" class="btn sm primary bp-launch-btn"></button>
             <span class="mono bp-launch-target"></span>
-          </div>
-          <div class="bp-quick-urls">
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:3000">localhost:3000</button>
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:5173">localhost:5173</button>
-            <button type="button" class="ui-text-btn t-mono bp-q" data-url="http://localhost:8080">localhost:8080</button>
           </div>
         </div>
         <div class="bp-building" role="status" hidden>

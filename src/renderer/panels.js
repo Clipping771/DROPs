@@ -1987,52 +1987,24 @@ const Panels = (() => {
       tickBackground();
     }
 
-    // Requirements: verified only by checks DROPs ran itself.
+    // Requirements: compact verified summary in Overview.
     const reqs = v?.data.requirements || [];
     if (reqs.length) {
       const ok = reqs.filter((r) => r.status === 'verified').length;
-      const t = h('div', 'glance-title out-title');
-      t.innerHTML = `<span>Requirements</span><span class="${ok === reqs.length ? 'add-n' : ''}">${ok}/${reqs.length} verified</span>`;
-      wrap.appendChild(t);
-      const bar = h('div', 'meter'); const fill = h('div'); fill.style.width = `${(ok / reqs.length) * 100}%`; bar.appendChild(fill); wrap.appendChild(bar);
-      const rows = h('div', 'glance-rows req-rows');
-      for (const r of reqs) {
-        const rSt = ['verified', 'stale', 'failed', 'pending'].includes(r.status) ? r.status : 'pending';
-        const row = h('div', 'req-row ' + rSt);
-        row.innerHTML = `<span class="rq-dot"></span><span class="rq-id mono"></span><span class="rq-t"></span>`;
-        $('.rq-id', row).textContent = r.id; $('.rq-t', row).textContent = r.text;
-        const state = r.status === 'verified' ? 'Verified on the current code' : r.status === 'stale' ? 'Verified before a later change; waiting for a re-check' : r.evidence?.passed ? 'Own check passed (QA check still needed)' : 'Check failed';
-        const attacks = (r.evidence?.attacks || []).map((a) => `${a.passed ? '✓' : '✗'} ${a.label}`).join('\n');
-        row.title = r.evidence ? `${state} by ${r.evidence.byQa ? 'independent QA ' : ''}${r.evidence.kind}: ${r.evidence.check}${r.evidence.expect ? ` (expects "${r.evidence.expect}")` : ''}
-${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : ''}${r.evidence.at ? `\nChecked ${new Date(r.evidence.at).toLocaleString()}` : ''}` : 'No evidence yet';
-        rows.appendChild(row);
-      }
-      wrap.appendChild(rows);
+      const reqSec = h('section', 'ov-sec ov-reqs-summary');
+      reqSec.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Requirements</span><span class="ov-counts mono ${ok === reqs.length ? 'add-n' : ''}">${ok}/${reqs.length} verified</span></div><div class="meter"><div style="width:${(ok / reqs.length) * 100}%"></div></div>`;
+      wrap.appendChild(reqSec);
     }
 
     if (keys.length) {
       const outputs = h('section', 'ov-sec ov-outputs');
       let A = 0, D = 0;
       for (const k of keys) { A += Number(ch[k].added) || 0; D += Number(ch[k].removed) || 0; }
-      const t = h('div', 'ov-sec-head');
-      t.innerHTML = `<span class="ov-sec-t">Changed files</span><span class="ov-counts mono"><span class="add-n">+${A}</span><span class="del-n">−${D}</span></span>`;
-      outputs.appendChild(t);
-      const rows = h('div', 'glance-rows');
-      for (const k of keys.slice(-6).reverse()) {
-        const addN = Number(ch[k].added) || 0, remN = Number(ch[k].removed) || 0;
-        const r = h('button', 'glance-row link out-row');
-        r.innerHTML = `${icon('fileCode', 'sm')}<span class="gl"></span><span class="ov-counts mono"><span class="add-n">+${addN}</span><span class="del-n">−${remN}</span></span>`;
-        $('.gl', r).textContent = baseName(k); r.title = k;
-        r.onclick = () => {
-          document.body.classList.remove('details-open');
-          Editor.openSessionDiff(k);
-        };
-        rows.appendChild(r);
-      }
-      outputs.appendChild(rows);
-      const all = h('button', 'btn sm ghost-btn ov-review'); all.innerHTML = `Review all ${keys.length} change${keys.length === 1 ? '' : 's'} ${icon('arrowRight', 'xs')}`;
-      all.onclick = () => showStage('changes');
-      outputs.appendChild(all);
+      const row = h('button', 'ov-act');
+      row.type = 'button';
+      row.innerHTML = `${icon('fileCode', 'sm')}<span class="ov-a-l">Changed files (${keys.length})</span><span class="ov-counts mono"><span class="add-n">+${A}</span><span class="del-n">−${D}</span></span>${icon('arrowRight', 'xs')}`;
+      row.onclick = () => showStage('changes');
+      outputs.appendChild(row);
       wrap.appendChild(outputs);
     }
     return wrap;
@@ -2298,10 +2270,10 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
     box.replaceChildren();
     const container = overviewPanel();
     box.appendChild(container);
-    if (v?.data.plan?.goal) {
+    if (v?.data.plan?.goal && !v?.data.specApproved) {
       const p = v.data.plan;
       const card = h('div', 'plan-artifact-card');
-      card.innerHTML = `<div class="pa-head"><span class="pa-badge">${icon('list', 'xs')} Active Plan</span><button class="btn primary sm pa-proceed">Proceed</button></div><div class="pa-goal"></div>`;
+      card.innerHTML = `<div class="pa-head"><span class="pa-badge">${icon('list', 'xs')} Pending Plan</span><button class="btn primary sm pa-proceed">Proceed</button></div><div class="pa-goal"></div>`;
       $('.pa-goal', card).textContent = p.goal;
       if (p.warning) {
         const warn = h('div', 'pa-warning muted', p.warning);
@@ -2311,26 +2283,18 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
       container.appendChild(card);
     }
     if (!todos.length) {
-      if (!Object.keys(v?.data.changes || {}).length && !v?.data.plan?.goal) container.appendChild(howPanel());
+      if (!Object.keys(v?.data.changes || {}).length && (!v?.data.plan?.goal || v?.data.specApproved)) container.appendChild(howPanel());
       box.scrollTop = scroll;
       return;
     }
     const done = todos.filter((t) => t.status === 'completed').length;
-    const head = h('div', 'todo-head'); head.innerHTML = `<span>Task plan</span><span>${done}/${todos.length}</span>`;
-    const pr = h('div', 'progress'); const bar = h('div'); bar.style.width = `${(done / todos.length) * 100}%`; pr.appendChild(bar);
     const taskPlan = h('section', 'ov-sec ov-task-plan');
-    taskPlan.append(head, pr);
-    for (const t of todos) {
-      const tSt = ['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending';
-      const r = h('div', 'todo ' + tSt);
-      r.innerHTML = `<span class="box">${window.taskMark ? window.taskMark(tSt) : ''}</span>`;
-      const label = t.id ? `${t.id}: ${t.content}` : t.content;
-      r.appendChild(h('span', 't', label));
-      if (t.dependsOn?.length) r.appendChild(h('span', 'muted todo-deps', `after ${t.dependsOn.join(', ')}`));
-      if (t.blocker) r.appendChild(h('span', 'err-text todo-blocker', `Blocked: ${t.blocker}`));
-      else if (t.status === 'completed' && t.evidence) r.appendChild(h('span', 'muted todo-evidence', String(t.evidence).slice(0, 80)));
-      taskPlan.appendChild(r);
-    }
+    const row = h('button', 'ov-act');
+    row.type = 'button';
+    row.innerHTML = `${icon('list', 'sm')}<span class="ov-a-l">Tasks</span><span class="ov-counts mono">${done}/${todos.length}</span>${icon('arrowRight', 'xs')}`;
+    row.onclick = () => switchTab('tasks');
+    const pr = h('div', 'progress'); const bar = h('div'); bar.style.width = `${(done / todos.length) * 100}%`; pr.appendChild(bar);
+    taskPlan.append(row, pr);
     container.appendChild(taskPlan);
     box.scrollTop = scroll;
   }
@@ -3034,6 +2998,9 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
         const waiting = !!(v.waiting?.size);
         const isPlanning = v.busy && (v.data?.mode === 'plan' || v.workLabel === 'Planning' || v.workLabel === 'Plan');
         const hasMsgs = !!(v.data?.messages?.length || v.data?.archive?.length);
+        const todos = v.data?.todos || [];
+        const todoDone = todos.filter((t) => t.status === 'completed').length;
+        const hasPendingTodos = todos.length > 0 && todoDone < todos.length;
         const requests = [...(v.activeModelRequests?.values() || [])];
         const working = v.busy || requests.length > 0;
         const singlePhase = requests.length && requests.every((request) => request.phase === requests[0].phase)
@@ -3052,9 +3019,11 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
                 ? 'Stopped'
                 : v.lastError
                   ? 'Error'
-                  : hasMsgs
-                    ? 'Done'
-                    : 'Idle';
+                  : hasPendingTodos
+                    ? `Incomplete (${todoDone}/${todos.length})`
+                    : hasMsgs
+                      ? 'Done'
+                      : 'Idle';
         const matchingLast = v.lastModelRequest && (!v.data?.model || v.lastModelRequest.model === v.data.model || v.data.model === 'auto' || v.data.model === 'fusion')
           ? v.lastModelRequest : null;
         const displayed = requests.length
@@ -3064,13 +3033,19 @@ ${r.evidence.summary}${attacks ? `\nAttacks the app must refuse:\n${attacks}` : 
             : !waiting && v.data?.model
               ? [{ model: v.data.model, activity: 'Selected', phase: 'ended', completed: true }]
               : [];
+        const labelOf = (id) => (id === 'auto' ? 'Auto' : S.info?.models?.find((m) => m.id === id)?.label || id);
         const modelName = ({ model, reportedModel }) => {
-          if (!reportedModel || model === reportedModel || model.slice(model.indexOf(':') + 1) === reportedModel) return model;
-          return model.includes(':') && !reportedModel.startsWith(model.slice(0, model.indexOf(':') + 1))
+          if (!reportedModel || model === reportedModel || model.slice(model.indexOf(':') + 1) === reportedModel) return labelOf(model);
+          const resolved = model.includes(':') && !reportedModel.startsWith(model.slice(0, model.indexOf(':') + 1))
             ? model.slice(0, model.indexOf(':') + 1) + reportedModel : reportedModel;
+          return labelOf(resolved);
         };
         const names = [...new Set(displayed.map(modelName))];
-        const modelTag = names.length === 1 ? ` · ${names[0]}` : names.length ? ` · ${names.length} models` : '';
+        let modelTag = names.length === 1 ? ` · ${names[0]}` : names.length ? ` · ${names.length} models` : '';
+        if (requests.length && v.data?.model && v.data.model !== 'auto' && v.data.model !== 'fusion') {
+          const nextLabel = labelOf(v.data.model);
+          if (!names.includes(nextLabel)) modelTag += ` → next: ${nextLabel}`;
+        }
         const indicator = window.DROPsUI.StatusText({ working: working && !waiting, text: stateText + modelTag });
         if (displayed.length) {
           const details = displayed.map((request) => {
