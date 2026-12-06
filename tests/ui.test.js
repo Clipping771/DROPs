@@ -1180,9 +1180,9 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
           return reply('I addressed the hover report in the current task.');
         }
         const id = liveContext?.match(/follow-up-[a-f0-9-]+/)?.[0];
-        return res.end(JSON.stringify({ message: { role: 'assistant', tool_calls: [
+        return setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', tool_calls: [
           { function: { name: 'todo_write', arguments: { todos: [{ id, content: hoverBug, status: 'completed' }] } } },
-        ] }, done: true }) + '\n');
+        ] }, done: true }) + '\n'), 500);
       }
       mainFinished.then(() => reply('Long background task finished cleanly.'));
     });
@@ -1301,7 +1301,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     // A bug report joins the active work without adding a delivery badge.
     await win.fill('#input', hoverBug);
     await win.keyboard.press('Enter');
-    await win.locator('.task-card-inline .tci-row.pending').getByText(hoverBug, { exact: true }).waitFor();
+    const followUpTitle = 'Fix hover and cursor contrast';
+    const followUp = win.locator('.thread:not([hidden]) .tci-row').filter({ hasText: followUpTitle });
+    await followUp.waitFor();
+    assert.match(await followUp.evaluate((row) => getComputedStyle(row).animationName), /task-follow-up-enter/);
+    assert.equal(await win.locator('.tci-t').getByText(hoverBug, { exact: true }).count(), 0);
     assert.equal(await win.locator('.msg-user').filter({ hasText: hoverBug }).locator('.tag').count(), 0);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
 
@@ -1311,13 +1315,14 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
+    await followUp.locator('.tri-orbit').waitFor();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
     }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await win.getByText('I addressed the hover report in the current task.').waitFor();
-    await win.locator('.task-card-inline .tci-row.completed').getByText(hoverBug, { exact: true }).waitFor();
+    await win.locator('.thread:not([hidden]) .tci-row.completed').getByText(followUpTitle, { exact: true }).waitFor();
     await win.getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
     await win.evaluate(async (id) => {

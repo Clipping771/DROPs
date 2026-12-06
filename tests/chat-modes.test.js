@@ -8,6 +8,7 @@ const { AgentSession } = require('../src/main/agent');
 const { liveStatusReply, recordedTestReply, inlineConversationContext } = require('../src/main/chat-response');
 const { midRunAction } = require('../src/shared/mid-run-intent');
 const { keepUserFollowUps } = require('../src/main/agent-evidence');
+const { followUpTitle, followUpRequestKey } = require('../src/main/follow-up-title');
 const schedule = require('../src/main/schedule');
 
 test('mid-run chat distinguishes a question, a bug report, and explicitly deferred work', () => {
@@ -25,6 +26,18 @@ test('rewriting a plan preserves a user follow-up until its own ID is updated', 
   assert.deepEqual(keepUserFollowUps([tracked], [todo]), [todo, tracked]);
   const completed = { ...tracked, status: 'completed' };
   assert.deepEqual(keepUserFollowUps([tracked], [todo, completed]), [todo, completed]);
+});
+
+test('follow-up titles summarize both reported examples and allow contextual refinement', () => {
+  const brief = 'ota add koro na thakle';
+  const title = 'Add requested feature if missing';
+  assert.equal(followUpTitle(brief, 'en'), title);
+  assert.equal(followUpTitle('AI kaj kore nah...free AI add koro ja image generate korte pare', 'en'), 'Add free AI image generation');
+  const tracked = { id: 'follow-up-123', requestKey: followUpRequestKey(brief), content: title, status: 'pending' };
+  assert.equal(keepUserFollowUps([tracked], [{ ...tracked, content: brief }])[0].content, title);
+  const refined = keepUserFollowUps([tracked], [{ id: tracked.id, content: 'Add canvas image export', status: 'in_progress' }])[0];
+  assert.equal(refined.content, 'Add canvas image export');
+  assert.equal(refined.requestKey, tracked.requestKey);
 });
 
 test('live chat reports observed activity, approval, and recorded test results', () => {
@@ -146,6 +159,31 @@ test('steering received during final checks is handled by the current turn', asy
   assert.deepEqual(observed, [false, true, true], 'an unanswered follow-up gets one reminder before the turn ends');
   assert.equal(session.steerQueue.length, 0);
   assert.equal(session.data.todos[0].status, 'pending', 'an acknowledgement alone does not complete the follow-up');
+});
+
+test('new work interrupts automatic compaction and reaches the next response', async (t) => {
+  const { session, dir } = makeSession('ask', {
+    messages: ['Earlier question', 'Earlier answer', 'Another question', 'Another answer']
+      .map((content, index) => ({ role: index % 2 ? 'assistant' : 'user', content })),
+  });
+  t.after(() => { session.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  session.data.usage.context = 50_000;
+  const settings = session.settings();
+  t.mock.method(session, 'settings', () => ({ ...settings, compactAt: 4096 }));
+  const compact = t.mock.method(session, 'compact', async (_opts, signal) => {
+    assert.equal(session.steer('Add a free AI image generator.'), true);
+    assert.equal(signal.aborted, true);
+    signal.throwIfAborted();
+  });
+  t.mock.method(session, 'requestModel', async (_label, { messages }) => {
+    assert.match(JSON.stringify(messages), /User steering.*Add a free AI image generator/);
+    assert.equal(session.data.todos[0].status, 'in_progress');
+    session.updateTodos(session.data.todos.map((task) => ({ ...task, status: 'completed' })));
+    return { content: [{ type: 'text', text: 'Image generation is ready.' }], stop_reason: 'end_turn' };
+  });
+  await session.send('Continue the work.', { model: session.data.model, effort: 'medium', mode: 'ask' });
+  assert.equal(compact.mock.callCount(), 1);
+  assert.equal(session.data.todos[0].status, 'completed');
 });
 
 function makeRun() {

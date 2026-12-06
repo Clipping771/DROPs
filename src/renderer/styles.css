@@ -2179,6 +2179,16 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .task-card-inline .tci-row.completed .tci-t { text-decoration: line-through; text-decoration-color: var(--line); }
 .task-card-inline .tci-row.in_progress { color: var(--text); font-weight: 500; }
 .task-card-inline .tci-row.in_progress .tci-ic { color: var(--accent); }
+.task-card-inline .tci-new-follow-up {
+  animation: task-follow-up-enter 280ms ease-out both;
+}
+@keyframes task-follow-up-enter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-card-inline .tci-new-follow-up { animation: none; }
+}
 .task-card-inline .tci-ic { display: flex; width: 14px; justify-content: center; }
 
 /* Every writing system: each paragraph takes its own direction from its text, so Arabic, Urdu,

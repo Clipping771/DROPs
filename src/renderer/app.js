@@ -2361,6 +2361,7 @@ function renderTaskCard(v) {
   const allDone = done === todos.length;
   if (!v.busy && allDone && !v.taskCard) return;
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
+  const previousFollowUps = new Set([...v.taskCard.querySelectorAll('[data-follow-up]')].map((row) => row.dataset.followUp));
   v.taskCard.innerHTML = '';
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   const head = h('div', 'tci-head');
@@ -2375,9 +2376,13 @@ function renderTaskCard(v) {
     const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending'
       : (['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending');
     const r = h('div', 'tci-row ' + visualStatus);
+    if (isUserFollowUp(t)) {
+      r.dataset.followUp = t.id;
+      if (v.busy && !previousFollowUps.has(t.id)) r.classList.add('tci-new-follow-up');
+    }
     r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
     const body = h('div', 'tci-body');
-    const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content);
+    const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content);
     body.appendChild(main);
     if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
       body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));
@@ -2556,8 +2561,10 @@ function renderPlanArtifact(v, plan) {
   const reuseExisting = v.planCard && v.planCard.isConnected && v._planCardGoal === plan.goal;
   const card = reuseExisting ? v.planCard : h('div', 'plan-artifact-card');
   const fileName = plan.fileName || 'implementation_plan.md';
-  const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
-  const badgeText = blocked
+  const metaText = tasks.length ? `${tasks.length} tasks${plan.files?.length ? ` · ${plan.files.length} files` : ''}`
+    : `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
+  const updating = v.busy && tasks.some((task) => isUserFollowUp(task) && task.status === 'in_progress');
+  const badgeText = updating ? `Updating Plan · ${done}/${tasks.length}` : blocked
     ? `Plan Blocked · ${done}/${tasks.length}`
     : allDone
       ? `Plan Completed · ${done}/${tasks.length}`

@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
+const { followUpRequestKey } = require('./follow-up-title');
 
 /**
  * When the last answer claims the work is done or verified but DROPs proved less than half of the
@@ -305,7 +306,14 @@ function plannedTodos(todos, opts = {}) {
 // The model can update a tracked follow-up by ID, but replacing the rest of the plan must not drop it.
 function keepUserFollowUps(previous, todos) {
   const ids = new Set(todos.map((task) => task.id));
-  return [...todos, ...(previous || []).filter((task) => String(task.id || '').startsWith('follow-up-') && !ids.has(task.id))];
+  const tracked = new Map((previous || []).filter((task) => String(task.id || '').startsWith('follow-up-')).map((task) => [task.id, task]));
+  const updated = todos.map((task) => {
+    const prior = tracked.get(task.id);
+    if (!prior?.requestKey) return task;
+    const echo = followUpRequestKey(task.content) === prior.requestKey;
+    return { ...task, requestKey: prior.requestKey, content: echo ? prior.content : task.content };
+  });
+  return [...updated, ...[...tracked.values()].filter((task) => !ids.has(task.id))];
 }
 
 /** Builds a structured execution ledger (todos, modified files, open requirements, decisions) for compaction handoffs. */

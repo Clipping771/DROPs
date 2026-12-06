@@ -10,6 +10,7 @@ const path = require('path');
 const brand = require('./brand');
 const { resolveSessionTitle } = require('./session-title');
 const { isWorkRequest } = require('../shared/mid-run-intent');
+const { followUpTitle, followUpRequestKey } = require('./follow-up-title');
 const os = require('os');
 const tools = require('./tools');
 const providers = require('./providers');
@@ -202,6 +203,15 @@ class AgentSession {
     this.disposed = false;
     liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
+    for (const task of data.todos || []) {
+      if (!String(task.id || '').startsWith('follow-up-')) continue;
+      if (task.status === 'in_progress') task.status = 'pending';
+      if (task.status === 'pending' && !task.requestKey && /\b(?:ota|eta|koro|thakle|rakhle|dekha jay)\b/i.test(task.content || '')) {
+        const original = shell.redact(task.content).text;
+        task.requestKey = followUpRequestKey(original);
+        task.content = followUpTitle(original, this.settings().uiLanguage);
+      }
+    }
     if (Array.isArray(data.plan?.tasks) && data.plan.tasks.length) {
       for (const t of data.plan.tasks) {
         if (t.status === 'in_progress') t.status = 'pending';
@@ -508,7 +518,7 @@ class AgentSession {
 - Format code identifiers, commands, flags, numbers/thresholds, and file paths in backticks (\`...\`) or \`path:line\` (rendered as interactive colored pills and file badges). No filler, no repeating the question, no internal IDs/ports unless needed.
 - Review every [User steering] message added during this turn. Answer its questions explicitly and account for every requested change before finishing. If anything is blocked, say which request and why.
 - When steering supplies a correction or extra context, apply it and continue with the next tool step. Save the task recap for the end. Acknowledge mid-run changes briefly only if it helps the user follow the change in direction.
-- Work requests reported during a turn are listed with a follow-up ID in the task list. Preserve that ID when using todo_write. Reproduce reported UI issues, make the change, and verify the same interaction before marking a follow-up completed. Keep any blocked follow-up visible with its actual reason.
+- Each new work request has a follow-up ID and a provisional label. Resolve references such as “that” or “ota” from the preceding conversation. As soon as you identify the requested change, use todo_write to give its existing ID a short, concrete action title naming the feature or problem. Never copy the user's chat line into the title. Verify the change before marking it completed, and record a real blocker when necessary.
 - Treat new style, theme, or layout direction as an amendment to the active brief. Keep the existing subject, content, and compatible requirements unless the user asks to replace them. In an editing mode, apply the direction to the project and verify it before summarizing. Ask a clarifying question only when the missing answer blocks meaningful progress.
 - Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
@@ -609,19 +619,23 @@ class AgentSession {
   // ---------- steering ----------
   steer(text, images = [], taskId = null, quiet = false) {
     if (!this.busy) return false;
+    this.autoCompaction?.abort();
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
     const said = String(text || '').trim();
+    let followUpId = null;
     if (isWorkRequest(said)) {
-      const content = shell.redact(said).text.replace(/\s+/g, ' ').slice(0, 200);
+      const safeText = shell.redact(said).text;
+      const requestKey = followUpRequestKey(safeText);
       const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&
-        task.content === content && (task.status === 'pending' || task.status === 'in_progress'));
-      const id = existing?.id || `follow-up-${require('node:crypto').randomUUID().slice(0, 12)}`;
+        (task.requestKey || followUpRequestKey(task.content)) === requestKey && (task.status === 'pending' || task.status === 'in_progress'));
+      followUpId = existing?.id || `follow-up-${require('node:crypto').randomUUID().slice(0, 12)}`;
       if (!existing) {
-        this.updateTodos([...(this.data.todos || []), { id, content, status: 'pending' }]);
+        this.updateTodos([...(this.data.todos || []), { id: followUpId, requestKey,
+          content: followUpTitle(safeText, this.settings().uiLanguage), status: 'pending' }]);
       }
       if (this._activeRunState) {
-        (this._activeRunState.followUpIds ||= new Set()).add(id);
+        (this._activeRunState.followUpIds ||= new Set()).add(followUpId);
         this._activeRunState.followUpNudged = false;
       }
     }
@@ -637,13 +651,21 @@ class AgentSession {
       if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });
       return true;
     }
-    this.steerQueue.push({ text, images, taskId });
+    this.steerQueue.push({ text, images, taskId, followUpId });
     this.emit('steer-queued', { text, taskId, quiet });
     return true;
   }
   takeSteering() {
     if (!this.steerQueue.length) return [];
     const items = this.steerQueue.splice(0);
+    const active = items.filter((item) => item.followUpId).at(-1)?.followUpId;
+    if (active && this.data.todos.some((task) => task.id === active && task.status === 'pending')) {
+      this.updateTodos(this.data.todos.map((task) => {
+        if (task.id === active) return { ...task, status: 'in_progress' };
+        if (String(task.id || '').startsWith('follow-up-') && task.status === 'in_progress') return { ...task, status: 'pending' };
+        return task;
+      }));
+    }
     for (const item of items) {
       const title = resolveSessionTitle(this.data, item.text);
       if (title === this.data.title) continue;
@@ -651,7 +673,8 @@ class AgentSession {
       this.save(true);
       this.emit('session-title', { title });
     }
-    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` }]);
+    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` },
+      ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : [])]);
     this.steeringInRequest.push({ items, blocks });
     return blocks;
   }
@@ -977,20 +1000,26 @@ class AgentSession {
         const over = budgetHit();
         if (over) { runError = { message: over }; this.emit('error', { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` }); this.sealTranscript(); break; }
 
-        if (this.data.usage.context > compactAt) {
+        if (!this.steerQueue.length && this.data.usage.context > compactAt && Date.now() >= (run.retryCompactionAt || 0)) {
           // Earlier turns go first; a single long task that alone outgrows the budget is compacted
           // inside the turn (the task text and the latest steps are kept verbatim).
           const minInTurnMsgs = compactAt <= 16384 ? 6 : IN_TURN_MIN_MESSAGES;
           const inTurn = !(turn.msgIndex > 2) && this.data.messages.length - (turn.msgIndex ?? 0) > minInTurnMsgs;
           if (turn.msgIndex > 2 || inTurn) {
+            const controller = new AbortController();
+            this.autoCompaction = controller;
             try {
-              if (await this.compact(opts, signal, 'auto', { inTurn })) {
+              const compactSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(45_000)]);
+              if (await this.compact(opts, compactSignal, 'auto', { inTurn })) {
                 system = this.systemPrompt(opts.model, text);
                 if (this.data.projectDir) writeProgress(this.data.projectDir, this.data);
               }
             } catch (e) {
               if (signal.aborted) throw e;
-              this.emit('notice', { message: `Context compaction failed (${e.message}); continuing with the full context.` });
+              run.retryCompactionAt = Date.now() + 30_000;
+              if (!controller.signal.aborted) this.emit('notice', { message: `Context compaction failed (${e.message}); continuing with the full context.` });
+            } finally {
+              this.autoCompaction = null;
             }
           }
         }
@@ -1595,6 +1624,10 @@ class AgentSession {
     const run = this._activeRunState || null;
     this._activeRunState = null;
     this._finishedTurn = true;
+    if (this.data.todos?.some((task) => String(task.id || '').startsWith('follow-up-') && task.status === 'in_progress')) {
+      this.updateTodos(this.data.todos.map((task) => String(task.id || '').startsWith('follow-up-') && task.status === 'in_progress'
+        ? { ...task, status: 'pending' } : task));
+    }
     if (this.steeringInRequest.length) {
       const unanswered = this.steeringInRequest.splice(0);
       const blocks = new Set(unanswered.flatMap((batch) => batch.blocks));
@@ -3511,6 +3544,7 @@ class AgentSession {
       prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
       onModel,
     }), signal);
+    signal.throwIfAborted();
     if (!summary) throw new Error('Compaction produced an empty summary.');
     // The task being worked on and the session state are copied exactly, not left to the summarizer.
     const taskMsg = inTurn && lastTurn?.msgIndex != null && lastTurn.msgIndex < cut ? msgs[lastTurn.msgIndex] : null;
