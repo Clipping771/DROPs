@@ -419,16 +419,10 @@ function makeView(data) {
 }
 const currentView = () => S.views.get(S.current);
 
-function makeAssistantGroup(v, working = false) {
+function makeAssistantGroup(v) {
   const row = h('div', 'agent-turn-row');
-  const orbWrap = h('div', 'agent-turn-orb');
-  if (window.DROPsUI?.DropletOrb) {
-    v.latestOrb?.setState?.('idle');
-    v.latestOrb = window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' });
-    orbWrap.appendChild(v.latestOrb);
-  }
   const body = h('div', 'assistant agent-turn-body');
-  row.append(orbWrap, body);
+  row.appendChild(body);
   place(v, row);
   return body;
 }
@@ -621,9 +615,12 @@ function initChatScroll() {
   observer.observe($('#threads'));
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// A single falling water drop that lands in a small ripple (kept for chat working indicator).
+// A single falling water drop for the project status bar.
 function waterOrbSVG(size = 22) {
   return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
+}
+function chatTypingMark() {
+  return '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
 }
 // 9-box (3x3) wavy wind-ripple status indicator for the Planning/Running mission bar pill.
 function waveGridSVG(size = 16) {
@@ -633,14 +630,15 @@ function waveGridSVG(size = 16) {
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
-    // The drop, plus one quiet line: what it is doing · how long · tokens written this turn.
+    // One status line shows the current activity, elapsed time and written tokens.
     if (!v.working) {
       v.working = h('div', 'working');
       v.working.setAttribute('role', 'status');
-      v.working.innerHTML = waterOrbSVG(22) + '<span class="wl-label"></span><span class="wl-meta"></span>';
+      v.working.innerHTML = chatTypingMark() + '<span class="wl-label"></span><span class="wl-meta"></span>';
     }
     if (!v.started) v.started = Date.now();
     v.workLabel = label;
+    v.working.classList.toggle('is-writing', label === 'Writing');
     v.working.title = label + '…';
     v.working.setAttribute('aria-label', label + '…');
     tickWorking(v);
@@ -654,7 +652,6 @@ function setWorking(v, on, label = 'Working') {
     v.recentFiles?.clear();
     if (S.current === v.id) Panels.refreshTreeMarks?.();
   }
-  v.latestOrb?.setState?.(on ? 'working' : 'idle');
   if (S.current === v.id) {
     renderMissionBar(v);
     Panels.renderStatus?.();
@@ -776,7 +773,7 @@ function updateFloatIsland() {
   if (box.hidden) return;
   // Preserve the jump button and its focus when the task finishes.
   if (!box.firstElementChild) {
-    box.innerHTML = `<span class="fi-activity">${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
+    box.innerHTML = `<span class="fi-activity">${chatTypingMark()}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
     $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
     $('.fi-stop', box).onclick = () => stopCurrentRun();
   }
@@ -897,9 +894,9 @@ function historyPages(messages, live) {
 
 function mountHistoryPage(v, page) {
   if (page.mounted) return;
-  const saved = Object.fromEntries(['latestOrb', 'tools', 'lastCard', 'lastWeb', 'turnScreenshots', 'turnVerification', 'histWrapUp', 'inlineReplies']
+  const saved = Object.fromEntries(['tools', 'lastCard', 'lastWeb', 'turnScreenshots', 'turnVerification', 'histWrapUp', 'inlineReplies']
     .map((key) => [key, v[key]]));
-  Object.assign(v, { historyTarget: page.el, latestOrb: null, tools: new Map(), lastCard: null, lastWeb: null,
+  Object.assign(v, { historyTarget: page.el, tools: new Map(), lastCard: null, lastWeb: null,
     turnScreenshots: [], turnVerification: null, histWrapUp: null, inlineReplies: new Map() });
   page.el.replaceChildren();
   page.el.style.removeProperty('min-height');
@@ -953,7 +950,6 @@ function renderHistory(v) {
   }
   v.historyPages = [];
   v.el.innerHTML = '';
-  v.latestOrb = null;
   v.inlineReplies?.clear();
   v.tools.clear();
   v.turnVerification = null;
@@ -1035,7 +1031,7 @@ function renderHistory(v) {
           group = null;
           continue;
         }
-        if (!group) group = makeAssistantGroup(v, false);
+        if (!group) group = makeAssistantGroup(v);
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
@@ -1159,16 +1155,7 @@ function createInlineReply(prompt, images, streaming = true) {
   const waiting = h('div', 'reply-typing');
   waiting.setAttribute('role', 'status');
   waiting.setAttribute('aria-label', 'DROPs is preparing a reply');
-  const orb = window.DROPsUI?.DropletOrb
-    ? window.DROPsUI.DropletOrb({ size: 'mini', state: 'working' })
-    : (() => {
-      const o = h('span', 'reply-typing-orb');
-      o.innerHTML = '<span class="rto-ring"></span><span class="rto-core"></span>';
-      return o;
-    })();
-  orb.setAttribute('aria-hidden', 'true');
-  const lbl = h('span', 'reply-typing-label', 'Thinking');
-  waiting.append(orb, lbl);
+  waiting.innerHTML = chatTypingMark() + '<span class="reply-typing-label">Thinking</span>';
   wrap.append(md, waiting);
   return { wrap, md, text: '', prompt, images, tag: null };
 }
@@ -1698,13 +1685,13 @@ function onEvent(ev) {
       Panels.renderTasks?.();
       break;
     case 'iteration-start':
-      if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v, true);
+      if (!v.group || !v.group.isConnected) v.group = makeAssistantGroup(v);
       v.blocks.clear();
       v.progressHost = null;
       setWorking(v, true, 'Thinking');
       break;
     case 'block-start': {
-      const g = v.group || makeAssistantGroup(v, true);
+      const g = v.group || makeAssistantGroup(v);
       const rec = { type: ev.blockType, text: '' };
       if (ev.blockType === 'server_tool_use' || isActivityBlock(ev.blockType, ev.name)) putNarrationInActivity(v, g);
       if (ev.blockType === 'text') {

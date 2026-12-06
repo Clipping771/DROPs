@@ -620,6 +620,13 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
     assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
+    const mark = win.locator('.thread:not([hidden]) .working .chat-typing-mark');
+    await mark.waitFor();
+    assert.equal(await mark.locator('i').count(), 3);
+    assert.equal(await mark.locator('i').first().evaluate((stroke) => getComputedStyle(stroke).animationName), 'chat-stroke-drift');
+    await win.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await mark.locator('i').first().evaluate((stroke) => getComputedStyle(stroke).animationName), 'none');
+    await win.emulateMedia({ reducedMotion: null });
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
@@ -669,6 +676,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
     assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
+    assert.equal(await win.locator('.thread:not([hidden]) .agent-turn-orb').count(), 0);
   } finally { releaseSteps(); srv.close(); }
 });
 
@@ -1242,12 +1250,14 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     const typing = win.getByRole('status', { name: 'DROPs is preparing a reply' });
     await typing.waitFor({ state: 'visible' });
     assert.equal(await typing.locator('.reply-typing-label').textContent(), 'Thinking');
+    assert.equal(await typing.locator('.chat-typing-mark i').count(), 3);
 
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Immediate foreground answer.' && 'Immediate foreground answer.'.startsWith(text);
     }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
+    await typing.waitFor({ state: 'hidden' });
     assert.equal(quickRequest.options.num_predict, 384, 'an inline question has a bounded reply budget');
     assert.equal(quickRequest.tools?.length || 0, 0, 'an inline question does not launch an agent run');
     assert.ok(quickRequest.messages.some((message) => message.role === 'system' && message.content.includes('No test or build result has been recorded')));

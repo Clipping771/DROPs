@@ -6166,12 +6166,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   gap: 10px;
   align-items: center;
 }
-.reply-typing {
-  display: flex;
-  align-items: center;
-  min-height: 24px;
-  color: var(--text-2);
-}
 .inline-reply .md:not(.is-streaming) + .reply-typing,
 .inline-reply .md:not(:empty) + .reply-typing { display: none; }
 .inline-reply-error {
@@ -6190,54 +6184,50 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   padding: 2px 0;
   color: var(--text-2);
 }
-.reply-typing-orb {
-  position: relative;
-  width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.chat-typing-mark {
+  display: inline-grid;
+  align-content: center;
+  gap: 3px;
+  width: 27px;
+  height: 17px;
   flex: none;
 }
-.reply-typing-orb .rto-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent, currentColor);
-  opacity: 0;
-  animation: reply-orb-ripple 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+.chat-typing-mark i {
+  height: 2px;
+  width: var(--stroke-width);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 35%, var(--text)));
+  transform: translateX(var(--stroke-start));
+  animation: chat-stroke-drift 1.65s cubic-bezier(.45, 0, .25, 1) infinite;
 }
-.reply-typing-orb .rto-core {
-  width: 7px;
-  height: 7px;
-  border-radius: 50% 50% 50% 15%;
-  transform: rotate(-45deg);
-  background: var(--accent, currentColor);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent, currentColor) 45%, transparent);
-  animation: reply-orb-breathe 1.8s ease-in-out infinite;
+.chat-typing-mark i:nth-child(1) {
+  --stroke-width: 15px;
+  --stroke-start: 2px;
+  --stroke-end: 10px;
+  animation-delay: -.26s;
+}
+.chat-typing-mark i:nth-child(2) {
+  --stroke-width: 22px;
+  --stroke-start: 0px;
+  --stroke-end: 5px;
+  animation-delay: -.12s;
+}
+.chat-typing-mark i:nth-child(3) {
+  --stroke-width: 11px;
+  --stroke-start: 5px;
+  --stroke-end: 14px;
+}
+.working.is-writing .chat-typing-mark { visibility: hidden; }
+.working.is-writing .chat-typing-mark i { animation: none; }
+@keyframes chat-stroke-drift {
+  0%, 100% { transform: translateX(var(--stroke-start)) scaleX(.8); opacity: .54; }
+  48% { transform: translateX(var(--stroke-end)) scaleX(1); opacity: 1; }
+  72% { transform: translateX(var(--stroke-start)) scaleX(.93); opacity: .88; }
 }
 .reply-typing-label {
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.01em;
-  background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 35%, var(--text) 50%, var(--text-2) 65%, var(--text-2) 100%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: reply-shimmer 2.1s linear infinite;
-}
-@keyframes reply-orb-ripple {
-  0% { transform: scale(0.55); opacity: 0.75; }
-  75%, 100% { transform: scale(1.45); opacity: 0; }
-}
-@keyframes reply-orb-breathe {
-  0%, 100% { transform: rotate(-45deg) scale(0.9); opacity: 0.82; }
-  50% { transform: rotate(-45deg) scale(1.12); opacity: 1; }
-}
-@keyframes reply-shimmer {
-  0% { background-position: 120% 0; }
-  100% { background-position: -120% 0; }
+  color: var(--text-2);
 }
 .md.response-reveal { animation: reply-text-enter 180ms ease-out; }
 @keyframes reply-text-enter {
@@ -6245,8 +6235,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reply-typing-orb .rto-ring, .reply-typing-orb .rto-core, .reply-typing-label, .md.response-reveal { animation: none; }
-  .reply-typing-label { background: none; color: var(--text-2); }
+  .chat-typing-mark i, .md.response-reveal { animation: none; }
 }
 
 .chat-screenshot-gallery {
@@ -6375,7 +6364,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .agent-turn-row {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
 }
 .agent-turn-body {
   flex: 1;
