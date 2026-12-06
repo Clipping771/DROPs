@@ -2179,25 +2179,45 @@ window.taskMark = taskMark;
 
 function renderTaskCard(v) {
   const todos = v.data.todos || [];
-  if (!todos.length || (!v.busy && todos.every((t) => t.status === 'completed') && !v.taskCard)) {
+  if (!todos.length) {
     v.taskCard?.remove();
     v.taskCard = null;
     return;
   }
-  if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
   const done = todos.filter((t) => t.status === 'completed').length;
+  const blocked = todos.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
+  const allDone = done === todos.length;
+  if (!v.busy && allDone && !v.taskCard) return;
+  if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
   v.taskCard.innerHTML = '';
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
+  const head = h('div', 'tci-head');
+  const titleText = allDone ? 'Plan completed' : blocked ? `Tasks (${blocked} blocked)` : 'Execution plan';
+  head.innerHTML = `<span>${esc(titleText)}</span><span class="tci-count">${done}/${todos.length}</span>`;
+  const bar = h('div', 'tci-bar');
+  const fill = document.createElement('i');
+  fill.style.width = `${todos.length ? Math.round((done / todos.length) * 100) : 0}%`;
+  bar.appendChild(fill);
+  v.taskCard.append(head, bar);
   for (const t of todos) {
     const visualStatus = (t.status === 'in_progress' && !v.busy) ? 'pending'
       : (['completed', 'in_progress', 'pending', 'blocked', 'failed'].includes(t.status) ? t.status : 'pending');
     const r = h('div', 'tci-row ' + visualStatus);
     r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
-    const text = t.status === 'in_progress' && t.activeForm ? t.activeForm : (t.blocker ? `${t.content} (blocked: ${t.blocker})` : t.content);
-    r.appendChild(h('span', 'tci-t', text));
+    const body = h('div', 'tci-body');
+    const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content);
+    body.appendChild(main);
+    if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
+      body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));
+    } else if (t.blocker) {
+      body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
+    } else if (visualStatus === 'completed' && t.evidence) {
+      body.appendChild(h('span', 'tci-meta', String(t.evidence).slice(0, 72)));
+    }
+    r.appendChild(body);
     v.taskCard.appendChild(r);
   }
-  if (v.busy) place(v, v.taskCard); // keep live checklist at bottom only while working
+  if (v.busy) place(v, v.taskCard);
 }
 
 // ---------- chapters ----------
@@ -2346,17 +2366,35 @@ function openPlanModal(v, plan) {
 
 function renderPlanArtifact(v, plan) {
   if (!plan?.goal) return;
-  const card = h('div', 'plan-artifact-card');
+  const tasks = Array.isArray(plan.tasks) && plan.tasks.length ? plan.tasks : (v.data.todos || []);
+  const done = tasks.filter((t) => t.status === 'completed').length;
+  const inProg = tasks.some((t) => t.status === 'in_progress');
+  const blocked = tasks.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
+  const isExecutingOrDone = tasks.length > 0 && (inProg || done > 0 || blocked > 0);
+  const allDone = tasks.length > 0 && done === tasks.length;
+
+  const reuseExisting = v.planCard && v.planCard.isConnected && v._planCardGoal === plan.goal;
+  const card = reuseExisting ? v.planCard : h('div', 'plan-artifact-card');
   const fileName = plan.fileName || 'implementation_plan.md';
   const metaText = `${(plan.steps || []).length} steps${plan.files?.length ? ` · ${plan.files.length} files` : ''}`;
+  const badgeText = blocked
+    ? `Plan Blocked · ${done}/${tasks.length}`
+    : allDone
+      ? `Plan Completed · ${done}/${tasks.length}`
+      : isExecutingOrDone
+        ? `Executing Plan · ${done}/${tasks.length}`
+        : 'Implementation Plan';
+  const showActions = !isExecutingOrDone;
+
   card.innerHTML = `
     <div class="pa-head">
-      <span class="pa-badge">${icon('list', 'xs')} Implementation Plan</span>
-      <div class="pa-acts">
+      <span class="pa-badge">${icon('list', 'xs')} ${esc(badgeText)}</span>
+      ${showActions ? `<div class="pa-acts">
         <button type="button" class="btn ghost sm pa-refine">Refine</button>
         <button type="button" class="btn primary sm pa-proceed">Proceed</button>
-      </div>
+      </div>` : ''}
     </div>
+    ${isExecutingOrDone ? `<div class="pa-progress"><i style="width:${tasks.length ? Math.round((done / tasks.length) * 100) : 0}%"></i></div>` : ''}
     <button type="button" class="pa-md-link" title="Open formatted plan">
       <span class="pa-md-ic">${icon('file', 'sm')}</span>
       <span class="pa-md-name t-mono"></span>
@@ -2364,17 +2402,25 @@ function renderPlanArtifact(v, plan) {
       <span class="pa-md-open">Open</span>
     </button>
     <div class="pa-goal-preview"></div>
+    ${plan.warning ? `<div class="pa-warning muted"></div>` : ''}
   `;
   $('.pa-md-name', card).textContent = fileName;
   $('.pa-md-meta', card).textContent = metaText;
   $('.pa-goal-preview', card).textContent = plan.goal;
+  if (plan.warning) $('.pa-warning', card).textContent = plan.warning;
   $('.pa-md-link', card).onclick = () => openPlanModal(v, plan);
-  $('.pa-refine', card).onclick = () => {
-    const inp = $('#input');
-    if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
-  };
-  $('.pa-proceed', card).onclick = () => approveAndRunPlan(v, null, plan);
-  place(v, card);
+  if (showActions) {
+    $('.pa-refine', card).onclick = () => {
+      const inp = $('#input');
+      if (inp) { inp.value = 'Refine the plan: '; inp.focus(); }
+    };
+    $('.pa-proceed', card).onclick = () => approveAndRunPlan(v, null, plan);
+  }
+  if (!reuseExisting) {
+    v.planCard = card;
+    v._planCardGoal = plan.goal;
+    place(v, card);
+  }
 }
 
 function extractDocSummary(content, rel) {
