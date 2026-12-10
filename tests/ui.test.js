@@ -627,18 +627,20 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Control+b');
     const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
     await sessionActivity.waitFor({ timeout: 10000 });
-    assert.deepEqual(await sessionActivity.evaluate((el) => {
+    const strokes = sessionActivity.locator('i');
+    assert.equal(await strokes.count(), 3);
+    assert.deepEqual(await strokes.first().evaluate((el) => {
       const root = document.documentElement;
       const original = root.dataset.theme;
       try {
         root.dataset.theme = 'dark';
         const style = getComputedStyle(el);
-        return [style.backgroundColor, style.borderTopColor, style.animationName];
+        return [style.backgroundColor, style.animationName];
       } finally {
         if (original === undefined) delete root.dataset.theme;
         else root.dataset.theme = original;
       }
-    }), ['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)', 'drops-spin']);
+    }), ['rgb(255, 255, 255)', 'session-activity-rise']);
     await win.keyboard.press('Control+b');
     await win.waitForFunction(() => /…\s*\d+s/.test(document.querySelector('.working')?.textContent || ''), null, { timeout: 10000 }); // the "·" is drawn by CSS
 

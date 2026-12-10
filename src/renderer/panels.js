@@ -384,9 +384,11 @@ const Panels = (() => {
     it.classList.toggle('failed', !!failed);
     it.classList.toggle('unread', !!unread);
     const dot = it.querySelector('.dot');
-    if (dot) {
-      dot.innerHTML = failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
-      dot.title = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
+    const status = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
+    if (dot && dot.title !== status) {
+      dot.innerHTML = busy ? '<i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>'
+        : failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
+      dot.title = status;
     }
   }
 
