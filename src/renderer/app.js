@@ -3659,11 +3659,16 @@ function updateComposer() {
   const shortcuts = $('#busyChatShortcuts');
   const dict = window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en || {};
   const hint = dict.busyHint || 'Enter send · Ctrl+Enter queue · Alt+Enter steer';
+  const askPh = dict.askPlaceholder || 'Message DROPs…';
+  const prompt = $('#busyComposerPrompt');
   shortcuts.hidden = !busy;
-  if (busy && shortcuts.textContent !== hint) shortcuts.textContent = hint;
+  prompt.hidden = !busy;
+  if (busy && (shortcuts.textContent !== hint || prompt.firstElementChild?.textContent !== askPh)) {
+    shortcuts.textContent = hint;
+    prompt.replaceChildren(...[askPh, ...hint.split(' · ')].map((label) => h('span', '', label)));
+  }
   $('#sendBtn').title = `${dict.send || 'Send'} (${sendKey})`;
   $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
-  const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
   $('#input').placeholder = askPh;
   $('.plus-send-modes').hidden = !busy;
   $('#queueMessageBtn .pm-label').textContent = dict.queueMessage || 'Queue';

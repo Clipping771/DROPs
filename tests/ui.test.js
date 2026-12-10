@@ -619,10 +619,15 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
-    const shortcuts = win.locator('#composer #busyChatShortcuts');
-    await shortcuts.waitFor({ state: 'visible' });
-    assert.equal(await shortcuts.textContent(), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
-    assert.equal(await shortcuts.evaluate((el) => getComputedStyle(el).animationName), 'composer-shortcuts-in');
+    const prompts = win.locator('#busyComposerPrompt');
+    await prompts.waitFor({ state: 'visible' });
+    assert.deepEqual(await prompts.locator('span').allTextContents(),
+      ['Message DROPs…', 'Enter send', 'Ctrl+Enter queue', 'Alt+Enter steer']);
+    assert.equal(await prompts.locator('span').first().evaluate((el) => getComputedStyle(el).animationName), 'composer-prompt-slide');
+    await win.emulateMedia({ reducedMotion: 'reduce' });
+    await prompts.waitFor({ state: 'hidden' });
+    await win.emulateMedia({ reducedMotion: null });
+    await prompts.waitFor({ state: 'visible' });
     const composerAlignment = await win.evaluate(() => {
       const wasHidden = document.body.classList.contains('stage-hidden');
       try {
@@ -689,6 +694,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
 
     // Ctrl+Enter: queued above the composer, with Send now on the bubble; cancel it.
     await win.fill('#input', 'Queued then cancelled');
+    await prompts.waitFor({ state: 'hidden' });
     await win.locator('#plusBtn').click();
     const plusMenu = win.locator('#plusMenu');
     await plusMenu.getByRole('menuitem', { name: /Queue/ }).waitFor();
@@ -736,7 +742,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
     assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
-    await shortcuts.waitFor({ state: 'hidden' });
+    await prompts.waitFor({ state: 'hidden' });
     assert.ok(await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').count(), 'the DROPs logo stays with the main reply');
   } finally { releaseSteps(); srv.close(); }
 });

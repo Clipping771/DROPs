@@ -5975,19 +5975,37 @@ body:not(.is-home) #stopBtn { order: 4; width: 44px; height: 44px; }
 body:not(.is-home) #input { font-size: 15px; }
 body:not(.is-home) #input::placeholder { color: var(--text-3); }
 
-.composer-shortcuts {
-  margin: 1px 0 3px;
-  color: var(--text-2);
-  font-size: 11px;
+.composer-prompt-slide {
+  display: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text-3);
+  font-size: 15px;
+  font-weight: 300;
   line-height: 1.4;
-  animation: composer-shortcuts-in 180ms var(--ease) both;
 }
-@keyframes composer-shortcuts-in {
-  from { opacity: 0; transform: translateY(-3px); }
-  to { opacity: 1; transform: translateY(0); }
+.composer-prompt-slide > span {
+  position: absolute;
+  inset-inline: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  animation: composer-prompt-slide 12s var(--ease) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .composer-shortcuts { animation: none; }
+.composer-prompt-slide > span:nth-child(2) { animation-delay: -9s; }
+.composer-prompt-slide > span:nth-child(3) { animation-delay: -6s; }
+.composer-prompt-slide > span:nth-child(4) { animation-delay: -3s; }
+@keyframes composer-prompt-slide {
+  0%, 22%, 100% { opacity: 1; transform: translateY(0); }
+  25%, 96% { opacity: 0; transform: translateY(-100%); }
+  97% { opacity: 0; transform: translateY(100%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.is-home) #input:placeholder-shown + .composer-prompt-slide:not([hidden]) { display: block; }
+  body:not(.is-home) #input:has(+ .composer-prompt-slide:not([hidden]))::placeholder { color: transparent; }
 }
 
 .water-drop .drop-body { fill: var(--text); }
