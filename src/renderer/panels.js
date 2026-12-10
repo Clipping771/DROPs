@@ -386,7 +386,7 @@ const Panels = (() => {
     const dot = it.querySelector('.dot');
     const status = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
     if (dot && dot.title !== status) {
-      dot.innerHTML = busy ? '<i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>'
+      dot.innerHTML = busy ? `<span class="session-processing" aria-hidden="true">${'<i></i>'.repeat(7)}${'<b></b>'.repeat(4)}</span>`
         : failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
       dot.title = status;
     }

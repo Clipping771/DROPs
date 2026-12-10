@@ -4577,29 +4577,67 @@ button.ov-metric:hover { background: var(--hover); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: 14px;
+  width: 18px;
+  height: 18px;
 }
-#sessionList .row.session.busy .dot i {
-  width: 2px;
-  height: 8px;
-  border-radius: 1px;
+.session-processing {
+  position: relative;
+  width: 18px;
+  height: 18px;
+}
+.session-processing > * {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  translate: -50% -50%;
+  animation-duration: 1.17s;
+  animation-delay: var(--phase, 0s);
+  animation-iteration-count: infinite;
+}
+.session-processing > i {
+  z-index: 1;
+  width: 4.5px;
+  height: 4.5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  animation-name: session-processing-fill;
+}
+.session-processing > b {
+  width: 7px;
+  height: 1.8px;
+  border-radius: 999px;
   background: currentColor;
-  transform: skewX(-18deg);
-  animation: session-activity-rise 1.45s ease-in-out infinite;
+  opacity: 0;
+  animation-name: session-processing-join;
 }
-#sessionList .row.session.busy .dot i:nth-child(1) { height: 5px; animation-delay: -.22s; }
-#sessionList .row.session.busy .dot i:nth-child(2) { animation-delay: -.11s; }
-#sessionList .row.session.busy .dot i:nth-child(3) { height: 5px; }
-@keyframes session-activity-rise {
-  0%, 65%, 100% { translate: 0 1px; scale: 1 .8; opacity: .44; }
-  32% { translate: 0 -2px; scale: 1 1.15; opacity: 1; }
+.session-processing > :nth-child(1) { --x: 3px; --y: 5.5px; }
+.session-processing > :nth-child(2) { --x: 9px; --y: 9px; animation-name: session-processing-center; }
+.session-processing > :nth-child(3) { --x: 3px; --y: 12.5px; --phase: .15s; }
+.session-processing > :nth-child(4) { --x: 9px; --y: 16px; --phase: .15s; }
+.session-processing > :nth-child(5) { --x: 9px; --y: 2px; --phase: .32s; }
+.session-processing > :nth-child(6) { --x: 15px; --y: 5.5px; --phase: .32s; }
+.session-processing > :nth-child(7) { --x: 15px; --y: 12.5px; --phase: .62s; }
+.session-processing > :nth-child(8) { --x: 6px; --y: 7.25px; }
+.session-processing > :nth-child(9) { --x: 6px; --y: 14.25px; --phase: .15s; }
+.session-processing > :nth-child(10) { --x: 12px; --y: 3.75px; --phase: .32s; }
+.session-processing > :nth-child(11) { --x: 12px; --y: 10.75px; --phase: .62s; }
+@keyframes session-processing-fill {
+  0%, 8%, 39%, 100% { background-color: transparent; }
+  18%, 29% { background-color: currentColor; }
+}
+@keyframes session-processing-center {
+  0%, 8%, 39%, 61%, 92%, 100% { background-color: transparent; }
+  18%, 29%, 71%, 82% { background-color: currentColor; }
+}
+@keyframes session-processing-join {
+  0%, 9%, 39%, 100% { opacity: 0; transform: rotate(30deg) scale(.25); }
+  19%, 29% { opacity: 1; transform: rotate(30deg) scale(1); }
 }
 #sessionList .row.session.unread .dot { display: inline-flex; align-items: center; justify-content: center; }
 [data-theme="light"] #sessionList .row.session.busy .dot,
 [data-theme="light"] #sessionList .row.session.unread .dot { color: #000; }
 @media (prefers-reduced-motion: reduce) {
-  #sessionList .row.session.busy .dot i { animation: none; }
+  .session-processing > * { animation: none; }
 }
 #sessionList .row.session.busy .t2,
 #sessionList .row.session.unread .t2,

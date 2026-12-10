@@ -648,20 +648,34 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Control+b');
     const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
     await sessionActivity.waitFor({ timeout: 10000 });
-    const strokes = sessionActivity.locator('i');
-    assert.equal(await strokes.count(), 3);
-    assert.deepEqual(await strokes.first().evaluate((el) => {
+    const rings = sessionActivity.locator('.session-processing > i');
+    const bridges = sessionActivity.locator('.session-processing > b');
+    assert.equal(await rings.count(), 7);
+    assert.equal(await bridges.count(), 4);
+    assert.deepEqual(await rings.first().evaluate((el) => {
       const root = document.documentElement;
       const original = root.dataset.theme;
       try {
-        root.dataset.theme = 'dark';
-        const style = getComputedStyle(el);
-        return [style.backgroundColor, style.animationName];
+        return ['dark', 'light'].map((theme) => {
+          root.dataset.theme = theme;
+          const style = getComputedStyle(el);
+          return [style.borderTopColor, style.animationName];
+        });
       } finally {
         if (original === undefined) delete root.dataset.theme;
         else root.dataset.theme = original;
       }
-    }), ['rgb(255, 255, 255)', 'session-activity-rise']);
+    }), [['rgb(255, 255, 255)', 'session-processing-fill'], ['rgb(0, 0, 0)', 'session-processing-fill']]);
+    assert.deepEqual(await bridges.first().evaluate((el) => {
+      const animation = el.getAnimations()[0];
+      animation.pause();
+      animation.currentTime = 0;
+      const separated = getComputedStyle(el).opacity;
+      animation.currentTime = 269;
+      const joined = getComputedStyle(el).opacity;
+      animation.play();
+      return [separated, joined];
+    }), ['0', '1']);
     await win.keyboard.press('Control+b');
     await win.waitForFunction(() => /…\s*\d+s/.test(document.querySelector('.working')?.textContent || ''), null, { timeout: 10000 }); // the "·" is drawn by CSS
 
