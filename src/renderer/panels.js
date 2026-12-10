@@ -372,6 +372,13 @@ const Panels = (() => {
     const it = document.querySelector(`.row.session[data-id="${v.id}"]`);
     if (it) applyStatus(it, v, null);
   }
+  // Bezier path from the supplied Infinity Loader, shared by its three rotated layers.
+  const sessionInfinityPath = 'M -536 -216 C -536 -216 410 702 506 264 C 602 -174 566 -230 384 -162 C 202 -94 -460 414 -514 430';
+  const sessionInfinity = `<svg class="session-infinity" viewBox="-560 -560 1120 1120" aria-hidden="true">
+    <g transform="scale(.79)">
+      ${[-118, 0, -237].map((angle) => `<path d="${sessionInfinityPath}" transform="rotate(${angle})" pathLength="100"/>`).join('')}
+    </g>
+  </svg>`;
   /** One status per session row: working, needs you, stopped by an error, or finished while you were elsewhere. */
   function applyStatus(it, v, summary) {
     const busy = !!v?.busy && !(v.waiting?.size);
@@ -386,7 +393,7 @@ const Panels = (() => {
     const dot = it.querySelector('.dot');
     const status = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
     if (dot && dot.title !== status) {
-      dot.innerHTML = busy ? `<span class="session-processing" aria-hidden="true">${'<i></i>'.repeat(7)}${'<b></b>'.repeat(4)}</span>`
+      dot.innerHTML = busy ? sessionInfinity
         : failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
       dot.title = status;
     }

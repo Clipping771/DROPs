@@ -648,34 +648,39 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Control+b');
     const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
     await sessionActivity.waitFor({ timeout: 10000 });
-    const rings = sessionActivity.locator('.session-processing > i');
-    const bridges = sessionActivity.locator('.session-processing > b');
-    assert.equal(await rings.count(), 7);
-    assert.equal(await bridges.count(), 4);
-    assert.deepEqual(await rings.first().evaluate((el) => {
+    const paths = sessionActivity.locator('.session-infinity path');
+    assert.deepEqual(await paths.evaluateAll((els) => els.map((el) => el.getAttribute('transform'))), ['rotate(-118)', 'rotate(0)', 'rotate(-237)']);
+    assert.deepEqual(await paths.first().evaluate((el) => {
       const root = document.documentElement;
       const original = root.dataset.theme;
       try {
         return ['dark', 'light'].map((theme) => {
           root.dataset.theme = theme;
           const style = getComputedStyle(el);
-          return [style.borderTopColor, style.animationName];
+          return [style.stroke, style.animationName];
         });
       } finally {
         if (original === undefined) delete root.dataset.theme;
         else root.dataset.theme = original;
       }
-    }), [['rgb(255, 255, 255)', 'session-processing-fill'], ['rgb(0, 0, 0)', 'session-processing-fill']]);
-    assert.deepEqual(await bridges.first().evaluate((el) => {
-      const animation = el.getAnimations()[0];
-      animation.pause();
-      animation.currentTime = 0;
-      const separated = getComputedStyle(el).opacity;
-      animation.currentTime = 269;
-      const joined = getComputedStyle(el).opacity;
-      animation.play();
-      return [separated, joined];
-    }), ['0', '1']);
+    }), [['rgb(255, 255, 255)', 'session-infinity-head, session-infinity-tail'], ['rgb(0, 0, 0)', 'session-infinity-head, session-infinity-tail']]);
+    const samples = await paths.first().evaluate((el) => {
+      const animations = el.getAnimations();
+      const sample = (time) => {
+        for (const animation of animations) { animation.pause(); animation.currentTime = time; }
+        const style = getComputedStyle(el);
+        return { head: style.getPropertyValue('--session-trim-head'), tail: style.getPropertyValue('--session-trim-tail'),
+          dash: style.strokeDasharray, offset: style.strokeDashoffset };
+      };
+      const early = sample(250);
+      const later = sample(800);
+      for (const animation of animations) animation.play();
+      return { early, later };
+    });
+    const svgLength = (value) => parseFloat(value.replace(/^calc\(/, ''));
+    assert.ok(svgLength(samples.early.dash) > 0 && svgLength(samples.early.offset) === 0 &&
+      svgLength(samples.later.dash) > 0 && svgLength(samples.later.offset) < 0 &&
+      Number(samples.early.head) < 12.5, JSON.stringify(samples));
     await win.keyboard.press('Control+b');
     await win.waitForFunction(() => /…\s*\d+s/.test(document.querySelector('.working')?.textContent || ''), null, { timeout: 10000 }); // the "·" is drawn by CSS
 
