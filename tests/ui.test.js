@@ -625,7 +625,20 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
-    await win.waitForSelector('#sessionList .row.session.on.busy .dot', { timeout: 10000 });
+    const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
+    await sessionActivity.waitFor({ timeout: 10000 });
+    assert.deepEqual(await sessionActivity.evaluate((el) => {
+      const root = document.documentElement;
+      const original = root.dataset.theme;
+      try {
+        root.dataset.theme = 'dark';
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.borderTopColor, style.animationName];
+      } finally {
+        if (original === undefined) delete root.dataset.theme;
+        else root.dataset.theme = original;
+      }
+    }), ['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)', 'drops-spin']);
     await win.keyboard.press('Control+b');
     await win.waitForFunction(() => /…\s*\d+s/.test(document.querySelector('.working')?.textContent || ''), null, { timeout: 10000 }); // the "·" is drawn by CSS
 

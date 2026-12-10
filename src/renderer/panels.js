@@ -385,7 +385,7 @@ const Panels = (() => {
     it.classList.toggle('unread', !!unread);
     const dot = it.querySelector('.dot');
     if (dot) {
-      dot.innerHTML = failed ? icon('alert', 'xs') : '';
+      dot.innerHTML = failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
       dot.title = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
     }
   }

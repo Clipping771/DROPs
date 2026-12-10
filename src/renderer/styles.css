@@ -2205,9 +2205,7 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 
 /* Session status in the sidebar */
 .row.session .dot { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
-.row.session.busy .dot { border: 2px solid var(--line); border-top-color: var(--accent); animation: drops-spin 0.9s linear infinite; width: 12px; height: 12px; }
 .row.session.waiting .dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #e3b341); }
-.row.session.unread .dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .row.session.failed .dot { color: var(--err); }
 .row.session.waiting .t2::before { content: 'Needs you · '; color: var(--warn, #e3b341); }
 @keyframes drops-spin { to { transform: rotate(360deg); } }
@@ -2389,7 +2387,7 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
 .row.busy .dot, .row.waiting .dot { box-shadow: none; animation: none; }
 .row.session { border-radius: 6px; }
 .row.session .dot { width: 12px; height: 12px; }
-.row.session.waiting .dot::after, .row.session.unread .dot::after { width: 6px; height: 6px; }
+.row.session.waiting .dot::after { width: 6px; height: 6px; }
 .row.session.waiting .t2::before { content: 'Waiting for you · '; color: var(--text-2); }
 .proc-head .state.on { box-shadow: none; }
 
@@ -4565,6 +4563,26 @@ button.ov-metric:hover { background: var(--hover); }
 #sessionList .row.session.unread .dot,
 #sessionList .row.session.err .dot {
   display: inline-block;
+}
+#sessionList .row.session.busy .dot,
+#sessionList .row.session.unread .dot {
+  width: 12px;
+  height: 12px;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+}
+#sessionList .row.session.busy .dot {
+  border: 1.5px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: drops-spin 1s linear infinite;
+}
+#sessionList .row.session.unread .dot { display: inline-flex; align-items: center; justify-content: center; }
+[data-theme="light"] #sessionList .row.session.busy .dot,
+[data-theme="light"] #sessionList .row.session.unread .dot { color: #000; }
+@media (prefers-reduced-motion: reduce) {
+  #sessionList .row.session.busy .dot { animation: none; }
 }
 #sessionList .row.session.busy .t2,
 #sessionList .row.session.unread .t2,
