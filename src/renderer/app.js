@@ -3285,7 +3285,12 @@ function syncPills() {
   $('#optsLabel').textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
   const hm = $('#homeModelBtn');
-  if (hm) hm.textContent = $('#modelSel').value === 'auto' ? 'Auto · cost-optimized' : (m ? m.label : $('#modelSel').value);
+  if (hm) {
+    const model = $('#modelSel').value;
+    const label = model === 'auto' ? 'Auto · cost-optimized' : m?.label || model;
+    hm.textContent = model === 'fusion' ? 'Fusion' : label;
+    hm.title = label;
+  }
 }
 const MODES = {
   plan: { label: 'Read only', icon: 'eye', desc: 'Inspect files and plan.' },
@@ -3660,10 +3665,10 @@ function updateComposer() {
   $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
   const askPh = (window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en)?.askPlaceholder || 'Message DROPs…';
   $('#input').placeholder = askPh;
-  $('.composer-send-modes').hidden = !busy;
-  $('#queueMessageBtn').textContent = dict.queueMessage || 'Queue';
-  $('#steerMessageBtn').textContent = dict.steerMessage || 'Steer';
-  for (const button of $$('.composer-send-modes button')) button.disabled = !hasText;
+  $('.plus-send-modes').hidden = !busy;
+  $('#queueMessageBtn .pm-label').textContent = dict.queueMessage || 'Queue';
+  $('#steerMessageBtn .pm-label').textContent = dict.steerMessage || 'Steer';
+  for (const button of $$('.plus-send-modes button')) button.disabled = !hasText;
   updateCtxMentions();
 }
 
@@ -3757,7 +3762,7 @@ function insertComposerTrigger(token) {
   const plusBtn = $('#plusBtn');
   const plusMenu = $('#plusMenu');
   if (plusBtn && plusMenu) {
-    const items = () => [...plusMenu.querySelectorAll('.plus-item')];
+    const items = () => [...plusMenu.querySelectorAll('.plus-item:not(:disabled)')].filter((item) => !item.closest('[hidden]'));
     const closePlus = (returnFocus = false) => {
       if (plusMenu.hidden) return;
       plusMenu.hidden = true;

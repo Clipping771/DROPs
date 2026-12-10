@@ -26,6 +26,7 @@ interface Window {
   Panels: typeof Panels;
   DiffHunks: typeof import('../shared/diff-hunks');
   MidRunIntent: typeof import('../shared/mid-run-intent');
+  setStageHidden?: (hidden: boolean, persist?: boolean) => void;
   monaco: typeof import('monaco-editor');
   MonacoEnvironment: { getWorker: () => Worker };
   Terminal: typeof import('@xterm/xterm').Terminal;

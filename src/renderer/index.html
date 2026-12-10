@@ -144,6 +144,10 @@
                   <button type="button" class="plus-item" data-insert="@" role="menuitem"><span data-icon="at" class="sm"></span><span class="pm-label" data-i18n="plusMention">Mention file or folder</span><span class="pm-hint">@</span></button>
                   <button type="button" class="plus-item" data-insert="@git" role="menuitem"><span data-icon="branch" class="sm"></span><span class="pm-label" data-i18n="plusGit">Git changes</span><span class="pm-hint">@git</span></button>
                   <button type="button" class="plus-item" data-insert="/" role="menuitem"><span data-icon="slash" class="sm"></span><span class="pm-label" data-i18n="plusCommands">Commands</span><span class="pm-hint">/</span></button>
+                  <div class="plus-send-modes" role="group" aria-label="Send options" hidden>
+                    <button type="button" class="plus-item" id="queueMessageBtn" role="menuitem"><span data-icon="clock" class="sm"></span><span class="pm-label">Queue</span><span class="pm-hint">Ctrl+Enter</span></button>
+                    <button type="button" class="plus-item" id="steerMessageBtn" role="menuitem"><span data-icon="zap" class="sm"></span><span class="pm-label">Steer</span><span class="pm-hint">Alt+Enter</span></button>
+                  </div>
                 </div>
               </div>
               <input type="file" id="fileInput" accept="image/png,image/jpeg,image/gif,image/webp,.txt,.md,.json,.js,.ts,.tsx,.jsx,.py,.go,.rs,.css,.html,.yml,.yaml,.pdf" multiple hidden />
@@ -160,11 +164,7 @@
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
           </div>
-          <div class="composer-send-modes" hidden>
-            <button type="button" class="ui-text-btn" id="queueMessageBtn" title="Queue for after the current task (Ctrl+Enter)">Queue</button>
-            <button type="button" class="ui-text-btn" id="steerMessageBtn" title="Steer the current task (Alt+Enter)">Steer</button>
-          </div>
-          <p class="busy-chat-shortcuts" id="busyChatShortcuts" hidden></p>
+          <p class="sr-only" id="busyChatShortcuts" hidden></p>
           <div class="home-pickers" id="homePickers">
             <button type="button" class="ui-text-btn" id="homeModelBtn" aria-haspopup="dialog" aria-expanded="false">Auto · cost-optimized</button>
             <span class="hp-dot" aria-hidden="true">·</span>

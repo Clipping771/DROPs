@@ -620,6 +620,27 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
     assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
+    const composerAlignment = await win.evaluate(() => {
+      const wasHidden = document.body.classList.contains('stage-hidden');
+      try {
+        return [false, true].map((hidden) => {
+          window.setStageHidden(hidden, false);
+          const composer = document.querySelector('#composer').getBoundingClientRect();
+          const footer = document.querySelector('#homePickers').getBoundingClientRect();
+          const model = document.querySelector('#homeModelBtn').getBoundingClientRect();
+          const mode = document.querySelector('#homeModeBtn').getBoundingClientRect();
+          return { inset: model.left - composer.left, gap: footer.top - composer.bottom, ordered: mode.left > model.left };
+        });
+      } finally {
+        window.setStageHidden(wasHidden, false);
+      }
+    });
+    for (const layout of composerAlignment) {
+      assert.ok(layout.ordered);
+      assert.ok(layout.inset >= 0 && layout.inset <= 12, JSON.stringify(layout));
+      assert.ok(layout.gap >= 0 && layout.gap <= 8, JSON.stringify(layout));
+    }
+    assert.ok(Math.abs(composerAlignment[0].inset - composerAlignment[1].inset) < 1);
     await win.locator('.thread:not([hidden]) .working .water-drop').waitFor();
     await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor();
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
@@ -646,6 +667,12 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
 
     // Ctrl+Enter: queued above the composer, with Send now on the bubble; cancel it.
     await win.fill('#input', 'Queued then cancelled');
+    await win.locator('#plusBtn').click();
+    const plusMenu = win.locator('#plusMenu');
+    await plusMenu.getByRole('menuitem', { name: /Queue/ }).waitFor();
+    await plusMenu.getByRole('menuitem', { name: /Steer/ }).waitFor();
+    await win.locator('#plusBtn').click();
+    await win.locator('#input').focus();
     await win.keyboard.press('Control+Enter');
     await win.waitForSelector('#queueBar .queue-item', { state: 'visible' });
     assert.match(await win.textContent('#queueBar'), /Queued then cancelled/);
