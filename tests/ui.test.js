@@ -619,7 +619,10 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#composer').classList.contains('is-busy'));
     assert.equal(await win.getAttribute('#input', 'placeholder'), 'Message DROPs…');
-    assert.equal(await win.textContent('#busyChatShortcuts'), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
+    const shortcuts = win.locator('#composer #busyChatShortcuts');
+    await shortcuts.waitFor({ state: 'visible' });
+    assert.equal(await shortcuts.textContent(), 'Enter send · Ctrl+Enter queue · Alt+Enter steer');
+    assert.equal(await shortcuts.evaluate((el) => getComputedStyle(el).animationName), 'composer-shortcuts-in');
     const composerAlignment = await win.evaluate(() => {
       const wasHidden = document.body.classList.contains('stage-hidden');
       try {
@@ -733,6 +736,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
     assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
+    await shortcuts.waitFor({ state: 'hidden' });
     assert.ok(await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').count(), 'the DROPs logo stays with the main reply');
   } finally { releaseSteps(); srv.close(); }
 });
@@ -741,7 +745,7 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
   const http = require('node:http');
   let calls = 0; const bodies = [];
   const reply = (n) => {
-    if (n === 1) return { message: { role: 'assistant', tool_calls: [{ function: { name: 'todo_write', arguments: { todos: [{ content: 'Read the file', status: 'completed' }, { content: 'Explain it', status: 'in_progress' }] } } }] } };
+    if (n === 1) return { message: { role: 'assistant', tool_calls: [{ function: { name: 'todo_write', arguments: { todos: [{ content: 'Read the file', status: 'completed' }, { content: 'Explain it', status: 'pending' }] } } }] } };
     if (n === 2) return { message: { role: 'assistant', tool_calls: [{ function: { name: 'wrap_up', arguments: { recap: 'Ami file ta porechi. مرحبا بالعالم — the file says hello.', ask: 'Commit korbo?', options: ['Yes, commit', 'Not yet'] } } }] } };
     return { message: { role: 'assistant', content: n === 3 ? 'File ta te **hello** lekha ache.' : `Reply ${n}.` } };
   };
@@ -772,7 +776,9 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     assert.match(await taskCard.textContent(), /Read the file.*Explain it/s);
     assert.equal(await taskCard.getAttribute('aria-label'), 'Tasks: 1 of 2 done');
     assert.equal(await taskCard.locator('.tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
-    assert.equal(await taskCard.locator('.tci-row.in_progress .tri-orbit').count(), 1, 'now: a 3-dot orbit-and-merge ring');
+    const activeRow = taskCard.locator('.tci-row.in_progress');
+    assert.equal(await activeRow.textContent(), 'Explain it');
+    assert.equal(await activeRow.locator('.tri-orbit .spin-group').evaluate((el) => getComputedStyle(el).animationName), 'tri-spin');
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -783,6 +789,8 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('.wu-recap')).unicodeBidi), 'plaintext');
     await win.screenshot({ path: path.join(tmp, 'wrapup.png') });
 
+    await taskCard.locator('.tci-row.in_progress').waitFor({ state: 'detached' });
+    assert.match(bodies[1], /Now in progress: Explain it/);
     // A button sends its label as the user's reply.
     await win.click('.wrapup .next-wrap .next-line >> nth=0');
     await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy') && /Reply 4\./.test(document.querySelector('#threads').textContent), null, { timeout: 15000 });
@@ -1306,11 +1314,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     const typing = win.getByRole('status', { name: 'DROPs is preparing a reply' });
     await typing.waitFor({ state: 'visible' });
-    assert.equal(await typing.locator('.reply-typing-label').textContent(), 'Thinking');
     assert.equal(await typing.locator('.chat-typing-mark i').count(), 3);
-    const stroke = typing.locator('.chat-typing-mark i').first();
-    assert.equal(await stroke.evaluate((el) => getComputedStyle(el).animationName), 'chat-stroke-drift');
-    assert.deepEqual(await stroke.evaluate((el) => {
+    const dots = typing.locator('.chat-typing-mark i');
+    assert.deepEqual(await dots.evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
+      ['chat-dot-hop', 'chat-dot-slide-first', 'chat-dot-slide-second']);
+    assert.deepEqual(await dots.first().evaluate((el) => {
       const root = document.documentElement;
       const original = root.dataset.theme;
       try {
@@ -1324,7 +1332,8 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       }
     }), ['rgb(255, 255, 255)', 'rgb(0, 0, 0)']);
     await win.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await stroke.evaluate((el) => getComputedStyle(el).animationName), 'none');
+    assert.deepEqual(await dots.evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
+      ['none', 'none', 'none']);
     await win.emulateMedia({ reducedMotion: null });
 
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {

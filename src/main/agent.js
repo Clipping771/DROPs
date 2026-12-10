@@ -1624,9 +1624,12 @@ class AgentSession {
     const run = this._activeRunState || null;
     this._activeRunState = null;
     this._finishedTurn = true;
-    if (this.data.todos?.some((task) => String(task.id || '').startsWith('follow-up-') && task.status === 'in_progress')) {
-      this.updateTodos(this.data.todos.map((task) => String(task.id || '').startsWith('follow-up-') && task.status === 'in_progress'
-        ? { ...task, status: 'pending' } : task));
+    const assignedTodo = this.assignedTodo;
+    this.assignedTodo = undefined;
+    const shouldPauseTodo = (task) => task.status === 'in_progress'
+      && (task === assignedTodo || String(task.id || '').startsWith('follow-up-'));
+    if (this.data.todos?.some(shouldPauseTodo)) {
+      this.updateTodos(this.data.todos.map((task) => shouldPauseTodo(task) ? { ...task, status: 'pending' } : task));
     }
     if (this.steeringInRequest.length) {
       const unanswered = this.steeringInRequest.splice(0);
@@ -1769,10 +1772,24 @@ class AgentSession {
     }
   }
 
-  updateTodos(todos) {
-    this.data.todos = keepUserFollowUps(this.data.todos, todos);
+  /** @param {string[] | null} [readyIds] Validated ready IDs from todo_write, or null for a plain list. */
+  updateTodos(todos, readyIds) {
+    const updated = keepUserFollowUps(this.data.todos, todos);
+    let assigned;
+    if (readyIds !== undefined && !updated.some((task) => task.status === 'in_progress')) {
+      const index = updated.findIndex((task) => task.status === 'pending'
+        && !String(task.id || '').startsWith('follow-up-')
+        && (readyIds === null || readyIds.includes(task.id)));
+      if (index !== -1) {
+        assigned = { ...updated[index], status: 'in_progress' };
+        updated[index] = assigned;
+        this.assignedTodo = assigned;
+      }
+    }
+    this.data.todos = updated;
     this.emit('todos', { todos: this.data.todos });
     this.save();
+    return assigned;
   }
 
   makeCtx(turn, signal) {
@@ -1785,7 +1802,8 @@ class AgentSession {
       bitGuardrails: !!this.data.bitGuardrails,
       readFiles: this.readFiles,
       procs: this.procs,
-      onTodos: (todos) => this.updateTodos(todos),
+      onTodos: (todos, readyIds) => this.updateTodos(todos,
+        isReviewMode(this.data.mode) || signal?.aborted ? undefined : readyIds),
       snapshot: async (abs) => {
         if (abs in turn.files) return;
         turn.files[abs] = await fsp.readFile(abs, 'utf8').catch(() => null);

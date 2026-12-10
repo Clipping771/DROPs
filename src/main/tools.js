@@ -987,7 +987,8 @@ async function prepare(ctx, name, input) {
       const ready = require('./agent-evidence').plannedTodos(input.todos.filter((task) => !String(task.id || '').startsWith('follow-up-')));
       return {
         kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
-          ctx.onTodos(input.todos);
+          const assigned = ctx.onTodos(input.todos, ready);
+          if (assigned) return `Plan updated. Now in progress: ${assigned.content}. Work on this step next and update the plan when its status changes.`;
           return ready?.length ? `Plan updated. Ready to start: ${ready.join(', ')}.` : 'Plan updated.';
         },
       };

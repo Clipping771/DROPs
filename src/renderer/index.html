@@ -135,6 +135,7 @@
                 <span>Explain how this codebase works</span>
               </div>
               <textarea id="input" rows="1" aria-label="Message to DROPs" aria-describedby="busyChatShortcuts" placeholder="Message DROPs…"></textarea>
+              <p class="composer-shortcuts" id="busyChatShortcuts" hidden></p>
             </div>
             <div class="composer-bar">
               <div class="plus-wrap">
@@ -164,7 +165,6 @@
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
           </div>
-          <p class="sr-only" id="busyChatShortcuts" hidden></p>
           <div class="home-pickers" id="homePickers">
             <button type="button" class="ui-text-btn" id="homeModelBtn" aria-haspopup="dialog" aria-expanded="false">Auto · cost-optimized</button>
             <span class="hp-dot" aria-hidden="true">·</span>

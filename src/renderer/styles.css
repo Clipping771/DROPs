@@ -5975,6 +5975,21 @@ body:not(.is-home) #stopBtn { order: 4; width: 44px; height: 44px; }
 body:not(.is-home) #input { font-size: 15px; }
 body:not(.is-home) #input::placeholder { color: var(--text-3); }
 
+.composer-shortcuts {
+  margin: 1px 0 3px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+  animation: composer-shortcuts-in 180ms var(--ease) both;
+}
+@keyframes composer-shortcuts-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-shortcuts { animation: none; }
+}
+
 .water-drop .drop-body { fill: var(--text); }
 .water-drop .drop-ripple { stroke: var(--text); }
 .mission-bar:not([hidden]) {
@@ -6350,48 +6365,48 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   color: var(--text-2);
 }
 .chat-typing-mark {
-  display: inline-grid;
-  align-content: center;
-  gap: 3px;
-  width: 27px;
-  height: 17px;
+  position: relative;
+  width: 24px;
+  height: 25px;
   flex: none;
 }
 .chat-typing-mark i {
-  height: 2px;
-  width: var(--stroke-width);
-  border-radius: 2px;
+  position: absolute;
+  bottom: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: #fff;
-  transform: translateX(var(--stroke-start));
-  animation: chat-stroke-drift 1.65s cubic-bezier(.45, 0, .25, 1) infinite;
+  animation: var(--chat-dot-motion) 1s infinite;
 }
 [data-theme="light"] .chat-typing-mark i { background: #000; }
 .chat-typing-mark i:nth-child(1) {
-  --stroke-width: 15px;
-  --stroke-start: 2px;
-  --stroke-end: 10px;
-  animation-delay: -.26s;
+  left: 0;
+  --chat-dot-motion: chat-dot-hop;
 }
 .chat-typing-mark i:nth-child(2) {
-  --stroke-width: 22px;
-  --stroke-start: 0px;
-  --stroke-end: 5px;
-  animation-delay: -.12s;
+  left: 9px;
+  --chat-dot-motion: chat-dot-slide-first;
 }
 .chat-typing-mark i:nth-child(3) {
-  --stroke-width: 11px;
-  --stroke-start: 5px;
-  --stroke-end: 14px;
+  left: 18px;
+  --chat-dot-motion: chat-dot-slide-second;
 }
-@keyframes chat-stroke-drift {
-  0%, 100% { transform: translateX(var(--stroke-start)) scaleX(.8); opacity: .54; }
-  48% { transform: translateX(var(--stroke-end)) scaleX(1); opacity: 1; }
-  72% { transform: translateX(var(--stroke-start)) scaleX(.93); opacity: .88; }
+/* The leading dot makes two hops while the other two slide into the gaps. */
+@keyframes chat-dot-hop {
+  0% { transform: translate(0, 0); animation-timing-function: ease-out; }
+  20% { transform: translate(4px, -18px); animation-timing-function: ease-in-out; }
+  40% { transform: translate(9px, -5px); animation-timing-function: ease-in-out; }
+  60% { transform: translate(14px, -18px); animation-timing-function: ease-in; }
+  80%, 100% { transform: translate(18px, 0); }
 }
-.reply-typing-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-2);
+@keyframes chat-dot-slide-first {
+  0%, 27% { transform: translateX(0); }
+  50%, 100% { transform: translateX(-9px); }
+}
+@keyframes chat-dot-slide-second {
+  0%, 47% { transform: translateX(0); }
+  72%, 100% { transform: translateX(-9px); }
 }
 .md.response-reveal { animation: reply-text-enter 180ms ease-out; }
 @keyframes reply-text-enter {
