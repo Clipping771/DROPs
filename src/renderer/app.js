@@ -1007,7 +1007,8 @@ function renderVerificationStatus(v) {
   panel.hidden = !failures.length;
   if (!failures.length) { panel.open = false; return; }
   $('#verificationCount').textContent = `${failures.length} unresolved`;
-  $('#verificationFirst').textContent = failures[0].label;
+  const shortFirst = String(failures[0].label || '').replace(/\s+/g, ' ').trim();
+  $('#verificationFirst').textContent = shortFirst.length > 48 ? `${shortFirst.slice(0, 47)}…` : shortFirst;
   $('#verificationFailures').replaceChildren(...failures.map(({ label, toolId, activity, plan }) => {
     const item = h('li');
     const card = v.tools.get(toolId);

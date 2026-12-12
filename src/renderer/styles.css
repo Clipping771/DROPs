@@ -7186,22 +7186,39 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .verification-status {
   margin: 0 0 8px;
-  padding: 5px 10px;
+  padding: 4px 11px;
+  width: fit-content;
+  max-width: min(100%, 420px);
   border: 1px solid var(--hairline-2);
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--fill-1);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.verification-status[open] {
+  width: min(100%, 540px);
+  padding: 8px 12px;
+  border-radius: 12px;
 }
 .verification-status summary {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
+  display: inline-flex;
+  max-width: 100%;
+  gap: 8px;
+  align-items: center;
   cursor: pointer;
   list-style: none;
 }
-#verificationCount { flex: none; color: var(--warn); font-weight: 600; }
+.verification-status summary::-webkit-details-marker { display: none; }
+.verification-status summary::after {
+  content: '▾';
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+.verification-status[open] summary::after { transform: rotate(180deg); }
+#verificationCount { flex: none; color: var(--warn); font-weight: 600; white-space: nowrap; }
 #verificationFirst { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
-#verificationFailures { margin: 5px 0 2px; padding-inline-start: 16px; max-height: 22vh; overflow: auto; }
+#verificationFailures { margin: 6px 0 2px; padding-inline-start: 16px; max-height: 22vh; overflow: auto; }
 #verificationFailures li { padding: 3px 0; overflow-wrap: anywhere; }
 #verificationFailures button { text-align: start; }
 .activity-steps { list-style: none; padding: 0; margin: 0; }
