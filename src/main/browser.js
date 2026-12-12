@@ -450,8 +450,9 @@ async function snapshot(page, s, { full = false } = {}) {
   const events = s.takeEvents();
   s.lastEvents = events;
   const api = s.takeApi();
-  return [
-    `URL: ${page.url()}${s.lastStatus ? ` (HTTP ${s.lastStatus})` : ''}`,
+  const url = page.url();
+  const text = [
+    `URL: ${url}${s.lastStatus ? ` (HTTP ${s.lastStatus})` : ''}`,
     `Title: ${info.title || '(none)'}`,
     info.alerts.length ? `Messages shown: ${info.alerts.join(' | ')}` : '',
     info.layoutIssues?.length ? `Layout issues: ${info.layoutIssues.join('; ')}.` : '',
@@ -461,6 +462,7 @@ async function snapshot(page, s, { full = false } = {}) {
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
     `Visible text:\n${info.text || '(empty page)'}`,
   ].filter(Boolean).join('\n');
+  return { text, url, visibleText: info.text };
 }
 
 /**
@@ -573,15 +575,16 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
           if (!b64) throw e;
           png = Buffer.from(b64, 'base64');
         }
-        const text = await snapshot(page, s);
-        return { text: `${text}\n\n[screenshot of ${page.url()}: shown below]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }] };
+        const view = await snapshot(page, s);
+        return { ...view, text: `${view.text}\n\n[screenshot of ${view.url}: shown below]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }] };
       }
       default: throw new Error(`Unknown browser action "${action}". Use open, click, fill, select, check, press, wait, back, reload, read, screenshot or close.`);
     }
   } finally {
     emitCursor(false);
   }
-  const text = await snapshot(page, s, { full: !!input.full });
+  const view = await snapshot(page, s, { full: !!input.full });
+  const { text } = view;
   // Problems a user would hit, for the agent's UI check: errors since this step, or a click/Enter that
   // changed nothing at all (a submit that did not submit, a link that did not go anywhere).
   const unchanged = s.unchanged && ['click', 'press'].includes(action);
@@ -591,7 +594,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
   const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(page.url()).pathname}`
     : errors.length ? `${errors[0].split(':')[0]} on ${new URL(page.url()).pathname}: ${errors[0].slice(0, 160)}`
     : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(page.url()).pathname}` : null;
-  return { text: unchanged ? `${text}
+  return { ...view, text: unchanged ? `${text}
 Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.` : text, issue };
 }
 

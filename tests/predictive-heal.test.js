@@ -86,6 +86,21 @@ test('predict-runner: respects budget cap and blocks NEVER-tier speculation', as
   assert.match(neverBlocked.reason, /NEVER/i);
 });
 
+test('predict-runner: verification requires an isolated worktree', async (t) => {
+  const runner = require('../src/main/predict-runner');
+  const proj = path.join(tmp, 'proj-no-worktree');
+  fs.mkdirSync(proj);
+  t.mock.method(require('../src/main/git'), 'worktreeAdd', async () => { throw new Error('Worktree creation failed'); });
+  const verify = t.mock.method(require('../src/main/verify'), 'runBuildVerification', async () => ({ ok: true, stages: [] }));
+  const result = await runner.prepareSpeculation({
+    projectDir: proj,
+    sessionId: 'sess-no-worktree',
+    prediction: { id: 'pred_no_worktree', category: 'unit_test', filesTouched: ['src/app.js'] },
+  });
+  assert.deepEqual(result, { ok: false, reason: 'Speculative worktree unavailable' });
+  assert.equal(verify.mock.callCount(), 0);
+});
+
 test('heal: Pull-on-Wake polling, No-Test fallback downgrade, 3-rollback circuit breaker, and 20 synthetic drills (>=90%)', async () => {
   const heal = require('../src/main/heal');
   const proj = path.join(tmp, 'proj-heal');

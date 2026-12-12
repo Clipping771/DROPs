@@ -13,6 +13,22 @@ after(() => {
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 });
 
+test('decrypted provider keys expire while idle and reload from encrypted storage', (t) => {
+  const store = require('../src/main/store');
+  const oldAppData = process.env.APPDATA;
+  process.env.APPDATA = path.join(tmp, 'key-cache');
+  t.after(() => { process.env.APPDATA = oldAppData; });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  store.setSettings({ apiKey: 'cache-fixture' });
+  assert.equal(store.getApiKey(), 'cache-fixture');
+  assert.equal(store._decryptedCacheSize(), 1);
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(store._decryptedCacheSize(), 0);
+  assert.equal(store.getApiKey(), 'cache-fixture');
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(store._decryptedCacheSize(), 0);
+});
+
 test('file lock is reentrant and never reclaims an old lock owned by a live process', () => {
   const { withFileLockSync } = require('../src/main/store');
   const file = path.join(tmp, 'locked.json');
@@ -79,6 +95,38 @@ test('store refuses to save new keys when secure local storage is unavailable', 
   });
   await assert.rejects(store.setSettingsAsync({ apiKey: 'synthetic-test-key' }), /secure storage is unavailable/);
   assert.equal(store.getSettings().plainKeysSaved, false);
+});
+
+test('startup migrates legacy API keys in both settings and the recovery copy', async (t) => {
+  const store = require('../src/main/store');
+  const oldAppData = process.env.APPDATA;
+  process.env.APPDATA = path.join(tmp, 'migrate-legacy-keys');
+  t.after(() => { process.env.APPDATA = oldAppData; });
+  const file = path.join(require('../src/main/brand').appDataDir(), 'settings.json');
+  const value = 'fixture-legacy-key';
+  const encoded = 'raw:' + Buffer.from(value).toString('base64');
+  const initial = { apiKeyEnc: encoded, providerKeysEnc: { openrouter: encoded }, uiLanguage: 'bn' };
+  store.writeJson(file, initial, { privateFile: true });
+  store.writeJson(file + '.bak', initial, { privateFile: true });
+  await store.init();
+  for (const target of [file, file + '.bak']) {
+    const settings = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.match(settings.apiKeyEnc, /^loc:/);
+    assert.match(settings.providerKeysEnc.openrouter, /^loc:/);
+    assert.equal(settings.uiLanguage, 'bn');
+  }
+  assert.equal(store.getApiKey(), value);
+  assert.equal(store.getProviderKey('openrouter'), value);
+});
+
+test('queued saves cannot recreate deleted sessions', async () => {
+  const store = require('../src/main/store');
+  const session = store.newSession(tmp);
+  await store.saveSession(session);
+  store.deleteSession(session.id);
+  assert.equal(await store.saveSession({ ...session, title: 'Late callback' }), false);
+  assert.equal(store.loadSession(session.id), null);
+  assert.equal(store.listSessions().some(({ id }) => id === session.id), false);
 });
 
 test('desktop sessions and blobs have owner-only permissions', { skip: process.platform === 'win32' }, () => {

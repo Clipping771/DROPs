@@ -6,7 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { scrubAgentEnv } = require('./security');
 const { scrubText } = require('./scrub');
-const { withCapturedStdio } = require('../main/shell');
+const { withCapturedStdio } = require('./subprocess');
 
 function verificationEnv() {
   const env = scrubAgentEnv();
@@ -49,7 +49,7 @@ const TEST_MAX_BUFFER = 16 * 1024 * 1024;
  * Capture local verification with an overall deadline and bounded output. Stop descendants too:
  * npm and several test runners spawn children that outlive a terminated command shell.
  */
-function captureTestProcess(command, args, { cwd, env = verificationEnv(), timeoutMs, signal = undefined, shell = false }) {
+function captureTestProcess(command, args, { cwd, env = verificationEnv(), timeoutMs, signal = undefined, shell = false, maxBuffer = TEST_MAX_BUFFER }) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ exitCode: 1, completed: false, stdout: '', stderr: String(signal.reason) });
@@ -81,7 +81,7 @@ function captureTestProcess(command, args, { cwd, env = verificationEnv(), timeo
     const capture = (data, isError) => {
       if (stopped) return;
       bytes += Buffer.byteLength(data);
-      if (bytes > TEST_MAX_BUFFER) return stop('Verification exceeded its output limit');
+      if (bytes > maxBuffer) return stop('Verification exceeded its output limit');
       if (isError) stderr += data;
       else stdout += data;
     };

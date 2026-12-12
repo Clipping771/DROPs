@@ -8,31 +8,13 @@ const { parseToolJson, extractTextToolCalls } = require('./ollama');
 const { withLiveContext } = require('./provider-context');
 const { timeoutPolicy, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
 
-const PROVIDERS = {
-  openai: { label: 'OpenAI', baseURL: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyUrl: 'https://platform.openai.com/api-keys', reasoning: true },
-  deepseek: { label: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', env: 'DEEPSEEK_API_KEY', keyUrl: 'https://platform.deepseek.com/api_keys' },
-  mistral: { label: 'Mistral', baseURL: 'https://api.mistral.ai/v1', env: 'MISTRAL_API_KEY', keyUrl: 'https://console.mistral.ai/api-keys' },
-  groq: { label: 'Groq', baseURL: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', keyUrl: 'https://console.groq.com/keys' },
-  xai: { label: 'xAI (Grok)', baseURL: 'https://api.x.ai/v1', env: 'XAI_API_KEY', keyUrl: 'https://console.x.ai' },
-  openrouter: { label: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyUrl: 'https://openrouter.ai/keys', headers: { 'HTTP-Referer': 'https://github.com/Clipping771/DROPs', 'X-Title': 'DROPs' } },
-  together: { label: 'Together AI', baseURL: 'https://api.together.xyz/v1', env: 'TOGETHER_API_KEY', keyUrl: 'https://api.together.ai/settings/api-keys' },
-  fireworks: { label: 'Fireworks', baseURL: 'https://api.fireworks.ai/inference/v1', env: 'FIREWORKS_API_KEY', keyUrl: 'https://fireworks.ai/account/api-keys' },
-  cerebras: { label: 'Cerebras', baseURL: 'https://api.cerebras.ai/v1', env: 'CEREBRAS_API_KEY', keyUrl: 'https://cloud.cerebras.ai' },
-  lmstudio: { label: 'LM Studio (local)', baseURL: 'http://127.0.0.1:1234/v1', noKey: true, local: true },
-  custom: { label: 'Custom endpoint', baseURL: '', custom: true },
-};
-
-const providerId = (model) => (typeof model === 'string' ? model.split(':')[0] : '');
+const { PROVIDERS, providerId, isOai } = require('./model-ids');
 function resolveProvider(pid, settings) {
-  if (PROVIDERS[pid]) return PROVIDERS[pid];
+  if (Object.hasOwn(PROVIDERS, pid)) return PROVIDERS[pid];
   const cp = (settings?.customProviders || []).find((x) => x && x.id === pid);
   if (!cp) return null;
   return { id: cp.id, label: cp.label || 'Custom', baseURL: cp.baseURL || '', custom: true, models: Array.isArray(cp.models) ? cp.models : [] };
 }
-const isOai = (model, settings) => {
-  const pid = providerId(model);
-  return !!PROVIDERS[pid] || pid.startsWith('cp_') || !!(settings?.customProviders || []).some((x) => x && x.id === pid);
-};
 const bare = (model) => model.slice(model.indexOf(':') + 1);
 
 // settings + key resolver -> { baseURL, apiKey } for a provider

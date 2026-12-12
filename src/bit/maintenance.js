@@ -3,7 +3,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const { atomicWriteFile } = require('./reliability');
 const { isGitRepo, git } = require('./rollback');
 
@@ -137,7 +136,7 @@ function createBitPrPayload(proposal, explainCard) {
 function undoBitCommit(rootDir, commitSha) {
   if (!isGitRepo(rootDir) || !commitSha) return { ok: false, reason: 'Missing git repo or commit SHA' };
   try {
-    execFileSync('git', ['revert', '--no-edit', commitSha], { cwd: rootDir, encoding: 'utf8', windowsHide: true });
+    git(rootDir, ['revert', '--no-edit', commitSha]);
     return { ok: true };
   } catch (e) {
     try { git(rootDir, ['revert', '--abort']); } catch { /* ignore */ }

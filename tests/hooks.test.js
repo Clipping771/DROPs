@@ -89,8 +89,10 @@ test('hooks: PreToolUse blocks, PostToolUse adds output, UserPromptSubmit and Se
     await run(agent, 'do it');
     const r = results(data);
     assert.match(r[0], /Blocked by a hook: No writes to b\.txt/);
+    assert.match(r[0], /Untrusted hook output/);
     assert.equal(fs.existsSync(path.join(dir, 'b.txt')), false);
     assert.match(r[1], /\[hook\] post saw read_file/);
+    assert.match(r[1], /Untrusted hook output/);
     const u = userText(data);
     assert.match(u, /ticket: 5/);
     assert.match(u, /branch is main/);

@@ -38,17 +38,48 @@ test('Proof Engine: Requirement Extractor converts markdown specs and prompt bul
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('Proof Engine: Requirement-to-Test Mapper routes to appropriate test or contract probe', () => {
+test('Proof Engine maps an explicit pin and never guesses from a filename', () => {
   const reqs = [
     { id: 'REQ-1', text: 'Validate user authentication flow', category: /** @type {const} */ ('functional') },
     { id: 'REQ-2', text: 'Never expose raw stack traces in responses', category: /** @type {const} */ ('security') },
   ];
 
-  const mappings = mapRequirementsToTests(reqs, process.cwd(), ['tests/auth.test.js', 'tests/billing.test.js']);
-  assert.equal(mappings.length, 2);
+  assert.deepEqual(mapRequirementsToTests(reqs, ['tests/auth.test.js', 'tests/billing.test.js']), []);
+  const mappings = mapRequirementsToTests(reqs, [
+    { reqId: 'REQ-1', kind: 'test', target: 'tests/auth.test.js', expect: 'assert.equal(response.status, 200)' },
+    { reqId: 'REQ-2', kind: 'test', target: 'tests/security.test.js' },
+  ]);
+  assert.equal(mappings.length, 1);
   assert.equal(mappings[0].kind, 'test');
   assert.equal(mappings[0].target, 'tests/auth.test.js');
-  assert.equal(mappings[1].kind, 'contract');
+});
+
+test('pinned browser proof checks visible page text and keeps the approval gate', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-browser-proof-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = true;');
+  let allowed = false;
+  let visibleText = 'Wrong page';
+  let calls = 0;
+  t.mock.method(require('../src/main/browser'), 'act', async (_key, step) => {
+    if (step.action === 'close') return { text: 'Closed' };
+    calls++;
+    return { url: 'http://localhost:3000/orders', visibleText, text: `Title: Orders ready\nVisible text:\n${visibleText}` };
+  });
+  const session = {
+    data: { projectDir: root, mode: 'ask' }, procs: {},
+    askPermission: async () => ({ decision: allowed ? 'allow' : 'deny' }), emitFrame: async () => {},
+  };
+  const requirements = [{ id: 'FR-1', text: 'Orders are visible', category: /** @type {const} */ ('functional') }];
+  const pins = [{ reqId: 'FR-1', kind: /** @type {const} */ ('browser'), steps: [{ action: 'open', url: 'http://localhost:3000/orders' }],
+    expect: 'Orders ready', expect_url: '/orders' }];
+  const opts = { requirements, mappings: mapRequirementsToTests(requirements, pins), browserSession: session };
+  assert.equal((await runProof(root, opts)).overallStatus, 'INCONCLUSIVE');
+  assert.equal(calls, 0);
+  allowed = true;
+  assert.equal((await runProof(root, opts)).overallStatus, 'FAIL');
+  visibleText = 'Orders ready';
+  assert.equal((await runProof(root, opts)).overallStatus, 'PASS');
 });
 
 test('Proof Engine: Invariant Checker detects living contract & Never-Again violations', () => {
@@ -145,7 +176,7 @@ test('Proof Engine requires evidence for contracts and handles real Node test re
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-evidence-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const requirements = [{ id: 'SEC-1', text: 'Require MFA on password reset', category: /** @type {const} */ ('security') }];
-  const contract = await runProof(root, { requirements, mappings: mapRequirementsToTests(requirements, root) });
+  const contract = await runProof(root, { requirements, mappings: [{ reqId: 'SEC-1', kind: 'contract', target: requirements[0].text }] });
   assert.equal(contract.overallStatus, 'INCONCLUSIVE');
 
   const target = 'mapped check.test.js';
@@ -154,6 +185,10 @@ test('Proof Engine requires evidence for contracts and handles real Node test re
   fs.writeFileSync(file, "require('node:test').skip('disabled check', () => {});");
   assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'INCONCLUSIVE');
   fs.writeFileSync(file, "require('node:test')('passing check', () => require('node:assert').strictEqual(1 + 1, 2));");
+  const mismatchedPin = [{ ...mappings[0], expect: 'assertMfaRequired()' }];
+  const mismatched = await runProof(root, { requirements, mappings: mismatchedPin });
+  assert.equal(mismatched.overallStatus, 'INCONCLUSIVE');
+  assert.match(mismatched.requirements[0].evidence, /pinned assertion was not found/);
   assert.equal((await runProof(root, { requirements, mappings })).overallStatus, 'PASS');
   fs.appendFileSync(file, "\nrequire('node:test').skip('another acceptance case', () => {});");
   const partial = await runProof(root, { requirements, mappings });

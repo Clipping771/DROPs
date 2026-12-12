@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-chat-activity="inspector">
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'" />
@@ -120,10 +120,15 @@
           <section class="hero" id="hero"></section>
         </div>
         <div class="sr-only" id="chatAnnouncement" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div class="sr-only" id="verificationAnnouncement" role="status" aria-atomic="true"></div>
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
           <div class="float-island" id="floatIsland" hidden></div>
           <div class="approval-dock" id="approvalDock" hidden></div>
+          <details class="verification-status" id="verificationStatus" hidden>
+            <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
+            <ul id="verificationFailures"></ul>
+          </details>
           <div class="queue-bar" id="queueBar" hidden></div>
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
@@ -212,6 +217,8 @@
         <div class="tab-body" data-body="plan" id="planBody" role="tabpanel" aria-labelledby="planBody-tab"></div>
         <div class="tab-body" data-body="tasks" id="tasksBody" role="tabpanel" aria-labelledby="tasksBody-tab" hidden></div>
         <div class="tab-body" data-body="problems" id="problemsBody" role="tabpanel" aria-labelledby="problemsBody-tab" hidden></div>
+        <div class="tab-body" data-body="activity" id="activityBody" role="tabpanel" aria-labelledby="activityBody-tab" hidden></div>
+        <div class="tab-body" data-body="proof" id="proofBody" role="tabpanel" aria-labelledby="proofBody-tab" hidden></div>
         <div class="tab-body" data-body="usage" id="usageBody" role="tabpanel" aria-labelledby="usageBody-tab" hidden></div>
       </aside>
     </div>

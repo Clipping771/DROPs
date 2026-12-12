@@ -40,15 +40,13 @@ const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
 const providers = require('./providers');
 const { liveStatusReply, recordedTestReply } = require('./chat-response');
-const gemini = require('./gemini');
+const { isGemini, PROVIDERS, isOai, providerId } = require('./model-ids');
 const git = require('./git');
-const ollama = require('./ollama');
-const oai = require('./oai');
 const report = require('./report');
 const browser = require('./browser');
 const preview = require('./preview');
 const { McpManager, projectServers, isProjectTrusted, trustProject, areSettingsServersTrusted, trustSettingsServers, untrustedRows } = require('./mcp');
-const { IGNORE, resolveInRoot } = require('./tools');
+const { IGNORE, resolveInRoot, isSensitiveFile } = require('./tools');
 const { listCommands } = require('./commands');
 
 let win = null;
@@ -113,6 +111,10 @@ function flushAgentDeltas(sessionId) {
 
 const deps = {
   send: (sessionId, type, payload) => {
+    if (type === 'status' && typeof payload.busy === 'boolean') {
+      try { require('./dream').markAgentBusy(sessionId, payload.busy); }
+      catch (error) { console.error('Could not save Dream activity status:', error.message); }
+    }
     const field = type === 'input-delta' ? 'partial' : 'text';
     if (streamDeltaTypes.has(type) && typeof payload[field] === 'string') {
       const pending = streamEvents.get(sessionId);
@@ -139,7 +141,7 @@ const deps = {
     const allowed = await confirmNative(copy.title, [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${projectDir}`].filter(Boolean).join('\n\n'), copy.allow, true);
     return allowed && projectDir === currentProject;
   },
-  getModelCapabilities: (model) => modelCatalogs.get(gemini.isGemini(model) && !oai.isOai(model) ? 'gemini' : oai.providerId(model))?.models.find((entry) => entry.id === model),
+  getModelCapabilities: (model) => modelCatalogs.get(isGemini(model) && !isOai(model) ? 'gemini' : providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
   resend: (sessionId, text, opts, images) => tasks().submitTask({
@@ -209,6 +211,8 @@ const MAX_LOADED = 12;
 // "Always allow" answers last until DROPs closes, also for a session that was let go meanwhile.
 const MAX_RELEASED_ALLOWS = 64;
 const releasedAllows = new Map();
+const lastAgentAccess = new WeakMap();
+const pendingEvictions = new Set();
 function saveReleasedAllow(id, allowSet) {
   if (!allowSet?.size) return;
   releasedAllows.delete(id);
@@ -218,22 +222,30 @@ function saveReleasedAllow(id, allowSet) {
   }
 }
 function registerAgent(id, agent) {
+  lastAgentAccess.set(agent, Symbol());
   agents.delete(id);
   agents.set(id, agent);
   evictIdleAgents(id);
   return agent;
 }
+function canEvictAgent(id, agent) {
+  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
+  // isSessionRunning can load the agent and re-enter eviction.
+  return !tasks().getActiveTaskForSession(id) && !(tasks().queues.get(id) || []).length;
+}
 function evictIdleAgents(keepId) {
-  if (agents.size <= MAX_LOADED) return;
   for (const [id, a] of agents) {
-    if (agents.size <= MAX_LOADED) break;
-    if (id === keepId || a.busy || a.pending.size || a.steerQueue.length || a.inlineRequests.size || a.procs.list().some((p) => p.running)) continue;
-    // Check the task record directly. isSessionRunning can load the agent and re-enter eviction.
-    if (tasks().getActiveTaskForSession(id) || (tasks().queues.get(id) || []).length) continue;
-    if (a.saveTimer) { clearTimeout(a.saveTimer); store.saveSession(a.data); }
-    saveReleasedAllow(id, a.alwaysAllow);
-    a.dispose();
-    agents.delete(id);
+    if (agents.size - pendingEvictions.size <= MAX_LOADED) break;
+    if (id === keepId || pendingEvictions.has(a) || !canEvictAgent(id, a)) continue;
+    const access = lastAgentAccess.get(a);
+    pendingEvictions.add(a);
+    Promise.resolve().then(() => a.save(true)).then((saved) => {
+      if (saved === false || agents.get(id) !== a || agents.size <= MAX_LOADED || lastAgentAccess.get(a) !== access || a.saveTimer || !canEvictAgent(id, a)) return;
+      saveReleasedAllow(id, a.alwaysAllow);
+      agents.delete(id);
+      return a.dispose({ save: false });
+    }).catch((error) => console.error('Could not release idle DROPs session:', error.message))
+      .finally(() => pendingEvictions.delete(a));
   }
 }
 function getAgent(id) {
@@ -246,19 +258,20 @@ function getAgent(id) {
     if (releasedAllows.has(id)) { a.alwaysAllow = releasedAllows.get(id); releasedAllows.delete(id); }
   }
   // Map order is the use order: move this one to the end.
+  lastAgentAccess.set(a, Symbol());
   agents.delete(id); agents.set(id, a);
   evictIdleAgents(id);
   return a;
 }
 
-function detachSessionToBackground(sid) {
+async function detachSessionToBackground(sid) {
   const runningAgent = agents.get(sid);
   if (!runningAgent) throw new Error(`Session ${sid} is not active.`);
   const bgId = require('crypto').randomUUID();
   runningAgent.data = { ...runningAgent.data, id: bgId, isBackground: true, parentSessionId: sid };
   agents.delete(sid);
   agents.set(bgId, runningAgent);
-  store.saveSession(runningAgent.data);
+  const backgroundSave = store.saveSession(runningAgent.data);
 
   let bgTaskId = runningAgent._currentTaskId || null;
   for (const active of tasks().activeTasks.values()) {
@@ -278,9 +291,10 @@ function detachSessionToBackground(sid) {
   // Preserve the original foreground session ID so the active chat tab stays mounted at sid.
   try { store.deleteSession?.(fgData.id); } catch { /* ignore */ }
   fgData.id = sid;
-  store.saveSession(fgData);
+  const foregroundSave = store.saveSession(fgData);
   const fgAgent = new AgentSession(fgData, deps);
   registerAgent(sid, fgAgent);
+  const saved = await Promise.allSettled([backgroundSave, foregroundSave]);
 
   const payload = {
     bgId,
@@ -295,6 +309,9 @@ function detachSessionToBackground(sid) {
     foregroundSession: payload.fgSession,
     taskId: bgTaskId,
   });
+  if (saved.some((result) => result.status === 'rejected' || result.value === false)) {
+    deps.send(sid, 'notice', { message: 'The session split is active, but DROPs could not save it to disk.' });
+  }
   return payload;
 }
 
@@ -343,7 +360,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   }
   userBlocks.push({ type: 'text', text: prompt });
 
-  const previous = (a.data.inlineExchanges || []).filter((reply) => reply.text).slice(-3).flatMap((reply) => [
+  const previous = (a.data.inlineExchanges || []).filter((reply) => reply.text).slice(-1).flatMap((reply) => [
     { role: 'user', content: [{ type: 'text', text: reply.prompt.slice(0, 1000) }] },
     { role: 'assistant', content: [{ type: 'text', text: reply.text.slice(0, 1500) }] },
   ]);
@@ -665,14 +682,18 @@ function gracefulShutdown() {
     require('./lsp').closeAll(),
     require('./shell').destroyAllSandboxes(),
   ];
-  shutdownPromise = Promise.allSettled([
-    store.flushSessionWrites().then(() => store.flushIndex()),
-    require('./logger').flush(),
-    Promise.race([Promise.allSettled(tasks), new Promise((resolve) => {
-      const timer = setTimeout(resolve, 3000);
-      timer.unref?.();
-    })]),
-  ]);
+  shutdownPromise = (async () => {
+    await Promise.allSettled([
+      store.flushSessionWrites().then(() => store.flushIndex()),
+      require('./logger').flush(),
+    ]);
+    let timer;
+    try {
+      await Promise.race([Promise.allSettled(tasks), new Promise((resolve) => {
+        timer = setTimeout(resolve, 3000);
+      })]);
+    } finally { clearTimeout(timer); }
+  })();
   return shutdownPromise;
 }
 app.on('before-quit', (e) => {
@@ -793,7 +814,7 @@ function loadModelCatalog(id, fetchModels, force = false) {
 function getNativeCatalog(id, force = false) {
   const key = id === 'gemini' ? store.getGeminiKey() : store.getApiKey();
   if (!key) return Promise.resolve({ models: [], error: `No ${id === 'gemini' ? 'Gemini' : 'Anthropic'} key saved.` });
-  return loadModelCatalog(id, () => id === 'gemini' ? gemini.listModels(key) : providers.listAnthropicModels(key), force);
+  return loadModelCatalog(id, () => id === 'gemini' ? require('./gemini').listModels(key) : providers.listAnthropicModels(key), force);
 }
 function catalogRows(id, label, entry) {
   const rows = entry.models.map((model) => ({ ...model, provider: label }));
@@ -860,7 +881,7 @@ async function getOllamaModels(force) {
   if (!force && ollamaModels && Date.now() - ollamaAt < (ollamaModels.length ? 30000 : 5000)) return ollamaModels;
   const seq = ++ollamaSeq;
   try {
-    const list = await ollama.listModels(s.ollamaUrl);
+    const list = await require('./ollama').listModels(s.ollamaUrl);
     if (seq !== ollamaSeq) return ollamaModels || list;
     ollamaModels = list;
     ollamaState = ollamaModels.length ? 'ready' : 'empty';
@@ -915,15 +936,15 @@ handle('app:info', async (force = false) => {
 });
 
 function oaiModelsFor(pid, s, force = false) {
-  const { apiKey } = oai.endpoint(pid, s, (id) => store.getProviderKey(id));
+  const { apiKey } = require('./oai').endpoint(pid, s, (id) => store.getProviderKey(id));
   return loadModelCatalog(pid, async () => {
-    try { return await oai.listModels(pid, s, () => apiKey); }
-    catch (error) { throw new Error(oai.friendly(error, pid + ':?', s)?.message || error.message); }
+    try { return await require('./oai').listModels(pid, s, () => apiKey); }
+    catch (error) { throw new Error(require('./oai').friendly(error, pid + ':?', s)?.message || error.message); }
   }, force);
 }
 async function getOaiModels(s, force) {
   const entries = [
-    ...Object.entries(oai.PROVIDERS),
+    ...Object.entries(PROVIDERS),
     ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => [cp.id, cp]),
   ];
   const lists = await Promise.all(entries.filter(([pid]) => s.providers?.[pid]?.enabled).map(async ([pid, p]) => {
@@ -934,7 +955,7 @@ async function getOaiModels(s, force) {
 }
 handle('provider:test', async (pid) => {
   const s = store.getSettings();
-  if (!Object.hasOwn(oai.PROVIDERS, pid) && !s.customProviders?.some((provider) => provider?.id === pid)) {
+  if (!Object.hasOwn(PROVIDERS, pid) && !s.customProviders?.some((provider) => provider?.id === pid)) {
     return { ok: false, error: 'Unknown OpenAI-compatible provider.' };
   }
   const r = await oaiModelsFor(pid, s, true);
@@ -945,22 +966,28 @@ handle('provider:test', async (pid) => {
 handle('provider:list', () => {
   const s = store.getSettings();
   return [
-    ...Object.entries(oai.PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })),
+    ...Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, keyUrl: p.keyUrl || null, noKey: !!p.noKey, custom: !!p.custom, local: !!p.local, env: p.env || null })),
     ...(s.customProviders || []).filter((cp) => cp && cp.id).map((cp) => ({ id: cp.id, label: cp.label || 'Custom', keyUrl: null, noKey: false, custom: true, dynamic: true, baseURL: cp.baseURL || '', models: cp.models || [] })),
   ];
 });
 
 // Ollama model downloads with progress events.
-handle('ollama:recommended', () => ({ models: ollama.RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
+handle('ollama:recommended', () => ({ models: require('./ollama').RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
 let pulling = null;
 handle('ollama:pull', async (name) => {
+  if (!require('./ollama').validPullName(name)) return { ok: false, error: 'Enter a valid Ollama model name, such as qwen3:4b.' };
   if (pulling) return { ok: false, error: `Already downloading ${pulling}.` };
-  const s = store.getSettings();
-  if (ollamaState === 'stopped' || ollamaState === 'missing') { const st = await startOllama(); if (!st.ok) return st; }
   pulling = name;
   let lastSent = 0;
   try {
-    await ollama.pull(s.ollamaUrl, name, (p) => {
+    const size = require('./ollama').RECOMMENDED.find((entry) => entry.name === name)?.size;
+    if ((!size || Number.parseFloat(size) >= 8) && !(await confirmNative('Download this Ollama model?',
+      size ? `${name} is approximately ${size}.` : `The download size for ${name} is unknown.`, 'Download'))) {
+      return { ok: false, error: 'Model download cancelled.' };
+    }
+    const s = store.getSettings();
+    if (ollamaState === 'stopped' || ollamaState === 'missing') { const st = await startOllama(); if (!st.ok) return st; }
+    await require('./ollama').pull(s.ollamaUrl, name, (p) => {
       if (Date.now() - lastSent < 250 && p.status !== 'success') return;
       lastSent = Date.now();
       if (win && !win.isDestroyed()) win.webContents.send('ollama:progress', { name, ...p });
@@ -1026,7 +1053,7 @@ handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChai
 handle('swarm:run', (root, url, opts = {}) => require('./user-swarm').runUserSwarm(url, { ...opts, projectDir: projectRoot(root || currentProject) }));
 handle('timeline:list', (root) => require('./timeline').listSnapshots(projectRoot(root || currentProject)));
 handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnapshots(projectRoot(root || currentProject), idA, idB));
-handle('dream:run', (root) => require('./dream').runDreamCycle(projectRoot(root || currentProject)));
+handle('dream:run', (root) => require('./dream').runConfiguredCycle(projectRoot(root || currentProject)));
 handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
 handle('mcp:trustProject', async () => {
   const project = currentProject;
@@ -1298,7 +1325,12 @@ handle('fs:list', async (root, rel) => {
 });
 handle('fs:read', async (root, rel) => {
   try {
-    const abs = resolveInRoot(projectRoot(root), rel);
+    const dir = projectRoot(root);
+    const target = resolveInRoot(dir, rel);
+    const abs = resolveInRoot(await fs.promises.realpath(dir), await fs.promises.realpath(target));
+    if ((isSensitiveFile(target) || isSensitiveFile(abs)) && !await confirmNative('Open a sensitive project file?', target)) {
+      return { error: 'Sensitive file access was not approved.' };
+    }
     const st = await fs.promises.stat(abs);
     if (st.size > 5 * 1024 * 1024) return { error: 'File is larger than 5 MB.' };
     const buf = await fs.promises.readFile(abs);
@@ -1310,7 +1342,10 @@ handle('fs:read', async (root, rel) => {
 });
 handle('fs:readImage', async (root, rel) => {
   try {
-    const abs = resolveInRoot(projectRoot(root), rel);
+    const dir = projectRoot(root);
+    const target = resolveInRoot(dir, rel);
+    const abs = resolveInRoot(await fs.promises.realpath(dir), await fs.promises.realpath(target));
+    if (isSensitiveFile(target) || isSensitiveFile(abs)) return { error: 'Sensitive files are unavailable in image previews.' };
     const media = require('./media');
     if (!media.imageType(abs)) return { error: 'Unsupported image format.' };
     const stat = await fs.promises.stat(abs);
@@ -1372,13 +1407,19 @@ handle('fs:searchText', async (root, opts = {}) => {
     return { error: `Invalid search pattern: ${e.message}`, matches: [] };
   }
   const files = await require('fast-glob')('**/*', { cwd: dir, ignore: IGNORE, onlyFiles: true, suppressErrors: true, deep: 12 });
+  const realDir = await fs.promises.realpath(dir);
   const matches = [];
   let fileCount = 0;
   let truncated = false;
   for (const rel of files) {
     if (matches.length >= maxMatches) { truncated = true; break; }
     let abs;
-    try { abs = resolveInRoot(dir, rel); } catch { continue; }
+    try {
+      const target = resolveInRoot(dir, rel);
+      if (isSensitiveFile(target)) continue;
+      abs = resolveInRoot(realDir, await fs.promises.realpath(target));
+      if (isSensitiveFile(abs)) continue;
+    } catch { continue; }
     let st;
     try { st = await fs.promises.stat(abs); } catch { continue; }
     if (!st.isFile() || st.size > 1024 * 1024) continue;
@@ -1418,7 +1459,9 @@ handle('fs:replaceText', async (root, opts = {}) => {
   let replacedFiles = 0;
   let totalReplacements = 0;
   for (const rel of targetFiles.slice(0, 200)) {
-    const abs = resolveInRoot(dir, rel);
+    const target = resolveInRoot(dir, rel);
+    const abs = resolveInRoot(await fs.promises.realpath(dir), await fs.promises.realpath(target));
+    if (isSensitiveFile(target) || isSensitiveFile(abs)) continue;
     const st = await fs.promises.stat(abs);
     if (!st.isFile() || st.size > 1024 * 1024) continue;
     const buf = await fs.promises.readFile(abs);
@@ -1913,8 +1956,18 @@ function authorisedTerminal(id) {
   const terminal = termSessions.get(id || activeTermId);
   return terminal?.epoch === terminalEpoch ? terminal.mgr : null;
 }
-handle('term:input', (line, id) => authorisedTerminal(id)?.inputLine(line) ?? false);
-handle('term:write', (raw, id) => authorisedTerminal(id)?.write(raw) ?? false);
+handle('term:input', async (line, id) => {
+  const key = id || activeTermId;
+  const terminal = authorisedTerminal(key);
+  if (!terminal?.status().running || typeof line !== 'string' || !line.trim() || line.length > 1800
+    || /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(line)) return false;
+  const proc = terminal.proc;
+  const cwd = String(terminal.cwd || '').slice(0, 960);
+  if (!await confirmNative('Run this terminal command?', `${line}\n\nWorking directory: ${cwd}`, 'Run command')) return false;
+  if (authorisedTerminal(key) !== terminal || terminal.proc !== proc || !terminal.status().running) return false;
+  return terminal.inputLine(line);
+});
+handle('term:write', () => false);
 handle('term:resize', (cols, rows, id) => termSessions.get(id || activeTermId)?.mgr.resize(cols, rows));
 handle('term:interrupt', (id) => termSessions.get(id || activeTermId)?.mgr.interrupt());
 handle('term:status', (id) => { const e = termSessions.get(id || activeTermId); return e ? { id: e.id, title: e.title, ...e.mgr.status() } : null; });
@@ -1949,10 +2002,7 @@ app.whenReady().then(() => {
     try {
       if (!currentProject || quitting) return;
       if ([...agents.values()].some((a) => a.busy)) return;
-      const dream = require('./dream');
-      const prev = dream.latestBrief(currentProject);
-      if (prev && Date.now() - (prev.ts || 0) < 6 * 3600_000) return;
-      dream.runDreamCycle(currentProject, {}).catch(() => {});
+      require('./dream').runConfiguredCycle(currentProject, { dueOnly: true }).catch(() => {});
     } catch { /* best-effort */ }
   }, 30 * 60_000);
   dreamTimer.unref?.();
@@ -2014,12 +2064,14 @@ app.whenReady().then(() => {
   const auto = () => { if (store.getSettings().updateCheck !== false) checkUpdate(false); };
   setTimeout(auto, 20_000);
   setInterval(auto, 24 * 3600_000).unref?.();
+  if (process.platform === 'win32' && app.isPackaged) update.pruneInstallerDownloads(installerDownloadsDir());
 });
 handle('update:check', () => checkUpdate(true));
 handle('update:open', (url) => { const u = String(url || lastUpdate?.url || ''); if (/^https:\/\/github\.com\/Clipping771\/DROPs\//.test(u)) shell.openExternal(u); return true; });
 // Install: the Windows installer from the release is downloaded, checked (size, SHA-256 when GitHub
 // lists it) and started; DROPs then closes so the installer can replace it. Only when the user clicks.
 let installing = false;
+function installerDownloadsDir() { return path.join(app.getPath('userData'), 'update-downloads'); }
 handle('update:install', async () => {
   const inst = lastUpdate?.installer;
   const manual = { error: null, url: lastUpdate?.url };
@@ -2028,22 +2080,31 @@ handle('update:install', async () => {
   if (!lastUpdate?.version || update.compare(lastUpdate.version, app.getVersion()) <= 0) return { ...manual, error: 'Refusing to install an update that is not newer than the current version.' };
   if (installing) return { error: 'The update is already downloading.' };
   installing = true;
+  let dir;
+  let started = false;
   try {
-    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'drops-update-'));
+    const root = installerDownloadsDir();
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(root).isDirectory()) throw new Error('The update download folder is unavailable.');
+    dir = fs.mkdtempSync(path.join(root, 'installer-'));
     store.restrictFilePermissions(dir, { isDir: true, force: true });
     const safeName = path.basename(String(inst.name || 'DROPs-Setup.exe')).replace(/[^\w .()-]/g, '_').replace(/^\.+/, '_');
     const dest = path.join(dir, safeName);
     const r = await update.downloadInstaller(inst, dest, { requireSignature: true, onProgress: /** @type {any} */ ((p) => { if (win && !win.isDestroyed()) win.webContents.send('update:progress', p); }) });
     const instChild = require('child_process').spawn(r.path, [], { detached: true, stdio: 'ignore', windowsHide: false, env: require('./shell').scrubEnv() });
-    await new Promise((resolve, reject) => {
-      instChild.once('error', reject);
-      instChild.once('spawn', resolve);
-    });
+    instChild.once('close', () => fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}));
+    await update.waitForInstaller(instChild);
+    started = true;
     instChild.unref();
     quitting = true;
-    setTimeout(() => app.quit(), 500);
+    setImmediate(() => app.quit());
     return { ok: true, verified: r.verified };
-  } catch (e) { return { ...manual, error: e.message }; } finally { installing = false; }
+  } catch (e) { return { ...manual, error: e.message }; } finally {
+    if (!started) {
+      if (dir) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      installing = false;
+    }
+  }
 });
 handle('update:dismiss', (version) => { store.setSettings({ updateDismissed: String(version || '') }, {}, { internal: true }); return true; });
 handle('schedule:list', () => scheduleList());

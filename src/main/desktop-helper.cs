@@ -213,6 +213,11 @@ public static class DropsDesk {
         r["inputTick"] = LastInputTick();
         break;
       }
+      case "executableIdentity": {
+        string file = S(q, "app") ?? "";
+        r["originalName"] = Path.IsPathRooted(file) ? OriginalImageName(file) : "";
+        break;
+      }
       case "launch": {
         string appName = S(q, "app") ?? "";
         string ext = Path.GetExtension(appName).ToLowerInvariant();
@@ -231,6 +236,16 @@ public static class DropsDesk {
   static string Title(IntPtr h) { var sb = new StringBuilder(512); GetWindowText(h, sb, 512); return sb.ToString(); }
   static uint Pid(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); return pid; }
   static string PName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
+  static string OriginalImageName(string file) {
+    try { return Path.GetFileName(FileVersionInfo.GetVersionInfo(file).OriginalFilename) ?? ""; } catch { return ""; }
+  }
+  static string OriginalProcessName(uint pid) {
+    try {
+      using (var process = Process.GetProcessById((int)pid)) {
+        return OriginalImageName(process.MainModule.FileName);
+      }
+    } catch { return ""; }
+  }
   /** Store apps run inside ApplicationFrameHost: the real program is the child window's process. */
   static uint RealPid(IntPtr h) {
     uint pid = Pid(h);
@@ -244,6 +259,7 @@ public static class DropsDesk {
     RECT rc; GetWindowRect(h, out rc); uint pid = RealPid(h);
     return new Dictionary<string, object> {
       { "hwnd", h.ToInt64() }, { "title", Title(h) }, { "pid", pid }, { "process", PName(pid) },
+      { "originalName", OriginalProcessName(pid) },
       { "rect", new[] { rc.L, rc.T, rc.R, rc.B } }, { "minimized", IsIconic(h) }, { "foreground", GetForegroundWindow() == h },
     };
   }

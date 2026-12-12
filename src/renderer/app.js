@@ -274,10 +274,9 @@ function bindMarkdownFile(el, project, file, line, image = false) {
   }
 }
 
-function renderMd(el, text, final, project = S.project) {
-  if (final) renderedMarkdown.set(el, text || '');
-  const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
-  const old = [...el.childNodes];
+function reconcileMarkdown(el, parsed, start = null) {
+  const old = [];
+  for (let node = start; node; node = node.nextSibling) old.push(node);
   const next = [...parsed.childNodes];
   for (let i = 0; i < next.length; i++) {
     if (!old[i]) el.appendChild(next[i]);
@@ -292,7 +291,13 @@ function renderMd(el, text, final, project = S.project) {
     }
   }
   for (const node of old.slice(next.length)) node.remove();
+}
+
+function renderMd(el, text, final, project = S.project) {
+  const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
+  reconcileMarkdown(el, parsed, el.firstChild);
   if (!final) return;
+  renderedMarkdown.set(el, text || '');
   if (final) groupMarkdownImages(el, project);
   el.querySelectorAll('a').forEach((a) => {
     const imageFile = a.dataset.projectImage;
@@ -410,6 +415,8 @@ function makeView(data) {
     ? lastM.content.map((b) => b.text || '').join(' ')
     : '';
   const v = { id: data.id, data, el, busy: !!data.busy, blocks: new Map(), tools: new Map(), waiting: new Set(), pendingPrompts: [], working: null, lastWeb: null, turnStartCost: 0, procs: new Map(), lastAborted: lastTxt.includes(INTERRUPTED), lastError: lastTxt.includes(STOPPED_BY_ERROR), scroll: { top: 0, bottom: 0, following: true } };
+  restoreToolActivity(v);
+  v.proof = data.busy ? [] : (data.turns?.at(-1)?.proof || []);
   v.activeInlineIds = new Set(data.activeInlineIds || []);
   for (const p of data.procs || []) v.procs.set(p.id, { ...p, out: '' });
   S.views.set(data.id, v);
@@ -461,20 +468,70 @@ let chatScrollView, chatScrollFrame = 0, chatScrollAt = 0;
 const reducedChatMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const responsePaints = new WeakMap();
 const responseGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+// A long, single plain paragraph only needs one Text node while it streams.
+// Keep the normal sanitized Markdown renderer for formatting and final output.
+const plainResponse = /^[\p{L}\p{M}\p{N} .,!?…'’“”()–—]+$/u;
+
+// Keep completed top-level blocks mounted while the trailing Markdown continues to change.
+// References and raw HTML use the full tail, and the final draw always parses the whole response.
+const stableMarkdownBlocks = new Set(['space', 'paragraph', 'heading', 'code', 'hr', 'table', 'list', 'blockquote']);
+function renderDraftMarkdown(el, paint) {
+  const tail = paint.text.slice(paint.markdownOffset, paint.shown);
+  const tokens = marked.lexer(tail, { gfm: true, breaks: false });
+  let consumed = 0;
+  let freeze = 0;
+  let frozenChars = 0;
+  // An unfinished block can still join the block immediately before it.
+  let unsettled = tokens.length;
+  for (let remaining = 2; unsettled > 0 && remaining > 0;) {
+    if (tokens[--unsettled].type !== 'space') remaining--;
+  }
+  for (let i = 0; i < unsettled; i++) {
+    const token = tokens[i];
+    if (!stableMarkdownBlocks.has(token.type) || (token.type !== 'code' && /[\[<]/.test(token.raw))
+      || !tail.startsWith(token.raw, consumed)) break;
+    consumed += token.raw.length;
+    if (token.type === 'space') {
+      freeze = i + 1;
+      frozenChars = consumed;
+    }
+  }
+  const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks, { gfm: true, breaks: false }), { RETURN_DOM_FRAGMENT: true });
+  if (!freeze) {
+    reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
+    return;
+  }
+  const frozen = fragment(tokens.slice(0, freeze));
+  const remainder = fragment(tokens.slice(freeze));
+  const firstTail = paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild;
+  const count = frozen.childNodes.length;
+  frozen.appendChild(remainder);
+  reconcileMarkdown(el, frozen, firstTail);
+  paint.markdownOffset += frozenChars;
+  for (let i = 0; i < count; i++) {
+    paint.markdownAnchor = paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild;
+  }
+}
 
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, segments: null };
+    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
-    if (!text.startsWith(paint.text)) {
+    const append = text.startsWith(paint.text);
+    if (!append) {
       paint.shown = 0;
+      paint.markdownOffset = 0;
+      paint.markdownAnchor = null;
     }
-    paint.segments = null;
+    if (!append || paint.plain) {
+      paint.plain = plainResponse.test(append ? text.slice(paint.text.length) : text)
+        && !/^(?: {4,}| {0,3}\d{1,9}[.)] )/.test(text);
+    }
     paint.text = text;
   }
   paint.final = final;
@@ -487,12 +544,27 @@ function paintResponse(v, el, text, final = false) {
     // Large chunks catch up in under a second while slow streams remain responsive.
     paint.stride = Math.max(paint.stride, 4, Math.ceil(remaining / 17));
     const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
-    const grapheme = end > 0 && end < paint.text.length ? (paint.segments ||= responseGraphemes.segment(paint.text)).containing(end - 1) : null;
+    const start = paint.shown;
+    const grapheme = end > start && end < paint.text.length
+      ? responseGraphemes.segment(paint.text.slice(start)).containing(end - start - 1) : null;
     if (!paint.shown && end > 0 && !skipMotion) el.classList.add('response-reveal');
-    paint.shown = grapheme ? grapheme.index + grapheme.segment.length : end;
+    paint.shown = grapheme ? start + grapheme.index + grapheme.segment.length : end;
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
-    renderMd(el, paint.text.slice(0, paint.shown), finished, v.data.projectDir);
+    if (paint.plain && paint.text.length >= 1000 && !finished) {
+      if (!paint.plainNode || start !== paint.plainNode.length) {
+        const paragraph = h('p');
+        paint.plainNode = document.createTextNode(paint.text.slice(0, paint.shown));
+        paragraph.appendChild(paint.plainNode);
+        el.replaceChildren(paragraph);
+      } else {
+        paint.plainNode.appendData(paint.text.slice(start, paint.shown));
+      }
+    } else {
+      paint.plainNode = null;
+      if (finished) renderMd(el, paint.text, true, v.data.projectDir);
+      else renderDraftMarkdown(el, paint);
+    }
     const interval = 45 + Math.min(75, Math.max(0, paint.shown - 4000) / 100);
     paint.nextDraw = performance.now() + interval;
     autoScroll(v);
@@ -850,8 +922,15 @@ function changedFilesButton(v, count) {
   return button;
 }
 
-function turnEvidenceChips(v, { changes = 0, browser = false } = {}) {
+function openChatDetails(tab) {
+  Panels.switchTab(tab);
+  if (!document.body.classList.contains('details-open')) $('#inspToggle')?.click();
+  else $('#inspTabs [aria-selected="true"]')?.focus();
+}
+
+function turnEvidenceChips(v, { changes = 0, browser = false, steps = [], turnIndex = null } = {}) {
   const row = h('div', 'done-chips-row');
+  row.setAttribute('aria-label', 'Turn results');
   if (changes) row.appendChild(changedFilesButton(v, changes));
   if (v.turnVerification) {
     const { card, status } = v.turnVerification;
@@ -870,7 +949,77 @@ function turnEvidenceChips(v, { changes = 0, browser = false } = {}) {
     row.appendChild(button);
   }
   if (browser) row.appendChild(h('span', 'done-chip', 'Browser preview available'));
+  if (steps.length) {
+    const button = h('button', 'done-chip done-changes quiet-activity-link', 'Activity');
+    button.type = 'button';
+    button.setAttribute('aria-controls', 'activityBody');
+    button.onclick = () => {
+      v.selectedActivityTurn = turnIndex < v.activityTurnIndex && v.activityTurns.has(turnIndex) ? turnIndex : null;
+      openChatDetails('activity');
+    };
+    row.appendChild(button);
+  }
   if (row.childElementCount) place(v, row);
+}
+
+function focusToolCard(v, card) {
+  card.el.closest('.step-group')?._g?.open(true);
+  card.collapse(false);
+  setChatFollow(v, false);
+  card.el.scrollIntoView({ block: 'nearest' });
+}
+
+function renderVerificationStatus(v) {
+  const panel = $('#verificationStatus');
+  const checks = v?.data.verificationChecks || [];
+  const failures = checks.filter((check) => check.failure).map((check) => ({
+    ...check, label: `${check.display}: ${check.failure}`,
+  }));
+  const labels = new Set(failures.map(({ label }) => label));
+  for (const label of v?.data.unresolvedIssues || []) {
+    if (!labels.has(label)) failures.push({ label });
+  }
+  failures.sort((a, b) => (b.checkedAt || 0) - (a.checkedAt || 0));
+  const linked = new Set(failures.map((entry) => entry.toolId).filter(Boolean));
+  for (const step of [...(v?.activity || [])].reverse()) {
+    if (step.ok || linked.has(step.id) || v.data.toolMeta?.[step.id]?.recovered ||
+        v.tools.get(step.id)?.el.classList.contains('recovered')) continue;
+    const description = step.summary || (step.name && toolInfo(step.name)[0]) || 'Tool action';
+    failures.push({ label: `${step.denied ? 'Blocked' : 'Failed'} · ${description}`, toolId: step.id, activity: true });
+  }
+  const blockedTask = v?.data.plan?.tasks?.find?.((task) => task.status === 'blocked' || task.status === 'failed');
+  if (blockedTask) failures.unshift({
+    label: `Plan paused at ${blockedTask.content || blockedTask.title || 'an unfinished step'}${blockedTask.blocker ? ` · ${blockedTask.blocker}` : ''}`,
+    plan: true,
+  });
+  const announcement = $('#verificationAnnouncement');
+  const kind = failures.some((entry) => entry.activity || entry.plan) ? 'issue' : 'verification issue';
+  const alert = failures.length ? `${failures.length} unresolved ${kind}${failures.length === 1 ? '' : 's'}. ${failures[0].label}` : '';
+  if (announcement.textContent !== alert) announcement.textContent = alert;
+  if (panel.dataset.session !== v?.id) {
+    panel.open = false;
+    panel.dataset.session = v?.id || '';
+  }
+  panel.hidden = !failures.length;
+  if (!failures.length) { panel.open = false; return; }
+  $('#verificationCount').textContent = `${failures.length} unresolved`;
+  $('#verificationFirst').textContent = failures[0].label;
+  $('#verificationFailures').replaceChildren(...failures.map(({ label, toolId, activity, plan }) => {
+    const item = h('li');
+    const card = v.tools.get(toolId);
+    if (!card && !activity && !plan) { item.textContent = label; return item; }
+    const link = h('button', 'ui-text-btn', label);
+    link.type = 'button';
+    link.onclick = () => {
+      if (card) focusToolCard(v, card);
+      else {
+        if (activity) v.selectedActivityTurn = null;
+        openChatDetails(plan ? 'plan' : 'activity');
+      }
+    };
+    item.appendChild(link);
+    return item;
+  }));
 }
 
 const HISTORY_PAGE_MESSAGES = 24;
@@ -946,6 +1095,17 @@ function observeHistory(v, side) {
   }
 }
 
+function restoreToolActivity(v) {
+  const { activeRun, turns = [] } = v.data;
+  v.activity = activeRun?.completedTools?.slice() || turns.at(-1)?.steps?.slice() || [];
+  v.activityTurns = new Map();
+  for (const [index, turn] of turns.entries()) {
+    if (turn.steps?.length) v.activityTurns.set(index, turn.steps);
+  }
+  v.activityTurnIndex = turns.length - 1;
+  v.selectedActivityTurn = null;
+}
+
 function renderHistory(v) {
   for (const page of v.historyPages || []) {
     historyObserver?.unobserve(page.el);
@@ -986,7 +1146,7 @@ function renderHistory(v) {
       if (responseParts.length && !(v.busy && turnIndex === d.turns.length - 1)) {
         const turn = d.turns[turnIndex];
         const count = Object.keys(turn?.files || {}).length;
-        if (count) place(v, changedFilesButton(v, count));
+        turnEvidenceChips(v, { changes: count, steps: turn?.steps || [], turnIndex });
         place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources));
       }
       responseParts = [];
@@ -1020,7 +1180,8 @@ function renderHistory(v) {
             v.turnVerification = null;
           }
           if (!steer && v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, false)); v.histWrapUp = null; }
-          appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(start + mi) : null, imgs, steer ? 'Steered mid-run' : null);
+          const user = appendUser(v, steer ? t.text.slice(16) : t.text, live && !steer ? turnAt.get(start + mi) : null, imgs, steer ? 'Steered mid-run' : null);
+          if (steer) user.querySelector('.tag')?.classList.add('steer-history');
           group = null;
         }
         inline();
@@ -1060,6 +1221,7 @@ function renderHistory(v) {
           if (b.name.startsWith('mcp__')) c.setCommand(JSON.stringify(b.input));
           if (meta.diff) c.setDiff(meta.diff);
           if (meta.diff && meta.status === 'done') v.turnVerification = null;
+          if (isShellTool(b.name) || ['start_process', 'apply_patch'].includes(b.name)) v.turnVerification = null;
           if (live && b.name === 'verify_build' && meta.output && ['done', 'error', 'denied'].includes(meta.status)) {
             v.turnVerification = { card: c, status: meta.status };
           }
@@ -1067,6 +1229,8 @@ function renderHistory(v) {
           else if (meta.output && !(meta.diff && meta.status === 'done')) c.setOutput(meta.output);
           if (meta.sources) { c.setSources(meta.sources); sources.push(...meta.sources); }
           c.setStatus(meta.status === 'running' || meta.status === 'waiting' ? 'error' : meta.status);
+          c.setDuration(meta.durationMs);
+          if (meta.recovered) c.el.classList.add('recovered');
           c.collapse(true);
         } else if (b.type === 'server_tool_use') {
           const c = toolCard(v, b.id, b.name, group);
@@ -1118,7 +1282,7 @@ function renderHistory(v) {
     for (const reply of orphanReplies) renderSavedInlineReply(v, reply);
     renderMsgs(d.messages, true);
   }
-  if (!v.busy) { appendTurnScreenshots(v); turnEvidenceChips(v); }
+  if (!v.busy) appendTurnScreenshots(v);
   // The last turn's next-step box stays usable after a reload.
   if (v.histWrapUp) { place(v, wrapUpCard(v, v.histWrapUp, !v.busy)); v.histWrapUp = null; }
   if (d.messages.length) maybePlanCta(v);
@@ -1406,9 +1570,10 @@ function stepsGroup(parent) {
       $('.steps-now', head).textContent = now ? (now.length > 60 ? now.slice(0, 60) + '…' : now) + '…' : '';
       const add = cards.reduce((n, c) => n + Number(c.dataset.added || 0), 0), del = cards.reduce((n, c) => n + Number(c.dataset.removed || 0), 0);
       $('.steps-diff', head).innerHTML = add || del ? `<span class="a">+${add}</span><span class="d">−${del}</span>` : '';
-      const failed = cards.filter((c) => c.classList.contains('error') && c.dataset.status !== 'denied').length;
+      const failed = cards.filter((c) => c.classList.contains('error') && !c.classList.contains('recovered') && c.dataset.status !== 'denied').length;
       const blocked = cards.filter((c) => c.dataset.status === 'denied').length;
-      $('.steps-err', head).textContent = [failed && `${failed} failed`, blocked && `${blocked} blocked`].filter(Boolean).join(' · ');
+      const recovered = cards.filter((c) => c.classList.contains('recovered')).length;
+      $('.steps-err', head).textContent = [failed && `${failed} failed`, blocked && `${blocked} blocked`, recovered && `${recovered} recovered`].filter(Boolean).join(' · ');
       $('.steps-st', head).className = 'steps-st' + (running ? ' running' : waiting ? ' waiting' : '');
       el.classList.toggle('waiting', waiting);
       if (waiting && !el.classList.contains('open')) { g.autoOpened = true; g.open(true); }
@@ -1479,20 +1644,52 @@ function toolCard(v, id, name, parent) {
   const [verb, ic] = toolInfo(name);
   const el = h('div', 'tool');
   const head = h('div', 'tool-head');
-  head.innerHTML = `<span class="ti">${icon(ic, 'sm')}</span><span class="tool-verb">${esc(verb)}</span><span class="tool-sum"></span><span class="tool-meta"></span><span class="tool-acts"></span><span class="tool-time"></span><span class="st running"></span>`;
+  head.innerHTML = `<span class="ti">${icon(ic, 'sm')}</span><button type="button" class="tool-verb" aria-expanded="false">${esc(verb)}</button><span class="tool-sum"></span><span class="tool-meta"></span><span class="tool-acts"></span><span class="tool-time"></span><span class="st running"></span>`;
   const body = h('div', 'tool-body');
+  const toggle = $('.tool-verb', head);
+  const collapse = (on) => {
+    el.classList.toggle('collapsed', on);
+    toggle.setAttribute('aria-expanded', String(!on));
+  };
   el.append(head, body);
-  head.onclick = (e) => { if (!(/** @type {Element} */ (e.target)).closest('.tool-acts')) el.classList.toggle('collapsed'); };
+  head.onclick = (e) => {
+    const button = (/** @type {Element} */ (e.target)).closest('button');
+    if (!button || button === toggle) collapse(!el.classList.contains('collapsed'));
+  };
   el.dataset.name = name;
   el.classList.add('collapsed');
   (parent ? stepsHost(parent) : v.el).appendChild(el);
   let out = null, raw = '', steps = null, file = null, outputNode = null, outputScroll = 0, inputSize = 0;
+  let outputFrame = 0, pendingOutput = '';
   const scrollOutput = () => {
     if (outputScroll || el.classList.contains('collapsed') || v.el.hidden) return;
     outputScroll = requestAnimationFrame(() => {
       outputScroll = 0;
       if (body.offsetParent) body.scrollTop = body.scrollHeight;
     });
+  };
+  const discardPendingOutput = () => {
+    if (outputFrame) cancelAnimationFrame(outputFrame);
+    outputFrame = 0;
+    pendingOutput = '';
+  };
+  const paintOutput = () => {
+    outputFrame = 0;
+    if (!el.isConnected || !pendingOutput) {
+      pendingOutput = '';
+      return;
+    }
+    if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); }
+    out.className = 'tool-out';
+    if (!outputNode) {
+      outputNode = document.createTextNode(out.textContent);
+      out.replaceChildren(outputNode);
+    }
+    outputNode.appendData(pendingOutput);
+    pendingOutput = '';
+    if (outputNode.length > 60000) outputNode.deleteData(0, outputNode.length - 50000);
+    scrollOutput();
+    autoScroll(v);
   };
   // Elapsed time while a tool runs (shown from 2 s), kept after it ends when it took a while.
   let t0 = 0, timer = null;
@@ -1513,9 +1710,13 @@ function toolCard(v, id, name, parent) {
   acts.appendChild(copyBtn);
   const c = {
     el, name, body,
+    setDuration: (ms) => { if (Number.isFinite(ms) && ms >= 2000) timeEl.textContent = fmt(ms); },
     setSummary: (s) => { const t = $('.tool-sum', head); t.textContent = s || ''; t.title = s || ''; el.dataset.sum = s || ''; },
     setStatus: (s) => {
+      if (s === 'done' || s === 'error' || s === 'denied') discardPendingOutput();
       tickTime(s === 'running' || s === 'composing');
+      const status = { error: 'failed', denied: 'blocked', done: 'completed', composing: 'preparing' }[s] || s;
+      toggle.setAttribute('aria-label', `${verb}, ${status}`);
       const st = $('.st', head);
       st.className = 'st ' + (s === 'composing' ? 'running' : s);
       st.innerHTML = s === 'done' ? icon('check', 'xs') : s === 'error' || s === 'denied' ? icon('x', 'xs') : s === 'waiting' ? icon('clock', 'xs') : '';
@@ -1525,7 +1726,7 @@ function toolCard(v, id, name, parent) {
       el.classList.toggle('error', s === 'error' || s === 'denied');
       el.classList.toggle('waiting', s === 'waiting');
     },
-    collapse: (on) => el.classList.toggle('collapsed', on),
+    collapse,
     setImages: (imgs) => {
       el.querySelector('.tool-shots')?.remove();
       if (!imgs?.length) return;
@@ -1547,18 +1748,11 @@ function toolCard(v, id, name, parent) {
       meta.textContent = inputSize > 300 ? `${(inputSize / 1024).toFixed(1)} KB` : '';
       scrollOutput();
     },
-    clearLive: () => { out?.remove(); out = outputNode = null; raw = ''; inputSize = 0; meta.textContent = ''; },
-    setOutput: (text) => { if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; outputNode = null; },
+    clearLive: () => { discardPendingOutput(); out?.remove(); out = outputNode = null; raw = ''; inputSize = 0; meta.textContent = ''; },
+    setOutput: (text) => { discardPendingOutput(); if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; outputNode = null; },
     appendOutput: (chunk) => {
-      if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); }
-      out.className = 'tool-out';
-      if (!outputNode) {
-        outputNode = document.createTextNode(out.textContent);
-        out.replaceChildren(outputNode);
-      }
-      outputNode.appendData(chunk);
-      if (outputNode.length > 60000) outputNode.deleteData(0, outputNode.length - 50000);
-      scrollOutput();
+      pendingOutput = (pendingOutput + chunk).slice(-60000);
+      if (!outputFrame) outputFrame = requestAnimationFrame(paintOutput);
     },
     setDiff: (diff) => {
       body.querySelector('.diff')?.remove();
@@ -1617,6 +1811,10 @@ function onEvent(ev) {
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
+      v.activity = [];
+      v.activityTurnIndex = ev.turnIndex;
+      v.proof = [];
+      if (cur) { Panels.renderToolActivity(); Panels.renderProof(true); Panels.renderProblemEvidence(); renderVerificationStatus(v); }
       v.browserAction = null;
       v.turnVerification = null;
       v.turnChangedPaths = new Set();
@@ -1649,7 +1847,7 @@ function onEvent(ev) {
       if (ev.busy) { v.lastAborted = false; v.lastError = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
       if (cur) { updateComposer(); Panels.renderStatus(); Panels.renderPlan(); renderMissionBar(v); }
       Panels.markSession(v);
-      Panels.renderTasks?.();
+      Panels.renderTasks?.({ badgeOnly: true });
       if (S.lens === 'mission') Panels.renderMissionDeck?.();
       break;
     case 'task-started':
@@ -1834,8 +2032,16 @@ function onEvent(ev) {
       break;
     }
     case 'tool-running': v.tools.get(ev.id)?.setStatus('running'); break;
-    case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); autoScroll(v); break;
+    case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); break;
     case 'tool-end': {
+      if (ev.step) {
+        (v.activity ||= []).push(ev.step);
+        if (v.activity.length > 200) v.activity.shift();
+        if (cur) {
+          Panels.renderToolActivity();
+          if (!ev.step.ok) { Panels.renderProblemEvidence(); renderVerificationStatus(v); }
+        }
+      }
       const c = v.tools.get(ev.id);
       v.waiting.delete(ev.id);
       if (c?.name === 'browser') {
@@ -1846,16 +2052,20 @@ function onEvent(ev) {
         }
       }
       if (v.activeFiles?.size) {
+        let removed = false;
         for (const [p, entry] of v.activeFiles) {
-          entry.ids.delete(ev.id);
-          if (!entry.ids.size) v.activeFiles.delete(p);
+          if (entry.ids.delete(ev.id) && !entry.ids.size) {
+            v.activeFiles.delete(p);
+            removed = true;
+          }
         }
-        if (cur) Panels.refreshTreeMarks();
+        if (cur && removed) Panels.refreshTreeMarks();
       }
       if (!c) break;
       removePendingPrompt(v, ev.id);
       const toolStatus = ev.denied ? 'denied' : ev.ok ? 'done' : 'error';
       c.setStatus(toolStatus);
+      c.setDuration(ev.step?.durationMs);
       if (ev.diff && ev.ok) {
         v.turnVerification = null;
         if (ev.diff.path) v.turnChangedPaths?.add(ev.diff.path);
@@ -1922,7 +2132,7 @@ function onEvent(ev) {
     case 'plan-updated': {
       v.data.plan = ev.plan;
       renderPlanArtifact(v, ev.plan);
-      if (cur) { Panels.renderPlan(); renderMissionBar(v); }
+      if (cur) { Panels.renderPlan(); renderMissionBar(v); renderVerificationStatus(v); }
       break;
     }
     case 'predict-ready': {
@@ -1973,11 +2183,22 @@ function onEvent(ev) {
     case 'changes': {
       v.data.changes = ev.changes;
       if (ev.path) { v.turnChangedPaths?.add(ev.path); v.turnVerification = null; }
-      if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); if ($('#problemsBody') && !$('#problemsBody').hidden) Panels.renderProblems?.(); }
+      if (cur) { Panels.renderChanges(); Panels.refreshTreeMarks(); Panels.refreshTreeSoon?.(); Panels.refreshGitSoon(); renderMissionBar(v); if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.(); }
       if (S.lens === 'mission') Panels.renderMissionDeck?.();
       break;
     }
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
+    case 'verification': {
+      v.data.verificationChecks = ev.checks;
+      v.data.unresolvedIssues = ev.issues;
+      for (const id of ev.recovered || []) {
+        const original = v.tools.get(id);
+        original?.el.classList.add('recovered');
+        if (v.data.toolMeta?.[id]) v.data.toolMeta[id].recovered = true;
+      }
+      if (cur) { renderVerificationStatus(v); Panels.renderToolActivity(); Panels.renderProblemEvidence(); }
+      break;
+    }
     case 'verify-scorecard': {
       const card = h('div', 'verify-pill');
       const rt = h('button', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
@@ -2066,6 +2287,7 @@ function onEvent(ev) {
       const toolId = ev.toolId || item?.toolId;
       if (toolId) { removePendingPrompt(v, toolId); v.waiting.delete(toolId); Panels.markSession(v); }
       $$('.bg-approval').forEach((c) => { if (c.dataset.reqId === ev.reqId) c.remove(); });
+      if (ev.reason === 'timeout' && item) place(v, h('div', 'notice', 'Approval expired. The action can be requested again if still needed.'));
       break;
     }
     case 'steer-delivered':
@@ -2187,6 +2409,14 @@ function onEvent(ev) {
       break;
     }
     case 'done': {
+      if (!ev.quiet && v.activityTurnIndex >= 0 && v.activity.length) {
+        v.activityTurns.set(v.activityTurnIndex, v.activity.slice());
+        if (cur) Panels.renderToolActivity();
+      }
+      if (Array.isArray(ev.proof)) {
+        v.proof = ev.proof;
+        if (cur) { Panels.renderProof(false); Panels.renderProblemEvidence(); }
+      }
       v.busy = false;
       v.turnEndedAt = Date.now();
       v.lastAborted = !!ev.aborted;
@@ -2214,7 +2444,12 @@ function onEvent(ev) {
           .map((md) => responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
-        if (!ev.aborted) turnEvidenceChips(v, { changes: v.turnChangedPaths?.size || 0, browser: !!v.browserFrame?.data && !v.browserFrame.errorPage });
+        if (!ev.aborted) turnEvidenceChips(v, {
+          changes: v.turnChangedPaths?.size || 0,
+          browser: !!v.browserFrame?.data && !v.browserFrame.errorPage,
+          steps: v.activity,
+          turnIndex: lastTurn,
+        });
         if (ev.aborted && v.turnChangedPaths?.size) {
           const review = h('button', 'btn-review-solid', 'Review changes');
           review.onclick = () => openSessionChanges(v);
@@ -2244,7 +2479,7 @@ function onEvent(ev) {
       }
       Panels.markSession(v);
       Panels.renderSessions();
-      if (cur) { updateComposer(); Panels.renderStatus(); Panels.refreshGitSoon(); Panels.renderPlan(); renderMissionBar(v); updateFloatIsland(); }
+      if (cur) { updateComposer(); Panels.renderStatus(); Panels.refreshGitSoon(); Panels.renderPlan(); renderMissionBar(v); renderVerificationStatus(v); updateFloatIsland(); }
       if (S.lens === 'mission') Panels.renderMissionDeck?.();
       break;
     }
@@ -2666,10 +2901,12 @@ function renderCrashRecoveryBanner(v) {
   if (!v || !ar || ar.status !== 'running' || v.busy) return;
   const ban = h('div', 'crash-recovery-banner');
   const doneCount = Array.isArray(ar.completedTools) ? ar.completedTools.length : 0;
+  const approvals = Object.values(ar.approvals || {});
   ban.innerHTML = `
     <div class="crb-body">
       <strong>Previous run interrupted mid-turn</strong>
       <span class="muted">Task: "${esc((ar.userText || '').slice(0, 100))}" (${doneCount} tool step${doneCount === 1 ? '' : 's'} completed)</span>
+      ${approvals.length ? `<span class="muted">Approval expired when the app stopped: ${esc(approvals[0].summary || approvals[0].title)}. Resume to let DROPs request approval again.</span>` : ''}
     </div>
     <div class="crb-acts">
       <button type="button" class="btn primary sm crb-resume">Resume</button>
@@ -3220,10 +3457,12 @@ function showCurrent() {
   $('#effortSel').value = d.effort || 'high';
   setMode(d.mode || 'ask');
   syncPills(); updateComposer(); updateCtx();
-  renderMissionBar(v); updateFloatIsland(); renderApprovalDock();
+  renderMissionBar(v); updateFloatIsland(); renderApprovalDock(); renderVerificationStatus(v);
   renderQueue();
   renderCrashRecoveryBanner(v);
-  Panels.renderSessions(false); Panels.renderPlan(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
+  Panels.renderSessions(false); Panels.renderPlan(); Panels.renderToolActivity(); Panels.renderProof(); Panels.renderChanges(); Panels.renderUsage(); Panels.renderProcs(); Panels.renderStatus(); Panels.refreshTreeMarks();
+  if (!$('#problemsBody').hidden && $('#problemsBody').dataset.project !== (S.project || '')) Panels.renderProblems?.();
+  else Panels.renderProblemEvidence();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
   syncChatScroll(v);
@@ -4318,6 +4557,7 @@ async function rewind(v, turnIndex) {
   const r = await api.rewind(v.id, turnIndex);
   if (r.error) { toast(r.error); return; }
   v.data = r.session;
+  restoreToolActivity(v);
   renderHistory(v);
   showCurrent();
   Editor.reloadAll?.();
@@ -4343,6 +4583,7 @@ async function compactNow() {
   setWorking(v, false);
   if (r.error) { toast(r.error); return; }
   v.data = r.session;
+  restoreToolActivity(v);
   renderHistory(v);
   showCurrent();
   toast('Context compacted');

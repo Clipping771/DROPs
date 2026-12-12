@@ -498,7 +498,7 @@ test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verif
   }));
   const data = cli.initSessionData({ project: dir, mode: 'yolo' });
   const agent = new AgentSession(data, {
-    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }),
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, denyCommands: 'echo denied-fixture' }),
     getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}),
   });
   try {
@@ -511,6 +511,10 @@ test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verif
     const failTask = { id: 't2', acceptance: 'node -e "process.exit(1)"' };
     const failRes = await agent.runTaskAcceptance(failTask, ctx, { editedFiles: new Set() });
     assert.equal(failRes.passed, false);
+
+    const denied = await agent.runTaskAcceptance({ id: 'deny-check', acceptance: 'echo denied-fixture' }, ctx, { editedFiles: new Set() });
+    assert.equal(denied.passed, false);
+    assert.match(denied.output, /deny rule/);
 
     const verifyTask = { id: 'verify-plan', acceptance: 'npm test' };
     const verifyRes = await agent.runTaskAcceptance(verifyTask, ctx, { editedFiles: new Set() });
@@ -555,8 +559,11 @@ test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecut
   let activeWorkers = 0;
   let maxConcurrentWorkers = 0;
   let leadTurn = 0;
-  providers.callModel = async ({ system, tools }) => {
+  const histories = new Map();
+  providers.callModel = async ({ system, messages }) => {
     if (String(system).includes('You are an edit sub-agent')) {
+      const taskId = messages.at(-1).content[0].text.match(/# Planned Task: (\w+)/)?.[1];
+      histories.set(taskId, messages.slice(0, -1).map((message) => message.content[0].text));
       activeWorkers++;
       if (activeWorkers > maxConcurrentWorkers) maxConcurrentWorkers = activeWorkers;
       await new Promise((r) => setTimeout(r, 40));
@@ -597,6 +604,10 @@ test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecut
     await agent.send('Run parallel plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
     assert.ok(maxConcurrentWorkers >= 2, `Expected >= 2 concurrent workers, got ${maxConcurrentWorkers}`);
     assert.ok(data.todos.every((t) => t.status === 'completed'), 'All DAG tasks should complete');
+    assert.deepEqual(histories.get('t1'), []);
+    assert.deepEqual(histories.get('t2'), []);
+    assert.deepEqual(histories.get('t3')?.filter((line) => line.startsWith('Plan step')), ['Plan step t1: Build A', 'Plan step t2: Build B']);
+    assert.equal(histories.get('t3')?.filter((line) => line.includes('acceptance check passed')).length, 2);
   } finally {
     await agent.dispose();
     providers.callModel = originalCall;
@@ -792,20 +803,27 @@ test('Fix 3: 40-step fallback with verification reserves a slot for verify-plan 
   }
 });
 
-test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG scheduler on Proceed turn', async () => {
+test('an approved plan runs after confirmation, and task progress does not invalidate approval', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-spec-sched-'));
   const originalCall = providers.callModel;
   let workerCalls = 0;
   providers.callModel = async ({ system }) => {
     if (String(system).includes('You are an edit sub-agent')) {
       workerCalls++;
+      if (workerCalls === 1) return { content: [{ type: 'tool_use', name: 'write_file', id: 'write-approved', input: { path: 'a.js', content: 'module.exports = true;\n' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
       return { content: [{ type: 'text', text: 'Done.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
     }
     return { content: [{ type: 'text', text: 'Approved plan executed.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
   };
   const data = cli.initSessionData({ project: dir, mode: 'plan' });
+  const approvals = [];
   const agent = new AgentSession(data, {
-    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, specFirst: true }),
+    send: (_id, type, payload) => {
+      if (type !== 'permission') return;
+      approvals.push(payload.kind);
+      setImmediate(() => agent.respond(payload.reqId, 'allow'));
+    },
+    save: () => {}, getSettings: () => ({ autoVerify: false, specFirst: true }),
     getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
   });
   try {
@@ -820,16 +838,16 @@ test('Fix 5: approved Spec-First / Plan-Mode structured plan drives DAG schedule
     };
     data.todos = data.plan.tasks.map((t) => ({ ...t }));
     data.specApproved = { updated: data.plan.updated };
-    data.specApprovedHash = require('node:crypto').createHash('sha256').update(JSON.stringify({
-      goal: data.plan.goal, architecture: '', files: [], steps: [], verification: '', tasks: data.plan.tasks,
-    })).digest('hex');
+    data.specApprovedHash = require('../src/main/agent').planHash(data.plan);
     data.mode = 'code';
     await agent.send('What did the previous check find?', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
     assert.equal(workerCalls, 0, 'a new question must not start saved plan workers');
     assert.equal(data.todos[0].status, 'pending');
-    await agent.send('Proceed with the approved plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
-    assert.equal(workerCalls, 1);
+    await agent.send('Go ahead', { model: 'claude-haiku-5-5', effort: 'low', mode: 'code' });
+    assert.equal(workerCalls, 2);
+    assert.deepEqual(approvals, ['shell']);
     assert.equal(data.todos[0].status, 'completed');
+    assert.match(fs.readFileSync(path.join(dir, 'a.js'), 'utf8'), /module.exports = true/);
   } finally {
     await agent.dispose();
     providers.callModel = originalCall;

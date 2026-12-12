@@ -155,16 +155,22 @@ function recordCanaryWatch(rootDir, { proposalId, fingerprint, filesChanged }) {
   fs.mkdirSync(path.dirname(canaryFile), { recursive: true });
   const list = fs.existsSync(canaryFile) ? JSON.parse(fs.readFileSync(canaryFile, 'utf8')) : [];
   list.push({ proposalId, fingerprint, filesChanged: filesChanged || [], appliedAt: Date.now(), windowMs: 20 * 60 * 1000 });
-  fs.writeFileSync(canaryFile, JSON.stringify(list.slice(-20), null, 2), 'utf8');
+  require('./reliability').atomicWriteFile(canaryFile, JSON.stringify(list.slice(-20), null, 2));
 }
 
-function checkCanaryRegression(rootDir, activeFingerprints = []) {
+function checkCanaryRegression(rootDir, activeFingerprints = [], { consume = false } = {}) {
   const canaryFile = path.join(rootDir, '.bit', 'canary.json');
   if (!fs.existsSync(canaryFile)) return [];
   const now = Date.now();
   const list = JSON.parse(fs.readFileSync(canaryFile, 'utf8'));
   const fpSet = new Set(activeFingerprints);
-  return list.filter((c) => (now - c.appliedAt) <= (c.windowMs || 1_200_000) && fpSet.has(c.fingerprint));
+  const active = list.filter((c) => now >= c.appliedAt && (now - c.appliedAt) <= (c.windowMs || 1_200_000));
+  const matched = active.filter((c) => fpSet.has(c.fingerprint));
+  if (consume && (matched.length || active.length !== list.length)) {
+    const matchedSet = new Set(matched);
+    require('./reliability').atomicWriteFile(canaryFile, JSON.stringify(active.filter((canary) => !matchedSet.has(canary)), null, 2));
+  }
+  return matched;
 }
 
 /**

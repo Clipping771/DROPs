@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { loadConfig } = require('./config');
 const { checkKillSwitch } = require('./killswitch');
 const { atomicWriteFile } = require('./reliability');
+const { withCapturedStdio } = require('./subprocess');
 
 const idFormat = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const dbFormat = /^[A-Za-z0-9_]{1,63}$/;
@@ -49,10 +50,10 @@ function target(engine, role) {
 }
 
 function invoke(program, args, config, input = null, output = null) {
-  const result = spawnSync(program, [...config.options, ...args], {
+  const result = withCapturedStdio((stdio) => spawnSync(program, [...config.options, ...args], {
     env: config.env, windowsHide: true, timeout: 120_000, maxBuffer: 128 * 1024,
-    encoding: 'utf8', stdio: [input ?? 'ignore', output ?? 'pipe', 'ignore'],
-  });
+    encoding: 'utf8', stdio,
+  }), [input ?? 'ignore', output ?? 'pipe', 'ignore']);
   if (result.error || result.status !== 0) throw new Error(`${program} did not complete successfully.`);
   return String(result.stdout ?? '').trim();
 }

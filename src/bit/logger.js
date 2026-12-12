@@ -47,7 +47,7 @@ function tailLines(file, limit) {
  * @returns {import('./types').AuditRecord}
  */
 function createAuditRecord({ event, actor = 'system', proposalId = null, policyClass = null, traceId = null, details = {} }) {
-  return scrubValue({
+  return {
     timestamp: new Date().toISOString(),
     event,
     actor,
@@ -55,7 +55,7 @@ function createAuditRecord({ event, actor = 'system', proposalId = null, policyC
     policyClass,
     ...(traceId ? { traceId } : {}),
     details,
-  });
+  };
 }
 
 /**

@@ -50,10 +50,12 @@ function sourceFingerprint(root, ignoredFile = null) {
   } catch { return null; }
 }
 
-const verifiedCount = (reqs) => (reqs || []).filter((r) => r.status === 'verified').length;
+const hasPassingEvidence = (req) => req.status === 'verified'
+  || (req.status === 'unverified' && !req.qa && req.evidence?.passed);
+const verifiedCount = (reqs) => (reqs || []).filter(hasPassingEvidence).length;
 
 function evidenceNudgeAllowed(run, reqs) {
-  if (!(reqs || []).some((r) => r.status !== 'verified')) return false;
+  if (!(reqs || []).some((r) => !hasPassingEvidence(r))) return false;
   if ((run.evidenceTotalNudges || 0) >= 8) return false;
   // A nudge that led to a new verified requirement resets the count of fruitless nudges.
   if (run.evidenceNudges && verifiedCount(reqs) > (run.evidenceVerifiedAtNudge ?? -1)) run.evidenceNudges = 0;
@@ -80,10 +82,22 @@ function specFacts(doc) {
   return { accounts, routes, testIds, base: `http://localhost:${port}` };
 }
 
+const demoPasswordRef = (email) => `DROPS_DEMO_PASSWORD_${crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12)}`;
+const isDemoAccount = (email) => /@(?:example|test|local|localhost)$|\.(?:test|example|local)$/i.test(email);
+
+function redactSpecPasswords(text, facts = specFacts(text)) {
+  for (const { email, password } of facts.accounts) {
+    const literal = password.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = String(text).replace(new RegExp(`(?<![\\w])${literal}(?![\\w])`, 'g'),
+      isDemoAccount(email) ? demoPasswordRef(email) : '[redacted]');
+  }
+  return String(text);
+}
+
 function factsText(f) {
   return [
     `Base URL: ${f.base}`,
-    `Demo accounts named in the specification: ${f.accounts.length ? f.accounts.map((a) => `${a.email}${a.password ? ` / ${/@(?:example|test|local|localhost)\b|\.(?:test|example|local)$/i.test(a.email) ? a.password : '[redacted]'}` : ''}`).join('; ') : 'none (sign up a new account where one is needed)'}`,
+    `Demo accounts named in the specification: ${f.accounts.length ? f.accounts.map((a) => `${a.email} / ${isDemoAccount(a.email) ? demoPasswordRef(a.email) : '[redacted]'}`).join('; ') : 'none (sign up a new account where one is needed)'}`,
     `Routes named: ${f.routes.join(', ') || 'none'}`,
     `Test ids named: ${f.testIds.join(', ') || 'none (use labels and visible text)'}`,
   ].join('\n');
@@ -103,8 +117,8 @@ function specRequirements(root, task) {
   for (const n of names) {
     let doc;
     try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
-    const fr = [...doc.matchAll(/^\|\s*(FR-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    if (fr.length >= 4) return Object.assign(fr, { doc });
+    const fr = [...redactSpecPasswords(doc).matchAll(/^\|\s*(FR-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
+    if (fr.length >= 4) return Object.assign(fr, { doc, docName: n });
   }
   return [];
 }
@@ -144,6 +158,7 @@ function specPlanNote(root, task) {
   for (const n of names) {
     let doc;
     try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
+    doc = redactSpecPasswords(doc);
     const reqs = [...doc.matchAll(/^\|\s*((?:FR|NFR)-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
     const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
     const fr = reqs.filter((r) => r.id.startsWith('FR'));
@@ -180,7 +195,7 @@ function admitsUnfinished(text) {
 }
 
 /** Tracks checks by scope and command, and preserves an observed failure until it is rechecked. */
-function recordVerification(data, run, { command, scope = '.', passed, output = '' }) {
+function recordVerification(data, run, { command, scope = '.', passed, output = '', toolId = undefined }) {
   const display = scope === '.' ? command.trim() : `${scope}: ${command.trim()}`;
   const normalized = command.trim().replace(/^npm test$/, 'npm run test');
   const key = JSON.stringify([scope, normalized]);
@@ -190,7 +205,8 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
     || String(output).trim().split(/\r?\n/).at(-1) || 'verification failed';
   const failure = passed ? null : detail.trim().slice(0, 240);
   const recovered = passed && previous?.failure ? previous.failure : previous?.recovered;
-  const next = [...checks.filter((check) => check.key !== key), { key, display, failure, recovered }];
+  const recoveredToolId = passed && previous?.failure ? previous.toolId : previous?.recoveredToolId;
+  const next = [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now() }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
   const oldIssues = (data.unresolvedIssues || []).filter((issue) => !checks.some((check) =>
@@ -328,51 +344,60 @@ function keepUserFollowUps(previous, todos) {
 }
 
 /** Builds a structured execution ledger (todos, modified files, open requirements, decisions) for compaction handoffs. */
-function buildExecutionLedger(data = {}) {
-  const lines = [];
+function executionLedgerSections(data = {}) {
+  const sections = {};
+  const add = (name, text) => { sections[name] = text; };
   if (data.todos?.length) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
-    lines.push(`Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}, failed=${counts.failed}):\n`
+    add('task plan', `Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}, failed=${counts.failed}):\n`
       + data.todos.map((t) => `- [${t.status}] ${t.id ? `${t.id} · ` : ''}${t.content}${t.blocker ? ` (blocked: ${t.blocker})` : ''}`
         + (t.dependsOn?.length ? ` (depends on ${t.dependsOn.join(', ')})` : '')
         + (t.acceptance ? ` (verify with ${t.acceptance})` : '')
         + (t.evidence ? ` (evidence: ${String(t.evidence).slice(0, 120)})` : '')).join('\n'));
   }
   const changed = Object.keys(data.changes || {});
-  if (changed.length) lines.push('Files modified in this session: ' + changed.join(', '));
+  if (changed.length) add('modified files', 'Files modified in this session: ' + changed.join(', '));
   const openReqs = (data.requirements || []).filter((r) => r.status !== 'verified');
-  if (openReqs.length) lines.push(`Requirements not verified yet (${openReqs.length} of ${data.requirements.length}): ${openReqs.slice(0, 30).map((r) => r.id).join(', ')}`);
+  if (openReqs.length) add('unverified requirements', `Requirements not verified yet (${openReqs.length} of ${data.requirements.length}): ${openReqs.slice(0, 30).map((r) => r.id).join(', ')}`);
   if (data.decisions?.length) {
-    lines.push('Key implementation decisions:\n' + data.decisions.slice(-15).map((d) => `- ${d}`).join('\n'));
+    add('implementation decisions', 'Key implementation decisions:\n' + data.decisions.slice(-15).map((d) => `- ${d}`).join('\n'));
   }
   if (data.unresolvedIssues?.length) {
-    lines.push('Unresolved issues:\n' + data.unresolvedIssues.slice(-10).map((u) => `- ${u}`).join('\n'));
+    add('unresolved issues', 'Unresolved issues:\n' + data.unresolvedIssues.slice(-10).map((u) => `- ${u}`).join('\n'));
   }
   const recovered = (data.verificationChecks || []).filter((check) => !check.failure && check.recovered).slice(-5);
-  if (recovered.length) lines.push('Checks that passed on re-run:\n' + recovered.map((check) =>
+  if (recovered.length) add('recovered checks', 'Checks that passed on re-run:\n' + recovered.map((check) =>
     `- ${check.display} previously failed with: ${check.recovered}`).join('\n'));
   if (data.plan?.tasks?.length && !data.todos?.length) {
     const ready = plannedTodos(data.plan.tasks) || [];
-    lines.push('Implementation task graph:\n' + data.plan.tasks.map((t) =>
+    add('task graph', 'Implementation task graph:\n' + data.plan.tasks.map((t) =>
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
-    if (ready.length) lines.push('Ready tasks: ' + ready.join(', '));
+    if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));
   }
-  if (data.plan?.goal) lines.push(`A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
+  if (data.plan?.goal) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
   if (Array.isArray(data.gateDecisions) && data.gateDecisions.length) {
-    lines.push('Cross-model gate decisions:\n' + data.gateDecisions.slice(-5).map((g) =>
+    add('gate decisions', 'Cross-model gate decisions:\n' + data.gateDecisions.slice(-2).map((g) =>
       `- worker=${g.workerModel} (${g.workerFamily}), critic=${g.criticModel || 'none'} (${g.criticFamily || 'none'}), mode=${g.mode}, verdict=${g.verdict}`
       + (g.remaining?.length ? `, remaining=[${g.remaining.join('; ')}]` : '')).join('\n'));
   }
-  return lines;
+  return sections;
+}
+
+function buildExecutionLedger(data = {}) {
+  return Object.values(executionLedgerSections(data));
 }
 
 module.exports = {
   unprovenClaimNote,
   sourceFingerprint,
   verifiedCount,
+  hasPassingEvidence,
   evidenceNudgeAllowed,
   specFacts,
+  redactSpecPasswords,
+  demoPasswordRef,
+  isDemoAccount,
   factsText,
   appDown,
   specRequirements,
@@ -381,6 +406,7 @@ module.exports = {
   specPlanNote,
   admitsUnfinished,
   buildExecutionLedger,
+  executionLedgerSections,
   keepUserFollowUps,
   plannedTodos,
   decomposePlan,

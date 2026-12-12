@@ -9,6 +9,7 @@ const { createAuditRecord, appendAudit } = require('./logger');
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const EXPIRED_RETENTION_MS = 30 * TWENTY_FOUR_HOURS_MS;
 
 /**
  * Format a proposal for the user approval surface (never hides policyClass or test result).
@@ -83,6 +84,17 @@ function expireStaleProposals(proposalsDir, auditPath, nowMs = Date.now()) {
   const proposals = loadProposals(proposalsDir);
   const expired = [];
   for (const p of proposals) {
+    if (p.status === 'expired' && nowMs - Date.parse(p.createdAt) >= EXPIRED_RETENTION_MS
+      && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(p.proposalId)) {
+      const file = path.join(proposalsDir, `${p.proposalId}.json`);
+      try {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || nowMs - stat.mtimeMs < EXPIRED_RETENTION_MS) continue;
+        const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (current.status === 'expired' && current.proposalId === p.proposalId) fs.unlinkSync(file);
+      } catch (err) { if (err.code !== 'ENOENT') throw err; }
+      continue;
+    }
     if (p.status !== 'pending' && p.status !== 'snoozed') continue;
     if (nowMs - Date.parse(p.createdAt) >= SEVEN_DAYS_MS) {
       p.status = 'expired';

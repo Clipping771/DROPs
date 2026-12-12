@@ -15,15 +15,20 @@ const { detectVerifyProfile } = require('./verifier');
  */
 function atomicWriteFile(filePath, content) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  const fd = fs.openSync(tmp, 'w');
+  const tmp = `${filePath}.tmp.${process.pid}.${crypto.randomUUID()}`;
+  const fd = fs.openSync(tmp, 'wx', 0o600);
   try {
-    fs.writeFileSync(fd, content, 'utf8');
-    try { fs.fsyncSync(fd); } catch { /* ignore on unsupported fs */ }
-  } finally {
-    fs.closeSync(fd);
+    try {
+      fs.writeFileSync(fd, content, 'utf8');
+      try { fs.fsyncSync(fd); } catch { /* ignore on unsupported fs */ }
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, filePath);
+  } catch (error) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the original write error */ }
+    throw error;
   }
-  fs.renameSync(tmp, filePath);
 }
 
 /**
@@ -61,41 +66,6 @@ function readIncompleteJournals(journalPath) {
   return [...active.values()];
 }
 
-/**
- * Per-phase watchdog timeout wrapper.
- * @template T
- * @param {string} label
- * @param {number} timeoutMs
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-function withWatchdog(label, timeoutMs, fn) {
-  const ms = Math.max(100, Number(timeoutMs || 60_000));
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`Watchdog timeout (${ms}ms) in phase "${label}"`));
-    }, ms);
-    timer.unref?.();
-    Promise.resolve()
-      .then(fn)
-      .then((val) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      });
-  });
-}
-
 function computeBitHashes(rootDir) {
   /** @type {Record<string, string>} */
   const hashes = {};
@@ -104,7 +74,8 @@ function computeBitHashes(rootDir) {
     hashes['bit.config.json'] = crypto.createHash('sha256').update(fs.readFileSync(cfgPath)).digest('hex');
   }
   const bitDir = path.join(rootDir, 'src', 'bit');
-  if (fs.existsSync(bitDir)) {
+  if (fs.lstatSync(path.dirname(bitDir), { throwIfNoEntry: false })?.isDirectory()
+      && fs.lstatSync(bitDir, { throwIfNoEntry: false })?.isDirectory()) {
     const walk = (dir) => {
       for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
         const abs = path.join(dir, ent.name);
@@ -127,7 +98,7 @@ function snapshotBitIntegrity(rootDir) {
   return integrityPath;
 }
 
-function verifyBitIntegrity(rootDir) {
+function verifyBitIntegrity(rootDir, { checkConfig = true } = {}) {
   const integrityPath = path.join(rootDir, '.bit', 'integrity.json');
   if (!fs.existsSync(integrityPath)) {
     snapshotBitIntegrity(rootDir);
@@ -135,12 +106,11 @@ function verifyBitIntegrity(rootDir) {
   }
   try {
     const saved = JSON.parse(fs.readFileSync(integrityPath, 'utf8'));
-    const expected = saved?.hashes || {};
+    const expected = saved?.hashes;
+    if (!expected || typeof expected !== 'object' || Array.isArray(expected)) throw new Error('Invalid integrity manifest');
     const actual = computeBitHashes(rootDir);
-    const tampered = [];
-    for (const [k, v] of Object.entries(expected)) {
-      if (actual[k] !== v) tampered.push(k);
-    }
+    const tampered = [...new Set([...Object.keys(expected), ...Object.keys(actual)])]
+      .filter((file) => (checkConfig || file !== 'bit.config.json') && actual[file] !== expected[file]);
     return { ok: tampered.length === 0, initialized: false, tampered };
   } catch {
     return { ok: false, initialized: false, tampered: ['integrity.json'] };
@@ -151,6 +121,36 @@ function recordUsage(memory, { tokens = 0, costUsd = 0 } = {}) {
   if (!memory || !memory.daily) return;
   memory.daily.tokensUsed = (memory.daily.tokensUsed || 0) + Math.max(0, Number(tokens) || 0);
   memory.daily.costUsd = Math.round(((memory.daily.costUsd || 0) + Math.max(0, Number(costUsd) || 0)) * 10000) / 10000;
+}
+
+function repairAllowance(config, memory) {
+  const budget = config.budget || {};
+  const tokensPerDay = budget.maxTokensPerDay ?? 50_000;
+  const costPerDay = budget.maxCostPerDayUsd ?? 1;
+  const repairSlots = Math.max(1, Math.ceil(budget.maxFixesPerDay ?? 3));
+  const remainingTokens = Math.max(0, Math.floor(tokensPerDay - (memory.daily.tokensUsed || 0)));
+  const remainingCost = Math.max(0, costPerDay - (memory.daily.costUsd || 0));
+  return {
+    maxTokens: Math.min(remainingTokens, Math.ceil(tokensPerDay / repairSlots)),
+    maxCostUsd: Math.min(remainingCost, Math.ceil(costPerDay * 10000 / repairSlots) / 10000),
+  };
+}
+
+function repairUsage(usage, maxTokens, maxCostUsd) {
+  // A run that never attempted a provider request cannot have consumed model quota.
+  if (usage?.requestsStarted === 0 && !usage.requests) {
+    return { tokens: 0, costUsd: 0, tokensEstimated: false, costEstimated: false };
+  }
+  const reportedTokens = ['input', 'output', 'cacheRead', 'cacheWrite']
+    .reduce((sum, field) => sum + Math.max(0, Number(usage?.[field]) || 0), 0);
+  const incomplete = Number(usage?.requestsStarted) > (Number(usage?.requests) || 0) || Number(usage?.unmeteredRequests) > 0;
+  const priced = !incomplete && !usage?.costUnknown && Number.isFinite(usage?.cost) && (reportedTokens > 0 || usage.cost > 0);
+  return {
+    tokens: !incomplete && reportedTokens ? reportedTokens : Math.max(reportedTokens, maxTokens),
+    costUsd: priced ? usage.cost : Math.max(Number(usage?.cost) || 0, maxCostUsd),
+    tokensEstimated: incomplete || !reportedTokens,
+    costEstimated: !priced,
+  };
 }
 
 function runBitDoctor(rootDir = process.cwd()) {
@@ -183,9 +183,10 @@ module.exports = {
   atomicWriteFile,
   appendJournal,
   readIncompleteJournals,
-  withWatchdog,
   snapshotBitIntegrity,
   verifyBitIntegrity,
   recordUsage,
+  repairAllowance,
+  repairUsage,
   runBitDoctor,
 };

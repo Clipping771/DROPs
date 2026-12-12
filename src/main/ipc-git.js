@@ -40,8 +40,8 @@ function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, re
     try {
       const diff = await git.diffText(projectRoot(root));
       if (!diff.trim()) return { error: 'No changes to describe.' };
-      const text = await providers.complete({
-        model: useModel, deps,
+      const text = await providers.completeEconomy({
+        model: useModel, deps, activity: 'Commit message',
         system: 'You write git commit messages. Output ONLY the message: a concise imperative subject line (max 72 chars), a blank line, then 1-5 short bullet points explaining what changed and why. No code fences.',
         prompt: `Write a commit message for this diff:\n\n${diff}`,
       });

@@ -57,6 +57,7 @@ before(async () => {
       ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
   });
   win = await app.firstWindow();
+  await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
   await fitDesktop();
@@ -211,10 +212,13 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.click('#moreMenuBtn');
   await win.click('#inspToggle');
   await win.waitForSelector('#inspTabs', { state: 'visible' });
-  for (const tab of ['tasks', 'problems', 'usage', 'plan']) {
+  for (const tab of ['tasks', 'problems', 'activity', 'proof', 'usage', 'plan']) {
     await win.click(`#inspTabs button[data-tab="${tab}"]`);
     assert.equal(await win.getAttribute(`#inspTabs button[data-tab="${tab}"]`, 'aria-selected'), 'true');
     assert.equal(await win.locator(`#inspTabs button[data-tab="${tab}"] > span`).first().isVisible(), true);
+    if (tab === 'proof') {
+      await win.locator('#proofBody').getByText(/No requirements checked/).waitFor();
+    }
   }
   const details = win.getByRole('complementary', { name: 'Session details' });
   const grip = details.getByRole('separator', { name: 'Resize session details' });
@@ -391,10 +395,14 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.equal(await table.locator('td').last().evaluate((cell) => getComputedStyle(cell).textAlign), 'right');
     assert.match(await formatted.locator('pre > code').textContent(), /console\.log/);
     const activityNote = win.locator('#threads .step-note').filter({ hasText: 'read the file first' });
+    assert.equal(await win.getAttribute('html', 'data-chat-activity'), 'inspector');
     assert.equal(await activityNote.count(), 1);
-    assert.equal(await activityNote.isVisible(), false);
-    await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]/button').click();
     await activityNote.waitFor({ state: 'visible' });
+    await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]//div[contains(concat(" ",normalize-space(@class)," ")," tool ")]').waitFor({ state: 'hidden' });
+    await win.locator('#threads .done-chips-row').getByRole('button', { name: 'Activity', exact: true }).click();
+    await win.locator('#activityBody').getByText(/hello\.txt/).waitFor();
+    await win.keyboard.press('Escape');
+    await win.locator('#inspector').waitFor({ state: 'hidden' });
     const copy = win.locator('#threads [title="Copy response"]').last();
     await copy.click();
     await copy.getByText('Copied').waitFor();
@@ -414,7 +422,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     }, sid);
     await formatted.getByRole('heading', { name: 'Details' }).waitFor();
     assert.equal(await activityNote.count(), 1);
-    assert.equal(await activityNote.isVisible(), false);
+    await activityNote.waitFor({ state: 'visible' });
     assert.equal(await win.textContent('#sessionTitle'), 'What is in hello.txt?');
     assert.match(await win.textContent('#sessionList .row.session.on .tt'), /What is in hello\.txt\?/);
     const title = await win.evaluate(async () => (await window.drops.loadSession(S.current)).title);
@@ -473,11 +481,96 @@ test('a web tool and its final answer can share a model response without hiding 
   const narration = win.locator('.thread:not([hidden]) .step-note').getByText(notes, { exact: true });
   await final.waitFor();
   assert.equal(await narration.count(), 1);
-  assert.equal(await narration.isVisible(), false);
+  await narration.waitFor({ state: 'visible' });
   await win.evaluate(() => renderHistory(currentView()));
   await final.waitFor();
   assert.equal(await narration.count(), 1);
-  assert.equal(await narration.isVisible(), false);
+  await narration.waitFor({ state: 'visible' });
+});
+
+test('unresolved verification survives reopening a session and clears after a passing recheck', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'verification-status-'));
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node --test verify.cjs' } }));
+  fs.writeFileSync(path.join(project, 'verify.cjs'),
+    "require('node:test')('fixture', () => require('node:assert').ok(require('node:fs').existsSync('ready.txt'), 'Missing fixture'));");
+  let calls = 0;
+  const server = require('node:http').createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest' }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      const message = ++calls % 2
+        ? { role: 'assistant', tool_calls: [{ function: { name: 'verify_build', arguments: { stages: ['test'] } } }] }
+        : { role: 'assistant', content: 'Check complete.' };
+      res.end(JSON.stringify({ message, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const session = await win.evaluate(async ({ url, project }) => {
+      await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [project], autoVerify: false, completionAudit: false, uiCheck: false });
+      await setProject(project); await reloadModels(); await newSession();
+      document.querySelector('#modelSel').value = 'ollama:fake:latest';
+      setMode('yolo');
+      syncPills();
+      return S.current;
+    }, { url: `http://127.0.0.1:${server.address().port}`, project });
+    const check = async (prompt) => {
+      await win.fill('#input', prompt);
+      await win.keyboard.press('Enter');
+      await win.waitForFunction(() => !document.querySelector('#composer').classList.contains('is-busy') &&
+        /Check complete\./.test(document.querySelector('.thread:not([hidden])')?.textContent || ''),
+      null, { timeout: 20000 });
+    };
+    await check('Run the tests');
+    const strip = win.locator('#verificationStatus');
+    await strip.getByText('1 unresolved', { exact: true }).waitFor();
+    assert.match(await win.locator('#verificationAnnouncement').textContent(), /1 unresolved verification issue/);
+    await win.evaluate(() => Panels.switchTab('problems'));
+    await win.locator('#problemsBody .prob-evidence').getByText('Test failure', { exact: true }).waitFor({ state: 'attached' });
+    const failedCard = win.locator('.thread:not([hidden]) .tool[data-name="verify_build"]').last();
+    await failedCard.locator('xpath=ancestor::div[contains(@class,"step-group")]').evaluate((group) => group._g.open(true));
+    const toggle = failedCard.locator('button.tool-verb');
+    const expanded = await toggle.getAttribute('aria-expanded');
+    await toggle.focus();
+    await win.keyboard.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), expanded === 'true' ? 'false' : 'true');
+    await win.evaluate(() => Panels.switchTab('activity'));
+    const activity = win.locator('#activityBody');
+    const failed = activity.getByText(/^Failed · \d+(\.\d+)?(?:ms|s)$/);
+    await failed.waitFor({ state: 'attached' });
+    await win.evaluate(() => applyAppearance({ ...S.settings, chatActivity: 'inspector' }));
+    await failedCard.locator('xpath=ancestor::div[contains(@class,"step-group")]').evaluate((group) => group._g.open(false));
+    await failedCard.waitFor({ state: 'hidden' });
+    await activity.locator('button.activity-step-label').first().evaluate((button) => button.click());
+    await failedCard.waitFor({ state: 'visible' });
+    await win.evaluate(() => applyAppearance(S.settings));
+    await win.evaluate(async (id) => {
+      const view = S.views.get(id);
+      view.el.remove();
+      S.views.delete(id);
+      await openSession(id);
+      setMode('yolo');
+    }, session);
+    await strip.getByText('1 unresolved', { exact: true }).waitFor();
+    await failed.waitFor({ state: 'attached' });
+    fs.writeFileSync(path.join(project, 'ready.txt'), 'ready');
+    await check('Run the tests again');
+    await strip.waitFor({ state: 'hidden' });
+    assert.equal(await win.locator('#problemsBody .prob-evidence').getByText('Test failure', { exact: true }).count(), 0);
+    await win.locator('.step-group .steps-err').getByText('1 recovered', { exact: true }).waitFor({ state: 'attached' });
+    await activity.getByText(/^Done · \d+(\.\d+)?(?:ms|s)$/).waitFor({ state: 'attached' });
+    const chooseTurn = activity.getByRole('combobox', { name: 'Activity turn', includeHidden: true });
+    await chooseTurn.evaluate((node) => { node.value = '0'; node.dispatchEvent(new Event('change')); });
+    await activity.getByText(/^Recovered · \d+(\.\d+)?(?:ms|s)$/).waitFor({ state: 'attached' });
+    await chooseTurn.evaluate((node) => { node.value = ''; node.dispatchEvent(new Event('change')); });
+    await activity.getByText(/^Done · \d+(\.\d+)?(?:ms|s)$/).waitFor({ state: 'attached' });
+  } finally {
+    server.close();
+    await win.evaluate(() => { applyAppearance(S.settings); Panels.switchTab('plan'); });
+  }
 });
 
 test('session changes show file paths, additions and removals, and the selected file diff', async () => {
@@ -525,6 +618,10 @@ test('session changes show file paths, additions and removals, and the selected 
     await win.waitForFunction(() => document.querySelector('#threads').textContent.includes('Updated both config files.') && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     const fileBadge = win.locator('.thread:not([hidden])').getByRole('button', { name: '2 files changed', exact: true });
     const proofBadge = win.getByRole('button', { name: 'Verification passed', exact: true });
+    const outcome = win.locator('.thread:not([hidden]) .done-chips-row');
+    await outcome.getByRole('button', { name: '2 files changed', exact: true }).waitFor();
+    await outcome.getByRole('button', { name: 'Verification passed', exact: true }).waitFor();
+    assert.equal(await outcome.count(), 1);
     await proofBadge.click();
     await win.getByText('PASS test (1/1 passed)', { exact: true }).waitFor({ state: 'visible' });
     await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
@@ -626,7 +723,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.equal(await prompts.locator('span').first().evaluate((el) => getComputedStyle(el).animationName), 'composer-prompt-slide');
     await win.emulateMedia({ reducedMotion: 'reduce' });
     await prompts.waitFor({ state: 'hidden' });
-    await win.emulateMedia({ reducedMotion: null });
+    await win.emulateMedia({ reducedMotion: 'no-preference' });
     await prompts.waitFor({ state: 'visible' });
     const composerAlignment = await win.evaluate(() => {
       const wasHidden = document.body.classList.contains('stage-hidden');
@@ -649,8 +746,24 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       assert.ok(layout.gap >= 0 && layout.gap <= 8, JSON.stringify(layout));
     }
     assert.ok(Math.abs(composerAlignment[0].inset - composerAlignment[1].inset) < 1);
-    await win.locator('.thread:not([hidden]) .working .water-drop').waitFor();
-    await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor();
+    const signatureDrop = win.locator('.thread:not([hidden]) .working .water-drop');
+    await signatureDrop.waitFor();
+    await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor({ state: 'hidden' });
+    assert.deepEqual(await signatureDrop.evaluate((el) => {
+      const root = document.documentElement;
+      const original = root.dataset.theme;
+      try {
+        return ['dark', 'light'].map((theme) => {
+          root.dataset.theme = theme;
+          const body = getComputedStyle(el.querySelector('.drop-body'));
+          const ripple = getComputedStyle(el.querySelector('.drop-ripple'));
+          return [body.fill, ripple.stroke, body.animationName, ripple.animationName];
+        });
+      } finally { root.dataset.theme = original; }
+    }), [
+      ['rgb(245, 245, 247)', 'rgb(245, 245, 247)', 'dropFall', 'dropRipple'],
+      ['rgb(29, 29, 31)', 'rgb(29, 29, 31)', 'dropFall', 'dropRipple'],
+    ]);
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
@@ -1340,7 +1453,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.emulateMedia({ reducedMotion: 'reduce' });
     assert.deepEqual(await dots.evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
       ['none', 'none', 'none']);
-    await win.emulateMedia({ reducedMotion: null });
+    await win.emulateMedia({ reducedMotion: 'no-preference' });
 
     await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
       const text = el.textContent.trim();
@@ -2302,6 +2415,16 @@ test('the plan dialog stays below the title bar and proceeds with the approved t
   });
   assert.equal(await win.getByText('Internal task step2', { exact: true }).count(), 0);
   assert.equal(await win.getByText('Approval fixture complete.', { exact: true }).count(), 1);
+  await win.evaluate(() => {
+    const v = currentView();
+    onEvent({ sessionId: v.id, type: 'plan-updated', plan: {
+      goal: 'Check the fixture', tasks: [{ id: 'fixture-check', content: 'Check the fixture', status: 'blocked', blocker: 'Test server unavailable' }],
+    } });
+  });
+  await win.locator('#verificationStatus').waitFor({ state: 'visible' });
+  assert.equal(await win.locator('#verificationFirst').textContent(), 'Plan paused at Check the fixture · Test server unavailable');
+  await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'plan-updated', plan: null }));
+  await win.locator('#verificationStatus').waitFor({ state: 'hidden' });
 });
 
 test('title bar tracks the live model and the provider-reported version', async (t) => {
@@ -2337,7 +2460,10 @@ test('title bar tracks the live model and the provider-reported version', async 
   await win.fill('#input', 'Identify the live model');
   await win.keyboard.press('Enter');
   const status = win.locator('#statusRight .ui-status');
-  await status.getByText('Connecting · ollama:fake:latest', { exact: true }).waitFor();
+  await win.waitForFunction(() => {
+    const model = document.querySelector('#statusRight .ui-status');
+    return /Response · (Connecting|Waiting for model) · Requested ollama:fake:latest/.test(model?.title || '');
+  }, null, { timeout: 15000 });
   assert.match(await status.getAttribute('title'), /Requested ollama:fake:latest/);
   for (let retry = 0; !publish && retry < 100; retry++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(typeof publish, 'function', 'the provider received the request');
@@ -2645,6 +2771,43 @@ test('the renderer cannot start or write to a host terminal when native approval
   }
 });
 
+test('opening a host terminal does not authorise renderer input or a command', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'terminal-command-approval-'));
+  await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd] });
+    await setProject(cwd);
+  }, project);
+  await app.evaluate(({ dialog }) => {
+    globalThis.restoreTerminalConfirmation = dialog.showMessageBox;
+    globalThis.commandApprovals = 0;
+    dialog.showMessageBox = async (_owner, options) => {
+      if (options.message === 'Run this terminal command?') {
+        globalThis.commandApprovals++;
+        return { response: 0, checkboxChecked: false };
+      }
+      return { response: 1, checkboxChecked: false };
+    };
+  });
+  try {
+    const result = await win.evaluate(async (cwd) => {
+      const tab = await window.drops.termCreate(cwd, { start: false });
+      try {
+        const { running } = await window.drops.termStart(cwd, { id: tab.id });
+        return {
+          running,
+          rawAccepted: await window.drops.termWrite('echo fixture\n', tab.id),
+          multilineAccepted: await window.drops.termInput('echo one\necho two', tab.id),
+          lineAccepted: await window.drops.termInput('echo fixture', tab.id),
+        };
+      } finally { await window.drops.termClose(tab.id); }
+    }, project);
+    assert.deepEqual(result, { running: true, rawAccepted: false, multilineAccepted: false, lineAccepted: false });
+    assert.equal(await app.evaluate(() => globalThis.commandApprovals), 1);
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.restoreTerminalConfirmation; });
+  }
+});
+
 test('chat audit regressions preserve drafts, render streaming Markdown, and retry without rewinding', async () => {
   const project = path.join(tmp, 'proj-chat-audit-regressions');
   fs.mkdirSync(project);
@@ -2675,6 +2838,19 @@ test('chat audit regressions preserve drafts, render streaming Markdown, and ret
       paintResponse(view, host, text, true);
       await new Promise((r) => setTimeout(r, 200));
       const stable = heading === host.querySelector('h1');
+      const streaming = document.createElement('div');
+      const blocks = Array.from({ length: 40 }, (_, i) => `## Section ${i}\n\n**Summary** ${'Text '.repeat(81)}\n\n\`\`\`js\nconst value = ${i};\n\`\`\`\n\n`).join('');
+      const draft = { text: blocks, shown: blocks.length, markdownOffset: 0, markdownAnchor: null };
+      renderDraftMarkdown(streaming, draft);
+      const first = streaming.querySelector('h2');
+      const consumed = draft.markdownOffset;
+      draft.text += '[Source][reference]\n\n[reference]: https://example.com/';
+      draft.shown = draft.text.length;
+      renderDraftMarkdown(streaming, draft);
+      renderMd(streaming, draft.text, true);
+      const richMarkdown = consumed > 15_000 && first === streaming.querySelector('h2')
+        && streaming.querySelectorAll('pre > code').length === 40
+        && streaming.querySelector('a')?.href === 'https://example.com/';
       const shot = 'data:image/png;base64,aA==';
       const gallery = screenshotGalleries([{ caption: 'Before — Home', src: shot }, { caption: 'After — Home Fixed Layout', src: shot }]);
       const doc = document.createElement('div');
@@ -2693,12 +2869,12 @@ test('chat audit regressions preserve drafts, render streaming Markdown, and ret
       document.querySelector('#input').value = '';
       await addAttachedFile(new File([Uint8Array.from(pdfBytes)], 'notes.pdf', { type: 'application/pdf' }));
       const pdfAttachment = document.querySelector('#input').value.includes('Chat attachment from PDF');
-      return { heading: heading?.textContent, bold: bold?.textContent, stable, paired: !!gallery.querySelector('.is-comparison'),
+      return { heading: heading?.textContent, bold: bold?.textContent, stable, richMarkdown, paired: !!gallery.querySelector('.is-comparison'),
         links: [...doc.querySelectorAll('a')].map((a) => a.dataset.projectFile), resent,
         intactAttachment, pdfAttachment };
     } finally { host.remove(); }
   }, pdfBytes);
-  assert.deepEqual(result, { heading: 'Heading', bold: 'Bold', stable: true, paired: true,
+  assert.deepEqual(result, { heading: 'Heading', bold: 'Bold', stable: true, richMarkdown: true, paired: true,
     links: ['README', 'art.svg', 'notes.pdf'], resent: { id: before.id, text: 'Original prompt', images: 1 }, intactAttachment: true, pdfAttachment: true });
   await win.fill('#input', '');
 });

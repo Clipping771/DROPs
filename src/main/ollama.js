@@ -4,7 +4,7 @@ const os = require('os');
 const { withLiveContext } = require('./provider-context');
 const { timeoutPolicy, createStreamWatchdog, isRemote } = require('./provider-timeout');
 
-const isOllama = (model) => typeof model === 'string' && model.startsWith('ollama:');
+const { isOllama } = require('./model-ids');
 const bare = (model) => String(model || '').replace(/^ollama:/, '');
 // Ollama listens on IPv4 only, while Node resolves "localhost" to ::1 first — always use 127.0.0.1.
 const fixUrl = (u) => (u || 'http://127.0.0.1:11434').replace(/\/+$/, '').replace('//localhost', '//127.0.0.1');
@@ -61,6 +61,11 @@ const RECOMMENDED = [
   { name: 'llama3.1:8b', size: '4.9 GB', ram: 16, note: 'Solid general model' },
   { name: 'qwen3:14b', size: '9.3 GB', ram: 32, note: 'Strong, needs 32 GB RAM or a GPU' },
 ];
+
+function validPullName(name) {
+  return typeof name === 'string' && name.length <= 160 && !/\s/.test(name)
+    && /^(?:[a-z\d][a-z\d._-]*\/)*[a-z\d][a-z\d._-]*(?::[a-z\d][a-z\d._-]*)?$/i.test(name);
+}
 
 function escapeControlCharsInJsonStrings(str) {
   let out = '';
@@ -355,4 +360,4 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
 
 }
 
-module.exports = { isOllama, isCloud, listModels, streamTurn, pull, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };
+module.exports = { isOllama, isCloud, listModels, streamTurn, pull, validPullName, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };

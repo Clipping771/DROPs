@@ -8,16 +8,16 @@ const { BIT_STATES } = require('./types');
 const { loadConfig } = require('./config');
 const { checkKillSwitch } = require('./killswitch');
 const { acquireLock, releaseLock, startLockHeartbeat } = require('./waker');
-const { appendJournal, readIncompleteJournals, verifyBitIntegrity } = require('./reliability');
+const { appendJournal, readIncompleteJournals, verifyBitIntegrity, recordUsage, repairAllowance, repairUsage } = require('./reliability');
 const { collectObservations } = require('./watcher');
 const { classifyObservation } = require('./classifier');
-const { loadMemory, saveMemory, updateConfidence, compactMemory } = require('./memory-store');
+const { loadMemory, saveMemory, updateConfidence, invalidateOnEnvChange, compactMemory } = require('./memory-store');
 const { createAuditRecord, appendAudit, readAuditTail } = require('./logger');
 const { planProposal, loadProposals, saveProposal } = require('./planner');
 const { checkBudgetAndBreaker, evaluateGates } = require('./policy');
 const { runHostTests } = require('./test-runner');
 const { getTemplate, checkTemplateCaps } = require('./templates');
-const { prepareWorktreeDependencies, createWorktree, readWorktreeChangedFiles, discardWorktree, prepareRollback, executeRollback, recoverIncompleteWorktrees, isGitRepo, templatePatch, applyTemplatePatch } = require('./rollback');
+const { prepareWorktreeDependencies, createWorktree, readWorktreeChangedFiles, discardWorktree, prepareRollback, executeRollback, recoverIncompleteWorktrees, isGitRepo, git, templatePatch, stagedCandidateUnchanged, applyTemplatePatch } = require('./rollback');
 const { presentProposal, recordDecision, expireStaleProposals, buildDailySummary } = require('./approval');
 const { installBitIntoProject } = require('./installer');
 
@@ -61,7 +61,8 @@ async function wake(opts = {}) {
   const loaded = loadConfig(rootDir);
   const cfg = loaded.config;
   const dryRun = Boolean(opts.dryRun || opts.observeOnly);
-  const recordIncidents = !opts.proposalId && Boolean(cfg.maintenance || opts.observeOnly);
+  const recordIncidents = !opts.proposalId;
+  const incidentWorkflow = recordIncidents && Boolean(cfg.maintenance || opts.observeOnly);
   const auditPath = path.join(rootDir, cfg.logging?.auditPath || '.bit/logs/bit-audit.jsonl');
   const memPath = path.join(rootDir, cfg.memory?.path || '.bit/memory/bit-memory.json');
   const lockPath = path.join(rootDir, '.bit', 'bit.lock');
@@ -107,6 +108,12 @@ async function wake(opts = {}) {
     const maintenance = require('./incident-maintenance');
     const { memory, recoveredFromCorruption } = loadMemory(memPath);
     if (recoveredFromCorruption) log('memory-recovered', { details: { message: 'Corrupt memory backed up and reset' } });
+    try {
+      const environment = invalidateOnEnvChange(memPath, rootDir, memory);
+      if (environment.invalidated) log('confidence-invalidated', { details: { fixes: environment.invalidated } });
+    } catch (error) {
+      log('environment-signature-error', { details: { error: error.message } });
+    }
     log('wake', { details: { trigger: opts.trigger || 'manual', reclaimedStale: lock.reclaimedStale } });
 
     const incomplete = readIncompleteJournals(journalPath).filter((j) => j.traceId !== traceId);
@@ -167,21 +174,38 @@ async function wake(opts = {}) {
         rawLineCount: 1,
       });
     }
-    if (!observations.length && !recordIncidents && !selected?.finding) {
+    if (!observations.length && !incidentWorkflow && !selected?.finding) {
+      commitObservations();
       log('sleep', { details: { reason: 'no new observations' } });
       appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit' });
       return { state: BIT_STATES.SLEEPING, findings: [], proposals: [] };
     }
 
     // CLASSIFYING
-    const canModel = !opts.observeOnly && Boolean(opts.useModel) && (memory.daily.tokensUsed < (cfg.budget?.maxTokensPerDay ?? 50000)) && (memory.daily.costUsd < (cfg.budget?.maxCostPerDayUsd ?? 1.0));
+    const canModel = !opts.observeOnly && opts.useModel && typeof opts.modelFn === 'function';
     const findings = selected?.finding ? [selected.finding] : [];
     const logPositions = new Map();
     for (const obs of observations) {
       signal.throwIfAborted();
       const ks = checkKillSwitch(rootDir, cfg);
       if (ks.killed) { log('kill-check', { details: { reason: ks.reason } }); return { state: BIT_STATES.KILLED, findings, proposals: [] }; }
-      const f = await classifyObservation(obs, { useModel: canModel, modelFn: opts.modelFn || null });
+      const allowance = repairAllowance(cfg, memory);
+      const maxTokens = Math.min(4000, allowance.maxTokens);
+      const maxCostUsd = allowance.maxCostUsd;
+      let usage;
+      const modelFn = canModel && maxTokens > 0 && maxCostUsd > 0 ? async (text) => {
+        // If a provider fails without reporting usage, pessimistically charge the available allotment.
+        usage = repairUsage(null, maxTokens, maxCostUsd);
+        const result = await opts.modelFn(text, { maxTokens, maxCostUsd, signal });
+        usage = repairUsage(result?.usage, maxTokens, maxCostUsd);
+        return result;
+      } : null;
+      const f = await classifyObservation(obs, { useModel: Boolean(modelFn), modelFn });
+      if (usage) {
+        recordUsage(memory, usage);
+        saveMemory(memPath, memory);
+        log('classifier-model-usage', { details: usage });
+      }
       if (f) {
         findings.push(f);
         if (obs.position) logPositions.set(f, { source: obs.source, ...obs.position });
@@ -192,17 +216,29 @@ async function wake(opts = {}) {
 
     signal.throwIfAborted();
     if (recordIncidents) {
+      if (findings.length) {
+        try {
+          const { checkCanaryRegression } = require('./context-pack');
+          for (const canary of checkCanaryRegression(rootDir, findings.map((finding) => finding.fingerprint), { consume: true })) {
+            log('canary-regression', { proposalId: canary.proposalId, details: { fingerprint: canary.fingerprint } });
+          }
+        } catch (error) {
+          log('canary-error', { details: { error: error.message } });
+        }
+      }
       const incidents = await maintenance.processMaintenance({
         rootDir, cfg, findings, logPositions, commitObservations, signal, approvedBy: dryRun ? null : opts.approvedBy,
-        canRun: breaker.ok && !opts.observeOnly, retryId: opts.retryIncidentId, memory, nowMs: opts.nowMs,
+        canRun: checkBudgetAndBreaker(cfg, memory, opts.nowMs).ok && !opts.observeOnly, retryId: opts.retryIncidentId, memory, nowMs: opts.nowMs,
         saveMemory: () => saveMemory(memPath, memory),
       });
       for (const incident of incidents) {
         log('maintenance-incident', { details: { id: incident.id, status: incident.status } });
       }
-      saveMemory(memPath, memory);
-      appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit', details: { incidents: incidents.length } });
-      return { state: BIT_STATES.SLEEPING, findings, proposals: [], incidents, serviceHealth, telemetry };
+      if (incidentWorkflow) {
+        saveMemory(memPath, memory);
+        appendJournal(journalPath, { traceId, phase: 'wake', status: 'commit', details: { incidents: incidents.length } });
+        return { state: BIT_STATES.SLEEPING, findings, proposals: [], incidents, serviceHealth, telemetry };
+      }
     }
 
     if (!findings.length) {
@@ -225,7 +261,7 @@ async function wake(opts = {}) {
       }
 
       const planRes = selected ? { proposal: selected, deduplicated: true, skipped: false }
-        : await planProposal({ finding: f, rootDir, config: cfg, memory, proposalsDir, dryRun, pendingByFingerprint });
+        : await planProposal({ finding: f, rootDir, memory, proposalsDir, pendingByFingerprint });
       if (planRes.skipped) continue;
       const p = planRes.proposal;
       if (!planRes.deduplicated) memory.daily.proposalsCreated += 1;
@@ -299,7 +335,12 @@ async function wake(opts = {}) {
         }
 
         // VERIFYING
-        const patch = useGit ? templatePatch(workDir) : null;
+        let patch, tree;
+        if (useGit) {
+          git(workDir, ['--literal-pathspecs', 'add', '-A', '--', ...tr.filesChanged]);
+          tree = git(workDir, ['write-tree']);
+          patch = templatePatch(workDir);
+        }
         if (useGit && !opts.forceVerifyFail) await prepareWorktreeDependencies(rootDir, workDir);
         const testRes = opts.forceVerifyFail
           ? { ran: true, passed: 0, failed: 1, exitCode: 1, output: 'Forced verify failure' }
@@ -333,7 +374,9 @@ async function wake(opts = {}) {
           const stop = checkKillSwitch(rootDir, loadConfig(rootDir).config);
           if (stop.killed || stop.disabled) throw new Error(stop.reason);
           if (useGit) {
-            if (!patch.equals(templatePatch(workDir))) throw new Error('Tests modified the candidate patch.');
+            if (!stagedCandidateUnchanged(workDir, { baseHead: baseCommit, tree, files: tr.filesChanged })) {
+              throw new Error('Tests modified the candidate patch.');
+            }
             applyTemplatePatch(rootDir, { baseCommit, files: actualFiles, patch });
             discardWorktree(rootDir, wtDir, branchName);
           }
@@ -357,6 +400,13 @@ async function wake(opts = {}) {
         saveProposal(proposalsDir, p);
         updateConfidence(memory, { fingerprint: f.fingerprint, kind: f.kind, templateId: p.templateId, outcome: 'rollback', note: err.message, nowMs: opts.nowMs });
         log('rollback', { actor: 'system', proposalId: p.proposalId, details: { error: err.message } });
+      }
+      if (p.status === 'applied') {
+        try {
+          require('./context-pack').recordCanaryWatch(rootDir, { proposalId: p.proposalId, fingerprint: f.fingerprint, filesChanged: p.filesChanged });
+        } catch (error) {
+          log('canary-error', { proposalId: p.proposalId, details: { error: error.message } });
+        }
       }
     }
 

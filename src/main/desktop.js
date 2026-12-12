@@ -32,6 +32,7 @@ const MAX_INPUTS = 120;
 const TAKEOVER_PX = 25;
 
 const norm = (p) => String(p || '').toLowerCase().replace(/\.exe$/, '').trim();
+const blockedImageName = (name) => BLOCKED.has(norm(path.win32.basename(String(name || ''))).replace(/\.dll$/, ''));
 const isBrowser = (p) => BROWSERS.has(norm(p));
 
 function luhn(d) { let s = 0; for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } s += n; } return s % 10 === 0; }
@@ -289,7 +290,7 @@ class Desktop {
     const p = norm(win.process);
     if (this.ownPids.has(win.pid) || p === 'drops') return 'DROPs never controls its own windows.';
     if (!p) return 'DROPs cannot tell which program owns this window.';
-    if (BLOCKED.has(p)) return `${win.process} is a system or security program: DROPs never controls it. Use the shell tools for files and commands.`;
+    if (BLOCKED.has(p) || blockedImageName(win.originalName)) return `${win.process} is a system or security program: DROPs never controls it. Use the shell tools for files and commands.`;
     return null;
   }
   approvalKey(win) { return this.bindApprovalToProcess ? `${norm(win.process)}:${win.pid}` : norm(win.process); }
@@ -460,7 +461,7 @@ class Desktop {
   async open(input) {
     const app = String(input.app || '').trim();
     if (!app) throw new Stop('Say which app to open, e.g. {"action":"open","app":"notepad"}.');
-    const base = norm(path.basename(app));
+    const base = norm(path.win32.basename(app));
     if (BLOCKED.has(base)) throw new Stop(`${base} is a system or security program: DROPs never controls it.`);
     const appArgs = String(input.args || '').trim();
     if (/[\r\n\0]/.test(app + appArgs) || app.length + appArgs.length > 2000) {
@@ -468,6 +469,10 @@ class Desktop {
     }
     const approveLabel = appArgs ? `${app}\nArguments: ${appArgs}` : app;
     if (!(await this.gate.approveApp(approveLabel, isBrowser(base) ? 'This browser uses your existing sign-ins.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
+    if (path.win32.isAbsolute(app)) {
+      const image = await this.h.call('executableIdentity', { app });
+      if (blockedImageName(image?.originalName)) throw new Stop(`${base} is a system or security program: DROPs never controls it.`);
+    }
     const before = new Set((await this.windows()).map((w) => w.hwnd));
     const r = await this.h.call('launch', { app, args: appArgs });
     let found = null;

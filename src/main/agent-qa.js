@@ -2,17 +2,18 @@
 // Independent QA check authoring, adversarial checks, requirement verification, and staleness re-checks.
 const guards = require('./guards');
 const shell = require('./shell');
-const { specFacts, factsText, appDown, specRequirements, sourceFingerprint } = require('./agent-evidence');
+const { specFacts, factsText, redactSpecPasswords, demoPasswordRef, isDemoAccount, appDown, specRequirements, sourceFingerprint } = require('./agent-evidence');
 
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
+const DEMO_REFERENCE = /\bDROPS_DEMO_PASSWORD_[a-f0-9]{12}\b/g;
 
 async function writeQaChecks(session, specText, model) {
   if (!specText) return;
   const reqs = session.data.requirements;
   const system = 'You are an independent QA engineer. You have NOT seen the code and you do not trust the developer. From the specification alone, write one acceptance check per functional requirement, the way a careful user would test it. Use ONLY the routes, data-testid attributes, field labels and demo accounts the specification names, copied exactly (the list after the specification has them); never invent an email, password, route or test id. If a check needs an account and the specification names none, sign up a new account with a unique email in that check first. The app runs at the base URL given after the specification. Prefer kind "browser": steps for a real browser ({"action":"open","url":...}, {"action":"fill","target":"testid=..." or a label,"value":...}, {"action":"click","target":...}, {"action":"select",...}, {"action":"press","key":"Enter"}), ending on a page that must show the "expect" text, which only a working feature shows. When a requirement saves something (create, edit, delete, a setting), add {"action":"reload"} before the end, so the check proves the data was really stored, not only shown. Use kind "http" ({"url","method","body","expect"}) only for pure API requirements. Log in first in each check that needs an account. Reply with JSON only: [{"id":"FR-1","kind":"browser","steps":[...],"expect":"..."}, ...].';
   const facts = specFacts(specText);
-  const prompt = `Specification:\n${String(specText).slice(0, 24000)}\n\n${factsText(facts)}\n\nRequirements to cover: ${reqs.map((r) => r.id).join(', ')}`;
+  const prompt = `Specification:\n${redactSpecPasswords(specText, facts).slice(0, 24000)}\n\n${factsText(facts)}\nCopy DROPS_DEMO_PASSWORD placeholders verbatim when supplying credentials to the local app.\n\nRequirements to cover: ${reqs.map((r) => r.id).join(', ')}`;
   const res = await session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const start = text.indexOf('['), end = text.lastIndexOf(']');
@@ -29,7 +30,7 @@ async function writeQaChecks(session, specText, model) {
     r.qa = c.kind === 'browser' ? { kind: 'browser', steps: c.steps.slice(0, 25), expect: String(c.expect).slice(0, 200) } : { kind: 'http', url: c.url, method: c.method || 'GET', body: c.body, expect: String(c.expect).slice(0, 200) };
     n++;
   }
-  session.emit('notice', { message: `QA agent wrote independent checks for ${n} of ${reqs.length} requirements.` });
+  session.emit('notice', { message: `QA agent wrote spec-based checks for ${n} of ${reqs.length} requirements.` });
   await writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
   session.save();
 }
@@ -39,7 +40,7 @@ async function writeQaChecks(session, specText, model) {
 async function writeAdversarialChecks(session, specText, model, facts) {
   const reqs = session.data.requirements;
   const system = 'You are an adversarial QA engineer. You have NOT seen the code. Your job is to find where the app accepts what it must refuse. For each functional requirement whose rule can be misused, write at most two attack checks, only for rules the specification states or clearly implies: a wrong password, a logged-out visitor opening a protected page, a user opening another user\'s data, a lower role opening an admin page, empty or invalid input, a duplicate. Each attack must end on a page that proves the app refused correctly: "expect" = text that must appear (e.g. the error message the spec names), and/or "expect_url" = the path the final page must be on (e.g. "/login"), and/or "forbid" = text that must NOT appear (e.g. another user\'s record). Use ONLY accounts, routes, test ids and texts from the list after the specification. Browser steps: {"action":"open","url":...}, {"action":"fill","target":...,"value":...}, {"action":"click","target":...}, {"action":"press","key":"Enter"}. For HTTP attacks use kind "http" with "expect_status" (401, 403, 404 or 400). Reply with JSON only: [{"id":"FR-1","kind":"browser","steps":[...],"expect_url":"/login","why":"logged-out visitors are sent to log in"}, ...].';
-  const prompt = `Specification:\n${String(specText).slice(0, 24000)}\n\n${factsText(facts)}\n\nRequirements: ${reqs.map((r) => `${r.id}: ${r.text}`).join('; ')}`;
+  const prompt = `Specification:\n${redactSpecPasswords(specText, facts).slice(0, 24000)}\n\n${factsText(facts)}\nCopy DROPS_DEMO_PASSWORD placeholders verbatim when supplying credentials to the local app.\n\nRequirements: ${reqs.map((r) => `${r.id}: ${r.text}`).join('; ')}`;
   const res = await session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const start = text.indexOf('['), end = text.lastIndexOf(']');
@@ -63,10 +64,10 @@ async function writeAdversarialChecks(session, specText, model, facts) {
 }
 
 async function reviseQaCheck(session, req, dispute, model) {
-  const specText = /** @type {any} */ (specRequirements(session.data.projectDir, 'SPEC.md')).doc || '';
+  const specText = /** @type {any} */ (specRequirements(session.data.projectDir, session.data.qaSpecFile || 'SPEC.md')).doc || '';
   const facts = specFacts(specText);
   const system = 'You are the independent QA engineer who wrote this acceptance check. The developer disputes it. You have NOT seen the code and you do not trust the developer: change the check only if it contradicts the specification (an account, route, test id, label or text the specification does not name, or a wrong order of steps). Never weaken it to accept behaviour the specification does not describe. Reply with JSON only: {"decision":"keep"|"revise","reason":"...","check":{...same shape as before...}}.';
-  const prompt = `Specification:\n${String(specText).slice(0, 20000)}\n\n${factsText(facts)}\n\nRequirement ${req.id}: ${req.text}\nYour check: ${JSON.stringify(req.qa)}\nLast result: ${req.evidence?.summary || 'not run'}\nDeveloper's dispute: ${dispute}`;
+  const prompt = redactSpecPasswords(`Specification:\n${specText.slice(0, 20000)}\n\n${factsText(facts)}\n\nRequirement ${req.id}: ${req.text}\nYour check: ${JSON.stringify(req.qa)}\nLast result: ${req.evidence?.summary || 'not run'}\nDeveloper's dispute: ${dispute}`, facts);
   const res = await session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const a = text.indexOf('{'), b = text.lastIndexOf('}');
@@ -92,6 +93,8 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   const req = reqs.find((r) => r.id === String(u.input.id || '').trim());
   if (!req) return finish(`Unknown requirement "${u.input.id}". Requirements: ${reqs.map((r) => r.id).join(', ') || 'none'}.`, false);
   if (isPlanMode(session.data.mode) || isReviewMode(session.data.mode)) return finish('Checks run commands and a browser, which this read-only mode does not allow.', false);
+  if (!req.qa) await ctx.ensureQaChecks?.();
+  ctx.signal?.throwIfAborted();
   // The independent QA check (with its adversarial checks), when one exists, is the only check that can verify the requirement.
   const useQa = !!req.qa && (u.input.use_qa === true || !u.input.kind);
   const dispute = useQa ? String(u.input.dispute || '').trim() : '';
@@ -122,7 +125,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   const beforeFingerprint = sourceFingerprint(session.data.projectDir);
   const results = [];
   for (const c of checks) {
-    const r = await runOneCheck(session, c, req.id, ctx, run);
+    const r = await runOneCheck(session, c, req.id, useQa ? { ...ctx, allowSpecCredentials: true } : ctx, run);
     if (r.refused) return finish(r.refused, false);
     results.push({ ...r, label: c.label, negative: !!c.negative });
     if (!r.passed && !c.negative) break; // the main check failed: attacks add nothing yet
@@ -138,8 +141,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   }
   const passed = results.every((r) => r.passed) && results.length === checks.length;
   const first = results[0];
-  // With a QA check, the agent's own check is recorded but cannot verify the requirement.
-  req.status = passed && (useQa || !req.qa) ? 'verified' : passed ? 'unverified' : 'failed';
+  req.status = passed && useQa ? 'verified' : passed ? 'unverified' : 'failed';
   req.lastCheck = asked; // re-run as is when the code changes later (freshness)
   if (run.fingerprint && req.status === 'verified' && run.lastVerify === 'pass') run.verificationFingerprint = run.fingerprint();
   req.evidence = {
@@ -153,7 +155,9 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   session.save();
   const lines = results.map((r) => `- ${r.label}: ${r.passed ? 'passed' : 'FAILED'} (${r.check}) ${r.detail.split('\n')[0]}`);
   const failedAttack = results.find((r) => r.negative && !r.passed);
-  const note = passed && req.qa && !useQa ? ` Your own check passed, but ${req.id} has an independent QA check: run check_requirement with use_qa: true to verify it.`
+  const note = passed && !useQa ? (req.qa
+    ? ` Self-check passed. Run check_requirement with use_qa: true to verify ${req.id}.`
+    : ' Self-check passed. Independent QA evidence is pending.')
     : failedAttack ? ` The app accepted misuse it must refuse (${failedAttack.label}). Fix the app so it refuses it, then run the check again.` : '';
   const body = results.length > 1 ? `\n${lines.join('\n')}` : `: ${first.detail}`;
   // The same requirement failing again: debug it, do not guess.
@@ -174,6 +178,23 @@ async function runOneCheck(session, c, reqId, ctx, run) {
     return { refused: `${session.isSpecLocked?.() ? 'Spec-First' : mode} mode blocks running requirement checks.` };
   }
   let passed = false, detail = '', check = '';
+  let demoFacts = null;
+  const fillDemoCredentials = (value, url, json = false) => {
+    if (typeof value !== 'string' || !value.match(DEMO_REFERENCE)) return value;
+    if (!ctx.allowSpecCredentials || !session.data.qaSpecFile) throw new Error('A demo credential reference needs its original QA specification.');
+    if (!demoFacts) {
+      const spec = specRequirements(session.data.projectDir, session.data.qaSpecFile);
+      if (!spec.length) throw new Error('The demo credential specification is unavailable.');
+      demoFacts = specFacts(/** @type {any} */ (spec).doc);
+    }
+    const base = session.procs.sandbox?.mapUrl(demoFacts.base) || demoFacts.base;
+    if (!url || new URL(url).origin !== new URL(base).origin) throw new Error('Demo credentials are limited to the local app named in the specification.');
+    return value.replace(DEMO_REFERENCE, (ref) => {
+      const account = demoFacts.accounts.find(({ email }) => isDemoAccount(email) && demoPasswordRef(email) === ref);
+      if (!account) throw new Error('The demo credential is no longer available in the specification.');
+      return json ? JSON.stringify(account.password).slice(1, -1) : account.password;
+    });
+  };
   try {
     if (c.kind === 'command') {
       const cmd = String(c.command || '').trim();
@@ -183,8 +204,9 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       if (/^(echo|printf|true|exit\s+0|:|Write-(Host|Output))\b/i.test(cmd) || (!expect && !guards.isVerificationCommand(cmd, run.verify, [...(run.editedFiles || [])]))) {
         return { refused: 'That command does not exercise the requirement. Use a test (npm test -- <name>, a script that calls the code) or add `expect` text that only the working feature prints.' };
       }
-      if ((session.procs.sandbox ? shell.assessCommand(cmd, null) : shell.assessCommand(cmd, session.data.projectDir)).dangerous) return { refused: 'Refused: that command is flagged as dangerous.' };
-      if (!session.procs.sandbox && /(?:^|[\s"'=])(?:~|\.\.(?:[\\/]|$)|\/(?:etc|root|home|Users)|[A-Za-z]:[\\/])/i.test(cmd)) {
+      if (shell.assessCommand(cmd, session.data.projectDir, { sandbox: Boolean(session.procs.sandbox) }).dangerous) return { refused: 'Refused: that command is flagged as dangerous.' };
+      const variablePath = /(?:\$(?:\{(?:env:)?[\w]+\}|(?:env:)?[A-Za-z_][\w]*)|%[A-Za-z_][\w]*%)(?:["']?)[\\/]/i;
+      if (!session.procs.sandbox && (variablePath.test(cmd) || /(?:^|[\s"'=])(?:~|\.\.(?:[\\/]|$)|\/(?:etc|root|home|Users)|[A-Za-z]:[\\/])/i.test(cmd))) {
         return { refused: 'Refused: QA check command cannot reference paths outside the project.' };
       }
       const permKey = `qa-cmd:${cmd}`;
@@ -211,7 +233,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const steps = Array.isArray(c.steps) ? c.steps.slice(0, 25) : [];
       check = `${steps.length} browser step(s)`;
       if (!steps.length || (!expect && !expectUrl)) return { refused: 'kind=browser needs steps and `expect` text (or `expect_url`) that the final page must show.' };
-      const permKey = `qa-browser:${JSON.stringify(steps).slice(0, 200)}`;
+      const permKey = 'qa-browser:' + require('node:crypto').createHash('sha256').update(JSON.stringify(steps)).digest('hex');
       if (session.data?.scheduleId && !session.alwaysAllow?.has(permKey)) {
         return { refused: 'Scheduled runs cannot execute unapproved QA browser checks.' };
       }
@@ -226,19 +248,25 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       let last = null, issue = null;
       try {
         for (const st of steps) {
-          last = await /** @type {any} */ (browser).act(key, st, { mapUrl: (x) => (sb ? sb.mapUrl(x) : x), signal: ctx.signal });
+          const step = st.action === 'fill' ? { ...st, value: fillDemoCredentials(st.value, last?.url) } : st;
+          last = await /** @type {any} */ (browser).act(key, step, { mapUrl: (x) => (sb ? sb.mapUrl(x) : x), signal: ctx.signal });
           await session.emitFrame(key, `${reqId} check: ${st.action}`);
           // A refusal (401, an error message) is the expected result of an attack, not a broken app.
           if (last.issue && !c.negative) { issue = last.issue; break; }
         }
       } finally { await browser.act(key, { action: 'close' }).catch(() => {}); }
-      const text = last?.text || '';
-      const url = /URL: (\S+)/.exec(text)?.[1] || '';
+      const text = last?.visibleText || '';
+      const url = last?.url || '';
       const okText = !expect || text.includes(expect);
       let okUrl = true;
-      if (expectUrl) { try { okUrl = new URL(url).pathname.startsWith(expectUrl); } catch { okUrl = false; } }
+      if (expectUrl) {
+        try {
+          const actual = new URL(url).pathname;
+          okUrl = actual === expectUrl || (expectUrl.endsWith('/') ? actual.startsWith(expectUrl) : actual.startsWith(expectUrl + '/'));
+        } catch { okUrl = false; }
+      }
       const okForbid = !forbid || !text.includes(forbid);
-      passed = !issue && okText && okUrl && okForbid;
+      passed = Boolean(url) && !issue && okText && okUrl && okForbid;
       detail = issue ? `the browser showed a problem: ${issue}`
         : `${steps.length} step(s) ran;${expect ? ` expected text ${okText ? 'found' : 'NOT found'};` : ''}${expectUrl ? ` page ${okUrl ? 'is' : 'is NOT'} on ${expectUrl} (${url || 'no URL'});` : ''}${forbid ? ` forbidden text ${okForbid ? 'absent' : 'SHOWN'};` : ''}\n${text.slice(0, 1200)}`;
     } else if (c.kind === 'http') {
@@ -247,7 +275,9 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       check = `${(c.method || 'GET').toUpperCase()} ${c.url}`;
       const wantStatus = Number(c.expect_status) || 0;
       if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(url) || (!expect && !wantStatus)) return { refused: 'kind=http needs a local URL of the running app (http://localhost:<port>/…) and `expect` text (or `expect_status`).' };
-      const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: c.body ? { 'content-type': 'application/json' } : {}, body: c.body ? (typeof c.body === 'string' ? c.body : JSON.stringify(c.body)) : undefined, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
+      const raw = c.body ? (typeof c.body === 'string' ? c.body : JSON.stringify(c.body)) : undefined;
+      const bodyWithCredentials = fillDemoCredentials(raw, url, true);
+      const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: c.body ? { 'content-type': 'application/json' } : {}, body: bodyWithCredentials, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
       const rawBody = await res.text();
       const body = rawBody.length > 524_288 ? rawBody.slice(0, 524_288) : rawBody;
       const okText = !expect || body.includes(expect);
@@ -259,7 +289,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
   } catch (e) {
     passed = false; detail = `the check could not run: ${String(e.message || e).split('\n')[0]}`;
   }
-  return { passed, detail, check };
+  return { passed, detail: demoFacts ? redactSpecPasswords(detail, demoFacts) : detail, check };
 }
 
 /**
@@ -269,13 +299,14 @@ async function runOneCheck(session, c, reqId, ctx, run) {
 async function reverifyStale(session, ctx, run) {
   const reqs = session.data.requirements || [];
   const fp = sourceFingerprint(session.data.projectDir);
-  const stale = reqs.filter((r) => r.status === 'verified' && (!fp || r.evidence?.fingerprint !== fp));
+  const stale = reqs.filter((r) => (r.status === 'verified' || (r.status === 'unverified' && r.evidence?.passed))
+    && (!fp || r.evidence?.fingerprint !== fp));
   if (!stale.length) return 0;
   session.emit('notice', { message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
   let broken = 0;
   for (const r of stale) {
     if (ctx.signal?.aborted) break;
-    if (!r.lastCheck || r.lastCheck.kind === 'browser') {
+    if (!r.lastCheck || r.lastCheck.kind === 'browser' || r.evidence?.kind === 'browser') {
       r.status = 'stale';
       r.evidence = { ...(r.evidence || {}), passed: false, summary: 'Evidence requires a fresh check after project changes.' };
       broken++;
@@ -292,6 +323,25 @@ async function reverifyStale(session, ctx, run) {
   return broken;
 }
 
+async function checkChangedRequirements(session, ctx, run, turn) {
+  const requirements = session.data.requirements || [];
+  if (!requirements.length || !run.edited || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || session.isSpecLocked()) return;
+  const explicit = new Set(String(turn.text || '').toUpperCase().match(/\b(?:FR|NFR)-\d+\b/g) || []);
+  const edited = new Set([...run.editedFiles].map((file) => file.replace(/\\/g, '/')));
+  const affected = requirements.filter((req) => explicit.has(req.id) ||
+    req.evidence?.files?.some((file) => edited.has(file.replace(/\\/g, '/'))));
+  run.proofRequirements = new Set(affected.map((req) => req.id));
+  for (const req of affected) {
+    if (ctx.signal?.aborted) break;
+    if (!req.qa || req.evidence?.at >= turn.at) continue;
+    // Previously run visual checks are replayed only on an explicit check request.
+    if (req.evidence && (req.evidence.kind === 'browser' || req.qa.kind === 'browser')) continue;
+    if (!explicit.has(req.id) && req.qa.kind === 'browser') continue;
+    const meta = {};
+    await runCheckRequirement(session, { id: `turn-proof-${req.id}-${turn.at}`, input: { id: req.id, use_qa: true } }, meta, ctx, run);
+  }
+}
+
 module.exports = {
   writeQaChecks,
   writeAdversarialChecks,
@@ -299,4 +349,5 @@ module.exports = {
   runCheckRequirement,
   runOneCheck,
   reverifyStale,
+  checkChangedRequirements,
 };

@@ -79,6 +79,7 @@ test('searchSessions: finds matches inside saved conversation messages as well a
   const s1 = store.newSession(dir);
   s1.title = 'Unrelated title';
   s1.messages = [{ role: 'user', content: [{ type: 'text', text: 'Please configure PostgreSQL connection pooling' }] }];
+  s1.toolMeta = { verify: { name: 'verify_build', output: 'Snapshot mismatch\nTEST_API_KEY=fixture-search-secret-123456' } };
   store.saveSession(s1);
 
   const s2 = store.newSession(dir);
@@ -94,6 +95,12 @@ test('searchSessions: finds matches inside saved conversation messages as well a
   const byTitle = await store.searchSessions('redis');
   assert.equal(byTitle.length, 1);
   assert.equal(byTitle[0].id, s2.id);
+
+  const byOutput = await store.searchSessions('snapshot mismatch');
+  assert.equal(byOutput[0].id, s1.id);
+  assert.match(byOutput[0].snippet, /Snapshot mismatch/);
+  assert.doesNotMatch(byOutput[0].snippet, /fixture-search-secret/);
+  assert.equal((await store.searchSessions('fixture-search-secret')).length, 0);
 });
 
 test('save_plan: persists structured implementation plan in session and injects it into system prompt', async () => {
@@ -115,9 +122,13 @@ test('save_plan: persists structured implementation plan in session and injects 
 test('save_plan: a plan carried out (files changed, task finished) is not pinned into the next request', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-done-'));
   const { agent, data, system } = run(dir, 's-plan-done', [
-    { tool: 'save_plan', input: { goal: 'Add a greeting', files: ['hello.txt'], steps: ['Write hello.txt'], verification: 'type hello.txt' } },
+    { tool: 'save_plan', input: { goal: 'Add a greeting', files: ['hello.txt'],
+      steps: [{ id: 'greet', content: 'Write hello.txt', files: ['hello.txt'], dependsOn: [],
+        acceptance: `node -e "require('node:assert').equal(require('node:fs').readFileSync('hello.txt','utf8').trim(),'hello')"` }],
+      verification: `node -e "require('node:assert').equal(require('node:fs').readFileSync('hello.txt','utf8').trim(),'hello')"` } },
     { tool: 'write_file', input: { path: 'hello.txt', content: 'hello\n' } },
     { text: 'Done: hello.txt now says hello.' },
+    { text: 'The plan and its checks are complete.' },
     { text: 'The answer is 4.' },
   ], 'Greeting');
   try {

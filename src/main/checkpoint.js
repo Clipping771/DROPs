@@ -19,13 +19,16 @@ function checkpointFile(sessionId) {
 function loadRaw(sessionId) {
   const f = checkpointFile(sessionId);
   if (!fs.existsSync(f)) return [];
-  const data = require('./store').readJsonWithBackup(f, { version: 1, items: [] });
+  const store = require('./store');
+  store.restrictFilePermissions(f, { isDir: false });
+  if (fs.existsSync(`${f}.bak`)) store.restrictFilePermissions(`${f}.bak`, { isDir: false });
+  const data = store.readJsonWithBackup(f, { version: 1, items: [] });
   return Array.isArray(data?.items) ? data.items : [];
 }
 
 function saveRaw(sessionId, items) {
   const f = checkpointFile(sessionId);
-  require('./store').writeJson(f, { version: 1, items: items.slice(-MAX_CHECKPOINTS) }, { pretty: false, backup: true });
+  require('./store').writeJson(f, { version: 1, items: items.slice(-MAX_CHECKPOINTS) }, { pretty: false, backup: true, privateFile: true });
 }
 
 /**
@@ -40,6 +43,8 @@ function recordCheckpoint(sessionId, info) {
   const root = path.resolve(info.projectDir);
   const rel = path.relative(root, abs).replace(/\\/g, '/');
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const { isCredentialFile } = require('./tools');
+  if (isCredentialFile(rel) || (fs.existsSync(abs) && isCredentialFile(fs.realpathSync(abs)))) return null;
 
   let existed = typeof info.existed === 'boolean' ? info.existed : fs.existsSync(abs);
   let prevContent = info.prevContent !== undefined ? info.prevContent : null;

@@ -6,12 +6,14 @@
 const path = require('node:path');
 const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
 const { redact } = require('./shell');
+const providers = require('./providers');
 
 const MAX_PARALLEL_TASKS = 3;
 const MAX_REPLANS = 2;
 
-function isPlanContinuation(text) {
+function isPlanContinuation(text, approvedPlan = false) {
   const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
+  if (approvedPlan && /^(?:go ahead|do it|start|yes|শুরু করো|করে দাও)$/i.test(request)) return true;
   return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
 }
 
@@ -113,42 +115,71 @@ function buildTaskPrompt(plan, task, retryError = '') {
   return parts.join('\n\n');
 }
 
-/**
- * Executes a single planned task using runWorker (for implementation tasks) and
- * runTaskAcceptance (for acceptance/verification), retrying once on failure.
- * Note: runWorker shares the working tree with prompt-level isolation; parallel safety
- * is enforced upstream by selectExecutableBatch's disjoint-file guard.
- */
-async function executeSingleTask(session, task, { ctx, opts, run, allowedFiles = null }) {
-  let lastError = '';
+function acceptedPlanHistory(task, accepted) {
+  const dependencies = new Set(task.dependsOn || []);
+  const steps = [...accepted];
+  const direct = steps.filter((step) => dependencies.has(step.id));
+  const recent = steps.filter((step) => !dependencies.has(step.id)).slice(-3);
+  const relevant = new Set([...direct.slice(-8), ...recent]);
+  return steps.filter((step) => relevant.has(step)).flatMap((step) => {
+    const description = redact(String(step.content || '')).text.slice(0, 250);
+    const files = (step.files || []).slice(0, 8).map((file) => redact(String(file)).text).join(', ').slice(0, 400);
+    return [
+      { role: 'user', content: [{ type: 'text', text: `Plan step ${step.id}: ${description}` }] },
+      { role: 'assistant', content: [{ type: 'text', text: `[DROPs plan record] The acceptance check passed.${files ? ` Declared target files: ${files}` : ''}` }] },
+    ];
+  });
+}
+
+async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError }) {
+  ctx.signal?.throwIfAborted();
+  if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return null;
+  const workerCall = {
+    id: `plan-${task.id}-${attempt}-${Date.now()}`,
+    name: 'task',
+    input: {
+      mode: 'edit',
+      description: `${task.id}: ${String(task.content || '').slice(0, 60)}`,
+      prompt: buildTaskPrompt(session.data.plan, task, lastError),
+      ...(allowedFiles?.length ? { allowedFiles } : {}),
+    },
+  };
+  const meta = { name: 'task', input: workerCall.input, status: 'running', output: '' };
+  const economical = attempt === 0 && run.auto && (targetFilesOf(task)?.size === 1) && task.acceptance;
+  const model = economical ? providers.cheapModelFor(opts.model, session.settings?.()) : opts.model;
+  const workerOpts = economical && model !== opts.model ? { ...opts, model, effort: 'low' } : opts;
+  const workerRes = await session.runWorker(workerCall, meta, workerOpts, ctx, run, planContext);
+  return workerRes?.is_error ? String(workerRes.content || 'Worker failed') : null;
+}
+
+async function executeBatch(session, batch, { ctx, opts, run, planContext, accepted }) {
+  const results = new Map();
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (ctx.signal?.aborted) throw new Error('aborted');
-    const isVerifyOnly = task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '');
-    if (!isVerifyOnly) {
-      const workerCall = {
-        id: `plan-${task.id}-${attempt}-${Date.now()}`,
-        name: 'task',
-        input: {
-          mode: 'edit',
-          description: `${task.id}: ${String(task.content || '').slice(0, 60)}`,
-          prompt: buildTaskPrompt(session.data.plan, task, lastError),
-          ...(Array.isArray(allowedFiles) && allowedFiles.length ? { allowedFiles } : {}),
-        },
-      };
-      const meta = { name: 'task', input: workerCall.input, status: 'running', output: '' };
-      const workerRes = await session.runWorker(workerCall, meta, opts, ctx, run);
-      if (workerRes?.is_error) {
-        lastError = String(workerRes.content || 'Worker failed');
-        continue;
-      }
+    const pending = batch.filter((task) => !results.get(task)?.passed);
+    if (!pending.length) break;
+    const settled = await Promise.allSettled(pending.map(async (task) => {
+      const allowedFiles = batch.length > 1 ? [...targetFilesOf(task)] : null;
+      const taskContext = { ...planContext, history: acceptedPlanHistory(task, accepted) };
+      const lastError = results.get(task)?.error || '';
+      const error = await implementPlanTask(session, task, { ctx, opts, run, planContext: taskContext, allowedFiles, attempt, lastError });
+      return { task, error };
+    }));
+    // Acceptance commands can inspect the combined workspace and may share
+    // test/build state. Run them only after all edits in this round settle.
+    for (const result of settled) {
+      if (result.status === 'rejected') throw result.reason;
     }
-    const acc = await session.runTaskAcceptance(task, ctx, run);
-    if (acc.passed) {
-      return { passed: true, evidence: acc.output || task.evidence || 'Passed' };
+    for (const result of settled) {
+      if (result.status !== 'fulfilled') continue;
+      const { task, error } = result.value;
+      ctx.signal?.throwIfAborted();
+      const check = error ? { passed: false, output: error } : await session.runTaskAcceptance(task, ctx, run, opts);
+      results.set(task, check.passed
+        ? { passed: true, evidence: check.output || task.evidence || 'Passed' }
+        : { passed: false, error: check.output || 'Acceptance check failed' });
     }
-    lastError = acc.output || 'Acceptance check failed';
   }
-  return { passed: false, error: lastError || 'Task failed after retry' };
+  return results;
 }
 
 /**
@@ -157,9 +188,13 @@ async function executeSingleTask(session, task, { ctx, opts, run, allowedFiles =
  */
 async function drivePlanExecution(session, { ctx, opts, run }) {
   const s = session.settings?.() || {};
-  const parallelEnabled = s.parallelPlanning !== false;
+  const usesSharedHooks = String(s.afterEditCommand || '').trim()
+    || session.activeHooks?.some((hook) => ['PreToolUse', 'PostToolUse'].includes(hook.event));
+  const parallelEnabled = s.parallelPlanning !== false && !usesSharedHooks;
   const tasks = session.data?.plan?.tasks;
   if (!Array.isArray(tasks) || !tasks.length) return { status: 'completed' };
+  const planContext = { goal: session.data.plan.goal || '', repoMaps: new Map() };
+  const accepted = new Set();
 
   while (!ctx.signal?.aborted) {
     if (session.steerQueue?.length) return { status: 'steered' };
@@ -181,17 +216,21 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
     for (const t of batch) t.status = 'in_progress';
     syncPlanTasks(session, tasks);
 
-    const outcomes = await Promise.all(
-      batch.map(async (task) => {
-        const allowedFiles = batch.length > 1 ? [...(targetFilesOf(task) || [])] : null;
-        return { task, result: await executeSingleTask(session, task, { ctx, opts, run, allowedFiles }) };
-      })
-    );
+    let outcomes;
+    try {
+      outcomes = await executeBatch(session, batch, { ctx, opts, run, planContext, accepted });
+    } catch (error) {
+      for (const task of batch) task.status = 'pending';
+      syncPlanTasks(session, tasks);
+      if (ctx.signal?.aborted) return { status: 'aborted' };
+      throw error;
+    }
 
     let failedEntry = null;
-    for (const { task, result } of outcomes) {
+    for (const [task, result] of outcomes) {
       if (result.passed) {
         task.status = 'completed';
+        accepted.add(task);
         task.blocker = undefined;
         if (result.evidence) task.evidence = result.evidence;
       } else {

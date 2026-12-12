@@ -498,7 +498,12 @@ async function init() {
   $('#inspToggle').onclick = () => {
     document.body.classList.toggle('details-open');
     document.body.classList.remove('menu-open');
-    if (document.body.classList.contains('details-open')) Panels.renderPlan();
+    if (document.body.classList.contains('details-open')) {
+      Panels.renderPlan();
+      Panels.renderToolActivity();
+      Panels.renderProof();
+      $('#inspTabs [aria-selected="true"]')?.focus();
+    }
   };
   const rightPanelToggleBtn = $('#rightPanelToggleBtn');
   const syncRightPanelBtn = (hidden) => {
@@ -565,12 +570,14 @@ async function init() {
       { id: 'plan', label: 'Overview', panelId: 'planBody' },
       { id: 'tasks', label: 'Tasks', panelId: 'tasksBody' },
       { id: 'problems', label: 'Problems', panelId: 'problemsBody' },
+      { id: 'activity', label: 'Activity', panelId: 'activityBody' },
+      { id: 'proof', label: 'Proof', panelId: 'proofBody' },
       { id: 'usage', label: 'Usage', panelId: 'usageBody' },
     ],
     onChange: (tab) => Panels.switchTab(tab),
   });
   detailsTabs.setAttribute('aria-label', 'Session details tabs');
-  const detailsIcons = { plan: 'layers', tasks: 'list', problems: 'alert', usage: 'barChart' };
+  const detailsIcons = { plan: 'layers', tasks: 'list', problems: 'alert', activity: 'history', proof: 'check', usage: 'barChart' };
   detailsTabs.querySelectorAll('[data-seg]').forEach((button) => {
     const tab = button.dataset.seg;
     button.dataset.tab = tab;
@@ -633,7 +640,9 @@ async function init() {
     }
     else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
       if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
+        const focusInDetails = $('#inspector').contains(document.activeElement);
         document.body.classList.remove('menu-open', 'details-open');
+        if (focusInDetails) $('#moreMenuBtn').focus();
         return;
       }
       stopCurrentRun();

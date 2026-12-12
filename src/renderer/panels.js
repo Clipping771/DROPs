@@ -1050,8 +1050,7 @@ const Panels = (() => {
         planSec.append(h('div', 'bit-sec-h', 'Planned Work & Queue'));
         const qItems = data.queue || [];
         const inboxItems = data.inbox || [];
-        const testPlan = data.testPlan || [];
-        if (!qItems.length && !inboxItems.length && !testPlan.length) {
+        if (!qItems.length && !inboxItems.length) {
           planSec.append(h('div', 'muted', 'Nothing queued right now — monitoring browser & terminal errors live.'));
         } else {
           for (const q of qItems.slice(0, 5)) {
@@ -1064,12 +1063,20 @@ const Panels = (() => {
             r.append(h('span', '', `[Inbox] ${inb.title}`), h('span', 'bit-badge', inb.category || inb.status));
             planSec.append(r);
           }
-          for (const tp of testPlan.slice(0, 4)) {
-            const r = h('div', 'bit-row');
-            r.append(h('span', '', `[Test Plan] Add tests for ${tp.sourceFile}`), h('span', 'bit-badge', 'suggested'));
-            planSec.append(r);
-          }
         }
+        const scan = h('button', 'btn ghost sm', 'Find test gaps');
+        const suggestions = h('div');
+        scan.onclick = async () => {
+          scan.disabled = true;
+          try {
+            const testPlan = await api.bitTestPlan(project);
+            if (testPlan.length === 0) suggestions.replaceChildren(h('div', 'muted', 'No suggested test files.'));
+            else suggestions.replaceChildren(...testPlan.slice(0, 4).map((item) => h('div', 'bit-row', `Add tests for ${item.sourceFile}`)));
+          } catch (error) {
+            suggestions.replaceChildren(h('div', 'muted', error.message));
+          } finally { scan.disabled = false; }
+        };
+        planSec.append(scan, suggestions);
         body.append(planSec);
       } else if (tab === 'proposals') {
         if (!proposals.length) {
@@ -1812,15 +1819,148 @@ const Panels = (() => {
     if (name === 'terminal') renderProcs();
     if (name === 'plan') renderPlan();
     if (name === 'tasks') renderTasks();
-    if (name === 'changes') renderChanges();
+    if (name === 'changes') renderChanges({ refreshSelected: true });
     if (name === 'map') renderMap();
     if (name === 'problems') renderProblems();
+    if (name === 'activity') renderToolActivity();
+    if (name === 'proof') renderProof();
+  }
+
+  function renderProof(busy = currentView()?.busy) {
+    const box = $('#proofBody');
+    if (!box || box.hidden) return;
+    const checks = currentView()?.proof || [];
+    if (!checks.length) {
+      box.replaceChildren(h('p', 'empty', busy ? 'No requirement checks recorded in the current turn yet.' : 'No requirements checked or identified as changed in the latest turn.'));
+      return;
+    }
+    const list = h('ul', 'activity-steps');
+    for (const check of checks) {
+      const item = h('li', 'proof-check');
+      const header = h('div', 'activity-step');
+      header.append(h('strong', 'activity-step-label', `${check.id} · ${check.text}`), h('span', 'activity-step-status', check.status));
+      item.append(header);
+      if (check.summary) item.append(h('div', 'proof-check-detail', check.summary));
+      if (check.at) {
+        const at = new Date(check.at);
+        const timestamp = h('time', 'proof-check-detail', at.toLocaleString());
+        timestamp.dateTime = at.toISOString();
+        item.append(timestamp);
+      }
+      list.append(item);
+    }
+    box.replaceChildren(list);
+  }
+
+  let activityFrame = 0;
+  let activitySignature = '';
+  let activityView;
+  function renderToolActivity() {
+    const box = $('#activityBody');
+    if (!box || box.hidden || activityFrame) return;
+    activityFrame = requestAnimationFrame(() => {
+      activityFrame = 0;
+      if (box.hidden) return;
+      const v = currentView();
+      if (!v) {
+        activitySignature = '';
+        box.replaceChildren();
+        return;
+      }
+      const past = [...v.activityTurns.keys()].filter((index) => index < v.activityTurnIndex).reverse();
+      const selected = v.selectedActivityTurn;
+      const steps = [...(selected === null ? v.activity : v.activityTurns.get(selected) || [])]
+        .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+      const recoveredFor = (id) => Boolean(v.tools.get(id)?.el.classList.contains('recovered') || v.data.toolMeta?.[id]?.recovered);
+      const signature = JSON.stringify([v.id, selected, past, steps, steps.map((step) => [recoveredFor(step.id), v.tools.has(step.id)])]);
+      if (v === activityView && signature === activitySignature) return;
+      activityView = v;
+      activitySignature = signature;
+      let picker = box.querySelector('select');
+      if (past.length) {
+        picker ||= h('select', 'activity-turn-picker');
+        picker.setAttribute('aria-label', 'Activity turn');
+        const optionsSignature = past.join(',');
+        if (picker.dataset.turns !== optionsSignature) {
+          picker.replaceChildren(new Option('Latest turn', ''), ...past.map((index) => new Option(`Turn ${index + 1}`, String(index))));
+          picker.dataset.turns = optionsSignature;
+        }
+        picker.value = selected === null ? '' : String(selected);
+        picker.onchange = () => {
+          v.selectedActivityTurn = picker.value === '' ? null : Number(picker.value);
+          renderToolActivity();
+        };
+      }
+      const list = h('ol', 'activity-steps');
+      for (const step of steps) {
+        const card = v.tools.get(step.id);
+        const recovered = recoveredFor(step.id);
+        const status = step.denied ? 'Blocked' : step.ok ? 'Done' : recovered ? 'Recovered' : 'Failed';
+        const item = h('li', 'activity-step');
+        const label = [step.name && toolInfo(step.name)[0], step.summary].filter(Boolean).join(' · ');
+        if (card) {
+          const link = h('button', 'ui-text-btn activity-step-label', label);
+          link.type = 'button';
+          link.title = label;
+          link.onclick = () => focusToolCard(v, card);
+          item.appendChild(link);
+        } else {
+          item.appendChild(h('span', 'activity-step-label', label));
+        }
+        const time = Number.isFinite(step.durationMs)
+          ? step.durationMs < 1000 ? `${step.durationMs}ms` : `${(step.durationMs / 1000).toFixed(1)}s` : '';
+        item.appendChild(h('span', 'activity-step-status', [status, time].filter(Boolean).join(' · ')));
+        list.appendChild(item);
+      }
+      const focusedPicker = document.activeElement === picker;
+      box.replaceChildren(...(past.length ? [picker] : []), steps.length ? list : h('div', 'empty', 'No tool activity in this turn.'));
+      if (focusedPicker && past.length) picker.focus();
+    });
+  }
+
+  function renderProblemEvidence() {
+    const box = $('#problemsBody');
+    const evidence = $('.prob-evidence', box);
+    const view = currentView();
+    const entries = [];
+    const linked = new Set();
+    for (const check of view?.data.verificationChecks || []) {
+      if (!check.failure) continue;
+      if (check.toolId) linked.add(check.toolId);
+      entries.push({ kind: /\b(?:test|pytest|vitest|jest)\b/i.test(check.display) ? 'Test failure' : 'Verification failure',
+        text: `${check.display} · ${check.failure}`, toolId: check.toolId });
+    }
+    for (const step of view?.activity || []) {
+      if (step.ok || linked.has(step.id) || view.data.toolMeta?.[step.id]?.recovered || view.tools.get(step.id)?.el.classList.contains('recovered')) continue;
+      entries.push({ kind: step.denied ? 'Blocked tool' : 'Tool error', text: step.summary || step.name, toolId: step.id });
+    }
+    for (const check of view?.proof || []) {
+      if (check.status === 'Failed') entries.push({ kind: 'Requirement', text: `${check.id} · ${check.text}`, proof: true });
+    }
+    const count = entries.length + Number(box.dataset.diagnostics || 0);
+    const badge = $('#problemsBadge');
+    if (badge) { badge.hidden = !count; badge.textContent = count; }
+    if (!evidence) return;
+    evidence.replaceChildren();
+    if (!entries.length) return;
+    evidence.append(h('h3', 'glance-title', 'Run problems'));
+    for (const entry of entries) {
+      const card = entry.toolId && view.tools.get(entry.toolId);
+      const row = h(card || entry.proof ? 'button' : 'div', 'prob-row');
+      row.append(h('span', 'prob-kind', entry.kind), h('span', 'prob-msg', entry.text));
+      if (card || entry.proof) {
+        row.type = 'button';
+        row.onclick = () => card ? focusToolCard(view, card) : switchTab('proof');
+      }
+      evidence.append(row);
+    }
   }
 
   async function renderProblems() {
     const box = $('#problemsBody');
     if (!box) return;
     box.innerHTML = '';
+    box.dataset.project = S.project || '';
     const head = h('div', 'prob-head');
     const summary = h('span', 'muted', S.project ? 'Project diagnostics (TS/JS, JSON, Lint)' : 'Open a project first.');
     const acts = h('div', 'prob-head-acts');
@@ -1830,6 +1970,9 @@ const Panels = (() => {
     acts.append(sendAllBtn, btn);
     head.append(summary, acts);
     box.appendChild(head);
+    box.appendChild(h('div', 'prob-evidence'));
+    box.dataset.diagnostics = '0';
+    renderProblemEvidence();
     const list = h('div', 'prob-list');
     box.appendChild(list);
     let lastDiags = [];
@@ -1863,8 +2006,9 @@ const Panels = (() => {
           diags.push(`${item.file}:${item.line} — [${item.source || 'lsp'}:${item.severity}] ${item.message}`);
         }
         lastDiags = diags;
-        const badge = $('#problemsBadge');
-        if (badge) { badge.hidden = !diags.length; badge.textContent = diags.length; }
+        if (!list.isConnected) return;
+        box.dataset.diagnostics = String(diags.length);
+        renderProblemEvidence();
         summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
         sendAllBtn.hidden = !diags.length;
         if (!diags.length) {
@@ -1881,7 +2025,12 @@ const Panels = (() => {
           const wrap = h('div', 'prob-item');
           const row = h('button', 'prob-row');
           row.type = 'button';
-          row.innerHTML = `${file ? `<span class="prob-loc">${esc(file)}:${ln}</span>` : ''}<span class="prob-msg">${esc(msg)}</span>`;
+          const source = /^\[([\w-]+)(?::[^\]]+)?\]\s*/.exec(msg);
+          const kind = { eslint: 'Lint', ts: 'Typecheck', typescript: 'Typecheck', json: 'JSON', python: 'Python' }[source?.[1]]
+            || (/\bTS\d+\b/.test(msg) ? 'Typecheck' : 'Diagnostic');
+          row.append(h('span', 'prob-kind', kind));
+          if (file) row.append(h('span', 'prob-loc', `${file}:${ln}`));
+          row.append(h('span', 'prob-msg', source ? msg.slice(source[0].length) : msg));
           if (file) row.onclick = () => Editor.openFile(file, ln);
           const fixBtn = h('button', 'btn sm prob-fix-btn', 'Fix');
           fixBtn.type = 'button';
@@ -2000,8 +2149,9 @@ const Panels = (() => {
     const reqs = v?.data.requirements || [];
     if (reqs.length) {
       const ok = reqs.filter((r) => r.status === 'verified').length;
+      const selfChecked = reqs.filter((r) => r.status === 'unverified' && r.evidence?.passed && !r.evidence.byQa).length;
       const reqSec = h('section', 'ov-sec ov-reqs-summary');
-      reqSec.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Requirements</span><span class="ov-counts mono ${ok === reqs.length ? 'add-n' : ''}">${ok}/${reqs.length} verified</span></div><div class="meter"><div style="width:${(ok / reqs.length) * 100}%"></div></div>`;
+      reqSec.innerHTML = `<div class="ov-sec-head"><span class="ov-sec-t">Requirements</span><span class="ov-counts mono ${ok === reqs.length ? 'add-n' : ''}">${ok}/${reqs.length} verified${selfChecked ? ` · ${selfChecked} self-checked` : ''}</span></div><div class="meter"><div style="width:${(ok / reqs.length) * 100}%"></div></div>`;
       wrap.appendChild(reqSec);
     }
 
@@ -2053,13 +2203,16 @@ const Panels = (() => {
     return sec;
   }
 
-  async function renderTasks() {
+  let taskRender = 0;
+  let tasksSignature = '';
+  async function renderTasks({ badgeOnly = false } = {}) {
     const box = $('#tasksBody');
     if (!box) return;
-    box.innerHTML = '';
-    let tasks = [];
-    try { tasks = await api.taskList(); } catch { tasks = []; }
-
+    const hiddenBadge = badgeOnly && box.hidden;
+    const render = hiddenBadge ? taskRender : ++taskRender;
+    const sessionId = S.current;
+    const tasks = await api.taskList().catch(() => []);
+    if (render !== taskRender || sessionId !== S.current) return;
     const activeTasks = tasks.filter((t) => t.status === 'running');
     const queuedTasks = tasks.filter((t) => t.status === 'queued');
     const sessionTasks = S.current ? tasks.filter((t) => t.session_id === S.current) : tasks;
@@ -2071,12 +2224,25 @@ const Panels = (() => {
       badge.hidden = activeCount === 0;
       badge.textContent = activeCount;
     }
+    if (hiddenBadge) return;
+    const schedules = await api.scheduleList().catch(() => []);
+    if (render !== taskRender || sessionId !== S.current) return;
+    const signature = JSON.stringify([sessionId, activeTasks, queuedTasks, pastTasks, schedules]);
+    if (signature === tasksSignature && box.childElementCount > 0) {
+      for (const time of box.querySelectorAll('[data-started]')) {
+        time.textContent = `${Math.round((Date.now() - Number(time.dataset.started)) / 1000)}s`;
+      }
+      return;
+    }
+    tasksSignature = signature;
+    const scroll = box.scrollTop;
 
     const wrap = h('div', 'tasks-list');
     if (!tasks.length) {
-      await renderSchedules(wrap);
+      renderSchedules(wrap, schedules);
       wrap.appendChild(h('div', 'sched-empty', 'Background runs for the active session appear here.'));
-      box.appendChild(wrap);
+      box.replaceChildren(wrap);
+      box.scrollTop = scroll;
       return;
     }
 
@@ -2088,7 +2254,7 @@ const Panels = (() => {
         card.innerHTML = `
           <div class="task-head">
             <span class="task-status-pill running">Running</span>
-            <span class="task-time">${dur}s</span>
+            <span class="task-time" data-started="${Number(t.started_at || t.created_at)}">${dur}s</span>
           </div>
           <div class="task-title"></div>
           <div class="task-progress-bar"><div style="width:${Math.max(5, t.progress?.percent || 0)}%"></div></div>
@@ -2146,7 +2312,7 @@ const Panels = (() => {
             if (result?.error) toast(result.error);
             else if (result?.steered) toast('Moved to the current task');
           } catch (error) { toast(error.message || 'DROPs could not send the queued message.'); }
-          finally { renderTasks(); }
+          finally { sendNow.disabled = false; renderTasks(); }
         };
         wrap.appendChild(card);
       });
@@ -2180,14 +2346,13 @@ const Panels = (() => {
       }
     }
 
-    await renderSchedules(wrap);
-    box.appendChild(wrap);
+    renderSchedules(wrap, schedules);
+    box.replaceChildren(wrap);
+    box.scrollTop = scroll;
   }
 
   // ---------- scheduled tasks ----------
-  async function renderSchedules(wrap) {
-    let list = [];
-    try { list = await api.scheduleList(); } catch { list = []; }
+  function renderSchedules(wrap, list) {
     const head = h('div', 'glance-title sched-head');
     head.innerHTML = '<span>Scheduled</span>';
     const add = h('button', 'btn ghost sm', 'New'); add.onclick = () => editSchedule(null);
@@ -2307,13 +2472,26 @@ const Panels = (() => {
     container.appendChild(taskPlan);
     box.scrollTop = scroll;
   }
-  function renderChanges() {
+  let changesSignature = '';
+  let changesView = null;
+  let refreshChange = null;
+  function renderChanges({ refreshSelected = false } = {}) {
     if (!$('#planBody').hidden) renderPlan();
-    const box = $('#changesBody'); box.innerHTML = '';
+    const box = $('#changesBody');
     const v = currentView();
     const ch = v?.data.changes || {};
     const keys = Object.keys(ch).sort();
     if ($('#changesBadge')) { $('#changesBadge').hidden = !keys.length; $('#changesBadge').textContent = keys.length; }
+    const signature = JSON.stringify([S.project, v?.data.projectDir, v?.data.worktree, ch]);
+    if (changesView === v && signature === changesSignature && box.childElementCount > 0) {
+      if (refreshSelected) refreshChange?.();
+      return;
+    }
+    changesView = v;
+    changesSignature = signature;
+    refreshChange = null;
+    const scroll = box.scrollTop;
+    box.replaceChildren();
     if (v?.data.worktree) {
       const wt = v.data.worktree;
       const card = h('div', 'wt-card');
@@ -2346,6 +2524,7 @@ const Panels = (() => {
       const empty = h('div', 'changes-empty');
       empty.append(h('strong', '', 'No file changes yet'), h('p', '', 'Edits made during this session will appear here.'));
       review.appendChild(empty);
+      box.scrollTop = scroll;
       return;
     }
     $('.ch-review', head).onclick = () => sendText('/review');
@@ -2433,7 +2612,9 @@ const Panels = (() => {
       group.append(h('h3', '', folder || 'Project root'), ...folders.get(folder));
       fileList.appendChild(group);
     }
-    loadDiffFor(keys.includes(v.selectedChangeFile) ? v.selectedChangeFile : keys[0]);
+    refreshChange = () => loadDiffFor(keys.includes(v.selectedChangeFile) ? v.selectedChangeFile : keys[0]);
+    refreshChange();
+    box.scrollTop = scroll;
   }
 
   function changeCounts(change) {
@@ -2498,11 +2679,16 @@ const Panels = (() => {
     }
     if (truncated) body.appendChild(h('p', 'changes-diff-message', 'Showing the first 220 diff lines. Open the full diff to see more.'));
   }
+  let usageSignature = '';
   function renderUsage() {
     if (!$('#planBody').hidden) renderPlan();
     const box = $('#usageBody');
     const u = currentView()?.data.usage;
-    if (!u) { box.innerHTML = '<div class="empty">Token usage and cost for the session appear here.</div>'; return; }
+    if (!u) {
+      if (usageSignature !== 'empty') box.innerHTML = '<div class="empty">Token usage and cost for the session appear here.</div>';
+      usageSignature = 'empty';
+      return;
+    }
     const totalIn = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
     const hit = totalIn ? Math.round(((u.cacheRead || 0) / totalIn) * 100) : 0;
     const compactLimit = S.settings?.compactAt || 180000;
@@ -2515,6 +2701,9 @@ const Panels = (() => {
       : `${u.requests || 0} API request${(u.requests || 0) === 1 ? '' : 's'} this session`;
     const maxCost = Number(S.settings?.maxCostPerTask) || 0;
     const maxTok = Number(S.settings?.maxTokensPerTask) || 0;
+    const signature = JSON.stringify([u, curModelId, compactLimit, maxWin, maxCost, maxTok]);
+    if (signature === usageSignature && box.childElementCount > 0) return;
+    usageSignature = signature;
 
     box.innerHTML = `<div class="usage-wrap">
       <section class="ov-sec">
@@ -2888,7 +3077,7 @@ const Panels = (() => {
         const TermCtor = window.Terminal;
         const FitCtor = window.FitAddon?.FitAddon || window.FitAddon;
         xtermInst = new TermCtor({
-          cursorBlink: true,
+          disableStdin: true,
           fontFamily: getComputedStyle(termCard).getPropertyValue('--mono').trim() || 'monospace',
           fontSize: 12,
           lineHeight: 1.35,
@@ -2902,17 +3091,6 @@ const Panels = (() => {
         }
         xtermInst.open(xtermHost);
         xtermInst.write(tab.chunks.join('').slice(-80000) || defaultBanner + '\r\n');
-        xtermInst.onData(async (data) => {
-          if (!tab.running) {
-            try {
-              if (!(await startShell())) return;
-            } catch (e) {
-              toast(e.message || 'Could not start shell');
-              return;
-            }
-          }
-          api.termWrite?.(data, tab.id).catch(() => {});
-        });
         tab.terminal = xtermInst;
         tab.fit = xtermFit;
         tab.host = xtermHost;
@@ -2951,8 +3129,7 @@ const Panels = (() => {
       }
       try {
         if (await startShell() && activeTermId === tab.id) {
-          if (xtermInst) xtermInst.focus();
-          else $('.term-in', termCard)?.focus();
+          $('.term-in', termCard)?.focus();
         }
       } catch (e) { toast(e.message || 'Could not start shell'); }
     };
@@ -2983,11 +3160,20 @@ const Panels = (() => {
         termHistIdx = -1;
         inp.value = '';
         if (!tab.running) { try { if (!(await startShell())) return; } catch (err) { toast(err.message); return; } }
-        if (tab.backend !== 'pty') {
-          const last = tab.chunks.at(-1);
-          appendTermOutput(tab, `${last && !last.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`);
+        try {
+          if (!await api.termInput?.(cmd, tab.id)) {
+            if (!inp.value) inp.value = cmd;
+            toast('Terminal command was not approved or is no longer available.');
+            return;
+          }
+          if (tab.backend !== 'pty') {
+            const last = tab.chunks.at(-1);
+            appendTermOutput(tab, `${last && !last.endsWith('\n') ? '\n' : ''}$ ${cmd}\n`);
+          }
+        } catch (err) {
+          if (!inp.value) inp.value = cmd;
+          toast(err.message || 'Could not run terminal command');
         }
-        await api.termInput?.(cmd, tab.id);
       }
     };
     syncTermHeadUi();
@@ -3053,13 +3239,13 @@ const Panels = (() => {
         let modelTag = names.length === 1 ? ` · ${names[0]}` : names.length ? ` · ${names.length} models` : '';
         if (requests.length && v.data?.model && v.data.model !== 'auto' && v.data.model !== 'fusion') {
           const nextLabel = labelOf(v.data.model);
-          if (!names.includes(nextLabel)) modelTag += ` → next: ${nextLabel}`;
+          if (requests.every((request) => request.model !== v.data.model)) modelTag += ` → next: ${nextLabel}`;
         }
         const indicator = window.DROPsUI.StatusText({ working: working && !waiting, text: stateText + modelTag });
         if (displayed.length) {
           const details = displayed.map((request) => {
             const name = modelName(request);
-            const source = request.reportedModel ? `Provider reported ${name}` : `Requested ${name}`;
+            const source = request.reportedModel ? `Provider reported ${name}` : `Requested ${request.model}`;
             const route = request.reportedModel && name !== request.model ? ` (requested ${request.model})` : '';
             const phase = request.phase === 'ended' ? (request.completed ? 'Last completed' : 'Last attempt')
               : ({ requesting: 'Connecting', waiting: 'Waiting for model', streaming: 'Responding', retrying: 'Waiting to retry' }[request.phase] || 'Working');
@@ -3811,7 +3997,7 @@ const Panels = (() => {
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
+  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
 })();
 window.Panels = Panels;
 
@@ -3830,6 +4016,7 @@ function applyAppearance(s = {}) {
   const d = document.documentElement.dataset;
   d.chatSize = s.chatSize || 'default';
   d.chatWidth = s.chatWidth || 'default';
+  d.chatActivity = s.chatActivity === 'inline' ? 'inline' : 'inspector';
   d.density = s.density || 'default';
   d.accent = (!s.accent || s.accent === 'blue') ? 'mono' : s.accent;
 }

@@ -5,19 +5,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { atomicWriteFile } = require('./reliability');
-const { classifyAction } = require('./policy');
-const { prepareWorktreeDependencies, createWorktree, discardWorktree, git, isGitRepo } = require('./rollback');
+const { atomicWriteFile, repairAllowance, repairUsage, recordUsage } = require('./reliability');
+const { classifyAction, checkBudgetAndBreaker } = require('./policy');
+const { prepareWorktreeDependencies, createWorktree, discardWorktree, git, isGitRepo, readWorktreeChangedFiles, stagedCandidateUnchanged } = require('./rollback');
 const { auditFinalDiff, computeDiffRiskScore } = require('./guardrails');
 const { createBitPrPayload } = require('./maintenance');
 const { checkKillSwitch } = require('./killswitch');
-const { loadConfig } = require('./config');
+const { loadConfig, validateConfig } = require('./config');
 const { policyDigest, handoverStatus, readHandover, independentChecks } = require('./handover');
 const { acceptanceFile, runAcceptance, acceptancePassed } = require('./acceptance');
 const { acquireLock, releaseLock } = require('./waker');
 const { runHostTests } = require('./test-runner');
 const { invokeDropsOnce } = require('./drops-adapter');
 const { scrubText } = require('./scrub');
+const { withCapturedStdio } = require('./subprocess');
 
 const incidentsDir = (rootDir) => path.join(rootDir, '.bit', 'incidents');
 const incidentId = (fingerprint) => createHash('sha256').update(fingerprint).digest('hex');
@@ -103,16 +104,19 @@ async function processMaintenance({ rootDir, cfg, findings, logPositions = new M
     return [...byId.values()];
   }
 
-  const incident = retryId ? byId.get(retryId) : [...byId.values()].find((item) => item.status === 'awaiting-approval');
+  const incident = retryId ? byId.get(retryId) : null;
   const canRetry = incident && (['blocked', 'interrupted'].includes(incident.status)
     || (incident.status === 'verified' && !incident.pullRequest));
   if (retryId && !canRetry) {
     throw new Error('Retry requires a blocked, interrupted, or unpublished verified incident');
   }
-  if (incident) {
+  const candidates = retryId ? [incident] : [...byId.values()].filter((item) => item.status === 'awaiting-approval');
+  for (const candidate of candidates) {
+    signal?.throwIfAborted();
+    if (!checkBudgetAndBreaker(cfg, memory, nowMs).ok) break;
     memory.daily.proposalsCreated = (memory.daily.proposalsCreated || 0) + 1;
     saveMemory();
-    await verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal);
+    await verifyIncident(rootDir, cfg, candidate, memory, saveMemory, signal);
   }
   await notify();
   return [...byId.values()];
@@ -140,13 +144,20 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
   saveIncident(rootDir, incident);
   let created = false;
   const verifiedPolicy = policyDigest(cfg);
+  let configText;
+  let currentConfig;
   const assertEnabled = () => {
     signal?.throwIfAborted();
-    const current = loadConfig(rootDir);
-    if (!current.valid || policyDigest(current.config) !== verifiedPolicy) {
-      throw new Error('Bit maintenance policy changed during verification.');
+    const text = fs.readFileSync(path.join(rootDir, 'bit.config.json'), 'utf8');
+    if (text !== configText) {
+      const parsed = JSON.parse(text);
+      if (!validateConfig(parsed).valid || policyDigest(parsed) !== verifiedPolicy) {
+        throw new Error('Bit maintenance policy changed during verification.');
+      }
+      configText = text;
+      currentConfig = parsed;
     }
-    const state = checkKillSwitch(rootDir, current.config);
+    const state = checkKillSwitch(rootDir, currentConfig);
     if (state.disabled || state.killed) throw new Error(state.reason);
   };
   const run = (testCommand) => runHostTests({ testCommand, cwd: worktree, signal });
@@ -183,9 +194,8 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
 
     assertEnabled();
     const cliPath = cfg.drops.cliPath;
-    const remainingCost = (cfg.budget?.maxCostPerDayUsd ?? 1) - (memory.daily.costUsd || 0);
-    const remainingTokens = (cfg.budget?.maxTokensPerDay ?? 50_000) - (memory.daily.tokensUsed || 0);
-    if (remainingCost <= 0 || remainingTokens <= 0) throw new Error('Bit model budget is exhausted.');
+    const { maxTokens, maxCostUsd } = repairAllowance(cfg, memory);
+    if (maxCostUsd <= 0 || maxTokens <= 0) throw new Error('Bit model budget is exhausted.');
     const result = await invokeDropsOnce({
       cliPath: /[\\/]/.test(cliPath) || /\.[cm]?js$/i.test(cliPath) ? path.resolve(rootDir, cliPath) : cliPath,
       cliRuntime: cfg.drops.cliRuntime,
@@ -194,28 +204,24 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
       timeoutSeconds: cfg.drops.timeoutSeconds,
       signal,
       worktreeInput: true,
-      extraArgs: ['--max-steps', '20', '--max-cost', String(remainingCost), '--max-tokens', String(remainingTokens)],
+      extraArgs: ['--max-steps', '20', '--max-cost', String(maxCostUsd), '--max-tokens', String(maxTokens)],
       inputPayload: { finding: incident.finding, baseline: incident.checks.before, baseCommit: incident.baseCommit },
     });
-    const usage = result.output?.usage;
     if (result.status !== 'unavailable') {
-      const tokens = usage ? ['input', 'output', 'cacheRead', 'cacheWrite']
-        .reduce((sum, field) => sum + Math.max(0, Number(usage[field]) || 0), 0) : remainingTokens;
-      const costUsd = usage && Number.isFinite(usage.cost) && !usage.costUnknown ? usage.cost : remainingCost;
-      require('./reliability').recordUsage(memory, { tokens, costUsd });
+      recordUsage(memory, repairUsage(result.output?.usage, maxTokens, maxCostUsd));
       saveMemory();
     }
     if (!result.ok || result.output?.ok === false) throw new Error(result.error || 'DROPs CLI reported an unsuccessful run.');
     if (git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) throw new Error('DROPs changed the worktree HEAD.');
 
-    const stagedDiff = (args) => execFileSync('git', [
+    const stagedDiff = (args) => withCapturedStdio((stdio) => execFileSync('git', [
       'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', ...args, incident.baseCommit,
-    ], { cwd: worktree, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, windowsHide: true });
-    const capturePatch = () => {
-      git(worktree, ['add', '--all']);
-      return stagedDiff([]);
-    };
-    const patch = capturePatch();
+    ], { cwd: worktree, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio }), ['ignore', 'pipe', 'pipe']);
+    const changedFiles = readWorktreeChangedFiles(worktree);
+    if (!auditFinalDiff({ diffText: '', filesChanged: changedFiles }).ok) throw new Error('Patch changes protected paths or exceeds the file limit.');
+    git(worktree, ['add', '--all']);
+    const candidateTree = git(worktree, ['write-tree']);
+    const patch = stagedDiff([]);
     const files = stagedDiff(['--name-only', '-z']).split('\0').filter(Boolean);
     if (!patch || !files.length) throw new Error('DROPs produced no patch.');
     const audit = auditFinalDiff({ diffText: patch, filesChanged: files });
@@ -224,6 +230,11 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
       || /^(?:new file mode (?!100644)|old mode |new mode |Binary files )/m.test(patch)) {
       throw new Error('Patch changes protected files, verification inputs, file modes, or exceeds the diff policy.');
     }
+    const assertCandidateUnchanged = () => {
+      if (!stagedCandidateUnchanged(worktree, { baseHead: incident.baseCommit, tree: candidateTree, files })) {
+        throw new Error('Verification modified the candidate patch or base.');
+      }
+    };
 
     for (const [name, command] of Object.entries({
       after: cfg.maintenance.reproCommand, tests: cfg.host.testCommand, smoke: cfg.maintenance.smokeCommand,
@@ -240,9 +251,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
             (check.skipped ?? 0) !== (baselineRuns[0].skipped ?? 0))) {
           throw new Error('Candidate reproduction did not execute the same number of cases as the baseline.');
         }
-        if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
-          throw new Error('Verification modified the candidate patch or base.');
-        }
+        assertCandidateUnchanged();
       }
     }
     assertEnabled();
@@ -253,9 +262,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
         const passed = acceptancePassed(result);
         incident.acceptance.push({ id: entry.id, passed, testsPassed: result.passed, testsFailed: result.failed });
         if (!passed) throw new Error(`Reviewer acceptance failed for ${entry.id}.`);
-        if (capturePatch() !== patch || git(worktree, ['rev-parse', 'HEAD']) !== incident.baseCommit) {
-          throw new Error('Reviewer acceptance modified the candidate patch or base.');
-        }
+        assertCandidateUnchanged();
       }
       if (readHandover(rootDir).manifestDigest !== handover.manifestDigest || !handoverStatus(rootDir, cfg).accepted
         || reviewerChecks.some((entry) => acceptanceFile(rootDir, entry.test).sha256 !== entry.sha256)) {
@@ -267,7 +274,7 @@ async function verifyIncident(rootDir, cfg, incident, memory, saveMemory, signal
     atomicWriteFile(artifact, patch);
     incident.patch = path.relative(rootDir, artifact);
     incident.files = files;
-    incident.candidateTree = git(worktree, ['write-tree']);
+    incident.candidateTree = candidateTree;
     incident.patchSha256 = createHash('sha256').update(patch).digest('hex');
     const verificationLevel = 'VERIFIED_REPRO';
     const risk = computeDiffRiskScore({

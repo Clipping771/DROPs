@@ -51,7 +51,7 @@ test('computer use: open an approved app, read it, click and fill by name, refus
     const opened = await d.act({ action: 'open', app: exe });
     pid = d.target.pid;
     assert.match(opened.text, /Opened dropsdesktest: "DROPs Desk Test"/);
-    assert.deepEqual(asked.apps.map((a) => a[0]), ['dropsdesktest'], 'the user approved the app');
+    assert.deepEqual(asked.apps.map((a) => a[0]), [exe], 'the user approved the exact executable path');
     const read = await d.act({ action: 'read' });
     assert.match(read.text, /Button "Add"/);
     assert.match(read.text, /password field: DROPs never types here/);
@@ -277,7 +277,7 @@ test('computer tool: asks for each app in Ask mode, then reads and clicks; off i
     pid = agent.desktop?.target?.pid;
     assert.equal(perms.length, 1);
     assert.equal(perms[0].kind, 'computer');
-    assert.match(perms[0].summary, /Let DROPs use dropsdesktest/);
+    assert.ok(perms[0].summary.includes(`Let DROPs use ${exe}`));
     const r = results(data);
     if (!process.env.CI && /no window in front/i.test(String(r[1] || ''))) {
       return t.skip('Windows session has no active foreground desktop');

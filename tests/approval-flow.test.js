@@ -73,6 +73,27 @@ test('approval: a denied command is not remembered as allowed', async () => {
   } finally { t.done(); }
 });
 
+test('approval metadata is saved before asking and a restart cannot authorise the pending action', async () => {
+  let saved;
+  const command = 'node -e "console.log(1)"';
+  const t = scripted([{ tool: 'shell', input: { command } }], {}, (agent, type, payload) => {
+    if (type !== 'permission') return;
+    assert.ok(saved?.approvals[payload.reqId]);
+    assert.equal(saved.approvals[payload.reqId].title, payload.approval.title);
+    const restored = new agent.constructor({ ...structuredClone(agent.data), activeRun: saved }, { ...agent.deps, save: () => {} });
+    assert.equal(restored.pending.has(payload.reqId), false);
+    void restored.dispose();
+    setImmediate(() => agent.respond(payload.reqId, 'deny'));
+  });
+  t.agent.deps.save = (data) => {
+    saved = structuredClone(data.activeRun);
+  };
+  try {
+    await t.agent.send('Run this command', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
+    assert.match(String(t.results()[0].content), /user denied/);
+  } finally { t.done(); }
+});
+
 test('approval: a message typed while a prompt waits answers it instead of sitting in the queue', async () => {
   const t = scripted([{ tool: 'shell', input: { command: DYNAMIC } }], {},
     (agent, type) => { if (type === 'permission') setImmediate(() => assert.strictEqual(agent.steer('use npm test instead'), true)); });

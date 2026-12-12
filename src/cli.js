@@ -33,6 +33,9 @@ Options:
       --handover <file>  Verify a committed application and prepare Bit's handover record
       --never-again <file>  Register a file-scoped regression rule from JSON without calling a model
       --verify            Run local project checks without calling a model
+      --dream             Run the project's due Dream cycle and write a Morning Brief
+      --dream-config <file>  Save the project's local Dream probe configuration from JSON
+      --dream-schedule <enable|disable>  Manage the project's background Dream schedule
       --check <name>      Select a stage for --verify (repeatable)
       --file <path>       Include the package containing this file (repeatable)
       --require-verification  Exit 2 if an editing task lacks fresh verification
@@ -78,6 +81,9 @@ function parseArgs(argv) {
     else if (a === '--ship-check') o.shipCheck = true;
     else if (a === '--hosted-review') o.hostedReview = true;
     else if (a === '--verify') o.verificationOnly = true;
+    else if (a === '--dream') o.dream = true;
+    else if (a === '--dream-config') o.dreamConfig = path.resolve(next());
+    else if (a === '--dream-schedule') o.dreamSchedule = next();
     else if (a === '--require-verification') o.requireVerification = true;
     else if (a === '--check') o.checks.push(next());
     else if (a === '--file') o.files.push(next());
@@ -159,7 +165,7 @@ function initSessionData(o) {
   return {
     id: crypto.randomUUID(), title: 'New session', projectDir: o.project, created: Date.now(), updated: Date.now(),
     model: o.model, effort: o.effort, mode: o.mode, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0, requestsStarted: 0 },
   };
 }
 
@@ -199,6 +205,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     milestoneCommit: o.autoCommit !== null && o.autoCommit !== undefined ? !!o.autoCommit : !!o.autonomous,
     maxSteps: o.maxSteps === 0 ? 0 : (o.maxSteps || (o.autonomous ? 2500 : 250)),
     maxCostPerTask: o.maxCost || 0, maxTokensPerTask: o.maxTokens || 0,
+    stopOnUnknownCost: process.env.DROPS_BIT_METERED_REPAIR === '1',
     ollamaEnabled: true,
     ollamaUrl: process.env.OLLAMA_HOST ? (/^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : `http://${process.env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434',
     ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: o.sandboxNetwork === true,
@@ -243,6 +250,10 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     ...(o.isolateModelHistory ? { getModelStats: () => ({}), recordModelOutcome: () => {} } : {}),
     save: () => { if (o.save) { try { store.writeJson(o.save, data, { privateFile: true }); } catch { /* the final save reports failures */ } } },
     send: (_id, type, p) => {
+      if (type === 'status' && typeof p.busy === 'boolean') {
+        try { require('./main/dream').markAgentBusy(_id, p.busy); }
+        catch (error) { print('notice', `Could not save Dream activity status: ${error.message}`); }
+      }
       if (onEvent && ['text-delta', 'tool-start', 'tool-end', 'notice', 'auto-model', 'error'].includes(type)) {
         onEvent({ type, ...(p || {}), ts: Date.now() });
       }
@@ -358,7 +369,33 @@ async function main(argv = process.argv.slice(2)) {
     process.exitCode = 1;
     return;
   }
-  if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly && !o.neverAgain)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  const dreamActions = [o.dream, o.dreamConfig, o.dreamSchedule].filter(Boolean);
+  if (o.help || (!o.task && !o.shipCheck && !o.handover && !o.verificationOnly && !o.neverAgain && !dreamActions.length)) { console.log(HELP); process.exit(o.help ? 0 : 1); }
+  if (dreamActions.length) {
+    try {
+      if (o.task || o.shipCheck || o.handover || o.verificationOnly || o.scratch || o.resume || o.neverAgain || dreamActions.length !== 1) {
+        throw new Error('Use one Dream option at a time, with an optional --project.');
+      }
+      const project = fs.realpathSync(o.project);
+      if (!fs.statSync(project).isDirectory()) throw new Error('Expected a project directory.');
+      const dream = require('./main/dream');
+      if (o.dreamConfig) {
+        const stat = fs.statSync(o.dreamConfig);
+        if (!stat.isFile() || stat.size > 128 * 1024) throw new Error('Expected a Dream probe JSON file up to 128 KiB.');
+        dream.saveProbeConfig(project, JSON.parse(fs.readFileSync(o.dreamConfig, 'utf8')));
+        console.log('Dream probe configuration saved.');
+      } else if (o.dreamSchedule) {
+        const schedule = await require('./main/dream-schedule').updateSchedule(project, o.dreamSchedule);
+        console.log(JSON.stringify(schedule, null, 2));
+      } else {
+        console.log(JSON.stringify(await dream.runConfiguredCycle(project, { dueOnly: true }), null, 2));
+      }
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (o.neverAgain) {
     try {
       if (o.task || o.shipCheck || o.handover || o.verificationOnly || o.scratch || o.resume) {

@@ -92,7 +92,7 @@ function isAllowedDownloadUrl(rawUrl) {
 }
 
 /** Verifies the Authenticode digital signature of a Windows binary using PowerShell. */
-function verifyAuthenticode(filePath) {
+function verifyAuthenticode(filePath, referencePath = process.execPath) {
   if (process.platform !== 'win32') return Promise.reject(new Error('Authenticode verification is only supported on Windows.'));
   return new Promise((resolve, reject) => {
     const { execFile } = require('child_process');
@@ -106,7 +106,7 @@ function verifyAuthenticode(filePath) {
     execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ps], {
       windowsHide: true,
       timeout: 15_000,
-      env: require('./shell').scrubEnv({ DROPS_VERIFY_FILE: filePath, DROPS_RUNNING_BINARY: process.execPath }),
+      env: require('./shell').scrubEnv({ DROPS_VERIFY_FILE: filePath, DROPS_RUNNING_BINARY: referencePath }),
     }, (err, _stdout, stderr) => {
       if (err) return reject(new Error(`Installer signature verification failed: ${(stderr || err.message || '').trim()}`));
       resolve(true);
@@ -170,4 +170,39 @@ async function downloadInstaller(installer, dest, { onProgress = () => {}, get =
   } catch (e) { out.destroy(); fs.rmSync(tmp, { force: true }); throw e; }
 }
 
-module.exports = { compare, check, REPO, pickInstaller, downloadInstaller, getStream, isAllowedDownloadUrl, verifyAuthenticode };
+/** @param {import('child_process').ChildProcess} child */
+function waitForInstaller(child, startupMs = 1500) {
+  return new Promise((resolve, reject) => {
+    let timer;
+    const onSpawn = () => { timer = setTimeout(() => finish(), startupMs); };
+    const onExit = (code, signal) => finish(new Error(`The installer exited during startup (${signal || code}).`));
+    const finish = (error = null) => {
+      clearTimeout(timer);
+      child.removeListener('spawn', onSpawn);
+      child.removeListener('exit', onExit);
+      if (error) reject(error);
+      else resolve(undefined);
+    };
+    child.once('spawn', onSpawn);
+    child.once('exit', onExit);
+    child.once('error', finish);
+  });
+}
+
+/** Remove abandoned private downloads after the previous installer has had time to finish. */
+async function pruneInstallerDownloads(root, now = Date.now()) {
+  const path = require('path');
+  const rootStat = await fs.promises.lstat(root).catch(() => null);
+  if (!rootStat?.isDirectory()) return;
+  const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^installer-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
+    const dir = path.join(root, entry.name);
+    const stat = await fs.promises.lstat(dir).catch(() => null);
+    if (stat?.isDirectory() && now - stat.mtimeMs >= 7 * 24 * 3600_000) {
+      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
+
+module.exports = { compare, check, REPO, pickInstaller, downloadInstaller, getStream, isAllowedDownloadUrl, verifyAuthenticode, waitForInstaller, pruneInstallerDownloads };

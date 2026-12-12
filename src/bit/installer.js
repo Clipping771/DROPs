@@ -56,7 +56,7 @@ function installBitIntoProject(targetDir, opts = {}) {
   const configPath = path.join(absTarget, 'bit.config.json');
   const runtimeLog = path.join(absTarget, '.bit', 'logs', 'runtime.log');
   const gitignorePath = path.join(absTarget, '.gitignore');
-  for (const file of [configPath, runtimeLog, gitignorePath]) checkInstallPath(absTarget, file);
+  for (const file of [configPath, runtimeLog, gitignorePath, path.join(absTarget, '.bit', 'integrity.json')]) checkInstallPath(absTarget, file);
   const copySource = fs.realpathSync(BIT_SRC_DIR) !== bitDir;
   if (copySource) {
     checkInstallPath(absTarget, bitDir, true);
@@ -101,6 +101,7 @@ function installBitIntoProject(targetDir, opts = {}) {
     fs.mkdirSync(path.dirname(runtimeLog), { recursive: true });
     fs.writeFileSync(runtimeLog, '', 'utf8');
   }
+  if (copySource || createdConfig) require('./reliability').snapshotBitIntegrity(absTarget);
 
   const ignoreEntry = '.bit/';
   if (fs.existsSync(gitignorePath)) {

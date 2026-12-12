@@ -8,6 +8,18 @@ const { workerData } = require('node:worker_threads');
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const subscribers = new Set(); // { pattern: string, fn: Function }
+let lastWriteWarning = 0;
+
+function reportWriteFailure(error) {
+  const now = Date.now();
+  if (lastWriteWarning && now - lastWriteWarning < 60_000) return;
+  lastWriteWarning = now;
+  const detail = redactValue(error?.message || String(error));
+  console.error('Could not write DROPs audit events:', detail);
+  try {
+    require('./logger').logger.warn('audit', 'Audit events could not be saved.', { error: detail });
+  } catch { /* stderr already carries the storage failure */ }
+}
 
 function auditDir() {
   return path.join(workerData?.dropsStorageDir || require('./brand').appDataDir(), 'audit');
@@ -66,9 +78,9 @@ function emitEvent(type, payload = {}) {
     data: redactValue(payload.data !== undefined ? payload.data : payload),
   };
   try {
-    if (storage.enabled()) storage.run('appendEvent', evt).catch(() => {});
+    if (storage.enabled()) storage.run('appendEvent', evt).catch(reportWriteFailure);
     else appendEvent(evt);
-  } catch { /* non-fatal audit write */ }
+  } catch (error) { reportWriteFailure(error); }
 
   for (const sub of subscribers) {
     if (matchPattern(sub.pattern, evt.type)) {
@@ -81,8 +93,10 @@ function emitEvent(type, payload = {}) {
 function appendEvent(evt) {
   const file = eventsFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  rotateIfNeeded(file);
-  fs.appendFileSync(file, JSON.stringify(evt) + '\n', 'utf8');
+  require('./store').withFileLockSync(file, () => {
+    rotateIfNeeded(file);
+    fs.appendFileSync(file, JSON.stringify(evt) + '\n', { encoding: 'utf8', mode: 0o600 });
+  });
 }
 
 /**

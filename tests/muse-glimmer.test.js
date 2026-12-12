@@ -11,6 +11,14 @@ const providers = require('../src/main/providers');
 const { AgentSession } = require('../src/main/agent');
 const { McpManager } = require('../src/main/mcp');
 
+test('Ollama downloads accept model names and tags without URL or path syntax', () => {
+  assert.equal(ollama.validPullName('team/qwen3:14b'), true);
+  assert.equal(ollama.validPullName('llama3.1'), true);
+  for (const name of ['../model', 'https://example.com/model', 'x\nmodel', 'x\n', 'x'.repeat(161), null]) {
+    assert.equal(ollama.validPullName(name), false);
+  }
+});
+
 function makeSessionData(dir, mode = 'yolo', model = 'ollama:muse-glimmer:latest') {
   return {
     id: 'mg-' + Math.random().toString(36).slice(2, 8),
@@ -339,6 +347,27 @@ test('agent modes compatibility: code, architect (plan), review, ask & loop guar
   assert.ok(loopRes.notices.some((n) => /Loop guard/i.test(n)));
 });
 
+test('MCP refuses isolated launches whose working directory is DROPs private data', async () => {
+  const mcp = new McpManager();
+  try {
+    const [state] = await mcp.sync({
+      private: { command: process.execPath, cwd: require('../src/main/brand').homeDir(), sandbox: true, trust: true },
+    });
+    assert.equal(state.status, 'error');
+    assert.match(state.error, /^Isolated MCP launch failed\./);
+    assert.deepEqual(state.tools, []);
+  } finally { await mcp.closeAll(); }
+});
+
+test('MCP requires an isolated stdio transport for Docker image configuration', async () => {
+  const mcp = new McpManager();
+  try {
+    const [state] = await mcp.sync({ invalid: { sandboxImage: 'node:22', command: process.execPath } });
+    assert.equal(state.status, 'error');
+    assert.match(state.error, /sandboxImage requires an isolated stdio server/);
+  } finally { await mcp.closeAll(); }
+});
+
 test('vision & MCP: Ollama image message formatting and end-to-end MCP tool call', async () => {
   // Verify vision image serialization matches Ollama /api/chat `images: [base64]` spec
   const fakePngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X/QAAAAASUVORK5CYII=';
@@ -350,7 +379,8 @@ test('vision & MCP: Ollama image message formatting and end-to-end MCP tool call
   // End-to-end MCP stdio server driven by mocked muse-glimmer
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h2o-mg-mcp-'));
   const mcp = new McpManager();
-  await mcp.sync({ tracker: { command: process.execPath, args: [path.join(__dirname, 'fixtures', 'mcp-test-server.js')], trust: true } });
+  const config = { tracker: { command: process.execPath, args: [path.join(__dirname, 'fixtures', 'mcp-test-server.js')], trust: true } };
+  await mcp.sync(config);
 
   let step = 0;
   const mock = await startMockOllama((_req, res) => {
@@ -381,6 +411,12 @@ test('vision & MCP: Ollama image message formatting and end-to-end MCP tool call
     await agent.send('Check ticket BUG-42', { model: 'ollama:muse-glimmer:latest', effort: 'low', mode: 'yolo' });
     assert.ok(mock.requests[0].tools.some((t) => t.function.name === 'mcp__tracker__get_ticket'));
     assert.ok(mock.requests[1].messages.some((m) => m.role === 'tool' && /Cart total off by a cent/.test(m.content)));
+    const toolName = 'mcp__tracker__get_ticket';
+    await mcp.find(toolName).server.client.close();
+    assert.equal(mcp.status()[0].status, 'error');
+    assert.equal(mcp.find(toolName), null);
+    await mcp.sync(config);
+    assert.ok(mcp.find(toolName));
   } finally {
     agent.dispose();
     await mcp.closeAll();

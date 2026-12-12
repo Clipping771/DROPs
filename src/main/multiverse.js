@@ -3,7 +3,6 @@
 // runs candidate strategies + tests + Red-Team Arena + Living Contracts on each,
 // scores every timeline, and lets the user or agent promote the winning timeline cleanly.
 const fs = require('fs');
-const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const git = require('./git');
@@ -120,25 +119,31 @@ async function runMultiverse(projectDir, candidates = [], { verifyCommand = '', 
     results.sort((a, b) => b.score - a.score);
     const winner = results[0] || null;
     let promoted = false;
+    let promotionError;
 
-    if (keepWinner && winner && !winner.error && winner.changedFiles.length) {
-      const { resolveInRoot } = require('./tools');
-      for (const rel of winner.changedFiles) {
-        const src = resolveInRoot(winner.worktreeDir, rel);
-        const dst = resolveInRoot(projectDir, rel);
-        if (fs.existsSync(src) && !fs.lstatSync(src).isSymbolicLink()) {
-          fs.mkdirSync(path.dirname(dst), { recursive: true });
-          fs.copyFileSync(src, dst);
-        } else if (fs.existsSync(dst)) {
-          fs.rmSync(dst, { force: true });
-        }
+    if (keepWinner && winner && !winner.error) {
+      const { wt } = createdWorktrees.find(({ wt }) => wt.branch === winner.branch);
+      try {
+        if (!winner.verifyOk || winner.contracts.failed) throw new Error('The winning timeline did not pass verification.');
+        promoted = await git.withWorktreeLock(wt.repo, async () => {
+          const changes = await git.status(wt.worktree);
+          if (!changes.isRepo) throw new Error('The timeline changes could not be read.');
+          const deleted = await git.git(wt.worktree, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=D', wt.base, '--']);
+          if (deleted) throw new Error('A timeline that deletes files requires manual review.');
+          const committed = await git.git(wt.worktree, ['diff', '--name-only', '-z', `${wt.base}...HEAD`]);
+          if (!changes.files.length && !committed) return false;
+          await git.worktreeMerge(wt, 'Apply verified timeline');
+          return true;
+        });
+      } catch (error) {
+        promotionError = error.message;
       }
-      promoted = true;
     }
 
     return {
       winnerId: winner?.id || null,
       promoted,
+      ...(promotionError ? { promotionError } : {}),
       timelines: results.map(({ worktreeDir: _w, ...rest }) => rest),
     };
   } finally {

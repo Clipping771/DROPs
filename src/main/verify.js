@@ -121,7 +121,7 @@ async function runBuildVerification(root, opts = {}) {
         throw new Error(`Verification scope changed in ${s.scope}. Select and approve the updated checks.`);
       }
       const executable = [s.command, ...(s.scriptBodies || [])];
-      if (executable.some((command) => shell.assessCommand(command, s.cwd).dangerous)) {
+      if (executable.some((command) => shell.assessCommand(command, s.cwd, { sandbox: Boolean(opts.sandbox) }).dangerous)) {
         throw new Error('Verification contains a blocked command in ' + s.scope + '.');
       }
       const res = await shell.run(s.command, { cwd: s.cwd, timeoutMs, sandbox: opts.sandbox, signal: opts.signal, env: { CI: '1' } });

@@ -211,6 +211,19 @@ const TOOL_DEFS = [
     input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' } }, required: ['id'] },
   },
   {
+    name: 'read_tool_output',
+    description: 'Read the original text of a previous shell or process result in this chat, including portions omitted from context.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tool_call_id: { type: 'string' },
+        offset: { type: 'integer', description: 'Starting character, 1-based (default 1)' },
+        limit: { type: 'integer', description: 'Maximum characters to return (default 4000, max 8000)' },
+      },
+      required: ['tool_call_id'],
+    },
+  },
+  {
     name: 'stop_process',
     description: 'Stop a background process started with start_process.',
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
@@ -272,7 +285,7 @@ const TOOL_DEFS = [
   },
 ];
 
-const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
+const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'read_tool_output', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol', 'remember']);
 const EXPLORE_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'fetch_url', 'code_search']);
 
@@ -640,15 +653,19 @@ async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) 
 }
 // Credentials, and files that make code run by themselves (git and Husky hooks, DROPs/Claude hooks and
 // settings, VS Code tasks, CI workflows): an edit always asks, in every mode.
-const SENSITIVE_FILE = /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|token\.json|.*service[-_]?account.*\.json|secrets\.ya?ml|\.aws\/credentials|\.git-credentials|\.netrc|\.ssh\/(config|id_[^/]+)|\.git\/(config|hooks\/.*)|\.husky\/.+|\.(drops|h2o|claude)\/(hooks\.json|settings(\.local)?\.json)|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i;
-const isSensitiveFile = (rel) => SENSITIVE_FILE.test(String(rel || '').replace(/\\/g, '/'));
+const isCredentialFile = (rel) => /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|token\.json|.*service[-_]?account.*\.json|secrets\.ya?ml|\.aws\/credentials|\.git-credentials|\.netrc|\.ssh\/(config|id_[^/]+)|\.git\/config|\.(drops|h2o|claude)\/settings(\.local)?\.json|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i
+  .test(String(rel || '').replace(/\\/g, '/'));
+const isSensitiveFile = (rel) => isCredentialFile(rel) || /(^|\/)(\.git\/hooks\/.*|\.husky\/.+|\.(drops|h2o|claude)\/hooks\.json|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+)$/i
+  .test(String(rel || '').replace(/\\/g, '/'));
 
 // --- instant diagnostics after every edit ---
 function runCheck(cmd, args, env, timeoutMs = 15000) {
   return new Promise((resolve) => {
     let out = '';
     let child;
-    try { child = spawn(cmd, args, { windowsHide: true, env: shell.scrubEnv(env) }); } catch { return resolve(null); }
+    try {
+      child = shell.withCapturedStdio((stdio) => spawn(cmd, args, { windowsHide: true, env: shell.scrubEnv(env), stdio }), ['ignore', 'pipe', 'pipe']);
+    } catch { return resolve(null); }
     const t = setTimeout(() => { try { child.kill(); } catch { /* */ } resolve(null); }, timeoutMs);
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -865,17 +882,20 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'read', summary: relOf(root, abs),
         run: async () => {
-          const st = await fsp.stat(abs).catch(() => null);
+          const real = await fsp.realpath(abs).catch(() => abs);
+          if (isCredentialFile(abs) || isCredentialFile(real)) throw new Error('Protected credential file. Its contents are unavailable to the model.');
+          resolveInRoot(await fsp.realpath(root), real);
+          const st = await fsp.stat(real).catch(() => null);
           if (!st) throw new Error(`File not found: ${input.path}`);
           if (st.isDirectory()) throw new Error(`${input.path} is a directory; use list_dir.`);
           if (st.size > 20 * 1024 * 1024) throw new Error('File is larger than 20 MB.');
-          if (media.imageType(abs)) {
-            const { bytes, ...block } = await media.readImage(abs);
+          if (media.imageType(real)) {
+            const { bytes, ...block } = await media.readImage(real);
             ctx.readFiles.set(abs, st.mtimeMs);
             return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]`, images: [{ ...block, _toolImage: true }] };
           }
-          if (media.isPdf(abs)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(abs, input.pages), 120000); }
-          const buf = await fsp.readFile(abs);
+          if (media.isPdf(real)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(real, input.pages), 120000); }
+          const buf = await fsp.readFile(real);
           if (buf.subarray(0, 8000).includes(0)) return `[binary file, ${st.size} bytes]`;
           if (abs.toLowerCase().endsWith('.ipynb') && !input.raw) {
             ctx.readFiles.set(abs, st.mtimeMs);
@@ -929,6 +949,7 @@ async function prepare(ctx, name, input) {
         run: async () => {
           const st = await fsp.stat(base).catch(() => null);
           if (!st) throw new Error(`Not found: ${input.path}`);
+          const realRoot = await fsp.realpath(root);
           const files = st.isFile() ? [base] : (await fg(input.glob || '**/*', { cwd: base, ignore: IGNORE, dot: true, onlyFiles: true, absolute: true, suppressErrors: true })).map((f) => path.normalize(f));
           const mode = input.output_mode || 'content';
           const ctxN = Math.min(input.context || 0, 10);
@@ -936,9 +957,12 @@ async function prepare(ctx, name, input) {
           // Files are read 32 at a time (one by one was slow on large repos); results keep file order.
           const readText = async (f) => {
             try {
-              const s = await fsp.stat(f);
+                const real = await fsp.realpath(resolveInRoot(root, f));
+                if (isCredentialFile(f) || isCredentialFile(real)) return null;
+                resolveInRoot(realRoot, real);
+                const s = await fsp.stat(real);
               if (s.size > 2 * 1024 * 1024) return null;
-              const buf = await fsp.readFile(f);
+                const buf = await fsp.readFile(real);
               if (buf.subarray(0, 8000).includes(0)) return null;
               return buf.toString('utf8');
             } catch { return null; }
@@ -998,10 +1022,13 @@ async function prepare(ctx, name, input) {
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
       const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
-      if (orig !== null) checkFresh(ctx, abs, rel, true);
+      const protectedContent = isCredentialFile(rel);
+      if (orig !== null && !protectedContent) checkFresh(ctx, abs, rel, true);
       let content = input.content;
       if (orig && orig.includes('\r\n') && !content.includes('\r\n')) content = content.replace(/\n/g, '\r\n');
-      const preview = makeDiff(rel, orig, content);
+      const preview = protectedContent
+        ? makeDiff(rel, orig === null ? null : '[Protected previous content]', '[Protected replacement content]')
+        : makeDiff(rel, orig, content);
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
@@ -1463,4 +1490,4 @@ function applyPatchHunks(orig, hunks, rel) {
   return fileLines.join('\n') + (orig.endsWith('\n') || !orig.length ? '\n' : '');
 }
 
-module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };
+module.exports = { guardedLookup, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, isCredentialFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };

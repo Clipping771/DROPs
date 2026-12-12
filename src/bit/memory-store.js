@@ -138,7 +138,7 @@ function captureEnvSignature(rootDir) {
   let lockHash = '';
   for (const lf of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']) {
     const p = path.join(rootDir, lf);
-    if (fs.existsSync(p)) {
+    if (fs.lstatSync(p, { throwIfNoEntry: false })?.isFile()) {
       lockHash = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').slice(0, 16);
       break;
     }
@@ -146,8 +146,7 @@ function captureEnvSignature(rootDir) {
   return { nodeMajor, lockHash };
 }
 
-function invalidateOnEnvChange(memPath, rootDir) {
-  const { memory } = loadMemory(memPath);
+function invalidateOnEnvChange(memPath, rootDir, memory = loadMemory(memPath).memory) {
   const cur = captureEnvSignature(rootDir);
   const prev = /** @type {any} */ (memory).envSignature;
   if (!prev) {

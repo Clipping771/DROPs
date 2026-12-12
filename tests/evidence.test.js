@@ -29,6 +29,37 @@ test('spec facts: real accounts only, routes, test ids and the base URL', () => 
   assert.equal(specFacts('localhost:5173').base, 'http://localhost:5173');
 });
 
+test('QA resolves demo credentials only for the local app and redacts its result', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-qa-demo-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { runOneCheck } = require('../src/main/agent-qa');
+  const { demoPasswordRef } = require('../src/main/agent-evidence');
+  let requests = 0;
+  const server = http.createServer(async (req, res) => {
+    requests++;
+    let input = '';
+    for await (const chunk of req) input += chunk;
+    const authorized = JSON.parse(input).password === 'Admin12345';
+    res.writeHead(authorized ? 200 : 401);
+    res.end(authorized ? 'Signed in as fixture Admin12345' : 'Declined');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://localhost:${server.address().port}`;
+  fs.writeFileSync(path.join(dir, 'SPEC.md'), SPEC.replace('http://localhost:3000', base));
+  const session = { data: { projectDir: dir, mode: 'yolo', qaSpecFile: 'SPEC.md' }, procs: {} };
+  const check = { kind: 'http', url: base + '/login', method: 'POST',
+    body: { password: demoPasswordRef('admin@shop.test') }, expect: 'Signed in as fixture' };
+  const ctx = { signal: new AbortController().signal, allowSpecCredentials: true };
+  const result = await runOneCheck(session, check, 'FR-1', ctx, {});
+  assert.equal(result.passed, true, result.detail);
+  assert.doesNotMatch(result.detail, /Admin12345/);
+  const wrongOrigin = await runOneCheck(session, { ...check, url: 'http://localhost:19/login' }, 'FR-1', ctx, {});
+  assert.equal(wrongOrigin.passed, false);
+  assert.match(wrongOrigin.detail, /limited to the local app/);
+  assert.equal(requests, 1);
+});
+
 test('evidence guard: gives up after two fruitless nudges, but keeps going while checks make progress', () => {
   const reqs = [{ status: 'failed' }, { status: 'failed' }];
   const run = { checkCalls: 1 }; // checks were run, they just did not pass
@@ -50,6 +81,7 @@ function agentFor(dir, script, qa, extra = {}) {
     if (!tools.length && /independent QA engineer/.test(system)) {
       if (/disputes it/.test(system)) return { content: [{ type: 'text', text: JSON.stringify(qa.revision) }], usage: {} };
       qa.seenPrompt = messages[0].content[0].text;
+      qa.startedAfter = i;
       return { content: [{ type: 'text', text: JSON.stringify(qa.checks) }], usage: {} };
     }
     const st = script[i++] || { text: 'Done.' };
@@ -75,13 +107,85 @@ test('QA gets the spec facts; a stopped app is "not checked", not a failed requi
   ], qa);
   try {
     await agent.send('Build the app in SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    assert.match(qa.seenPrompt, /Demo accounts named in the specification: admin@shop\.test \/ Admin12345/);
+    assert.match(qa.seenPrompt, /Demo accounts named in the specification: admin@shop\.test \/ DROPS_DEMO_PASSWORD_[a-f0-9]{12}/);
+    assert.doesNotMatch(qa.seenPrompt, /Admin12345/);
     assert.match(qa.seenPrompt, /Base URL: http:\/\/localhost:19\b/);
+    assert.equal(qa.startedAfter, 2, 'QA was generated on demand when the worker requested its first check');
     assert.match(resultsText(data), /Not checked: the app is not running at http:\/\/localhost:19\b/);
     assert.notEqual(data.requirements.find((r) => r.id === 'FR-2').status, 'failed', 'a stopped app does not fail the requirement');
     assert.ok(notices.some((n) => /^Evidence: 0 of 4 requirements verified/.test(n)), notices.join('\n'));
     assert.deepEqual({ verified: data.evidenceSummary.verified, total: data.evidenceSummary.total }, { verified: 0, total: 4 });
   } finally { agent.dispose(); providers.callModel = realCallModel; }
+});
+
+test('a read-only spec review does not spend any calls authoring QA checks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-lazy-qa-'));
+  fs.writeFileSync(path.join(dir, 'SPEC.md'), SPEC);
+  const qa = { checks: [] };
+  const { agent, data } = agentFor(dir, [{ text: 'The spec has four requirements.' }], qa);
+  try {
+    await agent.send('Review SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'review' });
+    assert.equal(data.requirements.length, 4);
+    assert.equal(qa.seenPrompt, undefined);
+  } finally {
+    await agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('turn-end Proof records only current checks for changed requirements', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-turn-proof-'));
+  fs.writeFileSync(path.join(dir, 'result.cjs'), 'module.exports = 0;\n');
+  fs.writeFileSync(path.join(dir, 'result.test.cjs'),
+    "require('node:test')('required result', () => require('node:assert').equal(require('./result.cjs'), 42));\n");
+  const { agent, data } = agentFor(dir, [
+    { tool: 'read_file', input: { path: 'result.cjs' } },
+    { tool: 'write_file', input: { path: 'result.cjs', content: 'module.exports = 42;\n' } },
+    { text: 'The result is set.' },
+    { text: 'The previous turn changed the result.' },
+  ], {});
+  data.requirements = [
+    { id: 'FR-1', text: 'Return the required result', status: 'unverified',
+      qa: { kind: 'command', command: 'node --test result.test.cjs', expect: 'required result' } },
+    { id: 'FR-2', text: 'Retain reported title', status: 'unverified' },
+  ];
+  const opts = { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' };
+  try {
+    await agent.send('Implement FR-1 and FR-2', opts);
+    const { at, proof } = data.turns[0];
+    assert.deepEqual(proof.map(({ id, status }) => ({ id, status })), [
+      { id: 'FR-1', status: 'Verified' },
+      { id: 'FR-2', status: 'Unverified' },
+    ]);
+    assert.ok(proof[0].at >= at);
+    await agent.send('What changed?', opts);
+    assert.deepEqual(data.turns[1].proof, []);
+  } finally {
+    await agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chat can retrieve an exact excerpt of an archived command output without rerunning it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-read-output-'));
+  const { agent, data } = agentFor(dir, [
+    { tool: 'read_tool_output', input: { tool_call_id: 'old-log', offset: 4, limit: 4 } },
+    { text: 'Done.' },
+  ], {});
+  data.toolMeta['old-log'] = { name: 'shell' };
+  data.archive.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'old-log', content: '123456789' }] });
+  try {
+    await agent.send('Retrieve the saved log', { model: 'claude-opus-5-5', effort: 'low', mode: 'review' });
+    const result = data.messages.flatMap((message) => message.content).find((block) => block.tool_use_id === 't1');
+    assert.match(result.content, /^4567\n\n/);
+    assert.match(result.content, /Next offset: 8/);
+  } finally {
+    await agent.dispose();
+    providers.callModel = realCallModel;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a disputed QA check is re-read by the QA agent once; the revised check can verify', async () => {

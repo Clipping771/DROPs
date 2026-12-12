@@ -14,14 +14,15 @@ const { git, discardWorktree, readWorktreeChangedFiles } = require('./rollback')
 const { policyDigest, handoverStatus } = require('./handover');
 const { runHostTests } = require('./test-runner');
 const { atomicWriteFile } = require('./reliability');
+const { withCapturedStdio } = require('./subprocess');
 
 function npm(cwd, args, allowed = [0]) {
   const cli = process.platform === 'win32'
     ? path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js') : null;
-  const result = spawnSync(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, {
-    cwd, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+  const result = withCapturedStdio((stdio) => spawnSync(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, {
+    cwd, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, stdio,
     env: { ...process.env, npm_config_ignore_scripts: 'true', npm_config_force: 'false' },
-  });
+  }), ['ignore', 'pipe', 'pipe']);
   if (result.error || !allowed.includes(result.status)) throw new Error(`npm ${args[0]} did not complete successfully.`);
   return result.stdout;
 }

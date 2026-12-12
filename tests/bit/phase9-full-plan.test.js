@@ -21,6 +21,15 @@ function tmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+function trustRepairCli(t, cli) {
+  const previous = process.env.DROPS_BIT_TRUSTED_CLI;
+  process.env.DROPS_BIT_TRUSTED_CLI = cli;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DROPS_BIT_TRUSTED_CLI;
+    else process.env.DROPS_BIT_TRUSTED_CLI = previous;
+  });
+}
+
 test('Phase A: Bit Bench runs 100+ cases with 100% pass rate', async () => {
   const res = await runBitBench();
   assert.ok(res.total >= 100, `Expected >= 100 bench cases, got ${res.total}`);
@@ -158,6 +167,7 @@ test('Bit maintenance verifies HTTP regressions through the CLI boundary and sur
   const root = tmpDir('bit-maintenance-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cli = path.join(root, 'fixture-cli.js');
+  trustRepairCli(t, cli);
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
   config.drops.cliPath = cli;
   config.host.testCommand = 'node --test health.test.js';
@@ -365,6 +375,7 @@ test('Brain hands a Git-bound proof to standalone Bit and blocks stale policy', 
   const repo = path.resolve(__dirname, '../..');
   const config = JSON.parse(fs.readFileSync(path.join(repo, 'bit.config.json'), 'utf8'));
   config.drops.cliPath = path.join(fixture, 'fixture-drops.js');
+  trustRepairCli(t, config.drops.cliPath);
   fs.writeFileSync(config.drops.cliPath, "require('node:fs').writeFileSync('app.js', 'module.exports = 200;\\n'); console.log(JSON.stringify({ok:true}));");
   config.host.testCommand = 'node --test health.test.js';
   config.host.logFiles = ['runtime.log'];
@@ -912,6 +923,7 @@ test('reviewer acceptance gates handover, repairs and a complete local rollout a
 
   const config = JSON.parse(fs.readFileSync(path.join(repo, 'bit.config.json'), 'utf8'));
   config.drops.cliPath = path.join(fixture, 'fixture-drops.cjs');
+  trustRepairCli(t, config.drops.cliPath);
   config.host.testCommand = 'node --test shipping.test.js';
   config.host.logFiles = ['runtime.log'];
   config.allowedActions.push('drops-code-change');

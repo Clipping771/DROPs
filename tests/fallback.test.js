@@ -158,6 +158,69 @@ test('retryAfterMs parses numeric/date headers and callWithRetry skips persisten
   assert.equal(calls, 1, 'persistent 429 must not be repeatedly retried');
 });
 
+test('provider requests abbreviate only identical reads still in context and log usage without content', async (t) => {
+  const logs = [];
+  t.mock.method(require('../src/main/logger'), 'info', (...args) => { logs.push(args); });
+  const original = 'original file contents\n'.repeat(500);
+  const edited = 'edited file contents\n'.repeat(500);
+  const exchange = (id, input, content, options = {}) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: options.name || 'read_file', input }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...(options.error ? { is_error: true } : {}) }] },
+  ];
+  const input = { path: 'src/app.js' };
+  const transcript = [
+    ...exchange('first', input, original),
+    ...exchange('repeat', input, original),
+    ...exchange('edited', input, edited),
+    ...exchange('different-range', { ...input, offset: 2 }, edited),
+    ...exchange('failed', input, edited, { error: true }),
+    ...exchange('shell', { command: 'npm test' }, edited, { name: 'shell' }),
+    ...exchange('edited-repeat', input, edited),
+  ];
+  const usage = { input_tokens: 120, output_tokens: 24, cache_read_input_tokens: 90, cache_creation_input_tokens: 12 };
+  const request = async (messages) => {
+    let sent;
+    await providers.callModel({
+      model: 'claude-haiku-5-5', signal: new AbortController().signal,
+      messages, activity: 'Edit subagent', workload: 'chat',
+      _callOne: async (opts) => {
+        sent = opts.messages;
+        return { content: [], usage, model: opts.model };
+      },
+    });
+    return sent.filter((message) => message.role === 'user').map((message) => message.content[0]);
+  };
+  const sent = await request(transcript);
+  assert.deepEqual(sent.map((block) => block.tool_use_id),
+    ['first', 'repeat', 'edited', 'different-range', 'failed', 'shell', 'edited-repeat']);
+  assert.equal(sent[0].content, original);
+  assert.match(sent[1].content, /earlier read_file result \(first\)/);
+  for (const block of sent.slice(2, 6)) assert.equal(block.content, edited);
+  assert.match(sent[6].content, /earlier read_file result \(edited\)/);
+  assert.equal(transcript[3].content[0].content, original, 'saved messages retain the entire result');
+  const [subsystem, , payload] = logs[0];
+  assert.equal(subsystem, 'model-usage');
+  assert.equal(payload.activity, 'Edit subagent');
+  for (const [field, value] of Object.entries(usage)) assert.equal(payload[field], value);
+  assert.equal(payload.repeatedReadCharsSaved, original.length + edited.length - sent[1].content.length - sent[6].content.length);
+  assert.ok(!JSON.stringify(payload).includes('file contents'));
+
+  const afterCompaction = await request(transcript.slice(2, 4));
+  assert.equal(afterCompaction[0].content, original, 'the duplicate is sent in full when its anchor is outside the request');
+  assert.equal(logs[1][2].repeatedReadCharsSaved, 0);
+});
+
+test('economy completion preserves the provider and retries with the original model after an empty response', async () => {
+  const selected = [];
+  const result = await providers.completeEconomy({ model: 'claude-opus-5-5', system: '', prompt: 'Write a commit message', deps: {} },
+    async ({ model }) => {
+      selected.push(model);
+      return selected.length === 1 ? '' : 'Update the billing flow';
+    });
+  assert.deepEqual(selected, ['claude-haiku-5-5', 'claude-opus-5-5']);
+  assert.equal(result, 'Update the billing flow');
+});
+
 test('providers tracks model health & latency and oai fails fast on free pool exhaustion', async () => {
   const oai = require('../src/main/oai');
   const testModel = 'custom:health-test-model';

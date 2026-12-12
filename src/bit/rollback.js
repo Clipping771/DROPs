@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { withCapturedStdio } = require('../main/shell');
+const { withCapturedStdio } = require('./subprocess');
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 
 function isGitRepo(rootDir) {
@@ -43,7 +43,8 @@ async function prepareWorktreeDependencies(rootDir, worktreeDir) {
     return null;
   });
   if (targetStat?.isSymbolicLink()) throw new Error('Bit cannot verify with a linked worktree node_modules directory.');
-  if (targetStat || !fs.existsSync(source)) return;
+  if (targetStat) throw new Error('Bit cannot reuse an existing worktree node_modules directory. Start with a fresh worktree.');
+  if (!fs.existsSync(source)) return;
   const manifests = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
   for (const manifest of manifests) {
     const read = (dir) => fs.promises.readFile(path.join(dir, manifest)).catch((error) => {
@@ -59,18 +60,26 @@ async function prepareWorktreeDependencies(rootDir, worktreeDir) {
     }
   }
   const installed = await fs.promises.realpath(source);
-  await fs.promises.cp(installed, target, {
-    recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
-    filter: async (entry, destination) => {
-      if (!(await fs.promises.lstat(entry)).isSymbolicLink()) return true;
-      const link = await fs.promises.readlink(entry);
-      const relative = path.relative(worktreeDir, path.resolve(path.dirname(destination), link));
-      if (path.isAbsolute(link) || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-        throw new Error(`Bit cannot isolate the dependency link ${path.relative(installed, entry)}.`);
-      }
-      return true;
-    },
-  });
+  const staging = await fs.promises.mkdtemp(path.join(worktreeDir, '.bit-dependencies-'));
+  const stagedModules = path.join(staging, 'node_modules');
+  try {
+    await fs.promises.cp(installed, stagedModules, {
+      recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
+      filter: async (entry) => {
+        if (!(await fs.promises.lstat(entry)).isSymbolicLink()) return true;
+        const link = await fs.promises.readlink(entry);
+        const destination = path.join(target, path.relative(installed, entry));
+        const relative = path.relative(worktreeDir, path.resolve(path.dirname(destination), link));
+        if (path.isAbsolute(link) || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+          throw new Error(`Bit cannot isolate the dependency link ${path.relative(installed, entry)}.`);
+        }
+        return true;
+      },
+    });
+    await fs.promises.rename(stagedModules, target);
+  } finally {
+    await fs.promises.rm(staging, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -118,7 +127,7 @@ function snapshotFiles(rootDir, relFiles, snapDir) {
     if (existed) fs.copyFileSync(abs, snapFile);
     manifest.push({ rel, existed, snapFile: existed ? snapFile : null });
   }
-  fs.writeFileSync(path.join(snapDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  require('./reliability').atomicWriteFile(path.join(snapDir, 'manifest.json'), JSON.stringify(manifest));
   return { snapDir, manifest, autoApplyAvailable: false };
 }
 
@@ -127,8 +136,12 @@ function restoreSnapshot(rootDir, snapDir) {
   if (!fs.existsSync(manifestPath)) throw new Error('Snapshot manifest missing');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   for (const item of manifest) {
+    if (item.existed && (!item.snapFile || !fs.statSync(item.snapFile, { throwIfNoEntry: false })?.isFile())) {
+      throw new Error('Checkpoint file missing from rollback snapshot.');
+    }
+  }
+  for (const item of manifest) {
     const abs = path.join(rootDir, item.rel);
-    if (item.existed && (!item.snapFile || !fs.existsSync(item.snapFile))) throw new Error('Checkpoint file missing from rollback snapshot.');
     if (item.existed) {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.copyFileSync(item.snapFile, abs);
@@ -210,8 +223,15 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
 
 function templatePatch(worktree) {
   return withCapturedStdio((stdio) => execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], {
-    cwd: worktree, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio,
+    cwd: worktree, maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio,
   }), ['ignore', 'pipe', 'pipe']);
+}
+
+function stagedCandidateUnchanged(worktree, { baseHead, tree, files }) {
+  return git(worktree, ['rev-parse', 'HEAD']) === baseHead
+    && git(worktree, ['write-tree']) === tree
+    && !git(worktree, ['diff', '--name-only', '--no-ext-diff', '--no-textconv', '-z', '--'])
+    && JSON.stringify(readWorktreeChangedFiles(worktree).sort()) === JSON.stringify([...files].sort());
 }
 
 function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
@@ -224,7 +244,7 @@ function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
   }));
 }
 
-module.exports = { prepareWorktreeDependencies,
+module.exports = { prepareWorktreeDependencies, stagedCandidateUnchanged,
   isGitRepo,
   git,
   createWorktree,

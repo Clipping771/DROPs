@@ -237,7 +237,7 @@ test('agent: @file mentions auto-expand and sub-agents redact secrets', async ()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h2o-sec-'));
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'demo.js'), 'line1\nline2\nline3\nline4\nline5\n');
-  fs.writeFileSync(path.join(dir, '.env'), 'SECRET=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA\n');
+  fs.writeFileSync(path.join(dir, 'example.txt'), 'SECRET=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA\n');
 
   const data = { id: 'm', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
   const seenSubMsgs = [];
@@ -246,7 +246,7 @@ test('agent: @file mentions auto-expand and sub-agents redact secrets', async ()
   providers.callModel = async ({ messages }) => {
     seenSubMsgs.push(messages);
     step++;
-    if (step === 1) return { content: [{ type: 'tool_use', id: 's1', name: 'read_file', input: { path: '.env' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+    if (step === 1) return { content: [{ type: 'tool_use', id: 's1', name: 'read_file', input: { path: 'example.txt' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
     return { content: [{ type: 'text', text: 'Done reading.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
   };
   try {
@@ -256,7 +256,7 @@ test('agent: @file mentions auto-expand and sub-agents redact secrets', async ()
     assert.match(expanded, /2\tline2\n3\tline3\n4\tline4/);
     assert.ok(!expanded.includes('example.com'));
 
-    const res = await agent.runTask({ id: 't1', input: { description: 'check env', prompt: 'read .env' } }, { status: 'running' }, { model: 'claude-opus-5-5', effort: 'low' });
+    const res = await agent.runTask({ id: 't1', input: { description: 'check output', prompt: 'read example.txt' } }, { status: 'running' }, { model: 'claude-opus-5-5', effort: 'low' });
     assert.strictEqual(res.content, 'Done reading.');
     const toolResultMsg = JSON.stringify(seenSubMsgs[1]);
     assert.match(toolResultMsg, /REDACTED anthropic-key/);

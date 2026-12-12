@@ -24,9 +24,12 @@ const { resolveInRoot } = require('./tools');
 /**
  * @typedef {Object} RequirementMapping
  * @property {string} reqId
- * @property {'test'|'typecheck'|'contract'|'command'|'manual'} kind
+ * @property {'test'|'typecheck'|'contract'|'command'|'manual'|'browser'} kind
  * @property {string} [target] Test file, command, or contract rule
  * @property {string} [expect] Expected output or outcome
+ * @property {Array<{ action: string, [key: string]: unknown }>} [steps] Pinned browser steps
+ * @property {string} [expect_url] Expected pathname
+ * @property {string} [forbid] Text that must be absent
  */
 
 /**
@@ -123,72 +126,19 @@ function extractRequirements(text, rootDir) {
 
 // 2. REQUIREMENT-TO-TEST MAPPER
 /**
- * Maps each requirement to an appropriate verification target or test.
- * 
+ * Select explicit pins authored for these requirements.
  * @param {Requirement[]} requirements
- * @param {string} rootDir
- * @param {string[]} [existingTestFiles]
+ * @param {RequirementMapping[]} [pins]
  * @returns {RequirementMapping[]}
  */
-function mapRequirementsToTests(requirements, rootDir, existingTestFiles) {
-  const tests = existingTestFiles || findWorkspaceTests(rootDir);
-  const mappings = [];
-
-  for (const req of requirements) {
-    const tLower = req.text.toLowerCase();
-    
-    // Check if directly matches a contract rule
-    if (req.category === 'security' || req.category === 'invariant') {
-      mappings.push({
-        reqId: req.id,
-        kind: 'contract',
-        target: req.text,
-      });
-      continue;
-    }
-
-    // Try to find matching test file by keywords or sub-tokens
-    const words = tLower.split(/\W+/).filter((w) => w.length >= 3);
-    let matchedTest = null;
-    for (const testFile of tests) {
-      const base = path.basename(testFile).toLowerCase();
-      if (words.some((w) => base.includes(w) || w.includes(base.replace(/\.test\..*$/, '')))) {
-        matchedTest = testFile;
-        break;
-      }
-    }
-
-    if (matchedTest) {
-      mappings.push({
-        reqId: req.id,
-        kind: 'test',
-        target: matchedTest,
-      });
-    }
-  }
-
-  return mappings;
-}
-
-/**
- * Scan workspace test files.
- * @param {string} rootDir
- * @returns {string[]}
- */
-function findWorkspaceTests(rootDir) {
-  const tests = [];
-  const testDir = path.join(rootDir, 'tests');
-  if (fs.existsSync(testDir)) {
-    try {
-      const entries = fs.readdirSync(testDir);
-      for (const e of entries) {
-        if (/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e)) {
-          tests.push(path.join('tests', e));
-        }
-      }
-    } catch { /* ignore */ }
-  }
-  return tests;
+function mapRequirementsToTests(requirements, pins = []) {
+  const known = new Set(requirements.map((requirement) => requirement.id));
+  return (Array.isArray(pins) ? pins : []).filter((pin) => {
+    if (!known.has(pin?.reqId)) return false;
+    if (pin.kind === 'browser') return !!(pin.steps?.length && pin.expect?.trim());
+    return typeof pin.target === 'string' && pin.target.trim()
+      && (pin.kind === 'contract' || (pin.kind === 'test' && typeof pin.expect === 'string' && pin.expect.trim()));
+  });
 }
 
 // 3. INVARIANT CHECKER
@@ -242,6 +192,8 @@ function checkInvariants(rootDir, changedFiles = []) {
  *   mappings?: RequirementMapping[],
  *   changedFiles?: string[],
  *   independentTests?: Record<string, { test: string, sha256: string }>,
+ *   browserSession?: any,
+ *   signal?: AbortSignal,
  *   timeoutMs?: number
  * }} [opts]
  * @returns {Promise<ProofReport>}
@@ -291,6 +243,21 @@ async function runProof(rootDir, opts = {}) {
     }
 
     const [map] = matching;
+    if (map.kind === 'browser') {
+      const session = opts.browserSession;
+      if (!session || session.data?.projectDir !== rootDir || !map.steps?.length || !map.expect?.trim()) {
+        evidences.push({ reqId: req.id, text: req.text, status: 'INCONCLUSIVE', evidence: 'This browser pin needs steps, expected visible text, and an authorised session.' });
+        continue;
+      }
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+      const result = await require('./agent-qa').runOneCheck(session, map, req.id, { signal }, {});
+      evidences.push({ reqId: req.id, text: req.text,
+        status: result.refused || signal.aborted ? 'INCONCLUSIVE' : result.passed ? 'PASS' : 'FAIL',
+        evidence: result.refused || result.detail?.split('\n')[0] || 'Browser verification was interrupted.',
+      });
+      continue;
+    }
     if (map.kind === 'contract') {
       // Contract / Invariant validation
       const violation = inv.contractViolations.find((v) => v.toLowerCase().includes(req.text.toLowerCase()));
@@ -321,6 +288,10 @@ async function runProof(rootDir, opts = {}) {
           throw new Error('Mapped test must be a regular file in the project.');
         }
         const before = fs.readFileSync(file);
+        if (map.expect && !before.toString('utf8').includes(map.expect)) {
+          evidences.push({ reqId: req.id, text: req.text, status: 'INCONCLUSIVE', evidence: 'The pinned assertion was not found in the mapped test.' });
+          continue;
+        }
         const result = await runNodeTests(root, [rel], timeoutMs);
         const unchanged = before.equals(fs.readFileSync(file));
         const passed = unchanged && result.completed && result.exitCode === 0 && result.passed > 0

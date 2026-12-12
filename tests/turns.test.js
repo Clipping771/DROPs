@@ -409,6 +409,7 @@ test('a single long task that outgrows the context is compacted inside the turn,
 test('streaming repetition loop guard aborts runaway repeated text and trims the repeated tail', async () => {
   const { callWithRetry, detectRepetitionLoop } = require('../src/main/providers');
   const unit = 'Ami clearly assert korchi: ei sentence ta bar bar repeat hobe na. ';
+  const prefix = Array.from({ length: 300 }, (_, i) => `Detail ${i} explained once.\n`).join('');
   assert.equal(detectRepetitionLoop(unit.repeat(2)), null);
   assert.ok(detectRepetitionLoop(unit.repeat(4)));
 
@@ -418,6 +419,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
     model: 'fake-loop-model',
     emit: (type, p) => { if (type === 'notice') notices.push(p.message); },
     _callOne: async ({ signal, emit }) => {
+      emit('text-delta', { index: 0, text: prefix });
       for (let i = 0; i < 20; i++) {
         if (signal.aborted) { aborted = true; throw new Error('aborted'); }
         emit('text-delta', { index: 0, text: unit });
@@ -427,5 +429,6 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   });
   assert.equal(aborted, true, 'stream should be aborted once 4x repetition is detected');
   assert.ok(notices.some((n) => /repetition loop/i.test(n)));
+  assert.ok(res.content[0].text.startsWith(prefix), 'the repetition guard keeps the beginning of a long reply');
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });

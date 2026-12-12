@@ -1,11 +1,28 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { timeoutPolicy, createStreamWatchdog, validateTimeoutOverrides } = require('../src/main/provider-timeout');
-const { withLiveContext } = require('../src/main/provider-context');
+const { withLiveContext, projectExecutionLedger, excerptOlderLogs } = require('../src/main/provider-context');
 const oai = require('../src/main/oai');
 
 const model = 'cp_lab:muse-glimmer';
 const settings = { customProviders: [{ id: 'cp_lab', baseURL: 'https://test.trycloudflare.com/v1' }] };
+
+test('old successful logs are excerpted while errors and recent output remain complete', () => {
+  const output = 'start\n' + 'x'.repeat(20_000) + '\nend';
+  const pair = (id, is_error = false) => [
+    { role: 'assistant', content: [{ type: 'tool_use', name: 'shell', id }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output, is_error }] },
+  ];
+  const filler = Array.from({ length: 6 }, () => ({ role: 'assistant', content: [{ type: 'text', text: 'Turn' }] }));
+  const history = [...pair('old'), ...pair('failed', true), ...filler, ...pair('recent')];
+  const { messages, savedChars } = excerptOlderLogs(history);
+  const excerpt = messages[1].content[0].content;
+  assert.match(excerpt, /^start\n[\s\S]*read_tool_output[\s\S]*"old"[\s\S]*\nend$/);
+  assert.equal(savedChars, output.length - excerpt.length);
+  assert.equal(messages[3].content[0].content, output);
+  assert.equal(messages.at(-1).content[0].content, output);
+  assert.equal(history[1].content[0].content, output);
+});
 
 function request(create, opts = {}) {
   return oai.streamOnce({ model, settings, state: {}, messages: [], tools: [], emit() {}, _client: {
@@ -113,6 +130,73 @@ test('live state leaves the provider prefix and canonical tool results intact', 
   assert.deepEqual(messages[0].content, [result]);
   assert.deepEqual(a.messages[0].content[0], result);
   assert.match(b.messages[0].content[1].text, /second ledger/);
+});
+
+test('execution ledger retains a cacheable checkpoint and emits section updates and removals', () => {
+  const state = {};
+  const initial = { role: 'user', content: 'Update the app' };
+  const response = { role: 'assistant', content: [{ type: 'tool_use', id: 'first', name: 'verify_build' }] };
+  const result = { type: 'tool_result', tool_use_id: 'first', content: 'Build passed' };
+  const next = { role: 'user', content: [result] };
+  const after = { role: 'user', content: 'Continue' };
+  const initialState = { 'task plan': 'Current task', 'unresolved issues': 'Build was failing' };
+  const checkpoint = projectExecutionLedger([initial], initialState, state);
+  const updated = projectExecutionLedger([initial, response, next], {
+    'task plan': 'Current task', 'modified files': 'src/app.js',
+  }, state);
+  assert.deepEqual(updated[0], checkpoint[0]);
+  assert.match(updated[0].content[1].text, /checkpoint[\s\S]*Current task[\s\S]*Build was failing/);
+  assert.equal(updated[2].content[0], result);
+  assert.match(updated[2].content[1].text, /update[\s\S]*src\/app\.js[\s\S]*Clear section unresolved issues/);
+  assert.doesNotMatch(updated[2].content[1].text, /Current task|Build was failing/);
+  assert.deepEqual(next.content, [result]);
+  assert.equal(initial.content, 'Update the app');
+
+  const current = { 'task plan': 'Current task', 'modified files': 'src/app.js' };
+  assert.deepEqual(projectExecutionLedger([initial, response, next, after], current, state).at(-1), after);
+  const compacted = projectExecutionLedger([after], current, state);
+  assert.match(compacted[0].content[1].text, /checkpoint[\s\S]*Current task[\s\S]*src\/app\.js/);
+});
+
+test('Anthropic pins a stable system cache breakpoint and keeps a plain compatibility request', async () => {
+  const { anthropicTurn, callModel } = require('../src/main/providers');
+  const requests = [];
+  const _client = { beta: { messages: { stream: (request) => {
+    requests.push(request);
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Result' } };
+      },
+      async finalMessage() {
+        return { content: [{ type: 'text', text: 'Result' }], usage: { cache_read_input_tokens: 4096 } };
+      },
+    };
+  } } } };
+  const options = { model: 'claude-haiku-5-5', tools: [], web: false, deps: {}, _client };
+  const messages = [{ role: 'user', content: 'Do the work' }];
+  const a = withLiveContext('first dynamic prompt', messages, 'stable prompt', 'first update');
+  const b = withLiveContext('second dynamic prompt', messages, 'stable prompt', 'second update');
+  await anthropicTurn({ ...options, ...a, state: {} });
+  const response = await anthropicTurn({ ...options, ...b, state: {} });
+  await anthropicTurn({ ...options, ...b, state: { compat: true } });
+  assert.deepEqual(requests[0].system, [{ type: 'text', text: 'stable prompt', cache_control: { type: 'ephemeral' } }]);
+  assert.deepEqual(requests[1].system, requests[0].system);
+  assert.notDeepEqual(requests[1].messages, requests[0].messages);
+  assert.equal(response.usage.cache_read_input_tokens, 4096);
+  assert.equal(requests[2].system, 'stable prompt');
+  assert.equal(requests[2].cache_control, undefined);
+
+  const ledgerProjection = {};
+  const initial = { role: 'user', content: 'Build the app' };
+  const older = { role: 'assistant', content: [{ type: 'text', text: 'Working on it' }] };
+  const latest = { role: 'user', content: 'Continue' };
+  await callModel({ ...options, state: {}, messages: [initial], system: 'unprojected prompt', stableSystem: 'stable prompt',
+    executionLedger: { sections: { 'task plan': 'Implement UI' }, projection: ledgerProjection } });
+  await callModel({ ...options, state: {}, messages: [initial, older, latest], system: 'unprojected prompt', stableSystem: 'stable prompt',
+    executionLedger: { sections: { 'task plan': 'Implement UI', 'modified files': 'src/app.js' }, projection: ledgerProjection } });
+  assert.deepEqual(requests[4].messages[0], requests[3].messages[0]);
+  assert.match(requests[4].messages[2].content[1].text, /execution ledger update[\s\S]*src\/app\.js/);
+  assert.doesNotMatch(requests[4].messages[2].content[1].text, /Implement UI/);
 });
 
 test('the OpenAI SDK assembles split SSE chunks and aborts malformed or interrupted tool streams', async (t) => {

@@ -185,7 +185,7 @@ window.SettingsUI = (() => {
             ${setItem('Never run these commands', 'One per line. Matching commands are blocked in every mode, also inside a chained command.', '<textarea class="textarea mono" id="setDenyCmds" rows="4" spellcheck="false" placeholder="git push*&#10;npm publish*"></textarea>', 'stack')}
           </div>
           <div class="set-card"><div class="set-sub">Docker sandbox</div>
-            ${setItem('Run commands in a Docker sandbox', 'Shell commands and background processes run in a container with only the project folder mounted. Needs Docker Desktop.', tgl('setSandbox'))}
+            ${setItem('Run commands in a Docker sandbox', 'Docker isolates shell commands and background processes. Host commands run with your account’s file access. Docker is required.', tgl('setSandbox'))}
             ${setItem('Container image', 'Any image with bash, e.g. node:22-bookworm, python:3.12, mcr.microsoft.com/dotnet/sdk:9.0', '<input class="input" id="setSandboxImg">')}
             ${setItem('Allow network in the sandbox', 'Turn off to isolate fully (package installs will fail).', tgl('setSandboxNet'))}
           </div>
@@ -194,6 +194,7 @@ window.SettingsUI = (() => {
           <div class="set-card">
             ${setItem('Theme', '', `<div class="theme-pick" id="themePick"><button type="button" data-t="system">${icon('monitor', 'sm')}System</button><button type="button" data-t="light">${icon('sun', 'sm')}Light</button><button type="button" data-t="dark">${icon('moon', 'sm')}Dark</button></div>`, 'stack')}
             ${setItem('Message text size', 'Size of chat messages and the message box.', selectOf('setChatSize', [['small', 'Small'], ['default', 'Default'], ['large', 'Large']]))}
+            ${setItem('Tool activity', 'Choose where to review tool calls and results.', selectOf('setChatActivity', [['inspector', 'Quiet chat'], ['inline', 'Chat and details']]))}
             ${setItem('Conversation width', 'Wide uses more of large screens.', selectOf('setChatWidth', [['default', 'Standard'], ['wide', 'Wide']]))}
             ${setItem('Density', 'Compact fits more rows in lists and tool output.', selectOf('setDensity', [['default', 'Comfortable'], ['compact', 'Compact']]))}
             ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['mono', 'Monochrome (White / Black)'], ['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
@@ -304,8 +305,8 @@ window.SettingsUI = (() => {
     navTo(activeTab);
 
     // Appearance previews live
-    const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value });
-    ['#setChatSize', '#setChatWidth', '#setDensity', '#setAccent'].forEach((id) => $(id, m).addEventListener('change', appear));
+    const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, chatActivity: $('#setChatActivity', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value });
+    ['#setChatSize', '#setChatWidth', '#setChatActivity', '#setDensity', '#setAccent'].forEach((id) => $(id, m).addEventListener('change', appear));
 
     const sel = $('#setModel', m);
     fillModelSelect(sel);
@@ -348,6 +349,7 @@ window.SettingsUI = (() => {
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
     val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'mono');
+    val('#setChatActivity', s.chatActivity === 'inline' ? 'inline' : 'inspector');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
@@ -912,6 +914,7 @@ window.SettingsUI = (() => {
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
+        chatActivity: $('#setChatActivity', m).value,
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
       };
       if (typeof s.crossModelGate === 'boolean' || T.crossModelGate.classList.contains('on') !== gateDefaultOn) {

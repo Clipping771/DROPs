@@ -24,6 +24,29 @@ function writeBaseConfig(dir, overrides = {}) {
   return cfg;
 }
 
+test('Bit meters optional model classification and stops at the daily cap', async (t) => {
+  const rootDir = tmpDir();
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const cfg = writeBaseConfig(rootDir);
+  cfg.host.logFiles = ['app.log'];
+  cfg.budget.maxTokensPerDay = 25;
+  fs.writeFileSync(path.join(rootDir, 'bit.config.json'), JSON.stringify(cfg));
+  fs.writeFileSync(path.join(rootDir, 'app.log'), 'EACCES first fixture\nEACCES second fixture\nEACCES third fixture\nEACCES fourth fixture\n');
+  const calls = [];
+  const result = await wake({
+    rootDir, dryRun: true, useModel: true,
+    modelFn: async (text, limits) => {
+      calls.push([text, limits.maxTokens]);
+      return { kind: 'runtime-error', usage: { input: limits.maxTokens - 1, output: 1, cost: 0.01 } };
+    },
+  });
+  assert.deepEqual(calls, [['EACCES first fixture', 9], ['EACCES second fixture', 9], ['EACCES third fixture', 7]]);
+  assert.equal(result.findings.length, 3);
+  const { memory } = loadMemory(path.join(rootDir, cfg.memory.path));
+  assert.equal(memory.daily.tokensUsed, 25);
+  assert.equal(memory.daily.costUsd, 0.03);
+});
+
 // ---- Phase 4: DROPs CLI Adapter (fake CLI) & Planner ----
 
 test('Phase 4 adapter: parses success JSON, rejects non-zero exit, invalid JSON with exit 0, timeout, absent, and injection', async () => {
@@ -80,14 +103,14 @@ test('Phase 4 adapter: parses success JSON, rejects non-zero exit, invalid JSON 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('Phase 4 planner: dry-run creates proposal without modifying host tree', async () => {
+test('Phase 4 planner: report-only proposals leave the host tree untouched', async () => {
   const dir = tmpDir();
   try {
-    const cfg = writeBaseConfig(dir);
+    writeBaseConfig(dir);
     const mem = emptyMemory();
     const res = await planProposal({
       finding: { id: 'f1', kind: 'test-failure', fingerprint: 'sha256:111', severity: 'medium', confidence: 0.5, summary: 'FAIL logic error', evidence: ['FAIL'], detectedAt: new Date().toISOString() },
-      rootDir: dir, config: cfg, memory: mem, dryRun: true,
+      rootDir: dir, memory: mem,
     });
     assert.equal(res.skipped, false);
     assert.equal(res.proposal.source, 'report-only');
@@ -205,6 +228,12 @@ test('Phase 6 approval: presentProposal, approve/reject/snooze, 7-day expiry, an
     fs.writeFileSync(path.join(pDir, 'bit-p1.json'), JSON.stringify(p));
     const expired = expireStaleProposals(pDir, auditPath);
     assert.deepEqual(expired, ['bit-p1']);
+    const proposalPath = path.join(pDir, 'bit-p1.json');
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
+    assert.ok(fs.existsSync(proposalPath));
+    expireStaleProposals(pDir, auditPath, later);
+    assert.ok(!fs.existsSync(proposalPath));
+    assert.match(fs.readFileSync(auditPath, 'utf8'), /proposal-expired/);
 
     // Empty day produces null summary
     assert.equal(buildDailySummary({ proposals: [], memory: emptyMemory() }), null);
@@ -329,6 +358,17 @@ test('Phase 7 installer: installBitIntoProject requires explicit approval and in
     const st = status(dir);
     assert.equal(st.configValid, true);
     assert.equal(st.state, BIT_STATES.SLEEPING);
+    const cli = path.join(dir, 'src', 'bit', 'cli.js');
+    const run = (command) => JSON.parse(require('node:child_process').execFileSync(process.execPath, [cli, command], {
+      cwd: dir, encoding: 'utf8', env: require('../../src/bit/subprocess').scrubEnv(),
+    }));
+    fs.writeFileSync(path.join(dir, '.bit', 'logs', 'runtime.log'), 'ERROR request failed for sample.js:1\n');
+    assert.equal(run('check').findings, 1);
+    const incidents = run('incidents');
+    assert.equal(incidents.length, 1);
+    assert.equal(incidents[0].status, 'awaiting-approval');
+    run('check');
+    assert.equal(run('incidents')[0].occurrences, 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -345,6 +385,15 @@ test('Bit requires a bundled CLI entry to belong to its installed runtime', asyn
   const result = await invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir: root, inputPayload: {} });
   assert.equal(result.status, 'unavailable');
   assert.match(result.error, /Bundled DROPs CLI was not found/);
+  assert.equal(fs.existsSync(proposalDir), false);
+
+  const fixture = path.join(root, 'fixture.cjs');
+  fs.writeFileSync(fixture, 'process.exitCode = 0;');
+  const untrusted = await invokeDropsOnce({
+    cliPath: fixture, proposalDir, worktreeDir: root, inputPayload: {}, worktreeInput: true,
+  });
+  assert.equal(untrusted.status, 'unavailable');
+  assert.match(untrusted.error, /trusted absolute CLI path/);
   assert.equal(fs.existsSync(proposalDir), false);
 });
 

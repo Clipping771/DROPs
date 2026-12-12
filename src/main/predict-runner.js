@@ -40,19 +40,17 @@ async function prepareSpeculation(opts = {}) {
 
   const git = require('./git');
   const slug = String(prediction.id).replace(/[^a-zA-Z0-9_-]/g, '');
-  let wt = null;
+  let wt;
   try {
-    if (typeof git.worktreeAdd === 'function') {
-      wt = await git.worktreeAdd(projectDir, `drops/predict-${slug}`);
-    }
+    wt = await git.worktreeAdd(projectDir, `drops/predict-${slug}`);
   } catch {
-    wt = null;
+    return { ok: false, reason: 'Speculative worktree unavailable' };
   }
+  if (!wt?.dir) return { ok: false, reason: 'Speculative worktree unavailable' };
 
-  const targetDir = wt?.dir || projectDir;
   let verifyResult = { ok: true, stages: [] };
   try {
-    verifyResult = await require('./verify').runBuildVerification(targetDir, { runs: 1 });
+    verifyResult = await require('./verify').runBuildVerification(wt.dir, { runs: 1 });
   } catch (e) {
     verifyResult = { ok: false, error: e.message, stages: [] };
   }

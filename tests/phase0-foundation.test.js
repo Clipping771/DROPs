@@ -35,6 +35,25 @@ test('event-bus: emits, redacts secrets, notifies subscribers, and persists JSON
   assert.equal(queried[0].type, 'session.tool_end');
 });
 
+test('event-bus: an audit write failure is reported while subscribers keep receiving events', (t) => {
+  const bus = require('../src/main/event-bus');
+  const previous = process.env.APPDATA;
+  process.env.APPDATA = path.join(tmp, 'broken-audit');
+  const warning = t.mock.method(console, 'error', () => {});
+  const seen = [];
+  const unsubscribe = bus.subscribe('fixture.audit', (event) => seen.push(event));
+  try {
+    fs.mkdirSync(bus.eventsFile(), { recursive: true });
+    const event = bus.emitEvent('fixture.audit');
+    assert.deepEqual(seen, [event]);
+    assert.equal(warning.mock.callCount(), 1);
+    assert.match(warning.mock.calls[0].arguments[0], /Could not write DROPs audit events/);
+  } finally {
+    unsubscribe();
+    process.env.APPDATA = previous;
+  }
+});
+
 test('policy-engine: enforces NEVER, REVIEW (including no-test / no-flag / no-watchdog), and AUTO', () => {
   const pe = require('../src/main/policy-engine');
 

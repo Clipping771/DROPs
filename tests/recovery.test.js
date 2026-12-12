@@ -87,3 +87,29 @@ test('rewind restores what DROPs changed but keeps a file the user edited afterw
     assert.equal(data.messages.length, 0);
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
+
+test('rewind rolls back its earlier file restores when a later target fails', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-rewind-journal-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const first = path.join(root, 'first.js');
+  const created = path.join(root, 'new.js');
+  const bad = path.join(root, 'directory.js');
+  fs.writeFileSync(first, 'current');
+  fs.writeFileSync(created, 'new file');
+  fs.mkdirSync(bad);
+  const { agent, data } = session(root, []);
+  data.messages.push({ role: 'user', content: 'Edit the files' });
+  data.turns.push({
+    text: 'Edit the files', msgIndex: 0,
+    files: { [first]: 'previous', [created]: null, [bad]: 'previous' },
+    after: { [first]: 'current', [created]: 'new file' },
+  });
+  try {
+    await assert.rejects(agent.rewind(0), /checkpoint target is not a regular file/i);
+    assert.equal(fs.readFileSync(first, 'utf8'), 'current');
+    assert.equal(fs.readFileSync(created, 'utf8'), 'new file');
+    assert.equal(fs.statSync(bad).isDirectory(), true);
+    assert.equal(data.messages.length, 1);
+    assert.equal(data.turns.length, 1);
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});

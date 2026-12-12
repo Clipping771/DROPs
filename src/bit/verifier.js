@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const { captureTestProcess } = require('./test-runner');
+const MAX_VERIFY_CONCURRENCY = 3;
+const MAX_VERIFY_TIMEOUT_SEC = 480;
 
 /**
  * Auto-detect a verification profile for any Node/TS/Python/Go/Rust project.
@@ -56,7 +58,7 @@ function detectVerifyProfile(rootDir) {
   const hasDetected = steps.length > 0;
   return {
     steps,
-    timeoutSec: 480,
+    timeoutSec: MAX_VERIFY_TIMEOUT_SEC,
     noVerifierPolicy: hasDetected ? 'enforce' : 'propose-only',
   };
 }
@@ -117,7 +119,8 @@ async function runReproCheck(reproSpec, cwd, signal = undefined) {
 
 /**
  * Run all steps of a verification profile inside `cwd`.
- * @param {{ steps?: Array<{ name: string, cmd: string, required?: boolean }>, timeoutSec?: number }} profile
+ * Adjacent steps in an explicitly named parallel group must be independent.
+ * @param {{ steps?: Array<{ name: string, cmd: string, required?: boolean, parallelGroup?: string }>, timeoutSec?: number }} profile
  * @param {string} cwd
  */
 async function runVerifyProfile(profile, cwd, signal = undefined) {
@@ -125,24 +128,33 @@ async function runVerifyProfile(profile, cwd, signal = undefined) {
   if (!steps.length) {
     return { ran: false, allRequiredPassed: false, steps: [], passedCount: 0, failedCount: 0 };
   }
-  const timeoutMs = Math.max(10_000, Number(profile?.timeoutSec || 480) * 1000);
+  const timeoutSec = Number(profile.timeoutSec) || MAX_VERIFY_TIMEOUT_SEC;
+  const timeoutMs = Math.min(MAX_VERIFY_TIMEOUT_SEC, Math.max(10, timeoutSec)) * 1000;
   const results = [];
-  let allRequiredPassed = true;
-  let passedCount = 0;
-  let failedCount = 0;
-
-  for (const step of steps) {
-    if (signal?.aborted) { allRequiredPassed = false; break; }
+  const verifyStep = async (step) => {
     const r = await runCmd(step.cmd, cwd, timeoutMs, signal);
-    const passed = r.completed && r.exitCode === 0;
-    if (passed) passedCount += 1;
-    else {
-      failedCount += 1;
-      if (step.required !== false) allRequiredPassed = false;
+    return {
+      name: step.name, cmd: step.cmd, required: step.required !== false,
+      completed: r.completed, passed: r.completed && r.exitCode === 0, exitCode: r.exitCode, output: r.output.slice(0, 800),
+    };
+  };
+  let next = 0;
+  while (next < steps.length && !signal?.aborted) {
+    const step = steps[next++];
+    const batch = [step];
+    if (step.parallelGroup) {
+      while (batch.length < MAX_VERIFY_CONCURRENCY && steps[next]?.parallelGroup === step.parallelGroup) {
+        batch.push(steps[next++]);
+      }
     }
-    results.push({ name: step.name, cmd: step.cmd, required: step.required !== false, passed, exitCode: r.exitCode, output: r.output.slice(0, 800) });
+    results.push(...await Promise.all(batch.map(verifyStep)));
   }
-  return { ran: true, allRequiredPassed: allRequiredPassed && !signal?.aborted, steps: results, passedCount, failedCount };
+  const passedCount = results.filter((step) => step.passed).length;
+  return {
+    ran: true,
+    allRequiredPassed: !signal?.aborted && results.length === steps.length && results.every((step) => !step.required || step.passed),
+    steps: results, passedCount, failedCount: results.length - passedCount,
+  };
 }
 
 /**

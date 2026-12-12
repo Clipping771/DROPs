@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile, execFileSync } = require('child_process');
+const { scrubEnv, withCapturedStdio } = require('../bit/subprocess');
 
 const IS_WIN = process.platform === 'win32';
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
@@ -36,29 +37,6 @@ function sandboxLimitArgs() {
   const env = require('./brand').env;
   return ['--memory', env('SANDBOX_MEMORY') || '4g', '--cpus', env('SANDBOX_CPUS') || '2', '--pids-limit', env('SANDBOX_PIDS') || '1024'];
 }
-const SENSITIVE_ENV_RE = /(?:^(?:DROPS|H2O)_|(?:^|_)(?:API_?KEY|AUTH_?TOKEN|ACCESS_?TOKEN|REFRESH_?TOKEN|BOT_?TOKEN|TOKEN|KEY|SECRET(?:_?KEY)?|PRIVATE_?KEY|PASSWORD|PASSWD|DSN|COOKIE)$|^(?:AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|HF_TOKEN|SLACK_TOKEN|DATABASE_URL|REDIS_URL)$)/i;
-/**
- * Returns a copy of `base` (default `process.env`) with API keys, tokens, and internal DROPs/H2O secrets removed.
- * @param {Record<string, string | undefined>} [extra]
- * @param {NodeJS.ProcessEnv} [base]
- * @returns {Record<string, string>}
- */
-function scrubEnv(extra = {}, base = process.env) {
-  /** @type {Record<string, string>} */
-  const env = {};
-  for (const [k, v] of Object.entries(base || {})) {
-    // Project test runners must start a fresh run even when DROPs itself is under node --test.
-    if (v === undefined || k === 'NODE_TEST_CONTEXT' || SENSITIVE_ENV_RE.test(k)) continue;
-    env[k] = String(v);
-  }
-  if (extra && typeof extra === 'object') {
-    for (const [k, v] of Object.entries(extra)) {
-      if (v !== undefined) env[k] = String(v);
-    }
-  }
-  return env;
-}
-
 const activeSandboxes = new Set();
 
 // One long-lived container per project; the project folder is mounted at /workspace.
@@ -143,16 +121,6 @@ async function destroyAllSandboxes() {
 }
 
 // ---------- spawning ----------
-/** Keep a hidden console available to nested Windows CLI processes and preserve their stdio. */
-function withCapturedStdio(launch, streams = ['pipe', 'pipe', 'pipe']) {
-  if (!IS_WIN) return launch(streams);
-  // Keep SW_HIDE and let descendants inherit the host console. Windows libuv
-  // sets CREATE_NO_WINDOW when the first inherited descriptor is the last entry.
-  // The ignored slot after NUL keeps the descriptor away from that branch.
-  const fd = fs.openSync(require('node:os').devNull, 'r');
-  try { return launch([...streams, fd, 'ignore']); }
-  finally { fs.closeSync(fd); }
-}
 async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
   let file, args;
   if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd, cwd); } else[file, args] = hostArgs(cmd);
@@ -316,14 +284,16 @@ const DANGEROUS = [
 const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bchmod\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~]|[A-Za-z]:[\\/])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
 
 // A write-type command that names an absolute path outside the project (and outside temp).
-function writesOutsideRoot(cmd, root) {
+function writesOutsideRoot(cmd, root, sandbox = false) {
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (/(?:^|[\s"'=(>]|-[oO])(?:\.[\\/])?\.\.[\\/]|(?:^|[\s"'=(>]|-[oO])(?:~[\\/]|\$HOME[\\/]|\$env:(?:USERPROFILE|APPDATA|LOCALAPPDATA)[\\/]|%(?:USERPROFILE|APPDATA|LOCALAPPDATA)%[\\/])/i.test(cmd)) return true;
-  const norm = (p) => path.win32.normalize(String(p || '').replace(/\//g, '\\')).replace(/\\+$/, '').toLowerCase();
-  const within = (n, base) => !!base && (n === base || n.startsWith(base + '\\'));
-  const rootN = norm(root);
-  const tmp = [process.env.TEMP, process.env.TMP, '/tmp'].filter(Boolean).map(norm);
+  const norm = sandbox
+    ? (p) => path.posix.normalize(p).replace(/\/+$/, '')
+    : (p) => path.win32.normalize(String(p || '').replace(/\//g, '\\')).replace(/\\+$/, '').toLowerCase();
+  const within = (n, base) => !!base && (n === base || n.startsWith(base + (sandbox ? '/' : '\\')));
+  const rootN = norm(sandbox ? '/workspace' : root);
+  const tmp = (sandbox ? ['/tmp'] : [process.env.TEMP, process.env.TMP, '/tmp']).filter(Boolean).map(norm);
   // Preserve spaces in quoted paths so a path inside the project compares against the complete root.
   const paths = [...cmd.matchAll(/(?:^|[\s"'=(>]|-[oO])(?:"((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^"\r\n]*)"|'((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^'\r\n]*)'|((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^\s"';|&<>()]*))/g)]
     .map((match) => match[1] ?? match[2] ?? match[3]);
@@ -346,7 +316,9 @@ function normalizeForSecurity(cmd) {
     .replace(/""|''/g, '');
 }
 
-function assessCommand(cmd, root) {
+const CREDENTIAL_READ = /(?:^|[;&|\n])\s*(?:(?:cat|type|head|tail|more|less|sed|awk|grep|rg|Get-Content|Select-String)(?:\.exe)?\s|git\s+(?:show|diff)\s)/i;
+const CREDENTIAL_PATH = /(?:^|[\\/:\s"'=])(?:(?:\.ssh|\.aws|\.gnupg)[\\/]|(?:\.env(?:\.[\w.-]+)?|\.npmrc|\.netrc|\.git-credentials|credentials\.json|id_(?:rsa|ed25519)|[\w.-]+\.(?:pem|key|pfx|p12|keystore))(?=$|[\s"';&|]))/i;
+function assessCommand(cmd, root, { sandbox = false } = {}) {
   const raw = String(cmd || '');
   const norm = normalizeForSecurity(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
@@ -354,7 +326,10 @@ function assessCommand(cmd, root) {
     if (WRITE_VERB.test(candidate) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
       return { dangerous: true, reason: 'The command may write a sensitive project file.' };
     }
-    if (root && writesOutsideRoot(candidate, root)) return { dangerous: true, reason: 'This command writes or deletes files outside the project folder.' };
+    if (CREDENTIAL_READ.test(candidate) && CREDENTIAL_PATH.test(candidate)) {
+      return { dangerous: true, reason: 'The command may read a credential file.' };
+    }
+    if ((root || sandbox) && writesOutsideRoot(candidate, root, sandbox)) return { dangerous: true, reason: 'This command writes or deletes files outside the project folder.' };
   }
   return { dangerous: false };
 }
@@ -405,7 +380,7 @@ function prefixPatternFor(cmd) {
 // ---------- secret shield ----------
 // Secrets found in tool output are masked before they reach the model or the UI.
 const SECRET_PATTERNS = [
-  [/sk-ant-[A-Za-z0-9_-]{20,}/g, 'anthropic-key'], [/sk-(proj-)?[A-Za-z0-9_-]{32,}/g, 'openai-key'], [/AIza[0-9A-Za-z_-]{35}/g, 'google-key'],
+  [/sk-ant-[A-Za-z0-9_-]{20,}/g, 'anthropic-key'], [/\bsk-(proj-)?[A-Za-z0-9_-]{16,}/g, 'openai-key'], [/AIza[0-9A-Za-z_-]{35}/g, 'google-key'],
   [/\bAQ\.[A-Za-z0-9_-]{30,}/g, 'google-key'], [/\bgh[pousr]_[A-Za-z0-9]{30,}/g, 'github-token'], [/\bgithub_pat_[A-Za-z0-9_]{40,}/g, 'github-token'],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, 'slack-token'], [/\bAKIA[0-9A-Z]{16}\b/g, 'aws-key'], [/\bsk_live_[0-9a-zA-Z]{20,}/g, 'stripe-key'],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, 'private-key'],
@@ -425,7 +400,7 @@ const SECRET_CONTEXT = [
   // URL query secrets (?api_key=..., &token=..., &secret=...)
   [/([?&](?:api_?key|token|secret|password|access_token)=)([^&\s"']+)/gi, 'query-secret'],
   // Single-line JSON secret fields ("apiKey": "...", "secret": "...", "token": "...", "password": "...")
-  [/("(?:[a-zA-Z0-9_-]*(?:api_?key|secret|token|password|passwd|private_?key|access_?key)[a-zA-Z0-9_-]*)"\s*:\s*")([^"\r\n]{6,})(")/gi, 'json-secret'],
+  [/("(?:[a-zA-Z0-9_-]*(?:api_?key|secret|token|password|passwd|private_?key|access_?key)[a-zA-Z0-9_-]*)"\s*:\s*")((?:\\.|[^"\\\r\n])+?)(")/gi, 'json-secret'],
   // KEY=value lines (.env files, `env` / `set` output, HTTP headers like x-api-key: ...) whose name says it is a secret.
   [/^(\s*(?:export\s+|\$env:)?[A-Za-z0-9_-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)(?!(?:process|os|env|config|settings|self|this|import)\b|\$|None\b|null\b|undefined\b|true\b|false\b|[\d.]+["']?\s*(?:#.*)?$)([^\s"'#()[\]{},;]{6,})(?=["']?\s*(?:#.*)?$)/gim, 'secret'],
 ];
@@ -437,6 +412,12 @@ function redact(text) {
     // With two groups the callback's 4th argument is the match offset, not a third group.
     text = text.replace(re, (m, pre, val, post) => { if (val.startsWith('[REDACTED')) return m; count++; return `${pre}[REDACTED ${label}]${typeof post === 'string' ? post : ''}`; });
   }
+  text = text.replace(/(?<![\w-])[A-Za-z0-9_-]{36,128}(?![\w-])/g, (value) => {
+    if (/^[\da-f]+$/i.test(value) || !/[a-z]/.test(value) || !/[A-Z]/.test(value) ||
+        !/\d.*\d.*\d/.test(value) || require('../bit/scrub').shannonEntropy(value) < 4.2) return value;
+    count++;
+    return '[REDACTED high-entropy token]';
+  });
   return { text, count };
 }
 

@@ -373,12 +373,15 @@ function typeCheck(root, targetFiles = null) {
   ].find((p) => fs.existsSync(p));
   if (!tsc) return 'TypeScript compiler is not installed in this environment.';
   const { execFileSync } = require('child_process');
+  const { scrubEnv, withCapturedStdio } = require('./shell');
   const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
   const usesTsExtImports = !hasCfg && checkList.some((f) => /\.tsx?$/i.test(f) && /\bfrom\s+['"][^'"]+\.tsx?['"]|import\s*\(\s*['"][^'"]+\.tsx?['"]/.test(g.text.get(f) || ''));
   const tsExtFlags = usesTsExtImports ? ['--allowImportingTsExtensions', '--target', 'esnext', '--module', 'nodenext', '--moduleResolution', 'nodenext'] : [];
   const args = [tsc, '--noEmit', '--pretty', 'false', ...tsExtFlags, ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
   try {
-    execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) });
+    withCapturedStdio((stdio) => execFileSync(process.execPath, args, {
+      cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true, stdio, env: scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }),
+    }), ['ignore', 'pipe', 'pipe']);
     return `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
   } catch (e) {
     const out = String(e.stdout || '') + String(e.stderr || '');
@@ -435,24 +438,23 @@ async function typeCheckAsync(root, targetFiles = null, signal = undefined) {
     ownTsc,
   ].find((p) => fs.existsSync(p));
   if (!tsc) return 'TypeScript compiler is not installed in this environment.';
-  const { execFile } = require('child_process');
+  const { captureTestProcess } = require('../bit/test-runner');
   const hasCfg = fs.existsSync(path.join(root, 'tsconfig.json')) && !Array.isArray(targetFiles);
   const usesTsExtImports = !hasCfg && checkList.some((f) => /\.tsx?$/i.test(f) && /\bfrom\s+['"][^'"]+\.tsx?['"]|import\s*\(\s*['"][^'"]+\.tsx?['"]/.test(g.text.get(f) || ''));
   const tsExtFlags = usesTsExtImports ? ['--allowImportingTsExtensions', '--target', 'esnext', '--module', 'nodenext', '--moduleResolution', 'nodenext'] : [];
   const args = [tsc, '--noEmit', '--pretty', 'false', ...tsExtFlags, ...(hasCfg ? ['-p', root] : checkList.map((f) => path.join(root, f)))];
-  return await new Promise((resolve, reject) => {
-    execFile(process.execPath, args, { cwd: root, encoding: 'utf8', timeout: 30_000, signal, windowsHide: true, env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }) }, (err, stdout, stderr) => {
-      if (signal?.aborted) return reject(signal.reason);
-      if (!err) return resolve(`No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`);
-      const out = String(stdout || '') + String(stderr || '');
-      const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 60);
-      resolve(lines.length ? `TypeScript diagnostics (${lines.length}):\n${lines.join('\n')}` : `Type check failed: ${err.message}`);
-    });
+  const result = await captureTestProcess(process.execPath, args, {
+    cwd: root, timeoutMs: 30_000, maxBuffer: 1024 * 1024, signal,
+    env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }),
   });
+  signal?.throwIfAborted();
+  if (result.completed && result.exitCode === 0) return `No TypeScript errors in ${checkList.length} file${checkList.length === 1 ? '' : 's'}.`;
+  const lines = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 60);
+  return lines.length ? `TypeScript diagnostics (${lines.length}):\n${lines.join('\n')}` : `Type check failed (exit ${result.exitCode}).`;
 }
 /** Non-blocking multi-tool project check: TypeScript/JS, JSON syntax, ESLint, and Python syntax. */
 async function checkAllProblemsAsync(root) {
-  const { execFile } = require('child_process');
+  const { captureTestProcess } = require('../bit/test-runner');
   const fg = require('fast-glob');
   const diags = [];
   const checksRun = ['TS/JS'];
@@ -494,10 +496,10 @@ async function checkAllProblemsAsync(root) {
       .some((f) => fs.existsSync(path.join(root, f)));
     if (!fs.existsSync(eslintJs) || !hasCfg) return resolve([]);
     checksRun.push('ESLint');
-    execFile(process.execPath, [eslintJs, '--format', 'json', '--quiet', '.'], {
-      cwd: root, encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+    captureTestProcess(process.execPath, [eslintJs, '--format', 'json', '--quiet', '.'], {
+      cwd: root, timeoutMs: 15_000, maxBuffer: 4 * 1024 * 1024,
       env: require('./shell').scrubEnv({ ELECTRON_RUN_AS_NODE: '1' }),
-    }, (_err, stdout) => {
+    }).then(({ stdout }) => {
       try {
         const parsed = JSON.parse(String(stdout || '[]'));
         const out = [];
@@ -511,7 +513,7 @@ async function checkAllProblemsAsync(root) {
         }
         resolve(out);
       } catch { resolve([]); }
-    });
+    }, () => resolve([]));
   });
 
   const pyPromise = new Promise((resolve) => {
@@ -525,11 +527,11 @@ async function checkAllProblemsAsync(root) {
     if (!pyFiles.length) return resolve([]);
     checksRun.push('Python');
     const pyBin = process.platform === 'win32' ? 'python' : 'python3';
-    execFile(pyBin, ['-m', 'py_compile', ...pyFiles], {
-      cwd: root, encoding: 'utf8', timeout: 10_000, windowsHide: true, env: require('./shell').scrubEnv(),
-    }, (err, _stdout, stderr) => {
-      if (!err) return resolve([]);
-      const text = String(stderr || err.message || '');
+    captureTestProcess(pyBin, ['-m', 'py_compile', ...pyFiles], {
+      cwd: root, timeoutMs: 10_000, maxBuffer: 1024 * 1024, env: require('./shell').scrubEnv(),
+    }).then(({ completed, exitCode, stderr }) => {
+      if (completed && exitCode === 0) return resolve([]);
+      const text = stderr || `Python check failed (exit ${exitCode})`;
       const fileM = text.match(/File "([^"]+)", line (\d+)/);
       const errLine = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || 'Python syntax error';
       if (fileM) {
@@ -537,7 +539,7 @@ async function checkAllProblemsAsync(root) {
         return resolve([`${rel}:${fileM[2]} — [python] ${errLine}`]);
       }
       resolve([`${pyFiles[0]}:1 — [python] ${errLine}`]);
-    });
+    }, () => resolve([]));
   });
 
   const results = await Promise.all([tsPromise, jsonPromise, eslintPromise, pyPromise]);

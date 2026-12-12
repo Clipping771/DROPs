@@ -198,8 +198,19 @@ class McpManager {
     this.servers.set(name, entry);
     let client = null;
     let transport = null;
+    let docker = null;
     try {
+      if (cfg.sandbox !== undefined && (typeof cfg.sandbox !== 'boolean' || (cfg.sandbox && (!cfg.command || cfg.url)))) {
+        throw new Error('MCP sandbox must be a boolean and is available for stdio servers.');
+      }
+      if (cfg.sandboxImage !== undefined && (cfg.sandbox !== true || !require('./mcp-sandbox').validSandboxImage(cfg.sandboxImage))) {
+        throw new Error('MCP sandboxImage requires an isolated stdio server and a valid local image name.');
+      }
       client = new Client({ name: 'drops', version: '2.0.0' });
+      client.onclose = () => {
+        if (this.servers.get(name) !== entry) return;
+        Object.assign(entry, { client: null, status: 'error', error: 'MCP connection closed.', tools: [], definitions: undefined });
+      };
       if (cfg.url) {
         const url = new URL(cfg.url);
         if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('MCP server URL must use http or https.');
@@ -208,9 +219,21 @@ class McpManager {
         transport = cfg.transport === 'sse' ? new SSEClientTransport(url, opts) : new StreamableHTTPClientTransport(url, opts);
       } else if (cfg.command) {
         const StdioTransport = process.platform === 'win32' ? require('./mcp-stdio').WindowsMcpStdioTransport : StdioClientTransport;
-        transport = new StdioTransport({ command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd, stderr: 'pipe' });
+        docker = cfg.sandbox === true && (process.platform !== 'linux' || cfg.sandboxImage)
+          ? require('./mcp-sandbox').dockerStdio(cfg) : null;
+        const launch = docker?.launch || (cfg.sandbox === true ? require('./mcp-sandbox').sandboxedStdio(cfg)
+          : { command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd });
+        transport = new StdioTransport({ ...launch, stderr: 'pipe' });
+        if (docker) {
+          const close = transport.close.bind(transport);
+          let removal;
+          transport.close = async () => {
+            try { await close(); } finally { await (removal ||= docker.cleanup()); }
+          };
+        }
       } else throw new Error('Server needs "command" (stdio) or "url" (HTTP).');
       await withTimeout(client.connect(transport), 30000, 'connect');
+      docker?.clearEnvironment();
       const tools = [];
       let cursor;
       let pages = 0;
@@ -220,12 +243,15 @@ class McpManager {
         cursor = r.nextCursor;
         if (++pages >= 20 || tools.length >= 500) break;
       } while (cursor);
+      if (this.servers.get(name) !== entry || entry.status === 'error') throw new Error('MCP connection closed while discovering tools.');
       if (tools.length > 500) tools.length = 500;
       Object.assign(entry, { client, tools, status: 'connected' });
     } catch (e) {
       try { await client?.close?.(); } catch { /* ignore */ }
       try { await transport?.close?.(); } catch { /* ignore */ }
-      Object.assign(entry, { status: 'error', error: e.message || String(e) });
+      if (docker && !transport) await docker.cleanup().catch(() => {});
+      const detail = e.message || String(e);
+      Object.assign(entry, { status: 'error', error: cfg.command && cfg.sandbox === true ? `Isolated MCP launch failed. ${detail}` : detail });
     }
     return entry;
   }
@@ -264,7 +290,10 @@ class McpManager {
   }
 
   find(fullName) {
-    for (const s of this.servers.values()) for (const t of s.tools) if (toolAllowed(t.name, s.config) && toolName(s.name, t.name) === fullName) return { server: s, tool: t };
+    for (const s of this.servers.values()) {
+      if (s.status !== 'connected') continue;
+      for (const t of s.tools) if (toolAllowed(t.name, s.config) && toolName(s.name, t.name) === fullName) return { server: s, tool: t };
+    }
     return null;
   }
 

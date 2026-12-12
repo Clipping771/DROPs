@@ -26,6 +26,12 @@ test('TaskManager: 1000 tasks complete fast without 200-entry index truncation a
     assert.equal(listed.length, 1000, 'all 1000 tasks must remain indexed (no 200-entry truncation)');
     assert.equal(m.getTask(ids[0]).title, 'Task #0');
     assert.equal(m.getTask(ids[999]).title, 'Task #999');
+    if (process.platform === 'win32') {
+      const file = path.join(dir, 'DROPs', 'tasks', `${ids[0]}.json`);
+      const acls = execFileSync('icacls.exe', [file], { encoding: 'utf8', windowsHide: true });
+      assert.match(acls, /\(I\)\(F\)/i, 'the task inherits the private storage directory ACL');
+      assert.doesNotMatch(acls, /(?:Everyone|Builtin\\Users|Authenticated Users):/i);
+    }
 
     // Restart before explicit flush: reconciliation recovers every task from disk.
     const restarted = new TaskManager({ getAgent: () => null, sendEvent: () => {} });

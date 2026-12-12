@@ -38,7 +38,7 @@ module.exports = [
         'ensureBrowserStageOpen': 'readonly', 'onBrowserStream': 'readonly', onEvent: 'readonly', openOptsMenu: 'readonly', 'updateBrowserFrameUi': 'readonly', openSession: 'readonly', openSplitPicker: 'readonly', persistOpts: 'readonly', pickProject: 'readonly', openScratchProject: 'readonly', promptText: 'readonly',
         notifyDesktop: 'readonly', reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', doSend: 'readonly', sendText: 'readonly', approveAndRunPlan: 'readonly', sendWithCtrl: 'readonly',
         beginBrowserAction: 'readonly', recordBrowserActivity: 'readonly', renderBrowserActivity: 'readonly', renderPreviewStatus: 'readonly', updatePreviewLaunchAction: 'readonly',
-        setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly', stopCurrentRun: 'readonly',
+        focusToolCard: 'readonly', setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly', stopCurrentRun: 'readonly', toolInfo: 'readonly',
         showCurrent: 'readonly', syncPills: 'readonly', taskMark: 'readonly', timeAgo: 'readonly', toggleInspector: 'readonly', toggleTheme: 'readonly',
         updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', initChatScroll: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly',
         clearComposerDrafts: 'readonly', findInConversation: 'readonly',

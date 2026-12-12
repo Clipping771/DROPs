@@ -527,6 +527,21 @@ test('Stage 2.6b & Audit 6: browser blocks public pages, public iframes, WebSock
   assert.equal(actionTaken, 'abort:addressunreachable', '302 redirect from public host to localhost must be aborted');
 });
 
+test('desktop rejects a blocked original executable identity before launch or window approval', async () => {
+  const { Desktop } = require('../src/main/desktop');
+  const calls = [];
+  let approved = 0;
+  const desk = new Desktop({
+    gate: { approveApp: async () => { approved += 1; return true; } },
+    helper: { call: async (op) => { calls.push(op); return { originalName: 'POWERSHELL.EXE' }; } },
+  });
+  await assert.rejects(desk.approve({ process: 'fixture', originalName: 'POWERSHELL.EXE', pid: 2 }), /system or security program/);
+  assert.equal(approved, 0);
+  await assert.rejects(desk.open({ app: 'C:\\Fixtures\\fixture.exe' }), /system or security program/);
+  assert.deepEqual(calls, ['executableIdentity']);
+  assert.equal(approved, 1);
+});
+
 test('Stage 2.7 & Audit 8: updater downloadInstaller enforces Authenticode signature verification and restrictive NTFS ACLs', async () => {
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   assert.ok(mainSrc.includes('store.restrictFilePermissions(dir, { isDir: true, force: true });'));
@@ -553,7 +568,7 @@ test('Stage 2.7 & Audit 8: updater downloadInstaller enforces Authenticode signa
       );
       assert.equal(fs.existsSync(unsignedDest), false, 'unsigned installer must be deleted on verification failure');
 
-      // 2. Real Microsoft-signed system binary (notepad.exe) passes SHA-256 + Authenticode verification and receives restrictive NTFS ACLs
+      // Compare signed fixtures from the same publisher. The production reference is the running DROPs binary.
       const signedPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'notepad.exe');
       if (fs.existsSync(signedPath)) {
         const signedBytes = fs.readFileSync(signedPath);
@@ -562,7 +577,11 @@ test('Stage 2.7 & Audit 8: updater downloadInstaller enforces Authenticode signa
         const res = await update.downloadInstaller(
           { name: 'DROPs Setup 2.5.0.exe', url: releaseUrl, size: signedBytes.length, sha256: signedSha },
           signedDest,
-          { requireSignature: true, get: async () => Object.assign(Readable.from([signedBytes]), { headers: {} }) }
+          {
+            requireSignature: true,
+            get: async () => Object.assign(Readable.from([signedBytes]), { headers: {} }),
+            verifySignature: (file) => update.verifyAuthenticode(file, signedPath),
+          }
         );
         assert.equal(res.verified, true);
         assert.equal(res.signed, true);

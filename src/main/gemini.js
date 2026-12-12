@@ -5,7 +5,7 @@ const crypto = require('crypto');
 let _genai;
 function GoogleGenAI(opts) { if (!_genai) _genai = require('@google/genai').GoogleGenAI; return new _genai(opts); }
 
-const isGemini = (model) => /^gemini|^gemma/.test(model || '');
+const { isGemini } = require('./model-ids');
 
 const SPECIALIZED = /^(?:imagen|veo|lyria|aqa)|(?:^|-)(?:embedding|image|tts|live)(?:-|$)/i;
 const DEVELOPER_API_VERSIONS = ['v1beta', 'v1'];

@@ -25,7 +25,7 @@ const modelStatsFile = () => path.join(dir(), 'model-stats.json');
 const DEFAULTS = {
   providerTimeouts: {},
   toolTimeoutSeconds: 0,
-  defaultModel: 'claude-opus-5-5',
+  defaultModel: 'auto',
   effort: 'high',
   mode: 'ask',
   customInstructions: '',
@@ -49,6 +49,7 @@ const DEFAULTS = {
   sendKey: 'enter',
   chatSize: 'default',
   chatWidth: 'standard',
+  chatActivity: 'inspector',
   density: 'comfortable',
   accent: 'mono',
   // safety & hooks
@@ -126,18 +127,21 @@ function readJsonWithBackup(file, fallback) {
   }
   return fallback;
 }
-function writeJson(file, data, { pretty = false, backup = false, privateFile = false } = {}) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeAtomicFile(file, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { backup, privateFile });
+function writeJson(file, data, { pretty = false, backup = false, privateFile = false, inheritPrivateAcl = false } = {}) {
+  const parent = path.dirname(file);
+  const privateParent = privateFile && inheritPrivateAcl && process.platform === 'win32';
+  if (privateParent) ensurePrivateDirectory(parent);
+  else fs.mkdirSync(parent, { recursive: true });
+  writeAtomicFile(file, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { backup, privateFile, privateParent });
 }
 
-function writeAtomicFile(file, text, { backup = false, privateFile = false } = {}) {
+function writeAtomicFile(file, text, { backup = false, privateFile = false, privateParent = false } = {}) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
   try {
     try {
-      if (privateFile && !restrictFilePermissions(tmp, { force: true })) {
-        throw new Error('Could not restrict permissions on the session file.');
+      if (privateFile && !privateParent && !restrictFilePermissions(tmp, { force: true })) {
+        throw new Error('Could not restrict permissions on the storage file.');
       }
       fs.writeFileSync(fd, text, 'utf8');
       if (privateFile) fs.fsyncSync(fd);
@@ -153,7 +157,7 @@ function writeAtomicFile(file, text, { backup = false, privateFile = false } = {
       const existing = fs.readFileSync(file, 'utf8');
       JSON.parse(existing); // never overwrite a good .bak with already-corrupted JSON
       const bakTmp = `${file}.bak.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      if (privateFile) writeAtomicFile(file + '.bak', existing, { privateFile: true });
+      if (privateFile) writeAtomicFile(file + '.bak', existing, { privateFile: true, privateParent });
       else {
         fs.writeFileSync(bakTmp, existing, 'utf8');
         fs.renameSync(bakTmp, file + '.bak');
@@ -219,7 +223,10 @@ let settingsCache = null; // { file, stamp, saved }
 function readSettingsFile() {
   const file = settingsFile();
   let stamp = 'none';
-  try { const st = fs.statSync(file); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* no file yet */ }
+  try {
+    const st = fs.statSync(file, { bigint: true });
+    stamp = `${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}:${st.size}`;
+  } catch { /* no file yet */ }
   if (!settingsCache || settingsCache.file !== file || settingsCache.stamp !== stamp) {
     const hasBak = fs.existsSync(`${file}.bak`);
     const saved = stamp === 'none' && !hasBak ? {} : readJsonWithBackup(file, {});
@@ -253,7 +260,7 @@ function getSettings() {
   const { apiKeyEnc, geminiKeyEnc, providerKeysEnc, ...pub } = s;
   const hasAnthropic = !!(apiKeyEnc ? decrypt(apiKeyEnc) : process.env.ANTHROPIC_API_KEY);
   const hasGemini = !!(geminiKeyEnc ? decrypt(geminiKeyEnc) : geminiEnv());
-  const { PROVIDERS } = require('./oai');
+  const { PROVIDERS } = require('./model-ids');
   const providers = {};
   for (const [id, p] of Object.entries(PROVIDERS)) {
     const stored = !!(providerKeysEnc || {})[id];
@@ -386,13 +393,29 @@ async function init() {
     if (fs.existsSync(folder)) ensurePrivateDirectory(folder);
   }
   const pre = getSettingsRaw();
-  const anySaved = [pre.apiKeyEnc, pre.geminiKeyEnc, ...Object.values(pre.providerKeysEnc || {})].some((k) => String(k || '').startsWith('enc:'));
+  const keysOf = (settings) => [settings?.apiKeyEnc, settings?.geminiKeyEnc, ...Object.values(settings?.providerKeysEnc || {})];
+  const isRaw = (key) => typeof key === 'string' && key.startsWith('raw:');
+  const anySaved = keysOf(pre).some((key) => isRaw(key) || String(key || '').startsWith('enc:'));
+  const rawBackup = keysOf(readJson(`${settingsFile()}.bak`, null)).some(isRaw);
   const legacy = plainKeyFile();
-  if (!anySaved && !legacy) return;
+  if (!anySaved && !legacy && !rawBackup) return;
   asyncKeyStore = safeStorage?.isAsyncEncryptionAvailable ? !!(await safeStorage.isAsyncEncryptionAvailable()) : false;
   const s = getSettingsRaw();
   const updates = {};
   let providerUpdates = null;
+  const migrateRaw = async (enc, field, provId) => {
+    if (!isRaw(enc)) return;
+    try {
+      const value = decryptRaw(enc);
+      if (!value) return;
+      const next = await encryptAsync(value);
+      if (provId) (providerUpdates ||= {})[provId] = { prev: enc, next };
+      else updates[field] = { prev: enc, next };
+    } catch { /* keep the usable legacy key if secure storage is temporarily unavailable */ }
+  };
+  await migrateRaw(s.apiKeyEnc, 'apiKeyEnc', null);
+  await migrateRaw(s.geminiKeyEnc, 'geminiKeyEnc', null);
+  for (const [id, enc] of Object.entries(s.providerKeysEnc || {})) await migrateRaw(enc, null, id);
   if (asyncKeyStore) {
     const open = async (enc, field, provId) => {
       if (!enc || !enc.startsWith('enc:') || decrypted.has(enc)) return enc;
@@ -429,7 +452,7 @@ async function init() {
       }
     } catch { /* unreadable: left alone */ }
   }
-  if (Object.keys(updates).length || providerUpdates) {
+  if (Object.keys(updates).length || providerUpdates || rawBackup) {
     withFileLockSync(settingsFile(), () => {
       const fresh = readSettingsFile();
       let apply = false;
@@ -442,8 +465,20 @@ async function init() {
           if (fresh.providerKeysEnc[id] === prev) { fresh.providerKeysEnc[id] = next; apply = true; }
         }
       }
-      if (apply) {
-        writeSettingsFile(fresh);
+      if (apply || rawBackup) {
+        const previousRaw = keysOf(s).some(isRaw);
+        if (previousRaw || rawBackup) {
+          const backup = structuredClone(fresh);
+          for (const field of ['apiKeyEnc', 'geminiKeyEnc']) if (isRaw(backup[field])) delete backup[field];
+          for (const [id, enc] of Object.entries(backup.providerKeysEnc || {})) {
+            if (isRaw(enc)) delete backup.providerKeysEnc[id];
+          }
+          writeJson(`${settingsFile()}.bak`, backup, { privateFile: true });
+          if (apply) {
+            writeJson(settingsFile(), fresh, { privateFile: true });
+            settingsCache = null;
+          }
+        } else if (apply) writeSettingsFile(fresh);
         if (legacy && providerUpdates?.openrouter) {
           try { fs.rmSync(legacy, { force: true }); } catch { /* ignore */ }
         }
@@ -462,22 +497,43 @@ function plainKeyFile() {
 // is treated as missing, so the app keeps working and asks for it again.
 // Decrypting goes through the OS key store; the same stored value always gives the same key.
 const MAX_DECRYPTED = 64;
+const DECRYPTED_TTL_MS = 5 * 60_000;
 const decrypted = new Map();
+let decryptExpiry;
+function expireDecrypted() {
+  decryptExpiry = null;
+  const now = Date.now();
+  let next = Infinity;
+  for (const [enc, entry] of decrypted) {
+    if (entry.expiresAt <= now) decrypted.delete(enc);
+    else next = Math.min(next, entry.expiresAt);
+  }
+  if (next < Infinity) {
+    decryptExpiry = setTimeout(expireDecrypted, next - now);
+    decryptExpiry.unref?.();
+  }
+}
 function cacheDecrypted(enc, v) {
   if (!enc || v == null) return;
   decrypted.delete(enc);
-  decrypted.set(enc, v);
+  decrypted.set(enc, { value: v, expiresAt: Date.now() + DECRYPTED_TTL_MS });
+  if (!decryptExpiry) {
+    decryptExpiry = setTimeout(expireDecrypted, DECRYPTED_TTL_MS);
+    decryptExpiry.unref?.();
+  }
   while (decrypted.size > MAX_DECRYPTED) {
     decrypted.delete(decrypted.keys().next().value);
   }
 }
 function uncacheDecrypted(enc) { if (enc) decrypted.delete(enc); }
 const decrypt = (enc) => {
-  if (decrypted.has(enc)) {
-    const v = decrypted.get(enc);
+  const entry = decrypted.get(enc);
+  if (entry) {
     decrypted.delete(enc);
-    decrypted.set(enc, v);
-    return v;
+    if (entry.expiresAt > Date.now()) {
+      decrypted.set(enc, entry);
+      return entry.value;
+    }
   }
   const v = decryptRaw(enc);
   if (v != null) cacheDecrypted(enc, v);
@@ -554,6 +610,12 @@ function validateMcpServers(mcpServers) {
     }
     if (cfg.readOnlyTools !== undefined && (!Array.isArray(cfg.readOnlyTools) || cfg.readOnlyTools.some((t) => typeof t !== 'string'))) {
       throw new Error(`MCP server "${name}" readOnlyTools must be an array of strings.`);
+    }
+    if (cfg.sandbox !== undefined && (typeof cfg.sandbox !== 'boolean' || (cfg.sandbox && (!cfg.command || cfg.url)))) {
+      throw new Error(`MCP server "${name}" sandbox must be a boolean and is available for stdio servers.`);
+    }
+    if (cfg.sandboxImage !== undefined && (cfg.sandbox !== true || !require('./mcp-sandbox').validSandboxImage(cfg.sandboxImage))) {
+      throw new Error(`MCP server "${name}" sandboxImage requires an isolated stdio server and a valid local image name.`);
     }
   }
 }
@@ -668,7 +730,7 @@ function getGeminiKey() {
 function getProviderKey(id) {
   const enc = (getSettingsRaw().providerKeysEnc || {})[id];
   if (enc) return decrypt(enc);
-  const { PROVIDERS } = require('./oai');
+  const { PROVIDERS } = require('./model-ids');
   const envKey = PROVIDERS[id]?.env ? process.env[PROVIDERS[id].env] || null : null;
   if (envKey) return envKey;
   return null;
@@ -708,8 +770,11 @@ function addRecentProject(p) {
 
 function clearProjectHistory() {
   withFileLockSync(settingsFile(), () => {
-    const settings = { ...getSettingsRaw(), recentProjects: [], lastProject: null, shareOtherProjectNames: false };
-    writeJson(`${settingsFile()}.bak`, settings, { privateFile: true });
+    const cleared = { recentProjects: [], lastProject: null, shareOtherProjectNames: false };
+    const settings = { ...getSettingsRaw(), ...cleared };
+    const backup = `${settingsFile()}.bak`;
+    const previous = readJson(backup, settings);
+    writeJson(backup, { ...previous, ...cleared }, { privateFile: true });
     writeJson(settingsFile(), settings, { privateFile: true });
     settingsCache = null;
   });
@@ -733,7 +798,7 @@ function newSession(projectDir, opts = {}) {
     toolMeta: {},
     todos: [],
     changes: {},
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0, requestsStarted: 0 },
   };
 }
 const sessionFile = (id) => path.join(sessionsDir(), `${id.replace(/[^a-z0-9-]/gi, '')}.json`);
@@ -825,8 +890,8 @@ function deleteCachedBlob(key) {
 }
 function ensurePrivateDirectory(folder) {
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  if (!restrictFilePermissions(folder, { isDir: true })) {
-    throw new Error('Could not restrict access to the session storage directory.');
+  if (!fs.lstatSync(folder).isDirectory() || !restrictFilePermissions(folder, { isDir: true })) {
+    throw new Error('Could not restrict access to the storage directory.');
   }
 }
 
@@ -949,6 +1014,7 @@ function gcBlobs() {
 
 const sessionWrites = new Map();
 const activeSessionWrites = new Set();
+const deletedSessions = new Set();
 
 function indexSession(file, summary) {
   const idx = readIndex();
@@ -964,6 +1030,7 @@ function stageSession(data, target) {
 
 function saveSession(data) {
   const file = sessionFile(data.id);
+  if (deletedSessions.has(file)) return false;
   if (!storage.enabled()) {
     ensurePrivateDirectory(sessionsDir());
     withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true }));
@@ -1035,10 +1102,18 @@ function deleteSession(id) {
   const file = sessionFile(id);
   sessionWrites.delete(file);
   withFileLockSync(file, () => fs.rmSync(file, { force: true }));
+  deletedSessions.add(file);
   const idx = readIndex();
   if (idx.entries[path.basename(sessionFile(id))]) { delete idx.entries[path.basename(sessionFile(id))]; writeIndexSoon(); }
 }
 function clearSessionHistory() {
+  const directory = sessionsDir();
+  for (const file of sessionWrites.keys()) if (path.dirname(file) === directory) deletedSessions.add(file);
+  if (fs.existsSync(directory)) {
+    for (const name of fs.readdirSync(directory)) {
+      if (name.endsWith('.json') && name !== '_index.json') deletedSessions.add(path.join(directory, name));
+    }
+  }
   sessionWrites.clear();
   clearTimeout(indexTimer);
   indexTimer = null;
@@ -1078,9 +1153,7 @@ function listSessions() {
   return [...summaries.values()].sort((a, b) => b.updated - a.updated);
 }
 
-/** Searches all saved sessions by title and conversation text (without unpacking checkpoint blobs). */
-/** Searches every saved session's title and conversation text. Reads files one at a time without
- *  blocking, so the window stays responsive however many and however large the sessions are. */
+/** Searches saved conversation and activity one session at a time without unpacking checkpoints. */
 async function searchSessions(query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return [];
@@ -1090,6 +1163,31 @@ async function searchSessions(query) {
     .map(([file, job]) => [path.basename(file), job.data || job.inFlight]));
   const hits = [];
   const blockText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b?.type === 'text' && b.text ? b.text : '')).filter(Boolean).join(' ') : '');
+  const redact = require('./shell').redact;
+  const match = (value, sensitive = false) => {
+    if (typeof value !== 'string' || !value.toLowerCase().includes(q)) return '';
+    const t = sensitive ? redact(value).text : value;
+    const idx = t.toLowerCase().indexOf(q);
+    if (idx < 0) return '';
+    const start = Math.max(0, idx - 30);
+    const end = Math.min(t.length, idx + q.length + 50);
+    return (start > 0 ? '…' : '') + t.slice(start, end).replace(/\s+/g, ' ').trim() + (end < t.length ? '…' : '');
+  };
+  function* activityText(data) {
+    for (const step of Object.values(data.toolMeta || {})) {
+      yield step?.name;
+      yield step?.summary;
+      yield step?.output?.slice?.(0, 20_000);
+    }
+    for (const turn of data.turns || []) for (const step of turn.steps || []) {
+      yield step?.name;
+      yield step?.summary;
+    }
+    for (const check of data.verificationChecks || []) {
+      yield check?.display;
+      yield check?.failure;
+    }
+  }
   for (const f of new Set([...files, ...pending.keys()])) {
     let d = pending.get(f);
     if (!d) {
@@ -1099,14 +1197,12 @@ async function searchSessions(query) {
     const titleHit = String(resolveSessionTitle(d) || '').toLowerCase().includes(q);
     let snippet = '';
     for (const m of [...(d.messages || []), ...(d.archive || [])]) {
-      const t = blockText(m?.content);
-      const idx = t.toLowerCase().indexOf(q);
-      if (idx >= 0) {
-        const start = Math.max(0, idx - 30);
-        const end = Math.min(t.length, idx + q.length + 50);
-        snippet = (start > 0 ? '…' : '') + t.slice(start, end).replace(/\s+/g, ' ').trim() + (end < t.length ? '…' : '');
-        break;
-      }
+      snippet = match(blockText(m?.content));
+      if (snippet) break;
+    }
+    if (!snippet && !titleHit) for (const value of activityText(d)) {
+      snippet = match(value, true);
+      if (snippet) break;
     }
     if (titleHit || snippet) hits.push({ id: d.id, updated: d.updated || 0, snippet });
   }

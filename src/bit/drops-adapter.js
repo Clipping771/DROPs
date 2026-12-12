@@ -31,6 +31,18 @@ function bundledArchive(cliPath, cliRuntime) {
   return null;
 }
 
+function isTrustedRepairCli(cliPath, cliRuntime) {
+  const installedCli = path.resolve(__dirname, '..', 'cli.js');
+  if (process.versions.electron && cliRuntime && bundledArchive(installedCli, process.execPath) &&
+      path.isAbsolute(cliPath) && path.isAbsolute(cliRuntime) &&
+      !path.relative(installedCli, cliPath) && !path.relative(process.execPath, cliRuntime)) return true;
+  const trusted = process.env.DROPS_BIT_TRUSTED_CLI;
+  if (cliRuntime !== undefined || !trusted || !path.isAbsolute(trusted) || !path.isAbsolute(cliPath)) return false;
+  try {
+    return !path.relative(fs.realpathSync(trusted), fs.realpathSync(cliPath));
+  } catch { return false; }
+}
+
 /**
  * Invoke DROPs CLI safely using an argument array (never shell string interpolation).
  * Writes scrubbed input.json into proposalDir and validates JSON output + exit code.
@@ -41,6 +53,9 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
   if (signal?.aborted) return { ok: false, status: 'failed_timeout', output: null, error: 'Bit pass timed out' };
   if (!cliPath || cliPath === 'TODO-CONFIRM') {
     return { ok: false, status: 'unavailable', output: null, error: 'DROPs cliPath is not configured' };
+  }
+  if (worktreeInput && !isTrustedRepairCli(cliPath, cliRuntime)) {
+    return { ok: false, status: 'unavailable', output: null, error: 'Bit cannot use this repair CLI. Connect the installed DROPs runtime or set DROPS_BIT_TRUSTED_CLI to a trusted absolute CLI path before running standalone maintenance.' };
   }
   if (cliRuntime !== undefined) {
     const archive = bundledArchive(cliPath, cliRuntime);
@@ -59,7 +74,7 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
   fs.rmSync(outputFile, { force: true });
   const outputLimit = 2 * 1024 * 1024;
   const scrubbed = scrubValue(inputPayload);
-  fs.writeFileSync(inputFile, JSON.stringify(scrubbed, null, 2), 'utf8');
+  require('./reliability').atomicWriteFile(inputFile, JSON.stringify(scrubbed, null, 2));
 
   const worktreeInputPath = worktreeInput
     ? path.join(worktreeDir, `.bit-incident-${require('node:crypto').randomUUID()}.json`) : null;
@@ -87,10 +102,11 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
     try {
       const env = { ...process.env };
       for (const key of Object.keys(env)) {
-        if (/^(?:DROPS_ACCEPTANCE_DIR|NODE_OPTIONS|NODE_PATH|ELECTRON_NO_ASAR|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
+        if (/^(?:DROPS_ACCEPTANCE_DIR|DROPS_BIT_TRUSTED_CLI|DROPS_BIT_METERED_REPAIR|NODE_OPTIONS|NODE_PATH|ELECTRON_NO_ASAR|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
       }
+      if (worktreeInput) env.DROPS_BIT_METERED_REPAIR = '1';
       if (isJs) env.ELECTRON_RUN_AS_NODE = '1';
-      child = require('../main/shell').withCapturedStdio((stdio) => spawn(cmd, args, {
+      child = require('./subprocess').withCapturedStdio((stdio) => spawn(cmd, args, {
         cwd: worktreeDir,
         shell: false,
         env,
@@ -184,12 +200,12 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
 }
 
 /**
- * Invoke DROPs CLI with at most 1 retry on transient failure (never retries refused/timeout/unavailable).
- * @param {Parameters<typeof invokeDropsOnce>[0]} opts
+ * Invoke DROPs CLI once unless the caller explicitly opts into a retry on failure.
+ * @param {Parameters<typeof invokeDropsOnce>[0] & { retryOnFailure?: boolean }} opts
  */
 async function invokeDrops(opts) {
   const first = await invokeDropsOnce(opts);
-  if (first.ok || ['refused', 'failed_timeout', 'unavailable'].includes(first.status)) return first;
+  if (!opts.retryOnFailure || opts.signal?.aborted || first.status !== 'failed') return first;
   return await invokeDropsOnce(opts);
 }
 

@@ -122,6 +122,7 @@ contextBridge.exposeInMainWorld('drops', {
   bitConnectBundledCli: invoke('bit:connect-bundled-cli'),
   bitAcceptHandover: invoke('bit:accept-handover'),
   bitDetails: invoke('bit:details'),
+  bitTestPlan: invoke('bit:testPlan'),
   bitIncidentPatch: invoke('bit:incidentPatch'),
   bitDoctor: invoke('bit:doctor'),
   bitRadar: invoke('bit:radar'),

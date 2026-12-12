@@ -38,6 +38,17 @@ function progressSection(root, currentId) {
 
 function readProjectInstructions(root) {
   const out = [];
+  const omitted = [];
+  let projectChars = 32_000;
+  const append = (label, text, limit) => {
+    const header = `## ${label}\n`;
+    const n = Math.min(limit, projectChars - header.length - 2);
+    if (n > 0) {
+      out.push(header + text.slice(0, n));
+      projectChars -= header.length + Math.min(n, text.length) + 2;
+    }
+    if (text.length > n) omitted.push(label);
+  };
   // Global user instructions (~/.drops/AGENTS.md) apply across all projects unless overridden locally.
   try {
     const globalPath = path.join(os.homedir(), '.drops', 'AGENTS.md');
@@ -46,11 +57,11 @@ function readProjectInstructions(root) {
       if (t) out.push(`## Global ~/.drops/AGENTS.md\n${t.slice(0, 20000)}`);
     }
   } catch { /* not present */ }
-  for (const name of ['DROPs.md', 'H2O.md', 'FORGE.md', 'AGENTS.md', 'CLAUDE.md', '.drops/instructions.md', '.h2o/instructions.md', '.cursorrules']) {
+  for (const name of ['AGENTS.md', 'DROPs.md', 'H2O.md', 'FORGE.md', 'CLAUDE.md', '.drops/instructions.md', '.h2o/instructions.md', '.cursorrules']) {
     try {
       const p = tools.resolveInRoot(root, name);
       const t = fs.readFileSync(p, 'utf8');
-      if (t.trim()) out.push(`## From ${name}\n${t.trim().slice(0, 40000)}`);
+      if (t.trim()) append(`From ${name}`, t.trim(), 6000);
     } catch { /* not present or symlink outside root */ }
   }
   // Nested subfolder AGENTS.md hierarchy (closest/deepest instructions win over parent defaults).
@@ -66,20 +77,21 @@ function readProjectInstructions(root) {
     for (const rel of nested) {
       const p = tools.resolveInRoot(root, rel);
       const t = fs.readFileSync(p, 'utf8').trim();
-      if (t) out.push(`## Subfolder ${rel}\n${t.slice(0, 6000)}`);
+      if (t) append(`Subfolder ${rel}`, t, 3000);
     }
   } catch { /* no nested AGENTS.md */ }
   // Team rules: every .md file in .drops/rules/ (or the older .h2o/rules/), committed to the repo and shared by the team (capped at 60KB total).
   try {
     const dir = brand.PROJECT_DIRS.map((d) => path.join(root, d, 'rules')).find((d) => fs.existsSync(d)) || path.join(root, '.drops', 'rules');
-    let rulesBytes = 0;
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) {
-      if (rulesBytes >= 60_000) break;
-      const p = tools.resolveInRoot(root, path.relative(root, path.join(dir, f)));
-      const t = fs.readFileSync(p, 'utf8').trim().slice(0, Math.min(20_000, 60_000 - rulesBytes));
-      if (t) { out.push(`## Team rule: ${f}\n${t}`); rulesBytes += t.length; }
+      if (projectChars <= 0 || omitted.length >= 32) break;
+      const rel = path.relative(root, path.join(dir, f));
+      const p = tools.resolveInRoot(root, rel);
+      const t = fs.readFileSync(p, 'utf8').trim();
+      if (t) append(`Team rule: ${rel}`, t, 3000);
     }
   } catch { /* no rules folder */ }
+  if (omitted.length) out.push(`Some project instructions were shortened to fit the prompt. Read the relevant full instructions before editing: ${omitted.join('; ')}.`);
   return out.join('\n\n');
 }
 

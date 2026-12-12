@@ -16,9 +16,25 @@ const { emptyMemory, loadMemory, saveMemory, updateConfidence, isSuppressed, com
 const { createAuditRecord, appendAudit, readAuditTail } = require('../../src/bit/logger');
 const { checkKillSwitch } = require('../../src/bit/killswitch');
 const { POLICY_CLASSES, CAN_AUTO_ENABLE, SILENCE_IS_APPROVAL, classifyAction, evaluateGates, g2TestsGreen, g3IndependentDiff } = require('../../src/bit/policy');
-const { prepareRollback, executeRollback, createWorktree } = require('../../src/bit/rollback');
+const { prepareRollback, executeRollback, createWorktree, prepareWorktreeDependencies } = require('../../src/bit/rollback');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bit-p13-'));
+
+test('Bit refuses stale dependency directories and publishes only complete copies', async (t) => {
+  const root = tmpDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const checkout = path.join(root, 'checkout');
+  const target = path.join(checkout, 'node_modules');
+  fs.mkdirSync(path.join(root, 'node_modules'));
+  fs.writeFileSync(path.join(root, 'node_modules', 'fixture'), 'dependency');
+  fs.mkdirSync(target, { recursive: true });
+  await assert.rejects(prepareWorktreeDependencies(root, checkout), /cannot reuse an existing/);
+  assert.deepEqual(fs.readdirSync(target), []);
+  fs.rmdirSync(target);
+  await prepareWorktreeDependencies(root, checkout);
+  assert.equal(fs.readFileSync(path.join(target, 'fixture'), 'utf8'), 'dependency');
+  assert.deepEqual(fs.readdirSync(checkout), ['node_modules']);
+});
 
 // ---- Phase 1: Scrub, Watcher, Classifier, Waker ----
 
@@ -221,6 +237,20 @@ test('Phase 3 kill-switch: .bit/KILL forces KILLED state', () => {
     fs.writeFileSync(path.join(dir, '.bit', 'KILL'), 'stop');
     assert.equal(checkKillSwitch(dir, { enabled: true, killSwitchFile: '.bit/KILL' }).killed, true);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Bit checks that every rollback file exists before changing the project', async (t) => {
+  const rootDir = tmpDir();
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const first = path.join(rootDir, 'first.js');
+  const second = path.join(rootDir, 'second.js');
+  fs.writeFileSync(first, 'Original first');
+  fs.writeFileSync(second, 'Original second');
+  const handle = await prepareRollback({ rootDir, relFiles: ['first.js', 'second.js'] });
+  fs.writeFileSync(first, 'Current first');
+  fs.rmSync(path.join(handle.snapDir, '1'));
+  await assert.rejects(executeRollback({ rootDir, handle }), /checkpoint file missing/i);
+  assert.equal(fs.readFileSync(first, 'utf8'), 'Current first');
 });
 
 test('Phase 3 rollback: git worktree + non-git snapshot restore byte-identical contents', async () => {

@@ -145,6 +145,33 @@ test('split: message-during-run gets immediate foreground answer and background 
   assert.equal(bgEndEv.summary, 'Background job finished!');
 });
 
+test('split: a rapid follow-up waits for the foreground task to start', async () => {
+  const { tm, agents, makeMockAgent } = createHarness();
+  const fgId = 'fg-delayed-split';
+  agents.set(fgId, makeMockAgent(fgId));
+  const send = (prompt, action = 'queue') => tm.submitTask({
+    session_id: fgId, workspace_id: process.cwd(), prompt,
+  }, { action });
+  await send('long background');
+  const detach = tm.deps.detachToBackground;
+  let release;
+  const save = new Promise((resolve) => { release = resolve; });
+  tm.deps.detachToBackground = async (id) => {
+    const split = detach(id);
+    await save;
+    return split;
+  };
+  const start = send('long foreground', 'split');
+  const later = send('quick follow-up');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(agents.get(fgId).data.messages, []);
+  release();
+  const split = await start;
+  assert.equal((await later).queued, true);
+  agents.get(fgId)._release();
+  agents.get(split.backgroundSessionId)._release();
+});
+
 test('split: background approval does not block foreground and stop cancels foreground only', async () => {
   const { tm, agents, events, makeMockAgent } = createHarness();
   const fgId = 'fg-2';

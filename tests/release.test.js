@@ -6,6 +6,31 @@ const os = require('node:os');
 const path = require('node:path');
 const { compare, check } = require('../src/main/update');
 
+test('update: waits for startup and rejects an installer that exits before it is ready', async () => {
+  const { EventEmitter } = require('node:events');
+  const { waitForInstaller } = require('../src/main/update');
+  const failing = new EventEmitter();
+  const rejected = waitForInstaller(failing, 10);
+  failing.emit('spawn');
+  failing.emit('exit', 1, null);
+  await assert.rejects(rejected, /exited during startup/);
+  const working = new EventEmitter();
+  const ready = waitForInstaller(working, 10);
+  working.emit('spawn');
+  await ready;
+});
+
+test('update: removes only expired installer downloads from its private directory', async (t) => {
+  const { pruneInstallerDownloads } = require('../src/main/update');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-downloads-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['installer-exp123', 'installer-new123', 'unrelated']) fs.mkdirSync(path.join(root, name));
+  const old = new Date(Date.now() - 8 * 24 * 3600_000);
+  for (const name of ['installer-exp123', 'unrelated']) fs.utimesSync(path.join(root, name), old, old);
+  await pruneInstallerDownloads(root);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['installer-new123', 'unrelated']);
+});
+
 test('update: versions compare like releases (a pre-release is older)', () => {
   assert.equal(compare('2.1.0', '2.1.0'), 0);
   assert.equal(compare('v2.2.0', '2.1.9'), 1);

@@ -52,6 +52,7 @@ class TaskManager {
     this.deps = deps; // { getAgent, sendEvent, store }
     this.activeTasks = new Map(); // taskId -> { task, abort, promise, processIds: Set }
     this.queues = new Map(); // sessionId -> [taskId]
+    this.pendingSplits = new Map(); // sessionId -> split publication and foreground start
     this.subscribers = new Map(); // taskId -> Set(fn)
     this.eventLogs = new Map(); // taskId -> [{ seq, timestamp, type, payload }]
     this.seqCounters = new Map(); // taskId -> int
@@ -291,7 +292,9 @@ class TaskManager {
       const f = path.join(this._dir, `${task.task_id}.json`);
       if (isNew || (!this._taskCache.has(task.task_id) && !fs.existsSync(f))) {
         const raw = JSON.stringify(task);
-        require('./store').writeJson(f, task, { privateFile: true });
+        // On Windows the secured parent grants the same access to newly created
+        // files. A separate icacls process for every atomic write is unnecessary.
+        require('./store').writeJson(f, task, { privateFile: true, inheritPrivateAcl: true });
         if (isNew) {
           this._cacheTask(task, null, Buffer.byteLength(raw, 'utf8'));
         } else {
@@ -410,6 +413,8 @@ class TaskManager {
   // queue it by default, unless action === 'steer' or concurrent === true.
   async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false } = {}) {
     this._ensureLoaded();
+    const priorSplit = this.pendingSplits.get(taskParams.session_id);
+    if (priorSplit) await priorSplit.catch(() => {});
     const existing = this.reusableTask(taskParams.idempotency_key);
     if (existing) return { task: existing, queued: existing.status === STATUS.QUEUED };
     const task = this.createTask(taskParams);
@@ -437,8 +442,18 @@ class TaskManager {
     }
 
     if (isRunning && action === 'split' && typeof this.deps.detachToBackground === 'function') {
-      const splitInfo = await this.deps.detachToBackground(sid);
-      this.startTask(task);
+      const split = (async () => {
+        const info = await this.deps.detachToBackground(sid);
+        this.startTask(task);
+        return info;
+      })();
+      this.pendingSplits.set(sid, split);
+      let splitInfo;
+      try {
+        splitInfo = await split;
+      } finally {
+        if (this.pendingSplits.get(sid) === split) this.pendingSplits.delete(sid);
+      }
       return {
         task,
         queued: false,
@@ -711,8 +726,23 @@ class TaskManager {
       const agent = this.deps.getAgent?.(active.task.session_id);
       agent?.drainPending?.('Cancelled by user.');
       if (agent?.procs) {
+        const remaining = new Set();
         for (const pid of active.processIds) {
-          try { agent.procs.stop(pid); } catch { }
+          try { agent.procs.stop(pid); }
+          catch (error) {
+            remaining.add(pid);
+            console.error('Could not stop a cancelled task process:', error.message);
+          }
+        }
+        if (active.processIds.size) {
+          setTimeout(() => {
+            for (const pid of active.processIds) {
+              if (agent.procs.get?.(pid)?.running) remaining.add(pid);
+            }
+            if (remaining.size) this.notifySession(active.task.session_id, 'notice', {
+              message: 'The task was cancelled, but a background process may still be running. Check the terminal panel.',
+            });
+          }, 1500).unref();
         }
       }
 

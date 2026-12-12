@@ -184,6 +184,28 @@ test('agent: verification guard nudges when todo_write items remain unfinished',
   t.agent.dispose();
 });
 
+test('agent: one guard nudge includes missing verification and unfinished tasks', async () => {
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Check the change', status: 'in_progress' }] } },
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { text: 'Done.' },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ content: 'Check the change', status: 'completed' }] } },
+    { text: 'Verified.' },
+  ]);
+  try {
+    await t.agent.send('change it and check it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const nudges = t.data.messages.filter((message) =>
+      message.role === 'user' && JSON.stringify(message.content).includes('[DROPs verification guard]'));
+    assert.equal(nudges.length, 1);
+    assert.match(JSON.stringify(nudges[0].content), /not run a real verification/);
+    assert.match(JSON.stringify(nudges[0].content), /task plan still has unfinished items/);
+  } finally {
+    await t.agent.dispose();
+  }
+});
+
 test('admitsUnfinished catches an agent admitting work is left, not finished reports', () => {
   const { admitsUnfinished } = require('../src/main/agent');
   // The real CRM benchmark reply that stopped after building only contacts.
@@ -295,7 +317,9 @@ test('evidence: a spec task is not done until DROPs itself verified every requir
   assert.match(all, /does not exercise the requirement/, 'echo is not evidence');
   assert.match(all, /DROPs evidence check\] 3 of 4 requirements have no passing evidence: FR-2, FR-3, FR-4/);
   assert.match(all, /FR-2 NOT verified/);
-  assert.deepEqual(t.data.requirements.map((r) => r.status), ['verified', 'verified', 'verified', 'verified']);
+  assert.deepEqual(t.data.requirements.map((r) => r.status), ['unverified', 'unverified', 'unverified', 'unverified']);
+  assert.equal(t.data.evidenceSummary.selfChecked, 4);
+  assert.equal(t.data.evidenceSummary.verified, 0);
   assert.equal(t.data.requirements[2].evidence.kind, 'command');
   assert.strictEqual(t.calls(), 9, 'finished once every requirement had evidence');
   t.agent.dispose();
@@ -315,7 +339,8 @@ test('evidence: an HTTP check passes only on a 2xx response that contains the ex
   fs.writeFileSync(path.join(t.dir, 'SPEC.md'), '| FR-1 | a |\n| FR-2 | b |\n| FR-3 | c |\n| FR-4 | d |\n');
   try {
     await t.agent.send('Check the app in SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'auto-edit' });
-    assert.deepEqual(t.data.requirements.map((r) => r.status), ['verified', 'failed', 'unverified', 'unverified']);
+    assert.deepEqual(t.data.requirements.map((r) => r.status), ['unverified', 'failed', 'unverified', 'unverified']);
+    assert.equal(t.data.requirements[0].evidence.passed, true);
     assert.match(JSON.stringify(t.data.messages), /needs a local URL of the running app/, 'only the local app can be checked');
   } finally { t.agent.dispose(); srv.close(); }
 });
@@ -355,7 +380,7 @@ test('QA agent: independent checks from the spec alone are the only ones that ca
     assert.equal(data.requirements[0].qa.kind, 'http');
     assert.equal(data.requirements[1].qa, undefined, 'a malformed QA check is dropped');
     const all = JSON.stringify(data.messages);
-    assert.match(all, /has an independent QA check: run check_requirement with use_qa: true/, "the developer's own check cannot verify it");
+    assert.match(all, /Self-check passed\. Run check_requirement with use_qa: true/, "the developer's own check cannot verify it");
     assert.match(all, /FR-1 VERIFIED \(QA http\)/);
     assert.equal(data.requirements[0].status, 'verified');
     assert.equal(data.requirements[0].evidence.byQa, true);
@@ -414,6 +439,24 @@ test('agent: completion audit sends the agent back when a reviewer finds the tas
   assert.ok(fs.existsSync(path.join(dir, 'pipeline.js')), 'agent went back and did the rest');
   assert.match(prompts[0], /Contacts page[\s\S]*Pipeline page/, 'reviewer saw the spec the task named');
   assert.match(prompts[0], /a\.js \(\d+ lines\)/, 'reviewer saw the file map');
+});
+
+test('agent: current full test evidence avoids an automatic completion audit only', async () => {
+  const script = [
+    ...Array.from({ length: 5 }, (_, i) => ({ tool: 'write_file', input: { path: `module-${i}.js`, content: 'module.exports = 1;\n' } })),
+    { tool: 'verify_build', input: {} },
+    { text: 'The modules are ready and the project tests pass.' },
+  ];
+  for (const explicit of [false, true]) {
+    const t = scriptedAgent(script);
+    if (explicit) t.agent.deps.getSettings = () => ({ autoVerify: true, completionAudit: true });
+    let audits = 0;
+    t.agent.auditCompletion = async () => { audits++; return { done: true, remaining: [] }; };
+    try {
+      await t.agent.send('Create the modules', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+      assert.equal(audits, explicit ? 1 : 0);
+    } finally { t.agent.dispose(); }
+  }
 });
 
 test('project frames: a project opened through a link or short path still matches the real path in a stack', () => {

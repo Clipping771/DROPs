@@ -11,6 +11,7 @@ const FORBIDDEN_PATH_RES = [
   /^bit\.config\.json$/i,
   /^src\/bit(?:\/|$)/i,
   /^\.bit(?:\/|$)/i,
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.envrc|\.npmrc|\.netrc|\.git-credentials|credentials\.json|[^/]+\.(?:pem|key|pfx|p12|secret))$/i,
 ];
 
 const ALLOWED_SHELL_PREFIXES = [
@@ -47,6 +48,20 @@ function isBitProtectedPath(relOrAbs, rootDir = '') {
   norm = norm.replace(/^\.\//, '');
   if (norm.startsWith('..') || path.posix.isAbsolute(norm) || path.win32.isAbsolute(norm)) return true;
   return FORBIDDEN_PATH_RES.some((re) => re.test(norm));
+}
+
+function changedPackageScripts(root, files, readBaseline) {
+  const scripts = (source) => {
+    const manifest = JSON.parse(source);
+    return JSON.stringify(Object.entries(manifest.scripts || {}).sort(([a], [b]) => a.localeCompare(b)));
+  };
+  return files.filter((file) => {
+    if (!/(^|\/)package\.json$/i.test(file)) return false;
+    try {
+      const after = fs.readFileSync(resolveTemplateFile(root, file), 'utf8');
+      return scripts(readBaseline(file)) !== scripts(after);
+    } catch { return true; }
+  });
 }
 
 /** Resolve an existing regular file without following links anywhere in its path. */
@@ -285,6 +300,7 @@ module.exports = {
   isBitProtectedPath,
   isBitAllowedShellCommand,
   auditFinalDiff,
+  changedPackageScripts,
   computeDiffRiskScore,
   captureBaseHashes,
   verifyBaseHashesUnchanged,

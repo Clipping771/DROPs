@@ -5,25 +5,67 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
-const { promisify } = require('util');
+const MINIMUM_INTERVAL_MS = 6 * 3600_000;
+const busySessions = new Set();
 
-const execFileAsync = promisify(execFile);
-
-function briefFile(projectDir) {
-  const brand = require('./brand');
-  const key = crypto.createHash('sha1').update(path.resolve(String(projectDir || 'default'))).digest('hex').slice(0, 16);
-  return path.join(brand.appDataDir(), 'dream', `${key}.json`);
+function dreamDir() {
+  return path.join(require('./brand').appDataDir(), 'dream');
 }
 
-function runShell(cwd, command, timeoutMs = 45_000) {
-  const isWin = process.platform === 'win32';
-  const bin = isWin ? 'cmd.exe' : 'sh';
-  const args = isWin ? ['/d', '/s', '/c', command] : ['-c', command];
-  const env = require('./shell').scrubEnv();
-  return execFileAsync(bin, args, { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
-    .then(() => ({ ok: true }))
-    .catch(() => ({ ok: false }));
+function briefFile(projectDir) {
+  const key = crypto.createHash('sha1').update(path.resolve(String(projectDir || 'default'))).digest('hex').slice(0, 16);
+  return path.join(dreamDir(), `${key}.json`);
+}
+
+function markAgentBusy(sessionId, busy) {
+  const wasBusy = busySessions.size > 0;
+  if (busy) busySessions.add(sessionId);
+  else busySessions.delete(sessionId);
+  if (wasBusy === (busySessions.size > 0)) return;
+  const dir = path.join(dreamDir(), 'activity');
+  const marker = path.join(dir, String(process.pid));
+  if (busySessions.size) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(marker, '', { mode: 0o600 });
+  } else {
+    fs.rmSync(marker, { force: true });
+  }
+}
+
+function hasBusyAgent() {
+  const dir = path.join(dreamDir(), 'activity');
+  if (!fs.existsSync(dir)) return false;
+  const { isPidAlive } = require('../bit/waker');
+  return fs.readdirSync(dir).some((name) => /^\d+$/.test(name) && isPidAlive(Number(name)));
+}
+
+async function runShell(cwd, command, timeoutMs = 45_000) {
+  const shell = require('./shell');
+  if (shell.assessCommand(command, cwd).dangerous) {
+    return { ok: false, inconclusive: 'Verification command requires separate review' };
+  }
+  const result = await shell.run(command, { cwd, timeoutMs });
+  return { ok: result.code === 0 && !result.killed, inconclusive: result.killed || result.code < 0
+    ? 'Verification timed out or could not finish' : '' };
+}
+
+async function withProjectCopy(projectDir, run) {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drops-dream-'));
+  const skip = new Set(['node_modules', '.git', '.bit', 'dist', 'build', '.next', 'coverage']);
+  const { isSensitiveFile } = require('./tools');
+  try {
+    await fs.promises.cp(projectDir, tmpDir, {
+      recursive: true,
+      filter: async (file) => {
+        const rel = path.relative(projectDir, file);
+        return !rel || (!skip.has(path.basename(file)) && !isSensitiveFile(rel)
+          && !(await fs.promises.lstat(file)).isSymbolicLink());
+      },
+    });
+    return await run(tmpDir);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
 }
 
 async function huntFlakes(projectDir, command, runs = 3) {
@@ -32,7 +74,8 @@ async function huntFlakes(projectDir, command, runs = 3) {
   let passed = 0;
   let failed = 0;
   for (let i = 0; i < count; i++) {
-    const r = await runShell(projectDir, command);
+    const r = await withProjectCopy(projectDir, (dir) => runShell(dir, command));
+    if (r.inconclusive) return { skipped: true, runs: i + 1, passed, failed, flaky: false, reason: r.inconclusive };
     if (r.ok) passed += 1;
     else failed += 1;
   }
@@ -53,24 +96,22 @@ async function probeMutation(projectDir, opts = {}) {
   if (!fs.existsSync(srcAbs)) {
     return { skipped: true, caught: false, reason: `Target not found: ${relFile}` };
   }
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drops-dream-mut-'));
-  try {
-    await fs.promises.cp(projectDir, tmpDir, {
-      recursive: true,
-      filter: (file) => !path.relative(projectDir, file).split(path.sep).some((name) => ['node_modules', '.git', '.bit', 'dist', 'build', '.next', 'coverage'].includes(name)),
-    });
+  return withProjectCopy(projectDir, async (tmpDir) => {
     const mutAbs = resolveInRoot(tmpDir, relFile);
+    if (!fs.existsSync(mutAbs)) return { skipped: true, caught: false, reason: 'Target is excluded from the isolated copy' };
     const orig = fs.readFileSync(mutAbs, 'utf8');
     if (!orig.includes(target)) {
       return { skipped: true, caught: false, reason: 'Target snippet not found in file' };
     }
+    if (!(await withProjectCopy(projectDir, (baseline) => runShell(baseline, verifyCommand))).ok) {
+      return { skipped: true, caught: false, reason: 'Baseline verification did not pass' };
+    }
     fs.writeFileSync(mutAbs, orig.replace(target, replacement), 'utf8');
     const res = await runShell(tmpDir, verifyCommand);
+    if (res.inconclusive) return { skipped: true, caught: false, reason: res.inconclusive };
     // If tests failed on the mutated copy, the test suite successfully caught the bug!
     return { skipped: false, caught: !res.ok, relFile };
-  } finally {
-    await fs.promises.rm(tmpDir, { recursive: true, force: true });
-  }
+  });
 }
 
 /** Runs one complete Dream Cycle and persists the Morning Engineering Brief. */
@@ -94,8 +135,8 @@ async function runDreamCycle(projectDir, { flakeCommand = '', flakeRuns = 3, mut
     lowUtilityLessons,
     contractCount,
     summary: [
-      flakeReport.skipped ? 'Flake hunter: skipped' : `Flake hunter: ${flakeReport.passed}/${flakeReport.runs} passed${flakeReport.flaky ? ' (FLAKY DETECTED)' : ''}`,
-      mutationReport.skipped ? 'Mutation probe: skipped' : `Mutation probe (${mutationReport.relFile}): ${mutationReport.caught ? 'CAUGHT by tests' : 'SURVIVED (test gap!)'}`,
+      flakeReport.skipped ? `Flake check: ${flakeReport.reason || 'No verification command configured'}` : `Flake hunter: ${flakeReport.passed}/${flakeReport.runs} passed${flakeReport.flaky ? ' (FLAKY DETECTED)' : ''}`,
+      mutationReport.skipped ? `Mutation check: ${mutationReport.reason}` : `Mutation probe (${mutationReport.relFile}): ${mutationReport.caught ? 'CAUGHT by tests' : 'SURVIVED (test gap!)'}`,
       `Skill candidates: ${skillCandidates.length}, low-utility lessons: ${lowUtilityLessons.length}, active contracts: ${contractCount}`,
     ].join(' | '),
   };
@@ -110,9 +151,50 @@ function latestBrief(projectDir) {
   return require('./store').readJsonWithBackup(f, null);
 }
 
+function probeConfigFile(projectDir) {
+  return briefFile(projectDir).replace(/\.json$/, '.probes.json');
+}
+
+function saveProbeConfig(projectDir, config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Dream probe configuration must be a JSON object.');
+  const { flakeCommand = '', flakeRuns = 3, mutation = null } = config;
+  if (typeof flakeCommand !== 'string' || !Number.isInteger(flakeRuns) || flakeRuns < 1 || flakeRuns > 5) {
+    throw new Error('Use a flake command string and one to five runs.');
+  }
+  if (mutation && (typeof mutation.relFile !== 'string' || !mutation.relFile || typeof mutation.target !== 'string' || !mutation.target ||
+    typeof mutation.verifyCommand !== 'string' || !mutation.verifyCommand || (mutation.replacement !== undefined && typeof mutation.replacement !== 'string'))) {
+    throw new Error('A mutation needs a project-relative file, target text, and verification command.');
+  }
+  const options = { flakeCommand, flakeRuns, mutation };
+  require('./store').writeJson(probeConfigFile(projectDir), options, { privateFile: true });
+  return options;
+}
+
+async function runConfiguredCycle(projectDir, { dueOnly = false } = {}) {
+  const root = fs.realpathSync(projectDir);
+  const lock = briefFile(root).replace(/\.json$/, '.lock');
+  const { acquireLock, releaseLock } = require('../bit/waker');
+  if (!acquireLock(lock).acquired) return { skipped: true, reason: 'A Dream cycle is already running' };
+  try {
+    const previous = latestBrief(root);
+    if (hasBusyAgent()) return { skipped: true, reason: 'An agent is running' };
+    if (dueOnly && previous && Date.now() - previous.ts < MINIMUM_INTERVAL_MS) {
+      return { skipped: true, reason: 'The last Dream cycle ran within six hours' };
+    }
+    const config = require('./store').readJsonWithBackup(probeConfigFile(root), {});
+    return await runDreamCycle(root, config);
+  } finally {
+    releaseLock(lock);
+  }
+}
+
 module.exports = {
   runDreamCycle,
   latestBrief,
   huntFlakes,
   probeMutation,
+  saveProbeConfig,
+  runConfiguredCycle,
+  markAgentBusy,
+  briefFile,
 };

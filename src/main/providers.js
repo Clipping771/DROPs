@@ -2,9 +2,8 @@
 // One interface over Claude (Anthropic) and Gemini.
 // callModel() streams a turn and returns a canonical, Anthropic-shaped message:
 //   { content: [blocks], raw?, model, stop_reason, stop_details, usage }
-const gemini = require('./gemini');
-const ollama = require('./ollama');
-const oai = require('./oai');
+const { isGemini, isOllama, isOai, providerId } = require('./model-ids');
+const { compactRepeatedReads, excerptOlderLogs, projectExecutionLedger, withLiveContext } = require('./provider-context');
 const { timeoutPolicy, createStreamWatchdog, sdkTransport, isRemote, transportFailureCode, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS } = require('./provider-timeout');
 
 // The Anthropic SDK is large (~0.7 s to load). It is required on first use, so app start-up does not pay
@@ -28,7 +27,7 @@ const CLAUDE = {
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-const providerOf = (model) => (ollama.isOllama(model) ? 'ollama' : oai.isOai(model) ? 'oai' : gemini.isGemini(model) ? 'gemini' : 'anthropic');
+const providerOf = (model) => (isOllama(model) ? 'ollama' : isOai(model) ? 'oai' : isGemini(model) ? 'gemini' : 'anthropic');
 
 // ---------- Auto routing ----------
 // Cheapest capable tier first; escalate when the task proves hard (failed checks, loops, errors).
@@ -41,7 +40,7 @@ const TIERS = {
 };
 function familyOf(model) {
   const m = String(model || '');
-  if (ollama.isOllama(m)) return 'ollama';
+  if (isOllama(m)) return 'ollama';
   const bare = m.includes(':') ? m.slice(m.indexOf(':') + 1) : m;
   if (/claude|haiku|sonnet|opus|fable/i.test(bare)) return 'anthropic';
   if (/gemini|gemma/i.test(bare)) return 'gemini';
@@ -52,8 +51,8 @@ function familyOf(model) {
   if (/kimi|moonshot/i.test(bare)) return 'kimi';
   if (/grok/i.test(bare)) return 'xai';
   if (/hy4|hunyuan/i.test(bare)) return 'hunyuan';
-  if (gemini.isGemini(m)) return 'gemini';
-  if (oai.isOai(m)) return oai.providerId(m) || 'oai';
+  if (isGemini(m)) return 'gemini';
+  if (isOai(m)) return providerId(m) || 'oai';
   return 'anthropic';
 }
 function autoProvider(settings = {}) {
@@ -70,7 +69,7 @@ function autoProvider(settings = {}) {
 function compatibleAutoModel(settings = {}) {
   const available = settings.providers || {};
   const configured = settings.oaiDefaultModel;
-  if (configured && oai.isOai(configured, settings) && available[oai.providerId(configured)]?.enabled) return configured;
+  if (configured && isOai(configured, settings) && available[providerId(configured)]?.enabled) return configured;
   const custom = (settings.customProviders || []).find((provider) =>
     available[provider?.id]?.enabled && Array.isArray(provider.models) && provider.models.some(Boolean));
   if (custom) return `${custom.id}:${custom.models.find(Boolean)}`;
@@ -148,7 +147,7 @@ function scoreModelCandidate(stat) {
  * using historical performance stats when available and falling back to resolveAuto().
  */
 function unitCost(model) {
-  if (!model || /:free$/i.test(model) || ollama.isOllama(model) || oai.providerId(model) === 'lmstudio') return 0;
+  if (!model || /:free$/i.test(model) || isOllama(model) || providerId(model) === 'lmstudio') return 0;
   const c = costOf(model, { input_tokens: 1_000_000, output_tokens: 250_000 });
   return c === null ? 2.5 : c;
 }
@@ -322,7 +321,7 @@ const contextWindow = (model, settings = {}) => {
   const prov = providerOf(model);
   if (prov === 'ollama') {
     const requested = settings?.ollamaCtx || 16384;
-    return isRemote(settings.ollamaUrl) ? requested : ollama.effectiveCtx(model, requested);
+    return isRemote(settings.ollamaUrl) ? requested : require('./ollama').effectiveCtx(model, requested);
   }
   if (prov === 'anthropic') return CLAUDE[model]?.ctx || 200_000;
   if (prov === 'gemini') return 1_000_000;
@@ -360,7 +359,7 @@ const MODEL_PRICES = {
 const PRICE_PREFIXES = Object.entries(MODEL_PRICES).sort((a, b) => b[0].length - a[0].length);
 
 function costOf(model, u) {
-  if (!model || ollama.isOllama(model) || oai.providerId(model) === 'lmstudio') return 0;
+  if (!model || isOllama(model) || providerId(model) === 'lmstudio') return 0;
   if (typeof u?.cost === 'number' && Number.isFinite(u.cost)) return u.cost;
   const bare = model.includes(':') ? model.slice(model.indexOf(':') + 1) : model;
   const p = CLAUDE[model] || MODEL_PRICES[bare] || PRICE_PREFIXES.find(([k]) => bare.startsWith(k))?.[1];
@@ -408,10 +407,16 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
       toolList.push({ type: 'web_search_20260209', name: 'web_search', max_uses: 8 });
       toolList.push({ type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 8 });
     }
+    // Pin the reusable tools and system prefix even when the live message
+    // changes. Automatic caching can also retain the growing conversation.
+    const caching = m && !state.compat;
+    const cacheControl = /** @type {const} */ ({ type: 'ephemeral' });
     const p = {
-      model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens), system, messages: anthropicMessages(messages), tools: toolList,
+      model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens),
+      system: caching && system ? [{ type: 'text', text: system, cache_control: cacheControl }] : system,
+      messages: anthropicMessages(messages), tools: toolList,
       ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'high' } } : {}),
-      ...(m && !state.compat ? { cache_control: { type: 'ephemeral' }, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
+      ...(caching ? { cache_control: cacheControl, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
     };
     if (!toolList.length) delete p.tools;
     const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
@@ -585,7 +590,7 @@ async function callWithRetry(opts) {
 
   for (let attempt = 0; ; attempt++) {
     let streamed = false;
-    let streamBuf = '';
+    let streamText = '';
     let loopHit = null;
     const attemptStart = Date.now();
     const loopAc = new AbortController();
@@ -600,9 +605,8 @@ async function callWithRetry(opts) {
         opts.onModel?.({ model: opts.model, phase: 'streaming' });
       }
       if (type === 'text-delta' && p?.text) {
-        streamBuf += p.text;
-        if (streamBuf.length > 4000) streamBuf = streamBuf.slice(-3000);
-        const hit = detectRepetitionLoop(streamBuf);
+        streamText += p.text;
+        const hit = detectRepetitionLoop(streamText);
         if (hit) {
           loopHit = hit;
           opts.emit?.('notice', { message: `Stopped runaway repetition loop from ${opts.model}.` });
@@ -625,7 +629,7 @@ async function callWithRetry(opts) {
       return res;
     } catch (e) {
       if (loopHit && !opts.signal?.aborted) {
-        const clean = streamBuf.slice(0, loopHit.keepUpTo).trimEnd();
+        const clean = streamText.slice(0, loopHit.keepUpTo).trimEnd();
         return {
           content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]` }],
           model: opts.model,
@@ -664,6 +668,40 @@ async function callWithRetry(opts) {
 }
 
 async function callModel(opts) {
+  const startedAt = Date.now();
+  const ledger = opts.executionLedger;
+  const projected = ledger && CLAUDE[opts.model] && opts.stableSystem && !opts.state?.compat
+    ? projectExecutionLedger(opts.messages || [], ledger.sections, ledger.projection) : null;
+  const reads = compactRepeatedReads(projected || opts.messages || []);
+  const logs = opts.tools?.some((tool) => tool.name === 'read_tool_output')
+    ? excerptOlderLogs(reads.messages) : { messages: reads.messages, savedChars: 0 };
+  let result;
+  try {
+    result = await callWithFallback({
+      ...opts,
+      ...(projected ? { system: opts.stableSystem, liveContext: ledger.inline } : {}),
+      messages: logs.messages,
+    });
+    return result;
+  } finally {
+    const usage = result?.usage || {};
+    const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = usage;
+    const metered = [input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens]
+      .some((count) => Number.isFinite(count) && count > 0) || Number.isFinite(usage.cost);
+    const model = result?.model || opts.model;
+    require('./logger').info('model-usage', 'Model request finished', {
+      activity: opts.activity || 'Model response', workload: opts.workload || 'utility',
+      sessionId: opts.sessionId, turnIndex: opts.turnIndex,
+      requestedModel: opts.model, model, reportedModel: result?.reportedModel,
+      durationMs: Date.now() - startedAt, status: result ? 'completed' : opts.signal?.aborted ? 'aborted' : 'failed',
+      metered, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+      costUsd: metered ? costOf(model, usage) : null,
+      repeatedReadCharsSaved: reads.savedChars, olderLogCharsSaved: logs.savedChars,
+    });
+  }
+}
+
+async function callWithFallback(opts) {
   const st = opts.deps?.getSettings?.() || {};
   const fusionFallbacks = (st.fusionRouting || st.autoProvider === 'fusion' || (Array.isArray(st.fusionModels) && st.fusionModels.length > 0))
     ? fusionPool(st).map((c) => c.model)
@@ -698,8 +736,8 @@ async function callOne(opts) {
   }
   // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
   const transport = providerOf(opts.model);
-  const provider = transport === 'oai' ? oai.providerId(opts.model) : transport;
-  const baseURL = transport === 'oai' ? oai.endpoint(provider, st, () => null).baseURL
+  const provider = transport === 'oai' ? providerId(opts.model) : transport;
+  const baseURL = transport === 'oai' ? require('./oai').endpoint(provider, st, () => null).baseURL
     : transport === 'ollama' ? (st.ollamaUrl || 'http://localhost:11434') : '';
   const timeouts = timeoutPolicy({ provider, model: opts.model, baseURL, settings: st, overrides: opts,
     history: getModelHealth(opts.model)?.telemetry, system: opts.system, messages: opts.messages, maxOutputTokens: opts.maxOutputTokens });
@@ -707,7 +745,7 @@ async function callOne(opts) {
   const innerRetryBudgetMs = 0;
   if (providerOf(opts.model) === 'oai') {
     const chatOnly = opts.deps.getModelCapabilities?.(opts.model)?.tools === false;
-    return oai.streamTurn({
+    return require('./oai').streamTurn({
       ...opts,
       ...(chatOnly ? { tools: [], system: `${opts.system}\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.` } : {}),
       settings: st,
@@ -716,7 +754,7 @@ async function callOne(opts) {
     });
   }
   if (providerOf(opts.model) === 'ollama') {
-    return ollama.streamTurn({
+    return require('./ollama').streamTurn({
       ...opts,
       baseUrl: (st.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, ''),
       numCtx: contextWindow(opts.model, st),
@@ -726,35 +764,54 @@ async function callOne(opts) {
   if (providerOf(opts.model) === 'gemini') {
     const apiKey = opts.deps.getGeminiKey();
     if (!apiKey) throw Object.assign(new Error('No Gemini API key set. Open Settings and add one.'), { needsKey: true });
-    return gemini.streamTurn({
+    return require('./gemini').streamTurn({
       ...opts,
+      ...withLiveContext(opts.system, opts.messages, opts.stableSystem, opts.liveContext),
       apiKey,
       getApiVersion: (model) => opts.deps.getModelCapabilities?.(model)?.apiVersion,
       maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
-  return anthropicTurn(opts);
+  return anthropicTurn({ ...opts, ...withLiveContext(opts.system, opts.messages, opts.stableSystem, opts.liveContext) });
 }
 
 // Plain, tool-less completion (summaries, commit messages). Returns text.
-async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort = undefined, onModel = undefined }) {
+async function complete({ model, system, prompt, deps, signal = new AbortController().signal, effort = undefined,
+  onModel = undefined, onUsage = undefined, activity = 'Completion', sessionId = undefined, turnIndex = undefined, workload = undefined }) {
   const settings = deps?.getSettings?.() || {};
   const useModel = resolveConcreteModel(model, settings);
   const eff = effort !== undefined ? effort : (providerOf(useModel) === 'ollama' ? false : 'low');
   const res = await callModel({
-    model: useModel, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
+    model: useModel, activity, sessionId, turnIndex, workload, system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
     effort: eff, signal, onModel, emit: () => { }, deps, state: { compat: false }, web: false,
   });
   if (res.model || res.reportedModel) onModel?.({ model: res.model || useModel, reportedModel: res.reportedModel, phase: 'streaming' });
+  onUsage?.(res.usage, res.model || useModel);
   return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+}
+
+// Low-stakes utilities can use a cheaper model in the selected provider. Keep
+// the original model available if the cheaper model fails or returns no text.
+async function completeEconomy(opts, completeRequest = complete) {
+  const model = cheapModelFor(opts.model, opts.deps?.getSettings?.());
+  if (model && model !== opts.model) {
+    try {
+      const text = await completeRequest({ ...opts, model });
+      if (text) return text;
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+    }
+  }
+  return completeRequest(opts);
 }
 
 function friendlyError(err, model) {
   const msg = err?.message || String(err);
   if (err?.code === 'ESTREAMSTALL') return { message: msg };
   if (transportFailureCode(err) === 'UND_ERR_CONNECT_TIMEOUT') return { message: 'Timed out connecting to the provider.' };
-  if (providerOf(model) === 'oai') { const f = oai.friendly(err, model); if (f) return f; }
-  if (providerOf(model) === 'ollama') { const f = ollama.friendly(err, model); if (f) return f; }
+  if (providerOf(model) === 'oai') { const f = require('./oai').friendly(err, model); if (f) return f; }
+  if (providerOf(model) === 'ollama') { const f = require('./ollama').friendly(err, model); if (f) return f; }
   if (err instanceof anthropicSdk().AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };
   if (err instanceof anthropicSdk().RateLimitError) return { message: 'Rate limited by the Anthropic API. Wait a moment and send again.' };
   if (err instanceof anthropicSdk().APIConnectionError) return { message: 'Could not reach the Anthropic API. Check your internet connection.' };
@@ -766,4 +823,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, friendlyError, isGemini: gemini.isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

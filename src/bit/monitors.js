@@ -5,9 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
-const { exec } = require('child_process');
 const { enqueueEvent } = require('./queue');
 const { scrubText } = require('./scrub');
+const { scrubEnv } = require('./subprocess');
+const { captureTestProcess } = require('./test-runner');
 
 /**
  * Phase B.1: E2E Smoke Monitor — checks HTTP/flow endpoints (catches silent failures without errors).
@@ -133,14 +134,11 @@ function checkBundlePerfRegression(rootDir, opts = {}) {
  * Phase B.5: Flaky test detector — runs `cmd` `runs` times and flags inconsistent pass/fail.
  */
 async function detectFlakyTests(cmd, cwd, runs = 3) {
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
+  const env = scrubEnv();
   const outcomes = [];
   for (let i = 0; i < runs; i++) {
-    const code = await new Promise((resolve) => {
-      exec(cmd, { cwd, env, timeout: 60_000, windowsHide: true }, (err) => resolve(err ? 1 : 0));
-    });
-    outcomes.push(code === 0);
+    const result = await captureTestProcess(cmd, [], { cwd, env, timeoutMs: 60_000, shell: true });
+    outcomes.push(result.completed && result.exitCode === 0);
   }
   const passes = outcomes.filter(Boolean).length;
   const flaky = passes > 0 && passes < runs;

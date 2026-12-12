@@ -99,7 +99,12 @@ async function runWorker(rootDir, signal) {
   }, heartbeatMs);
   heartbeat.unref();
   let failures = 0;
+  let checkedRuntime = false;
   try {
+    publish();
+    if (process.connected) process.send?.({ type: 'bit-worker-ready' }, (error) => {
+      if (error && process.connected) console.error(scrubText(error.message).slice(0, 500));
+    });
     while (!signal.aborted) {
       state.status = 'checking';
       state.checkStartedAt = new Date().toISOString();
@@ -109,6 +114,11 @@ async function runWorker(rootDir, signal) {
       try {
         const { config, valid, errors } = loadConfig(rootDir);
         if (!valid) throw new Error(errors.join('; '));
+        if (!checkedRuntime) {
+          const integrity = require('./reliability').verifyBitIntegrity(rootDir, { checkConfig: false });
+          if (!integrity.ok) throw new Error(`Bit runtime differs from its integrity manifest: ${integrity.tampered.slice(0, 8).join(', ')}`);
+          checkedRuntime = true;
+        }
         delayMs = Math.min(2_147_483_647, config.wakeIntervalMinutes * 60_000);
         state.host = sampleHost(rootDir);
         const result = await wake({ rootDir, trigger: 'worker', observeOnly: true });

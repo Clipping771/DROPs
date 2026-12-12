@@ -118,15 +118,26 @@ test('secret shield: more token kinds, connection-string passwords and .env secr
     ['DATABASE_URL=postgres://admin:hunter2pass@db.example.com/app', 'hunter2pass'], ['mongodb+srv://u:S3cretPw@c0.mongodb.net', 'S3cretPw'],
     ['aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'wJalrXUtnFEMI'], ['DB_PASSWORD=supersecret # local', 'supersecret'],
     ['export GITHUB_TOKEN="zzzzzzzzzzzz"', 'zzzzzzzzzzzz'], ['$env:OPENAI_API_KEY = "abcdefghijkl"', 'abcdefghijkl'],
+    ['{"token":"abc"}', 'abc'], ['sk-A1b2C3d4E5f6G7h8J9', 'A1b2C3d4E5f6G7h8J9'],
+    ['opaque A8g5wN4bVd1mZx2S0pa7Xf6Jn3qL9KrETUyHcWvB', 'A8g5wN4bVd1mZx2S0pa7Xf6Jn3qL9KrETUyHcWvB'],
   ];
   for (const [text, secret] of masked) {
     const r = redact(text);
     assert.ok(!r.text.includes(secret) && r.count > 0, `${text} -> ${r.text}`);
   }
   for (const text of ['API_KEY = os.getenv("X")', 'SECRET_KEY = process.env.SECRET_KEY;', 'TOKEN = get_token()', 'MAX_TOKENS=100000',
-    'password: ${{ secrets.PW }}', 'http://localhost:3000/a@b', 'git@github.com:o/r.git', 'const passwordField = form.password;']) {
+    'password: ${{ secrets.PW }}', 'http://localhost:3000/a@b', 'git@github.com:o/r.git', 'const passwordField = form.password;',
+    'SHA 0123456789abcdef0123456789abcdef01234567', 'function LongIdentifierForProjectConfiguration() {}']) {
     assert.equal(redact(text).text, text, text);
   }
+});
+
+test('shell detects direct credential reads before running commands', () => {
+  const { assessCommand } = require('../src/main/shell');
+  for (const command of ['cat ".env"', 'Get-Content .ssh/id_ed25519', 'git show HEAD:.npmrc']) {
+    assert.match(assessCommand(command, process.cwd()).reason, /credential file/);
+  }
+  assert.equal(assessCommand('cat src/index.js', process.cwd()).dangerous, false);
 });
 
 test('git: Commit refuses new secret files, and the diff sent for an AI commit message is masked', async () => {
@@ -143,6 +154,32 @@ test('git: Commit refuses new secret files, and the diff sent for an AI commit m
   assert.ok(!diff.includes('A'.repeat(20)) && /REDACTED/.test(diff), 'the key in the diff is masked');
   fs.writeFileSync(path.join(d, '.gitignore'), '.env\n');
   assert.match(await git.commit(d, 'second'), /second/);
+});
+
+test('credential files cannot enter model reads, automatic commits, or rewind snapshots', async (t) => {
+  const git = require('../src/main/git');
+  const tools = require('../src/main/tools');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-credential-guard-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await git.git(dir, ['init', '-q']);
+  await git.git(dir, ['config', 'user.email', 'fixture@example.test']);
+  await git.git(dir, ['config', 'user.name', 'Fixture']);
+  fs.writeFileSync(path.join(dir, 'app.js'), 'original\n');
+  await git.commit(dir, 'baseline');
+  fs.writeFileSync(path.join(dir, '.env'), 'APP_SETTING=test-fixture\n');
+  fs.writeFileSync(path.join(dir, 'app.js'), 'modified\n');
+  const tree = await git.snapshot(dir);
+  assert.ok(tree);
+  assert.equal(await git.snapshotBlob(dir, tree, '.env'), null);
+  assert.match(await git.git(dir, ['show', `${tree}:app.js`]), /modified/);
+  const read = await tools.prepare({ root: dir, readFiles: new Map() }, 'read_file', { path: '.env' });
+  await assert.rejects(read.run(), /Protected credential file/);
+  await git.git(dir, ['add', '--', '.env']);
+  await assert.rejects(git.commit(dir, 'would expose fixture'), /looks like a secret/);
+  await git.git(dir, ['commit', '-m', 'explicit fixture setup']);
+  assert.deepEqual(await git.fileVersions(dir, '.env'), {
+    original: '[Protected credential file]', modified: '[Protected credential file]',
+  });
 });
 
 test('fetch_url: the address is checked again when connecting (no DNS rebinding between check and connect)', async (t) => {

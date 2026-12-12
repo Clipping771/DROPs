@@ -77,6 +77,11 @@ function validateConfig(raw) {
     }
   }
 
+  if (Array.isArray(cfg.verify?.steps) && cfg.verify.steps.some((step) =>
+    step?.parallelGroup !== undefined && (typeof step.parallelGroup !== 'string' || !step.parallelGroup.trim()))) {
+    errors.push('verify.steps parallelGroup must be a non-empty string when supplied');
+  }
+
   if (cfg.circuitBreaker && (typeof cfg.circuitBreaker.maxRollbacksPer24h !== 'number' || cfg.circuitBreaker.maxRollbacksPer24h < 1)) {
     errors.push('circuitBreaker.maxRollbacksPer24h must be >= 1');
   }

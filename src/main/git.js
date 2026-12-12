@@ -113,6 +113,12 @@ function resolveInRepo(root, rel) {
 
 async function fileVersions(root, rel) {
   const safe = resolveInRepo(root, rel);
+  const { isCredentialFile } = require('./tools');
+  const target = await fs.promises.realpath(safe.abs).catch(() => safe.abs);
+  if (isCredentialFile(safe.rel) || isCredentialFile(target)) {
+    const hidden = '[Protected credential file]';
+    return { original: hidden, modified: hidden };
+  }
   let original = '';
   try { original = await git(root, ['show', `HEAD:${safe.rel}`]); } catch { original = ''; }
   let modified = '';
@@ -134,24 +140,31 @@ async function diffText(root, limit = 60000) {
   return d.length > limit ? d.slice(0, limit) + '\n…(diff truncated)' : d;
 }
 
-/** New files that look like secrets (.env, keys, certificates): never committed by the Commit button. */
-async function secretUntracked(root) {
-  const { isSensitiveFile } = require('./tools');
-  const st = await status(root);
-  return (st.files || []).filter((f) => f.status === 'untracked' && isSensitiveFile(f.path)).map((f) => f.path);
+// Unlike the panel's status list, this includes every untracked file and does
+// not cap the results. NUL separators preserve unusual names.
+async function commitCandidates(root) {
+  const out = await git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
+  return out.split('\0').filter(Boolean).map((entry) => ({ index: entry[0], worktree: entry[1], path: entry.slice(3) }));
+}
+
+function assertNoCredentialChanges(action, candidates) {
+  const { isCredentialFile } = require('./tools');
+  const secrets = candidates.filter(isCredentialFile);
+  if (secrets.length) {
+    throw new Error(`Not ${action}: ${secrets.slice(0, 5).join(', ')}${secrets.length > 5 ? ', …' : ''} ${secrets.length === 1 ? 'looks like a secret' : 'look like secrets'} (keys or credentials). Remove or ignore these files before continuing.`);
+  }
 }
 
 async function commit(root, message) {
-  const st = await status(root);
-  const hasStaged = !!(st.isRepo && (st.files || []).some((f) => f.staged));
+  const files = await commitCandidates(root);
+  const staged = files.filter((f) => f.index !== ' ' && f.index !== '?');
+  const hasStaged = staged.length > 0;
+  assertNoCredentialChanges('committed', (hasStaged ? staged.filter((f) => f.index !== 'D') : files.filter((f) => f.worktree !== 'D')).map((f) => f.path));
   if (!hasStaged) {
-    // "Commit all" stages everything; a secret file nobody added before must not slip in with it.
-    const secrets = await secretUntracked(root);
-    if (secrets.length) {
-      throw new Error(`Not committed: ${secrets.slice(0, 5).join(', ')}${secrets.length > 5 ? ', …' : ''} ${secrets.length === 1 ? 'looks like a secret' : 'look like secrets'} (keys or credentials). Add ${secrets.length === 1 ? 'it' : 'them'} to .gitignore, or commit ${secrets.length === 1 ? 'it' : 'them'} yourself with git if that is really intended.`);
-    }
     await git(root, ['add', '-A']);
   }
+  const stagedPaths = await git(root, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=ACMRTUXB', '-z']);
+  assertNoCredentialChanges('committed', stagedPaths.split('\0').filter(Boolean));
   const out = await git(root, ['commit', '-F', '-'], { input: message });
   return out.trim().split('\n')[0];
 }
@@ -383,14 +396,13 @@ async function worktreeFork(wt, label = 'fork') {
 
 // Commits pending work on the worktree branch, then merges it into the base branch of the main checkout.
 async function worktreeMerge(wt, message) {
-  const st = await status(wt.worktree);
-  if (st.files?.length) {
-    const secrets = await secretUntracked(wt.worktree);
-    if (secrets.length) {
-      throw new Error(`Not merged: ${secrets.slice(0, 5).join(', ')} looks like a secret (keys or credentials). Remove or .gitignore it first.`);
-    }
+  const committed = await git(wt.worktree, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACMRTUXB', `${wt.base}...HEAD`]);
+  assertNoCredentialChanges('merged', committed.split('\0').filter(Boolean));
+  const files = await commitCandidates(wt.worktree);
+  if (files.length) {
+    assertNoCredentialChanges('merged', files.filter((f) => f.worktree !== 'D' && !(f.worktree === ' ' && f.index === 'D')).map((f) => f.path));
     await git(wt.worktree, ['add', '-A']);
-    await git(wt.worktree, ['commit', '-m', message || `DROPs: ${wt.branch}`]);
+    await commit(wt.worktree, message || `DROPs: ${wt.branch}`);
   }
   const mainBranch = await currentBranch(wt.repo);
   if (mainBranch !== wt.base) throw new Error(`The main checkout is on "${mainBranch}", not "${wt.base}". Switch it back to "${wt.base}" first.`);
@@ -414,8 +426,8 @@ async function worktreeRemove(wt, deleteBranch = true) {
 // throwaway index (seeded from the real one, so unchanged files are not re-hashed): the user's staging
 // area, branches and history are never touched. Unreferenced objects are cleaned up by git's own gc.
 const os = require('os');
-function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000, signal = undefined } = {}) {
-  return runGit(root, args, { encoding, maxBuffer, timeout, signal, env });
+function gitEnv(root, args, env, { encoding = 'utf8', maxBuffer = 50 * 1024 * 1024, timeout = 30_000, signal = undefined, input = undefined } = {}) {
+  return runGit(root, args, { encoding, maxBuffer, timeout, signal, input, env });
 }
 /** Tree id of the folder's current files, or null when it is not in a git repository (or git fails). */
 async function snapshot(root, { signal = undefined } = {}) {
@@ -427,7 +439,13 @@ async function snapshot(root, { signal = undefined } = {}) {
         if (error.code !== 'ENOENT') throw error;
       });
       const env = { GIT_INDEX_FILE: tmp };
-      await gitEnv(root, ['add', '-A', '--', '.'], env, { timeout: 60_000, signal });
+      const { isCredentialFile } = require('./tools');
+      const changed = await gitEnv(root, ['ls-files', '--modified', '--deleted', '--others', '--exclude-standard', '-z', '--', '.'], env, { timeout: 60_000, signal });
+      const paths = [...new Set(changed.split('\0').filter((file) => file && !isCredentialFile(file)))];
+      if (paths.length) {
+        await gitEnv(root, ['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], env,
+          { timeout: 60_000, signal, input: paths.join('\0') + '\0' });
+      }
       return (await gitEnv(root, ['write-tree'], env, { signal })).trim() || null;
     } finally { await fs.promises.rm(tmp, { force: true }); }
   } catch { return null; }
@@ -472,4 +490,4 @@ async function restoreFromSnapshot(root, tree, rel) {
   return 'restored';
 }
 
-module.exports = { git, snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, secretUntracked, commit, stage, unstage, discard, branches, checkout, log, init, push, defaultBranch, slugifyBranch, prDiffContext, createPullRequest, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };
+module.exports = { git, snapshot, snapshotDiff, snapshotBlob, currentBlob, restoreFromSnapshot, status, fileVersions, diffText, commit, stage, unstage, discard, branches, checkout, log, init, push, defaultBranch, slugifyBranch, prDiffContext, createPullRequest, worktreeAdd, worktreeFork, worktreeMerge, worktreeRemove, withWorktreeLock, repoRoot };

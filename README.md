@@ -40,6 +40,7 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 ## Safety
 - **Desktop permission profiles** offer Read only for inspection, Sandbox for Docker-isolated commands with standard approvals, Auto review for automatic approval of standard verification inside Docker, and Full auto for routine work with confirmation on sensitive actions. Sandbox and Auto review require Docker and disable container network access. Risky commands are declined by Auto review. Legacy sessions keep their saved permissions.
 - **Docker sandbox** (optional): shell commands and dev servers run in a container with only the project mounted. Network can be turned off.
+- Long-running processes can run alongside foreground commands for the same project. If a dev server or watcher writes generated files, stop it before running a build or Git operation that also writes those paths.
 - **Secret shield**: API keys, tokens, private keys and JWTs in tool output are masked before they reach the model or the UI.
 - Keys are stored with the OS key store (DPAPI on Windows).
 
@@ -48,6 +49,7 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 - **Interactive Browser & IDE:** Shared **Playwright Interactive Browser** (user + AI control the same tab with live frame sync, URL bar, Back/Forward/Refresh), **Monaco editor** with inline `Ctrl+K` AI edit, and embedded terminal.
 - **Orchestration:** Scoped `task` sub-agents, `swarm` shared message board, `run_workflow` staged pipelines, and `AsyncTaskQueue` background runner.
 - **MCP servers** (stdio and HTTP/SSE), using the same JSON format as Claude Desktop and VS Code. Optional project `.mcp.json`. Per-server trust.
+  A trusted stdio server runs as local code. Set `"sandbox": true` to require isolation. Linux uses Bubblewrap with read-only access to system runtimes and the optional `cwd` workspace. Windows and macOS use the local Docker engine. Set `sandboxImage` to select a locally installed Docker image on any platform. Docker defaults to `node:22-bookworm`, uses `/workspace` for the optional read-only project mount, and runs the command from inside the image. Both isolated modes disable networking and refuse the launch if isolation is unavailable.
 - **Git:** source control panel, AI-written commit messages, and **worktrees**: run several agents in parallel, each on its own branch, then merge with one click.
 - **Headless CLI & GitHub PR Agent:** `src/cli.js` with `--json`, `--jsonl` real-time event streaming, `--save` / `--resume <file>`, and exit codes for CI. See `.github/workflows/drops-agent.yml` for automated issue-to-PR workflows.
 
@@ -106,6 +108,14 @@ The comparison records fixture hashes, paired pass counts, improvements and regr
 - `src/cli.js`: headless CLI (`--jsonl`, `--resume`) · `bench/`: benchmark + SWE-bench adapter · `tests/`: test suite
 - `src/renderer/`: UI (Monaco `Ctrl+K`, Interactive Browser, Terminal, Plan Cards)
 
+## Dream Mode
+
+`node src/cli.js --dream --project /path/to/project` writes the due Morning Brief without opening the app. Dream skips when an agent is busy or a cycle finished in the last six hours.
+
+Use `--dream-config /path/to/probes.json` with the same `--project` to save local probe settings. A probe file can contain a `flakeCommand`, `flakeRuns` from 1 to 5, and a `mutation` object with `relFile`, `target`, `replacement`, and `verifyCommand`. Configure commands you trust. Probes run on temporary project copies that exclude links, credentials, and generated directories. Without configured probes, the brief reports lessons and contracts.
+
+Use `--dream-schedule enable` and `--dream-schedule disable` with the same project to manage its OS background schedule. The CLI uses the current user's Task Scheduler, LaunchAgent, or systemd user timer.
+
 ## Bit maintenance
 
 In the desktop app, choose **Enable Bit** from the title bar’s **More actions (⋯)** menu to open **Setup & Verification**. Review the project test command, run the first check, and inspect its counts and output. The panel shows the installed log and HTTP monitoring configuration, the handover receipt, and the standalone worker separately. Prepare a handover in the CLI and accept it from this panel when its committed checks are ready.
@@ -114,7 +124,7 @@ Bit can retain a verified fix for review while DROPs desktop and CLI remain inde
 
 - Add `maintenance.reproCommand` and `maintenance.smokeCommand`. These are trusted, repeatable test commands. The reproduction must consistently fail on the base commit and pass on the candidate with the same case count. Bit runs the reproduction twice on each. Set `maintenance.reproRuns` to an integer from 2 to 5 to increase this. The smoke command must report at least one passing test.
 - Configure `host.testCommand`, `host.logFiles`, and `drops.cliPath`. Allow `drops-code-change` and `run-tests` in `allowedActions`. Use a Git checkout with the expected reproduction test committed.
-- Run `node /path/to/DROPs/src/bit/cli.js check` from the project to collect incidents. Run `node /path/to/DROPs/src/bit/cli.js maintain <approver>` to verify one pending incident with the configured CLI. That local command is for a trusted operator named in `approvers`.
+- Run `node /path/to/DROPs/src/bit/cli.js check` from the project to collect incidents, including with DROPs closed. A scheduled check uses the same command. Run `node /path/to/DROPs/src/bit/cli.js maintain <approver>` as a trusted operator named in `approvers` to verify pending incidents within the configured budgets. For standalone repair, set `DROPS_BIT_TRUSTED_CLI` in the operator's environment to the absolute path of the trusted CLI configured for the project.
 - Run `node /path/to/DROPs/src/bit/cli.js incidents` to see verification evidence and the candidate's base commit, patch path, hash, and PR review text. Use `maintain <approver> <incident-id>` to explicitly retry a blocked or interrupted attempt.
 
 Verified patches are retained under `.bit/incidents/` for review. The workflow keeps the main checkout intact and has no deploy step.
@@ -134,6 +144,12 @@ Bit installed from a persistent DROPs desktop installation uses the bundled repa
 Run `node /path/to/DROPs/src/bit/cli.js worker` from the project to monitor without DROPs desktop or a model. Set `host.logFiles` and `wakeIntervalMinutes` in `bit.config.json`. The worker records observations and any configured deployment checks. Set `maintenance.monitorHealth` and `maintenance.healthUrl` to check an application's HTTP health even before a deployment has been registered. This read-only HEAD check records failed responses or an unreachable endpoint as incidents. For continuous service across reboots, run it in the foreground under the host service manager with the project as its working directory. Use `worker-status` for the heartbeat, last result, next check, and local host memory and filesystem readings. An external supervisor can run `worker-health` from the same project. It returns exit 1 if the worker is stale, disabled, retrying, or missing a successful observation within its configured time budget. Bit observes its kill switch and stops scheduling new passes on SIGTERM or SIGINT.
 
 With Node.js 22.16 or later, run `sqlite-backup <project-relative-database>` to take a consistent SQLite snapshot under `.bit/backups/sqlite/`. Run `sqlite-restore-drill <backup-id>` to check the snapshot's SHA-256 and SQLite integrity on an isolated copy. Keep the backup directory private. Store a copy on separate storage when the recovery plan needs to cover host loss.
+
+Bit's verification profile runs commands in order by default. In `verify.steps`, give adjacent, independent checks the same `parallelGroup` string to run up to three together. Group checks only when they can run against the same checkout without sharing generated files or mutable services. Later steps wait for the group, and every required check must pass.
+
+Bit gives each model repair a share of the daily token and cost limits based on `budget.maxFixesPerDay`, bounded by the day's remaining allowance. It records reported usage and charges the attempt's allowance when usage is missing or incomplete. A confirmed preflight failure with zero requests consumes no model budget.
+
+Desktop Bit uses the middle tier for known tiered models and gives each attempt up to 10 agent steps. If a completed required check fails, Bit can retry once with the stronger model in a fresh worktree using the original repair's remaining allowance. The verified patch still needs separate approval to apply.
 
 ### Verified Brain-to-Bit handover
 
