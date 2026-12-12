@@ -459,6 +459,10 @@ function emptyResponseEl(v, prompt) {
 }
 function place(v, el) {
   if (v.historyTarget) return v.historyTarget.appendChild(el);
+  if (el.classList?.contains('msg-user') || el.classList?.contains('inline-reply')) {
+    v.group = null;
+    v.progressHost = null;
+  }
   if (v.working && v.working.parentElement === v.el) v.el.insertBefore(el, v.working);
   else v.el.appendChild(el);
   autoScroll(v);
