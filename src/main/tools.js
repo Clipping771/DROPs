@@ -273,7 +273,7 @@ const TOOL_DEFS = [
               dependsOn: { type: 'array', items: { type: 'string' } },
               acceptance: { type: 'string', description: 'A concrete check or observation that proves completion' },
               blocker: { type: 'string' },
-              content: { type: 'string' },
+              content: { type: 'string', description: 'Short, scannable task title (5-12 words, max ~80 chars; avoid long comma-separated lists)' },
               status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'blocked'] },
             },
             required: ['content', 'status'],

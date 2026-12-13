@@ -2648,7 +2648,9 @@ function renderTaskCard(v) {
       }
       r.innerHTML = `<span class="tci-ic">${taskMark(visualStatus)}</span>`;
       const body = h('div', 'tci-body');
-      const main = h('span', 'tci-t', t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content);
+      const rawText = t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content;
+      const main = h('span', 'tci-t', rawText);
+      if (rawText && String(rawText).length > 80) main.title = String(rawText);
       body.appendChild(main);
       if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
         body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));

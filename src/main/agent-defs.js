@@ -157,7 +157,7 @@ const SAVE_PLAN_DEF = {
               type: 'object',
               properties: {
                 id: { type: 'string', description: 'Stable task ID (1-40 chars: letters, digits, underscores, hyphens)' },
-                content: { type: 'string', description: 'Detailed step description naming exact files, functions, and edge cases' },
+                content: { type: 'string', description: 'Short, scannable step title (5-12 words, max ~80 chars; avoid long comma-separated lists — put file/function details in files and architecture)' },
                 dependsOn: { type: 'array', items: { type: 'string' }, description: 'IDs of prerequisite steps that must complete before this step' },
                 acceptance: { type: 'string', description: 'Shell command or "Run check_requirement for <id>" that proves this step done' },
                 files: { type: 'array', items: { type: 'string' }, description: 'Relative file paths this step will create or modify' },
@@ -166,7 +166,7 @@ const SAVE_PLAN_DEF = {
             },
           ],
         },
-        description: 'Ordered or dependency-aware steps (strings or objects with id, content, dependsOn, acceptance, files) naming exact files, functions/components, schemas, and edge-case handling',
+        description: 'Ordered or dependency-aware steps (strings or objects with id, content, dependsOn, acceptance, files) — keep each step title concise (5-12 words) and put detailed file/function specifics in files and architecture',
       },
       risks: { type: 'array', items: { type: 'string' }, description: 'Key edge cases, security/concurrency/regression risks, and concrete mitigations' },
       verification: { type: 'string', description: 'Exact test/lint/typecheck commands, API assertions, and browser UI flows to verify everything works' },

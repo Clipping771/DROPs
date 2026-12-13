@@ -8086,6 +8086,26 @@ body:not(.is-home) #body.browser-wide .chat {
   flex-direction: column;
   gap: 7px;
 }
+.task-card-inline .tci-row {
+  align-items: flex-start;
+}
+.task-card-inline .tci-ic {
+  margin-top: 2px;
+}
+.task-card-inline .tci-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.task-card-inline .tci-t {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
 .task-card-inline .tci-bar i {
   transition: width 0.25s var(--ease);
 }
