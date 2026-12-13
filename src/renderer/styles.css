@@ -6441,12 +6441,20 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   72%, 100% { transform: translateX(-9px); }
 }
 .md.response-reveal { animation: reply-text-enter 180ms ease-out; }
+.md .stream-word {
+  display: inline;
+  animation: stream-word-in 190ms cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes stream-word-in {
+  from { opacity: 0; filter: blur(1.8px); }
+  to { opacity: 1; filter: blur(0); }
+}
 @keyframes reply-text-enter {
   from { opacity: .68; }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-typing-mark i, .md.response-reveal { animation: none; }
+  .chat-typing-mark i, .md.response-reveal, .md .stream-word { animation: none; }
 }
 
 .chat-screenshot-gallery {

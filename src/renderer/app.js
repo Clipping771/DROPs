@@ -517,12 +517,22 @@ function renderDraftMarkdown(el, paint) {
   }
 }
 
+function snapWordEnd(text, start, end) {
+  if (end >= text.length) return text.length;
+  // Advance to the next whitespace/punctuation boundary within 14 chars so words don't wrap mid-word.
+  const slice = text.slice(end, Math.min(text.length, end + 14));
+  const m = slice.match(/^[^\s.,!?;:)\]]*(?:\s+|[.,!?;:)\]]+)?/);
+  if (m && m[0] && end + m[0].length > start) return end + m[0].length;
+  const grapheme = end > start ? responseGraphemes.segment(text.slice(start)).containing(end - start - 1) : null;
+  return grapheme ? start + grapheme.index + grapheme.segment.length : end;
+}
+
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, carry: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
+    paint = { text: '', shown: 0, carry: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainWrap: null, plainHead: null, plainLen: 0, markdownOffset: 0, markdownAnchor: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
@@ -530,6 +540,9 @@ function paintResponse(v, el, text, final = false) {
     if (!append) {
       paint.shown = 0;
       paint.carry = 0;
+      paint.plainWrap = null;
+      paint.plainHead = null;
+      paint.plainLen = 0;
       paint.markdownOffset = 0;
       paint.markdownAnchor = null;
     }
@@ -549,8 +562,7 @@ function paintResponse(v, el, text, final = false) {
     const remaining = paint.text.length - paint.shown;
     const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
     paint.lastTs = now;
-    // Smooth, readable pacing (~58 chars/sec baseline) with fractional carry so 120Hz/144Hz screens don't run 2x faster.
-    const charsPerSec = Math.min(420, (paint.final ? 75 : 58) + remaining * 0.35);
+    const charsPerSec = Math.min(420, (paint.final ? 85 : 64) + remaining * 0.35);
     let step = 0;
     if (skipMotion) {
       step = remaining;
@@ -564,25 +576,38 @@ function paintResponse(v, el, text, final = false) {
         return;
       }
     }
-    const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + step);
+    const rawEnd = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + step);
     const start = paint.shown;
-    const grapheme = end > start && end < paint.text.length
-      ? responseGraphemes.segment(paint.text.slice(start)).containing(end - start - 1) : null;
-    if (!paint.shown && end > 0 && !skipMotion) el.classList.add('response-reveal');
-    paint.shown = grapheme ? start + grapheme.index + grapheme.segment.length : end;
+    if (!paint.shown && rawEnd > 0 && !skipMotion) el.classList.add('response-reveal');
+    paint.shown = skipMotion ? paint.text.length : snapWordEnd(paint.text, start, rawEnd);
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
-    if (paint.plain && paint.text.length >= 1000 && !finished) {
-      if (!paint.plainNode || start !== paint.plainNode.length) {
-        const paragraph = h('p');
-        paint.plainNode = document.createTextNode(paint.text.slice(0, paint.shown));
-        paragraph.appendChild(paint.plainNode);
-        el.replaceChildren(paragraph);
-      } else {
-        paint.plainNode.appendData(paint.text.slice(start, paint.shown));
+    if (paint.plain && !finished && !skipMotion) {
+      if (!paint.plainWrap || start !== paint.plainLen) {
+        paint.plainWrap = h('p');
+        paint.plainHead = document.createTextNode(paint.text.slice(0, start));
+        paint.plainWrap.appendChild(paint.plainHead);
+        el.replaceChildren(paint.plainWrap);
+      }
+      const chunk = paint.text.slice(start, paint.shown);
+      if (chunk) {
+        const sp = document.createElement('span');
+        sp.className = 'stream-word';
+        sp.textContent = chunk;
+        paint.plainWrap.appendChild(sp);
+      }
+      paint.plainLen = paint.shown;
+      // Fold settled word spans into the leading TextNode to keep DOM size tiny.
+      while (paint.plainWrap.childElementCount > 40) {
+        const oldest = paint.plainWrap.firstElementChild;
+        if (!oldest) break;
+        paint.plainHead.appendData(oldest.textContent || '');
+        oldest.remove();
       }
     } else {
-      paint.plainNode = null;
+      paint.plainWrap = null;
+      paint.plainHead = null;
+      paint.plainLen = 0;
       if (finished) renderMd(el, paint.text, true, v.data.projectDir);
       else renderDraftMarkdown(el, paint);
     }
