@@ -521,8 +521,9 @@ function applyWindowsTaskbarDetails(targetWin, stableIco, winIcon) {
       });
     }
   } catch { /* ignore */ }
-  if (winIcon) {
-    try { targetWin.setIcon(winIcon); } catch { /* ignore */ }
+  const iconTarget = stableIco || winIcon;
+  if (iconTarget) {
+    try { targetWin.setIcon(iconTarget); } catch { /* ignore */ }
   }
 }
 function resolveWindowIcon() {
@@ -530,6 +531,7 @@ function resolveWindowIcon() {
   for (const name of candidates) {
     const p = (process.platform === 'win32' && name === 'icon.ico' && ensureStableWindowsIconPath()) || resolveAssetPath(name);
     if (!p || !fs.existsSync(p)) continue;
+    if (process.platform === 'win32' && name === 'icon.ico') return p;
     const img = nativeImage.createFromPath(p);
     if (!img.isEmpty()) return img;
   }
@@ -586,6 +588,7 @@ function createWindow({ reveal = false } = {}) {
     if (!isSmokeTest && !win.hiddenToTray && (reveal || !(startHidden && keepInBackground()))) {
       try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
       if (!win.isVisible()) win.show();
+      try { applyWindowsTaskbarDetails(win, stableIco, winIcon); } catch { /* ignore */ }
       win.focus();
     }
   };
