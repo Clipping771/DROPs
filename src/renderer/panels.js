@@ -372,6 +372,7 @@ const Panels = (() => {
     const it = document.querySelector(`.row.session[data-id="${v.id}"]`);
     if (it) applyStatus(it, v, null);
   }
+  const sessionTriOrbit = '<svg class="tri-orbit" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle class="ring" cx="12" cy="12" r="7.5"/><g class="spin-group"><circle class="d d1" cx="12" cy="4.5" r="1.9"/><circle class="d d2" cx="18.5" cy="15.75" r="1.9"/><circle class="d d3" cx="5.5" cy="15.75" r="1.9"/></g><circle class="merged" cx="12" cy="12" r="3.4"/></svg>';
   /** One status per session row: working, needs you, stopped by an error, or finished while you were elsewhere. */
   function applyStatus(it, v, summary) {
     const busy = !!v?.busy && !(v.waiting?.size);
@@ -386,7 +387,7 @@ const Panels = (() => {
     const dot = it.querySelector('.dot');
     const status = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
     if (dot && dot.title !== status) {
-      dot.innerHTML = busy ? waterOrbSVG(18)
+      dot.innerHTML = busy ? sessionTriOrbit
         : failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
       dot.title = status;
     }
@@ -3290,7 +3291,7 @@ const Panels = (() => {
     if (S.git?.isRepo) item(`${icon('branch')}${esc(S.git.branch)}${S.git.files.length ? ` · ${S.git.files.length} changed` : ''}`, 'Source control', () => showSide('scm'));
     else if (S.project) item(`${icon('folder')}${esc(baseName(S.project))}`, S.project, pickProject);
     if (running) item(`${icon('terminal')}${running} process${running > 1 ? 'es' : ''} running`, 'Background processes', () => switchTab('terminal'));
-    if (v?.busy) item(`${infinityLoaderSVG(14)}Agent working`, 'DROPs agent active', null, 'sb-water');
+    if (v?.busy) item(`${waterOrbSVG(14)}Agent working`, 'DROPs agent active', null, 'sb-water');
     if (o.model === 'auto' && v?.autoModel) item(`${icon('zap')}${esc(v.autoModel)}`, 'Auto-selected model', null);
     sb.appendChild(h('div', 'spacer'));
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;

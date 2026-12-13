@@ -40,7 +40,7 @@ module.exports = [
         beginBrowserAction: 'readonly', recordBrowserActivity: 'readonly', renderBrowserActivity: 'readonly', renderPreviewStatus: 'readonly', updatePreviewLaunchAction: 'readonly',
         focusToolCard: 'readonly', setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly', stopCurrentRun: 'readonly', toolInfo: 'readonly',
         showCurrent: 'readonly', syncPills: 'readonly', taskMark: 'readonly', timeAgo: 'readonly', toggleInspector: 'readonly', toggleTheme: 'readonly',
-        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', initChatScroll: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly', infinityLoaderSVG: 'readonly',
+        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', initChatScroll: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly',
         clearComposerDrafts: 'readonly', findInConversation: 'readonly',
       },
     },
