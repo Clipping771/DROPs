@@ -4150,8 +4150,8 @@ async function addAttachedFile(file) {
   const fullPath = String(api.filePathFor?.(file) || file.path || '');
   const proj = String(S.project || '');
   const norm = (s) => s.replace(/\\/g, '/').replace(/\/+$/, '');
-  const pdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
-  if (!pdf && fullPath && proj) {
+  const isStructuredOrBin = /\.(pdf|docx|odt|xlsx|ods|pptx|odp|epub|zip|jar|whl|vsix|asar|tgz|tar\.gz)$/i.test(file.name) || file.type === 'application/pdf';
+  if (!isStructuredOrBin && fullPath && proj) {
     const nf = norm(fullPath), np = norm(proj);
     const sameCase = nf.startsWith(np + '/') || (nf.toLowerCase().startsWith(np.toLowerCase() + '/'));
     if (sameCase && /^[\w./-]+\.\w+$/.test(nf.slice(np.length + 1))) {
@@ -4167,10 +4167,20 @@ async function addAttachedFile(file) {
       }
     }
   }
-  const limit = pdf ? 5 * 1024 * 1024 : 512 * 1024;
-  if (file.size > limit) { toast(`${file.name} is larger than ${pdf ? '5 MB' : '512 KB'}`); return; }
+  const limit = 10 * 1024 * 1024;
+  if (file.size > limit) { toast(`${file.name} is larger than 10 MB`); return; }
   let text;
-  try { text = pdf ? await api.readChatPdf(new Uint8Array(await file.arrayBuffer()), file.name) : await file.text(); }
+  try {
+    if (isStructuredOrBin) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      text = typeof api.readChatFile === 'function' ? await api.readChatFile(bytes, file.name) : await api.readChatPdf(bytes, file.name);
+    } else {
+      text = await file.text();
+      if (text.includes('\0') && typeof api.readChatFile === 'function') {
+        text = await api.readChatFile(new Uint8Array(await file.arrayBuffer()), file.name);
+      }
+    }
+  }
   catch (error) { toast(`Could not read ${file.name}: ${error.message}`); return; }
   if (draft !== composerDraftKey) { toast('Attachment was not added because the conversation changed.'); return; }
   if (text == null || text.includes('\0')) { toast(`Cannot attach binary file ${file.name}`); return; }

@@ -1378,6 +1378,11 @@ handle('chat:readPdf', async (bytes, filename) => {
   const name = path.basename(String(filename || 'document.pdf')).replace(/[\r\n]/g, ' ');
   return require('./media').readPdfData(Uint8Array.from(bytes), name);
 });
+handle('chat:readFile', async (bytes, filename) => {
+  if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) throw new Error('Attachments must contain a file up to 10 MB.');
+  const name = path.basename(String(filename || 'attachment.bin')).replace(/[\r\n]/g, ' ');
+  return require('./media').readAnyFileData(Buffer.from(bytes), name);
+});
 handle('fs:write', async (root, rel, content) => {
   const dir = projectRoot(root);
   const tools = require('./tools');

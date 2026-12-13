@@ -896,12 +896,19 @@ async function prepare(ctx, name, input) {
           }
           if (media.isPdf(real)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(real, input.pages), 120000); }
           const buf = await fsp.readFile(real);
-          if (buf.subarray(0, 8000).includes(0)) return `[binary file, ${st.size} bytes]`;
-          if (abs.toLowerCase().endsWith('.ipynb') && !input.raw) {
+          const lowerAbs = abs.toLowerCase();
+          const ext = path.extname(lowerAbs);
+          if (['.docx', '.odt', '.xlsx', '.ods', '.pptx', '.odp', '.epub', '.zip', '.jar', '.whl', '.vsix', '.asar', '.tgz'].includes(ext) || lowerAbs.endsWith('.tar.gz')) {
             ctx.readFiles.set(abs, st.mtimeMs);
-            return trunc(formatNotebook(buf.toString('utf8')), 120000);
+            return trunc(await media.readAnyFileData(buf, relOf(root, abs), { pages: input.pages }), 120000);
           }
-          const lines = buf.toString('utf8').replace(/\r\n/g, '\n').split('\n');
+          const decodedText = media.decodeTextBuffer(buf);
+          if (decodedText == null) return media.describeBinaryBuffer(buf, relOf(root, abs));
+          if (lowerAbs.endsWith('.ipynb') && !input.raw) {
+            ctx.readFiles.set(abs, st.mtimeMs);
+            return trunc(formatNotebook(decodedText), 120000);
+          }
+          const lines = decodedText.replace(/\r\n/g, '\n').split('\n');
           const start = Math.max(1, input.offset || 1);
           const lim = Math.min(Math.max(1, input.limit || 2000), 5000);
           const slice = lines.slice(start - 1, start - 1 + lim);

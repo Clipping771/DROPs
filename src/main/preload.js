@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('drops', {
   readFile: invoke('fs:read'),
   readProjectImage: invoke('fs:readImage'),
   readChatPdf: invoke('chat:readPdf'),
+  readChatFile: invoke('chat:readFile'),
   filePathFor: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   writeFile: invoke('fs:write'),
   openPath: invoke('fs:openPath'),
