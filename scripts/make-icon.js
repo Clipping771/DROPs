@@ -97,16 +97,23 @@ function buildIcoBuffer(img) {
 }
 
 app.whenReady().then(async () => {
+  const out = path.join(__dirname, '..', 'src', 'assets');
+  const srcJpg = path.join(out, 'icon-source.jpg');
   const win = new BrowserWindow({ width: 512, height: 512, show: false, frame: false, transparent: true, useContentSize: true, webPreferences: { offscreen: true } });
   win.webContents.setZoomFactor(1);
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<html><body style="margin:0;background:transparent">${svg.replace('<svg ', '<svg width="512" height="512" ')}</body></html>`));
+  if (fs.existsSync(srcJpg)) {
+    const b64 = fs.readFileSync(srcJpg).toString('base64');
+    const html = `<html><body style="margin:0;width:512px;height:512px;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden"><div style="width:484px;height:484px;border-radius:108px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.08)"><img src="data:image/jpeg;base64,${b64}" style="width:100%;height:100%;object-fit:cover;display:block"/></div></body></html>`;
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  } else {
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<html><body style="margin:0;background:transparent">${svg.replace('<svg ', '<svg width="512" height="512" ')}</body></html>`));
+  }
   await new Promise((r) => setTimeout(r, 400));
   const img = (await win.webContents.capturePage()).resize({ width: 512, height: 512 });
-  const out = path.join(__dirname, '..', 'src', 'assets');
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'icon.png'), img.toPNG());
   fs.writeFileSync(path.join(out, 'icon.ico'), buildIcoBuffer(img));
-  fs.writeFileSync(path.join(out, 'icon.svg'), svg);
+  if (!fs.existsSync(srcJpg)) fs.writeFileSync(path.join(out, 'icon.svg'), svg);
   console.log('wrote', path.join(out, 'icon.png'), path.join(out, 'icon.ico'), img.getSize());
   app.quit();
 });
