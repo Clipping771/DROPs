@@ -519,9 +519,9 @@ function renderDraftMarkdown(el, paint) {
 
 function snapWordEnd(text, start, end) {
   if (end >= text.length) return text.length;
-  // Advance to the next whitespace/punctuation boundary within 14 chars so words don't wrap mid-word.
+  // Advance to the next horizontal space/punctuation boundary (stop at newlines) within 14 chars.
   const slice = text.slice(end, Math.min(text.length, end + 14));
-  const m = slice.match(/^[^\s.,!?;:)\]]*(?:\s+|[.,!?;:)\]]+)?/);
+  const m = slice.match(/^[^\s.,!?;:)\]]*(?:[^\S\n]+|[.,!?;:)\]]+[^\S\n]*)?/);
   if (m && m[0] && end + m[0].length > start) return end + m[0].length;
   const grapheme = end > start ? responseGraphemes.segment(text.slice(start)).containing(end - start - 1) : null;
   return grapheme ? start + grapheme.index + grapheme.segment.length : end;
@@ -569,7 +569,7 @@ function paintResponse(v, el, text, final = false) {
       return;
     }
     paint.pauseUntil = 0;
-    const charsPerSec = Math.min(130, (paint.final ? 44 : 36) + remaining * 0.08);
+    const charsPerSec = Math.min(72, (paint.final ? 42 : 34) + remaining * 0.04);
     const start = paint.shown;
     if (skipMotion) {
       paint.shown = paint.text.length;
