@@ -5,6 +5,7 @@
   "author": "",
   "main": "src/main/main.js",
   "scripts": {
+    "prestart": "node scripts/patch-electron-icon.js",
     "start": "electron .",
     "dist": "electron-builder --win nsis portable zip",
     "check": "node scripts/check.js",

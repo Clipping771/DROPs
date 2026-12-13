@@ -478,8 +478,22 @@ function healWindowsShortcuts(stableIco) {
   const appData = process.env.APPDATA || app.getPath('appData');
   const tempPrefix = ( path.resolve(app.getPath('temp')) + path.sep ).toLowerCase();
   const isTempPath = (p) => !!p && path.resolve(p).toLowerCase().startsWith(tempPrefix);
+  const startMenuLnk = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk');
+  if (!fs.existsSync(startMenuLnk) && !process.env.NODE_TEST_CONTEXT) {
+    try {
+      shell.writeShortcutLink(startMenuLnk, 'create', {
+        target: exeTarget,
+        cwd: path.dirname(exeTarget),
+        args: app.isPackaged ? '' : `"${path.resolve(__dirname, '..', '..')}"`,
+        description: 'DROPs',
+        icon: stableIco,
+        iconIndex: 0,
+        appUserModelId: 'dev.drops.agent',
+      });
+    } catch { /* ignore */ }
+  }
   const candidates = [
-    path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk'),
+    startMenuLnk,
     path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'DROPs.lnk'),
   ];
   for (const lnkPath of candidates) {
