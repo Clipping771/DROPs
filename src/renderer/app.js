@@ -562,7 +562,7 @@ function paintResponse(v, el, text, final = false) {
     const remaining = paint.text.length - paint.shown;
     const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
     paint.lastTs = now;
-    const charsPerSec = Math.min(320, (paint.final ? 95 : 75) + remaining * 0.2);
+    const charsPerSec = Math.min(130, (paint.final ? 44 : 36) + remaining * 0.08);
     const start = paint.shown;
     if (skipMotion) {
       paint.shown = paint.text.length;
