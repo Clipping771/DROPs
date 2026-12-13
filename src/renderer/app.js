@@ -662,6 +662,13 @@ function autoScroll(v, force = false) {
   if (v !== chatScrollView || S.current !== v.id) return;
   const wrap = $('#threadWrap');
   if (force) setChatFollow(v, true);
+  if (!v.scroll.following) return;
+  const bottom = chatBottom(wrap);
+  const immediateRemaining = bottom - wrap.scrollTop;
+  if (!force && !chatScrollFrame && wrap.clientHeight && (reducedChatMotion.matches || immediateRemaining <= 56)) {
+    setChatScrollTop(v, wrap, wrap.scrollHeight, bottom);
+    return;
+  }
   if (chatScrollFrame) return;
 
   // Keep one animation targeting the latest measured bottom as text, cards and images arrive.
