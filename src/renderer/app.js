@@ -2583,10 +2583,12 @@ function wrapUpCard(v, box, live) {
 
 /** The task list under the latest message, updated live while the agent works. */
 /** The task state mark: a dashed circle (to do), a spinning ring (now), a filled circle with a tick (done). */
-const TASK_INFINITY_PATH = 'M -536 -216 C -536 -216 410 702 506 264 C 602 -174 566 -230 384 -162 C 202 -94 -460 414 -514 430';
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  if (status === 'in_progress') return `<svg class="session-infinity" style="width:16px;height:16px" viewBox="-560 -560 1120 1120" aria-hidden="true"><g transform="scale(.79)">${[-118, 0, -237].map((angle) => `<path d="${TASK_INFINITY_PATH}" transform="rotate(${angle})" pathLength="100"/>`).join('')}</g></svg>`;
+  if (status === 'in_progress') {
+    const dots = [0, 1, 2, 3, 4, 5].map((i) => `<circle class="pc-dot pc-d${i}" cx="12" cy="12" r="8" pathLength="100"/>`).join('');
+    return `<svg class="plan-chase" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">${dots}</svg>`;
+  }
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
 window.taskMark = taskMark;

@@ -8121,6 +8121,40 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .task-card-inline .tci-row.in_progress {
   background: rgba(0, 0, 0, 0.04);
 }
+.plan-chase {
+  display: block;
+  flex: none;
+  color: var(--text);
+  overflow: visible;
+}
+.plan-chase .pc-dot {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.1;
+  stroke-linecap: round;
+  stroke-dasharray: 2 98;
+  transform-origin: 12px 12px;
+  animation: plan-chase-spin 2.2s cubic-bezier(.333, 0, .667, 1) infinite;
+}
+.plan-chase .pc-d0 { animation-delay: 0s; opacity: 1; }
+.plan-chase .pc-d1 { animation-delay: -0.366s; opacity: 0.88; }
+.plan-chase .pc-d2 { animation-delay: -0.733s; opacity: 0.72; }
+.plan-chase .pc-d3 { animation-delay: -1.1s; opacity: 0.56; }
+.plan-chase .pc-d4 { animation-delay: -1.466s; opacity: 0.4; }
+.plan-chase .pc-d5 { animation-delay: -1.833s; opacity: 0.25; }
+@keyframes plan-chase-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-chase .pc-dot { animation: none; }
+  .plan-chase .pc-d0 { transform: rotate(0deg); }
+  .plan-chase .pc-d1 { transform: rotate(60deg); }
+  .plan-chase .pc-d2 { transform: rotate(120deg); }
+  .plan-chase .pc-d3 { transform: rotate(180deg); }
+  .plan-chase .pc-d4 { transform: rotate(240deg); }
+  .plan-chase .pc-d5 { transform: rotate(300deg); }
+}
 .tri-orbit {
   display: block;
   flex: none;
