@@ -8121,43 +8121,35 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .task-card-inline .tci-row.in_progress {
   background: rgba(0, 0, 0, 0.04);
 }
-.plan-burst {
+.plan-tri {
   display: block;
   flex: none;
   color: var(--text);
   overflow: visible;
 }
-.plan-burst .pb-rot {
+.plan-tri .pt-spin {
   transform-origin: 12px 12px;
-  animation: plan-burst-rot 1.333s cubic-bezier(.6, 0, .2, 1) infinite;
+  animation: plan-tri-spin 1.8s cubic-bezier(.45, 0, .55, 1) infinite;
 }
-.plan-burst .pb-dot {
+.plan-tri .pt-d {
   fill: currentColor;
   transform-box: fill-box;
   transform-origin: center;
-  animation: plan-burst-dot 1.333s cubic-bezier(.333, 0, .667, 1) infinite;
+  animation: plan-tri-pulse 1.8s ease-in-out infinite;
 }
-.plan-burst .pb-a0 .pb-rot, .plan-burst .pb-a0 .pb-dot { animation-delay: 0s; }
-.plan-burst .pb-a1 .pb-rot, .plan-burst .pb-a1 .pb-dot { animation-delay: -0.067s; }
-.plan-burst .pb-a2 .pb-rot, .plan-burst .pb-a2 .pb-dot { animation-delay: -0.133s; }
-.plan-burst .pb-a3 .pb-rot, .plan-burst .pb-a3 .pb-dot { animation-delay: -0.200s; }
-.plan-burst .pb-a4 .pb-rot, .plan-burst .pb-a4 .pb-dot { animation-delay: -0.267s; }
-.plan-burst .pb-a5 .pb-rot, .plan-burst .pb-a5 .pb-dot { animation-delay: -0.333s; }
-.plan-burst .pb-a6 .pb-rot, .plan-burst .pb-a6 .pb-dot { animation-delay: -0.400s; }
-.plan-burst .pb-a7 .pb-rot, .plan-burst .pb-a7 .pb-dot { animation-delay: -0.467s; }
-@keyframes plan-burst-rot {
+.plan-tri .pt-d1 { animation-delay: 0s; }
+.plan-tri .pt-d2 { animation-delay: -0.6s; }
+.plan-tri .pt-d3 { animation-delay: -1.2s; }
+@keyframes plan-tri-spin {
   0% { transform: rotate(0deg); }
-  100% { transform: rotate(-10deg); }
+  100% { transform: rotate(360deg); }
 }
-@keyframes plan-burst-dot {
-  0% { transform: translateY(0) scale(0); }
-  45% { transform: translateY(-6.2px) scale(1); }
-  62.5% { transform: translateY(-8.2px) scale(0.82); }
-  100% { transform: translateY(-2.8px) scale(0); }
+@keyframes plan-tri-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.72); opacity: 0.45; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .plan-burst .pb-rot, .plan-burst .pb-dot { animation: none; }
-  .plan-burst .pb-dot { transform: translateY(-6.2px) scale(0.9); }
+  .plan-tri .pt-spin, .plan-tri .pt-d { animation: none; }
 }
 .tri-orbit {
   display: block;
