@@ -7396,11 +7396,11 @@ body:not(.is-home) #body.browser-wide .chat {
 .assistant > .chat-answer > :last-child,
 .inline-reply > .md > :last-child { margin-bottom: 0; }
 .steps-body > .step-note {
-  color: var(--text-2);
-  font-size: 13px;
-  padding: 2px 8px;
+  color: var(--text);
+  font-size: var(--chat-fs);
+  padding: 0;
 }
-.steps-body > .step-note p { margin: 4px 0; }
+.steps-body > .step-note p { margin: 8px 0; }
 [data-chat-activity="inspector"] .step-group:not(.open, .waiting):not(:has(.step-note:not(:empty))) {
   display: none;
 }
