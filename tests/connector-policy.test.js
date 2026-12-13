@@ -11,7 +11,7 @@ const {
   recordConnectorAudit,
   readConnectorAudit,
 } = require('../src/main/connector-policy');
-const { McpManager } = require('../src/main/mcp');
+const { McpManager, untrustedRows } = require('../src/main/mcp');
 
 test('inspectMcpServerConfig flags unpinned npx -y, broad scope, and remote http://', () => {
   const unpinned = inspectMcpServerConfig('blender', {
@@ -96,6 +96,14 @@ test('McpManager.call records Tier 1 connector audit entries', async () => {
 
   const res = await mgr.call('mcp__demo__ping', {});
   assert.equal(res.text, 'pong');
+
+  const st = mgr.status();
+  assert.equal(st[0].policy.permissionScope, 'scoped');
+  assert.deepEqual(st[0].policy.warnings, []);
+
+  const untrusted = untrustedRows({ ext: { command: 'npx', args: ['-y', 'some-mcp'] } });
+  assert.equal(untrusted[0].policy.permissionScope, 'broad');
+  assert.ok(untrusted[0].policy.warnings.length >= 2);
 
   const entries = readConnectorAudit({ connector: 'demo', limit: 5 });
   assert.equal(entries.length, 1);

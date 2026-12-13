@@ -528,7 +528,7 @@ class AgentSession {
         : '',
       this.skillsSection(),
       mcp.length ? `# Connected MCP servers\n${mcp.map((m) => `- ${m.name}: tools ${m.tools.map((t) => '`' + t + '`').join(', ')} (exposed as mcp__${m.name}__<tool>)`).join('\n')}` : '',
-      `# External software connectors\n- Tier 1: Use a verified connected MCP server first (respecting tool allowlists and human approval on destructive calls).\n- Tier 2: If no MCP exists, use native CLI / Python API / Windows COM / WebSocket and follow or create a per-software \`SKILL.md\`.\n- Tier 4: Use \`computer\` / desktop UI automation only as a last resort — always inspect the Accessibility Tree (\`desktop_snapshot\`) before taking a screenshot.`,
+      `# External software connectors\n- Tier 1: Use a verified connected MCP server first (respecting tool allowlists and human approval on destructive calls).\n- Tier 2: If no MCP exists, use native CLI / Python API / Windows COM / WebSocket and follow or create a per-software \`SKILL.md\`.\n- Tier 4: Use \`computer\` / desktop UI automation only as a last resort — always inspect the Accessibility Tree (\`read\` action) before taking a \`screenshot\`.`,
       lang ? `# Language\nWrite all explanations, progress notes and the final report in ${lang}. Keep code, identifiers, file paths, commands and error messages in their original form.`
         : `# Language\nReply in the language AND the writing system of the user's latest message: English → English; Bangla, Hindi or Urdu typed in Latin letters (e.g. "kaj koro", "kya hai") → the same, in Latin letters; Bangla script → Bangla script; Devanagari → Devanagari; Arabic script → Arabic script; any other language → that language. Never switch writing systems inside an answer. Keep code, file names, commands and error messages as they are.`,
       s.explainMode ? `# Teaching mode is ON\nThe user is learning. After each meaningful change, explain briefly and plainly: what you changed, why it was needed, and the concept behind it (1-3 sentences, no jargon without a short definition). In the final report, add a "What you can learn from this" section with 2-4 bullet points.` : '',
@@ -2963,7 +2963,17 @@ class AgentSession {
     const action = String(u.input.action || '');
     meta.summary = [action, u.input.app || u.input.target || (u.input.element !== undefined ? `#${u.input.element}` : '') || (u.input.keys || '') || (u.input.x !== undefined ? `${u.input.x},${u.input.y}` : '')].filter(Boolean).join(' ');
     this.emit('tool-start', { id: u.id, name: 'computer', input: u.input, summary: meta.summary });
-    const done = (text, ok, images) => { meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text, ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}) }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) }; };
+    const done = (text, ok, images) => {
+      require('./connector-policy').recordConnectorAudit({
+        tier: 4,
+        connector: String(u.input.app || this.desktop?.activeApp || 'desktop'),
+        action: action || 'unknown',
+        outcome: ok ? 'ok' : 'error',
+        sessionId: this.data?.id,
+        details: ok ? undefined : String(text).slice(0, 300),
+      });
+      meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text, ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}) }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) };
+    };
     if (process.platform !== 'win32') return done('Computer use works on Windows only for now.', false);
     if (this.settings()?.computerUse === false) return done('Computer use is turned off in Settings. Tell the user they can turn it on there.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot use apps.', false);

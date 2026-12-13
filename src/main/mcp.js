@@ -362,7 +362,16 @@ class McpManager {
   }
 
   status() {
-    return [...this.servers.values()].map((s) => ({ name: s.name, status: s.status, error: s.error, tools: s.tools.map((t) => t.name), kind: s.config.url ? 'http' : 'stdio', trusted: !!s.config.trust }));
+    const { inspectMcpServerConfig } = require('./connector-policy');
+    return [...this.servers.values()].map((s) => ({
+      name: s.name,
+      status: s.status,
+      error: s.error,
+      tools: s.tools.map((t) => t.name),
+      kind: s.config.url ? 'http' : 'stdio',
+      trusted: !!s.config.trust,
+      policy: inspectMcpServerConfig(s.name, s.config),
+    }));
   }
 }
 
@@ -398,10 +407,12 @@ function areSettingsServersTrusted(servers) { return loadTrust().settings === co
 function trustSettingsServers(servers) { saveTrust('settings', servers); }
 /** Status rows for project servers that wait for the user's trust (nothing is started). */
 function untrustedRows(servers, error = "This project's .mcp.json wants to start this server. Review it, then trust it.") {
+  const { inspectMcpServerConfig } = require('./connector-policy');
   return Object.entries(servers).map(([name, c]) => ({
     name, status: 'needs trust', untrusted: true, tools: [], kind: c?.url ? 'http' : 'stdio', trusted: false,
     command: c?.url ? c.url : [c?.command, ...(c?.args || [])].filter(Boolean).join(' '),
     error,
+    policy: inspectMcpServerConfig(name, c),
   }));
 }
 
