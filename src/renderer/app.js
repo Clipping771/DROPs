@@ -697,9 +697,13 @@ function initChatScroll() {
   observer.observe($('#threads'));
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// A single falling water drop that lands in a small ripple (kept for chat working indicator).
-function waterOrbSVG(size = 22) {
+// A single falling water drop that lands in a small ripple (used for session busy indicator).
+function waterOrbSVG(size = 18) {
   return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
+}
+const INFINITY_LOADER_PATH = 'M -536 -216 C -536 -216 410 702 506 264 C 602 -174 566 -230 384 -162 C 202 -94 -460 414 -514 430';
+function infinityLoaderSVG(size = 22) {
+  return `<svg class="session-infinity" style="width:${size}px;height:${size}px" viewBox="-560 -560 1120 1120" aria-hidden="true"><g transform="scale(.79)">${[-118, 0, -237].map((angle) => `<path d="${INFINITY_LOADER_PATH}" transform="rotate(${angle})" pathLength="100"/>`).join('')}</g></svg>`;
 }
 // 9-box (3x3) wavy wind-ripple status indicator for the Planning/Running mission bar pill.
 function waveGridSVG(size = 16) {
@@ -709,11 +713,11 @@ function waveGridSVG(size = 16) {
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
-    // The drop, plus one quiet line: what it is doing · how long · tokens written this turn.
+    // The infinity loader, plus one quiet line: what it is doing · how long · tokens written this turn.
     if (!v.working) {
       v.working = h('div', 'working');
       v.working.setAttribute('role', 'status');
-      v.working.innerHTML = waterOrbSVG(22) + '<span class="wl-label"></span><span class="wl-meta"></span>';
+      v.working.innerHTML = infinityLoaderSVG(22) + '<span class="wl-label"></span><span class="wl-meta"></span>';
     }
     if (!v.started) v.started = Date.now();
     v.workLabel = label;
@@ -857,7 +861,7 @@ function updateFloatIsland() {
   if (box.hidden) return;
   // Preserve the jump button and its focus when the task finishes.
   if (!box.firstElementChild) {
-    box.innerHTML = `<span class="fi-activity">${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
+    box.innerHTML = `<span class="fi-activity">${infinityLoaderSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
     $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
     $('.fi-stop', box).onclick = () => stopCurrentRun();
   }

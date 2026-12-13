@@ -4598,6 +4598,8 @@ button.ov-metric:hover { background: var(--hover); }
   display: block;
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
+  color: var(--text);
 }
 .session-infinity path {
   fill: none;

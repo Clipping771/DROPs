@@ -372,13 +372,6 @@ const Panels = (() => {
     const it = document.querySelector(`.row.session[data-id="${v.id}"]`);
     if (it) applyStatus(it, v, null);
   }
-  // Bezier path from the supplied Infinity Loader, shared by its three rotated layers.
-  const sessionInfinityPath = 'M -536 -216 C -536 -216 410 702 506 264 C 602 -174 566 -230 384 -162 C 202 -94 -460 414 -514 430';
-  const sessionInfinity = `<svg class="session-infinity" viewBox="-560 -560 1120 1120" aria-hidden="true">
-    <g transform="scale(.79)">
-      ${[-118, 0, -237].map((angle) => `<path d="${sessionInfinityPath}" transform="rotate(${angle})" pathLength="100"/>`).join('')}
-    </g>
-  </svg>`;
   /** One status per session row: working, needs you, stopped by an error, or finished while you were elsewhere. */
   function applyStatus(it, v, summary) {
     const busy = !!v?.busy && !(v.waiting?.size);
@@ -393,7 +386,7 @@ const Panels = (() => {
     const dot = it.querySelector('.dot');
     const status = busy ? 'Working' : waiting ? 'Needs your answer' : failed ? 'Stopped by an error' : unread ? 'Finished: not seen yet' : '';
     if (dot && dot.title !== status) {
-      dot.innerHTML = busy ? sessionInfinity
+      dot.innerHTML = busy ? waterOrbSVG(18)
         : failed ? icon('alert', 'xs') : unread ? icon('check', 'xs') : '';
       dot.title = status;
     }
@@ -3297,7 +3290,7 @@ const Panels = (() => {
     if (S.git?.isRepo) item(`${icon('branch')}${esc(S.git.branch)}${S.git.files.length ? ` · ${S.git.files.length} changed` : ''}`, 'Source control', () => showSide('scm'));
     else if (S.project) item(`${icon('folder')}${esc(baseName(S.project))}`, S.project, pickProject);
     if (running) item(`${icon('terminal')}${running} process${running > 1 ? 'es' : ''} running`, 'Background processes', () => switchTab('terminal'));
-    if (v?.busy) item(`${waterOrbSVG(14)}Agent working`, 'DROPs agent active', null, 'sb-water');
+    if (v?.busy) item(`${infinityLoaderSVG(14)}Agent working`, 'DROPs agent active', null, 'sb-water');
     if (o.model === 'auto' && v?.autoModel) item(`${icon('zap')}${esc(v.autoModel)}`, 'Auto-selected model', null);
     sb.appendChild(h('div', 'spacer'));
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;
