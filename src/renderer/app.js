@@ -2586,8 +2586,8 @@ function wrapUpCard(v, box, live) {
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   if (status === 'in_progress') {
-    const arms = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<g class="pb-arm pb-a${i}" transform="rotate(${i * 45} 12 12)"><g class="pb-rot"><circle class="pb-dot" cx="12" cy="12" r="1.4"/></g></g>`).join('');
-    return `<svg class="plan-burst" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">${arms}</svg>`;
+    const dots = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<g transform="rotate(${i * 45} 12 12)"><circle class="pc-d pc-d${i}" cx="12" cy="4.2" r="2.1"/></g>`).join('');
+    return `<svg class="plan-chase-ring" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">${dots}</svg>`;
   }
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
