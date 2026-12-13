@@ -6443,10 +6443,17 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .md.response-reveal { animation: reply-text-enter 180ms ease-out; }
 .md .stream-word {
   display: inline;
-  animation: stream-word-in 190ms cubic-bezier(.2, .8, .2, 1) both;
+  animation: stream-word-in 240ms cubic-bezier(.22, 1, .36, 1) both;
+}
+.md.is-streaming > :last-child {
+  animation: stream-block-in 180ms cubic-bezier(.22, 1, .36, 1);
 }
 @keyframes stream-word-in {
-  from { opacity: 0; }
+  from { opacity: 0.08; color: var(--text-3); }
+  to { opacity: 1; color: inherit; }
+}
+@keyframes stream-block-in {
+  from { opacity: 0.72; }
   to { opacity: 1; }
 }
 @keyframes reply-text-enter {
@@ -6454,7 +6461,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-typing-mark i, .md.response-reveal, .md .stream-word { animation: none; }
+  .chat-typing-mark i, .md.response-reveal, .md .stream-word, .md.is-streaming > :last-child { animation: none; }
 }
 
 .chat-screenshot-gallery {

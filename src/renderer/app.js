@@ -532,7 +532,7 @@ function snapWordEnd(text, start, end) {
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, carry: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainWrap: null, plainHead: null, plainLen: 0, markdownOffset: 0, markdownAnchor: null };
+    paint = { text: '', shown: 0, carry: 0, pauseUntil: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainWrap: null, plainHead: null, plainLen: 0, markdownOffset: 0, markdownAnchor: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
@@ -540,6 +540,7 @@ function paintResponse(v, el, text, final = false) {
     if (!append) {
       paint.shown = 0;
       paint.carry = 0;
+      paint.pauseUntil = 0;
       paint.plainWrap = null;
       paint.plainHead = null;
       paint.plainLen = 0;
@@ -562,6 +563,12 @@ function paintResponse(v, el, text, final = false) {
     const remaining = paint.text.length - paint.shown;
     const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
     paint.lastTs = now;
+    if (!skipMotion && paint.pauseUntil && now < paint.pauseUntil && remaining < 240) {
+      paint.scheduled = true;
+      scheduleFrame(draw);
+      return;
+    }
+    paint.pauseUntil = 0;
     const charsPerSec = Math.min(130, (paint.final ? 44 : 36) + remaining * 0.08);
     const start = paint.shown;
     if (skipMotion) {
@@ -578,8 +585,13 @@ function paintResponse(v, el, text, final = false) {
       const rawEnd = Math.min(paint.text.length, start + budget);
       if (!paint.shown && rawEnd > 0) el.classList.add('response-reveal');
       paint.shown = snapWordEnd(paint.text, start, rawEnd);
+      const revealed = paint.text.slice(start, paint.shown);
       // Deduct the ACTUAL characters revealed (including word-snap overshoot) so speed stays exact.
-      paint.carry = Math.max(-18, paint.carry - (paint.shown - start));
+      paint.carry = Math.max(-18, paint.carry - revealed.length);
+      if (paint.text.length - paint.shown < 240) {
+        if (/\n\s*$/.test(revealed)) paint.pauseUntil = now + 85;
+        else if (/[.।?!]\s+$/.test(revealed)) paint.pauseUntil = now + 65;
+      }
     }
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
