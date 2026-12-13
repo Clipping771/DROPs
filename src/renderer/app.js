@@ -522,7 +522,7 @@ function renderDraftMarkdown(el, paint) {
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, stride: 0, scheduled: false, final: false, nextDraw: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
+    paint = { text: '', shown: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
@@ -541,13 +541,18 @@ function paintResponse(v, el, text, final = false) {
   paint.final = final;
   if (paint.scheduled) return;
 
-  const draw = () => {
+  const scheduleFrame = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
+  const draw = (now = performance.now()) => {
     if (responsePaints.get(el) !== paint || !el.isConnected) return;
     const skipMotion = reducedChatMotion.matches || v.el.hidden || document.hidden;
     const remaining = paint.text.length - paint.shown;
-    // Large chunks catch up in under a second while slow streams remain responsive.
-    paint.stride = Math.max(paint.stride, 4, Math.ceil(remaining / 17));
-    const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + paint.stride);
+    const dt = paint.lastTs ? Math.min(0.05, Math.max(0.008, (now - paint.lastTs) / 1000)) : 0.016;
+    paint.lastTs = now;
+    // Time-based 60fps pacing: smooth ~2 chars/frame baseline, easing down as buffer drains.
+    const baseSpeed = paint.final ? 180 : 125;
+    const charsPerSec = Math.min(1800, baseSpeed + remaining * (paint.final ? 2.4 : 1.5));
+    const step = Math.max(1, Math.round(charsPerSec * dt));
+    const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + step);
     const start = paint.shown;
     const grapheme = end > start && end < paint.text.length
       ? responseGraphemes.segment(paint.text.slice(start)).containing(end - start - 1) : null;
@@ -569,22 +574,21 @@ function paintResponse(v, el, text, final = false) {
       if (finished) renderMd(el, paint.text, true, v.data.projectDir);
       else renderDraftMarkdown(el, paint);
     }
-    const interval = 45 + Math.min(75, Math.max(0, paint.shown - 4000) / 100);
-    paint.nextDraw = performance.now() + interval;
     autoScroll(v);
     if (finished) {
       el.classList.remove('is-streaming');
       responsePaints.delete(el);
     }
     paint.scheduled = !complete;
-    if (complete) paint.stride = 0;
-    else setTimeout(draw, interval);
+    if (complete) paint.lastTs = 0;
+    else scheduleFrame(draw);
   };
-  const wait = paint.nextDraw - performance.now();
-  if (wait > 0 && !reducedChatMotion.matches) {
+  if (reducedChatMotion.matches) {
+    draw();
+  } else {
     paint.scheduled = true;
-    setTimeout(draw, wait);
-  } else draw();
+    scheduleFrame(draw);
+  }
 }
 
 const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
