@@ -791,6 +791,22 @@ function renderMissionBar(v) {
     ['verify', 'Verify', sig.hasVerify],
     ['done', sig.failed ? 'Stopped' : 'Done', !v.busy && !sig.failed && v.data.messages.length > 0],
   ];
+  const phaseMap = { plan: 'Planning', code: 'Editing', run: 'Running', verify: 'Verifying', done: 'Finishing' };
+  const phaseKey = v.busy ? (sig.curStage || 'plan') : 'done';
+  const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
+  const lblText = v.busy ? (phaseMap[phaseKey] || 'Working') : (sig.failed ? 'Stopped' : 'Done');
+  let totalA = 0;
+  let totalD = 0;
+  for (const f of sig.chKeys) {
+    const ch = v.data.changes[f];
+    totalA += ch?.added || 0;
+    totalD += ch?.removed || 0;
+  }
+  const lastTurn = v.lastTurnIndex ?? (v.data.turns?.length ? v.data.turns.length - 1 : -1);
+  const cntText = (sig.chKeys.length > 0 && (phaseKey === 'code' || !v.busy)) ? String(sig.chKeys.length) : '';
+  const mbSig = `${v.id}|${stCls}|${lblText}|${cntText}|${sig.chKeys.length}|${totalA}|${totalD}|${lastTurn}|${sig.hasPlan}|${sig.hasCode}|${sig.hasRun}|${sig.hasVerify}`;
+  if (bar.dataset.mbSig === mbSig && bar.childElementCount > 0) return;
+  bar.dataset.mbSig = mbSig;
   bar.innerHTML = '';
   const stages = h('div', 'mb-stages');
   stages.title = defs.map(([k, lbl, doneFlag], idx) => {
@@ -798,9 +814,6 @@ function renderMissionBar(v) {
     const isDone = !isAct && (doneFlag || (v.busy && idx < activeIdx));
     return `${lbl}${isDone ? ' ✓' : isAct ? ' …' : ''}`;
   }).join(' · ');
-  const phaseMap = { plan: 'Planning', code: 'Editing', run: 'Running', verify: 'Verifying', done: 'Finishing' };
-  const phaseKey = v.busy ? (sig.curStage || 'plan') : 'done';
-  const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
   const st = h('span', `mb-stage ${stCls}`);
   const lead = v.busy
     ? ''
@@ -808,20 +821,13 @@ function renderMissionBar(v) {
       ? '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
       : '<svg class="mb-ic" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.3 4.8 8.8 9.8 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   st.innerHTML = `${lead}<span class="mb-lbl"></span>`;
-  $('.mb-lbl', st).textContent = v.busy ? (phaseMap[phaseKey] || 'Working') : (sig.failed ? 'Stopped' : 'Done');
-  if (sig.chKeys.length > 0 && (phaseKey === 'code' || !v.busy)) {
-    st.appendChild(h('span', 'mb-cnt mono', String(sig.chKeys.length)));
+  $('.mb-lbl', st).textContent = lblText;
+  if (cntText) {
+    st.appendChild(h('span', 'mb-cnt mono', cntText));
   }
   stages.appendChild(st);
   const pills = h('div', 'mb-pills');
   if (sig.chKeys.length > 0) {
-    let totalA = 0;
-    let totalD = 0;
-    for (const f of sig.chKeys) {
-      const ch = v.data.changes[f];
-      totalA += ch?.added || 0;
-      totalD += ch?.removed || 0;
-    }
     const diffBtn = h('button', 'mb-act mb-diff mono');
     diffBtn.type = 'button';
     diffBtn.title = sig.chKeys.join('\n');
@@ -830,7 +836,6 @@ function renderMissionBar(v) {
     diffBtn.onclick = () => Panels.switchTab('changes');
     pills.appendChild(diffBtn);
   }
-  const lastTurn = v.lastTurnIndex ?? (v.data.turns?.length ? v.data.turns.length - 1 : -1);
   if (!v.busy && lastTurn >= 0) {
     const rw = h('button', 'mb-act mb-rw');
     rw.type = 'button';

@@ -192,6 +192,7 @@
     const dot = document.createElement('span');
     dot.className = 'ui-status-dot';
     const lbl = document.createElement('span');
+    lbl.className = 'ui-status-lbl';
     lbl.textContent = text;
     wrap.append(dot, lbl);
     return wrap;

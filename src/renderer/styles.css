@@ -4973,17 +4973,25 @@ svg.i.xs { width: 13px; height: 13px; }
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(320px, 25vw);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  contain: layout style;
   margin-left: auto;
   margin-right: 6px;
+  transition: opacity var(--dur-ui) var(--ease);
 }
 .tb-status-right .ui-status { max-width: 100%; }
 .tb-status-right .ui-status > span:last-child {
+  display: inline-block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .titlebar #menuBtn,
 .titlebar #paletteBtn,

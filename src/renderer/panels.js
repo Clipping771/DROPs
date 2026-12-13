@@ -3184,12 +3184,14 @@ const Panels = (() => {
   }
 
   // ---------- status bar ----------
+  const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function renderStatus() {
     const sr = $('#statusRight');
     const v = currentView();
     if (sr && window.DROPsUI?.StatusText) {
-      sr.innerHTML = '';
-      if (v) {
+      if (!v) {
+        if (sr.childElementCount) sr.innerHTML = '';
+      } else {
         const waiting = !!(v.waiting?.size);
         const isPlanning = v.busy && (v.data?.mode === 'plan' || v.workLabel === 'Planning' || v.workLabel === 'Plan');
         const hasMsgs = !!(v.data?.messages?.length || v.data?.archive?.length);
@@ -3202,14 +3204,18 @@ const Panels = (() => {
           ? requests[0].phase : null;
         const singleActivity = requests.length && requests.every((request) => request.activity === requests[0].activity)
           ? requests[0].activity : null;
+        const midTurnStable = v.busy && (v.tools?.size > 0 || v.lastModelRequest?.phase === 'ended');
+        const phaseLabel = singlePhase === 'retrying'
+          ? 'Retrying'
+          : midTurnStable
+            ? 'Working'
+            : ({ requesting: 'Connecting', waiting: 'Waiting for model' }[singlePhase] || 'Working');
         const stateText = v.stopping && v.busy ? 'Stopping' : waiting
           ? 'Needs approval'
           : isPlanning
             ? 'Planning'
             : working
-              ? (singleActivity && singleActivity !== 'Response'
-                ? singleActivity
-                : ({ requesting: 'Connecting', waiting: 'Waiting for model', retrying: 'Retrying' }[singlePhase] || 'Working'))
+              ? (singleActivity && singleActivity !== 'Response' ? singleActivity : phaseLabel)
               : v.lastAborted
                 ? 'Stopped'
                 : v.lastError
@@ -3241,7 +3247,22 @@ const Panels = (() => {
           const nextLabel = labelOf(v.data.model);
           if (requests.every((request) => request.model !== v.data.model)) modelTag += ` → next: ${nextLabel}`;
         }
-        const indicator = window.DROPsUI.StatusText({ working: working && !waiting, text: stateText + modelTag });
+        const isWorking = working && !waiting;
+        const fullText = stateText + modelTag;
+        let indicator = sr.firstElementChild?.classList?.contains('ui-status') ? sr.firstElementChild : null;
+        if (!indicator) {
+          indicator = window.DROPsUI.StatusText({ working: isWorking, text: fullText });
+          sr.replaceChildren(indicator);
+        } else {
+          indicator.classList.toggle('is-working', isWorking);
+          const lbl = indicator.lastElementChild;
+          if (lbl && lbl.textContent !== fullText) {
+            lbl.textContent = fullText;
+            if (!prefersReducedMotion()) {
+              lbl.animate?.([{ opacity: 0.45 }, { opacity: 1 }], { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+            }
+          }
+        }
         if (displayed.length) {
           const details = displayed.map((request) => {
             const name = modelName(request);
@@ -3251,11 +3272,16 @@ const Panels = (() => {
               : ({ requesting: 'Connecting', waiting: 'Waiting for model', streaming: 'Responding', retrying: 'Waiting to retry' }[request.phase] || 'Working');
             return `${request.activity} · ${phase} · ${source}${route}`;
           });
-          indicator.title = details.join('\n');
-          indicator.setAttribute('aria-label', [stateText, ...details].join('. '));
-          indicator.tabIndex = 0;
+          const titleText = details.join('\n');
+          const ariaText = [stateText, ...details].join('. ');
+          if (indicator.title !== titleText) indicator.title = titleText;
+          if (indicator.getAttribute('aria-label') !== ariaText) indicator.setAttribute('aria-label', ariaText);
+          if (indicator.tabIndex !== 0) indicator.tabIndex = 0;
+        } else {
+          if (indicator.title) indicator.removeAttribute('title');
+          if (indicator.hasAttribute('aria-label')) indicator.removeAttribute('aria-label');
+          if (indicator.hasAttribute('tabindex')) indicator.removeAttribute('tabindex');
         }
-        sr.appendChild(indicator);
       }
     }
     renderPreviewStatus(v);

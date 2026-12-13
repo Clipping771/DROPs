@@ -477,6 +477,7 @@ select {
   gap: 8px;
   font-size: 13px;
   color: var(--text-2);
+  transition: color var(--dur-ui) var(--ease), opacity var(--dur-ui) var(--ease);
 }
 
 .ui-status-dot {
@@ -485,6 +486,13 @@ select {
   border-radius: 50%;
   background: var(--text);
   flex-shrink: 0;
+  transition: opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease), background-color var(--dur-ui) var(--ease);
+  will-change: transform, opacity;
+}
+
+.ui-status-lbl {
+  display: inline-block;
+  transition: opacity var(--dur-ui) var(--ease);
 }
 
 .ui-status.is-working .ui-status-dot {
