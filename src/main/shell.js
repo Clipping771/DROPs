@@ -22,11 +22,44 @@ function detectHostShell() {
   }
   return hostShell;
 }
+function normalizePowerShell51Chaining(cmd) {
+  const s = String(cmd || '');
+  if (!s.includes('&&')) return s;
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < s.length) { cur += ch + s[++i]; continue; }
+      if (ch === quote) quote = null;
+      cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+    if (ch === '&' && s[i + 1] === '&') {
+      parts.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  if (parts.length <= 1) return s;
+  let out = parts[parts.length - 1];
+  for (let i = parts.length - 2; i >= 0; i--) {
+    out = `${parts[i]}; if ($?) { ${out} }`;
+  }
+  return out;
+}
+
 function hostArgs(cmd) {
   const s = detectHostShell();
   if (s.kind === 'powershell') {
+    const normalized = s.label === 'Windows PowerShell 5.1' ? normalizePowerShell51Chaining(cmd) : cmd;
     const prelude = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; ";
-    return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', prelude + cmd]];
+    return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', prelude + normalized]];
   }
   return [s.file, ['-lc', cmd]];
 }
@@ -488,4 +521,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

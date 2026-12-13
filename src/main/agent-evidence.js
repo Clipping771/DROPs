@@ -194,19 +194,30 @@ function admitsUnfinished(text) {
   return null;
 }
 
+function normalizeVerifyCommand(command) {
+  let c = String(command || '').trim().replace(/^npm test$/, 'npm run test');
+  // Strip leading `cd <dir> &&` / `cd <dir>;` and trailing PowerShell `2>&1 | Select-...` so rechecks match.
+  c = c.replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/i, '');
+  c = c.replace(/\s*2>&1\s*\|\s*Select-.*$/i, '').trim();
+  return c;
+}
+
 /** Tracks checks by scope and command, and preserves an observed failure until it is rechecked. */
 function recordVerification(data, run, { command, scope = '.', passed, output = '', toolId = undefined }) {
   const display = scope === '.' ? command.trim() : `${scope}: ${command.trim()}`;
-  const normalized = command.trim().replace(/^npm test$/, 'npm run test');
+  const normalized = normalizeVerifyCommand(command);
   const key = JSON.stringify([scope, normalized]);
   const checks = data.verificationChecks ||= [];
   const previous = checks.find((check) => check.key === key);
   const detail = String(output).split(/\r?\n/).find((line) => /Error|FAIL|not ok/i.test(line))
     || String(output).trim().split(/\r?\n/).at(-1) || 'verification failed';
-  const failure = passed ? null : detail.trim().slice(0, 240);
+  const isShellSyntaxNoise = !passed && /not a valid statement separator|ParserError/i.test(String(output));
+  const failure = (passed || isShellSyntaxNoise) ? null : detail.trim().slice(0, 240);
   const recovered = passed && previous?.failure ? previous.failure : previous?.recovered;
   const recoveredToolId = passed && previous?.failure ? previous.toolId : previous?.recoveredToolId;
-  const next = [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now() }];
+  const next = isShellSyntaxNoise
+    ? checks
+    : [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now() }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
   const hasFailingCheck = data.verificationChecks.some((check) => check.failure);
