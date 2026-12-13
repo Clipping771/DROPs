@@ -562,24 +562,25 @@ function paintResponse(v, el, text, final = false) {
     const remaining = paint.text.length - paint.shown;
     const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
     paint.lastTs = now;
-    const charsPerSec = Math.min(420, (paint.final ? 85 : 64) + remaining * 0.35);
-    let step = 0;
+    const charsPerSec = Math.min(320, (paint.final ? 95 : 75) + remaining * 0.2);
+    const start = paint.shown;
     if (skipMotion) {
-      step = remaining;
+      paint.shown = paint.text.length;
+      paint.carry = 0;
     } else {
       paint.carry += charsPerSec * dt;
-      step = Math.floor(paint.carry);
-      paint.carry -= step;
-      if (step < 1) {
+      if (paint.carry < 1) {
         paint.scheduled = true;
         scheduleFrame(draw);
         return;
       }
+      const budget = Math.floor(paint.carry);
+      const rawEnd = Math.min(paint.text.length, start + budget);
+      if (!paint.shown && rawEnd > 0) el.classList.add('response-reveal');
+      paint.shown = snapWordEnd(paint.text, start, rawEnd);
+      // Deduct the ACTUAL characters revealed (including word-snap overshoot) so speed stays exact.
+      paint.carry = Math.max(-18, paint.carry - (paint.shown - start));
     }
-    const rawEnd = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + step);
-    const start = paint.shown;
-    if (!paint.shown && rawEnd > 0 && !skipMotion) el.classList.add('response-reveal');
-    paint.shown = skipMotion ? paint.text.length : snapWordEnd(paint.text, start, rawEnd);
     const complete = paint.shown === paint.text.length;
     const finished = complete && paint.final;
     if (paint.plain && !finished && !skipMotion) {
