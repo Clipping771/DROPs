@@ -1,0 +1,108 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const {
+  defaultAuditPath,
+  inspectMcpServerConfig,
+  recordConnectorAudit,
+  readConnectorAudit,
+} = require('../src/main/connector-policy');
+const { McpManager } = require('../src/main/mcp');
+
+test('inspectMcpServerConfig flags unpinned npx -y, broad scope, and remote http://', () => {
+  const unpinned = inspectMcpServerConfig('blender', {
+    command: 'npx',
+    args: ['-y', 'blender-mcp'],
+  });
+  assert.equal(unpinned.ok, true);
+  assert.equal(unpinned.sourceKind, 'stdio');
+  assert.equal(unpinned.permissionScope, 'broad');
+  assert.ok(unpinned.warnings.some((w) => /Unpinned package/i.test(w)));
+  assert.ok(unpinned.warnings.some((w) => /No allowTools/i.test(w)));
+
+  const remoteHttp = inspectMcpServerConfig('remote', {
+    url: 'http://example.com/mcp',
+    allowTools: ['read_*'],
+  });
+  assert.equal(remoteHttp.sourceKind, 'http');
+  assert.equal(remoteHttp.permissionScope, 'scoped');
+  assert.ok(remoteHttp.warnings.some((w) => /unencrypted http:\/\//i.test(w)));
+
+  const cleanLocal = inspectMcpServerConfig('figma', {
+    url: 'http://127.0.0.1:3845/mcp',
+    allowTools: ['get_file'],
+  });
+  assert.equal(cleanLocal.ok, true);
+  assert.equal(cleanLocal.permissionScope, 'scoped');
+  assert.deepEqual(cleanLocal.warnings, []);
+});
+
+test('recordConnectorAudit and readConnectorAudit persist redacted JSONL entries', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-conn-audit-'));
+  const auditFile = path.join(dir, 'audit.jsonl');
+  try {
+    assert.equal(recordConnectorAudit({
+      tier: 1,
+      connector: 'blender',
+      action: 'delete_object',
+      outcome: 'denied',
+      destructive: true,
+      approvedBy: 'denied',
+      details: 'Authorization sk-ant-api03-123456789012345678901234567890',
+    }, auditFile), true);
+
+    assert.equal(recordConnectorAudit({
+      tier: 2,
+      connector: 'ffmpeg',
+      action: 'transcode',
+      outcome: 'ok',
+      destructive: false,
+    }, auditFile), true);
+
+    const all = readConnectorAudit({ auditPath: auditFile, limit: 10 });
+    assert.equal(all.length, 2);
+    assert.equal(all[0].connector, 'ffmpeg');
+    assert.equal(all[1].connector, 'blender');
+    assert.equal(all[1].destructive, true);
+    assert.equal(all[1].outcome, 'denied');
+    assert.ok(!String(all[1].details || '').includes('sk-ant-api03-1234567890'));
+
+    const onlyBlender = readConnectorAudit({ auditPath: auditFile, connector: 'blender' });
+    assert.equal(onlyBlender.length, 1);
+    assert.equal(onlyBlender[0].action, 'delete_object');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('McpManager.call records Tier 1 connector audit entries', async () => {
+  const auditFile = defaultAuditPath();
+  try { fs.rmSync(auditFile, { force: true }); } catch { /* ignore */ }
+
+  const mgr = new McpManager();
+  mgr.servers.set('demo', {
+    name: 'demo',
+    status: 'connected',
+    config: { command: 'node', allowTools: ['ping'] },
+    tools: [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }],
+    client: {
+      callTool: async () => ({ content: [{ type: 'text', text: 'pong' }], isError: false }),
+    },
+  });
+
+  const res = await mgr.call('mcp__demo__ping', {});
+  assert.equal(res.text, 'pong');
+
+  const entries = readConnectorAudit({ connector: 'demo', limit: 5 });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].tier, 1);
+  assert.equal(entries[0].action, 'ping');
+  assert.equal(entries[0].outcome, 'ok');
+  assert.equal(entries[0].destructive, false);
+
+  try { fs.rmSync(auditFile, { force: true }); } catch { /* ignore */ }
+});

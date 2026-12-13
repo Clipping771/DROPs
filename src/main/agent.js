@@ -528,6 +528,7 @@ class AgentSession {
         : '',
       this.skillsSection(),
       mcp.length ? `# Connected MCP servers\n${mcp.map((m) => `- ${m.name}: tools ${m.tools.map((t) => '`' + t + '`').join(', ')} (exposed as mcp__${m.name}__<tool>)`).join('\n')}` : '',
+      `# External software connectors\n- Tier 1: Use a verified connected MCP server first (respecting tool allowlists and human approval on destructive calls).\n- Tier 2: If no MCP exists, use native CLI / Python API / Windows COM / WebSocket and follow or create a per-software \`SKILL.md\`.\n- Tier 4: Use \`computer\` / desktop UI automation only as a last resort — always inspect the Accessibility Tree (\`desktop_snapshot\`) before taking a screenshot.`,
       lang ? `# Language\nWrite all explanations, progress notes and the final report in ${lang}. Keep code, identifiers, file paths, commands and error messages in their original form.`
         : `# Language\nReply in the language AND the writing system of the user's latest message: English → English; Bangla, Hindi or Urdu typed in Latin letters (e.g. "kaj koro", "kya hai") → the same, in Latin letters; Bangla script → Bangla script; Devanagari → Devanagari; Arabic script → Arabic script; any other language → that language. Never switch writing systems inside an answer. Keep code, file names, commands and error messages as they are.`,
       s.explainMode ? `# Teaching mode is ON\nThe user is learning. After each meaningful change, explain briefly and plainly: what you changed, why it was needed, and the concept behind it (1-3 sentences, no jargon without a short definition). In the final report, add a "What you can learn from this" section with 2-4 bullet points.` : '',
@@ -3595,22 +3596,46 @@ class AgentSession {
     if ((isPlanMode(mode) || isReviewMode(mode) || specLocked) && !isReadOnlyMcp) {
       return fail(`${specLocked ? 'Spec-First' : isPlanMode(mode) ? 'Plan' : 'Review'} mode is read-only: MCP tool ${label} is not in the verified read-only allowlist.`);
     }
+    const isDestructive = !!hit.tool.annotations?.destructiveHint;
     const permKey = 'mcp:' + hit.server.name;
-    if (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey)) {
+    let approvedBy = trusted ? 'trusted' : mode === 'yolo' ? 'yolo' : 'session';
+    if (isDestructive || (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey))) {
       meta.status = 'waiting';
-      const r = await this.askPermission(u, { kind: 'mcp', summary: label }, false);
+      const r = await this.askPermission(u, { kind: 'mcp', summary: label, destructive: isDestructive }, false);
       if (r.decision === 'deny') {
         meta.status = 'denied';
+        require('./connector-policy').recordConnectorAudit({
+          tier: 1,
+          connector: hit.server.name,
+          action: hit.tool.name,
+          outcome: 'denied',
+          destructive: isDestructive,
+          approvedBy: 'denied',
+          sessionId: this.data?.id,
+          details: r.feedback || 'User denied MCP call',
+        });
         const msg = `The user denied this MCP call.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
         this.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
         return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
       }
-      if (r.decision === 'always') this.alwaysAllow.add(permKey);
+      if (r.decision === 'always' && !isDestructive) this.alwaysAllow.add(permKey);
+      approvedBy = 'user';
       this.emit('tool-running', { id: u.id });
     }
     try {
       const res = await this.withFileLocks(isReadOnlyMcp ? [] : ['*'], ctx.signal,
         () => this.deps.mcp.call(u.name, u.input, ctx.signal));
+      if (isDestructive) {
+        require('./connector-policy').recordConnectorAudit({
+          tier: 1,
+          connector: hit.server.name,
+          action: hit.tool.name,
+          outcome: res.isError ? 'error' : 'ok',
+          destructive: true,
+          approvedBy,
+          sessionId: this.data?.id,
+        });
+      }
       const red = shell.redact(res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       run.guard.record(u.name, u.input, !res.isError);

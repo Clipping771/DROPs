@@ -310,7 +310,20 @@ class McpManager {
       toolValidators.set(hit.tool, validate);
     }
     if (!validate(input).valid) throw new Error('MCP arguments do not match the tool schema.');
-    const r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, { signal, timeout: 180000 });
+    let r;
+    try {
+      r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, { signal, timeout: 180000 });
+    } catch (err) {
+      require('./connector-policy').recordConnectorAudit({
+        tier: 1,
+        connector: hit.server.name,
+        action: hit.tool.name,
+        outcome: 'error',
+        destructive: !!hit.tool.annotations?.destructiveHint,
+        details: err?.message || 'MCP call failed',
+      });
+      throw err;
+    }
     const images = [];
     let imageBytes = 0;
     const MAX_MCP_IMAGES = 4;
@@ -337,6 +350,14 @@ class McpManager {
     const joined = parts.join('\n') || '(empty result)';
     const MAX_MCP_TEXT = 60000;
     const text = joined.length > MAX_MCP_TEXT ? joined.slice(0, MAX_MCP_TEXT) + '\n…(truncated)' : joined;
+    require('./connector-policy').recordConnectorAudit({
+      tier: 1,
+      connector: hit.server.name,
+      action: hit.tool.name,
+      outcome: r.isError ? 'error' : 'ok',
+      destructive: !!hit.tool.annotations?.destructiveHint,
+      details: r.isError ? text.slice(0, 300) : undefined,
+    });
     return { text, ...(images.length ? { images } : {}), isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
   }
 
@@ -384,4 +405,4 @@ function untrustedRows(servers, error = "This project's .mcp.json wants to start
   }));
 }
 
-module.exports = { McpManager, projectServers, toolName, isProjectTrusted, trustProject, areSettingsServersTrusted, trustSettingsServers, untrustedRows, configHash, ssrfSafeFetch };
+module.exports = { McpManager, projectServers, toolName, isProjectTrusted, trustProject, areSettingsServersTrusted, trustSettingsServers, untrustedRows, configHash, ssrfSafeFetch, inspectMcpServerConfig: require('./connector-policy').inspectMcpServerConfig };
