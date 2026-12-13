@@ -2586,17 +2586,8 @@ function wrapUpCard(v, box, live) {
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   if (status === 'in_progress') {
-    const isoCube = (cls, cx, cy) => `<g class="mc-cube ${cls}">`
-      + `<polygon class="mc-top" points="${cx},${cy - 24} ${cx - 20.8},${cy - 12} ${cx},${cy} ${cx + 20.8},${cy - 12}"/>`
-      + `<polygon class="mc-left" points="${cx - 20.8},${cy - 12} ${cx},${cy} ${cx},${cy + 24} ${cx - 20.8},${cy + 12}"/>`
-      + `<polygon class="mc-right" points="${cx + 20.8},${cy - 12} ${cx},${cy} ${cx},${cy + 24} ${cx + 20.8},${cy + 12}"/>`
-      + '</g>';
-    return `<svg class="modular-cubes" width="16" height="16" viewBox="62 66 132 132" aria-hidden="true">`
-      + isoCube('mc-top-c', 128, 108)
-      + isoCube('mc-left-c', 107.2, 120)
-      + isoCube('mc-right-c', 148.8, 120)
-      + isoCube('mc-front-c', 128, 132)
-      + '</svg>';
+    const arms = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<g class="pb-arm pb-a${i}" transform="rotate(${i * 45} 12 12)"><circle class="pb-dot" cx="12" cy="12" r="2.1"/></g>`).join('');
+    return `<svg class="plan-burst" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">${arms}</svg>`;
   }
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
