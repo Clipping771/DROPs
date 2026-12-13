@@ -521,17 +521,16 @@ function applyWindowsTaskbarDetails(targetWin, stableIco, winIcon) {
       });
     }
   } catch { /* ignore */ }
-  const iconTarget = stableIco || winIcon;
-  if (iconTarget) {
-    try { targetWin.setIcon(iconTarget); } catch { /* ignore */ }
+  if (winIcon) {
+    try { targetWin.setIcon(winIcon); } catch { /* ignore */ }
+  } else if (stableIco) {
+    try { targetWin.setIcon(stableIco); } catch { /* ignore */ }
   }
 }
 function resolveWindowIcon() {
-  const candidates = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png'];
-  for (const name of candidates) {
+  for (const name of ['icon.png', 'icon.ico']) {
     const p = (process.platform === 'win32' && name === 'icon.ico' && ensureStableWindowsIconPath()) || resolveAssetPath(name);
     if (!p || !fs.existsSync(p)) continue;
-    if (process.platform === 'win32' && name === 'icon.ico') return p;
     const img = nativeImage.createFromPath(p);
     if (!img.isEmpty()) return img;
   }
