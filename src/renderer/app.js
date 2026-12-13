@@ -522,13 +522,14 @@ function renderDraftMarkdown(el, paint) {
 function paintResponse(v, el, text, final = false) {
   let paint = responsePaints.get(el);
   if (!paint) {
-    paint = { text: '', shown: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
+    paint = { text: '', shown: 0, carry: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainNode: null, markdownOffset: 0, markdownAnchor: null };
     responsePaints.set(el, paint);
   }
   if (text !== paint.text) {
     const append = text.startsWith(paint.text);
     if (!append) {
       paint.shown = 0;
+      paint.carry = 0;
       paint.markdownOffset = 0;
       paint.markdownAnchor = null;
     }
@@ -546,12 +547,23 @@ function paintResponse(v, el, text, final = false) {
     if (responsePaints.get(el) !== paint || !el.isConnected) return;
     const skipMotion = reducedChatMotion.matches || v.el.hidden || document.hidden;
     const remaining = paint.text.length - paint.shown;
-    const dt = paint.lastTs ? Math.min(0.05, Math.max(0.008, (now - paint.lastTs) / 1000)) : 0.016;
+    const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
     paint.lastTs = now;
-    // Time-based 60fps pacing: smooth ~2 chars/frame baseline, easing down as buffer drains.
-    const baseSpeed = paint.final ? 180 : 125;
-    const charsPerSec = Math.min(1800, baseSpeed + remaining * (paint.final ? 2.4 : 1.5));
-    const step = Math.max(1, Math.round(charsPerSec * dt));
+    // Smooth, readable pacing (~58 chars/sec baseline) with fractional carry so 120Hz/144Hz screens don't run 2x faster.
+    const charsPerSec = Math.min(420, (paint.final ? 75 : 58) + remaining * 0.35);
+    let step = 0;
+    if (skipMotion) {
+      step = remaining;
+    } else {
+      paint.carry += charsPerSec * dt;
+      step = Math.floor(paint.carry);
+      paint.carry -= step;
+      if (step < 1) {
+        paint.scheduled = true;
+        scheduleFrame(draw);
+        return;
+      }
+    }
     const end = skipMotion ? paint.text.length : Math.min(paint.text.length, paint.shown + step);
     const start = paint.shown;
     const grapheme = end > start && end < paint.text.length
