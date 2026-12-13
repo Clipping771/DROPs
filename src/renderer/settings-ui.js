@@ -455,11 +455,19 @@ window.SettingsUI = (() => {
         if (x.untrusted) {
           const b = h('button', 'btn sm'); b.type = 'button'; b.innerHTML = icon('shield', 'xs') + 'Review and trust';
           b.onclick = async () => {
-            const cmds = (list || []).filter((y) => y.untrusted).map((y) => `${y.name}: ${y.command}`).join('\n');
+            const cmds = (list || []).filter((y) => y.untrusted).map((y) => {
+              const warns = y.policy?.warnings?.length ? `\n  Warnings: ${y.policy.warnings.join(' | ')}` : '';
+              return `${y.name}: ${y.command}${warns}`;
+            }).join('\n');
             if (!(await confirmBox("Trust this project's MCP servers?", `These programs will start on your computer with your permissions:\n\n${cmds}\n\nTrust only projects you know. Any change to .mcp.json asks again.`, 'Trust and start'))) return;
             paintMcp(await api.mcpTrustProject());
           };
           r.appendChild(b);
+        }
+        if (x.policy?.warnings?.length) {
+          const warnEl = h('span', 'mcp-tool-chip muted', `⚠ ${x.policy.warnings[0]}`);
+          warnEl.title = x.policy.warnings.join('\n');
+          r.appendChild(warnEl);
         }
         if (x.status === 'connected' && x.tools?.length) {
           const toolsWrap = h('div', 'mcp-tools');
