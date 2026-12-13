@@ -1,5 +1,34 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="#09111f"/>
-  <path d="M128 46c-3 0-5.6 1.4-7.4 3.8C103 73 74 112 74 142a54 54 0 0 0 108 0c0-30-29-69-46.6-92.2-1.8-2.4-4.4-3.8-7.4-3.8z" fill="#ffffff"/>
-  <path d="M101 146a27 27 0 0 0 24 26" stroke="#09111f" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="55%" stop-color="#070b14"/>
+      <stop offset="100%" stop-color="#030509"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="58%" r="44%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2563eb" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dropGrad" x1="28%" y1="10%" x2="78%" y2="95%">
+      <stop offset="0%" stop-color="#bae6fd"/>
+      <stop offset="28%" stop-color="#38bdf8"/>
+      <stop offset="68%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="9.5" y="9.5" width="237" height="237" rx="54.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <circle cx="128" cy="144" r="96" fill="url(#aura)"/>
+  <path d="M128 42c-3.2 0-6 1.5-7.8 4C101.8 70.6 72 111.4 72 143a56 56 0 0 0 112 0c0-31.6-29.8-72.4-48.2-97-1.8-2.5-4.6-4-7.8-4z" fill="url(#dropGrad)"/>
+  <path d="M124 62c-13 21-33 50-36 74-1.5 11.5 2 22 9.5 29" stroke="url(#shine)" stroke-width="9" fill="none" stroke-linecap="round"/>
+  <path d="M105 170a28 28 0 0 0 46 0" stroke="#7dd3fc" stroke-opacity="0.45" stroke-width="5" fill="none" stroke-linecap="round"/>
 </svg>
