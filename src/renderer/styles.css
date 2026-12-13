@@ -8127,32 +8127,37 @@ body:not(.is-home) #body.browser-wide .chat {
   color: var(--text);
   overflow: visible;
 }
+.plan-burst .pb-rot {
+  transform-origin: 12px 12px;
+  animation: plan-burst-rot 1.333s cubic-bezier(.6, 0, .2, 1) infinite;
+}
 .plan-burst .pb-dot {
   fill: currentColor;
   transform-box: fill-box;
   transform-origin: center;
-  animation: plan-burst-dot 1.35s cubic-bezier(.333, 0, .667, 1) infinite;
+  animation: plan-burst-dot 1.333s cubic-bezier(.333, 0, .667, 1) infinite;
 }
-.plan-burst .pb-a0 .pb-dot { animation-delay: 0s; }
-.plan-burst .pb-a1 .pb-dot { animation-delay: -0.169s; }
-.plan-burst .pb-a2 .pb-dot { animation-delay: -0.338s; }
-.plan-burst .pb-a3 .pb-dot { animation-delay: -0.506s; }
-.plan-burst .pb-a4 .pb-dot { animation-delay: -0.675s; }
-.plan-burst .pb-a5 .pb-dot { animation-delay: -0.844s; }
-.plan-burst .pb-a6 .pb-dot { animation-delay: -1.013s; }
-.plan-burst .pb-a7 .pb-dot { animation-delay: -1.181s; }
+.plan-burst .pb-a0 .pb-rot, .plan-burst .pb-a0 .pb-dot { animation-delay: 0s; }
+.plan-burst .pb-a1 .pb-rot, .plan-burst .pb-a1 .pb-dot { animation-delay: -0.067s; }
+.plan-burst .pb-a2 .pb-rot, .plan-burst .pb-a2 .pb-dot { animation-delay: -0.133s; }
+.plan-burst .pb-a3 .pb-rot, .plan-burst .pb-a3 .pb-dot { animation-delay: -0.200s; }
+.plan-burst .pb-a4 .pb-rot, .plan-burst .pb-a4 .pb-dot { animation-delay: -0.267s; }
+.plan-burst .pb-a5 .pb-rot, .plan-burst .pb-a5 .pb-dot { animation-delay: -0.333s; }
+.plan-burst .pb-a6 .pb-rot, .plan-burst .pb-a6 .pb-dot { animation-delay: -0.400s; }
+.plan-burst .pb-a7 .pb-rot, .plan-burst .pb-a7 .pb-dot { animation-delay: -0.467s; }
+@keyframes plan-burst-rot {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(-10deg); }
+}
 @keyframes plan-burst-dot {
-  0% { transform: translateY(0) scale(0); opacity: 0.4; }
-  45% { transform: translateY(-7.2px) scale(1); opacity: 1; }
-  68% { transform: translateY(-8.8px) scale(0.85); opacity: 0.9; }
-  100% { transform: translateY(-2.4px) scale(0); opacity: 0; }
+  0% { transform: translateY(0) scale(0); }
+  45% { transform: translateY(-6.2px) scale(1); }
+  62.5% { transform: translateY(-8.2px) scale(0.82); }
+  100% { transform: translateY(-2.8px) scale(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .plan-burst .pb-dot {
-    animation: none;
-    transform: translateY(-6.5px) scale(0.85);
-    opacity: 0.9;
-  }
+  .plan-burst .pb-rot, .plan-burst .pb-dot { animation: none; }
+  .plan-burst .pb-dot { transform: translateY(-6.2px) scale(0.9); }
 }
 .tri-orbit {
   display: block;
