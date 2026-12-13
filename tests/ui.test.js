@@ -526,7 +526,7 @@ test('unresolved verification survives reopening a session and clears after a pa
     };
     await check('Run the tests');
     const strip = win.locator('#verificationStatus');
-    await strip.getByText('1 unresolved', { exact: true }).waitFor();
+    await strip.waitFor({ state: 'hidden' });
     assert.match(await win.locator('#verificationAnnouncement').textContent(), /1 unresolved verification issue/);
     await win.evaluate(() => Panels.switchTab('problems'));
     await win.locator('#problemsBody .prob-evidence').getByText('Test failure', { exact: true }).waitFor({ state: 'attached' });
@@ -2421,10 +2421,11 @@ test('the plan dialog stays below the title bar and proceeds with the approved t
       goal: 'Check the fixture', tasks: [{ id: 'fixture-check', content: 'Check the fixture', status: 'blocked', blocker: 'Test server unavailable' }],
     } });
   });
-  await win.locator('#verificationStatus').waitFor({ state: 'visible' });
-  assert.equal(await win.locator('#verificationFirst').textContent(), 'Plan paused at Check the fixture · Test server unavailable');
+  await win.locator('#verificationStatus').waitFor({ state: 'hidden' });
+  assert.match(await win.locator('#verificationAnnouncement').textContent(), /Plan paused at Check the fixture · Test server unavailable/);
   await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'plan-updated', plan: null }));
   await win.locator('#verificationStatus').waitFor({ state: 'hidden' });
+  assert.equal(await win.locator('#verificationAnnouncement').textContent(), '');
 });
 
 test('title bar tracks the live model and the provider-reported version', async (t) => {

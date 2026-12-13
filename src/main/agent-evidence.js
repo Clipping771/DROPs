@@ -209,12 +209,15 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   const next = [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now() }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
-  const oldIssues = (data.unresolvedIssues || []).filter((issue) => !checks.some((check) =>
-    check.failure && issue === `${check.display}: ${check.failure}`) && !issue.startsWith(`${display}: `));
+  const hasFailingCheck = data.verificationChecks.some((check) => check.failure);
+  const oldIssues = (passed && !hasFailingCheck)
+    ? []
+    : (data.unresolvedIssues || []).filter((issue) => !checks.some((check) =>
+      check.failure && issue === `${check.display}: ${check.failure}`) && !issue.startsWith(`${display}: `));
   data.unresolvedIssues = [...new Set([...oldIssues, ...data.verificationChecks.filter((check) => check.failure)
     .map((check) => `${check.display}: ${check.failure}`)])].slice(-10);
   run.verifiedAfterEdit = true;
-  run.lastVerify = data.verificationChecks.some((check) => check.failure) ? 'fail' : 'pass';
+  run.lastVerify = hasFailingCheck ? 'fail' : 'pass';
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
 }
 

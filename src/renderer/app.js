@@ -1004,8 +1004,10 @@ function renderVerificationStatus(v) {
     panel.open = false;
     panel.dataset.session = v?.id || '';
   }
-  panel.hidden = !failures.length;
-  if (!failures.length) { panel.open = false; return; }
+  // Keep unresolved issues in DROPs' memory/ledger and Problems panel without cluttering the composer bar.
+  panel.hidden = true;
+  panel.open = false;
+  if (!failures.length) return;
   $('#verificationCount').textContent = `${failures.length} unresolved`;
   const shortFirst = String(failures[0].label || '').replace(/\s+/g, ' ').trim();
   $('#verificationFirst').textContent = shortFirst.length > 48 ? `${shortFirst.slice(0, 47)}…` : shortFirst;
