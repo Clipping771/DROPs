@@ -211,6 +211,11 @@ const TOOL_DEFS = [
     input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' } }, required: ['id'] },
   },
   {
+    name: 'search_tools',
+    description: 'Find connected MCP tools by keyword or exact tool name and load their full argument schemas for the next call.',
+    input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+  },
+  {
     name: 'read_tool_output',
     description: 'Read the original text of a previous shell or process result in this chat, including portions omitted from context.',
     input_schema: {
@@ -285,7 +290,7 @@ const TOOL_DEFS = [
   },
 ];
 
-const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'read_tool_output', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
+const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'read_tool_output', 'search_tools', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol', 'remember']);
 const EXPLORE_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'fetch_url', 'code_search']);
 

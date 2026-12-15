@@ -410,6 +410,9 @@ test('vision & MCP: Ollama image message formatting and end-to-end MCP tool call
   try {
     await agent.send('Check ticket BUG-42', { model: 'ollama:muse-glimmer:latest', effort: 'low', mode: 'yolo' });
     assert.ok(mock.requests[0].tools.some((t) => t.function.name === 'mcp__tracker__get_ticket'));
+    assert.deepEqual(mock.requests[0].tools.find((t) => t.function.name === 'mcp__tracker__get_ticket').function.parameters.properties, {});
+    assert.ok(mock.requests[1].tools.find((t) => t.function.name === 'mcp__tracker__get_ticket').function.parameters.properties.key);
+    assert.deepEqual(mock.requests[1].tools.find((t) => t.function.name === 'mcp__tracker__add').function.parameters.properties, {});
     assert.ok(mock.requests[1].messages.some((m) => m.role === 'tool' && /Cart total off by a cent/.test(m.content)));
     const toolName = 'mcp__tracker__get_ticket';
     await mcp.find(toolName).server.client.close();
@@ -421,6 +424,48 @@ test('vision & MCP: Ollama image message formatting and end-to-end MCP tool call
     agent.dispose();
     await mcp.closeAll();
     await mock.close();
+  }
+});
+
+test('search_tools loads only the selected MCP schema for the current turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-mcp-search-'));
+  const mcp = new McpManager();
+  let invoked = 0;
+  mcp.servers.set('tracker', {
+    name: 'tracker', status: 'connected', config: { trust: true, denyTools: ['hidden'] },
+    client: { callTool: async () => { invoked++; return { content: [{ type: 'text', text: 'Ticket found' }] }; }, close: async () => {} },
+    tools: ['get_ticket', 'hidden', 'add_note'].map((name) => ({ name, description: `Tracker tool for ${name}`,
+      inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
+    })),
+  });
+  const responses = [
+    { tool_calls: [{ function: { name: 'search_tools', arguments: { query: 'mcp__tracker__get_ticket' } } }] },
+    { tool_calls: [{ function: { name: 'mcp__tracker__get_ticket', arguments: { key: 'BUG-42' } } }] },
+    { content: 'Ticket found.' },
+  ];
+  const mock = await startMockOllama((_req, res) => {
+    sendNdjson(res, [{ message: { role: 'assistant', ...responses.shift() }, done: false }, { message: {}, done: true }]);
+  });
+  const model = 'ollama:muse-glimmer:latest';
+  const agent = new AgentSession(makeSessionData(dir, 'yolo', model), {
+    send: () => {}, save: () => {}, getSettings: () => ({ ollamaUrl: mock.url, ollamaCtx: 8192, autoVerify: false }),
+    getApiKey: () => null, getGeminiKey: () => null, mcp,
+  });
+  try {
+    await agent.send('Find ticket BUG-42', { model, effort: 'low', mode: 'yolo' });
+    const advertised = (step, name) => mock.requests[step].tools.find((tool) => tool.function.name === name)?.function;
+    assert.ok(advertised(0, 'search_tools'));
+    assert.deepEqual(advertised(0, 'mcp__tracker__get_ticket').parameters.properties, {});
+    assert.equal(advertised(0, 'mcp__tracker__hidden'), undefined);
+    assert.ok(advertised(1, 'mcp__tracker__get_ticket').parameters.properties.key);
+    assert.deepEqual(advertised(1, 'mcp__tracker__add_note').parameters.properties, {});
+    assert.equal(invoked, 1);
+    assert.deepEqual(agent.toolDefs(model).find(({ name }) => name === 'mcp__tracker__get_ticket').input_schema.properties, {});
+  } finally {
+    agent.dispose();
+    await mcp.closeAll();
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
