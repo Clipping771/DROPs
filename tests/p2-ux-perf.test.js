@@ -73,27 +73,34 @@ test('Stage 3.1 (Adversarial PTY Terminal): ConPTY I/O, resize, interrupt, resta
     const half1 = secretToken.slice(0, 22);
     const half2 = secretToken.slice(22);
     const marker = 'PTY_MARKER_' + Date.now();
+    const doneMarker = `${marker}_DONE`;
 
     if (process.platform === 'win32') {
       mgr.inputLine(
         `$p = Start-Process -FilePath "${process.execPath.replace(/\\/g, '\\\\')}" -ArgumentList '-e','setInterval(()=>{},1000)' -PassThru -WindowStyle Hidden; ` +
         `Set-Content -Path "${pidFile.replace(/\\/g, '\\\\')}" -Value $p.Id; ` +
         `Write-Output "${marker}:$env:OPENAI_API_KEY"; ` +
-        `Write-Host -NoNewline "${half1}"; Write-Host "${half2}"`,
+        `Write-Host -NoNewline "${half1}"; Write-Host "${half2}"; ` +
+        `Write-Output ('${marker}' + '_DONE')`,
       );
     } else {
       mgr.inputLine(
         `"${process.execPath}" -e "setInterval(()=>{},1000)" & echo $! > "${pidFile}"; ` +
-        `printf "%s:%s\\n%s%s\\n" "${marker}" "$OPENAI_API_KEY" "${half1}" "${half2}"`,
+        `printf "%s:%s\\n%s%s\\n" "${marker}" "$OPENAI_API_KEY" "${half1}" "${half2}"; ` +
+        `printf '%s%s\\n' '${marker}' '_DONE'`,
       );
     }
 
     const deadline = Date.now() + 18000;
+    // The shell assembles this line after the writes. Its echoed command contains only the separate pieces.
+    let completed = false;
     while (Date.now() < deadline) {
       const plain = mgr.getOutput({ plain: true });
-      if (plain.includes(marker) && plain.includes('[REDACTED') && fs.existsSync(pidFile)) break;
+      completed = plain.split(/\r?\n/).some((line) => line.trim() === doneMarker);
+      if (completed) break;
       await new Promise((r) => setTimeout(r, 25));
     }
+    assert.ok(completed, 'PTY fixture did not finish writing its output');
 
     const outPlain = mgr.getOutput({ plain: true });
     assert.ok(outPlain.includes(`${marker}:`), `Marker missing in PTY output: ${outPlain.slice(-400)}`);
