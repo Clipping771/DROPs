@@ -49,6 +49,7 @@ test('desktop Bit retries a completed failed check in a clean worktree under the
       const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
       cfg.host.testCommand = 'node check.cjs';
       fs.writeFileSync(path.join(root, '.gitignore'), '.bit/\n');
+      fs.writeFileSync(path.join(root, '.gitattributes'), '*.cjs text eol=lf\n');
       fs.writeFileSync(path.join(root, 'bit.config.json'), JSON.stringify(cfg));
       fs.writeFileSync(path.join(root, 'app.cjs'), 'module.exports = 0;\n');
       fs.writeFileSync(path.join(root, 'check.cjs'), scenario === 'changed-during-check'
