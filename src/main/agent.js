@@ -2966,7 +2966,7 @@ class AgentSession {
     const done = (text, ok, images) => {
       require('./connector-policy').recordConnectorAudit({
         tier: 4,
-        connector: String(u.input.app || this.desktop?.activeApp || 'desktop'),
+        connector: String(u.input.app || this.desktop?.target?.process || 'desktop'),
         action: action || 'unknown',
         outcome: ok ? 'ok' : 'error',
         sessionId: this.data?.id,
