@@ -3567,6 +3567,7 @@ class AgentSession {
         const rawMins = this.settings().scheduleAnswerMinutes;
         const mins = rawMins !== undefined && rawMins !== null && rawMins !== '' && Number.isFinite(Number(rawMins)) ? Math.max(0, Number(rawMins)) : 30;
         expiresAt = Date.now() + mins * 60_000;
+        // A headless run may have no other active handles while waiting for approval.
         timer = setTimeout(() => {
           if (this.pending.get(reqId) !== done) return;
           this.pending.delete(reqId);
@@ -3574,7 +3575,6 @@ class AgentSession {
           this.emit('permission-expired', { reqId, toolId: u.id, reason: 'timeout' });
           done({ decision: 'deny', feedback: `Nobody approved this within ${mins} minutes: this is a scheduled run and the user is away. Do not retry it; finish what you can without it and say in your final answer what still needs the user.` });
         }, mins * 60_000);
-        timer.unref?.();
       }
       if (activeRun) {
         (activeRun.approvals ||= {})[reqId] = {
