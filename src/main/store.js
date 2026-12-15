@@ -603,6 +603,9 @@ function validateMcpServers(mcpServers) {
     if (cfg.url !== undefined && cfg.url !== '' && !isValidProviderUrl(cfg.url)) {
       throw new Error(`MCP server "${name}" url must use https:// (or http:// for localhost only).`);
     }
+    if (cfg.allowLocal !== undefined && (typeof cfg.allowLocal !== 'boolean' || (cfg.allowLocal && !cfg.url))) {
+      throw new Error(`MCP server "${name}" allowLocal must be a boolean and is available for HTTP servers.`);
+    }
     if (cfg.env !== undefined) {
       if (typeof cfg.env !== 'object' || cfg.env === null || Array.isArray(cfg.env) || Object.values(cfg.env).some((v) => typeof v !== 'string')) {
         throw new Error(`MCP server "${name}" env must be an object with string values.`);

@@ -139,3 +139,46 @@ test('MCP resource-only server lists allowed URIs, bounds reads and audits reque
   await manager.sync({ [name]: { ...config, allowResources: undefined, allowTools: ['get_ticket'] } });
   assert.deepEqual(JSON.parse(await manager.resourceRequest(name, {})).resources, []);
 });
+
+test('MCP loopback access needs a settings grant and is confined to that origin', async (t) => {
+  const { createServer } = require('node:http');
+  const { ssrfSafeFetch } = require('../src/main/mcp');
+  const listen = async (handler) => {
+    const server = createServer(handler);
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  let otherRequests = 0;
+  const other = await listen((_req, res) => { otherRequests++; res.end('other'); });
+  let localRequests = 0;
+  const origin = await listen(async (req, res) => {
+    localRequests++;
+    if (req.url === '/other') { res.writeHead(302, { Location: `${other}/` }).end(); return; }
+    if (req.url === '/same') { res.writeHead(302, { Location: '/health' }).end(); return; }
+    if (req.url === '/health') { res.end('ready'); return; }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const message = JSON.parse(Buffer.concat(chunks));
+    if (message.id === undefined) { res.writeHead(202).end(); return; }
+    const result = message.method === 'initialize'
+      ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'loopback', version: '1' } }
+      : { tools: [] };
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+  });
+  const manager = new McpManager();
+  t.after(() => manager.closeAll());
+  const config = { local: { url: `${origin}/mcp`, allowLocal: true, trust: true } };
+  const [project] = await manager.sync(config);
+  assert.match(project.error, /local or private/);
+  assert.equal(localRequests, 0);
+  const [settings] = await manager.sync(config, new Set(['local']));
+  assert.equal(settings.status, 'connected', settings.error);
+  assert.equal(await (await ssrfSafeFetch(`${origin}/same`, {}, origin)).text(), 'ready');
+  await assert.rejects(ssrfSafeFetch(`${origin}/other`, {}, origin), /local or private/);
+  assert.equal(otherRequests, 0);
+  const [revoked] = await manager.sync(config);
+  assert.equal(revoked.status, 'error');
+  assert.match(revoked.error, /local or private/);
+});

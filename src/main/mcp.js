@@ -82,7 +82,20 @@ function stripCrossOriginHeaders(headers) {
   return clean;
 }
 
-function requestWithGuardedLookup(urlStr, init = {}) {
+const isLoopback = (host) => /^(?:localhost|127\.0\.0\.1|::1|\[::1\])$/i.test(host);
+
+function localLookup(host, options, cb) {
+  if (typeof options === 'function') { cb = options; options = {}; }
+  require('node:dns').promises.lookup(host, { all: true, family: options.family || 0 }).then((addresses) => {
+    if (!addresses.length || addresses.some(({ address }) => !isLoopback(address))) {
+      return cb(new Error('MCP localhost did not resolve exclusively to loopback.'));
+    }
+    if (options.all) cb(null, addresses);
+    else cb(null, addresses[0].address, addresses[0].family);
+  }, cb);
+}
+
+function requestWithGuardedLookup(urlStr, init = {}, allowLoopback = false) {
   const { guardedLookup, isPrivateAddress } = require('./tools');
   const net = require('node:net');
   const u = new URL(urlStr);
@@ -90,7 +103,7 @@ function requestWithGuardedLookup(urlStr, init = {}) {
     return Promise.reject(new Error('Only http(s) URLs are supported.'));
   }
   const cleanHost = u.hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(cleanHost) && isPrivateAddress(cleanHost)) {
+  if (net.isIP(cleanHost) && isPrivateAddress(cleanHost) && !allowLoopback) {
     return Promise.reject(new Error(`fetch_url blocked: ${u.hostname} points to a local or private network address.`));
   }
   const lib = u.protocol === 'https:' ? require('node:https') : require('node:http');
@@ -100,7 +113,7 @@ function requestWithGuardedLookup(urlStr, init = {}) {
     const req = lib.request(u, {
       method,
       headers,
-      lookup: guardedLookup,
+      lookup: allowLoopback ? localLookup : guardedLookup,
       signal: init.signal,
     }, (res) => {
       const status = res.statusCode || 200;
@@ -153,7 +166,7 @@ function requestWithGuardedLookup(urlStr, init = {}) {
   });
 }
 
-async function ssrfSafeFetch(input, init = {}) {
+async function ssrfSafeFetch(input, init = {}, localOrigin = undefined) {
   const { assertPublicUrl } = require('./tools');
   let current = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   const initialU = new URL(current);
@@ -164,8 +177,10 @@ async function ssrfSafeFetch(input, init = {}) {
   let curBody = init.body;
 
   for (let hop = 0; hop <= 5; hop++) {
-    await assertPublicUrl(current);
-    const res = await requestWithGuardedLookup(current, { ...init, method: curMethod, headers: curHeaders, body: curBody });
+    const target = new URL(current);
+    const allowLoopback = localOrigin === target.origin && isLoopback(target.hostname);
+    if (!allowLoopback) await assertPublicUrl(current);
+    const res = await requestWithGuardedLookup(current, { ...init, method: curMethod, headers: curHeaders, body: curBody }, allowLoopback);
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) return res;
@@ -195,17 +210,17 @@ class McpManager {
   constructor() { this.servers = new Map(); }
 
   // configs: { name: { command, args, env, cwd } | { url, headers, transport: 'http'|'sse' }, ... }
-  async sync(configs = {}) {
+  async sync(configs = {}, localServers = new Set()) {
     const wanted = new Map(Object.entries(configs).filter(([, c]) => c && !c.disabled));
     for (const [name, s] of this.servers) {
-      if (s.status === 'error' || !wanted.has(name) || JSON.stringify(wanted.get(name)) !== JSON.stringify(s.config)) { await this.disconnect(name); }
+      if (s.status === 'error' || !wanted.has(name) || localServers.has(name) !== !!s.allowLocal || JSON.stringify(wanted.get(name)) !== JSON.stringify(s.config)) { await this.disconnect(name); }
     }
-    await Promise.all([...wanted].map(([name, cfg]) => (this.servers.has(name) ? null : this.connect(name, cfg))));
+    await Promise.all([...wanted].map(([name, cfg]) => (this.servers.has(name) ? null : this.connect(name, cfg, localServers.has(name)))));
     return this.status();
   }
 
-  async connect(name, cfg) {
-    const entry = { name, config: cfg, client: null, tools: [], status: 'connecting', error: null };
+  async connect(name, cfg, allowLocal = false) {
+    const entry = { name, config: cfg, allowLocal, client: null, tools: [], status: 'connecting', error: null };
     this.servers.set(name, entry);
     let client = null;
     let transport = null;
@@ -225,8 +240,9 @@ class McpManager {
       if (cfg.url) {
         const url = new URL(cfg.url);
         if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('MCP server URL must use http or https.');
-        await require('./tools').assertPublicUrl(url.href);
-        const opts = { requestInit: { headers: cfg.headers || {} }, fetch: ssrfSafeFetch };
+        const localOrigin = allowLocal && isLoopback(url.hostname) ? url.origin : undefined;
+        if (!localOrigin) await require('./tools').assertPublicUrl(url.href);
+        const opts = { requestInit: { headers: cfg.headers || {} }, fetch: (input, init) => ssrfSafeFetch(input, init, localOrigin) };
         transport = cfg.transport === 'sse' ? new SSEClientTransport(url, opts) : new StreamableHTTPClientTransport(url, opts);
       } else if (cfg.command) {
         const StdioTransport = process.platform === 'win32' ? require('./mcp-stdio').WindowsMcpStdioTransport : StdioClientTransport;

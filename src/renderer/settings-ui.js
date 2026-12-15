@@ -172,7 +172,7 @@ window.SettingsUI = (() => {
         </section>
         <section class="set-sec" data-sp="tools"><h2>Tools & MCP</h2><p class="set-desc">Connect GitHub, databases, issue trackers, browsers and more through the Model Context Protocol. Tools appear to the agent as <code>mcp__server__tool</code> and ask for permission unless the server has <code>"trust": true</code>.</p>
           <div class="set-card">
-            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Same format as Claude Desktop and VS Code: stdio servers use "command" + "args" (+ "env"); remote servers use "url".</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
+            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
             ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
           </div>
           <div class="set-card"><div class="set-sub">Custom slash commands</div>

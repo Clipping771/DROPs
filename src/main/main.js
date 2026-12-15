@@ -72,7 +72,9 @@ async function syncMcp() {
   const globalServers = s.mcpServers || {};
   const globalTrusted = Object.keys(globalServers).length > 0 && areSettingsServersTrusted(globalServers);
   const configs = { ...(trusted ? proj : {}), ...(globalTrusted ? globalServers : {}) };
-  const status = [...await mcp.sync(configs), ...(Object.keys(proj).length && !trusted ? untrustedRows(proj) : []),
+  const localServers = new Set(globalTrusted ? Object.entries(globalServers).filter(([, config]) => config?.allowLocal === true)
+    .map(([name]) => name) : []);
+  const status = [...await mcp.sync(configs, localServers), ...(Object.keys(proj).length && !trusted ? untrustedRows(proj) : []),
     ...(!globalTrusted ? pendingSettingsMcp(globalServers) : [])];
   if (win && !win.isDestroyed()) win.webContents.send('mcp:status', status);
   return status;
@@ -1019,7 +1021,8 @@ handle('settings:set', async (patch) => {
   const executableSettings = ['mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands'];
   const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
-  const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) => `${name}: ${command}`) : [];
+  const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
+    `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
   if ((changed.length || needsServerTrust) && !await confirmNative('Approve executable settings?', [...changed, ...serverDetails].join('\n'))) {
     throw new Error('Executable settings were not approved.');
   }
