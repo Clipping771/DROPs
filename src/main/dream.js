@@ -13,7 +13,10 @@ function dreamDir() {
 }
 
 function briefFile(projectDir) {
-  const key = crypto.createHash('sha1').update(path.resolve(String(projectDir || 'default'))).digest('hex').slice(0, 16);
+  let project = path.resolve(String(projectDir || 'default'));
+  // The headless CLI resolves symlinks before writing the brief. Use the same key when reading through an alias.
+  try { project = fs.realpathSync(project); } catch { /* Preserve the key for paths that are no longer available. */ }
+  const key = crypto.createHash('sha1').update(project).digest('hex').slice(0, 16);
   return path.join(dreamDir(), `${key}.json`);
 }
 
