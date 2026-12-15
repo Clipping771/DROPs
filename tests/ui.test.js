@@ -529,7 +529,10 @@ test('unresolved verification survives reopening a session and clears after a pa
     await strip.waitFor({ state: 'hidden' });
     assert.match(await win.locator('#verificationAnnouncement').textContent(), /1 unresolved verification issue/);
     await win.evaluate(() => Panels.switchTab('problems'));
-    await win.locator('#problemsBody .prob-evidence').getByText('Test failure', { exact: true }).waitFor({ state: 'attached' });
+    const problem = win.locator('#problemsBody .prob-evidence .prob-row').filter({ hasText: 'Test failure' });
+    await problem.waitFor({ state: 'attached' });
+    const failureDetail = await problem.locator('.prob-msg').textContent();
+    assert.match(failureDetail, /npm (?:run )?test/);
     const failedCard = win.locator('.thread:not([hidden]) .tool[data-name="verify_build"]').last();
     await failedCard.locator('xpath=ancestor::div[contains(@class,"step-group")]').evaluate((group) => group._g.open(true));
     const toggle = failedCard.locator('button.tool-verb');
@@ -554,7 +557,14 @@ test('unresolved verification survives reopening a session and clears after a pa
       await openSession(id);
       setMode('yolo');
     }, session);
-    await strip.getByText('1 unresolved', { exact: true }).waitFor();
+    await strip.waitFor({ state: 'hidden' });
+    const inspectorWasOpen = await win.locator('#inspector').isVisible();
+    await win.evaluate(() => openChatDetails('problems'));
+    await problem.waitFor({ state: 'visible' });
+    assert.equal(await problem.count(), 1);
+    assert.equal(await problem.locator('.prob-msg').textContent(), failureDetail);
+    await win.evaluate(() => Panels.switchTab('activity'));
+    if (!inspectorWasOpen) await win.keyboard.press('Escape');
     await failed.waitFor({ state: 'attached' });
     fs.writeFileSync(path.join(project, 'ready.txt'), 'ready');
     await check('Run the tests again');
