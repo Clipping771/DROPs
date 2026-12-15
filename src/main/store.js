@@ -127,15 +127,15 @@ function readJsonWithBackup(file, fallback) {
   }
   return fallback;
 }
-function writeJson(file, data, { pretty = false, backup = false, privateFile = false, inheritPrivateAcl = false } = {}) {
+function writeJson(file, data, { pretty = false, backup = false, privateFile = false, inheritPrivateAcl = false, flushToDisk = privateFile } = {}) {
   const parent = path.dirname(file);
   const privateParent = privateFile && inheritPrivateAcl && process.platform === 'win32';
   if (privateParent) ensurePrivateDirectory(parent);
   else fs.mkdirSync(parent, { recursive: true });
-  writeAtomicFile(file, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { backup, privateFile, privateParent });
+  writeAtomicFile(file, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { backup, privateFile, privateParent, flushToDisk });
 }
 
-function writeAtomicFile(file, text, { backup = false, privateFile = false, privateParent = false } = {}) {
+function writeAtomicFile(file, text, { backup = false, privateFile = false, privateParent = false, flushToDisk = privateFile } = {}) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const fd = fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
   try {
@@ -144,7 +144,7 @@ function writeAtomicFile(file, text, { backup = false, privateFile = false, priv
         throw new Error('Could not restrict permissions on the storage file.');
       }
       fs.writeFileSync(fd, text, 'utf8');
-      if (privateFile) fs.fsyncSync(fd);
+      if (flushToDisk) fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
@@ -157,7 +157,7 @@ function writeAtomicFile(file, text, { backup = false, privateFile = false, priv
       const existing = fs.readFileSync(file, 'utf8');
       JSON.parse(existing); // never overwrite a good .bak with already-corrupted JSON
       const bakTmp = `${file}.bak.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      if (privateFile) writeAtomicFile(file + '.bak', existing, { privateFile: true, privateParent });
+      if (privateFile) writeAtomicFile(file + '.bak', existing, { privateFile: true, privateParent, flushToDisk });
       else {
         fs.writeFileSync(bakTmp, existing, 'utf8');
         fs.renameSync(bakTmp, file + '.bak');

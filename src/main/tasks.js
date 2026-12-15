@@ -294,7 +294,9 @@ class TaskManager {
         const raw = JSON.stringify(task);
         // On Windows the secured parent grants the same access to newly created
         // files. A separate icacls process for every atomic write is unnecessary.
-        require('./store').writeJson(f, task, { privateFile: true, inheritPrivateAcl: true });
+        // Publish new tasks before returning, but let Windows flush them from its file cache.
+        const flushToDisk = !(isNew && process.platform === 'win32');
+        require('./store').writeJson(f, task, { privateFile: true, inheritPrivateAcl: true, flushToDisk });
         if (isNew) {
           this._cacheTask(task, null, Buffer.byteLength(raw, 'utf8'));
         } else {
