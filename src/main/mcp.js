@@ -12,6 +12,8 @@ const crypto = require('crypto');
 const { AjvJsonSchemaValidator } = require('@modelcontextprotocol/sdk/validation/ajv');
 const validator = new AjvJsonSchemaValidator();
 const toolValidators = new WeakMap();
+const MAX_MCP_TEXT = 60000;
+const capText = (text) => text.length > MAX_MCP_TEXT ? text.slice(0, MAX_MCP_TEXT) + '\n…(truncated)' : text;
 const safe = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
 function toolName(server, tool) {
   const full = `mcp__${safe(server)}__${safe(tool)}`;
@@ -31,6 +33,15 @@ function toolAllowed(name, cfg = {}) {
   if (allow.length && !allow.some((p) => matchGlob(p, name))) return false;
   if (deny.some((p) => matchGlob(p, name))) return false;
   return true;
+}
+
+function resourceAllowed(uri, cfg) {
+  if (typeof uri !== 'string' || !uri || uri.length > 4096) return false;
+  // A tool allowlist alone does not expand to grant access to resource URIs.
+  if (cfg.allowResources === undefined && Array.isArray(cfg.allowTools) && cfg.allowTools.some(Boolean)) return false;
+  if ([cfg.allowResources, cfg.denyResources].some((value) => value !== undefined && !Array.isArray(value))) return false;
+  return toolAllowed(uri, { allowTools: cfg.allowResources, denyTools: cfg.denyResources }) &&
+    toolAllowed(uri, { denyTools: cfg.denyTools });
 }
 
 // Reads `{ "mcpServers": { ... } }` from a project's .mcp.json, if present.
@@ -237,12 +248,12 @@ class McpManager {
       const tools = [];
       let cursor;
       let pages = 0;
-      do {
+      while (client.getServerCapabilities()?.tools) {
         const r = await withTimeout(client.listTools(cursor ? { cursor } : undefined), 20000, 'listTools');
         tools.push(...(r.tools || []));
         cursor = r.nextCursor;
-        if (++pages >= 20 || tools.length >= 500) break;
-      } while (cursor);
+        if (!cursor || ++pages >= 20 || tools.length >= 500) break;
+      }
       if (this.servers.get(name) !== entry || entry.status === 'error') throw new Error('MCP connection closed while discovering tools.');
       if (tools.length > 500) tools.length = 500;
       Object.assign(entry, { client, tools, status: 'connected' });
@@ -303,6 +314,70 @@ class McpManager {
     return null;
   }
 
+  resourceServer(name) {
+    const entry = this.servers.get(name);
+    return entry?.status === 'connected' && entry.client?.getServerCapabilities?.()?.resources ? entry : null;
+  }
+
+  resourceServers() {
+    return [...this.servers.keys()].filter((name) => this.resourceServer(name));
+  }
+
+  /** @param {{ signal?: AbortSignal, approvedBy?: string, sessionId?: string }} options */
+  async resourceRequest(name, input, options = {}) {
+    const { signal, approvedBy, sessionId } = options;
+    const server = this.resourceServer(name);
+    if (!server) throw new Error('MCP resource server is unavailable.');
+    const reading = input.uri !== undefined;
+    /** @type {'ok' | 'error' | 'denied'} */
+    let outcome = 'error';
+    try {
+      if (reading && (!resourceAllowed(input.uri, server.config) || !server.resourceUris?.has(input.uri))) {
+        outcome = 'denied';
+        throw new Error('List resources first and use an allowed resource URI returned by this server.');
+      }
+      const options = { signal, timeout: 20000 };
+      if (input.cursor?.length > 4096) throw new Error('MCP resource cursor exceeds the size limit.');
+      const result = reading
+        ? await server.client.readResource({ uri: input.uri }, options)
+        : await server.client.listResources(input.cursor ? { cursor: input.cursor } : undefined, options);
+      if (this.resourceServer(name) !== server) throw new Error('MCP resource server changed during the request.');
+      if (reading) {
+        const parts = [];
+        let length = 0;
+        for (const content of result.contents || []) {
+          if (!resourceAllowed(content.uri, server.config)) continue;
+          const part = typeof content.text === 'string' ? content.text : '[Binary MCP resource omitted]';
+          parts.push(part.slice(0, MAX_MCP_TEXT + 1 - length));
+          length += parts.at(-1).length + 1;
+          if (length > MAX_MCP_TEXT) break;
+        }
+        outcome = 'ok';
+        return capText(parts.join('\n') || '(No allowed text content)');
+      }
+      const resources = [];
+      let length = 0;
+      let truncated = false;
+      const uris = (server.resourceUris ||= new Set());
+      for (const resource of result.resources || []) {
+        if (!resourceAllowed(resource.uri, server.config) || (input.prefix && !resource.uri.startsWith(input.prefix))) continue;
+        const row = { uri: resource.uri, name: resource.name.slice(0, 120), description: resource.description?.slice(0, 300), mimeType: resource.mimeType?.slice(0, 120) };
+        length += JSON.stringify(row).length + 1;
+        if (length > 50000 || resources.length >= 100) { truncated = true; break; }
+        resources.push(row);
+        uris.delete(row.uri);
+        uris.add(row.uri);
+        if (uris.size > 500) uris.delete(uris.values().next().value);
+      }
+      outcome = 'ok';
+      return JSON.stringify({ resources, nextCursor: result.nextCursor?.length <= 4096 ? result.nextCursor : undefined, truncated });
+    } finally {
+      require('./connector-policy').recordConnectorAudit({
+        tier: 1, connector: name, action: reading ? 'resources/read' : 'resources/list', outcome, approvedBy, sessionId,
+      });
+    }
+  }
+
   async call(fullName, args, signal) {
     const hit = this.find(fullName);
     if (!hit) throw new Error(`MCP tool ${fullName} is not available (server disconnected?).`);
@@ -354,8 +429,7 @@ class McpManager {
     });
     if (r.structuredContent && !parts.length) parts.push(JSON.stringify(r.structuredContent, null, 2));
     const joined = parts.join('\n') || '(empty result)';
-    const MAX_MCP_TEXT = 60000;
-    const text = joined.length > MAX_MCP_TEXT ? joined.slice(0, MAX_MCP_TEXT) + '\n…(truncated)' : joined;
+    const text = capText(joined);
     require('./connector-policy').recordConnectorAudit({
       tier: 1,
       connector: hit.server.name,

@@ -203,6 +203,30 @@ function makeRun() {
   };
 }
 
+test('MCP resource calls require trust or approval and stay read-only in plan mode', async (t) => {
+  const server = { name: 'docs', config: { trust: false } };
+  let requests = 0;
+  const mcp = { resourceServers: () => ['docs'], resourceServer: () => server,
+    resourceRequest: async (_name, input) => { requests++; assert.deepEqual(input, { uri: 'docs://manual' }); return 'Manual'; },
+  };
+  const { session, dir } = makeSession('plan', {}, mcp);
+  t.after(() => { session.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const ask = t.mock.method(session, 'askPermission', async () => ({ decision: 'deny' }));
+  const ctx = makeCtx(session);
+  const opts = { model: session.data.model, mode: 'plan' };
+  const run = makeRun();
+  const call = { id: 'resource-1', name: 'read_mcp_resource', input: { server: 'docs', uri: 'docs://manual' } };
+  assert.equal((await session.runOne(call, ctx, opts, run)).is_error, true);
+  assert.equal(requests, 0);
+  assert.equal(ask.mock.callCount(), 1);
+  server.config.trust = true;
+  const result = await session.runOne({ ...call, id: 'resource-2' }, ctx, opts, run);
+  assert.match(result.content, /Untrusted MCP resource output[\s\S]*Manual/);
+  assert.equal(requests, 1);
+  assert.equal(ask.mock.callCount(), 1);
+  assert.equal(run.edited, false);
+});
+
 test('plan mode blocks generate_wiki, verify_build, and non-readOnly trusted MCP tools', async () => {
   const trustedMcp = {
     find: () => ({

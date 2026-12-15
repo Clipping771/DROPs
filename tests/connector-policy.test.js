@@ -114,3 +114,28 @@ test('McpManager.call records Tier 1 connector audit entries', async () => {
 
   try { fs.rmSync(auditFile, { force: true }); } catch { /* ignore */ }
 });
+
+test('MCP resource-only server lists allowed URIs, bounds reads and audits requests', async (t) => {
+  const manager = new McpManager();
+  t.after(() => manager.closeAll());
+  const name = 'resource-fixture';
+  const config = { command: process.execPath, args: [path.join(__dirname, 'fixtures', 'mcp-resource-server.js')],
+    allowResources: ['docs://manual', 'docs://private'], denyResources: ['docs://private'], trust: true,
+  };
+  const [status] = await manager.sync({ [name]: config });
+  assert.equal(status.status, 'connected', status.error);
+  assert.deepEqual(manager.resourceServers(), [name]);
+  assert.deepEqual(status.tools, []);
+  await assert.rejects(manager.resourceRequest(name, { uri: 'docs://manual' }), /List resources first/);
+  const listed = JSON.parse(await manager.resourceRequest(name, {}));
+  assert.deepEqual(listed.resources.map(({ uri }) => uri), ['docs://manual']);
+  await assert.rejects(manager.resourceRequest(name, { uri: 'docs://private' }), /allowed resource URI/);
+  const output = await manager.resourceRequest(name, { uri: 'docs://manual' });
+  assert.equal(output, 'a'.repeat(60000) + '\n…(truncated)');
+  const events = readConnectorAudit({ connector: name });
+  assert.deepEqual(events.map(({ action, outcome }) => [action, outcome]), [
+    ['resources/read', 'ok'], ['resources/read', 'denied'], ['resources/list', 'ok'], ['resources/read', 'denied'],
+  ]);
+  await manager.sync({ [name]: { ...config, allowResources: undefined, allowTools: ['get_ticket'] } });
+  assert.deepEqual(JSON.parse(await manager.resourceRequest(name, {})).resources, []);
+});

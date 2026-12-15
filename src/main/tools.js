@@ -216,6 +216,16 @@ const TOOL_DEFS = [
     input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {
+    name: 'list_mcp_resources',
+    description: 'List read-only resources from a connected MCP server. Use the next cursor for additional pages or narrow the URI prefix if a page was truncated.',
+    input_schema: { type: 'object', properties: { server: { type: 'string' }, cursor: { type: 'string' }, prefix: { type: 'string' } }, required: ['server'] },
+  },
+  {
+    name: 'read_mcp_resource',
+    description: 'Read text from an MCP resource URI previously listed by this server. The URI is sent to the MCP server, never opened directly.',
+    input_schema: { type: 'object', properties: { server: { type: 'string' }, uri: { type: 'string' } }, required: ['server', 'uri'] },
+  },
+  {
     name: 'read_tool_output',
     description: 'Read the original text of a previous shell or process result in this chat, including portions omitted from context.',
     input_schema: {
@@ -290,7 +300,7 @@ const TOOL_DEFS = [
   },
 ];
 
-const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'read_tool_output', 'search_tools', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
+const READ_ONLY = new Set(['read_file', 'list_dir', 'glob', 'grep', 'git_status', 'git_diff', 'save_plan', 'process_output', 'read_tool_output', 'search_tools', 'list_mcp_resources', 'read_mcp_resource', 'fetch_url', 'web_search', 'task', 'wrap_up', 'impact', 'code_search', 'find_references', 'type_check', 'audit', 'ship_check', 'mark_chapter']);
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol', 'remember']);
 const EXPLORE_TOOLS = new Set(['read_file', 'list_dir', 'glob', 'grep', 'fetch_url', 'code_search']);
 
