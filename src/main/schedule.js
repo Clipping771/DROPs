@@ -106,11 +106,16 @@ class Scheduler {
         s.lastRun = now; s.nextRun = nextAt;
         if (!nextAt) s.enabled = false;
         let runTimer;
+        const ac = new AbortController();
         try {
           await Promise.race([
-            this.deps.run(s),
+            this.deps.run(s, { signal: ac.signal }),
             new Promise((_, rej) => {
-              runTimer = setTimeout(() => rej(new Error('Scheduled run timed out (15m).')), 15 * 60_000);
+              runTimer = setTimeout(() => {
+                const err = new Error('Scheduled run timed out (15m).');
+                ac.abort(err);
+                rej(err);
+              }, 15 * 60_000);
               runTimer.unref?.();
             }),
           ]);

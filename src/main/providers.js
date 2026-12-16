@@ -393,7 +393,7 @@ function anthropicClient(deps, timeouts) {
 
 const DEFAULT_RETRY_BUDGET_MS = 30_000;
 
-async function anthropicTurn({ model, system, messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, onModel, observe = undefined, _client }) {
+async function anthropicTurn({ model, system, stableSystem = '', liveContext = '', messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, onModel, observe = undefined, _client }) {
   const m = CLAUDE[model];
   const st = deps?.getSettings?.() || {};
   const plan = timeouts || timeoutPolicy({ provider: 'anthropic', model, settings: st, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
@@ -416,11 +416,15 @@ async function anthropicTurn({ model, system, messages, tools, effort, signal, e
     // changes. Automatic caching can also retain the growing conversation.
     const caching = m && !state.compat;
     const cacheControl = /** @type {const} */ ({ type: 'ephemeral' });
+    const cachedText = stableSystem || system;
+    const cachedBlocks = caching && cachedText
+      ? [{ type: 'text', text: cachedText, cache_control: cacheControl }, ...(stableSystem && liveContext ? [{ type: 'text', text: `# Model handoff\n<session_state>\n${liveContext}\n</session_state>` }] : [])]
+      : system;
     const p = {
       model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens),
-      system: caching && system ? [{ type: 'text', text: system, cache_control: cacheControl }] : system,
+      system: cachedBlocks,
       messages: anthropicMessages(messages), tools: toolList,
-      ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'high' } } : {}),
+      ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'medium' } } : {}),
       ...(caching ? { cache_control: cacheControl, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
     };
     if (!toolList.length) delete p.tools;

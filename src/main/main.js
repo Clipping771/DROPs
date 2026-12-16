@@ -1413,7 +1413,12 @@ handle('fs:write', async (root, rel, content) => {
   const dir = projectRoot(root);
   const tools = require('./tools');
   const target = tools.resolveInRoot(dir, rel);
-  if (tools.isSensitiveFile(rel) && !await confirmNative('Save a sensitive project file?', target)) {
+  let realTarget = target;
+  try {
+    const realDir = await fs.promises.realpath(dir);
+    realTarget = tools.resolveInRoot(realDir, await fs.promises.realpath(target));
+  } catch { /* file may not exist yet; safeWriteFile checks parent symlinks */ }
+  if ((tools.isSensitiveFile(rel) || tools.isSensitiveFile(realTarget)) && !await confirmNative('Save a sensitive project file?', realTarget)) {
     throw new Error('Sensitive file write was not approved.');
   }
   return tools.safeWriteFile(dir, rel, content);

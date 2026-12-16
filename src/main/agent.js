@@ -3682,7 +3682,10 @@ class AgentSession {
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, done);
       const command = u.input?.command;
-      const details = command || (prep.kind === 'shell' ? prep.summary : '');
+      const mcpArgs = String(u.name || '').startsWith('mcp__') && u.input
+        ? require('./shell').redact(JSON.stringify(u.input)).text.slice(0, 500)
+        : '';
+      const details = command || mcpArgs || (prep.kind === 'shell' ? prep.summary : '');
       const approval = require('./approval-copy').approvalCopy({ kind: prep.kind, name: u.name, action: u.input?.action,
         summary: prep.summary, command, dangerous, reason, isNew: prep.preview?.isNew, language: this.settings().uiLanguage });
       this.permissionDetails.set(reqId, { approval, details, dangerous });

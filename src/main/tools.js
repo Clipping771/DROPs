@@ -671,7 +671,7 @@ async function safeWriteFile(root, rel, content, maxBytes = MAX_FS_WRITE_BYTES) 
 // settings, VS Code tasks, CI workflows): an edit always asks, in every mode.
 const isCredentialFile = (rel) => /(^|\/)(\.env(\.[^/]+)?|\.envrc|\.npmrc|\.mcp\.json|credentials\.json|token\.json|.*service[-_]?account.*\.json|secrets\.ya?ml|\.aws\/credentials|\.git-credentials|\.netrc|\.ssh\/(config|id_[^/]+)|\.git\/config|\.(drops|h2o|claude)\/settings(\.local)?\.json|id_rsa|id_ed25519|id_ecdsa|id_dsa|.*\.(pem|key|pfx|p12|secret))$/i
   .test(String(rel || '').replace(/\\/g, '/'));
-const isSensitiveFile = (rel) => isCredentialFile(rel) || /(^|\/)(\.git\/hooks\/.*|\.husky\/.+|\.(drops|h2o|claude)\/hooks\.json|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+)$/i
+const isSensitiveFile = (rel) => isCredentialFile(rel) || /(^|\/)(\.git\/hooks\/.*|\.husky\/.+|\.(drops|h2o|claude)\/hooks\.json|\.vscode\/(tasks|launch)\.json|\.github\/workflows\/.+|\.bit\/KILL|bit\.config\.json)$/i
   .test(String(rel || '').replace(/\\/g, '/'));
 
 // --- instant diagnostics after every edit ---
