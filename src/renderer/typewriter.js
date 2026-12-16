@@ -136,6 +136,7 @@
       this.destroyed = false;
       this.finalized = false;
 
+      /** @type {any} */
       this.rafId = 0;
       this.lastTs = 0;
       this.accMs = 0;
@@ -367,7 +368,8 @@
         : (fn) => setTimeout(() => fn(typeof performance !== 'undefined' ? performance.now() : Date.now()), 16);
       this.lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const tick = (now) => {
-        this.rafId = 0;
+        /** @type {any} */
+      this.rafId = 0;
         if (this.destroyed || this.completed) return;
         const dt = Math.min(cfg.maxFrameDtMs, Math.max(0, now - this.lastTs));
         this.lastTs = now;
@@ -423,6 +425,7 @@
       if (!this.rafId) return;
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
       else clearTimeout(this.rafId);
+      /** @type {any} */
       this.rafId = 0;
     }
 

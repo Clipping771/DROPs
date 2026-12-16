@@ -1260,7 +1260,7 @@ async function prepare(ctx, name, input) {
                   resolve(`\nHealth check: HTTP ${res.statusCode} (${urlMatch[0]})`);
                 });
                 req.on('timeout', () => { req.destroy(); resolve(`\nHealth check: timed out probing ${urlMatch[0]}`); });
-                req.on('error', (err) => resolve(`\nHealth check: NOT REACHABLE (${err.code || err.message})`));
+                req.on('error', (err) => resolve(`\nHealth check: NOT REACHABLE (${(/** @type {any} */ (err)).code || err.message})`));
               } catch (err) {
                 resolve(`\nHealth check: NOT REACHABLE (${err.message})`);
               }

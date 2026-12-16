@@ -19,7 +19,7 @@ const hasWorker = (root) => ['running', 'checking', 'waiting', 'retrying'].inclu
  *   agents: Map<string, any>,
  *   AgentSession: any,
  *   deps: any,
- *   confirmNative: (message: string, detail: string) => Promise<boolean>,
+ *   confirmNative: (message: string, detail: string, actionLabel?: string) => Promise<boolean>,
  *   resolveUtilityModel: (m: string) => Promise<string|null>,
  * }} ctx
  */

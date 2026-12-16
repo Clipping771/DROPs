@@ -530,7 +530,7 @@ function snapWordEnd(text, start, end) {
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
-  const twApi = typeof window !== 'undefined' ? window.DROPsTypewriter : null;
+  const twApi = typeof window !== 'undefined' ? /** @type {any} */ (window).DROPsTypewriter : null;
   if (!twApi?.TypewriterMessage) {
     renderMd(el, text, final, v.data.projectDir);
     if (final) el.classList.remove('is-streaming');
