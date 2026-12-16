@@ -953,3 +953,65 @@ test('continuation, stale-QA invalidation, fatigue-refusal, and anti-repetition 
     await t.agent.dispose();
   }
 });
+
+test('architecture fixes: bug prompts avoid tier-0 free downgrade, 429 falls back across cloud providers, and ledger prioritizes latest user goal', async () => {
+  const providers = require('../src/main/providers');
+  const { executionLedgerSections } = require('../src/main/agent-evidence');
+
+  // 1. Bug/symptom questions should not be routed as trivial tier-0
+  assert.notEqual(providers.initialTier('why is steering reversed'), 0);
+  assert.notEqual(providers.initialTier('controller ulta ken'), 0);
+
+  // 2. Explore phase prefers paid scout over $0 :free model when paid models exist
+  const scout = providers.selectFusionModel({
+    phase: 'explore',
+    settings: {
+      hasAnthropic: true,
+      hasGemini: true,
+      fusionModels: ['openai:muse-ember:free', 'gemini-4-hydrogen', 'claude-haiku-5-5'],
+    },
+  });
+  assert.notEqual(scout, 'openai:muse-ember:free');
+
+  // 3. executionLedgerSections puts latest user goal first and avoids duplicate saved plan when todos exist
+  const sections = executionLedgerSections({
+    lastUserGoal: { text: 'fix on-foot human controls' },
+    todos: [{ id: 't1', content: 'Old parser QA', status: 'pending' }],
+    plan: { goal: 'Old parser QA' },
+  });
+  assert.match(sections['latest user goal'] || '', /fix on-foot human controls/);
+  assert.equal(sections['saved plan'], undefined);
+
+  // 4. Cross-provider 429 fallback switches to another cloud provider even without Ollama
+  const { AgentSession } = require('../src/main/agent');
+  const cli = require('../src/cli');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-429-cloud-'));
+  const origCall = providers.callModel;
+  const seenModels = [];
+  providers.callModel = async ({ model }) => {
+    seenModels.push(model);
+    if (seenModels.length === 1) {
+      const err = new Error('429 rate limit');
+      err.status = 429;
+      throw err;
+    }
+    return { content: [{ type: 'text', text: 'Recovered on fallback provider.' }], model, stop_reason: 'end_turn', usage: {} };
+  };
+  const agent = new AgentSession(cli.initSessionData({ project: dir, mode: 'yolo' }), {
+    send: () => {},
+    save: () => {},
+    getSettings: () => ({ hasAnthropic: true, hasGemini: true, autoFallback: true, ollamaEnabled: false, autoVerify: false }),
+    getApiKey: () => 'k',
+    getGeminiKey: () => 'g',
+    getModelStats: () => ({}),
+  });
+  try {
+    await agent.send('fix controls', { model: 'gemini-4-hydrogen', effort: 'low', mode: 'yolo' });
+    assert.equal(seenModels.length, 2);
+    assert.notEqual(seenModels[1], seenModels[0]);
+  } finally {
+    await agent.dispose();
+    providers.callModel = origCall;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

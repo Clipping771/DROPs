@@ -1249,7 +1249,9 @@ async function prepare(ctx, name, input) {
           const wait = Math.min(Math.max(input.wait_seconds ?? 5, 0), 60) * 1000;
           await /** @type {Promise<void>} */ (new Promise((r) => { const t = setTimeout(() => r(), wait); p.onExit = () => { clearTimeout(t); r(); }; }));
           const tail = stripAnsi(p.output.slice(-6000)).trim();
-          return `Started process ${p.id} (${p.running ? 'running' : `exited with code ${p.code}`}).\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}`;
+          const urlMatch = tail.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/?/i);
+          const status = p.running ? 'running' : `FAILED TO STAY RUNNING (exited with code ${p.code})`;
+          return `Started process ${p.id} in ${ctx.root} (${status}).${urlMatch ? `\nDetected URL: ${urlMatch[0]}` : ''}\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}`;
         },
       };
     }

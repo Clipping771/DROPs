@@ -882,6 +882,9 @@ class AgentSession {
     if (userBugReport && Array.isArray(this.data.unresolvedIssues) && this.data.unresolvedIssues.length) {
       this.data.unresolvedIssues = [];
     }
+    if (userBugReport && Array.isArray(this.data.verificationChecks) && this.data.verificationChecks.length) {
+      this.data.verificationChecks = this.data.verificationChecks.filter((c) => !c.failure);
+    }
 
     const corr = lessons.fromUserCorrection?.(text);
     if (corr) {
@@ -890,7 +893,11 @@ class AgentSession {
     const mentioned = s.hostedReview ? null : await this.expandMentions(text, signal);
     const userBlocks = [...images, { type: 'text', text }];
     if (continuation && this.data.lastUserGoal?.text) {
-      userBlocks.push({ type: 'text', text: `[DROPs continuation] The user is continuing their latest request: "${this.data.lastUserGoal.text}". Resume this exact work — do not revert to older unrelated plan steps.` });
+      const errNote = this.data.lastInterruptedError?.message ? ` (previous turn stopped with: ${this.data.lastInterruptedError.message})` : '';
+      this.data.lastInterruptedError = null;
+      userBlocks.push({ type: 'text', text: `[DROPs continuation] The user is continuing their latest request: "${this.data.lastUserGoal.text}"${errNote}. Resume this exact work — do not revert to older unrelated plan steps.` });
+    } else if (!continuation) {
+      this.data.lastInterruptedError = null;
     }
     if (userBugReport) {
       userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
@@ -1165,7 +1172,7 @@ class AgentSession {
         try {
           const sections = executionLedgerSections(this.data);
           const inline = inlineConversationContext(this.data.inlineExchanges);
-          const handoff = [Object.values(sections).join('\n\n').slice(0, 8000), inline].filter(Boolean).join('\n\n');
+          const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
           const systemWithState = handoff
             ? `${system}\n\n# Model handoff\nUse the current session state and verify prior results against the workspace before claiming completion.\n<session_state>\n${handoff}\n</session_state>`
             : system;
@@ -1192,13 +1199,27 @@ class AgentSession {
             else if (last?.role !== 'user') msgs.push({ role: 'user', content: [{ type: 'text', text: hint }] });
             continue;
           }
-          if (!err?.partialStream && (run.auto || s.autoFallback) && !run.localFallback && s.ollamaEnabled && providers.providerOf(opts.model) !== 'ollama' && (err?.status === 429 || err?.status === 503 || err?.status === 529)) {
-            run.localFallback = true;
-            opts = { ...opts, model: s.ollamaDefaultModel || 'ollama:muse-glimmer:latest' };
-            compactAt = compactAtFor(opts.model);
-            system = this.systemPrompt(opts.model, text);
-            this.emit('auto-model', { model: opts.model, tier: run.tier ?? 1, reason: `provider fallback after ${err.status}`, escalated: true });
-            continue;
+          if (!err?.partialStream && (run.auto || s.autoFallback) && (err?.status === 429 || err?.status === 503 || err?.status === 529)) {
+            run.triedModels.add(opts.model);
+            const nextCloud = providers.selectFusionModel({
+              phase: 'escalate', tier: Math.max(1, run.tier ?? 1), currentModel: opts.model,
+              triedModels: run.triedModels, category: run.category, settings: s, stats: modelStats,
+            });
+            if (nextCloud && nextCloud !== opts.model && !run.triedModels.has(nextCloud)) {
+              opts = { ...opts, model: nextCloud };
+              compactAt = compactAtFor(opts.model);
+              system = this.systemPrompt(opts.model, text);
+              this.emit('auto-model', { model: opts.model, tier: run.tier ?? 1, reason: `provider fallback after ${err.status}`, escalated: true });
+              continue;
+            }
+            if (!run.localFallback && s.ollamaEnabled && providers.providerOf(opts.model) !== 'ollama') {
+              run.localFallback = true;
+              opts = { ...opts, model: s.ollamaDefaultModel || 'ollama:muse-glimmer:latest' };
+              compactAt = compactAtFor(opts.model);
+              system = this.systemPrompt(opts.model, text);
+              this.emit('auto-model', { model: opts.model, tier: run.tier ?? 1, reason: `local fallback after ${err.status}`, escalated: true });
+              continue;
+            }
           }
           throw err;
         }
@@ -1372,7 +1393,7 @@ class AgentSession {
               } catch { /* ignore */ }
               findings.push(isElectronApp
                 ? `[DROPs UI check] You changed the Electron app UI (${pages}) but have not verified it in the live Electron window. Use the \`app\` tool (action: "launch", then click/read/screenshot) to verify layout, interactive flows, and console errors before finishing.`
-                : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open http://localhost:3000 and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`);
+                : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open the actual localhost URL printed by the dev server (e.g. http://localhost:5173 or http://localhost:3000) and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`);
               this.emit('notice', { message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
               this.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
             }
@@ -1643,7 +1664,9 @@ class AgentSession {
       return { error: runError?.message || null, verification };
     } catch (err) {
       if (!signal?.aborted) {
-        try { this.sealTranscript(`${STOPPED_BY_ERROR} ${String(err?.message || err).split('\n')[0].slice(0, 300)}`); } catch { /* ignore */ }
+        const errLine = String(err?.message || err).split('\n')[0].slice(0, 300);
+        this.data.lastInterruptedError = { message: errLine, at: Date.now() };
+        try { this.sealTranscript(`${STOPPED_BY_ERROR} ${errLine}`); } catch { /* ignore */ }
         try { this.emit('error', { message: err?.message || String(err) }); } catch { /* ignore */ }
         throw err;
       }

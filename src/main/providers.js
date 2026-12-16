@@ -80,7 +80,9 @@ function compatibleAutoModel(settings = {}) {
 function initialTier(prompt) {
   const p = prompt.toLowerCase();
   const hard = /\b(refactor|architecture|redesign|migrat|rewrite|concurren|race condition|deadlock|memory leak|performance|security|across the (code|repo)|entire|whole (project|codebase)|from scratch|build (an?|the) (app|system|service)|implement .{0,40}(system|engine|framework))/.test(p);
-  const trivial = /^(what|why|how|where|which|explain|show|list|find|is|are|does|can)\b/.test(p) && p.length < 220 && !/\b(fix|add|implement|change|write|create|update|refactor)\b/.test(p);
+  const trivial = /^(what|why|how|where|which|explain|show|list|find|is|are|does|can)\b/.test(p)
+    && p.length < 220
+    && !/\b(fix|add|implement|change|write|create|update|refactor|broken|bug|error|fail|crash|reversed|inverted|ulta|kaj|wrong|issue|not working)\b/.test(p);
   if (hard || prompt.length > 1500) return 2;
   if (trivial) return 0;
   return 1;
@@ -218,7 +220,8 @@ function selectFusionModel({ phase = 'work', tier = 1, currentModel = '', triedM
 
   if (phase === 'explore') {
     const scouts = candidates.filter((c) => c.tier <= 1 && (c.passRate === null || c.passRate >= 0.7));
-    const list = scouts.length ? scouts : candidates;
+    const paidScouts = scouts.filter((c) => c.cost > 0);
+    const list = paidScouts.length ? paidScouts : (scouts.length ? scouts : candidates);
     list.sort((a, b) => a.cost - b.cost || a.tier - b.tier);
     return list[0].model;
   }

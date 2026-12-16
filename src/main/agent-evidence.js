@@ -361,6 +361,9 @@ function keepUserFollowUps(previous, todos) {
 function executionLedgerSections(data = {}) {
   const sections = {};
   const add = (name, text) => { sections[name] = text; };
+  if (data.lastUserGoal?.text) {
+    add('latest user goal', `Latest user request (takes priority over older plan items): ${data.lastUserGoal.text}`);
+  }
   if (data.todos?.length) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
@@ -378,7 +381,7 @@ function executionLedgerSections(data = {}) {
     add('implementation decisions', 'Key implementation decisions:\n' + data.decisions.slice(-15).map((d) => `- ${d}`).join('\n'));
   }
   if (data.unresolvedIssues?.length) {
-    add('unresolved issues', 'Unresolved issues:\n' + data.unresolvedIssues.slice(-10).map((u) => `- ${u}`).join('\n'));
+    add('unresolved issues', 'Unresolved issues:\n' + data.unresolvedIssues.slice(-3).map((u) => `- ${u}`).join('\n'));
   }
   const recovered = (data.verificationChecks || []).filter((check) => !check.failure && check.recovered).slice(-5);
   if (recovered.length) add('recovered checks', 'Checks that passed on re-run:\n' + recovered.map((check) =>
@@ -389,7 +392,7 @@ function executionLedgerSections(data = {}) {
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));
   }
-  if (data.plan?.goal) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
+  if (data.plan?.goal && !data.todos?.length) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
   if (Array.isArray(data.gateDecisions) && data.gateDecisions.length) {
     add('gate decisions', 'Cross-model gate decisions:\n' + data.gateDecisions.slice(-2).map((g) =>
       `- worker=${g.workerModel} (${g.workerFamily}), critic=${g.criticModel || 'none'} (${g.criticFamily || 'none'}), mode=${g.mode}, verdict=${g.verdict}`
