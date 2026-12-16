@@ -1,0 +1,5 @@
+{
+  "prompt": "Both vehicle steering and on-foot human controls are reversed when pressing A/Left and D/Right. Fix all controllers and verify both.",
+  "check": "node --test",
+  "category": "diagnosis"
+}
