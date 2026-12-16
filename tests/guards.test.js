@@ -973,14 +973,20 @@ test('architecture fixes: bug prompts avoid tier-0 free downgrade, 429 falls bac
   });
   assert.notEqual(scout, 'openai:muse-ember:free');
 
-  // 3. executionLedgerSections puts latest user goal first and avoids duplicate saved plan when todos exist
+  // 3. executionLedgerSections puts latest user goal first and skips saved plan once completed
   const sections = executionLedgerSections({
     lastUserGoal: { text: 'fix on-foot human controls' },
     todos: [{ id: 't1', content: 'Old parser QA', status: 'pending' }],
     plan: { goal: 'Old parser QA' },
   });
   assert.match(sections['latest user goal'] || '', /fix on-foot human controls/);
-  assert.equal(sections['saved plan'], undefined);
+  assert.match(sections['saved plan'] || '', /Old parser QA/);
+  const completedSections = executionLedgerSections({
+    lastUserGoal: { text: 'fix on-foot human controls' },
+    planCompleted: true,
+    plan: { goal: 'Old parser QA' },
+  });
+  assert.equal(completedSections['saved plan'], undefined);
 
   // 4. Cross-provider 429 fallback switches to another cloud provider even without Ollama
   const { AgentSession } = require('../src/main/agent');
