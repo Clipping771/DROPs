@@ -6441,27 +6441,70 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   72%, 100% { transform: translateX(-9px); }
 }
 .md.response-reveal { animation: reply-text-enter 180ms ease-out; }
-.md .stream-word {
-  display: inline;
-  animation: stream-word-in 240ms cubic-bezier(.22, 1, .36, 1) both;
+.tw-host {
+  position: relative;
 }
-.md.is-streaming > :last-child {
-  animation: stream-block-in 180ms cubic-bezier(.22, 1, .36, 1);
+.tw-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
 }
-@keyframes stream-word-in {
-  from { opacity: 0.08; color: var(--text-3); }
-  to { opacity: 1; color: inherit; }
+.tw-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-2);
+  display: inline-block;
+  animation: tw-dot-bounce 1.2s ease-in-out infinite;
 }
-@keyframes stream-block-in {
-  from { opacity: 0.72; }
-  to { opacity: 1; }
+.tw-dots i:nth-child(2) { animation-delay: 0.16s; }
+.tw-dots i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes tw-dot-bounce {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
+}
+.tw-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--text);
+  border-radius: 1px;
+}
+.tw-cursor.is-typing {
+  opacity: 0.9;
+}
+.tw-cursor.is-idle {
+  animation: tw-cursor-blink 0.9s steps(2, start) infinite;
+}
+@keyframes tw-cursor-blink {
+  0%, 49% { opacity: 0.9; }
+  50%, 100% { opacity: 0; }
+}
+.tw-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--fill-1);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.tw-stop-btn:hover {
+  color: var(--text);
+  background: var(--fill-2);
 }
 @keyframes reply-text-enter {
   from { opacity: .68; }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-typing-mark i, .md.response-reveal, .md .stream-word, .md.is-streaming > :last-child { animation: none; }
+  .chat-typing-mark i, .md.response-reveal, .tw-dots i, .tw-cursor.is-idle { animation: none; }
 }
 
 .chat-screenshot-gallery {

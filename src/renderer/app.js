@@ -530,115 +530,30 @@ function snapWordEnd(text, start, end) {
 // Providers sometimes deliver an entire reply in one chunk. Pace the visible text
 // without delaying tools, saving the answer, or the next turn.
 function paintResponse(v, el, text, final = false) {
-  let paint = responsePaints.get(el);
-  if (!paint) {
-    paint = { text: '', shown: 0, carry: 0, pauseUntil: 0, scheduled: false, final: false, lastTs: 0, plain: true, plainWrap: null, plainHead: null, plainLen: 0, markdownOffset: 0, markdownAnchor: null };
-    responsePaints.set(el, paint);
-  }
-  if (text !== paint.text) {
-    const append = text.startsWith(paint.text);
-    if (!append) {
-      paint.shown = 0;
-      paint.carry = 0;
-      paint.pauseUntil = 0;
-      paint.plainWrap = null;
-      paint.plainHead = null;
-      paint.plainLen = 0;
-      paint.markdownOffset = 0;
-      paint.markdownAnchor = null;
-    }
-    if (!append || paint.plain) {
-      paint.plain = plainResponse.test(append ? text.slice(paint.text.length) : text)
-        && !/^(?: {4,}| {0,3}\d{1,9}[.)] )/.test(text);
-    }
-    paint.text = text;
-  }
-  paint.final = final;
-  if (paint.scheduled) return;
-
-  const scheduleFrame = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
-  const draw = (now = performance.now()) => {
-    if (responsePaints.get(el) !== paint || !el.isConnected) return;
-    const skipMotion = reducedChatMotion.matches || v.el.hidden || document.hidden;
-    const remaining = paint.text.length - paint.shown;
-    const dt = paint.lastTs ? Math.min(0.05, Math.max(0.004, (now - paint.lastTs) / 1000)) : 0.016;
-    paint.lastTs = now;
-    if (!skipMotion && paint.pauseUntil && now < paint.pauseUntil && remaining < 240) {
-      paint.scheduled = true;
-      scheduleFrame(draw);
-      return;
-    }
-    paint.pauseUntil = 0;
-    const charsPerSec = Math.min(72, (paint.final ? 42 : 34) + remaining * 0.04);
-    const start = paint.shown;
-    if (skipMotion) {
-      paint.shown = paint.text.length;
-      paint.carry = 0;
-    } else {
-      paint.carry += charsPerSec * dt;
-      if (paint.carry < 1) {
-        paint.scheduled = true;
-        scheduleFrame(draw);
-        return;
-      }
-      const budget = Math.floor(paint.carry);
-      const rawEnd = Math.min(paint.text.length, start + budget);
-      if (!paint.shown && rawEnd > 0) el.classList.add('response-reveal');
-      paint.shown = snapWordEnd(paint.text, start, rawEnd);
-      const revealed = paint.text.slice(start, paint.shown);
-      // Deduct the ACTUAL characters revealed (including word-snap overshoot) so speed stays exact.
-      paint.carry = Math.max(-18, paint.carry - revealed.length);
-      if (paint.text.length - paint.shown < 240) {
-        if (/\n\s*$/.test(revealed)) paint.pauseUntil = now + 85;
-        else if (/[.।?!]\s+$/.test(revealed)) paint.pauseUntil = now + 65;
-      }
-    }
-    const complete = paint.shown === paint.text.length;
-    const finished = complete && paint.final;
-    if (paint.plain && !finished && !skipMotion) {
-      if (!paint.plainWrap || start !== paint.plainLen) {
-        paint.plainWrap = h('p');
-        paint.plainHead = document.createTextNode(paint.text.slice(0, start));
-        paint.plainWrap.appendChild(paint.plainHead);
-        el.replaceChildren(paint.plainWrap);
-      }
-      const chunk = paint.text.slice(start, paint.shown);
-      if (chunk) {
-        const sp = document.createElement('span');
-        sp.className = 'stream-word';
-        sp.textContent = chunk;
-        paint.plainWrap.appendChild(sp);
-      }
-      paint.plainLen = paint.shown;
-      // Fold settled word spans into the leading TextNode to keep DOM size tiny.
-      while (paint.plainWrap.childElementCount > 40) {
-        const oldest = paint.plainWrap.firstElementChild;
-        if (!oldest) break;
-        paint.plainHead.appendData(oldest.textContent || '');
-        oldest.remove();
-      }
-    } else {
-      paint.plainWrap = null;
-      paint.plainHead = null;
-      paint.plainLen = 0;
-      if (finished) renderMd(el, paint.text, true, v.data.projectDir);
-      else renderDraftMarkdown(el, paint);
-    }
+  const twApi = typeof window !== 'undefined' ? window.DROPsTypewriter : null;
+  if (!twApi?.TypewriterMessage) {
+    renderMd(el, text, final, v.data.projectDir);
+    if (final) el.classList.remove('is-streaming');
     autoScroll(v);
-    if (finished) {
-      el.classList.remove('is-streaming');
-      responsePaints.delete(el);
-    }
-    paint.scheduled = !complete;
-    if (complete) paint.lastTs = 0;
-    else scheduleFrame(draw);
-  };
-  if (reducedChatMotion.matches) {
-    draw();
-  } else {
-    paint.scheduled = true;
-    scheduleFrame(draw);
+    return;
   }
+  let tw = responsePaints.get(el);
+  if (!tw) {
+    tw = new twApi.TypewriterMessage({
+      el,
+      renderSanitized: (target, mdText) => renderMd(target, mdText, false, v.data.projectDir),
+      isReducedMotion: () => reducedChatMotion.matches || v.el.hidden || document.hidden,
+      onProgress: () => autoScroll(v),
+      onComplete: (fullText) => {
+        renderMd(el, fullText, true, v.data.projectDir);
+        el.classList.remove('is-streaming');
+        responsePaints.delete(el);
+        autoScroll(v);
+      },
+    });
+    responsePaints.set(el, tw);
+  }
+  tw.pushText(text, final);
 }
 
 const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
@@ -1974,6 +1889,7 @@ function onEvent(ev) {
         rec.el = h('div', `md is-streaming ${activity ? 'step-note' : 'chat-answer'}`);
         v.turnAnswerElements?.push(rec.el);
         (activity || g).appendChild(rec.el);
+        paintResponse(v, rec.el, '', false);
         setWorking(v, true, 'Writing');
       }
       else if (ev.blockType === 'thinking') { rec.el = thinkingEl('', true); rec.started = Date.now(); stepsHost(g).appendChild(rec.el); setWorking(v, true, 'Thinking'); }
@@ -2500,8 +2416,8 @@ function onEvent(ev) {
       setWorking(v, false);
       for (const el of v.el.querySelectorAll('.md.is-streaming')) {
         if (el.closest('.inline-reply')) continue;
-        const paint = responsePaints.get(el);
-        if (!paint?.final) paintResponse(v, el, paint?.text || '', true);
+        const tw = responsePaints.get(el);
+        if (tw && !tw.streamEnded) paintResponse(v, el, tw.buffer || '', true);
       }
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
       renderTaskCard(v);
