@@ -635,13 +635,13 @@ class AgentSession {
         for (const b of m.content) if (b.type === 'tool_use' && b.name) usedTools.add(b.name);
       }
     }
-    const omitInCompact = new Set([
-      'computer', 'app', 'generate_image', 'mark_chapter', 'schedule', 'swarm', 'run_workflow',
-      'multi_edit', 'apply_patch', 'code_search', 'lsp_query', 'find_breaking_changes', 'generate_wiki', 'verify_build', 'install_bit',
+    const LITE_CORE_TOOLS = new Set([
+      'read_file', 'write_file', 'edit_file', 'delete_file', 'list_dir', 'grep', 'glob',
+      'shell', 'start_process', 'process_output', 'stop_process', 'browser', 'todo_write',
     ]);
     let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
     if (compactMode) {
-      defs = defs.filter((d) => !omitInCompact.has(d.name) || usedTools.has(d.name));
+      defs = defs.filter((d) => LITE_CORE_TOOLS.has(d.name) || usedTools.has(d.name));
     }
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
     if (usedTools.has('powershell')) {

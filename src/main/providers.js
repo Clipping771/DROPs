@@ -242,15 +242,17 @@ function selectFusionModel({ phase = 'work', tier = 1, currentModel = '', triedM
   }
 
   // phase === 'work'
+  const paidCandidates = candidates.filter((c) => c.cost > 0);
+  const workSource = (tier >= 1 && paidCandidates.length) ? paidCandidates : candidates;
   const minWorkTier = tier >= 2 ? 2 : Math.min(1, tier);
-  const reliable = candidates.filter((c) => c.tier >= minWorkTier && c.passRate !== null && c.passRate >= 0.8);
+  const reliable = workSource.filter((c) => c.tier >= minWorkTier && c.passRate !== null && c.passRate >= 0.8);
   if (reliable.length) {
     reliable.sort((a, b) => (tier >= 2 ? (b.tier - a.tier || (b.hist ?? 0) - (a.hist ?? 0) || a.cost - b.cost) : (a.cost - b.cost || (b.hist ?? 0) - (a.hist ?? 0))));
     return reliable[0].model;
   }
-  const atTier = candidates.filter((c) => c.tier === tier);
-  const workPool = atTier.length ? atTier : candidates.filter((c) => c.tier >= 1);
-  const finalPool = workPool.length ? workPool : candidates;
+  const atTier = workSource.filter((c) => c.tier === tier);
+  const workPool = atTier.length ? atTier : workSource.filter((c) => c.tier >= 1);
+  const finalPool = workPool.length ? workPool : workSource;
   finalPool.sort((a, b) => {
     if (a.hist !== null && b.hist !== null && Math.abs(b.hist - a.hist) > 5) return b.hist - a.hist;
     return tier >= 1 ? (b.tier - a.tier || a.cost - b.cost) : (a.cost - b.cost || b.tier - a.tier);
