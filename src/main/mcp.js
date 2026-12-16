@@ -244,13 +244,14 @@ class McpManager {
       client.onclose = () => {
         if (this.servers.get(name) !== entry) return;
         Object.assign(entry, { client: null, status: 'error', error: 'MCP connection closed.', tools: [], definitions: undefined });
-        const attempt = entry.reconnectAttempts || 0;
+        this._reconnectAttempts ||= new Map();
+        const attempt = this._reconnectAttempts.get(name) || 0;
         if (!entry.closing && attempt < 3) {
-          entry.reconnectAttempts = attempt + 1;
+          this._reconnectAttempts.set(name, attempt + 1);
           const delay = 1500 * (2 ** attempt);
           const timer = setTimeout(() => {
             if (this.servers.get(name) !== entry || entry.closing) return;
-            this.connectOne(name, cfg, allowLocal).catch(() => {});
+            this.connect(name, cfg, allowLocal).catch(() => {});
           }, delay);
           timer.unref?.();
         }
