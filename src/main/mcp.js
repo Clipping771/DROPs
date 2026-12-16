@@ -215,7 +215,7 @@ async function ssrfSafeFetch(input, init = {}, localOrigin = undefined) {
 }
 
 class McpManager {
-  constructor() { this.servers = new Map(); }
+  constructor() { this.servers = new Map(); this._reconnectAttempts = new Map(); }
 
   // configs: { name: { command, args, env, cwd } | { url, headers, transport: 'http'|'sse' }, ... }
   async sync(configs = {}, localServers = new Set()) {
