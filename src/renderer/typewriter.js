@@ -1,21 +1,44 @@
-/* Reusable human-paced typewriter & streaming buffer for DROPs chat replies. */
+/* Reusable human-paced, grapheme-safe typewriter & streaming buffer for DROPs chat replies. */
 (function (rootScope) {
   'use strict';
 
   // All typewriter timing constants in one place for easy tuning.
   const TYPEWRITER_CONFIG = {
-    baseDelayMinMs: 25,
-    baseDelayMaxMs: 70,
-    spaceFactor: 0.45,
-    commaPauseMs: 200,
-    sentencePauseMs: 400,
-    codeLineDelayMs: 32,
+    baseDelayMinMs: 14,
+    baseDelayMaxMs: 34,
+    spaceFactor: 0.6,
+    commaPauseMs: 140,
+    sentencePauseMs: 260,
+    codeCharDelayMs: 3,
+    rebuildMinMs: 80,
     adaptiveBufferLow: 100,
     adaptiveBufferHigh: 900,
     adaptiveMinFactor: 0.14,
     streamEndFactor: 0.35,
     maxFrameDtMs: 120,
   };
+
+  const GRAPHEME_SEG = typeof Intl !== 'undefined' && Intl.Segmenter
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+  const INLINE_TAGS = /^(STRONG|EM|B|I|A|CODE|SPAN|DEL|S|U|MARK)$/;
+
+  /** End offset of every grapheme, so Bangla conjuncts and emoji are never split. */
+  function graphemeEnds(str) {
+    const ends = [];
+    if (GRAPHEME_SEG) {
+      for (const { index, segment } of GRAPHEME_SEG.segment(str)) {
+        ends.push(index + segment.length);
+      }
+    } else {
+      let i = 0;
+      for (const ch of str) {
+        i += ch.length;
+        ends.push(i);
+      }
+    }
+    return ends;
+  }
 
   /**
    * Compute per-character delay in ms with human rhythm, punctuation pauses,
@@ -54,8 +77,8 @@
    * Prepare a markdown-safe slice up to `revealLen` so raw half-typed syntax
    * (like `**bo`, `` `co ``, or `[lin`) never flashes on screen.
    */
-  function safeMarkdownSlice(rawText, revealLen) {
-    if (revealLen >= rawText.length) return rawText;
+  function safeMarkdownSlice(rawText, revealLen, force = false) {
+    if (!force && revealLen >= rawText.length) return rawText;
     let slice = rawText.slice(0, revealLen);
 
     // If inside an unclosed fenced code block, keep the block valid by closing the fence.
@@ -94,8 +117,8 @@
 
   /**
    * Reusable controller for a single animating bot message.
-   * Parses markdown -> sanitized HTML via caller's `renderSanitized`, places a
-   * solid/blinking cursor, shows pre-token dots, and cleans up on unmount.
+   * Parses markdown -> sanitized HTML at most every `rebuildMinMs`, then reveals
+   * text nodes grapheme-by-grapheme so only the frontier text node mutates per frame.
    */
   class TypewriterMessage {
     constructor(opts) {
@@ -111,12 +134,18 @@
       this.streamEnded = false;
       this.completed = false;
       this.destroyed = false;
+      this.finalized = false;
 
       this.rafId = 0;
       this.lastTs = 0;
       this.accMs = 0;
       this.nextCharDelay = this.cfg.baseDelayMinMs;
-      this.lastParsedLen = -1;
+
+      this.nodes = [];
+      this.total = 0;
+      this.front = 0;
+      this.dirty = false;
+      this.lastBuild = 0;
 
       // Accessible live region updated once on completion (animating body is aria-hidden).
       this.liveRegion = null;
@@ -173,12 +202,9 @@
     }
 
     pushText(fullText, streamEnded = false) {
-      if (this.destroyed) return;
+      if (this.destroyed || this.finalized) return;
       const next = String(fullText || '');
-      if (!next.startsWith(this.buffer)) {
-        this.shown = 0;
-        this.lastParsedLen = -1;
-      }
+      if (!next.startsWith(this.buffer)) this.shown = 0;
       this.buffer = next;
       if (streamEnded) this.streamEnded = true;
 
@@ -186,23 +212,21 @@
         this.completeNow();
         return;
       }
-      if (this.completed && next.length > this.shown) {
-        // User skipped animation earlier via Stop/click; keep showing new chunks immediately.
-        this.shown = next.length;
-        this._paintSanitized(next, true);
+      if (this.completed) {
+        // User pressed Stop: show new chunks instantly.
+        this._paintSanitized(next, false);
         if (this.streamEnded) this._finalize();
         return;
       }
-      if (!this.rafId && !this.completed) {
-        this._schedule();
-      }
+      this.dirty = true;
+      if (!this.rafId) this._schedule();
     }
 
     completeNow() {
       if (this.destroyed) return;
       this._cancelLoop();
       this.completed = true;
-      this.shown = this.buffer.length;
+      this.dirty = false;
       if (this.dotsEl) this.dotsEl.hidden = true;
       this._paintSanitized(this.buffer, false);
       if (this.streamEnded) {
@@ -216,9 +240,11 @@
     }
 
     _finalize() {
+      if (this.finalized) return;
+      this.finalized = true;
       this._cancelLoop();
       this.completed = true;
-      this.shown = this.buffer.length;
+      this.dirty = false;
       if (this.dotsEl) this.dotsEl.hidden = true;
       if (this.stopBtn) this.stopBtn.remove();
       this.cursorEl?.remove();
@@ -232,6 +258,7 @@
 
     _paintSanitized(markdownText, withCursor) {
       if (!this.bodyEl) return;
+      this.cursorEl?.remove();
       this.renderSanitized(this.bodyEl, markdownText);
       if (withCursor && this.cursorEl) {
         const lastBlock = this.bodyEl.lastElementChild;
@@ -243,76 +270,148 @@
       }
     }
 
+    // Parse + sanitize ONCE per rebuild, then collect text nodes for grapheme reveal.
+    _build() {
+      this.dirty = false;
+      this.lastBuild = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!this.bodyEl) return;
+      this.cursorEl?.remove();
+      const src = this.streamEnded
+        ? this.buffer
+        : safeMarkdownSlice(this.buffer, this.buffer.length, true);
+      this.renderSanitized(this.bodyEl, src);
+
+      if (typeof document !== 'undefined' && typeof NodeFilter !== 'undefined') {
+        const walker = document.createTreeWalker(this.bodyEl, NodeFilter.SHOW_TEXT);
+        const found = [];
+        for (let n; (n = walker.nextNode()); ) {
+          if (n.parentElement?.closest?.('button')) continue;
+          if (n.data.trim()) found.push(n);
+        }
+
+        this.nodes = [];
+        this.total = 0;
+        this.front = 0;
+        for (const node of found) {
+          const full = node.data;
+          const ends = graphemeEnds(full);
+          const p = node.parentElement;
+          this.nodes.push({
+            node, full, ends, count: 0, start: this.total,
+            code: !!p?.closest?.('pre'),
+            blockStart: !node.previousSibling && !!p && !INLINE_TAGS.test(p.tagName),
+          });
+          this.total += ends.length;
+          node.data = '';
+        }
+      } else {
+        const ends = graphemeEnds(src);
+        this.nodes = src ? [{ node: { data: '' }, full: src, ends, count: 0, start: 0, code: false, blockStart: true }] : [];
+        this.total = ends.length;
+        this.front = 0;
+      }
+
+      this.shown = Math.min(this.shown, this.total);
+      this._setShown(this.shown);
+      if (this.dotsEl && this.buffer.length > 0) this.dotsEl.hidden = true;
+    }
+
+    // Reveal first k graphemes: only the frontier text node changes per frame.
+    _setShown(k) {
+      this.shown = k;
+      const nodes = this.nodes;
+      for (let i = this.front; i < nodes.length; i++) {
+        const n = nodes[i];
+        const c = Math.max(0, Math.min(n.ends.length, k - n.start));
+        if (c !== n.count) {
+          n.count = c;
+          n.node.data = c ? n.full.slice(0, n.ends[c - 1]) : '';
+        }
+        if (c < n.ends.length) {
+          this.front = i;
+          this._placeCursor(n.node);
+          return;
+        }
+      }
+      this.front = Math.max(0, nodes.length - 1);
+      this._placeCursor(nodes.length ? nodes[nodes.length - 1].node : null);
+    }
+
+    _placeCursor(node) {
+      const c = this.cursorEl;
+      if (!c || !this.bodyEl) return;
+      if (!node || !node.parentNode) {
+        this.bodyEl.appendChild(c);
+        return;
+      }
+      if (node.nextSibling !== c) node.parentNode.insertBefore(c, node.nextSibling);
+    }
+
+    _charAt(k) {
+      let i = this.front;
+      while (i < this.nodes.length - 1 && k >= this.nodes[i].start + this.nodes[i].ends.length) i++;
+      const n = this.nodes[i];
+      const j = k - n.start;
+      const ch = n.full.slice(j ? n.ends[j - 1] : 0, n.ends[j]);
+      const prev = j ? n.full.slice(j > 1 ? n.ends[j - 2] : 0, n.ends[j - 1]) : (n.blockStart ? '\n' : '');
+      return { ch, prev, code: n.code };
+    }
+
     _schedule() {
+      const cfg = this.cfg;
       const sched = typeof requestAnimationFrame === 'function'
         ? requestAnimationFrame
-        : (fn) => setTimeout(() => fn(Date.now()), 16);
+        : (fn) => setTimeout(() => fn(typeof performance !== 'undefined' ? performance.now() : Date.now()), 16);
       this.lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const tick = (now) => {
         this.rafId = 0;
         if (this.destroyed || this.completed) return;
-        const dt = Math.min(this.cfg.maxFrameDtMs, Math.max(0, now - this.lastTs));
+        const dt = Math.min(cfg.maxFrameDtMs, Math.max(0, now - this.lastTs));
         this.lastTs = now;
 
-        const remaining = this.buffer.length - this.shown;
+        let remaining = this.total - this.shown;
+        if (this.dirty && (remaining < 8 || now - this.lastBuild >= cfg.rebuildMinMs)) {
+          this._build();
+          remaining = this.total - this.shown;
+        }
+
         if (remaining <= 0) {
-          if (this.streamEnded) {
+          if (this.streamEnded && !this.dirty) {
             this._finalize();
             return;
           }
           // Idle waiting for next stream chunk -> blinking cursor.
-          if (this.cursorEl) {
-            this.cursorEl.classList.remove('is-typing');
-            this.cursorEl.classList.add('is-idle');
-          }
-          this._schedule();
+          this.cursorEl?.classList.remove('is-typing');
+          this.cursorEl?.classList.add('is-idle');
+          this.rafId = sched(tick);
           return;
         }
 
-        if (this.dotsEl && !this.dotsEl.hidden && this.buffer.length > 0) {
-          this.dotsEl.hidden = true;
-        }
-        if (this.cursorEl) {
-          this.cursorEl.classList.add('is-typing');
-          this.cursorEl.classList.remove('is-idle');
-        }
+        this.cursorEl?.classList.add('is-typing');
+        this.cursorEl?.classList.remove('is-idle');
 
         this.accMs += dt;
-        let advanced = false;
-        while (this.shown < this.buffer.length && this.accMs >= this.nextCharDelay) {
+        let k = this.shown;
+        let moved = false;
+        while (k < this.total && this.accMs >= this.nextCharDelay) {
           this.accMs -= this.nextCharDelay;
-          if (isInsideCodeFence(this.buffer, this.shown)) {
-            // Code blocks reveal line-by-line at fast speed so long code never drags.
-            const nl = this.buffer.indexOf('\n', this.shown);
-            this.shown = nl >= 0 ? nl + 1 : this.buffer.length;
-            this.nextCharDelay = this.cfg.codeLineDelayMs;
-          } else {
-            const prev = this.shown > 0 ? this.buffer[this.shown - 1] : '';
-            const ch = this.buffer[this.shown];
-            this.shown++;
-            this.nextCharDelay = computeCharDelayMs(prev, ch, this.buffer.length - this.shown, this.streamEnded, this.cfg);
-          }
-          advanced = true;
+          const { ch, prev, code } = this._charAt(k);
+          k++;
+          this.nextCharDelay = code
+            ? cfg.codeCharDelayMs
+            : computeCharDelayMs(prev, ch, this.total - k, this.streamEnded, cfg);
+          moved = true;
+        }
+        if (moved) {
+          this._setShown(k);
+          this.onProgress();
         }
 
-        if (advanced) {
-          // Re-parse markdown only at safe boundaries (word/line end or buffer end) to avoid jank.
-          const atBoundary = this.shown >= this.buffer.length || /[\s.,!?;:)\]]/.test(this.buffer[this.shown - 1] || '');
-          if (atBoundary || this.lastParsedLen < 0) {
-            const safe = safeMarkdownSlice(this.buffer, this.shown);
-            if (safe.length !== this.lastParsedLen) {
-              this.lastParsedLen = safe.length;
-              this._paintSanitized(safe, true);
-              this.onProgress();
-            }
-          }
-        }
-
-        if (this.shown >= this.buffer.length && this.streamEnded) {
+        if (this.shown >= this.total && this.streamEnded && !this.dirty) {
           this._finalize();
           return;
         }
-        this._schedule();
+        this.rafId = sched(tick);
       };
       this.rafId = sched(tick);
     }
@@ -333,6 +432,7 @@
 
   const exported = {
     TYPEWRITER_CONFIG,
+    graphemeEnds,
     computeCharDelayMs,
     isInsideCodeFence,
     safeMarkdownSlice,

@@ -4,18 +4,21 @@ const assert = require('node:assert/strict');
 
 const {
   TYPEWRITER_CONFIG,
+  graphemeEnds,
   computeCharDelayMs,
   safeMarkdownSlice,
   TypewriterMessage,
 } = require('../src/renderer/typewriter');
 
 test('TYPEWRITER_CONFIG and computeCharDelayMs enforce human rhythm, pauses, and adaptive speed', () => {
-  assert.equal(TYPEWRITER_CONFIG.baseDelayMinMs, 25);
-  assert.equal(TYPEWRITER_CONFIG.baseDelayMaxMs, 70);
-  assert.equal(TYPEWRITER_CONFIG.commaPauseMs, 200);
-  assert.equal(TYPEWRITER_CONFIG.sentencePauseMs, 400);
+  assert.equal(TYPEWRITER_CONFIG.baseDelayMinMs, 14);
+  assert.equal(TYPEWRITER_CONFIG.baseDelayMaxMs, 34);
+  assert.equal(TYPEWRITER_CONFIG.commaPauseMs, 140);
+  assert.equal(TYPEWRITER_CONFIG.sentencePauseMs, 260);
+  assert.equal(TYPEWRITER_CONFIG.codeCharDelayMs, 3);
+  assert.equal(TYPEWRITER_CONFIG.rebuildMinMs, 80);
 
-  const midRand = () => 0.5; // 47.5ms base
+  const midRand = () => 0.5; // 24ms base
   const normal = computeCharDelayMs('a', 'b', 10, false, TYPEWRITER_CONFIG, midRand);
   const space = computeCharDelayMs('a', ' ', 10, false, TYPEWRITER_CONFIG, midRand);
   const comma = computeCharDelayMs(',', ' ', 10, false, TYPEWRITER_CONFIG, midRand);
@@ -23,9 +26,9 @@ test('TYPEWRITER_CONFIG and computeCharDelayMs enforce human rhythm, pauses, and
   const newline = computeCharDelayMs('\n', 'a', 10, false, TYPEWRITER_CONFIG, midRand);
 
   assert.ok(space < normal, 'spaces should be faster than letters');
-  assert.ok(comma >= 200 && comma < period, 'comma pause should add ~200ms');
-  assert.ok(period >= 400, 'sentence punctuation pause should add ~400ms');
-  assert.ok(newline >= 400, 'newline pause should add ~400ms');
+  assert.ok(comma >= 140 && comma < period, 'comma pause should add ~140ms');
+  assert.ok(period >= 260, 'sentence punctuation pause should add ~260ms');
+  assert.ok(newline >= 260, 'newline pause should add ~260ms');
 
   const buffered = computeCharDelayMs('a', 'b', 800, false, TYPEWRITER_CONFIG, midRand);
   const ended = computeCharDelayMs('a', 'b', 800, true, TYPEWRITER_CONFIG, midRand);
@@ -43,6 +46,15 @@ test('safeMarkdownSlice prevents raw half-typed syntax from flashing on screen',
   const midCode = safeMarkdownSlice(codeText, 24);
   assert.ok(midCode.startsWith('Intro\n```js\nconst x = 1;'));
   assert.ok(midCode.endsWith('\n```'), 'unclosed fenced code block should be closed for safe parsing');
+  assert.equal(safeMarkdownSlice('Hello **bo', 10, true), 'Hello ');
+
+  // Grapheme segmentation keeps Bangla conjuncts & vowel signs intact
+  const bangla = 'ক্ষ কি কো';
+  const ends = graphemeEnds(bangla);
+  assert.equal(ends.length, 5); // 'ক্ষ', ' ', 'কি', ' ', 'কো'
+  assert.equal(bangla.slice(0, ends[0]), 'ক্ষ');
+  assert.equal(bangla.slice(ends[1], ends[2]), 'কি');
+  assert.equal(bangla.slice(ends[3], ends[4]), 'কো');
 });
 
 test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and accessibility', () => {
