@@ -716,9 +716,12 @@ function createBitController(ctx) {
       return res;
     } catch (e) { return { ok: false, error: e.message }; }
   });
-  handle('bit:resume', (root) => {
+  handle('bit:resume', async (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
+      if (!await confirmNative('Resume Bit (remove .bit/KILL)?', p, 'Resume Bit')) {
+        return { ok: false, error: 'Resuming Bit was not approved.' };
+      }
       const killFile = path.join(p, '.bit', 'KILL');
       if (fs.existsSync(killFile)) fs.unlinkSync(killFile);
       pollBitWatch();
@@ -853,6 +856,9 @@ function createBitController(ctx) {
   handle('bit:install', async (root, opts = {}) => {
     try {
       const p = projectRoot(root || getCurrentProject());
+      if (!await confirmNative('Install Bit into this project?', p, 'Install Bit')) {
+        return { ok: false, error: 'Bit installation was not approved.' };
+      }
       const res = require('../bit/installer').installBitIntoProject(p, { approved: true, ...(opts || {}) });
       if (getCurrentProject() === p) startBitWatch(p, true);
       const monitor = await startBitWorker(p);

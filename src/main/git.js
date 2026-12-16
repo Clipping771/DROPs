@@ -5,7 +5,16 @@ const path = require('path');
 
 function runGit(root, args, { maxBuffer, timeout, input = undefined, signal = undefined, env = {}, encoding = 'utf8' }) {
   const shell = require('./shell');
-  const gitArgs = ['-C', root, '-c', 'core.quotepath=false', ...args];
+  const nullHooks = shell.IS_WIN ? 'NUL' : '/dev/null';
+  const gitArgs = [
+    '-C', root,
+    '-c', 'core.quotepath=false',
+    '-c', `core.hooksPath=${nullHooks}`,
+    '-c', 'core.fsmonitor=false',
+    '-c', 'core.pager=cat',
+    '-c', 'protocol.ext.allow=never',
+    ...args,
+  ];
   const options = { windowsHide: true, env: shell.scrubEnv(env), signal };
   if (shell.IS_WIN) return new Promise((resolve, reject) => {
     const child = shell.withCapturedStdio((stdio) => spawn('git', gitArgs, { ...options, stdio }));
@@ -128,8 +137,8 @@ async function fileVersions(root, rel) {
 
 async function diffText(root, limit = 60000) {
   let d = '';
-  try { d = await git(root, ['diff', 'HEAD', '--stat', '--patch', '--no-color']); } catch {
-    try { d = await git(root, ['diff', '--cached', '--patch', '--no-color']); } catch { d = ''; }
+  try { d = await git(root, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat', '--patch', '--no-color']); } catch {
+    try { d = await git(root, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--patch', '--no-color']); } catch { d = ''; }
   }
   const st = await status(root);
   const untracked = (st.files || []).filter((f) => f.status === 'untracked').map((f) => f.path);

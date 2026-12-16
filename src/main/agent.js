@@ -2947,12 +2947,15 @@ class AgentSession {
 
   // ---------- skills ----------
   skills() {
-    try { return require('./commands').listSkills(this.data.projectDir, require('path').join(require('./brand').appDataDir(), 'skills')); } catch { return []; }
+    try {
+      const trustedHashes = this.settings?.()?.trustedSkillHashes;
+      return require('./commands').listSkills(this.data.projectDir, require('path').join(require('./brand').appDataDir(), 'skills'), { trustedHashes });
+    } catch { return []; }
   }
   skillsSection() {
-    const list = this.skills();
+    const list = this.skills().filter((k) => k.trusted !== false);
     if (!list.length) return '';
-    return `# Skills\nInstructions written by the user for kinds of tasks. When a task matches a skill's description, load it with the \`skill\` tool first and follow it.\n${list.slice(0, 60).map((k) => `- ${k.name}: ${k.description}`).join('\n')}`;
+    return `# Skills\nTask instructions from trusted user or project skills. When a task matches a skill's description, load it with the \`skill\` tool first.\n${list.slice(0, 60).map((k) => `- ${k.name}: ${k.description}`).join('\n')}`;
   }
   runSkill(u, meta) {
     const name = String(u.input.name || '').trim().toLowerCase().replace(/^\//, '');
@@ -2962,6 +2965,9 @@ class AgentSession {
     const list = this.skills();
     const sk = list.find((k) => k.name === name);
     if (!sk) return done(`No skill named "${name}". Skills: ${list.map((k) => k.name).join(', ') || 'none'}.`, false);
+    if (sk.trusted === false) {
+      return done(`Project skill "${name}" is untrusted or modified since it was trusted. Approve it in Skills settings before running it.`, false);
+    }
     if (u.input.file) {
       try { return done(require('./commands').readSkillFile(sk, u.input.file), true); } catch (e) { return done(`Could not read ${u.input.file}: ${e.message}`, false); }
     }
@@ -3448,7 +3454,10 @@ class AgentSession {
     const signal = leadCtx.signal;
     const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     step('mode: edit');
-    const NO_WORKER = new Set(['task', 'ask_user', 'todo_write', 'run_workflow', 'swarm', 'read_tool_output']);
+    const NO_WORKER = new Set([
+      'task', 'ask_user', 'todo_write', 'run_workflow', 'swarm', 'read_tool_output',
+      ...(u.input.parallel ? ['shell', 'start_process'] : []),
+    ]);
     const system = `${this.systemPrompt(opts.model, prompt, planContext)}\n\n# You are an edit sub-agent\nA lead agent gave you the latest brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Any earlier DROPs plan records describe accepted work. Do exactly the latest part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
     const taskContext = planContext ? prefetchMentionedFiles(this.data.projectDir, prompt) : '';
     const messages = [...(planContext?.history || []), { role: 'user', content: [{ type: 'text', text: [prompt, taskContext].filter(Boolean).join('\n\n') }] }];

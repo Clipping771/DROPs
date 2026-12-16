@@ -79,7 +79,10 @@ function docker(args, timeout = 120000) {
   });
 }
 class Sandbox {
-  constructor(root, { image = 'node:22-bookworm', network = true } = {}) {
+  constructor(root, { image = 'node:22-bookworm', network = false } = {}) {
+    if (!require('./mcp-sandbox').validSandboxImage(image)) {
+      throw new Error(`Invalid sandbox image "${image}".`);
+    }
     this.root = root; this.image = image; this.network = network;
     this.name = 'drops-' + crypto.createHash('sha1').update(`${root.toLowerCase()}:${image}`).digest('hex').slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
     this.ready = null;
@@ -102,8 +105,8 @@ class Sandbox {
       else if (st.ok && st.out.trim() === 'true') { await seedGolden(); await this.readPorts(); return true; }
       else if (st.ok) { const s = await docker(['start', this.name]); if (s.ok) { await seedGolden(); await this.readPorts(); return true; } await docker(['rm', '-f', this.name]); }
       const args = ['run', '-d', '--name', this.name, '-v', `${this.root}:/workspace`, '-w', '/workspace', '--label', 'drops.sandbox=1',
-        // Resource limits so runaway code cannot freeze the machine (DROPS_SANDBOX_MEMORY / _CPUS / _PIDS).
-        '--label', 'drops.limits=1', ...sandboxLimitArgs()];
+        // Resource limits + kernel hardening so runaway/hostile code cannot escalate privileges.
+        '--label', 'drops.limits=1', '--cap-drop=ALL', '--security-opt=no-new-privileges', ...sandboxLimitArgs()];
       if (fs.existsSync(path.join(this.root, 'package.json')) && !fs.existsSync(path.join(this.root, 'node_modules'))) args.push('-v', '/workspace/node_modules', '-v', '/workspace/.next');
       if (!this.network) args.push('--network', 'none');
       // Common dev-server ports, published on random free ports of this machine (localhost only), so

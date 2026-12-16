@@ -24,7 +24,7 @@ function buildFallbackPrDraft({ status, readiness, commits, base }, git) {
   };
 }
 
-function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell }) {
+function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell, confirmNative = null }) {
   handle('git:status', (root) => { try { return git.status(projectRoot(root)); } catch (e) { return { isRepo: false, error: e.message }; } });
   handle('git:versions', (root, rel) => { const r = projectRoot(root); resolveInRoot(r, rel); return git.fileVersions(r, rel); });
   handle('git:log', (root) => { try { return git.log(projectRoot(root)); } catch { return []; } });
@@ -49,7 +49,11 @@ function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, re
     } catch (e) { return { error: providers.friendlyError(e, useModel).message }; }
   });
   handle('git:push', async (root) => {
-    try { return await git.push(projectRoot(root)); }
+    const r = projectRoot(root);
+    if (confirmNative && !await confirmNative('Push commits to remote repository?', r, 'Push')) {
+      return { error: 'Git push was not approved.' };
+    }
+    try { return await git.push(r); }
     catch (e) { return { error: (e.stderr || e.message).trim().slice(0, 500) }; }
   });
   handle('git:setIdentity', async (root, { name = '', email = '' } = {}) => {
@@ -67,6 +71,9 @@ function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, re
     const r = projectRoot(root);
     const u = String(url || '').trim();
     if (!/^https:\/\/\S+$|^git@[\w.-]+:\S+$/.test(u)) return { error: 'Enter a valid https:// or git@ repository URL.' };
+    if (confirmNative && !await confirmNative('Set Git remote "origin"?', `${r}\n${u}`, 'Set Remote')) {
+      return { error: 'Setting remote was not approved.' };
+    }
     try {
       const existing = (await git.git(r, ['remote'])).split(/\r?\n/).filter(Boolean);
       await git.git(r, ['remote', existing.includes('origin') ? 'set-url' : 'add', 'origin', u]);
@@ -125,6 +132,9 @@ function registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, re
   handle('git:oneClickPr', async (root, opts = {}) => {
     try {
       const r = projectRoot(root);
+      if (confirmNative && !await confirmNative('Create and push GitHub Pull Request?', `${r}\nBase: ${opts.base || 'default'}`, 'Create PR')) {
+        return { error: 'Pull request creation was not approved.' };
+      }
       const ship = require('./ship');
       const readiness = await ship.evaluateShipReadiness(r, { includeCi: true, baseRef: opts.base });
 

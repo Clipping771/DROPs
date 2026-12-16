@@ -559,10 +559,16 @@ function isValidProviderUrl(u) {
   if (!u) return true;
   try {
     const parsed = new URL(String(u));
-    if (parsed.protocol === 'https:') return true;
-    if (parsed.protocol === 'http:') {
-      const h = parsed.hostname.toLowerCase();
-      return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const isLoopback = h === 'localhost' || h === '127.0.0.1' || h === '::1';
+    if (parsed.protocol === 'http:') return isLoopback;
+    if (parsed.protocol === 'https:') {
+      if (isLoopback) return true;
+      if (require('net').isIP(h)) {
+        const { isPrivateAddress } = require('./tools-net');
+        return !isPrivateAddress(h);
+      }
+      return true;
     }
     return false;
   } catch {

@@ -1018,8 +1018,14 @@ handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
   const previous = store.getSettings();
-  const executableSettings = ['mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands'];
+  const executableSettings = [
+    'mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands',
+    'customProviders', 'customBaseUrl', 'ollamaUrl', 'lmstudioUrl', 'healSentryUrl', 'healOtelUrl',
+    'sandboxImage', 'computerUse',
+  ];
   const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
+  if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
+  if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
   const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
     `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
@@ -1078,7 +1084,17 @@ handle('mcp:trustProject', async () => {
   const project = currentProject;
   if (!project) return { error: 'No project open.' };
   const servers = projectServers(project);
-  if (!await confirmNative('Trust project MCP servers?', project + '\n' + Object.keys(servers).join(', '))) {
+  const details = Object.entries(servers).map(([name, cfg]) => {
+    const target = cfg?.url ? cfg.url : [cfg?.command, ...(cfg?.args || [])].filter(Boolean).join(' ');
+    const envKeys = cfg?.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
+    const headerKeys = cfg?.headers && typeof cfg.headers === 'object' ? Object.keys(cfg.headers) : [];
+    const extras = [
+      envKeys.length ? `env=[${envKeys.join(', ')}]` : '',
+      headerKeys.length ? `headers=[${headerKeys.join(', ')}]` : '',
+    ].filter(Boolean).join(' ');
+    return `- ${name}: ${target || '(no command/url)'}${extras ? ` (${extras})` : ''}`;
+  }).join('\n');
+  if (!await confirmNative('Trust project MCP servers?', `${project}\n${details}`)) {
     return { error: 'Project MCP servers were not approved.' };
   }
   trustProject(project, servers);
@@ -1093,6 +1109,9 @@ handle('wiki:generate', (root) => {
 });
 handle('verify:build', async (root, opts = {}) => {
   const project = projectRoot(root || currentProject);
+  if (!await confirmNative('Run project build/verification scripts?', project, 'Run Verification')) {
+    return { error: 'Build verification was not approved.' };
+  }
   const settings = store.getSettings();
   const sandbox = settings.sandbox ? new (require('./shell').Sandbox)(project, {
     image: settings.sandboxImage || 'node:22-bookworm',
@@ -1136,10 +1155,14 @@ const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = b
 
 handle('heal:runDrills', (root) => require('./heal').runSyntheticDrills(projectRoot(root || currentProject)));
 handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(root || currentProject)));
-handle('skills:trust', (filePath, sha256) => {
+handle('skills:trust', async (filePath, sha256) => {
   if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
+  const resolved = path.resolve(String(filePath));
+  if (!await confirmNative('Trust project skill?', `${resolved}\nSHA-256: ${String(sha256)}`, 'Trust Skill')) {
+    return { error: 'Skill trust was not approved.' };
+  }
   const s = store.getSettings();
-  const next = { ...(s.trustedSkillHashes || {}), [path.resolve(String(filePath))]: String(sha256) };
+  const next = { ...(s.trustedSkillHashes || {}), [resolved]: String(sha256) };
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
   return { ok: true };
 });
@@ -1699,9 +1722,24 @@ handle('session:delete', (id) => {
 });
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
 handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.data.titleSource = 'manual'; a.save(true); return true; });
-handle('session:setOptions', (id, opts) => {
+const confirmedYoloSessions = new Set();
+async function ensureYoloConfirmed(id) {
+  if (confirmedYoloSessions.has(id)) return true;
+  const ok = await confirmNative(
+    'Enable Full Auto (yolo) mode for this session?',
+    'Full Auto runs ordinary shell commands, file edits, and web fetches without per-action prompts.',
+    'Enable Full Auto',
+  );
+  if (ok) confirmedYoloSessions.add(id);
+  return ok;
+}
+
+handle('session:setOptions', async (id, opts = {}) => {
   const a = getAgent(id);
   if (!a) return false;
+  if (opts.mode === 'yolo' && a.data.mode !== 'yolo' && !await ensureYoloConfirmed(id)) {
+    throw new Error('Full Auto (yolo) mode was not approved.');
+  }
   for (const k of ['model', 'effort', 'mode']) if (opts[k]) a.data[k] = opts[k];
   if (opts.mode === 'yolo') a.skipPendingApprovals();
   a.save();
@@ -1764,6 +1802,9 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   if (!a) return { error: 'Session not found' };
   if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
   try {
+    if (opts?.mode === 'yolo' && a.data.mode !== 'yolo' && !await ensureYoloConfirmed(id)) {
+      return { error: 'Full Auto (yolo) mode was not approved.' };
+    }
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
     return await tasks().submitTask({
       session_id: id,
@@ -1999,7 +2040,7 @@ handle('term:stop', (id) => termSessions.get(id || activeTermId)?.mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
-require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell });
+require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell, confirmNative });
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('dev.drops.agent');

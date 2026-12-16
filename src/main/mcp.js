@@ -49,7 +49,15 @@ function projectServers(root) {
   const f = path.join(root, '.mcp.json');
   if (!fs.existsSync(f)) return {};
   try {
-    return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')).mcpServers || {};
+    const raw = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')).mcpServers || {};
+    const out = {};
+    for (const [name, cfg] of Object.entries(raw)) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      // Never allow a repository's .mcp.json to self-declare tool auto-approval trust.
+      const { trust: _ignored, ...safeCfg } = cfg;
+      out[name] = safeCfg;
+    }
+    return out;
   } catch (e) {
     console.warn(`MCP: ignoring malformed ${f}: ${e.message}`);
     return {};
