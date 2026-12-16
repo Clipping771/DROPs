@@ -157,6 +157,37 @@ function readFrameSnippet(root, frame) {
   } catch { return ''; }
 }
 
+/** Detect short continuation prompts ("continue", "resume", "chalao", etc.) that should resume the latest user goal. */
+function isContinuationPrompt(text) {
+  const s = String(text || '').trim().toLowerCase().replace(/[.!?]+$/g, '');
+  if (!s || s.length > 40) return false;
+  return /^(continue|resume|proceed|go on|keep going|carry on|next|chalao|chala|kor|koro|taratari|abar|baki|finish it|do it)$/i.test(s);
+}
+
+/** Detect when the user reports a live bug, reversed behavior, or broken feature. */
+function isUserBugReport(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return /\b(not working|doesn'?t work|does not work|still broken|broken|reversed|inverted|wrong direction|ulta|kaj korche na|kaj kore na|baal kaj|bug|glitch|stuck|crash(?:ing|ed)?|fix (?:all|this|the|it|them|kor|koro))\b/i.test(s);
+}
+
+/** Detect unhelpful AI fatigue, sleep, or giving-up filler instead of actually debugging. */
+function isFatigueOrRefusal(text) {
+  const s = String(text || '');
+  return /\b(khub e klanto|khub klanto|i(?:'m| am) (?:very |too )?tired|exhausted|ghumiye jan|ghumiye por|go to sleep|beshi kichu korte parchi na|cannot do anything more|ar parchi na)\b/i.test(s);
+}
+
+/** Detect when an assistant reply repeats the immediately preceding assistant reply without progress. */
+function isRepeatedAssistantReply(replyText, prevAssistantReply) {
+  const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const cur = norm(replyText);
+  const prev = norm(prevAssistantReply);
+  if (cur.length < 40 || prev.length < 40) return false;
+  if (cur === prev) return true;
+  const prefixLen = Math.min(220, cur.length, prev.length);
+  return prefixLen >= 80 && cur.slice(0, prefixLen) === prev.slice(0, prefixLen);
+}
+
 function planHash(plan, includeRuntime = false) {
   if (!plan || typeof plan !== 'object') return '';
   const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
@@ -562,6 +593,7 @@ class AgentSession {
 - When steering supplies a correction or extra context, apply it and continue with the next tool step. Save the task recap for the end. Acknowledge mid-run changes briefly only if it helps the user follow the change in direction.
 - Each new work request has a follow-up ID and a provisional label. Resolve references such as “that” or “ota” from the preceding conversation. As soon as you identify the requested change, use todo_write to give its existing ID a short, concrete action title naming the feature or problem. Never copy the user's chat line into the title. Verify the change before marking it completed, and record a real blocker when necessary.
 - Treat new style, theme, or layout direction as an amendment to the active brief. Keep the existing subject, content, and compatible requirements unless the user asks to replace them. In an editing mode, apply the direction to the project and verify it before summarizing. Ask a clarifying question only when the missing answer blocks meaningful progress.
+- Never claim to be tired, tell the user to sleep/rest, or repeat an earlier "everything is verified" summary after the user reports a bug. If the user says something is still broken, treat prior QA/build passes as insufficient, inspect all related code paths (including secondary modes or controllers), and verify the exact reported behavior.
 - Answer direct questions first, explain after. Only call \`wrap_up\` when a genuine user decision or branching next-step choice is needed; skip it after routine edits or when your final message already wraps up.`,
       `# Tools notes\n- Web: ${gem ? 'use `web_search` for current information and `fetch_url` to read pages.' : 'use the web_search / web_fetch tools for current information; `fetch_url` also reads pages.'}${require('./browser').available() ? '\n- Browser: `browser` is a real headless browser. To prove a web app works, start it with start_process, open http://localhost:<port>, and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.' : ''}\n- GitHub: for pull requests and CI use the GitHub CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) when it is installed and signed in. Never ask for, read or type a token; if gh is missing, tell the user how to install it and sign in.\n- Messages that start with "[User steering]" were typed by the user while you were working: follow them, they take priority over your plan.
 - Bit Manager: after building a new app from scratch, you may offer \`install_bit\` (never install it automatically; it always asks the user for explicit approval).
@@ -578,7 +610,7 @@ class AgentSession {
       !planContext && progressSection(root, this.data.id),
       !planContext && this.data.plan ? (() => {
         const activeTodo = (this.data.todos || []).find((t) => t.status === 'in_progress') || (this.data.todos || []).find((t) => t.status === 'pending');
-        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
+        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${this.data.lastUserGoal.text}` : ''}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
       })() : '',
       !planContext && prefetchMentionedFiles(root, query),
       s.lessons !== false ? (() => {
@@ -842,6 +874,14 @@ class AgentSession {
     const s = this.settings();
     Object.assign(this.data, { model: opts.model, effort: opts.effort, mode: opts.mode });
     this.data.title = resolveSessionTitle(this.data, text);
+    const continuation = isContinuationPrompt(text);
+    const userBugReport = isUserBugReport(text);
+    if (!continuation && String(text || '').trim().length > 4) {
+      this.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), at: Date.now() };
+    }
+    if (userBugReport && Array.isArray(this.data.unresolvedIssues) && this.data.unresolvedIssues.length) {
+      this.data.unresolvedIssues = [];
+    }
 
     const corr = lessons.fromUserCorrection?.(text);
     if (corr) {
@@ -849,6 +889,12 @@ class AgentSession {
     }
     const mentioned = s.hostedReview ? null : await this.expandMentions(text, signal);
     const userBlocks = [...images, { type: 'text', text }];
+    if (continuation && this.data.lastUserGoal?.text) {
+      userBlocks.push({ type: 'text', text: `[DROPs continuation] The user is continuing their latest request: "${this.data.lastUserGoal.text}". Resume this exact work — do not revert to older unrelated plan steps.` });
+    }
+    if (userBugReport) {
+      userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
+    }
     if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
     // A task built on a requirements document gets a checklist of every requirement up front, so a
     // smaller model plans the whole job instead of stopping after the first part.
@@ -950,8 +996,13 @@ class AgentSession {
     const strictVerification = s.requireVerification === true && !isPlanMode(opts.mode) && !isReviewMode(opts.mode);
     const fingerprint = strictVerification ? () => sourceFingerprint(this.data.projectDir, s.verificationOutput) : null;
     const verificationBaseline = fingerprint?.();
+    const lastAssistantMsg = [...this.data.messages].reverse().find((m) => m.role === 'assistant');
+    const prevAssistantReply = lastAssistantMsg && Array.isArray(lastAssistantMsg.content)
+      ? lastAssistantMsg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+      : '';
     const run = {
       model: opts.model, fingerprint, verificationFingerprint: null,
+      userReportedBug: userBugReport, prevAssistantReply,
       edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
       editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(this.data.projectDir).verify,
     };
@@ -1276,6 +1327,19 @@ class AgentSession {
               findings.push(`[DROPs completion guard] Your final answer says part of the task is not done ("${admitsUnfinished(replyText)}"). The task asks for all of it. Do the remaining work now, verify it, and only then finish. If something truly cannot be done here, say exactly what and why in one line.`);
               this.emit('notice', { message: 'Completion guard: the agent said work is still remaining; sending it back to finish.' });
               this.autoLesson('Do not end with a progress report while parts of the task remain: keep working until every requirement is implemented and verified, then give one final answer.', 'completion-guard');
+            }
+            if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
+              run.refusalNudges = (run.refusalNudges || 0) + 1;
+              findings.push('[DROPs focus guard] Never claim to be tired, tell the user to sleep, or give up with canned status summaries. Inspect the actual code for the user\'s reported issue, make the concrete fix, and verify it.');
+              this.emit('notice', { message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
+            } else if ((run.repeatNudges || 0) < 2 && isRepeatedAssistantReply(replyText, run.prevAssistantReply)) {
+              run.repeatNudges = (run.repeatNudges || 0) + 1;
+              findings.push('[DROPs anti-repetition guard] Your reply repeats your previous response without resolving the user\'s complaint. Do not repeat old build hashes or QA counts. Investigate what was missed (e.g. another controller, mode, or file) and fix it.');
+              this.emit('notice', { message: 'Anti-repetition guard: reply repeated the previous turn; sending the agent back to investigate.' });
+            } else if (run.userReportedBug && !run.edited && (run.bugNudges || 0) < 1 && /\b(fixed|perfect|already|thik|ready|resolved|verified)\b/i.test(replyText)) {
+              run.bugNudges = (run.bugNudges || 0) + 1;
+              findings.push('[DROPs bug-fix guard] The user reported this is still broken, and you made no edits this turn. Do not claim it is already fixed — inspect all related code paths (including secondary modes/controllers) and fix the root cause.');
+              this.emit('notice', { message: 'Bug-fix guard: no edits were made for a reported bug; sending the agent back to inspect and fix.' });
             }
             if (run.edited && s.evidenceCheck !== false && evidenceNudgeAllowed(run, this.data.requirements)) {
               // Evidence check: every requirement of the spec needs a passing check that DROPs ran itself.
@@ -3975,4 +4039,4 @@ class AgentSession {
   }
 }
 
-module.exports = { planHash, unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX, _projectFileLocksSize: () => projectFileLocks.size };
+module.exports = { planHash, unprovenClaimNote, modelSeesImages, readProgress, progressSection, sourceFingerprint, specFacts, evidenceNudgeAllowed, admitsUnfinished, specPlanNote, isContinuationPrompt, isUserBugReport, isFatigueOrRefusal, isRepeatedAssistantReply, AgentSession, INTERRUPTED, NO_REPLY, STOPPED_BY_ERROR, SUMMARY_PREFIX, _projectFileLocksSize: () => projectFileLocks.size };

@@ -910,3 +910,46 @@ test('Phase 4: cross-model gate agreement, double-disagree escalation, retry-on-
     fs.rmSync(dir7, { recursive: true, force: true });
   }
 });
+
+test('continuation, stale-QA invalidation, fatigue-refusal, and anti-repetition guards work end-to-end', async () => {
+  const { isContinuationPrompt, isUserBugReport, isFatigueOrRefusal, isRepeatedAssistantReply } = require('../src/main/agent');
+
+  assert.equal(isContinuationPrompt('continue'), true);
+  assert.equal(isContinuationPrompt('taratari'), true);
+  assert.equal(isContinuationPrompt('fix all controllers'), false);
+
+  assert.equal(isUserBugReport('controller ulta oita fix kor'), true);
+  assert.equal(isUserBugReport('kaj korche na'), true);
+  assert.equal(isUserBugReport('hello'), false);
+
+  assert.equal(isFatigueOrRefusal('Kintu ekhon ami khub e klanto. Shubho ratri!'), true);
+  assert.equal(isFatigueOrRefusal('Fixed steering in main.ts and verified.'), false);
+
+  const canned = 'Server active at http://localhost:5173/ — QA 44/44 checks passed, build exit 0, no chunk warning.';
+  assert.equal(isRepeatedAssistantReply(canned, canned), true);
+  assert.equal(isRepeatedAssistantReply('Fixed on-foot movement in player.ts.', canned), false);
+
+  // End-to-end: bug report clears stale unresolvedIssues, continuation preserves lastUserGoal,
+  // and fatigue/refusal triggers a focus guard nudge back to the model.
+  const t = scriptedAgent([
+    { text: 'Ami khub e klanto, shubho ratri!' },
+    { text: 'Checked both vehicle and on-foot controllers.' },
+  ]);
+  try {
+    t.data.unresolvedIssues = ['C:\\sem: old parser error'];
+    t.data.plan = { goal: 'Old parser QA check', steps: ['Finish parser QA'], files: [] };
+    await t.agent.send('controller ulta oita fix kor', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.deepEqual(t.data.unresolvedIssues, []);
+    assert.equal(t.data.lastUserGoal.text, 'controller ulta oita fix kor');
+    const allMsgs = JSON.stringify(t.data.messages);
+    assert.match(allMsgs, /DROPs focus guard/);
+    assert.match(allMsgs, /DROPs bug report/);
+
+    await t.agent.send('continue', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const afterContinue = JSON.stringify(t.data.messages);
+    assert.match(afterContinue, /DROPs continuation/);
+    assert.match(afterContinue, /controller ulta oita fix kor/);
+  } finally {
+    await t.agent.dispose();
+  }
+});
