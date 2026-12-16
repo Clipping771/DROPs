@@ -1362,6 +1362,10 @@ class AgentSession {
               run.bugNudges = (run.bugNudges || 0) + 1;
               findings.push('[DROPs bug-fix guard] The user reported this is still broken, and you made no edits this turn. Do not claim it is already fixed — inspect all related code paths (including secondary modes/controllers) and fix the root cause.');
               this.emit('notice', { message: 'Bug-fix guard: no edits were made for a reported bug; sending the agent back to inspect and fix.' });
+            } else if (run.userReportedBug && run.edited && run.verifiedAfterEdit && !run.ranBehaviorCheck && (run.behaviorNudges || 0) < 1) {
+              run.behaviorNudges = (run.behaviorNudges || 0) + 1;
+              findings.push('[DROPs behavior check] The user reported a runtime bug, and you only ran a build/compile check after editing. Verify the actual reported behavior (run a targeted test or check the live app in `browser`) before claiming it is fixed.');
+              this.emit('notice', { message: 'Behavior check: build passed, but the reported runtime behavior has not been tested yet.' });
             }
             if (run.edited && s.evidenceCheck !== false && evidenceNudgeAllowed(run, this.data.requirements)) {
               // Evidence check: every requirement of the spec needs a passing check that DROPs ran itself.
@@ -2798,7 +2802,7 @@ class AgentSession {
             if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, real: false };
             for (const k of keys) run.createdFiles.add(fileKey(k));
           } else if (run.scratchSnap) run.scratchSnap.real = true;
-          run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false;
+          run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false;
           for (const k of keys) {
             run.editedFiles.add(k);
             if (guards.isUiFile(k)) run.uiDirty = true;
@@ -2817,7 +2821,10 @@ class AgentSession {
         }
       }
       // Looking at the app in the browser after the last page change counts as the UI check.
-      if (u.name === 'browser' && !isError && !/Could not open/.test(text)) run.uiDirty = false;
+      if (u.name === 'browser' && !isError && !/Could not open/.test(text)) {
+        run.uiDirty = false;
+        if (u.input.action !== 'close') run.ranBehaviorCheck = true;
+      }
       // What the browser showed is evidence: the latest problem stays open until a later step (or a
       // fix and a fresh look) shows the page working.
       // The live browser pane: a picture of the page after each browser step (UI only, not for the model).
@@ -2836,6 +2843,9 @@ class AgentSession {
           text += '\n[DROPs] Project files changed during the check. Re-run it on the combined edits.';
         } else if (!ctx.signal?.aborted) {
           const recheck = recordVerification(this.data, run, { command: u.input.command, passed: !isError, output: text, toolId: u.id });
+          if (!isError && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b/i.test(String(u.input.command || ''))) {
+            run.ranBehaviorCheck = true;
+          }
           this.publishVerification();
           if (recheck) text += `\n${recheck}`;
           if (run.fingerprint && !isError) {

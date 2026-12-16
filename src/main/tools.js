@@ -3,6 +3,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const http = require('http');
 const fg = require('fast-glob');
 const Diff = require('diff');
 const { spawn } = require('child_process');
@@ -1250,8 +1251,23 @@ async function prepare(ctx, name, input) {
           await /** @type {Promise<void>} */ (new Promise((r) => { const t = setTimeout(() => r(), wait); p.onExit = () => { clearTimeout(t); r(); }; }));
           const tail = stripAnsi(p.output.slice(-6000)).trim();
           const urlMatch = tail.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/?/i);
+          let healthNote = '';
+          if (p.running && urlMatch) {
+            healthNote = await new Promise((resolve) => {
+              try {
+                const req = http.get(urlMatch[0], { timeout: 1500 }, (res) => {
+                  res.resume();
+                  resolve(`\nHealth check: HTTP ${res.statusCode} (${urlMatch[0]})`);
+                });
+                req.on('timeout', () => { req.destroy(); resolve(`\nHealth check: timed out probing ${urlMatch[0]}`); });
+                req.on('error', (err) => resolve(`\nHealth check: NOT REACHABLE (${err.code || err.message})`));
+              } catch (err) {
+                resolve(`\nHealth check: NOT REACHABLE (${err.message})`);
+              }
+            });
+          }
           const status = p.running ? 'running' : `FAILED TO STAY RUNNING (exited with code ${p.code})`;
-          return `Started process ${p.id} in ${ctx.root} (${status}).${urlMatch ? `\nDetected URL: ${urlMatch[0]}` : ''}\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}`;
+          return `Started process ${p.id} in ${ctx.root} (${status}).${urlMatch ? `\nDetected URL: ${urlMatch[0]}` : ''}${healthNote}\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}`;
         },
       };
     }
