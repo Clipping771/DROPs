@@ -2841,7 +2841,7 @@ test('chat audit regressions preserve drafts, render streaming Markdown, and ret
       const text = '# Heading\n\n**Bold**\n\n1. First\n2. Second';
       paintResponse(view, host, text);
       const deadline = performance.now() + 2500;
-      while (!host.querySelector('ol') && performance.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+      while (!host.querySelector('ol')?.textContent?.trim() && performance.now() < deadline) await new Promise((r) => setTimeout(r, 30));
       const heading = host.querySelector('h1');
       const bold = host.querySelector('strong');
       paintResponse(view, host, text, true);

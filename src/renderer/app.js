@@ -545,7 +545,7 @@ function paintResponse(v, el, text, final = false) {
       isReducedMotion: () => reducedChatMotion.matches || v.el.hidden || document.hidden,
       onProgress: () => autoScroll(v),
       onComplete: (fullText) => {
-        renderMd(el, fullText, true, v.data.projectDir);
+        renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir);
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
         autoScroll(v);
@@ -2430,7 +2430,7 @@ function onEvent(ev) {
         const secs = v.started ? Math.round((Date.now() - v.started) / 1000) : 0;
         const f = turnFooterMetrics({ seconds: secs, cost: spent, context: v.data.usage.context, costUnknown: v.data.usage.costUnknown });
         const responseParts = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer'))
-          .map((md) => responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
+          .map((md) => responsePaints.get(md)?.buffer ?? responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
         if (!ev.aborted) turnEvidenceChips(v, {

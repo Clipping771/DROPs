@@ -173,7 +173,7 @@
       this.stopBtn = document.createElement('button');
       this.stopBtn.type = 'button';
       this.stopBtn.className = 'tw-stop-btn';
-      this.stopBtn.textContent = 'Stop';
+      this.stopBtn.setAttribute('aria-label', 'Stop animation');
       this.stopBtn.title = 'Show full text immediately';
       this.stopBtn.onclick = (e) => {
         e.stopPropagation();
@@ -250,7 +250,10 @@
       this.cursorEl?.remove();
       this._paintSanitized(this.buffer, false);
       if (this.bodyEl) this.bodyEl.removeAttribute('aria-hidden');
-      if (this.liveRegion) this.liveRegion.textContent = this.buffer;
+      if (this.liveRegion) {
+        this.liveRegion.textContent = this.buffer;
+        this.liveRegion.remove();
+      }
       this.el?.removeEventListener('click', this._onClick);
       this.el?.classList.remove('is-streaming');
       this.onComplete(this.buffer);
