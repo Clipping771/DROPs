@@ -608,9 +608,10 @@ class AgentSession {
       s.customInstructions ? `# User's global instructions\n${s.customInstructions}` : '',
       proj ? `# Project instructions (DROPs.md etc.)\n${proj}` : '',
       !planContext && progressSection(root, this.data.id),
-      !planContext && this.data.plan ? (() => {
+      !planContext && this.data.plan && !this.data.planCompleted && ((this.data.todos || []).some((t) => t.status !== 'completed') || !(this.data.todos || []).length) ? (() => {
         const activeTodo = (this.data.todos || []).find((t) => t.status === 'in_progress') || (this.data.todos || []).find((t) => t.status === 'pending');
-        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${this.data.lastUserGoal.text}` : ''}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
+        const tail = isWeak ? '' : `${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
+        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${this.data.lastUserGoal.text}` : ''}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${tail}`;
       })() : '',
       !planContext && prefetchMentionedFiles(root, query),
       s.lessons !== false ? (() => {
@@ -618,8 +619,8 @@ class AgentSession {
         this._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
         return lessons.promptSection(ctx);
       })() : '',
-      contracts.promptSection(root),
-      decisionLedger.promptSection(root),
+      !isWeak && contracts.promptSection(root),
+      !isWeak && decisionLedger.promptSection(root),
       map ? `# Repository map (auto-generated at the start of this request; files with their top-level symbols)\n${map}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -1796,6 +1797,11 @@ class AgentSession {
       && (task === assignedTodo || String(task.id || '').startsWith('follow-up-'));
     if (this.data.todos?.some(shouldPauseTodo)) {
       this.updateTodos(this.data.todos.map((task) => shouldPauseTodo(task) ? { ...task, status: 'pending' } : task));
+    }
+    if (this.data.plan && Array.isArray(this.data.todos) && this.data.todos.length > 0 && this.data.todos.every((t) => t.status === 'completed')) {
+      this.data.planCompleted = true;
+    } else if (Array.isArray(this.data.todos) && this.data.todos.some((t) => t.status !== 'completed')) {
+      this.data.planCompleted = false;
     }
     if (this.steeringInRequest.length) {
       const unanswered = this.steeringInRequest.splice(0);

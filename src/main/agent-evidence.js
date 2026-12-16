@@ -364,7 +364,7 @@ function executionLedgerSections(data = {}) {
   if (data.lastUserGoal?.text) {
     add('latest user goal', `Latest user request (takes priority over older plan items): ${data.lastUserGoal.text}`);
   }
-  if (data.todos?.length) {
+  if (data.todos?.length && data.todos.some((t) => t.status !== 'completed')) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
     add('task plan', `Active task plan (completed=${counts.completed}, in_progress=${counts.in_progress}, pending=${counts.pending}, blocked=${counts.blocked}, failed=${counts.failed}):\n`
@@ -392,7 +392,7 @@ function executionLedgerSections(data = {}) {
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));
   }
-  if (data.plan?.goal && !data.todos?.length) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
+  if (data.plan?.goal && !data.planCompleted && !data.todos?.length) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
   if (Array.isArray(data.gateDecisions) && data.gateDecisions.length) {
     add('gate decisions', 'Cross-model gate decisions:\n' + data.gateDecisions.slice(-2).map((g) =>
       `- worker=${g.workerModel} (${g.workerFamily}), critic=${g.criticModel || 'none'} (${g.criticFamily || 'none'}), mode=${g.mode}, verdict=${g.verdict}`
