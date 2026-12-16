@@ -1018,12 +1018,21 @@ handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
   const previous = store.getSettings();
+  const isLoopbackUrl = (u) => {
+    if (!u) return true;
+    try {
+      const h = new URL(String(u)).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+    } catch { return false; }
+  };
   const executableSettings = [
     'mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands',
-    'customProviders', 'customBaseUrl', 'ollamaUrl', 'lmstudioUrl', 'healSentryUrl', 'healOtelUrl',
+    'customProviders', 'customBaseUrl', 'healSentryUrl', 'healOtelUrl',
     'sandboxImage', 'computerUse',
   ];
   const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
+  if ('ollamaUrl' in patch && patch.ollamaUrl !== previous.ollamaUrl && !isLoopbackUrl(patch.ollamaUrl)) changed.push('ollamaUrl');
+  if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
   if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
   if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);

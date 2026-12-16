@@ -57,6 +57,7 @@ before(async () => {
       ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
   });
   win = await app.firstWindow();
+  await win.bringToFront();
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
