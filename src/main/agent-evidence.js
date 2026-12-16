@@ -392,7 +392,7 @@ function executionLedgerSections(data = {}) {
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));
   }
-  if (data.plan?.goal && !data.planCompleted && !data.todos?.length) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
+  if (data.plan?.goal && !data.planCompleted) add('saved plan', `A saved implementation plan is pinned in the system prompt (goal: ${data.plan.goal}${data.plan.warning ? `; warning: ${data.plan.warning}` : ''}).`);
   if (Array.isArray(data.gateDecisions) && data.gateDecisions.length) {
     add('gate decisions', 'Cross-model gate decisions:\n' + data.gateDecisions.slice(-2).map((g) =>
       `- worker=${g.workerModel} (${g.workerFamily}), critic=${g.criticModel || 'none'} (${g.criticFamily || 'none'}), mode=${g.mode}, verdict=${g.verdict}`

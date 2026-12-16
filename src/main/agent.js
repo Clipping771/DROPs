@@ -582,7 +582,7 @@ class AgentSession {
       !planContext && this.data.plan && !this.data.planCompleted && ((this.data.todos || []).some((t) => t.status !== 'completed') || !(this.data.todos || []).length) ? (() => {
         const activeTodo = (this.data.todos || []).find((t) => t.status === 'in_progress') || (this.data.todos || []).find((t) => t.status === 'pending');
         const tail = isWeak ? '' : `${this.data.plan.rationale ? `\nRationale: ${this.data.plan.rationale}` : ''}${this.data.plan.goalAlignment ? `\nGoal Alignment: ${this.data.plan.goalAlignment}` : ''}${this.data.plan.risks?.length ? `\nRisks: ${this.data.plan.risks.join('; ')}` : ''}`;
-        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${this.data.lastUserGoal.text}` : ''}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${tail}`;
+        return `# Active Implementation Plan\nGoal: ${this.data.plan.goal}${this.data.plan.files?.length ? `\nFiles: ${this.data.plan.files.join(', ')}` : ''}\nSteps:\n${(this.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${this.data.plan.verification ? `\nVerification: ${this.data.plan.verification}` : ''}${tail}${this.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${this.data.lastUserGoal.text}` : ''}`;
       })() : '',
       !planContext && prefetchMentionedFiles(root, query),
       s.lessons !== false ? (() => {
@@ -609,6 +609,7 @@ class AgentSession {
     const LITE_CORE_TOOLS = new Set([
       'read_file', 'write_file', 'edit_file', 'delete_file', 'list_dir', 'grep', 'glob',
       'shell', 'start_process', 'process_output', 'stop_process', 'browser', 'todo_write',
+      'save_plan', 'search_tools',
     ]);
     let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
     if (compactMode) {
@@ -1177,7 +1178,9 @@ class AgentSession {
               phase: 'escalate', tier: Math.max(1, run.tier ?? 1), currentModel: opts.model,
               triedModels: run.triedModels, category: run.category, settings: s, stats: modelStats,
             });
-            if (nextCloud && nextCloud !== opts.model && !run.triedModels.has(nextCloud)) {
+            if (nextCloud && nextCloud !== opts.model && !run.triedModels.has(nextCloud)
+              && providers.providerOf(nextCloud) !== providers.providerOf(opts.model)
+              && providers.providerOf(nextCloud) !== 'ollama') {
               opts = { ...opts, model: nextCloud };
               compactAt = compactAtFor(opts.model);
               system = this.systemPrompt(opts.model, text);
