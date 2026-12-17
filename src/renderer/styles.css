@@ -4830,7 +4830,7 @@ button.ov-metric:hover { background: var(--hover); }
    near-black greys. Neutral greys only, no tint. */
 :root:not([data-theme="light"]) .stage-panel,
 :root:not([data-theme="light"]) body:not(.is-home) .chat {
-  background: #0e0e10;
+  background: #08080a;
   border-color: rgba(255, 255, 255, .08);
   box-shadow: 0 20px 50px rgba(0, 0, 0, .5);
 }
@@ -4842,9 +4842,9 @@ button.ov-metric:hover { background: var(--hover); }
 :root:not([data-theme="light"]) .stage-head,
 :root:not([data-theme="light"]) .bp-toolbar,
 :root:not([data-theme="light"]) #stagePreviewFooter { border-color: rgba(255, 255, 255, .07); }
-:root:not([data-theme="light"]) .bp-address { background: #19191c; border-color: transparent; }
+:root:not([data-theme="light"]) .bp-address { background: #131315; border-color: transparent; }
 :root:not([data-theme="light"]) .bp-address:focus-within { border-color: rgba(255, 255, 255, .18); }
-:root:not([data-theme="light"]) .bp-empty-ic { background: #19191c; border-color: transparent; }
+:root:not([data-theme="light"]) .bp-empty-ic { background: #131315; border-color: transparent; }
 /* The address is a URL, not code: the interface font reads calmer than a typewriter face. */
 .bp-addr { font-family: var(--sans); font-variant-ligatures: normal; }
 /* Inter is bundled up to weight 500; heavier weights were faked by the browser and looked smeared. */
