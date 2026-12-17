@@ -688,11 +688,11 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 }
 .thread-wrap.following-chat { overflow-anchor: none; }
 .tw-body { overflow-anchor: none; }
-.quiet-status-strip { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 15; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 10px; font-size: 12px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2); box-shadow: var(--shadow-sm); }
+.quiet-status-strip { display: inline-flex; align-items: center; gap: 8px; width: fit-content; max-width: min(100%, 540px); margin: 0 0 8px; padding: 4px 11px; font-size: 11.5px; line-height: 1.4; border-radius: 999px; background: var(--fill-1); border: 1px solid var(--hairline-2); color: var(--text-2, var(--muted)); overflow: hidden; white-space: nowrap; }
 .quiet-status-strip[hidden] { display: none; }
-.quiet-status-strip[data-state="problem"] { border-color: var(--err, #ef4444); color: var(--err, #ef4444); }
-.quiet-status-strip[data-state="approval"] { border-color: var(--warn, #f59e0b); color: var(--warn, #f59e0b); }
-.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 4px; }
+.quiet-status-strip[data-state="problem"] { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); color: var(--danger, #f87171); }
+.quiet-status-strip[data-state="approval"] { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); color: var(--warn, #fbbf24); }
+.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; }
 .thread {
   max-width: var(--thread-w);
   margin: 0 auto;
@@ -2173,7 +2173,6 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 
 /* Messages waiting for the current session, overlaid above the composer so toggling never resizes the thread */
 .queue-bar { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 16; display: flex; flex-direction: column; gap: 4px; max-height: min(24vh, 180px); overflow: auto; }
-body:has(#quietStatusStrip:not([hidden])) .queue-bar { bottom: calc(100% + 40px); }
 .queue-bar[hidden] { display: none; }
 .queue-item { flex-shrink: 0; }
 .chat-user-image { background: none; border: 0; padding: 0; cursor: zoom-in; border-radius: 8px; }
