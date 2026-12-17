@@ -1,0 +1,5 @@
+{
+  "category": "small-feature",
+  "prompt": "Add LRU eviction to MiniCache in src/cache.js so exceeding maxSize evicts the least-recently-used key (get and set both refresh recency).",
+  "check": "node --test"
+}

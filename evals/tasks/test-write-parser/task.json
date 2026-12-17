@@ -1,0 +1,8 @@
+{
+  "category": "test-writing",
+  "prompt": "Write unit tests in test/csv.test.js for parseCsvLine in src/csv.js covering plain fields, quoted commas, and escaped double-quotes.",
+  "check": "node --test",
+  "filesExist": [
+    "test/csv.test.js"
+  ]
+}

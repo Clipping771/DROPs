@@ -1,0 +1,8 @@
+{
+  "category": "test-writing",
+  "prompt": "Write unit tests in test/sanitize.test.js for escapeHtml in src/sanitize.js verifying &, <, >, and quotes are escaped safely.",
+  "check": "node --test",
+  "filesExist": [
+    "test/sanitize.test.js"
+  ]
+}

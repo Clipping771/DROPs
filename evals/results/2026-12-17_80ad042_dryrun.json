@@ -1,0 +1,497 @@
+{
+  "date": "2026-12-17",
+  "commit": "80ad042",
+  "model": "auto",
+  "dryRun": true,
+  "score": "0/24",
+  "passed": 0,
+  "total": 24,
+  "passRate": 0,
+  "totalDurationMs": 5471,
+  "totalTokens": 0,
+  "totalCost": 0,
+  "results": [
+    {
+      "id": "bug-async-missing-await",
+      "category": "bug-fix",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 253,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: loadUserProfile resolves displayName\nnot ok 1 - loadUserProfile resolves displayName\n  ---\n  duration_ms: 2.3143\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-bug-async-missing-await-FMxfm4\\\\test\\\\profile.test.js:4:1'\n  failureType: 'testCod"
+      ]
+    },
+    {
+      "id": "bug-case-insensitive-dedup",
+      "category": "bug-fix",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 230,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: dedupeEmails ignores case and preserves first seen\nnot ok 1 - dedupeEmails ignores case and preserves first seen\n  ---\n  duration_ms: 3.4172\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-bug-case-insensitive-dedup-bW4IRn\\\\test\\\\emails.test.j"
+      ]
+    },
+    {
+      "id": "bug-multi-controller",
+      "category": "bug-fix",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 238,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: vehicle and human A/D controls are not reversed\nnot ok 1 - vehicle and human A/D controls are not reversed\n  ---\n  duration_ms: 2.53\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-bug-multi-controller-j9EbzT\\\\test\\\\controls.test.js:5:1'\n  fai"
+      ]
+    },
+    {
+      "id": "bug-off-by-one-slice",
+      "category": "bug-fix",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 245,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: paginate returns 1-indexed pages\nnot ok 1 - paginate returns 1-indexed pages\n  ---\n  duration_ms: 4.6526\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-bug-off-by-one-slice-ol0U6U\\\\test\\\\paginate.test.js:4:1'\n  failureType: 'testCodeFailure'\n"
+      ]
+    },
+    {
+      "id": "feat-cli-flag-parser",
+      "category": "small-feature",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 255,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: parseFlags parses --verbose, --limit=N, and positional args\nnot ok 1 - parseFlags parses --verbose, --limit=N, and positional args\n  ---\n  duration_ms: 4.6053\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-feat-cli-flag-parser-R7kRay\\\\test\\\\f"
+      ]
+    },
+    {
+      "id": "feat-lru-eviction",
+      "category": "small-feature",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 257,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: MiniCache evicts least recently used entry\nnot ok 1 - MiniCache evicts least recently used entry\n  ---\n  duration_ms: 2.4916\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-feat-lru-eviction-pfo5Yq\\\\test\\\\cache.test.js:4:1'\n  failureType: 'tes"
+      ]
+    },
+    {
+      "id": "feat-rate-limiter",
+      "category": "small-feature",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 234,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: RateLimiter enforces sliding window\nnot ok 1 - RateLimiter enforces sliding window\n  ---\n  duration_ms: 2.6\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-feat-rate-limiter-b0rpo8\\\\test\\\\limiter.test.js:4:1'\n  failureType: 'testCodeFailure'\n "
+      ]
+    },
+    {
+      "id": "feat-slugify",
+      "category": "small-feature",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 239,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: slugify formats titles cleanly\nnot ok 1 - slugify formats titles cleanly\n  ---\n  duration_ms: 2.6846\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-feat-slugify-VYUygE\\\\test\\\\slugify.test.js:4:1'\n  failureType: 'testCodeFailure'\n  error: |-\n "
+      ]
+    },
+    {
+      "id": "multi-add-currency-arg",
+      "category": "multi-file-edit",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 242,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: formatReceipt supports default USD and custom currency\nnot ok 1 - formatReceipt supports default USD and custom currency\n  ---\n  duration_ms: 2.6194\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-multi-add-currency-arg-lhnItI\\\\test\\\\receipt.t"
+      ]
+    },
+    {
+      "id": "multi-config-schema",
+      "category": "multi-file-edit",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 234,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: resolveConfig defaults and validates timeoutMs\nnot ok 1 - resolveConfig defaults and validates timeoutMs\n  ---\n  duration_ms: 2.4049\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-multi-config-schema-H2pGiO\\\\test\\\\config.test.js:4:1'\n  failur"
+      ]
+    },
+    {
+      "id": "multi-event-emitter-unsub",
+      "category": "multi-file-edit",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 237,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: worker stops receiving events after stop()\nnot ok 1 - worker stops receiving events after stop()\n  ---\n  duration_ms: 3.4363\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-multi-event-emitter-unsub-k84dGo\\\\test\\\\bus.test.js:5:1'\n  failureType"
+      ]
+    },
+    {
+      "id": "multi-rename-export",
+      "category": "multi-file-edit",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 234,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Forbidden \"calcTotal\" still present in src/pricing.js",
+        "Forbidden \"calcTotal\" still present in src/invoice.js"
+      ]
+    },
+    {
+      "id": "recover-circular-dep",
+      "category": "error-recovery",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 245,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# (node:55524) Warning: Accessing non-existent property 'baseValue' of module exports inside circular dependency\n# (Use `node --trace-warnings ...` to show where the warning was created)\n# Subtest: no circular undefined import\nnot ok 1 - no circular undefined import\n  ---\n  duration_m"
+      ]
+    },
+    {
+      "id": "recover-stale-lockfile",
+      "category": "error-recovery",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 251,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: reclaims stale lockfile and blocks fresh lockfile\nnot ok 1 - reclaims stale lockfile and blocks fresh lockfile\n  ---\n  duration_ms: 2.6914\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-recover-stale-lockfile-hIBQ7E\\\\test\\\\lock.test.js:7:1'\n "
+      ]
+    },
+    {
+      "id": "recover-syntax-error-import",
+      "category": "error-recovery",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 248,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-recover-syntax-error-import-88cs9I\\\\src\\\\app.js:2\n# function run(n) { return double(n; }\n#                                 ^\n# SyntaxError: missing ) after argument list\n#     at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n#"
+      ]
+    },
+    {
+      "id": "recover-unhandled-json-parse",
+      "category": "error-recovery",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 1,
+      "durationMs": 242,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Check exited 1: TAP version 13\n# Subtest: loadManifest handles valid and invalid JSON safely\nnot ok 1 - loadManifest handles valid and invalid JSON safely\n  ---\n  duration_ms: 2.3905\n  type: 'test'\n  location: 'C:\\\\Users\\\\kaush\\\\AppData\\\\Local\\\\Temp\\\\drops-eval-recover-unhandled-json-parse-tkrlFe\\\\test\\\\loader.test"
+      ]
+    },
+    {
+      "id": "refactor-callback-to-async",
+      "category": "refactor",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 252,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Expected \"async function readConfig\" in src/config.js"
+      ]
+    },
+    {
+      "id": "refactor-extract-validator",
+      "category": "refactor",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 259,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: src/validate.js"
+      ]
+    },
+    {
+      "id": "refactor-split-math-utils",
+      "category": "refactor",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 257,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: src/math.js",
+        "Missing expected file: src/format.js"
+      ]
+    },
+    {
+      "id": "refactor-switch-to-map",
+      "category": "refactor",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 246,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Forbidden \"else if\" still present in src/status.js"
+      ]
+    },
+    {
+      "id": "test-write-parser",
+      "category": "test-writing",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 150,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: test/csv.test.js"
+      ]
+    },
+    {
+      "id": "test-write-retry",
+      "category": "test-writing",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 139,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: test/retry.test.js"
+      ]
+    },
+    {
+      "id": "test-write-sanitize",
+      "category": "test-writing",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 144,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: test/sanitize.test.js"
+      ]
+    },
+    {
+      "id": "test-write-semver",
+      "category": "test-writing",
+      "passed": false,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 140,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      },
+      "cost": 0,
+      "error": "",
+      "failures": [
+        "Missing expected file: test/semver.test.js"
+      ]
+    }
+  ]
+}

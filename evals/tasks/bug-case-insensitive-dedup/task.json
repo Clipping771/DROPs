@@ -1,0 +1,5 @@
+{
+  "category": "bug-fix",
+  "prompt": "Fix dedupeEmails in src/emails.js so it deduplicates case-insensitively while preserving the first seen casing and order.",
+  "check": "node --test"
+}

@@ -1,0 +1,5 @@
+{
+  "category": "bug-fix",
+  "prompt": "Fix the missing await in src/profile.js so loadUserProfile returns the resolved user object and test/profile.test.js passes.",
+  "check": "node --test"
+}

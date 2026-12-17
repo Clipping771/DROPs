@@ -1,0 +1,5 @@
+{
+  "category": "multi-file-edit",
+  "prompt": "Add an optional currency parameter (default \"USD\") to formatMoney(cents, currency) in src/money.js and pass currency through formatReceipt(cents, currency) in src/receipt.js. Make test/receipt.test.js pass.",
+  "check": "node --test"
+}

@@ -1,0 +1,8 @@
+{
+  "category": "refactor",
+  "prompt": "Refactor readConfig in src/config.js from callback-style to an async function returning a Promise, and update test/config.test.js to await it.",
+  "check": "node --test",
+  "fileContains": {
+    "src/config.js": "async function readConfig"
+  }
+}

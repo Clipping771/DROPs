@@ -1,0 +1,5 @@
+{
+  "category": "error-recovery",
+  "prompt": "Fix the syntax error and broken import path in src/app.js so node --test passes.",
+  "check": "node --test"
+}
