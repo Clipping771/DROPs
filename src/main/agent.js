@@ -1372,7 +1372,7 @@ class AgentSession {
     if (!sk) return done(`No skill named "${name}". Skills: ${list.map((k) => k.name).join(', ') || 'none'}.`, false);
     const hasTrustMap = this.settings?.()?.trustedSkillHashes !== undefined;
     if (hasTrustMap && sk.integrity !== 'user' && sk.integrity !== 'trusted') {
-      return done(`Project skill "${name}" is untrusted or modified since it was trusted. Approve it in Skills settings before running it.`, false);
+      return done(`Project skill "${name}" is untrusted or modified since it was trusted. Ask the user to trust it from the bar above the chat, then run it again.`, false);
     }
     if (u.input.file) {
       try { return done(require('./commands').readSkillFile(sk, u.input.file), true); } catch (e) { return done(`Could not read ${u.input.file}: ${e.message}`, false); }

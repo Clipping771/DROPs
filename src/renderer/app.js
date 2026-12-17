@@ -3561,8 +3561,54 @@ async function setProject(p, keepSession) {
     Panels.loadTree(),
     Panels.refreshGit(),
     Panels.renderSessions(true),
+    renderTrustBar(),
   ]);
 }
+
+// A project's instruction files (AGENTS.md, DROPs.md, …) and skills reach the agent only after the
+// user trusts that exact content. This bar says what is waiting and asks main for the native review.
+async function renderTrustBar() {
+  const bar = $('#trustBar');
+  if (!bar) return;
+  const project = S.project;
+  let st = null;
+  try { st = project ? await api.trustStatus(project) : null; } catch { st = null; }
+  if (project !== S.project) return;
+  bar.replaceChildren();
+  const files = st && !st.instructions?.trusted ? st.instructions.files || [] : [];
+  const skills = st?.skills || [];
+  if ((!files.length && !skills.length) || S.trustBarDismissed === project) { bar.hidden = true; return; }
+  const text = h('span', 'trust-text');
+  const parts = [];
+  if (files.length) parts.push(`instruction files (${files.slice(0, 3).join(', ')}${files.length > 3 ? `, +${files.length - 3}` : ''})`);
+  if (skills.length) parts.push(`${skills.length} skill${skills.length === 1 ? '' : 's'}`);
+  text.textContent = `The agent is not using this project's ${parts.join(' and ')} until you review and trust them.`;
+  bar.append(text);
+  const actions = h('span', 'trust-actions');
+  const button = (label, title, run) => {
+    const b = h('button', 'btn sm', label); b.type = 'button'; b.title = title;
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await run();
+        if (r?.error) toast(r.error);
+      } catch (e) { toast(e.message); }
+      await renderTrustBar();
+    };
+    return b;
+  };
+  if (files.length) actions.append(button('Review instructions', 'Shows the file list and hash in a system dialog before trusting', () => api.trustInstructions(project)));
+  for (const k of skills.slice(0, 3)) {
+    actions.append(button(`${k.integrity === 'modified' ? 'Re-trust' : 'Trust'} skill: ${k.name}`, `${k.description || ''}\n${k.file}`, () => api.skillsTrust(k.file, k.sha256)));
+  }
+  const close = h('button', 'icon-btn'); close.type = 'button'; close.title = 'Hide for this project'; close.setAttribute('aria-label', 'Hide');
+  close.innerHTML = icon('x', 'xs');
+  close.onclick = () => { S.trustBarDismissed = project; bar.hidden = true; };
+  actions.append(close);
+  bar.append(actions);
+  bar.hidden = false;
+}
+
 async function pickProject() { const p = await api.openProject(); if (p) await setProject(p); }
 async function openScratchProject() {
   try {
@@ -4771,6 +4817,47 @@ async function lessonsBox() {
   const done = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
   const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
   document.addEventListener('keydown', onEsc, true);
+  close.onclick = done; $('.modal-close', m).onclick = done; o.onclick = (e) => { if (e.target === o) done(); };
+  close.focus();
+}
+
+/** Dream Mode: the last Morning Brief for this project, and a button to run a cycle now. */
+async function dreamBox() {
+  if (!S.project) { toast('Open a project first.'); return; }
+  const project = S.project;
+  const o = h('div', 'overlay center');
+  const m = h('div', 'modal'); m.style.width = 'min(620px, 94vw)';
+  m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', 'Dream Mode');
+  m.innerHTML = `<div class="modal-head"><h2>Dream Mode</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div><div class="modal-body dream-body"></div>`;
+  const body = $('.dream-body', m);
+  const paint = (brief, note = '') => {
+    body.replaceChildren();
+    body.appendChild(h('p', 'muted', 'While DROPs is open and idle, Dream checks this project about every six hours on a copy: it reruns a flaky-test command, tries a mutation probe, and reviews lessons. It never changes your files.'));
+    if (note) body.appendChild(h('p', 'dream-note', note));
+    if (!brief) { body.appendChild(h('div', 'empty', 'No Morning Brief yet for this project.')); return; }
+    body.appendChild(h('p', 'muted', `Last brief: ${new Date(brief.ts).toLocaleString()}`));
+    const ul = h('ul', 'dream-summary');
+    for (const line of String(brief.summary || '').split(' | ').filter(Boolean)) ul.appendChild(h('li', '', line));
+    body.appendChild(ul);
+  };
+  paint(await api.dreamBrief(project).catch(() => null));
+  const f = h('div', 'modal-foot');
+  const run = h('button', 'btn', 'Run now'); run.type = 'button';
+  const close = h('button', 'btn primary', 'Done'); close.type = 'button';
+  f.append(run, close); m.appendChild(f);
+  o.appendChild(m); document.body.appendChild(o);
+  const release = trapFocus(m);
+  const done = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
+  const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+  document.addEventListener('keydown', onEsc, true);
+  run.onclick = async () => {
+    run.disabled = true; run.textContent = 'Running…';
+    try {
+      const r = await api.dreamRun(project);
+      paint(r?.skipped ? await api.dreamBrief(project) : r, r?.skipped ? `Skipped: ${r.reason}.` : 'Cycle finished.');
+    } catch (e) { paint(await api.dreamBrief(project).catch(() => null), `Dream failed: ${e.message}`); }
+    run.disabled = false; run.textContent = 'Run now';
+  };
   close.onclick = done; $('.modal-close', m).onclick = done; o.onclick = (e) => { if (e.target === o) done(); };
   close.focus();
 }
