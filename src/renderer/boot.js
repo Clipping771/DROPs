@@ -634,6 +634,10 @@ async function init() {
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
+    else if ((e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && k === 'y') || (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'a')) {
+      const approveBtn = $('#approvalDock .perm-card .btn.primary, #threads .perm-card .btn.primary');
+      if (approveBtn) { e.preventDefault(); approveBtn.click(); }
+    }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'l') {
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();

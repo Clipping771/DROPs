@@ -283,59 +283,47 @@ function reconcileMarkdown(el, parsed, start = null) {
     else if (!old[i].isEqualNode(next[i])) {
       const before = old[i].firstChild;
       const after = next[i].firstChild;
-      if (old[i].nodeName === next[i].nodeName && old[i].nodeName === 'P' &&
+      if (old[i].nodeName === next[i].nodeName && /^(P|H[1-6]|LI|BLOCKQUOTE)$/.test(old[i].nodeName) &&
           before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE &&
           !before.nextSibling && !after.nextSibling && after.data.startsWith(before.data)) {
         before.appendData(after.data.slice(before.length));
+      } else if (old[i].nodeName === 'PRE' && next[i].nodeName === 'PRE') {
+        const oldCode = old[i].querySelector('code');
+        const nextCode = next[i].querySelector('code');
+        if (oldCode && nextCode) {
+          if (oldCode.textContent === nextCode.textContent) continue;
+          if (nextCode.textContent.startsWith(oldCode.textContent)) {
+            oldCode.textContent = nextCode.textContent;
+            continue;
+          }
+        }
+        old[i].replaceWith(next[i]);
       } else old[i].replaceWith(next[i]);
     }
   }
   for (const node of old.slice(next.length)) node.remove();
 }
 
-function renderMd(el, text, final, project = S.project) {
-  const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
-  reconcileMarkdown(el, parsed, el.firstChild);
-  if (!final) return;
-  renderedMarkdown.set(el, text || '');
-  if (final) groupMarkdownImages(el, project);
-  el.querySelectorAll('a').forEach((a) => {
-    const imageFile = a.dataset.projectImage;
-    if (imageFile) {
-      a.href = '#';
-      a.title = `View ${imageFile}`;
-      a.onclick = (event) => {
-        event.preventDefault();
-        openProjectImage(project, imageFile, a.textContent.trim(), a);
-      };
-      return;
-    }
-    if (project && a.dataset.projectFile) {
-      bindMarkdownFile(a, project, a.dataset.projectFile, Number(a.dataset.projectLine || 0));
-      return;
-    }
-    a.setAttribute('target', '_blank');
-    a.setAttribute('rel', 'noopener noreferrer');
-  });
-  el.querySelectorAll('table').forEach((tbl) => {
-    if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
-    const wrap = h('div', 'md-table-wrap');
-    if (final) {
-      wrap.tabIndex = 0;
-      wrap.setAttribute('role', 'region');
-      wrap.setAttribute('aria-label', 'Scrollable table');
-      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
-    }
-    tbl.replaceWith(wrap);
-    wrap.appendChild(tbl);
-  });
+function ensureCodeHeads(el, final = false) {
   el.querySelectorAll('pre > code').forEach((c) => {
+    const pre = c.parentElement;
+    if (!pre) return;
     const lang = (c.className.match(/language-(\S+)/) || [])[1] || '';
-    try { if (lang && hljs.getLanguage(lang)) hljs.highlightElement(c); else hljs.highlightElement(c); } catch { /* ignore */ }
-    const head = h('div', 'code-head');
-    c.parentElement.tabIndex = 0;
-    c.parentElement.setAttribute('aria-label', lang ? `${lang} code block` : 'Code block');
-    head.append(h('span', '', lang || 'code'));
+    if (!pre.querySelector(':scope > .code-head')) {
+      const head = h('div', 'code-head');
+      pre.tabIndex = 0;
+      pre.setAttribute('aria-label', lang ? `${lang} code block` : 'Code block');
+      head.append(h('span', '', lang || 'code'));
+      pre.prepend(head);
+    }
+    if (!final) return;
+    if (!c.dataset.highlighted) {
+      try { if (lang && hljs.getLanguage(lang)) hljs.highlightElement(c); else hljs.highlightElement(c); } catch { /* ignore */ }
+      c.dataset.highlighted = '1';
+    }
+    const head = pre.querySelector(':scope > .code-head');
+    if (!head || head.dataset.bound === '1') return;
+    head.dataset.bound = '1';
     if (/^(html|svg)$/i.test(lang)) {
       const pv = h('button', 'btn ghost sm', 'Preview');
       pv.onclick = () => {
@@ -368,7 +356,47 @@ function renderMd(el, text, final, project = S.project) {
       setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200);
     };
     head.append(b);
-    c.parentElement.prepend(head);
+  });
+}
+
+function renderMd(el, text, final, project = S.project, skipReconcile = false) {
+  if (!skipReconcile) {
+    const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
+    reconcileMarkdown(el, parsed, el.firstChild);
+  }
+  ensureCodeHeads(el, final);
+  if (!final) return;
+  renderedMarkdown.set(el, text || '');
+  if (final) groupMarkdownImages(el, project);
+  el.querySelectorAll('a').forEach((a) => {
+    const imageFile = a.dataset.projectImage;
+    if (imageFile) {
+      a.href = '#';
+      a.title = `View ${imageFile}`;
+      a.onclick = (event) => {
+        event.preventDefault();
+        openProjectImage(project, imageFile, a.textContent.trim(), a);
+      };
+      return;
+    }
+    if (project && a.dataset.projectFile) {
+      bindMarkdownFile(a, project, a.dataset.projectFile, Number(a.dataset.projectLine || 0));
+      return;
+    }
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+  });
+  el.querySelectorAll('table').forEach((tbl) => {
+    if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
+    const wrap = h('div', 'md-table-wrap');
+    if (final) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Scrollable table');
+      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+    }
+    tbl.replaceWith(wrap);
+    wrap.appendChild(tbl);
   });
   // file:line references open in the editor (only for real file paths/extensions, not console.log or e.g.)
   el.querySelectorAll('code').forEach((c) => {
@@ -503,6 +531,7 @@ function renderDraftMarkdown(el, paint) {
   const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks, { gfm: true, breaks: false }), { RETURN_DOM_FRAGMENT: true });
   if (!freeze) {
     reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
+    ensureCodeHeads(el, false);
     return;
   }
   const frozen = fragment(tokens.slice(0, freeze));
@@ -511,6 +540,7 @@ function renderDraftMarkdown(el, paint) {
   const count = frozen.childNodes.length;
   frozen.appendChild(remainder);
   reconcileMarkdown(el, frozen, firstTail);
+  ensureCodeHeads(el, false);
   paint.markdownOffset += frozenChars;
   for (let i = 0; i < count; i++) {
     paint.markdownAnchor = paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild;
@@ -542,10 +572,11 @@ function paintResponse(v, el, text, final = false) {
     tw = new twApi.TypewriterMessage({
       el,
       renderSanitized: (target, mdText) => renderMd(target, mdText, false, v.data.projectDir),
+      renderIncremental: (target, _safeText, streamState) => renderDraftMarkdown(target, streamState),
       isReducedMotion: () => reducedChatMotion.matches || v.el.hidden || document.hidden,
       onProgress: () => autoScroll(v),
       onComplete: (fullText) => {
-        renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir);
+        renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir, true);
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
         autoScroll(v);

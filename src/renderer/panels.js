@@ -3179,9 +3179,50 @@ const Panels = (() => {
 
   // ---------- status bar ----------
   const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function renderQuietStatusStrip(v) {
+    const strip = $('#quietStatusStrip');
+    if (!strip) return;
+    if (!v) {
+      strip.hidden = true;
+      strip.dataset.state = 'hidden';
+      strip.textContent = '';
+      return;
+    }
+    const items = [];
+    let state = 'hidden';
+    const hasProblem = Boolean(v.lastError);
+    const waitingCount = v.waiting?.size || 0;
+    const cost = Number(v.data?.usage?.cost) || 0;
+    if (hasProblem) {
+      state = 'problem';
+      items.push(`Problem: ${String(v.lastError).slice(0, 120)}`);
+    }
+    if (waitingCount > 0) {
+      if (state === 'hidden') state = 'approval';
+      items.push(`Approval needed (${waitingCount}) · Ctrl+Shift+Y`);
+    }
+    if (cost > 0) {
+      if (state === 'hidden') state = 'cost';
+      items.push(`Cost: $${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`);
+    }
+    strip.dataset.state = state;
+    if (!items.length) {
+      strip.hidden = true;
+      strip.textContent = '';
+      return;
+    }
+    strip.hidden = false;
+    strip.replaceChildren(...items.map((txt) => {
+      const span = h('span', 'qs-pill');
+      span.textContent = txt;
+      return span;
+    }));
+  }
+
   function renderStatus() {
     const sr = $('#statusRight');
     const v = currentView();
+    renderQuietStatusStrip(v);
     if (sr && window.DROPsUI?.StatusText) {
       if (!v) {
         if (sr.childElementCount) sr.innerHTML = '';

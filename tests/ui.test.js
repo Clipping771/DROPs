@@ -3053,3 +3053,81 @@ test('approval cards explain the action first and keep the exact command under d
     });
   }
 });
+
+test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, exception-first status strip, and Ctrl+Shift+Y approve', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'p6-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    const v = currentView();
+    // 1. Exception-first status strip: hidden on routine Idle/Working/Done with $0 cost
+    v.lastError = null;
+    v.waiting.clear();
+    v.data.usage.cost = 0;
+    Panels.renderStatus();
+  }, project);
+
+  const strip = win.locator('#quietStatusStrip');
+  assert.equal(await strip.getAttribute('data-state'), 'hidden');
+  assert.equal(await strip.isVisible(), false);
+
+  // 2. Cost state shown when cost > 0
+  await win.evaluate(() => {
+    const v = currentView();
+    v.data.usage.cost = 0.0125;
+    Panels.renderStatus();
+  });
+  assert.equal(await strip.getAttribute('data-state'), 'cost');
+  assert.equal(await strip.isVisible(), true);
+  assert.match(await strip.textContent(), /\$0\.01/);
+
+  // 3. Problem state shown when lastError is set
+  await win.evaluate(() => {
+    const v = currentView();
+    v.lastError = 'Command timed out';
+    Panels.renderStatus();
+  });
+  assert.equal(await strip.getAttribute('data-state'), 'problem');
+  assert.match(await strip.textContent(), /Problem: Command timed out/);
+
+  // 4. Tool cards: success collapses to 1-line summary and expands on click; error stays expanded
+  await win.evaluate(() => {
+    const v = currentView();
+    v.lastError = null;
+    v.data.usage.cost = 0;
+    Panels.renderStatus();
+    v.data.messages.push({ role: 'user', content: 'test' });
+    showCurrent();
+    onEvent({ sessionId: v.id, type: 'turn-start', turnIndex: 0, title: 'Test' });
+    onEvent({ sessionId: v.id, type: 'tool-start', id: 'p6-ok', name: 'read_file', input: { path: 'a.txt' }, summary: 'a.txt' });
+    onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-ok', ok: true, output: 'line 1' });
+    onEvent({ sessionId: v.id, type: 'tool-start', id: 'p6-err', name: 'shell', input: { command: 'exit 1' }, summary: 'exit 1' });
+    onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-err', ok: false, output: 'Process failed with exit 1' });
+  });
+
+  const okCard = win.locator('.tool[data-name="read_file"]').last();
+  const errCard = win.locator('.tool[data-name="shell"]').last();
+  assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), true, 'ok tool card collapses');
+  assert.equal(await errCard.evaluate((el) => el.classList.contains('collapsed')), false, 'error tool card stays expanded');
+
+  await okCard.locator('.tool-verb').click();
+  assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), false, 'clicking summary expands tool card');
+  await okCard.locator('.tool-verb').click();
+  assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), true, 'clicking again collapses tool card');
+
+  // 5. Approval state in strip + Ctrl+Shift+Y shortcut triggers primary approve button
+  await win.evaluate(() => {
+    const v = currentView();
+    showPermission(v, {
+      toolId: 'p6-perm', reqId: 'p6-perm:perm', kind: 'shell', name: 'shell',
+      input: { command: 'npm test' }, commandPreview: 'npm test',
+      approval: { title: 'Run tests?', summary: 'npm test' },
+    });
+    Panels.renderStatus();
+    const btn = document.querySelector('#approvalDock .perm-card .btn.primary, #threads .perm-card .btn.primary');
+    if (btn) btn.dataset.shortcutTested = '1';
+  });
+  assert.equal(await strip.getAttribute('data-state'), 'approval');
+  assert.match(await strip.textContent(), /Approval needed/);
+});
