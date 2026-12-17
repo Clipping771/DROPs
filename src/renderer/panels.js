@@ -3188,22 +3188,24 @@ const Panels = (() => {
       strip.textContent = '';
       return;
     }
+    // One quiet line: only the dot is coloured (red problem, amber approval), the text stays neutral.
     const items = [];
     let state = 'hidden';
-    const hasProblem = Boolean(v.lastError);
     const waitingCount = v.waiting?.size || 0;
     const cost = Number(v.data?.usage?.cost) || 0;
-    if (hasProblem) {
+    if (v.lastError) {
       state = 'problem';
-      items.push(`Problem: ${String(v.lastError).slice(0, 120)}`);
+      // Older sessions only know that the last reply failed, not why.
+      const reason = typeof v.lastError === 'string' ? v.lastError : 'The last reply ended with an error';
+      items.push({ kind: 'problem', label: 'Problem: ', text: reason.slice(0, 120) });
     }
     if (waitingCount > 0) {
       if (state === 'hidden') state = 'approval';
-      items.push(`Approval needed (${waitingCount}) · Ctrl+Shift+Y`);
+      items.push({ kind: 'approval', text: `Approval needed (${waitingCount}) · Ctrl+Shift+Y` });
     }
     if (cost > 0) {
       if (state === 'hidden') state = 'cost';
-      items.push(`Cost: $${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}`);
+      items.push({ kind: 'cost', label: 'Cost: ', text: `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}` });
     }
     strip.dataset.state = state;
     if (!items.length) {
@@ -3212,9 +3214,12 @@ const Panels = (() => {
       return;
     }
     strip.hidden = false;
-    strip.replaceChildren(...items.map((txt) => {
-      const span = h('span', 'qs-pill');
-      span.textContent = txt;
+    strip.replaceChildren(...items.map((item) => {
+      const span = h('span', `qs-pill qs-${item.kind}`);
+      span.title = item.text;
+      // The label is for screen readers; on screen the dot says it.
+      if (item.label) span.appendChild(h('span', 'sr-only', item.label));
+      span.appendChild(document.createTextNode(item.text));
       return span;
     }));
   }
