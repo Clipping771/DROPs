@@ -108,3 +108,49 @@ test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and
     global.document = prevDoc;
   }
 });
+
+test('TypewriterMessage preserves minHeight during streaming rebuilds to avoid layout shift and clears on finalize', () => {
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      children: [],
+      style: {},
+      offsetHeight: 0,
+      textContent: '',
+      hidden: false,
+      innerHTML: '',
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { node.children.push(c); return c; },
+      append: (...args) => node.children.push(...args),
+      replaceChildren: (...args) => { node.children = [...args]; },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      remove: () => {},
+    };
+    return node;
+  };
+  const prevDoc = global.document;
+  global.document = { createElement: makeNode };
+  try {
+    const host = makeNode('div');
+    const tw = new TypewriterMessage({
+      el: host,
+      renderSanitized: () => {},
+      isReducedMotion: () => false,
+    });
+    tw.bodyEl.offsetHeight = 142;
+    tw.buffer = 'Streaming paragraph';
+    tw._build();
+    assert.equal(tw.bodyEl.style.minHeight, '142px', 'preserves previous height during streaming rebuild');
+    tw._finalize();
+    assert.equal(tw.bodyEl.style.minHeight, '', 'clears minHeight once finalized');
+    tw.destroy();
+  } finally {
+    global.document = prevDoc;
+  }
+});
