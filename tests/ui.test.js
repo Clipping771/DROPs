@@ -52,6 +52,7 @@ before(async () => {
   env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   await app.evaluate(({ dialog }) => {
+    globalThis.systemShowMessageBox = dialog.showMessageBox;
     const show = dialog.showMessageBox.bind(dialog);
     dialog.showMessageBox = (owner, options) => options?.title === 'DROPs approval'
       ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
@@ -3130,6 +3131,67 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, exception
   });
   assert.equal(await strip.getAttribute('data-state'), 'approval');
   assert.match(await strip.textContent(), /Approval needed/);
+});
+
+test('the DROPs approval window decides alone: the chat page, a wrong token or a scripted click cannot approve', async () => {
+  const shots = process.env.DROPS_APPROVAL_SHOTS;
+  await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+  await app.evaluate(({ dialog }) => {
+    globalThis.stubbedShowMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = globalThis.systemShowMessageBox;
+  });
+  /** Asks for Full Auto from the chat page and returns the approval window that opens. */
+  const ask = async () => {
+    await win.bringToFront();
+    const opened = app.waitForEvent('window', { timeout: 15000 });
+    await win.evaluate(() => {
+      window.yoloAsk = window.drops.setSettings({ mode: 'yolo' }).then(() => 'saved', (e) => String(e?.message || e));
+    });
+    const prompt = await opened;
+    await prompt.waitForSelector('body.ready');
+    return prompt;
+  };
+  const outcome = () => win.evaluate(() => Promise.race([window.yoloAsk, new Promise((r) => setTimeout(() => r('pending'), 400))]));
+  try {
+    const prompt = await ask();
+    assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
+    assert.match(await prompt.textContent('pre'), /mode=yolo/);
+    assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
+    if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
+
+    // The chat page has no way to answer it.
+    assert.equal(await win.evaluate(() => typeof window.approval), 'undefined');
+    // A forged answer from the chat page's webContents is ignored, even with the right channel.
+    await app.evaluate(({ BrowserWindow, ipcMain }) => {
+      const main = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow());
+      ipcMain.emit('approval:answer', { sender: main.webContents, senderFrame: main.webContents.mainFrame }, 'forged', 1);
+    });
+    // Inside the prompt: a wrong token and a scripted (untrusted) click are ignored too.
+    await prompt.waitForTimeout(450);
+    await prompt.evaluate(() => { window.approval.answer('not-the-token', 1); document.getElementById('ok').click(); });
+    assert.equal(await outcome(), 'pending');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+
+    // Cancel refuses.
+    await prompt.click('#cancel');
+    assert.match(await outcome(), /not approved/);
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+
+    // Escape refuses.
+    const again = await ask();
+    await again.keyboard.press('Escape').catch(() => {}); // the window closes as the key lands
+    assert.match(await outcome(), /not approved/);
+
+    // A real click on the action button approves.
+    const last = await ask();
+    await last.waitForTimeout(450);
+    await last.click('#ok', { noWaitAfter: true }).catch(() => {});
+    assert.equal(await outcome(), 'saved');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'yolo');
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.stubbedShowMessageBox; });
+    await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+  }
 });
 
 test('Phase A layout stability: bars above the composer never resize the thread, and streamed tables are wrapped before the reply ends', async () => {
