@@ -341,6 +341,9 @@ function formatActionableToolError(name, input, rawMsg) {
   const base = String(rawMsg || '').trim() || `Tool \`${name}\` failed without details.`;
   if (/Next step:|Re-read|Check the path|Invalid input:/i.test(base)) return base;
   const target = input?.path || input?.to || input?.file || input?.command || '';
+  if (/outside the project root/i.test(base)) {
+    return `${base} (Next step: use a relative path inside the project root instead of an external path.)`;
+  }
   if (/ENOENT|no such file|file not found|cannot find the (file|path)/i.test(base)) {
     return `${base} (Next step: verify the path${target ? ` "${target}"` : ''} with glob or list_dir before retrying.)`;
   }
