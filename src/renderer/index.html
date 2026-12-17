@@ -125,13 +125,16 @@
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
           <div class="float-island" id="floatIsland" hidden></div>
-          <div class="approval-dock" id="approvalDock" hidden></div>
-          <details class="verification-status" id="verificationStatus" hidden>
-            <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
-            <ul id="verificationFailures"></ul>
-          </details>
-          <div class="queue-bar" id="queueBar" hidden></div>
-          <div class="quiet-status-strip" id="quietStatusStrip" role="status" aria-live="polite" hidden></div>
+          <!-- Floats above the composer: showing or hiding these never resizes the chat thread. -->
+          <div class="composer-overlays" id="composerOverlays">
+            <div class="approval-dock" id="approvalDock" hidden></div>
+            <details class="verification-status" id="verificationStatus" hidden>
+              <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
+              <ul id="verificationFailures"></ul>
+            </details>
+            <div class="queue-bar" id="queueBar" hidden></div>
+            <div class="quiet-status-strip" id="quietStatusStrip" role="status" aria-live="polite" hidden></div>
+          </div>
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>
