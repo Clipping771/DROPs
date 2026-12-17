@@ -81,6 +81,9 @@ class LoopGuard {
     this.limit = limit;
     this.calls = [];
     this.fails = new Map();
+    this.exactFails = new Map(); // exact call sig -> consecutive failure count
+    this.lastExactErr = new Map(); // exact call sig -> last error snippet
+    this.lastStopReason = null;
     this.editHistory = new Map();
     this.recentEditSigs = new Map(); // fileKey -> recent edit sigs (detects A -> B -> A circular edits)
     this.totalShellFails = new Map();
@@ -117,6 +120,11 @@ class LoopGuard {
     for (let i = this.calls.length - 1; i >= 0 && this.calls[i] === sig; i--) n++;
     if (n >= this.limit) {
       this.metrics.loopBlocks++;
+      const ef = this.exactFails.get(sig) || 0;
+      if (ef >= this.limit - 1) {
+        const lastErr = this.lastExactErr.get(sig);
+        this.lastStopReason = `Stopped after \`${name}\` failed ${this.limit} times with the same arguments.${lastErr ? ` Last error: ${lastErr}` : ''}`;
+      }
       return `Loop guard: you made this exact call ${n} times in a row with no progress. Stop repeating it — re-read the relevant code, try a different approach, or ask the user.`;
     }
     if (EDIT_CALLS.has(name) && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
@@ -142,15 +150,27 @@ class LoopGuard {
           : `this kind of call failed ${f} times in a row. Change approach`;
       return `Loop guard: ${what}.`;
     }
+    const ef = this.exactFails.get(sig) || 0;
+    if (ef >= this.limit) {
+      this.metrics.loopBlocks++;
+      const lastErr = this.lastExactErr.get(sig);
+      const reason = `Loop guard: \`${name}\` failed ${ef} times with the exact same arguments. Stopping to avoid an infinite loop.${lastErr ? ` Last error: ${lastErr}` : ''}`;
+      this.lastStopReason = reason;
+      return reason;
+    }
     return null;
   }
   record(name, input, ok, output = '') {
     if (['process_output', 'todo_write'].includes(name)) return;
     const key = failureKey(name, input);
+    const sig = name + ':' + JSON.stringify(input);
     if (ok) {
       const hadFail = (this.fails.get(key) || 0) > 0 || (key.startsWith('shell:') && (this.totalShellFails.get(key) || 0) > 0);
       if (hadFail) this.metrics.recoveredErrors++;
       this.fails.delete(key);
+      this.exactFails.delete(sig);
+      this.lastExactErr.delete(sig);
+      if (this.lastStopReason && this.lastStopReason.includes(`\`${name}\``)) this.lastStopReason = null;
       // Progress resets related streaks.
       if (key.startsWith('read:')) this.fails.delete('edit:' + key.slice(5));
       if (key.startsWith('edit:')) for (const k of [...this.fails.keys()]) if (k.startsWith('shell:')) this.fails.delete(k);
@@ -172,6 +192,13 @@ class LoopGuard {
     } else {
       this.metrics.toolErrors++;
       this.fails.set(key, (this.fails.get(key) || 0) + 1);
+      const ef = (this.exactFails.get(sig) || 0) + 1;
+      this.exactFails.set(sig, ef);
+      const snippet = String(output || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (snippet) this.lastExactErr.set(sig, snippet);
+      if (ef >= this.limit) {
+        this.lastStopReason = `Stopped after \`${name}\` failed ${ef} times with the same arguments.${snippet ? ` Last error: ${snippet}` : ''}`;
+      }
       if (key.startsWith('shell:')) {
         this.totalShellFails.set(key, (this.totalShellFails.get(key) || 0) + 1);
         this.shellFailsSinceEdit = true;
@@ -188,6 +215,10 @@ class LoopGuard {
     for (const n of this.fails.values()) if (n >= 2) return true;
     for (const n of this.totalShellFails.values()) if (n >= 3) return true;
     return false;
+  }
+  /** Returns a stop-and-report reason when the exact same failing call repeats `limit` (3) times. */
+  exactStopReason() {
+    return this.lastStopReason;
   }
   /** True when failures exceed safe retry bounds and the agent should stop and report the blocker. */
   shouldStopSafely() {
@@ -305,4 +336,27 @@ function newDiagnostics(before, after) {
   return fresh;
 }
 
-module.exports = { isVerificationCommand, failureKey, LoopGuard, isUiFile, isNonGitRepoCommand, projectFrames, DEBUG_PROTOCOL, diagnosticLines, diagnosticKey, newDiagnostics };
+/** Ensures every tool failure gives the model a clear, actionable message and next step. */
+function formatActionableToolError(name, input, rawMsg) {
+  const base = String(rawMsg || '').trim() || `Tool \`${name}\` failed without details.`;
+  if (/Next step:|Re-read|Check the path|Invalid input:/i.test(base)) return base;
+  const target = input?.path || input?.to || input?.file || input?.command || '';
+  if (/outside the project root/i.test(base)) {
+    return `${base} (Next step: use a relative path inside the project root instead of an external path.)`;
+  }
+  if (/ENOENT|no such file|file not found|cannot find the (file|path)/i.test(base)) {
+    return `${base} (Next step: verify the path${target ? ` "${target}"` : ''} with glob or list_dir before retrying.)`;
+  }
+  if (/EACCES|EPERM|permission denied|access is denied/i.test(base)) {
+    return `${base} (Next step: check file permissions or whether another process holds a lock.)`;
+  }
+  if (/ETIMEDOUT|timed out|timeout/i.test(base)) {
+    return `${base} (Next step: narrow the scope, increase timeout, or use start_process for long-running servers.)`;
+  }
+  if (name === 'edit_file' && /not found|no match|did not match/i.test(base)) {
+    return `${base} (Next step: call read_file on "${input?.path || 'target'}" to check its exact current lines before editing.)`;
+  }
+  return base;
+}
+
+module.exports = { isVerificationCommand, failureKey, LoopGuard, formatActionableToolError, isUiFile, isNonGitRepoCommand, projectFrames, DEBUG_PROTOCOL, diagnosticLines, diagnosticKey, newDiagnostics };
