@@ -84,6 +84,16 @@ function projectInstructionsHash(root) {
   return h.digest('hex');
 }
 
+/** Which repo instruction files exist and whether the user trusted this exact set. */
+function instructionTrustState(root, trustedHashes) {
+  const entries = collectRepoInstructionEntries(root);
+  if (!entries.length) return { files: [], hash: '', trusted: true };
+  const hash = projectInstructionsHash(root);
+  const trusted = trustedHashes === undefined
+    || !!(trustedHashes && typeof trustedHashes === 'object' && trustedHashes[instrTrustKey(root)] === hash);
+  return { files: [...new Set(entries.map((e) => e.rel))], hash, trusted };
+}
+
 function readProjectInstructions(root, opts = {}) {
   const out = [];
   const omitted = [];
@@ -122,4 +132,4 @@ function readProjectInstructions(root, opts = {}) {
   return out.join('\n\n');
 }
 
-module.exports = { progressFile, readProgress, writeProgress, progressSection, readProjectInstructions, projectInstructionsHash, instrTrustKey };
+module.exports = { progressFile, readProgress, writeProgress, progressSection, readProjectInstructions, projectInstructionsHash, instrTrustKey, instructionTrustState };

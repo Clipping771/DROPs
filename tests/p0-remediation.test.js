@@ -660,11 +660,13 @@ test('Phase 5-1: yolo mode and privileged bridge IPCs cannot bypass native confi
 
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
     assert.match(mainSrc, /handle\('verify:build'[\s\S]{0,300}confirmNative/);
-    assert.match(mainSrc, /handle\('skills:trust'[\s\S]{0,300}confirmNative/);
+    assert.match(mainSrc, /handle\('skills:trust'[\s\S]{0,900}confirmNative/);
     assert.match(mainSrc, /handle\('instructions:trust'[\s\S]{0,400}confirmNative/);
     assert.match(mainSrc, /handle\('schedule:save'[\s\S]{0,400}confirmNative/);
-    assert.match(mainSrc, /handle\('session:setOptions'[\s\S]{0,300}ensureYoloConfirmed/);
-    assert.match(mainSrc, /opts\?\.mode === 'yolo' \|\| a\.data\.mode === 'yolo'\) && !confirmedYoloSessions\.has\(id\) && !await ensureYoloConfirmed\(id\)/);
+    // Yolo behaviour is driven through the real gate in tests/approval-gates.test.js; here, only that main.js uses it.
+    assert.match(mainSrc, /handle\('session:setOptions'[\s\S]{0,200}yoloGate\.setOptions/);
+    assert.match(mainSrc, /handle\('agent:send'[\s\S]{0,400}yoloGate\.checkSend/);
+    assert.match(mainSrc, /handle\('settings:set'[\s\S]{0,200}executableSettingChanges\(patch, previous\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

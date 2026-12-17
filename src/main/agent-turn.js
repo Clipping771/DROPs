@@ -24,6 +24,7 @@ const git = require('./git');
 const { sourceFingerprint, specRequirements, mergeRequirements, specPlanNote, admitsUnfinished, executionLedgerSections } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 const { inlineConversationContext } = require('./chat-response');
+const { instructionTrustState } = require('./agent-instructions');
 const { drivePlanExecution, isPlanContinuation } = require('./planner');
 const { isContinuationPrompt, isUserBugReport } = require('./turn-guards');
 const { maybeAutoCompact } = require('./agent-compaction');
@@ -76,6 +77,16 @@ async function buildUserBlocks(session, t, images) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
+  // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
+  if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
+    try {
+      const trust = instructionTrustState(session.data.projectDir, s.trustedInstructionHashes);
+      if (!trust.trusted) {
+        session._untrustedInstructionsNoticed = true;
+        session.emit('notice', { message: `Not using this project's instruction files (${trust.files.slice(0, 3).join(', ')}) until you trust them. Use "Review instructions" above the chat.`, untrustedInstructions: true });
+      }
+    } catch { /* best-effort */ }
+  }
   // A task built on a requirements document gets a checklist of every requirement up front, so a
   // smaller model plans the whole job instead of stopping after the first part.
   const planNote = s.specPlan === false ? null : specPlanNote(session.data.projectDir, text);
