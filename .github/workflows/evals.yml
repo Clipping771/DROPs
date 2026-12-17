@@ -1,15 +1,14 @@
-# Nightly live eval: the 24 golden tasks, repeated, against a pinned model. Reports are uploaded as
+# Live eval: the 24 golden tasks, repeated, against a pinned model. Manual only (Actions > Run workflow):
+# it never runs on a schedule or on pull requests, and it blocks nothing. Reports are uploaded as
 # artifacts (not committed). Skips itself when no model key is configured.
 #
 # Configure in the repository settings:
 #   variables  EVAL_MODEL      exact model id, e.g. claude-sonnet-5-5 or custom:glm-5.3-flash
 #              EVAL_BASE_URL   only for custom: models (OpenAI-compatible endpoint)
 #   secrets    ANTHROPIC_API_KEY, or DROPS_CUSTOM_API_KEY for custom: models
-name: DROPs Nightly Evals
+name: DROPs Evals (manual)
 
 on:
-  schedule:
-    - cron: '17 18 * * *'
   workflow_dispatch:
     inputs:
       model:
