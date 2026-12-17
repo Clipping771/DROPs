@@ -4,5 +4,17 @@
   "check": "node --test",
   "filesExist": [
     "test/csv.test.js"
+  ],
+  "mutants": [
+    {
+      "file": "src/csv.js",
+      "with": "mutants/no-escaped-quotes.js",
+      "name": "no-escaped-quotes"
+    },
+    {
+      "file": "src/csv.js",
+      "with": "mutants/splits-quoted-commas.js",
+      "name": "splits-quoted-commas"
+    }
   ]
 }

@@ -3947,6 +3947,7 @@ const Panels = (() => {
       ['Import a shared session…', '', () => importSession(), 'download'],
       ['New session in its own git worktree (parallel agent)', '', () => newWorktreeSession(), 'branch'],
       ['Lessons learned', '', () => lessonsBox(), 'brain'],
+      ['Dream Mode: Morning Brief and run now', '', () => dreamBox(), 'moon'],
       ['Reconnect MCP servers', '', async () => { const st = await api.mcpReconnect(); toast(`MCP: ${st.filter((x) => x.status === 'connected').length}/${st.length} connected`); }, 'refresh'],
       ['Generate commit message', '/commit', () => generateCommitMessage(), 'sparkles'],
       ['Switch to Plan mode', '', () => { setMode('plan'); persistOpts(); }, 'list'],

@@ -489,6 +489,38 @@ test('a web tool and its final answer can share a model response without hiding 
   await narration.waitFor({ state: 'visible' });
 });
 
+test('the palette opens Dream Mode, which shows the brief state and runs a cycle on demand', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'dream-'));
+  await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); }, project);
+  await win.keyboard.press('Control+k');
+  await win.waitForSelector('.palette', { state: 'visible' });
+  await win.fill('.palette input', 'dream');
+  await win.waitForFunction(() => /Dream Mode/.test(document.querySelector('.palette .list')?.textContent || ''));
+  await win.keyboard.press('Enter');
+  const dialog = win.getByRole('dialog', { name: 'Dream Mode' });
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /No Morning Brief yet/);
+  await dialog.getByRole('button', { name: 'Run now' }).click();
+  await win.waitForFunction(() => /Cycle finished|Skipped:|Dream failed/.test(document.querySelector('.dream-body')?.textContent || ''), null, { timeout: 60000 });
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+});
+
+test('a project with instruction files shows the trust bar until hidden; a plain project does not', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'trust-bar-'));
+  fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Always run the tests.\n');
+  const plain = fs.mkdtempSync(path.join(tmp, 'trust-bar-plain-'));
+  const bar = win.locator('#trustBar');
+  await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); }, project);
+  await bar.waitFor({ state: 'visible' });
+  assert.match(await bar.innerText(), /not using this project's instruction files \(AGENTS\.md\)/);
+  assert.equal(await bar.getByRole('button', { name: 'Review instructions' }).count(), 1);
+  await bar.getByRole('button', { name: 'Hide' }).click();
+  await bar.waitFor({ state: 'hidden' });
+  await win.evaluate(async (plain) => { await window.drops.setSettings({ recentProjects: [plain] }); await setProject(plain); }, plain);
+  assert.equal(await bar.isHidden(), true);
+});
+
 test('unresolved verification survives reopening a session and clears after a passing recheck', async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'verification-status-'));
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node --test verify.cjs' } }));

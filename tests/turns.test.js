@@ -433,7 +433,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
 
-test('Phase 3: single-agent default and base prompt under 4,000 tokens', () => {
+test('Phase 3: single-agent default, 24 tools, cached prefix under 4,000 tokens and first request under 5,000', () => {
   const store = require('../src/main/store');
   const defaults = store.getSettings();
   assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
@@ -446,8 +446,12 @@ test('Phase 3: single-agent default and base prompt under 4,000 tokens', () => {
     const names = new Set(defs.map((d) => d.name));
     assert.equal(names.has('swarm'), false, 'swarm omitted by default');
     assert.equal(names.has('run_workflow'), false, 'run_workflow omitted by default');
+    assert.equal(defs.length, 24, 'default tool count');
     const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
-    assert.ok(Math.ceil(baseChars / 4) < 4000, `base prompt should be <4000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    assert.ok(Math.ceil(baseChars / 4) < 4000, `cached prefix (system + tools) should be <4000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    // The first request also carries the per-turn context (repo map, plan, lessons). Keep it bounded too.
+    const firstChars = baseChars + agent.dynamicPromptContext(model, 'fix the login bug').length;
+    assert.ok(Math.ceil(firstChars / 4) < 5000, `first request should be <5000 tokens, got ${Math.ceil(firstChars / 4)}`);
   } finally { agent.dispose(); }
 });
 
@@ -536,7 +540,7 @@ test('Phase 3: 50-turn session compaction drops old tool results, stays under li
     const beforeCount = data.messages.length;
     assert.equal(beforeCount, 200);
     providers.complete = async () => 'Goal: migrate billing webhook.\nCompleted: step 0..45.\nNext: run billing integration tests.';
-    const ok = await agent.compact('claude-sonnet-4-5-20250929', new AbortController().signal, { force: true });
+    const ok = await agent.compact({ model: 'claude-sonnet-4-5-20250929' }, new AbortController().signal, 'manual');
     assert.equal(ok, true);
     assert.ok(data.messages.length < 30, `expected compacted messages < 30, got ${data.messages.length}`);
     const serialized = JSON.stringify(data.messages);

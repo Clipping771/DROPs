@@ -38,6 +38,7 @@ const portableAcl = process.platform === 'win32' && process.env.PORTABLE_EXECUTA
 const store = require('./store');
 const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
+const { executableSettingChanges, createYoloGate } = require('./approval-gates');
 const providers = require('./providers');
 const { liveStatusReply, recordedTestReply } = require('./chat-response');
 const { isGemini, PROVIDERS, isOai, providerId } = require('./model-ids');
@@ -1018,23 +1019,7 @@ handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
   const previous = store.getSettings();
-  const isLoopbackUrl = (u) => {
-    if (!u) return true;
-    try {
-      const h = new URL(String(u)).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-      return h === 'localhost' || h === '127.0.0.1' || h === '::1';
-    } catch { return false; }
-  };
-  const executableSettings = [
-    'mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands',
-    'customProviders', 'customBaseUrl', 'healSentryUrl', 'healOtelUrl',
-    'sandboxImage', 'computerUse',
-  ];
-  const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
-  if ('ollamaUrl' in patch && patch.ollamaUrl !== previous.ollamaUrl && !isLoopbackUrl(patch.ollamaUrl)) changed.push('ollamaUrl');
-  if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
-  if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
-  if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
+  const changed = executableSettingChanges(patch, previous);
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
   const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
     `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
@@ -1167,7 +1152,14 @@ handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(ro
 handle('skills:trust', async (filePath, sha256) => {
   if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
   const resolved = path.resolve(String(filePath));
-  if (!await confirmNative('Trust project skill?', `${resolved}\nSHA-256: ${String(sha256)}`, 'Trust Skill')) {
+  // Trust only a skill of the open project, and only the content it has now.
+  let skill = null;
+  try {
+    skill = require('./commands').listSkills(projectRoot(currentProject), null, {}).find((k) => path.resolve(k.file) === resolved);
+  } catch { /* no project open */ }
+  if (!skill) return { error: 'That skill is not part of the open project.' };
+  if (skill.sha256 !== String(sha256)) return { error: 'The skill changed since it was shown. Review it again before trusting it.' };
+  if (!await confirmNative('Trust project skill?', `${skill.name}\n${resolved}\nSHA-256: ${skill.sha256}`, 'Trust Skill')) {
     return { error: 'Skill trust was not approved.' };
   }
   const s = store.getSettings();
@@ -1187,6 +1179,17 @@ handle('instructions:trust', async (root) => {
   const next = { ...(s.trustedInstructionHashes || {}), [instrTrustKey(project)]: hash };
   store.setSettings({ trustedInstructionHashes: next }, {}, { internal: true });
   return { ok: true, hash };
+});
+// What a project brings that waits for the user's trust: repo instruction files and project skills.
+handle('trust:status', (root) => {
+  let project;
+  try { project = projectRoot(root || currentProject); } catch { return { instructions: { files: [], trusted: true }, skills: [] }; }
+  const s = store.getSettings();
+  const instructions = require('./agent-instructions').instructionTrustState(project, s.trustedInstructionHashes || {});
+  const skills = require('./commands').listSkills(project, null, s.trustedSkillHashes || {})
+    .filter((k) => k.integrity === 'untrusted' || k.integrity === 'modified')
+    .map((k) => ({ name: k.name, description: k.description, file: path.resolve(k.file), sha256: k.sha256, integrity: k.integrity }));
+  return { instructions: { files: instructions.files, trusted: instructions.trusted }, skills };
 });
 handle('session:approveSpec', async (sessionId, expectedVersion) => {
   const agent = agents.get(sessionId);
@@ -1749,28 +1752,12 @@ handle('session:delete', (id) => {
 });
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
 handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.data.titleSource = 'manual'; a.save(true); return true; });
-const confirmedYoloSessions = new Set();
-async function ensureYoloConfirmed(id) {
-  if (confirmedYoloSessions.has(id)) return true;
-  const ok = await confirmNative(
-    'Enable Full Auto (yolo) mode for this session?',
-    'Full Auto runs ordinary shell commands, file edits, and web fetches without per-action prompts.',
-    'Enable Full Auto',
-  );
-  if (ok) confirmedYoloSessions.add(id);
-  return ok;
-}
+const yoloGate = createYoloGate(confirmNative);
 
 handle('session:setOptions', async (id, opts = {}) => {
   const a = getAgent(id);
   if (!a) return false;
-  if (opts.mode === 'yolo' && a.data.mode !== 'yolo' && !await ensureYoloConfirmed(id)) {
-    throw new Error('Full Auto (yolo) mode was not approved.');
-  }
-  for (const k of ['model', 'effort', 'mode']) if (opts[k]) a.data[k] = opts[k];
-  if (opts.mode === 'yolo') a.skipPendingApprovals();
-  a.save();
-  return true;
+  return yoloGate.setOptions(a, id, opts);
 });
 handle('session:baseline', (id, rel) => getAgent(id)?.baseline(rel) || { found: false });
 handle('session:revert', async (id, rel) => { const a = getAgent(id); if (!a) return { error: 'Session not found.' }; try { return { ok: await a.revertFile(rel) }; } catch (e) { return { error: e.message }; } });
@@ -1829,9 +1816,8 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   if (!a) return { error: 'Session not found' };
   if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
   try {
-    if ((opts?.mode === 'yolo' || a.data.mode === 'yolo') && !confirmedYoloSessions.has(id) && !await ensureYoloConfirmed(id)) {
-      return { error: 'Full Auto (yolo) mode was not approved.' };
-    }
+    const refused = await yoloGate.checkSend(a, id, opts);
+    if (refused) return { error: refused };
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
     return await tasks().submitTask({
       session_id: id,

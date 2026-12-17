@@ -22,7 +22,7 @@ const decisionLedger = require('./decision-ledger');
 const git = require('./git');
 const preview = require('./preview');
 const { auditWebFiles } = require('./web-audit');
-const { readProgress, writeProgress, progressSection, readProjectInstructions } = require('./agent-instructions');
+const { readProgress, writeProgress, progressSection, readProjectInstructions, instructionTrustState } = require('./agent-instructions');
 
 const INTERRUPTED = '[Request interrupted by user]';
 
@@ -876,6 +876,16 @@ class AgentSession {
     if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
     // A task built on a requirements document gets a checklist of every requirement up front, so a
     // smaller model plans the whole job instead of stopping after the first part.
+    // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
+    if (!this._untrustedInstructionsNoticed && !this.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
+      try {
+        const trust = instructionTrustState(this.data.projectDir, s.trustedInstructionHashes);
+        if (!trust.trusted) {
+          this._untrustedInstructionsNoticed = true;
+          this.emit('notice', { message: `Not using this project's instruction files (${trust.files.slice(0, 3).join(', ')}) until you trust them. Use "Review instructions" above the chat.`, untrustedInstructions: true });
+        }
+      } catch { /* best-effort */ }
+    }
     const planNote = s.specPlan === false ? null : specPlanNote(this.data.projectDir, text);
     if (planNote) userBlocks.push({ type: 'text', text: planNote });
     let qaSpec = '';
@@ -1083,17 +1093,7 @@ class AgentSession {
           && (this.data.plan?.structuredDag || approvedPlan) && this.data.plan?.tasks?.some((task) => task.status === 'pending')) {
           const planOutcome = await drivePlanExecution(this, { ctx, opts, run });
           if (signal.aborted) throw new Error('aborted');
-          if (planOutcome.status === 'replan') {
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
-            this.save();
-          } else if (planOutcome.status === 'escalated') {
-            this.emit('notice', { message: planOutcome.message, planBlocked: true });
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.` }] });
-            this.save();
-          } else if (planOutcome.status === 'completed') {
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.' }] });
-            this.save();
-          }
+          this.applyPlanOutcome(planOutcome);
         }
         if (maxSteps > 0 && run.steps > maxSteps) {
           runError = { message: `Stopped after ${maxSteps} steps (limit in Settings). Send "continue" to keep going.` };
@@ -1583,22 +1583,7 @@ class AgentSession {
         if (savedExecutablePlan && !this.steerQueue.length) {
           const planOutcome = await drivePlanExecution(this, { ctx, opts, run });
           if (signal.aborted) throw new Error('aborted');
-          if (planOutcome.status === 'replan') {
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: planOutcome.message }] });
-            this.save();
-            continue;
-          }
-          if (planOutcome.status === 'escalated') {
-            this.emit('notice', { message: planOutcome.message, planBlocked: true });
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.` }] });
-            this.save();
-            continue;
-          }
-          if (planOutcome.status === 'completed') {
-            this.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.' }] });
-            this.save();
-            continue;
-          }
+          if (this.applyPlanOutcome(planOutcome)) continue;
         }
         this.save();
       }
@@ -1662,6 +1647,20 @@ class AgentSession {
         }
       }
     }
+  }
+
+  /** Tells the model how plan execution ended. True when there was an outcome to report. */
+  applyPlanOutcome(planOutcome) {
+    const say = (text) => this.data.messages.push({ role: 'user', content: [{ type: 'text', text }] });
+    if (planOutcome?.status === 'replan') say(planOutcome.message);
+    else if (planOutcome?.status === 'escalated') {
+      this.emit('notice', { message: planOutcome.message, planBlocked: true });
+      say(`[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.`);
+    } else if (planOutcome?.status === 'completed') {
+      say('[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.');
+    } else return false;
+    this.save();
+    return true;
   }
 
   /** Formats and persists implementation_plan.md for the active plan. */
@@ -2972,7 +2971,7 @@ class AgentSession {
     if (!sk) return done(`No skill named "${name}". Skills: ${list.map((k) => k.name).join(', ') || 'none'}.`, false);
     const hasTrustMap = this.settings?.()?.trustedSkillHashes !== undefined;
     if (hasTrustMap && sk.integrity !== 'user' && sk.integrity !== 'trusted') {
-      return done(`Project skill "${name}" is untrusted or modified since it was trusted. Approve it in Skills settings before running it.`, false);
+      return done(`Project skill "${name}" is untrusted or modified since it was trusted. Ask the user to trust it from the bar above the chat, then run it again.`, false);
     }
     if (u.input.file) {
       try { return done(require('./commands').readSkillFile(sk, u.input.file), true); } catch (e) { return done(`Could not read ${u.input.file}: ${e.message}`, false); }
