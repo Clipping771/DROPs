@@ -154,3 +154,54 @@ test('TypewriterMessage preserves minHeight during streaming rebuilds to avoid l
     global.document = prevDoc;
   }
 });
+
+test('TypewriterMessage uses renderIncremental without TreeWalker text-blanking when provided', () => {
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      children: [],
+      style: {},
+      textContent: '',
+      hidden: false,
+      innerHTML: '',
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { node.children.push(c); return c; },
+      replaceChildren: (...args) => { node.children = [...args]; },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      remove: () => {},
+    };
+    return node;
+  };
+  const prevDoc = global.document;
+  global.document = { createElement: makeNode };
+  try {
+    const host = makeNode('div');
+    let incCalls = 0;
+    let sanCalls = 0;
+    let completed = '';
+    const tw = new TypewriterMessage({
+      el: host,
+      renderSanitized: () => { sanCalls++; },
+      renderIncremental: (_el, md, state) => { incCalls++; state.markdownOffset = md.length; },
+      onComplete: (txt) => { completed = txt; },
+      isReducedMotion: () => false,
+    });
+    tw.pushText('Hello world', false);
+    assert.equal(sanCalls, 0, 'should not call full-rebuild renderSanitized during incremental push');
+    assert.equal(tw.total, 11);
+    tw.completeNow();
+    assert.ok(incCalls >= 1, 'should call renderIncremental on completeNow');
+    assert.equal(sanCalls, 0, 'should not fall back to full rebuild when incremental handles full buffer');
+    tw.pushText('Hello world', true);
+    assert.equal(completed, 'Hello world');
+    tw.destroy();
+  } finally {
+    global.document = prevDoc;
+  }
+});
