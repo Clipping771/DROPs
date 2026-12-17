@@ -2439,7 +2439,8 @@ function onEvent(ev) {
     }
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
-      v.lastError = true;
+      // Keep the reason (first line, short) so the status strip can say what went wrong.
+      v.lastError = String(ev.message || '').split('\n')[0].trim().slice(0, 140) || 'The last reply ended with an error';
       if (cur) Panels.renderStatus();
       const e = h('div', 'err-card');
       e.setAttribute('role', 'status');

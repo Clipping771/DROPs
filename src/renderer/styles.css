@@ -688,11 +688,14 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 }
 .thread-wrap.following-chat { overflow-anchor: none; }
 .tw-body { overflow-anchor: none; }
-.quiet-status-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 10px; margin-bottom: 6px; font-size: 12px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2); }
+/* A small pill above the composer, not a full-width banner: neutral text, only the dot carries colour. */
+.quiet-status-strip { align-self: flex-start; display: inline-flex; align-items: center; gap: 14px; max-width: 100%; padding: 4px 12px; margin: 0 0 8px 6px; font-size: 12px; line-height: 18px; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--hairline-2); color: var(--text-2); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
 .quiet-status-strip[hidden] { display: none; }
-.quiet-status-strip[data-state="problem"] { border-color: var(--err, #ef4444); color: var(--err, #ef4444); }
-.quiet-status-strip[data-state="approval"] { border-color: var(--warn, #f59e0b); color: var(--warn, #f59e0b); }
-.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 4px; }
+.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quiet-status-strip .qs-problem::before,
+.quiet-status-strip .qs-approval::before { content: ''; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--err, #ef4444); }
+.quiet-status-strip .qs-approval::before { background: var(--warn, #f59e0b); }
+.quiet-status-strip .qs-cost { color: var(--dim); font-variant-numeric: tabular-nums; }
 .thread {
   max-width: var(--thread-w);
   margin: 0 auto;
@@ -8963,8 +8966,8 @@ body:not(.is-home) #body.browser-wide .chat {
 /* Edge to edge, so no thread text shows through a gap between the bars. */
 .composer-overlays > * { pointer-events: auto; margin-top: 0; margin-bottom: 0; }
 .composer-overlays > :not([hidden]) ~ :not([hidden]) { margin-top: -1px; }
-.composer-overlays .verification-status,
-.composer-overlays .quiet-status-strip { background: var(--bg-elev); }
+.composer-overlays .verification-status { background: var(--bg-elev); }
+.composer-overlays > .quiet-status-strip { margin-top: 6px; margin-bottom: 8px; }
 #threads { padding-bottom: var(--composer-overlay-h, 0px); }
 #threads .turn-tail-pending { display: none; }
 .thread-wrap { scrollbar-gutter: stable; }

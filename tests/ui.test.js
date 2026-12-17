@@ -3197,3 +3197,38 @@ test('Phase A layout stability: bars above the composer never resize the thread,
   assert.equal(streamed.rows, 2);
   assert.equal(streamed.bare, 0, 'no unwrapped table is left beside it');
 });
+
+test('status strip says what went wrong in plain words, never "true", and keeps cost neutral', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'qs-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    const v = currentView();
+    v.data.usage.cost = 0.55;
+    onEvent({ sessionId: v.id, type: 'error', message: 'Stopped after 250 steps (limit in Settings).\nstack line' });
+    Panels.renderStatus();
+  }, project);
+  const strip = win.locator('#quietStatusStrip');
+  await strip.waitFor({ state: 'visible' });
+  assert.equal(await strip.getAttribute('data-state'), 'problem');
+  const text = await strip.textContent();
+  assert.match(text, /Stopped after 250 steps \(limit in Settings\)\./, 'the first line of the error is shown');
+  assert.doesNotMatch(text, /true|stack line/, 'no raw flag or stack text');
+  const look = await strip.evaluate((el) => {
+    // The theme's error colour, resolved the same way the browser resolves the strip's colours.
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--err, #ef4444)';
+    document.body.appendChild(probe);
+    const err = getComputedStyle(probe).color;
+    probe.remove();
+    return { err, border: getComputedStyle(el).borderTopColor, text: getComputedStyle(el).color, cost: getComputedStyle(el.querySelector('.qs-cost')).color };
+  });
+  assert.notEqual(look.cost, look.err, 'cost text is not painted as an error');
+  assert.notEqual(look.text, look.err, 'the strip text is not painted red');
+  assert.notEqual(look.border, look.err, 'the whole strip is not outlined in red');
+  // A session restored from disk only knows that the reply failed: it still reads as words.
+  await win.evaluate(() => { const v = currentView(); v.lastError = true; Panels.renderStatus(); });
+  assert.match(await strip.textContent(), /The last reply ended with an error/);
+  await win.evaluate(() => { const v = currentView(); v.lastError = false; v.data.usage.cost = 0; Panels.renderStatus(); });
+});
