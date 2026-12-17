@@ -1035,6 +1035,9 @@ handle('settings:set', async (patch) => {
   if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
   if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
   if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
+  // Turning the OS sandbox off, or giving sandboxed commands the network, weakens Full Auto isolation.
+  if (patch.osSandbox === 'off' && previous.osSandbox !== 'off') changed.push('osSandbox=off (Full Auto commands run directly on this computer)');
+  if (patch.osSandboxNetwork === true && previous.osSandboxNetwork !== true) changed.push('osSandboxNetwork=true');
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
   const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
     `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
