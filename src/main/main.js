@@ -852,14 +852,25 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   return fn(...args);
 });
 let nativeApprovalPending = false;
-async function showNativeApproval(options, desktopAction = false) {
+// Two-button approvals use DROPs' own prompt window (approval-window.js). Tests drive approvals by
+// replacing dialog.showMessageBox from the main process, so a replaced one is still honoured; the
+// renderer cannot replace it.
+const systemMessageBox = dialog.showMessageBox;
+let approvalWindows = null;
+async function showNativeApproval(options, desktopAction = false, styled = false) {
   const owner = win;
   if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return 0;
   nativeApprovalPending = true;
   try {
-    const result = await dialog.showMessageBox(owner, {
-      type: 'warning', defaultId: 0, cancelId: 0, noLink: true, ...options,
-    });
+    const full = { type: 'warning', defaultId: 0, cancelId: 0, noLink: true, ...options };
+    if (styled && !approvalWindows) {
+      approvalWindows = require('./approval-window').createApprovalWindows({
+        BrowserWindow, ipcMain, nativeTheme, getTheme: () => store.getSettings().theme || 'dark',
+      });
+    }
+    const result = styled && dialog.showMessageBox === systemMessageBox
+      ? await approvalWindows.show(owner, full)
+      : await dialog.showMessageBox(owner, full);
     return win === owner && !owner.isDestroyed() ? result.response : 0;
   } finally { nativeApprovalPending = false; }
 }
@@ -868,7 +879,7 @@ async function confirmNative(message, detail, actionLabel = 'Allow', desktopActi
   const safeDetail = require('./shell').redact(String(detail || '')).text
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
   return (await showNativeApproval({ title: 'DROPs approval', message, detail: safeDetail,
-    buttons: ['Cancel', actionLabel] }, desktopAction)) === 1;
+    buttons: ['Cancel', actionLabel] }, desktopAction, true)) === 1;
 }
 
 handle('notification:show', (title, body, sessionId, silent, replyable) => {

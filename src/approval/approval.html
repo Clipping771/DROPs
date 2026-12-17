@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'" />
+  <title>DROPs approval</title>
+  <link rel="stylesheet" href="approval.css" />
+</head>
+<body>
+  <main class="card" role="alertdialog" aria-modal="true" aria-labelledby="msg" aria-describedby="detail">
+    <div class="head">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.1-8 9-4.6-.9-8-4.5-8-9V6l8-3z"/><path d="M12 8v5"/><path d="M12 16.5v.01"/></svg></span>
+      <span class="brand">DROPs approval</span>
+    </div>
+    <h1 id="msg"></h1>
+    <pre id="detail"></pre>
+    <div class="actions">
+      <button id="cancel" class="btn ghost" type="button"></button>
+      <button id="ok" class="btn primary" type="button"></button>
+    </div>
+  </main>
+  <script src="approval.js"></script>
+</body>
+</html>
