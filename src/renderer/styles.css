@@ -673,6 +673,12 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
   overscroll-behavior-y: contain;
 }
 .thread-wrap.following-chat { overflow-anchor: none; }
+.tw-body { overflow-anchor: none; }
+.quiet-status-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 10px; margin-bottom: 6px; font-size: 12px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2); }
+.quiet-status-strip[hidden] { display: none; }
+.quiet-status-strip[data-state="problem"] { border-color: var(--err, #ef4444); color: var(--err, #ef4444); }
+.quiet-status-strip[data-state="approval"] { border-color: var(--warn, #f59e0b); color: var(--warn, #f59e0b); }
+.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 4px; }
 .thread {
   max-width: var(--thread-w);
   margin: 0 auto;
