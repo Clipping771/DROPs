@@ -3099,3 +3099,69 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, exception
   assert.equal(await strip.getAttribute('data-state'), 'approval');
   assert.match(await strip.textContent(), /Approval needed/);
 });
+
+test('Phase A layout stability: bars above the composer never resize the thread, and streamed tables are wrapped before the reply ends', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'pa-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+  }, project);
+  await win.waitForSelector('#threadWrap', { state: 'visible' });
+  await win.waitForTimeout(300);
+
+  // 1. Showing the approval dock and the status strip leaves the thread's height alone; the thread
+  //    reserves the same space at its end instead, so its last message stays readable.
+  const before = await win.evaluate(() => document.getElementById('threadWrap').clientHeight);
+  await win.evaluate(() => {
+    const v = currentView();
+    showPermission(v, {
+      toolId: 'pa-perm', reqId: 'pa-perm:perm', kind: 'shell', name: 'shell',
+      input: { command: 'npm test' }, commandPreview: 'npm test',
+      approval: { title: 'Run tests?', summary: 'npm test' },
+    });
+    Panels.renderStatus();
+  });
+  await win.waitForSelector('#approvalDock:not([hidden])');
+  await win.waitForTimeout(200);
+  const during = await win.evaluate(() => ({
+    height: document.getElementById('threadWrap').clientHeight,
+    reserved: parseFloat(getComputedStyle(document.getElementById('threads')).paddingBottom),
+    overlay: document.getElementById('composerOverlays').offsetHeight,
+  }));
+  assert.equal(during.height, before, 'the approval dock does not shrink the chat thread');
+  assert.ok(during.overlay > 40, 'the approval dock is shown above the composer');
+  assert.equal(Math.round(during.reserved), Math.ceil(during.overlay), 'the thread keeps room for the bars at its end');
+  await win.evaluate(() => {
+    const v = currentView();
+    for (const prompt of [...(v.pendingPrompts || [])]) prompt.el?.remove();
+    v.pendingPrompts = [];
+    v.waiting.clear();
+    document.getElementById('approvalDock').replaceChildren();
+    document.getElementById('approvalDock').hidden = true;
+    Panels.renderStatus();
+  });
+  await win.waitForTimeout(200);
+  assert.equal(await win.evaluate(() => document.getElementById('threadWrap').clientHeight), before, 'hiding the dock does not resize the thread either');
+
+  // 2. A table drawn while streaming already has its scroll wrapper, so finishing the reply does not
+  //    change its size; a later chunk updates the table inside the same wrapper.
+  const streamed = await win.evaluate(() => {
+    const el = document.createElement('div');
+    el.className = 'md';
+    document.querySelector('#threads .thread:not([hidden])')?.appendChild(el);
+    const text = 'Intro.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+    const paint = { text, shown: text.length, markdownOffset: 0, markdownAnchor: null };
+    renderDraftMarkdown(el, paint);
+    const wrap = el.querySelector('.md-table-wrap');
+    const grown = `${text}| 3 | 4 |\n`;
+    renderDraftMarkdown(el, { ...paint, text: grown, shown: grown.length });
+    const result = { wrapped: !!wrap, sameWrap: el.querySelector('.md-table-wrap') === wrap, rows: el.querySelectorAll('.md-table-wrap tbody tr').length, bare: el.querySelectorAll(':scope > table').length };
+    el.remove();
+    return result;
+  });
+  assert.equal(streamed.wrapped, true, 'a streamed table is wrapped right away');
+  assert.equal(streamed.sameWrap, true, 'the wrapper stays mounted as rows arrive');
+  assert.equal(streamed.rows, 2);
+  assert.equal(streamed.bare, 0, 'no unwrapped table is left beside it');
+});

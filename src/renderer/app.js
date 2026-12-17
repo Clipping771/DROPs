@@ -279,6 +279,11 @@ function reconcileMarkdown(el, parsed, start = null) {
   for (let node = start; node; node = node.nextSibling) old.push(node);
   const next = [...parsed.childNodes];
   for (let i = 0; i < next.length; i++) {
+    if (old[i]?.classList?.contains('md-table-wrap') && next[i].nodeName === 'TABLE') {
+      const shown = old[i].querySelector(':scope > table');
+      if (shown && !shown.isEqualNode(next[i])) shown.replaceWith(next[i]);
+      continue;
+    }
     if (!old[i]) el.appendChild(next[i]);
     else if (!old[i].isEqualNode(next[i])) {
       const before = old[i].firstChild;
@@ -359,6 +364,25 @@ function ensureCodeHeads(el, final = false) {
   });
 }
 
+// Tables scroll inside a wrapper. It is added while the reply streams too, so the table does not change
+// size when the answer finishes.
+function wrapMarkdownTables(el, final) {
+  el.querySelectorAll('table').forEach((tbl) => {
+    let wrap = tbl.parentElement?.classList.contains('md-table-wrap') ? tbl.parentElement : null;
+    if (!wrap) {
+      wrap = h('div', 'md-table-wrap');
+      tbl.replaceWith(wrap);
+      wrap.appendChild(tbl);
+    }
+    if (final && !wrap.hasAttribute('role')) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Scrollable table');
+      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+    }
+  });
+}
+
 function renderMd(el, text, final, project = S.project, skipReconcile = false) {
   if (!skipReconcile) {
     const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
@@ -386,18 +410,7 @@ function renderMd(el, text, final, project = S.project, skipReconcile = false) {
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener noreferrer');
   });
-  el.querySelectorAll('table').forEach((tbl) => {
-    if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
-    const wrap = h('div', 'md-table-wrap');
-    if (final) {
-      wrap.tabIndex = 0;
-      wrap.setAttribute('role', 'region');
-      wrap.setAttribute('aria-label', 'Scrollable table');
-      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
-    }
-    tbl.replaceWith(wrap);
-    wrap.appendChild(tbl);
-  });
+  wrapMarkdownTables(el, true);
   // file:line references open in the editor (only for real file paths/extensions, not console.log or e.g.)
   el.querySelectorAll('code').forEach((c) => {
     if (!project || c.closest('pre, a')) return;
@@ -487,6 +500,7 @@ function emptyResponseEl(v, prompt) {
 }
 function place(v, el) {
   if (v.historyTarget) return v.historyTarget.appendChild(el);
+  if (v.holdTail && el.classList) el.classList.add('turn-tail-pending');
   if (el.classList?.contains('msg-user') || el.classList?.contains('inline-reply')) {
     v.group = null;
     v.progressHost = null;
@@ -532,6 +546,7 @@ function renderDraftMarkdown(el, paint) {
   if (!freeze) {
     reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
     ensureCodeHeads(el, false);
+    wrapMarkdownTables(el, false);
     return;
   }
   const frozen = fragment(tokens.slice(0, freeze));
@@ -541,6 +556,7 @@ function renderDraftMarkdown(el, paint) {
   frozen.appendChild(remainder);
   reconcileMarkdown(el, frozen, firstTail);
   ensureCodeHeads(el, false);
+  wrapMarkdownTables(el, false);
   paint.markdownOffset += frozenChars;
   for (let i = 0; i < count; i++) {
     paint.markdownAnchor = paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild;
@@ -579,6 +595,7 @@ function paintResponse(v, el, text, final = false) {
         renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir, true);
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
+        revealTurnTail(v);
         autoScroll(v);
       },
     });
@@ -587,7 +604,31 @@ function paintResponse(v, el, text, final = false) {
   tw.pushText(text, final);
 }
 
+// The footer, result chips and next-step card of a turn wait until its answer has finished typing, so
+// the still-growing answer never pushes them down. They are added last, so showing them moves nothing.
+function revealTurnTail(v) {
+  if (v.el.querySelector('.md.is-streaming:not(.inline-reply .md)')) return;
+  clearTimeout(v.tailTimer);
+  for (const el of v.el.querySelectorAll('.turn-tail-pending')) el.classList.remove('turn-tail-pending');
+}
+
 const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+
+// The bars above the composer float over the thread; the thread keeps the same space free at its end so
+// the last message is never hidden under them, and a followed chat stays pinned when they appear.
+(() => {
+  const overlays = document.getElementById('composerOverlays');
+  if (!overlays || typeof ResizeObserver !== 'function') return;
+  let last = -1;
+  new ResizeObserver(() => {
+    const height = Math.ceil(overlays.offsetHeight);
+    if (height === last) return;
+    last = height;
+    document.documentElement.style.setProperty('--composer-overlay-h', `${height}px`);
+    const v = typeof currentView === 'function' ? currentView() : null;
+    if (v?.scroll?.following) autoScroll(v);
+  }).observe(overlays);
+})();
 
 function setChatFollow(v, following) {
   v.scroll.following = following;
@@ -2463,6 +2504,7 @@ function onEvent(ev) {
         const responseParts = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer'))
           .map((md) => responsePaints.get(md)?.buffer ?? responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
+        v.holdTail = !!v.el.querySelector('.md.is-streaming:not(.inline-reply .md)');
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
         if (!ev.aborted) turnEvidenceChips(v, {
           changes: v.turnChangedPaths?.size || 0,
@@ -2480,6 +2522,12 @@ function onEvent(ev) {
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
         if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
+        if (v.holdTail) {
+          v.holdTail = false;
+          clearTimeout(v.tailTimer);
+          v.tailTimer = setTimeout(() => { for (const el of v.el.querySelectorAll('.turn-tail-pending')) el.classList.remove('turn-tail-pending'); }, 15000);
+          revealTurnTail(v);
+        }
         v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
