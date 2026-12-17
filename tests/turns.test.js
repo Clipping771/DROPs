@@ -549,3 +549,163 @@ test('Phase 3: 50-turn session compaction drops old tool results, stays under li
     agent.dispose();
   }
 });
+
+test('Phase 4: every tool failure returns a clear actionable error to the model', async () => {
+  const { agent, data } = session();
+  const seenToolResults = [];
+  let step = 0;
+  try {
+    providers.callModel = async ({ messages }) => {
+      step++;
+      if (step === 1) {
+        return {
+          content: [{ type: 'tool_use', id: 'rf1', name: 'read_file', input: { path: 'does-not-exist-xyz.js' } }],
+          model: 'fake', stop_reason: 'tool_use', usage: {},
+        };
+      }
+      const lastUser = messages.at(-1);
+      for (const b of lastUser.content || []) if (b.type === 'tool_result') seenToolResults.push(b);
+      return { content: [{ type: 'text', text: 'Handled missing file.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+    };
+    await agent.send('check missing file', opts);
+    assert.equal(seenToolResults.length, 1);
+    assert.equal(seenToolResults[0].is_error, true);
+    assert.match(seenToolResults[0].content, /Next step:/, 'tool failure includes actionable next step');
+    assert.equal(data.messages.at(-1).role, 'assistant');
+  } finally {
+    providers.callModel = realCallModel;
+    agent.dispose();
+  }
+});
+
+test('Phase 4: same failing call 3x stops the loop and reports without a 4th model call', async () => {
+  const { agent, data, events } = session();
+  let modelCalls = 0;
+  try {
+    providers.callModel = async () => {
+      modelCalls++;
+      return {
+        content: [{ type: 'tool_use', id: `rf_${modelCalls}`, name: 'read_file', input: { path: 'missing-loop.txt' } }],
+        model: 'fake', stop_reason: 'tool_use', usage: {},
+      };
+    };
+    await agent.send('read missing-loop.txt', opts);
+    assert.equal(modelCalls, 3, 'must stop after 3rd identical failing call and never make a 4th call');
+    assert.ok(events.some((e) => e.type === 'notice' && e.loopStopped === true), 'emits loopStopped notice');
+    const last = data.messages.at(-1);
+    assert.equal(last.role, 'assistant');
+    assert.match(textOf(last), /Stopped after `read_file` failed 3 times with the same arguments/);
+  } finally {
+    providers.callModel = realCallModel;
+    agent.dispose();
+  }
+});
+
+test('Phase 4: crash recovery restores session, pending approvals, and task state after SIGKILL mid-task', async () => {
+  const { spawn } = require('node:child_process');
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-kill-appdata-'));
+  const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-kill-proj-'));
+  fs.writeFileSync(path.join(projDir, 'app.js'), 'console.log(1);\n');
+
+  const childScript = `
+    process.env.APPDATA = ${JSON.stringify(appData)};
+    const store = require('./src/main/store');
+    const providers = require('./src/main/providers');
+    const { AgentSession } = require('./src/main/agent');
+    const data = store.newSession(${JSON.stringify(projDir)});
+    data.title = 'Crash Recovery Task';
+    data.todos = [{ id: 't1', content: 'Run protected migration', status: 'in_progress' }];
+    data.plan = { goal: 'Migrate DB safely', files: ['app.js'], steps: ['Run script'] };
+    data.lastUserGoal = { text: 'Run protected migration' };
+    const agent = new AgentSession(data, {
+      send: (_id, type) => {
+        if (type === 'permission') {
+          store.flushSessionWrites().then(() => {
+            process.stdout.write('READY_TO_KILL:' + data.id + '\\n');
+          }).catch((e) => { console.error(e); process.exit(2); });
+        }
+      },
+      save: (d) => store.saveSession(d),
+      getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false }),
+      getApiKey: () => 'x',
+      listSessions: () => [],
+    });
+    providers.callModel = async () => ({
+      content: [{ type: 'tool_use', id: 'sh1', name: 'shell', input: { command: 'node -e "console.log(1)"' } }],
+      model: 'fake', stop_reason: 'tool_use', usage: {},
+    });
+    agent.send('Run protected migration', { model: 'claude-opus-5-5', effort: 'low', mode: 'default' })
+      .catch((e) => { console.error(e); process.exit(2); });
+  `;
+
+  const child = spawn(process.execPath, ['-e', childScript], { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+  let sessionId = '';
+  let stderr = '';
+  child.stderr.on('data', (c) => { stderr += c.toString(); });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Child timed out. stderr=${stderr}`)); }, 15000);
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString();
+      const m = buf.match(/READY_TO_KILL:([^\r\n]+)/);
+      if (m) {
+        sessionId = m[1].trim();
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        resolve();
+      }
+    });
+    child.on('exit', (code) => {
+      if (!sessionId) { clearTimeout(timer); reject(new Error(`Child exited (${code}) before READY_TO_KILL. stderr=${stderr}`)); }
+    });
+  });
+
+  const prevAppData = process.env.APPDATA;
+  process.env.APPDATA = appData;
+  try {
+    delete require.cache[require.resolve('../src/main/store')];
+    const freshStore = require('../src/main/store');
+    const restoredData = freshStore.loadSession(sessionId);
+    assert.ok(restoredData, 'session must be restored from disk after SIGKILL');
+    assert.equal(restoredData.lastUserGoal?.text, 'Run protected migration');
+    assert.equal(restoredData.plan?.goal, 'Migrate DB safely');
+    assert.equal(restoredData.todos?.length, 1);
+    assert.equal(restoredData.todos[0].content, 'Run protected migration');
+
+    const approvalKeys = Object.keys(restoredData.activeRun?.approvals || {});
+    assert.equal(approvalKeys.length, 1, 'pending approval must be persisted before SIGKILL');
+
+    const reopened = new AgentSession(restoredData, {
+      send: () => {}, save: (d) => freshStore.saveSession(d), getSettings: () => ({}),
+    });
+    try {
+      assert.equal(reopened.permissionDetails.size, 1, 'reopened session restores permissionDetails');
+      assert.equal(reopened.respond(approvalKeys[0], 'allow'), true, 'restored pending approval can be resolved');
+      assert.equal(Object.keys(reopened.data.activeRun?.approvals || {}).length, 0);
+    } finally { reopened.dispose(); }
+  } finally {
+    process.env.APPDATA = prevAppData;
+  }
+});
+
+test('Phase 4: local crash log writes timestamp, version, redacted stack, and sends no telemetry', () => {
+  const crash = require('../src/main/crash');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-crash-log-'));
+  const realFetch = globalThis.fetch;
+  let networkCalls = 0;
+  globalThis.fetch = async () => { networkCalls++; throw new Error('telemetry forbidden'); };
+  try {
+    crash.init({ dataDir, appVersion: '3.2.0', hookProcess: false });
+    const err = new Error('Boom with sk-ant-secret1234567890abcdef');
+    const file = crash.record('main-error', { message: err.message, stack: err.stack });
+    assert.ok(file && fs.existsSync(file), 'local crash JSON file must be written');
+    const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(!Number.isNaN(Date.parse(report.at)), 'crash log includes valid ISO timestamp');
+    assert.equal(report.version, '3.2.0', 'crash log includes app version');
+    assert.match(report.stack || '', /Error: Boom/, 'crash log includes stack');
+    assert.equal(report.message.includes('sk-ant-secret1234567890abcdef'), false, 'crash log redacts secrets');
+    assert.equal(networkCalls, 0, 'crash reporting must send zero telemetry');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
