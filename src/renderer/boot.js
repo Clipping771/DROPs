@@ -657,7 +657,6 @@ async function init() {
   else { await Promise.all([Panels.loadTree(), Panels.renderSessions()]); showCurrent(); }
   Panels.renderStageHeader?.('browser');
   window.applyI18n?.(S.settings.uiLanguage || 'en');
-  if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();
   t.focus();
   let notificationQueue = Promise.resolve();

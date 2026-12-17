@@ -67,7 +67,11 @@ before(async () => {
   await win.waitForSelector('#hero', { state: 'visible', timeout: 30000 });
   // Boot is done when the home screen and the Overview panel have their content.
   await win.waitForFunction(() => /DROPs/.test(document.querySelector('#hero')?.textContent || '') && (document.querySelector('#planBody')?.textContent || '').length > 20, null, { timeout: 30000 });
-  // With no API key, the first run opens Settings so the user can add one.
+  // With no API key, first run stays on the calm welcome screen with a clear "Connect a model" action.
+  const autoOpened = await win.locator('.settings-page').isVisible().catch(() => false);
+  assert.equal(autoOpened, false, 'first run should not auto-open full settings page');
+  await win.waitForSelector('#connectModelBtn', { state: 'visible', timeout: 5000 });
+  await win.click('#connectModelBtn');
   await win.waitForSelector('.settings-page', { state: 'visible', timeout: 10000 });
   firstRunSettings = true;
   await win.keyboard.press('Escape');
@@ -75,7 +79,7 @@ before(async () => {
 });
 let firstRunSettings = false;
 
-test('a first run with no API key opens Settings, and Escape closes it', () => {
+test('a first run with no API key shows Connect a model instead of auto-opening Settings, and Escape closes Settings', () => {
   assert.ok(firstRunSettings);
 });
 

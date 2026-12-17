@@ -3911,7 +3911,6 @@ function updateComposer() {
   const v = currentView();
   const busy = !!v?.busy;
   const hasText = !!$('#input').value.trim() || S.attachments.length > 0;
-  $('#composerRotator')?.classList.toggle('is-hidden', !!$('#input').value.length);
   $('#composer').classList.toggle('is-busy', busy);
   if (!busy && v) v.stopping = false;
   $('#stopBtn').hidden = !busy;

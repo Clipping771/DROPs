@@ -94,8 +94,13 @@ const ICON_PATHS = {
   filter: '<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>',
   folderPlus: '<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
 };
-function icon(name, cls = '') {
-  return `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.file}</svg>`;
+ICON_PATHS.reload = ICON_PATHS.refresh;
+ICON_PATHS.git = ICON_PATHS.branch;
+ICON_PATHS.changes = ICON_PATHS.diff;
+ICON_PATHS.codeMap = '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11 15.7 7M8.3 13l7.4 4"/>';
+function icon(name, cls = '', size = null) {
+  const dim = size ? ` width="${Number(size) || 20}" height="${Number(size) || 20}"` : '';
+  return `<svg class="i ${cls}"${dim} viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.file}</svg>`;
 }
 function hydrateIcons(root = document) {
   root.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = icon(el.getAttribute('data-icon'), el.getAttribute('class')); });

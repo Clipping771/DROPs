@@ -3899,6 +3899,17 @@ const Panels = (() => {
       }
       el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
     }
+    const existingConnect = $('#connectModelBtn');
+    const needsModel = !S.settings?.hasKey && !(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled);
+    if (needsModel && !existingConnect) {
+      const btn = h('button', 'ui-text-btn hero-connect-btn', 'Connect a model →');
+      btn.id = 'connectModelBtn';
+      btn.type = 'button';
+      btn.onclick = () => openSettings('providers');
+      el.appendChild(btn);
+    } else if (!needsModel && existingConnect) {
+      existingConnect.remove();
+    }
 
     renderHomeContinue();
     const hd = $('#homeDock');
