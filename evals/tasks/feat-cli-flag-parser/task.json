@@ -1,0 +1,5 @@
+{
+  "category": "small-feature",
+  "prompt": "Update parseFlags(argv) in src/flags.js to support --verbose (boolean) and --limit=N (number). Make test/flags.test.js pass.",
+  "check": "node --test"
+}

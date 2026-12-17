@@ -1,0 +1,5 @@
+{
+  "category": "error-recovery",
+  "prompt": "Fix loadManifest in src/loader.js so malformed JSON returns { ok: false, error } instead of crashing, while valid JSON returns { ok: true, data }.",
+  "check": "node --test"
+}

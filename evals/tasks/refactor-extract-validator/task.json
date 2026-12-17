@@ -1,0 +1,8 @@
+{
+  "category": "refactor",
+  "prompt": "Extract the duplicated email/age validation in src/signup.js and src/invite.js into a shared validateUser helper in src/validate.js without breaking test/users.test.js.",
+  "check": "node --test",
+  "filesExist": [
+    "src/validate.js"
+  ]
+}

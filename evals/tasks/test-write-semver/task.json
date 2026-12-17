@@ -1,0 +1,8 @@
+{
+  "category": "test-writing",
+  "prompt": "Write unit tests in test/semver.test.js for compareSemver in src/semver.js covering equal versions, major/minor/patch ordering.",
+  "check": "node --test",
+  "filesExist": [
+    "test/semver.test.js"
+  ]
+}

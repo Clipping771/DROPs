@@ -1,0 +1,5 @@
+{
+  "category": "multi-file-edit",
+  "prompt": "Add timeoutMs: 5000 to src/defaults.js, validate timeoutMs > 0 in src/config.js (throwing /timeoutMs/ if invalid), and verify test/config.test.js passes.",
+  "check": "node --test"
+}

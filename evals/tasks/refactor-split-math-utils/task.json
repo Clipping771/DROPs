@@ -1,0 +1,9 @@
+{
+  "category": "refactor",
+  "prompt": "Split src/utils.js into src/math.js (clamp, sum) and src/format.js (titleCase), and have src/utils.js re-export all three so test/utils.test.js passes.",
+  "check": "node --test",
+  "filesExist": [
+    "src/math.js",
+    "src/format.js"
+  ]
+}

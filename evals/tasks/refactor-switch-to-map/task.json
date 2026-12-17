@@ -1,0 +1,8 @@
+{
+  "category": "refactor",
+  "prompt": "Refactor statusLabel in src/status.js to use a lookup object/Map instead of chained if/else branches, keeping test/status.test.js passing.",
+  "check": "node --test",
+  "fileNotContains": {
+    "src/status.js": "else if"
+  }
+}

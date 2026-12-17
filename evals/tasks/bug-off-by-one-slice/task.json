@@ -1,0 +1,5 @@
+{
+  "category": "bug-fix",
+  "prompt": "Fix the off-by-one pagination bug in src/paginate.js so all tests in test/paginate.test.js pass.",
+  "check": "node --test"
+}

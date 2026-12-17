@@ -1,0 +1,8 @@
+{
+  "category": "test-writing",
+  "prompt": "Write unit tests in test/retry.test.js for withRetry in src/retry.js covering immediate success, recovery after transient failure, and throwing after maxRetries.",
+  "check": "node --test",
+  "filesExist": [
+    "test/retry.test.js"
+  ]
+}

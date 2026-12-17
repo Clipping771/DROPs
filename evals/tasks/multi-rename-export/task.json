@@ -1,0 +1,9 @@
+{
+  "category": "multi-file-edit",
+  "prompt": "Rename calcTotal to computeOrderTotal across src/pricing.js, src/invoice.js, and test/invoice.test.js so all tests pass and calcTotal no longer appears.",
+  "check": "node --test",
+  "fileNotContains": {
+    "src/pricing.js": "calcTotal",
+    "src/invoice.js": "calcTotal"
+  }
+}

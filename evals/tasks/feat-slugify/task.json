@@ -1,0 +1,5 @@
+{
+  "category": "small-feature",
+  "prompt": "Implement slugify(input) in src/slugify.js so it lowercases, replaces non-alphanumeric runs with single hyphens, and trims edge hyphens. Make test/slugify.test.js pass.",
+  "check": "node --test"
+}

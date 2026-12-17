@@ -1,0 +1,5 @@
+{
+  "category": "error-recovery",
+  "prompt": "Fix acquireLock in src/lock.js so stale lockfiles older than staleMs are reclaimed instead of throwing ELOCKED.",
+  "check": "node --test"
+}

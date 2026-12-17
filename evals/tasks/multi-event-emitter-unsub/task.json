@@ -1,0 +1,5 @@
+{
+  "category": "multi-file-edit",
+  "prompt": "Update EventBus.on in src/bus.js to return an unsubscribe function, and update src/worker.js so stop() unsubscribes its listener. Make test/bus.test.js pass.",
+  "check": "node --test"
+}

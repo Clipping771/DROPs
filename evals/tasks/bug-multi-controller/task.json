@@ -1,0 +1,5 @@
+{
+  "category": "bug-fix",
+  "prompt": "Both vehicle steering in src/vehicle.js and on-foot human strafe in src/player.js are reversed for A/Left and D/Right. Fix both controllers so test/controls.test.js passes.",
+  "check": "node --test"
+}
