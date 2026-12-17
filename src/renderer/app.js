@@ -4266,7 +4266,7 @@ const SLASH = [
 function allSlash() {
   const builtin = new Set(SLASH.map((c) => c.k));
   const custom = (S.customCommands || []).filter((c) => !builtin.has('/' + c.name)).map((c) => ({
-    k: '/' + c.name, d: c.description + (c.source === 'project' ? ' · project' : ' · yours'), needsArgs: c.prompt.includes('$ARGUMENTS'),
+    k: '/' + c.name, d: c.description + (c.source === 'project' ? ' · project' : c.source === 'mcp' ? '' : ' · yours'), needsArgs: c.prompt.includes('$ARGUMENTS'),
     run: (args) => sendText(c.prompt.replace(/\$ARGUMENTS/g, args || '').trim()),
   }));
   return [...SLASH, ...custom];

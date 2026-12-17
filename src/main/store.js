@@ -556,6 +556,47 @@ const decryptRaw = (enc) => {
     return null;
   } catch { return null; }
 };
+// ---- MCP OAuth credentials ----------------------------------------------------------------------
+// Tokens and client registrations for MCP servers that sign in with OAuth. Each record is one JSON blob
+// encrypted with the OS key store (or the local AES-GCM key), kept in its own private file: never in
+// settings.json and never in plain text.
+const mcpOAuthFile = () => path.join(dir(), 'mcp-oauth.json');
+const MCP_OAUTH_KEY = /^[a-f0-9]{64}$/;
+async function decryptAsync(enc) {
+  if (typeof enc !== 'string') return null;
+  if (enc.startsWith('enc:') && safeStorage?.decryptStringAsync && !decrypted.has(enc)) {
+    try {
+      const r = await safeStorage.decryptStringAsync(Buffer.from(enc.slice(4), 'base64'));
+      const value = typeof r === 'string' ? r : r?.result;
+      if (typeof value === 'string') { cacheDecrypted(enc, value); return value; }
+    } catch { /* fall back to the synchronous path */ }
+  }
+  return decrypt(enc);
+}
+/** @returns {Promise<object | null>} the decrypted OAuth record for `key`, or null. */
+async function getMcpOAuth(key) {
+  if (!MCP_OAUTH_KEY.test(String(key))) return null;
+  const enc = readJson(mcpOAuthFile(), {})?.[key];
+  const text = await decryptAsync(enc);
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch { return null; }
+}
+/** Saves (or with `null`, deletes) the OAuth record for `key`, encrypted. */
+async function setMcpOAuth(key, value) {
+  if (!MCP_OAUTH_KEY.test(String(key))) throw new Error('Invalid MCP OAuth key.');
+  const enc = value == null ? null : await encryptAsync(JSON.stringify(value));
+  const file = mcpOAuthFile();
+  withFileLockSync(file, () => {
+    const all = readJson(file, {}) || {};
+    uncacheDecrypted(all[key]);
+    if (enc) all[key] = enc; else delete all[key];
+    writeJson(file, all, { privateFile: true });
+  });
+}
+
 function isValidProviderUrl(u) {
   if (!u) return true;
   try {
@@ -620,6 +661,19 @@ function validateMcpServers(mcpServers) {
     }
     if (cfg.readOnlyTools !== undefined && (!Array.isArray(cfg.readOnlyTools) || cfg.readOnlyTools.some((t) => typeof t !== 'string'))) {
       throw new Error(`MCP server "${name}" readOnlyTools must be an array of strings.`);
+    }
+    for (const key of ['allowPrompts', 'denyPrompts']) {
+      if (cfg[key] !== undefined && (!Array.isArray(cfg[key]) || cfg[key].some((t) => typeof t !== 'string'))) {
+        throw new Error(`MCP server "${name}" ${key} must be an array of strings.`);
+      }
+    }
+    if (cfg.oauth !== undefined) {
+      const o = cfg.oauth;
+      const okObject = o && typeof o === 'object' && !Array.isArray(o) &&
+        Object.keys(o).every((k) => k === 'scope') && (o.scope === undefined || (typeof o.scope === 'string' && o.scope.length <= 1000));
+      if ((typeof o !== 'boolean' && !okObject) || (o !== false && !cfg.url)) {
+        throw new Error(`MCP server "${name}" oauth must be true, false or { "scope": "…" } and is available for HTTP servers.`);
+      }
     }
     if (cfg.sandbox !== undefined && (typeof cfg.sandbox !== 'boolean' || (cfg.sandbox && (!cfg.command || cfg.url)))) {
       throw new Error(`MCP server "${name}" sandbox must be a boolean and is available for stdio servers.`);
@@ -1250,4 +1304,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, setSettingsAsync, getMcpOAuth, setMcpOAuth, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

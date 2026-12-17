@@ -55,12 +55,35 @@ const notificationActivations = [];
 let terminalEpoch = 0;
 const activeNotifications = new Set();
 const agents = new Map();
-const mcp = new McpManager();
+const mcp = new McpManager({
+  // An MCP server that needs OAuth: ask before opening its (untrusted) sign-in page in the browser.
+  openAuthUrl: async (name, url) => {
+    const safeName = String(name).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 80);
+    const ok = await confirmNative(`Sign in to the MCP server "${safeName}"?`,
+      `The server asks you to sign in at:\n${url.origin}\n\nYour browser opens that page. Continue only if you trust this server.`, 'Open browser');
+    if (!ok) return false;
+    await shell.openExternal(url.href);
+    return true;
+  },
+  onChange: () => {
+    if (win && !win.isDestroyed()) win.webContents.send('mcp:status', mcpStatusRows());
+  },
+});
 let currentProject = null;
 let clearingHistory = false;
 
 function pendingSettingsMcp(servers) {
   return untrustedRows(servers, 'Save Settings to approve this server.').map((row) => ({ ...row, untrusted: false, status: 'approval required' }));
+}
+
+function mcpStatusRows() {
+  const s = store.getSettings();
+  const proj = s.allowProjectMcp && currentProject ? projectServers(currentProject) : {};
+  const trusted = Object.keys(proj).length > 0 && isProjectTrusted(currentProject, proj);
+  const globalServers = s.mcpServers || {};
+  const globalTrusted = Object.keys(globalServers).length > 0 && areSettingsServersTrusted(globalServers);
+  return [...mcp.status(), ...(Object.keys(proj).length && !trusted ? untrustedRows(proj) : []),
+    ...(!globalTrusted ? pendingSettingsMcp(globalServers) : [])];
 }
 
 // Connects the MCP servers from Settings, plus the project's .mcp.json when the user allowed it.
@@ -1067,7 +1090,7 @@ handle('mcp:status', () => {
   const servers = store.getSettings().mcpServers || {};
   return [...mcp.status(), ...(areSettingsServersTrusted(servers) ? [] : pendingSettingsMcp(servers))];
 });
-handle('mcp:reconnect', async () => { await mcp.closeAll(); return syncMcp(); });
+handle('mcp:reconnect', async () => { mcp.resetSignIn(); await mcp.closeAll(); return syncMcp(); });
 handle('lessons:list', () => require('./lessons').list());
 handle('lessons:add', (text) => {
   try {
@@ -1597,7 +1620,11 @@ handle('commands:list', (root) => {
   const skills = require('./commands').listSkills(project, path.join(app.getPath('userData'), 'skills'), store.getSettings().trustedSkillHashes || {})
     .filter((k) => !have.has(k.name))
     .map((k) => ({ name: k.name, description: `Skill: ${k.description}`, prompt: `Use the "${k.name}" skill (load it with the skill tool) for this: $ARGUMENTS`, source: k.source }));
-  return [...cmds, ...skills];
+  // Prompts of connected MCP servers: /mcp__server__prompt. Sending one fetches it (see agent:send).
+  for (const k of skills) have.add(k.name);
+  const prompts = mcp.promptCommands().filter((c) => !have.has(c.name))
+    .map(({ name, description, prompt, source }) => ({ name, description, prompt, source }));
+  return [...cmds, ...skills, ...prompts];
 });
 handle('commands:openFolder', async (where) => {
   const dir = where === 'project' && currentProject ? path.join(currentProject, '.drops', 'commands') : path.join(app.getPath('userData'), 'commands');
@@ -1833,10 +1860,12 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
       return { error: 'Full Auto (yolo) mode was not approved.' };
     }
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
+    // An MCP prompt slash command: the server renders the prompt now (the user chose to run it).
+    const prompt = (await mcp.expandPromptCommand(text)) ?? text;
     return await tasks().submitTask({
       session_id: id,
       workspace_id: a.data.projectDir,
-      prompt: text,
+      prompt,
       images: images || [],
       opts: opts || {},
     }, { action: extra?.action || 'queue', replyId, quiet: extra?.quiet === true });
