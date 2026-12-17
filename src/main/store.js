@@ -85,6 +85,7 @@ const DEFAULTS = {
   fusionRouting: false,
   fusionModels: [],
   trustedSkillHashes: {},
+  trustedInstructionHashes: {},
   extraRootsByProject: {},
   // communication
   responseLanguage: 'auto',

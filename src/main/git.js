@@ -309,7 +309,7 @@ async function prDiffContext(root, baseBranch, limit = 40000) {
   for (const ref of [`origin/${base}`, base]) {
     try {
       commits = await git(root, ['log', `${ref}..HEAD`, '--oneline', '-n', '20']);
-      diff = await git(root, ['diff', `${ref}...HEAD`, '--stat', '--patch', '--no-color']);
+      diff = await git(root, ['diff', `${ref}...HEAD`, '--no-ext-diff', '--no-textconv', '--stat', '--patch', '--no-color']);
       break;
     } catch { /* try next ref */ }
   }

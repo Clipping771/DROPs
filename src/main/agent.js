@@ -505,7 +505,7 @@ class AgentSession {
     const profile = ctxEngine.projectProfile(root);
     const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
     const isWeak = isCompactOrWeakModel(model, ctxWin);
-    const proj = readProjectInstructions(root);
+    const proj = readProjectInstructions(root, { trustedHashes: s.trustedInstructionHashes });
     const sandbox = this.procs.sandbox;
     const host = shell.detectHostShell();
     const osName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
@@ -2952,12 +2952,12 @@ class AgentSession {
   // ---------- skills ----------
   skills() {
     try {
-      const trustedHashes = this.settings?.()?.trustedSkillHashes;
-      return require('./commands').listSkills(this.data.projectDir, require('path').join(require('./brand').appDataDir(), 'skills'), { trustedHashes });
+      const trustedHashes = this.settings?.()?.trustedSkillHashes || {};
+      return require('./commands').listSkills(this.data.projectDir, require('path').join(require('./brand').appDataDir(), 'skills'), trustedHashes);
     } catch { return []; }
   }
   skillsSection() {
-    const list = this.skills().filter((k) => k.trusted !== false);
+    const list = this.skills().filter((k) => k.integrity === 'user' || k.integrity === 'trusted');
     if (!list.length) return '';
     return `# Skills\nTask instructions from trusted user or project skills. When a task matches a skill's description, load it with the \`skill\` tool first.\n${list.slice(0, 60).map((k) => `- ${k.name}: ${k.description}`).join('\n')}`;
   }
@@ -2969,7 +2969,7 @@ class AgentSession {
     const list = this.skills();
     const sk = list.find((k) => k.name === name);
     if (!sk) return done(`No skill named "${name}". Skills: ${list.map((k) => k.name).join(', ') || 'none'}.`, false);
-    if (sk.trusted === false) {
+    if (sk.integrity !== 'user' && sk.integrity !== 'trusted') {
       return done(`Project skill "${name}" is untrusted or modified since it was trusted. Approve it in Skills settings before running it.`, false);
     }
     if (u.input.file) {

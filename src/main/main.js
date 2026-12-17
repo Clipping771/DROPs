@@ -1175,6 +1175,19 @@ handle('skills:trust', async (filePath, sha256) => {
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
   return { ok: true };
 });
+handle('instructions:trust', async (root) => {
+  const project = projectRoot(root || currentProject);
+  const { projectInstructionsHash, instrTrustKey } = require('./agent-instructions');
+  const hash = projectInstructionsHash(project);
+  if (!hash) return { ok: true, empty: true };
+  if (!await confirmNative('Trust project instruction files?', `${project}\nSHA-256: ${hash}`, 'Trust Instructions')) {
+    return { error: 'Project instructions trust was not approved.' };
+  }
+  const s = store.getSettings();
+  const next = { ...(s.trustedInstructionHashes || {}), [instrTrustKey(project)]: hash };
+  store.setSettings({ trustedInstructionHashes: next }, {}, { internal: true });
+  return { ok: true, hash };
+});
 handle('session:approveSpec', async (sessionId, expectedVersion) => {
   const agent = agents.get(sessionId);
   if (agent?.busy) return { error: 'Wait for the current turn to finish before approving.' };
@@ -1816,7 +1829,7 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   if (!a) return { error: 'Session not found' };
   if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
   try {
-    if (opts?.mode === 'yolo' && a.data.mode !== 'yolo' && !await ensureYoloConfirmed(id)) {
+    if ((opts?.mode === 'yolo' || a.data.mode === 'yolo') && !confirmedYoloSessions.has(id) && !await ensureYoloConfirmed(id)) {
       return { error: 'Full Auto (yolo) mode was not approved.' };
     }
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
@@ -2187,9 +2200,13 @@ handle('update:install', async () => {
 });
 handle('update:dismiss', (version) => { store.setSettings({ updateDismissed: String(version || '') }, {}, { internal: true }); return true; });
 handle('schedule:list', () => scheduleList());
-handle('schedule:save', (input) => {
+handle('schedule:save', async (input) => {
   try {
     const { allowBroadDir: _abd, ...safeInput } = (input && typeof input === 'object' ? input : {});
+    const label = String(safeInput.name || safeInput.prompt || 'Scheduled task').slice(0, 120);
+    if (!await confirmNative('Save scheduled task?', `${label}\nProject: ${safeInput.projectDir || currentProject || ''}`, 'Save Schedule')) {
+      return { error: 'Saving scheduled task was not approved.' };
+    }
     return saveSchedule(safeInput);
   } catch (e) { return { error: e.message }; }
 });

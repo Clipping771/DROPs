@@ -176,6 +176,7 @@ contextBridge.exposeInMainWorld('drops', {
   taskUpdateQueued: invoke('task:updateQueued'),
   scheduleList: invoke('schedule:list'),
   scheduleSave: invoke('schedule:save'),
+  trustInstructions: invoke('instructions:trust'),
   scheduleDelete: invoke('schedule:delete'),
   scheduleRunNow: invoke('schedule:runNow'),
   onSchedule: on('schedule:ran'),
