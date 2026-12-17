@@ -250,7 +250,10 @@
       if (this.stopBtn) this.stopBtn.remove();
       this.cursorEl?.remove();
       this._paintSanitized(this.buffer, false);
-      if (this.bodyEl) this.bodyEl.removeAttribute('aria-hidden');
+      if (this.bodyEl) {
+        this.bodyEl.style.minHeight = '';
+        this.bodyEl.removeAttribute('aria-hidden');
+      }
       if (this.liveRegion) {
         this.liveRegion.textContent = this.buffer;
         this.liveRegion.remove();
@@ -279,6 +282,8 @@
       this.dirty = false;
       this.lastBuild = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (!this.bodyEl) return;
+      const prevH = this.bodyEl.offsetHeight || this.bodyEl.getBoundingClientRect?.().height || 0;
+      if (prevH > 0) this.bodyEl.style.minHeight = `${Math.ceil(prevH)}px`;
       this.cursorEl?.remove();
       const src = this.streamEnded
         ? this.buffer
