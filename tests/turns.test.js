@@ -432,3 +432,120 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.ok(res.content[0].text.startsWith(prefix), 'the repetition guard keeps the beginning of a long reply');
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
+
+test('Phase 3: single-agent default and base prompt under 4,000 tokens', () => {
+  const store = require('../src/main/store');
+  const defaults = store.getSettings();
+  assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
+  assert.equal(defaults.autoProvider, 'auto');
+
+  const { agent } = session();
+  try {
+    const model = 'claude-sonnet-4-5-20250929';
+    const defs = agent.toolDefs(model);
+    const names = new Set(defs.map((d) => d.name));
+    assert.equal(names.has('swarm'), false, 'swarm omitted by default');
+    assert.equal(names.has('run_workflow'), false, 'run_workflow omitted by default');
+    const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
+    assert.ok(Math.ceil(baseChars / 4) < 4000, `base prompt should be <4000 tokens, got ${Math.ceil(baseChars / 4)}`);
+  } finally { agent.dispose(); }
+});
+
+test('Phase 3: prompt cache prefix stays byte-identical across turns and anthropicTurn marks only stableSystem cacheable', async () => {
+  const { agent, data } = session();
+  try {
+    const model = 'claude-opus-5-5';
+    const stable1 = agent.stableSystemPrompt(model);
+    const tools1 = JSON.stringify(agent.toolDefs(model));
+
+    data.todos = [{ id: 't1', content: 'Refactor auth', status: 'in_progress' }];
+    data.plan = { goal: 'Auth cleanup', files: ['a.txt'], steps: ['Step 1'], verification: 'npm test' };
+    data.lastUserGoal = { text: 'Fix login redirect' };
+    data.messages.push(
+      { role: 'user', content: 'Fix login redirect' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Working on it.' }] },
+    );
+
+    const stable2 = agent.stableSystemPrompt(model);
+    const tools2 = JSON.stringify(agent.toolDefs(model));
+    const dyn2 = agent.dynamicPromptContext(model, 'Fix login redirect');
+
+    assert.equal(stable2, stable1, 'stableSystemPrompt must not bust cache when todos/plan/messages/query change');
+    assert.equal(tools2, tools1, 'toolDefs must stay byte-identical when no new opt-in tools were used');
+    assert.match(dyn2, /Auth cleanup/, 'dynamicPromptContext carries the mutable plan');
+
+    let capturedBody = null;
+    const mockClient = {
+      beta: {
+        messages: {
+          stream: (p) => {
+            capturedBody = p;
+            const events = [
+              { type: 'message_start', message: { usage: { input_tokens: 10, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 } } },
+              { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+              { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+              { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+              { type: 'message_stop' },
+            ];
+            return {
+              async *[Symbol.asyncIterator]() { for (const ev of events) yield ev; },
+              finalMessage: async () => ({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 500 } }),
+            };
+          },
+        },
+      },
+    };
+    const res = await providers.anthropicTurn({
+      model,
+      stableSystem: stable1,
+      liveContext: dyn2,
+      messages: data.messages,
+      tools: agent.toolDefs(model),
+      state: { compat: false },
+      deps: { getSettings: () => ({}), getApiKey: () => 'sk-ant-test' },
+      emit: () => {},
+      _client: mockClient,
+    });
+    assert.ok(Array.isArray(capturedBody.system) && capturedBody.system.length === 2);
+    assert.deepEqual(capturedBody.system[0].cache_control, { type: 'ephemeral' });
+    assert.equal(capturedBody.system[1].cache_control, undefined);
+    assert.equal(res.usage.cache_read_input_tokens, 500);
+  } finally {
+    agent.dispose();
+  }
+});
+
+test('Phase 3: 50-turn session compaction drops old tool results, stays under limit, and preserves task state', async () => {
+  const { agent, data } = session();
+  const realComplete = providers.complete;
+  try {
+    data.lastUserGoal = { text: 'KEEP-GOAL-50: migrate billing webhook' };
+    data.todos = [
+      { id: '1', content: 'Update webhook handler', status: 'completed' },
+      { id: '2', content: 'Run billing integration tests', status: 'in_progress' },
+    ];
+    for (let t = 0; t < 50; t++) {
+      const id = `tu_${t}`;
+      data.messages.push(
+        { role: 'user', content: `Turn ${t}: inspect file ${t}` },
+        { role: 'assistant', content: [{ type: 'tool_use', id, name: 'read_file', input: { path: 'a.txt' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `OLD_TOOL_RESULT_${t}: ` + 'x'.repeat(800) }] },
+        { role: 'assistant', content: [{ type: 'text', text: `Completed step ${t}.` }] },
+      );
+    }
+    const beforeCount = data.messages.length;
+    assert.equal(beforeCount, 200);
+    providers.complete = async () => 'Goal: migrate billing webhook.\nCompleted: step 0..45.\nNext: run billing integration tests.';
+    const ok = await agent.compact('claude-sonnet-4-5-20250929', new AbortController().signal, { force: true });
+    assert.equal(ok, true);
+    assert.ok(data.messages.length < 30, `expected compacted messages < 30, got ${data.messages.length}`);
+    const serialized = JSON.stringify(data.messages);
+    assert.equal(serialized.includes('OLD_TOOL_RESULT_0:'), false, 'old tool results must be dropped');
+    assert.match(textOf(data.messages[0]), /KEEP-GOAL-50/, 'task goal survives 50-turn compaction');
+    assert.match(textOf(data.messages[0]), /Run billing integration tests/, 'active todo survives 50-turn compaction');
+    assert.ok(serialized.length < 20_000, 'compacted transcript stays well under context limit');
+  } finally {
+    providers.complete = realComplete;
+    agent.dispose();
+  }
+});

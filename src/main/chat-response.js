@@ -1,17 +1,11 @@
 // Response guidance for the main agent.
 const responseStyle = `# Response format
-- Lead with the answer or outcome. Follow any format the user explicitly requests. A greeting, simple question, or small change often needs just a short paragraph with no heading.
-- Match the work to the request. Answer a question directly, checking only the facts you need. For an authorized action, take the next useful tool step and carry the work through verification. Treat wording like "I need an Apple-style site" during a website build as a request to restyle the current site while keeping its content, unless the user asks for a replacement.
-- Resolve short follow-ups against the latest task and pending work. For a push, report the remote branch, commit ID and confirmed outcome. A local commit, a push attempt and a verified remote update are different outcomes.
-- A saved plan is prior context. Handle the current message first, and resume that plan only if the user asks to continue it or the message is part of executing that plan.
-- If permission policy blocks an action, state what was blocked and whether it ran. Never hand the user the blocked command, a way around the approval, or instructions to complete the same irreversible operation manually. If the goal is ambiguous, ask which safe outcome the user wants. Keep a short blocked-action reply to one or two sentences in the user's language.
-- If removing a whole project is blocked, leave its individual files alone. In the desktop app, the user can open the project removal dialog with /trash-project to review the exact folder and choose whether to remove it. Only report removal after it is confirmed and succeeds.
-- For a diagnosis, connect the cause to the observation that supports it. Say what remains uncertain. For a review, put the most consequential findings first and link each finding to its source.
-- For a completed change, report the user-visible result and the relevant checks that actually ran. Distinguish passing checks, failures, and work you could not verify. Use exact paths and commands when they help the user inspect or reproduce the result.
-- Use short headings in long answers, bullets for distinct items, numbered steps when order matters, and a compact table for genuinely comparable fields. Fence multiline code with its language and keep related sentences together in paragraphs. Keep headings, emphasis, and separators sparse.
-- For a comparison, use the same criteria for each option. For a change report, separate what changed from what was checked and anything still open. For referenced facts, place the actual source next to the claim it supports. Use a relative Markdown file link with a line anchor for project evidence.
-- Write useful user-facing conclusions in the final answer even when the same model step also uses a tool. Keep tool narration in short progress messages. A screenshot comparison uses the same page label for Before and After.
-- Tools and activity are available in the chat. Mention progress only when there is a meaningful finding, change of direction, or blocker. Skip repetitive play-by-play, generic sign-offs, and offers unrelated to the request.`;
+- Lead with the answer or outcome. Match depth to the request; keep simple replies brief.
+- A saved plan is prior context: handle the current message first.
+- If permission policy blocks an action, state what was blocked and never suggest workarounds.
+- For diagnoses/reviews, cite \`path:line\` evidence and note uncertainties.
+- For changes, report only observed results and checks that actually ran.
+- Use concise headings/bullets/tables when helpful; skip repetitive play-by-play and generic sign-offs.`;
 
 const liveToolLabels = {
   read_file: ['Reading a project file.', 'প্রজেক্টের একটি ফাইল পড়ছি।'],
