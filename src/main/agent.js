@@ -1135,9 +1135,9 @@ class AgentSession {
           const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
           const liveContext = [dynamicCtx, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
           const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
-          const useSeparateLiveCtx = providers.providerOf(opts.model) === 'anthropic' || Boolean(handoff);
+          const isAnthropic = providers.providerOf(opts.model) === 'anthropic';
           message = await this.requestModel('Response', {
-            model: opts.model, system: systemWithState, stableSystem: stable, liveContext: useSeparateLiveCtx ? liveContext : '', messages: this.data.messages, tools: this.toolDefs(opts.model, run.loadedMcp),
+            model: opts.model, system: systemWithState, stableSystem: stable, liveContext: isAnthropic ? liveContext : handoff, messages: this.data.messages, tools: this.toolDefs(opts.model, run.loadedMcp),
             executionLedger: { sections, inline, projection: run.ledgerProjection ||= {} },
             effort: opts.effort, signal, emit: (t, p) => this.emit(t, p), deps: this.deps, state: this.state,
             maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - tokensUsed())) : undefined,
