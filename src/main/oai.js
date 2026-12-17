@@ -21,7 +21,7 @@ const bare = (model) => model.slice(model.indexOf(':') + 1);
 function endpoint(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);
   if (!p) return { baseURL: '', apiKey: null, headers: undefined };
-  const raw = pid === 'custom' ? settings?.customBaseUrl : pid === 'lmstudio' ? (settings?.lmstudioUrl || p.baseURL) : p.baseURL || '';
+  const raw = pid === 'custom' ? (settings?.customBaseUrl || process.env.DROPS_CUSTOM_BASE_URL) : pid === 'lmstudio' ? (settings?.lmstudioUrl || p.baseURL) : p.baseURL || '';
   const baseURL = String(raw || '').replace(/\/+$/, '').replace('//localhost', '//127.0.0.1');
   const apiKey = getKey(pid) || (p.noKey || p.custom ? 'not-needed' : null);
   return { baseURL, apiKey, headers: p.headers };
