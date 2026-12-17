@@ -264,8 +264,8 @@ function getSettings() {
   const providers = {};
   for (const [id, p] of Object.entries(PROVIDERS)) {
     const stored = !!(providerKeysEnc || {})[id];
-    const env = !!(p.env && process.env[p.env]);
-    const enabled = id === 'lmstudio' ? !!s.lmstudioEnabled : id === 'custom' ? !!s.customBaseUrl : stored || env;
+    const env = !!(p.env && process.env[p.env]) || (id === 'custom' && !!process.env.DROPS_CUSTOM_API_KEY);
+    const enabled = id === 'lmstudio' ? !!s.lmstudioEnabled : id === 'custom' ? !!(s.customBaseUrl || process.env.DROPS_CUSTOM_BASE_URL) : stored || env;
     providers[id] = { enabled, hasKey: stored || env, fromEnv: !stored && env };
   }
   for (const cp of s.customProviders || []) {
@@ -740,7 +740,7 @@ function getProviderKey(id) {
   const enc = (getSettingsRaw().providerKeysEnc || {})[id];
   if (enc) return decrypt(enc);
   const { PROVIDERS } = require('./model-ids');
-  const envKey = PROVIDERS[id]?.env ? process.env[PROVIDERS[id].env] || null : null;
+  const envKey = PROVIDERS[id]?.env ? process.env[PROVIDERS[id].env] || null : (id === 'custom' ? (process.env.DROPS_CUSTOM_API_KEY || '').trim() || null : null);
   if (envKey) return envKey;
   return null;
 }
