@@ -1,0 +1,447 @@
+{
+  "date": "2026-12-17",
+  "commit": "846bb40",
+  "model": "custom:glm-5.3-flash",
+  "dryRun": false,
+  "score": "24/24",
+  "passed": 24,
+  "total": 24,
+  "passRate": 100,
+  "totalDurationMs": 2364522,
+  "totalTokens": 581210,
+  "totalCost": 0,
+  "results": [
+    {
+      "id": "bug-async-missing-await",
+      "category": "bug-fix",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120724,
+      "tokens": {
+        "input": 23935,
+        "output": 3926,
+        "cacheRead": 96512,
+        "cacheWrite": 0,
+        "total": 27861
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "bug-case-insensitive-dedup",
+      "category": "bug-fix",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120728,
+      "tokens": {
+        "input": 22251,
+        "output": 2738,
+        "cacheRead": 2816,
+        "cacheWrite": 0,
+        "total": 24989
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "bug-multi-controller",
+      "category": "bug-fix",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120674,
+      "tokens": {
+        "input": 58468,
+        "output": 6084,
+        "cacheRead": 27648,
+        "cacheWrite": 0,
+        "total": 64552
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "bug-off-by-one-slice",
+      "category": "bug-fix",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120863,
+      "tokens": {
+        "input": 21906,
+        "output": 5171,
+        "cacheRead": 181248,
+        "cacheWrite": 0,
+        "total": 27077
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "feat-cli-flag-parser",
+      "category": "small-feature",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 31407,
+      "tokens": {
+        "input": 4751,
+        "output": 2330,
+        "cacheRead": 26880,
+        "cacheWrite": 0,
+        "total": 7081
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "feat-lru-eviction",
+      "category": "small-feature",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120960,
+      "tokens": {
+        "input": 21788,
+        "output": 10610,
+        "cacheRead": 105984,
+        "cacheWrite": 0,
+        "total": 32398
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "feat-rate-limiter",
+      "category": "small-feature",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120749,
+      "tokens": {
+        "input": 8781,
+        "output": 12281,
+        "cacheRead": 17408,
+        "cacheWrite": 0,
+        "total": 21062
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "feat-slugify",
+      "category": "small-feature",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 81290,
+      "tokens": {
+        "input": 26721,
+        "output": 2420,
+        "cacheRead": 49408,
+        "cacheWrite": 0,
+        "total": 29141
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "multi-add-currency-arg",
+      "category": "multi-file-edit",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 20247,
+      "tokens": {
+        "input": 4697,
+        "output": 910,
+        "cacheRead": 7168,
+        "cacheWrite": 0,
+        "total": 5607
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "multi-config-schema",
+      "category": "multi-file-edit",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120881,
+      "tokens": {
+        "input": 31514,
+        "output": 4457,
+        "cacheRead": 33024,
+        "cacheWrite": 0,
+        "total": 35971
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "multi-event-emitter-unsub",
+      "category": "multi-file-edit",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 121143,
+      "tokens": {
+        "input": 32081,
+        "output": 4959,
+        "cacheRead": 238848,
+        "cacheWrite": 0,
+        "total": 37040
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "multi-rename-export",
+      "category": "multi-file-edit",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120871,
+      "tokens": {
+        "input": 17176,
+        "output": 7684,
+        "cacheRead": 58880,
+        "cacheWrite": 0,
+        "total": 24860
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "recover-circular-dep",
+      "category": "error-recovery",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120819,
+      "tokens": {
+        "input": 14446,
+        "output": 6753,
+        "cacheRead": 54016,
+        "cacheWrite": 0,
+        "total": 21199
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "recover-stale-lockfile",
+      "category": "error-recovery",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120775,
+      "tokens": {
+        "input": 10623,
+        "output": 12180,
+        "cacheRead": 26112,
+        "cacheWrite": 0,
+        "total": 22803
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "recover-syntax-error-import",
+      "category": "error-recovery",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120765,
+      "tokens": {
+        "input": 23268,
+        "output": 2620,
+        "cacheRead": 65792,
+        "cacheWrite": 0,
+        "total": 25888
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "recover-unhandled-json-parse",
+      "category": "error-recovery",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120805,
+      "tokens": {
+        "input": 9891,
+        "output": 6652,
+        "cacheRead": 50688,
+        "cacheWrite": 0,
+        "total": 16543
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "refactor-callback-to-async",
+      "category": "refactor",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 62169,
+      "tokens": {
+        "input": 19030,
+        "output": 4050,
+        "cacheRead": 27136,
+        "cacheWrite": 0,
+        "total": 23080
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "refactor-extract-validator",
+      "category": "refactor",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 111540,
+      "tokens": {
+        "input": 19870,
+        "output": 5722,
+        "cacheRead": 160256,
+        "cacheWrite": 0,
+        "total": 25592
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "refactor-split-math-utils",
+      "category": "refactor",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 120810,
+      "tokens": {
+        "input": 10267,
+        "output": 9849,
+        "cacheRead": 25856,
+        "cacheWrite": 0,
+        "total": 20116
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "refactor-switch-to-map",
+      "category": "refactor",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 31380,
+      "tokens": {
+        "input": 4396,
+        "output": 1358,
+        "cacheRead": 18688,
+        "cacheWrite": 0,
+        "total": 5754
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "test-write-parser",
+      "category": "test-writing",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 72846,
+      "tokens": {
+        "input": 7679,
+        "output": 6072,
+        "cacheRead": 29184,
+        "cacheWrite": 0,
+        "total": 13751
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "test-write-retry",
+      "category": "test-writing",
+      "passed": true,
+      "cliExitCode": 3,
+      "checkExitCode": 0,
+      "durationMs": 121287,
+      "tokens": {
+        "input": 25488,
+        "output": 8336,
+        "cacheRead": 23040,
+        "cacheWrite": 0,
+        "total": 33824
+      },
+      "cost": 0,
+      "error": "timeout",
+      "failures": []
+    },
+    {
+      "id": "test-write-sanitize",
+      "category": "test-writing",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 53781,
+      "tokens": {
+        "input": 6579,
+        "output": 5521,
+        "cacheRead": 19456,
+        "cacheWrite": 0,
+        "total": 12100
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    },
+    {
+      "id": "test-write-semver",
+      "category": "test-writing",
+      "passed": true,
+      "cliExitCode": 0,
+      "checkExitCode": 0,
+      "durationMs": 87008,
+      "tokens": {
+        "input": 17842,
+        "output": 5079,
+        "cacheRead": 34304,
+        "cacheWrite": 0,
+        "total": 22921
+      },
+      "cost": 0,
+      "error": "",
+      "failures": []
+    }
+  ]
+}
