@@ -241,6 +241,13 @@ class AgentSession {
         }
       }
     }
+    if (data.activeRun?.approvals && typeof data.activeRun.approvals === 'object') {
+      for (const [reqId, info] of Object.entries(data.activeRun.approvals)) {
+        if (info?.approval) {
+          this.permissionDetails.set(reqId, { approval: info.approval, details: info.details || '', dangerous: !!info.dangerous });
+        }
+      }
+    }
   }
 
   /** Normalized lock keys for file-mutating tools so parallel edit subagents never race on the same file. */
@@ -1549,6 +1556,17 @@ class AgentSession {
         // results first): two user turns in a row are refused by some model APIs.
         this.data.messages.push({ role: 'user', content: [...results, ...toolImages] });
         if (signal.aborted) throw new Error('aborted');
+        const loopStop = run.guard?.exactStopReason?.();
+        if (loopStop && !this.steerQueue.length) {
+          this.emit('notice', { message: loopStop, loopStopped: true });
+          this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: loopStop }] });
+          this.emit('iteration-start', {});
+          this.emit('block-start', { index: 0, blockType: 'text' });
+          this.emit('text-delta', { index: 0, text: loopStop });
+          this.emit('block-stop', { index: 0 });
+          this.save(true);
+          break;
+        }
         if (planReady && !this.steerQueue.length) {
           const text = 'Plan saved. Review it and select Proceed when you’re ready to implement it.';
           this.data.messages.push({ role: 'assistant', content: [{ type: 'text', text }] });
@@ -1947,7 +1965,7 @@ class AgentSession {
     }
     this.data.todos = updated;
     this.emit('todos', { todos: this.data.todos });
-    this.save();
+    this.save(true);
     return assigned;
   }
 
@@ -2150,12 +2168,13 @@ class AgentSession {
     const meta = { name: u.name, input: u.input, status: 'running', output: '' };
     this.data.toolMeta[u.id] = meta;
     const fail = (msg, blocked, denied = false) => {
-      if (!blocked) run.guard.record(u.name, u.input, false);
+      const formatted = (!blocked && !denied) ? guards.formatActionableToolError(u.name, u.input, msg) : msg;
+      if (!blocked) run.guard.record(u.name, u.input, false, formatted);
       run.errStreak = (run.errStreak || 0) + 1;
       if (run.errStreak >= 3) { run.errStreak = 0; run.escalate?.('it hit repeated tool errors'); }
-      meta.status = denied ? 'denied' : 'error'; meta.output = msg;
-      this.emit('tool-end', { id: u.id, ok: false, output: msg, ...(denied ? { denied: true } : {}) });
-      return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+      meta.status = denied ? 'denied' : 'error'; meta.output = formatted;
+      this.emit('tool-end', { id: u.id, ok: false, output: formatted, ...(denied ? { denied: true } : {}) });
+      return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: formatted };
     };
     if (this.settings().hostedReview && !HOSTED_REVIEW_TOOLS.has(u.name)) {
       return fail('Hosted review permits read-only repository inspection tools.', true);
@@ -2717,6 +2736,7 @@ class AgentSession {
       run.guard.record(u.name, u.input, !isError, text);
       this.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!this.procs.sandbox), u.name);
       if (isError) {
+        text = guards.formatActionableToolError(u.name, u.input, text);
         const advice = run.guard.recoveryAdvice?.(guards.failureKey(u.name, u.input), text, this.data.projectDir);
         if (advice) text += `\n\n${advice}`;
         run.errStreak = (run.errStreak || 0) + 1;
@@ -2838,7 +2858,7 @@ class AgentSession {
       });
       try { require('./event-bus').emitEvent('session.tool_end', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { tool: u.name, kind: prep.kind, ok: !isError, files: editedPaths.slice(0, 10) } }); } catch { /* best-effort audit */ }
       return { type: 'tool_result', tool_use_id: u.id, content: text, ...(isError ? { is_error: true } : {}), ...(images ? { _images: images } : {}) };
-    } catch (e) { return fail(e.message); }
+    } catch (e) { return fail(e?.message || String(e)); }
     });
   }
 
@@ -3689,8 +3709,15 @@ class AgentSession {
       }
       if (activeRun) {
         (activeRun.approvals ||= {})[reqId] = {
+          reqId,
+          toolId: u.id,
+          name: u.name,
+          kind: prep.kind,
           title: approval.title,
           summary: shell.redact(String(approval.target || prep.summary || u.name)).text.slice(0, 240),
+          approval,
+          details: details ? shell.redact(String(details)).text.slice(0, 500) : '',
+          dangerous: !!dangerous,
           expiresAt,
         };
         this.save(true);
@@ -3806,10 +3833,20 @@ class AgentSession {
   }
   respond(reqId, decision, feedback) {
     const r = this.pending.get(reqId);
-    if (!r) return false;
-    this.pending.delete(reqId);
-    r({ decision, feedback });
-    return true;
+    if (r) {
+      this.pending.delete(reqId);
+      r({ decision, feedback });
+      return true;
+    }
+    const restored = this.data.activeRun?.approvals?.[reqId];
+    if (restored) {
+      delete this.data.activeRun.approvals[reqId];
+      this.permissionDetails.delete(reqId);
+      (this.data.activeRun.resolvedAfterRestart ||= {})[reqId] = { decision, feedback: feedback || '', at: Date.now() };
+      this.save(true);
+      return true;
+    }
+    return false;
   }
   skipPendingApprovals() {
     for (const reqId of this.pending.keys()) {
