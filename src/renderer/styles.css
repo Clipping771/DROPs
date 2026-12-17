@@ -112,11 +112,6 @@
   --green: var(--ok);
   --red: var(--err);
   --r-sm: var(--radius-sm);
-  --details-w: 360px;
-  --chat-w: var(--thread-w);
-  --depth: 0;
-  --effort-count: 3;
-  --effort-progress: 0;
 }
 [data-chat-size="small"] { --chat-fs: 13px; }
 [data-chat-size="large"] { --chat-fs: 15.5px; }
