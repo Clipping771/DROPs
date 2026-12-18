@@ -3135,17 +3135,17 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, exception
 
 test('the DROPs approval window decides alone: the chat page, a wrong token or a scripted click cannot approve', async () => {
   const shots = process.env.DROPS_APPROVAL_SHOTS;
-  await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+  await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
   await app.evaluate(({ dialog }) => {
     globalThis.stubbedShowMessageBox = dialog.showMessageBox;
     dialog.showMessageBox = globalThis.systemShowMessageBox;
   });
-  /** Asks for Full Auto from the chat page and returns the approval window that opens. */
+  /** Asks from the chat page to set a command that runs after every edit (an executable setting). */
   const ask = async () => {
     await win.bringToFront();
     const opened = app.waitForEvent('window', { timeout: 15000 });
     await win.evaluate(() => {
-      window.yoloAsk = window.drops.setSettings({ mode: 'yolo' }).then(() => 'saved', (e) => String(e?.message || e));
+      window.yoloAsk = window.drops.setSettings({ afterEditCommand: 'echo checked' }).then(() => 'saved', (e) => String(e?.message || e));
     });
     const prompt = await opened;
     await prompt.waitForSelector('body.ready');
@@ -3155,7 +3155,10 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
   try {
     const prompt = await ask();
     assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
-    assert.match(await prompt.textContent('pre'), /mode=yolo/);
+    assert.match(await prompt.textContent('pre'), /afterEditCommand/);
+    await prompt.waitForSelector('body[data-fitted]', { state: 'attached', timeout: 10000 });
+    const fit = await prompt.evaluate(() => { const pre = document.querySelector('pre'); return { scroll: pre.scrollHeight, client: pre.clientHeight, inner: window.innerHeight }; });
+    assert.ok(fit.scroll <= fit.client + 1, `the detail is fully visible (${JSON.stringify(fit)})`);
     assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
     if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
 
@@ -3170,12 +3173,12 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
     await prompt.waitForTimeout(450);
     await prompt.evaluate(() => { window.approval.answer('not-the-token', 1); document.getElementById('ok').click(); });
     assert.equal(await outcome(), 'pending');
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
 
     // Cancel refuses.
     await prompt.click('#cancel');
     assert.match(await outcome(), /not approved/);
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
 
     // Escape refuses.
     const again = await ask();
@@ -3187,10 +3190,10 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
     await last.waitForTimeout(450);
     await last.click('#ok', { noWaitAfter: true }).catch(() => {});
     assert.equal(await outcome(), 'saved');
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'yolo');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand, 'echo checked');
   } finally {
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.stubbedShowMessageBox; });
-    await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+    await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
   }
 });
 

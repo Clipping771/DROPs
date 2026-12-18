@@ -18,11 +18,11 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 400 13px/1.5 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
 body { border: 1px solid var(--line); opacity: 0; transition: opacity .12s ease-out; }
 body.ready { opacity: 1; }
-.card { height: 100%; display: flex; flex-direction: column; padding: 18px 20px 16px; -webkit-app-region: drag; }
+.card { height: 100%; display: flex; flex-direction: column; padding: 18px 20px 16px; overflow-y: auto; -webkit-app-region: drag; }
 .head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--mark); background: var(--mark-bg); }
 h1 { margin: 14px 0 0; font-size: 15px; font-weight: 500; letter-spacing: -.01em; line-height: 1.4; }
-pre { flex: 0 1 auto; min-height: 0; margin: 10px 0 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--field); color: var(--text-2); font: 400 12px/1.55 Inter, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-app-region: no-drag; }
+pre { flex: 0 0 auto; max-height: 360px; margin: 10px 0 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--field); color: var(--text-2); font: 400 12px/1.55 Inter, system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-app-region: no-drag; }
 pre[hidden] { display: none; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 16px; -webkit-app-region: no-drag; }
 .btn { height: 32px; padding: 0 14px; border-radius: 9px; border: 0; font: 500 13px Inter, system-ui, sans-serif; cursor: pointer; }

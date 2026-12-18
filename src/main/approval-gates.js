@@ -26,33 +26,27 @@ function executableSettingChanges(patch, previous) {
     && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
   if ('ollamaUrl' in patch && patch.ollamaUrl !== previous.ollamaUrl && !isLoopbackUrl(patch.ollamaUrl)) changed.push('ollamaUrl');
   if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
-  if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
   if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
   return changed;
 }
 
 /**
- * Full Auto (yolo) needs a native confirmation once per session per app run. The set lives in memory
- * only, so a session saved in yolo mode asks again after a restart.
- * @param {(message: string, detail: string, actionLabel?: string) => Promise<boolean>} confirmNative
+ * Full Auto (yolo) switches on without a confirmation prompt: the owner chose this (2026-12-18), as in
+ * Claude Code and similar tools. Choosing Full Auto in the mode menu is the decision. `confirmNative` is
+ * kept in the signature so main.js wiring stays the same; it is not called for Full Auto.
+ * @param {(message: string, detail: string, actionLabel?: string) => Promise<boolean>} _confirmNative
  */
-function createYoloGate(confirmNative) {
+function createYoloGate(_confirmNative) {
   const confirmed = new Set();
   async function ensure(id) {
-    if (confirmed.has(id)) return true;
-    const ok = await confirmNative(
-      'Enable Full Auto (yolo) mode for this session?',
-      'Full Auto runs ordinary shell commands, file edits, and web fetches without per-action prompts.',
-      'Enable Full Auto',
-    );
-    if (ok) confirmed.add(id);
-    return ok;
+    confirmed.add(id);
+    return true;
   }
   return {
     ensure,
     has: (id) => confirmed.has(id),
     forget: (id) => confirmed.delete(id),
-    /** session:setOptions. Throws when yolo was refused; otherwise applies model/effort/mode. */
+    /** session:setOptions. Applies model/effort/mode; Full Auto also clears approvals already waiting. */
     async setOptions(agent, id, opts = {}) {
       if (opts.mode === 'yolo' && !await ensure(id)) throw new Error('Full Auto (yolo) mode was not approved.');
       for (const k of ['model', 'effort', 'mode']) if (opts[k]) agent.data[k] = opts[k];

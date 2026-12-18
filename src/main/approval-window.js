@@ -52,13 +52,33 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
    * @param {{ title?: string, message: string, detail?: string, buttons: string[] }} options
    * @returns {Promise<{ response: number }>}
    */
+  // Runs in the approval page (from the main process): waits until the page has filled in its text and its
+  // fonts are loaded, then returns the card's height with nothing cut off or scrolled.
+  const MEASURE = `new Promise((resolve) => {
+    const go = () => document.fonts.ready.then(() => {
+      const card = document.querySelector('.card');
+      card.style.height = 'auto';
+      const h = card.getBoundingClientRect().height + 2;
+      card.style.height = '';
+      resolve(h);
+    });
+    if (document.body.classList.contains('ready')) go();
+    else new MutationObserver((_, o) => { if (document.body.classList.contains('ready')) { o.disconnect(); go(); } })
+      .observe(document.body, { attributes: true });
+  })`;
+
   function show(owner, options) {
     const dark = (() => {
       const t = getTheme();
       return t === 'light' ? false : t === 'dark' ? true : nativeTheme.shouldUseDarkColors;
     })();
-    const lines = String(options.detail || '').split('\n').length;
-    const height = Math.min(520, 172 + Math.min(14, lines) * 20 + (String(options.detail || '').length > 160 ? 40 : 0));
+    // Size the window to the text as it wraps (the detail box is about 56 characters wide at 12px, the title
+    // about 46 at 15px), so a two-line sentence is never cut off behind a scrollbar. Very long details scroll.
+    const wrapped = (text, perLine) => String(text || '').split('\n')
+      .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
+    const detailLines = options.detail ? wrapped(options.detail, 56) : 0;
+    const titleLines = wrapped(options.message, 46);
+    const height = Math.min(560, 164 + (titleLines - 1) * 21 + detailLines * 19 + (detailLines ? 20 : -10));
     const win = new BrowserWindow({
       parent: owner, modal: true, show: false, frame: false, resizable: false, minimizable: false,
       maximizable: false, fullscreenable: false, skipTaskbar: true, width: 480, height,
@@ -96,9 +116,29 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
       });
       win.on('closed', () => finish(0));
       win.webContents.on('render-process-gone', () => finish(0));
-      win.once('ready-to-show', () => {
+      win.once('ready-to-show', async () => {
+        // The estimate above is only a start: fonts differ by platform (macOS text runs wider), so measure the
+        // filled card once its text and fonts are in and fit the window to it before showing it.
+        const natural = await Promise.race([
+          win.webContents.executeJavaScript(MEASURE, false).catch(() => 0),
+          new Promise((r) => setTimeout(() => r(0), 1500)),
+        ]);
         const entry = open.get(id);
         if (!entry || win.isDestroyed()) return;
+        if (natural > 0) {
+          const h = Math.min(560, Math.max(150, Math.ceil(natural)));
+          // macOS can ignore a programmatic resize of a non-resizable window: allow it just for this call.
+          win.setResizable(true);
+          win.setContentSize(480, h);
+          win.setResizable(false);
+          // Mark the page once the new size has reached it (tests wait for this; the user never sees the old size).
+          await win.webContents.executeJavaScript(`new Promise((r) => { const t = Date.now();
+            const check = () => (window.innerHeight >= ${h} - 2 || Date.now() - t > 1000) ? r() : setTimeout(check, 16); check(); })
+            .then(() => { document.body.dataset.fitted = '1'; })`, false).catch(() => {});
+          if (win.isDestroyed()) return;
+        } else if (!win.isDestroyed()) {
+          await win.webContents.executeJavaScript(`document.body.dataset.fitted = '1'`, false).catch(() => {});
+        }
         entry.shownAt = Date.now();
         win.show();
         win.focus();

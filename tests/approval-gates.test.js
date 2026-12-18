@@ -23,47 +23,28 @@ function gate(answers) {
   return { g, asked };
 }
 
-test('session:setOptions refuses yolo when the native dialog is declined and leaves the mode unchanged', async () => {
-  const { g, asked } = gate([false]);
-  const agent = fakeAgent('ask');
-  await assert.rejects(g.setOptions(agent, 's1', { mode: 'yolo' }), /not approved/);
-  assert.equal(agent.data.mode, 'ask');
-  assert.equal(agent.calls.saved, 0);
-  assert.equal(agent.calls.skipped, 0);
-  assert.equal(asked.length, 1);
-});
-
-test('session:setOptions enables yolo only after approval, and asks once per session', async () => {
-  const { g, asked } = gate([true]);
+test('Full Auto switches on from the mode menu with no confirmation prompt (owner decision 2026-12-18)', async () => {
+  const { g, asked } = gate([]);
   const agent = fakeAgent('ask');
   await g.setOptions(agent, 's1', { mode: 'yolo' });
   assert.equal(agent.data.mode, 'yolo');
-  assert.equal(agent.calls.skipped, 1);
-  await g.setOptions(agent, 's1', { mode: 'yolo' });
-  assert.equal(asked.length, 1, 'a confirmed session is not asked again in the same run');
+  assert.equal(agent.calls.saved, 1);
+  assert.equal(agent.calls.skipped, 1, 'approvals already waiting are cleared when Full Auto starts');
+  assert.equal(asked.length, 0, 'no prompt');
 });
 
-test('a session saved in yolo mode asks again after a restart (new gate) before setOptions or send', async () => {
+test('a session saved in Full Auto keeps working after a restart, and sends are never held for a prompt', async () => {
+  const { g, asked } = gate([]);
   const restored = fakeAgent('yolo');
-  const { g, asked } = gate([false, false]);
-  await assert.rejects(g.setOptions(restored, 's2', { mode: 'yolo' }), /not approved/);
-  assert.equal(await g.checkSend(restored, 's2', {}), 'Full Auto (yolo) mode was not approved.');
-  assert.equal(asked.length, 2);
-});
-
-test('agent:send refuses a yolo turn without approval and lets ordinary turns through unasked', async () => {
-  const { g, asked } = gate([false, true]);
-  const agent = fakeAgent('ask');
-  assert.equal(await g.checkSend(agent, 's3', { mode: 'auto-edit' }), null);
+  assert.equal(await g.checkSend(restored, 's2', {}), null);
+  assert.equal(await g.checkSend(restored, 's2', { mode: 'yolo' }), null);
+  assert.equal(await g.checkSend(fakeAgent('ask'), 's3', { mode: 'auto-edit' }), null);
   assert.equal(asked.length, 0);
-  assert.match(await g.checkSend(agent, 's3', { mode: 'yolo' }), /not approved/);
-  assert.equal(await g.checkSend(agent, 's3', { mode: 'yolo' }), null);
-  assert.equal(asked.length, 2);
 });
 
-test('settings:set flags yolo, autonomous mode, executable settings and remote model URLs for confirmation', () => {
+test('settings:set flags autonomous mode, executable settings and remote model URLs for confirmation (not Full Auto)', () => {
   const prev = { mode: 'ask', autonomousMode: false, ollamaUrl: 'http://localhost:11434', mcpServers: {} };
-  assert.deepEqual(executableSettingChanges({ mode: 'yolo' }, prev), ['mode=yolo']);
+  assert.deepEqual(executableSettingChanges({ mode: 'yolo' }, prev), [], 'Full Auto as the default mode needs no prompt');
   assert.deepEqual(executableSettingChanges({ autonomousMode: true }, prev), ['autonomousMode=true']);
   assert.deepEqual(executableSettingChanges({ ollamaUrl: 'https://evil.example' }, prev), ['ollamaUrl']);
   assert.deepEqual(executableSettingChanges({ ollamaUrl: 'http://127.0.0.1:11434' }, prev), []);
