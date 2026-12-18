@@ -30,6 +30,7 @@ const { isContinuationPrompt, isUserBugReport } = require('./turn-guards');
 const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
+const discipline = require('./harness-discipline');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -257,6 +258,8 @@ function createRunState(session, t) {
   };
   run.startedAt = Date.now();
   pruneStaleChecks(session.data, session.data.projectDir);
+  // A request with several parts gets a plan before its first edit (harness-discipline.js), whatever the model.
+  run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));

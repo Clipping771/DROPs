@@ -222,18 +222,40 @@ test('admitsUnfinished catches an agent admitting work is left, not finished rep
 });
 
 test('agent: completion guard sends the agent back when it says features remain', async () => {
+  // "build the app" has several parts, so the agent plans first (harness-discipline.js), then builds.
   const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'in_progress' }, { id: 'd', content: 'Deals and tasks', status: 'pending' }] } },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
     { tool: 'powershell', input: { command: 'npm test' } },
     { text: 'Contacts done. The app is ready for the remaining features (deals, tasks).' },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '2', new_string: '3' } },
     { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'completed' }, { id: 'd', content: 'Deals and tasks', status: 'completed' }] } },
     { text: 'Deals and tasks are implemented; npm test passes.' },
   ]);
   await t.agent.send('build the app', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   assert.match(JSON.stringify(t.data.messages), /completion guard/);
+  assert.doesNotMatch(JSON.stringify(t.data.messages), /plan first/, 'a planned build is never refused');
   assert.ok(t.notices.some((n) => /Completion guard/.test(n)));
-  assert.strictEqual(t.calls(), 6, 'agent continued and finished the rest');
+  assert.strictEqual(t.calls(), 8, 'agent continued and finished the rest');
+  t.agent.dispose();
+});
+
+test('agent: a multi-part request gets a plan before its first edit, then the edit goes through', async () => {
+  const t = scriptedAgent([
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } }, // no plan yet: refused
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'in_progress' }, { id: 'l', content: 'Lighting', status: 'pending' }] } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'completed' }, { id: 'l', content: 'Lighting', status: 'completed' }] } },
+    { text: 'Board and lighting are done; npm test passes.' },
+  ]);
+  await t.agent.send('create a 3D chess game with better lighting', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const all = JSON.stringify(t.data.messages);
+  assert.match(all, /\[DROPs plan first\]/);
+  assert.equal(fs.readFileSync(path.join(t.dir, 'a.js'), 'utf8').includes('2'), true, 'after planning, the edit was made');
+  assert.ok(t.notices.some((n) => /Plan first/.test(n)));
+  assert.strictEqual(t.calls(), 6);
   t.agent.dispose();
 });
 

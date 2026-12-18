@@ -11,6 +11,7 @@ const { auditWebFiles } = require('./web-audit');
 const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished } = require('./agent-evidence');
 const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
+const discipline = require('./harness-discipline');
 
 /**
  * Completion audit: an independent model call judges whether the whole task is finished, given the
@@ -186,7 +187,7 @@ function evidenceFindings(session, t, findings) {
 /** UI check (the browser showed a problem, or pages changed unseen) and unfinished todo items. */
 function uiAndPlanFindings(session, t, replyText, findings) {
   const { s, run } = t;
-  if (run.uiIssue && (run.uiIssueNudges || 0) < 2 && session.uiCheckOn(s)) {
+  if (t.selfChecked) { /* DROPs looked at the page itself this time (selfCheckFindings) */ } else if (run.uiIssue && (run.uiIssueNudges || 0) < 2 && session.uiCheckOn(s)) {
     // The browser showed a problem and the agent is finishing anyway ("verified").
     run.uiIssueNudges = (run.uiIssueNudges || 0) + 1;
     findings.push(`[DROPs UI check] The browser showed a problem that is not fixed: ${run.uiIssue}. A user would hit this, so the task is not done. Find the cause (read the server output with process_output, the failed request, the page code), fix it, restart the app if you rebuilt it, and check the same step again in the browser before finishing.`);
@@ -214,6 +215,28 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     findings.push(`[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`);
     session.emit('notice', { message: 'Verification guard: task plan has unfinished items; sending the agent back to finish or update the plan.' });
   }
+}
+
+/**
+ * DROPs looks at a changed static page itself instead of asking the model to: it serves the project, opens it,
+ * and hands the model the problems, the visible text and (for models that can see) a screenshot.
+ */
+async function selfCheckFindings(session, t, findings, images) {
+  const { s, run } = t;
+  t.selfChecked = false;
+  if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3 || !session.isStaticSite?.()) return;
+  let look = null;
+  try { look = await discipline.lookAtStaticSite(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
+  if (!look) return;
+  t.selfChecked = true;
+  run.selfChecks = (run.selfChecks || 0) + 1;
+  run.uiDirty = false;
+  // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
+  if (look.issue) run.uiIssue = look.issue;
+  const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
+  findings.push(discipline.selfCheckMessage(look, session.data.lastUserGoal?.text, withImage));
+  if (withImage) images.push(...look.images);
+  session.emit('notice', { message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
 }
 
 /** Whether the completion audit / cross-model gate should review this final answer. */
@@ -357,6 +380,8 @@ async function verifyCompletion(session, t, message) {
   await verificationFindings(session, t, replyText, findings);
   answerFindings(session, t, replyText, findings);
   evidenceFindings(session, t, findings);
+  const images = [];
+  await selfCheckFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
@@ -372,8 +397,9 @@ async function verifyCompletion(session, t, message) {
   run.nudges++;
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
-  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }] });
+  const selfCheckShown = images.length && msg.includes('[DROPs checked the page itself]');
+  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? images : [])] });
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings };

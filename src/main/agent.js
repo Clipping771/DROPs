@@ -1103,6 +1103,7 @@ class AgentSession {
 
   /** @param {string[] | null} [readyIds] Validated ready IDs from todo_write, or null for a plain list. */
   updateTodos(todos, readyIds) {
+    this.data.todosUpdatedAt = Date.now();
     const updated = keepUserFollowUps(this.data.todos, todos);
     let assigned;
     if (readyIds !== undefined && !updated.some((task) => task.status === 'in_progress')) {
