@@ -1225,3 +1225,85 @@ test('architecture fixes: bug prompts avoid tier-0 free downgrade, 429 falls bac
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A fake MCP server like Blender's: a tool that changes the scene, a screenshot tool, a text summary tool.
+function fakeBlender({ trust = true } = {}) {
+  const tools = [
+    { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] } },
+    { name: 'get_screenshot_of_window_as_image', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { name: 'get_objects_summary', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { name: 'render_viewport_to_path', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
+  ];
+  const server = { name: 'blender', status: 'connected', config: { trust }, tools };
+  const full = (t) => `mcp__blender__${t}`;
+  const calls = [];
+  return {
+    calls,
+    toolDefs: () => tools.map((t) => ({ name: full(t.name), description: t.name, input_schema: t.inputSchema, _mcp: { server: 'blender', tool: t.name, trusted: trust, readOnly: !!t.annotations?.readOnlyHint } })),
+    find: (n) => { const t = tools.find((x) => full(x.name) === n); return t ? { server, tool: t } : null; },
+    call: async (n) => {
+      calls.push(n);
+      if (n.endsWith('as_image')) return { text: '[image image/png]', images: [{ type: 'image', media_type: 'image/png', data: 'iVBORw0KGgo=' }], server: 'blender', tool: 'shot' };
+      if (n.endsWith('objects_summary')) return { text: 'Objects: Cube (mesh), Camera, Light. No sphere.', server: 'blender', tool: 'sum' };
+      return { text: 'ok', server: 'blender', tool: 'exec' };
+    },
+    resourceServers: () => [],
+  };
+}
+
+test('MCP self-check: after a change in Blender, DROPs takes the screenshot itself and hands it to the model', async () => {
+  const t = scriptedAgent([
+    { tool: 'mcp__blender__execute_blender_code', input: { code: 'bpy.ops.mesh.primitive_uv_sphere_add()' } },
+    { text: 'Added the red sphere.' },
+    { text: 'The screenshot shows the sphere: it matches.' },
+  ]);
+  const mcp = fakeBlender();
+  t.agent.deps.mcp = mcp;
+  try {
+    await t.agent.send('add a red sphere to the scene', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.deepEqual(mcp.calls, ['mcp__blender__execute_blender_code', 'mcp__blender__get_screenshot_of_window_as_image'], 'DROPs called the screenshot tool, not the one needing a path');
+    const back = t.data.messages.find((m) => m.role === 'user' && JSON.stringify(m.content).includes('[DROPs looked at the result in blender]'));
+    assert.ok(back, 'the model was handed the look');
+    assert.ok(back.content.some((c) => c.type === 'image'), 'with the screenshot for a model that can see');
+    assert.match(JSON.stringify(back.content), /add a red sphere/);
+    assert.ok(t.notices.some((n) => /looked at the result in blender/.test(n)));
+  } finally { t.agent.dispose(); }
+});
+
+test('MCP self-check: a small local model gets the text summary; a model that looked itself is not asked again', async () => {
+  const { pickMcpLook, noteMcpWork } = require('../src/main/harness-discipline');
+  const mcp = fakeBlender();
+  assert.equal(pickMcpLook(mcp, 'blender', true), 'mcp__blender__get_screenshot_of_window_as_image');
+  assert.equal(pickMcpLook(mcp, 'blender', false), 'mcp__blender__get_objects_summary', 'text for a model that cannot see');
+  const run = {};
+  noteMcpWork(run, 'blender', { name: 'get_objects_summary', annotations: { readOnlyHint: true } }, true);
+  assert.equal(run.mcpDirty, undefined, 'reading changes nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, false);
+  assert.equal(run.mcpDirty, undefined, 'a failed call changed nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, true);
+  assert.deepEqual([...run.mcpDirty], ['blender']);
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_image' }, true);
+  assert.equal(run.mcpDirty.size, 0, 'the model looked itself');
+
+  const t = scriptedAgent([
+    { tool: 'mcp__blender__execute_blender_code', input: { code: 'x' } },
+    { tool: 'mcp__blender__get_screenshot_of_window_as_image', input: {} },
+    { text: 'Added it; the screenshot shows it.' },
+  ]);
+  const m2 = fakeBlender();
+  t.agent.deps.mcp = m2;
+  try {
+    await t.agent.send('add a sphere', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.equal(m2.calls.length, 2, 'DROPs did not look again');
+  } finally { t.agent.dispose(); }
+});
+
+test('MCP self-check: full auto never calls an untrusted server to look', async () => {
+  const { mcpLookFindings } = require('../src/main/agent-completion');
+  const mcp = fakeBlender({ trust: false });
+  const session = { deps: { mcp }, data: { mode: 'yolo' }, alwaysAllow: new Set(), emit: () => {} };
+  const findings = [];
+  await mcpLookFindings(session, { s: {}, run: { mcpDirty: new Set(['blender']) }, opts: { model: 'claude-opus-5-5' } }, findings, []);
+  assert.deepEqual(findings, []);
+  assert.deepEqual(mcp.calls, []);
+});

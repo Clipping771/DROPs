@@ -2292,6 +2292,8 @@ class AgentSession {
       const red = shell.redact(res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       run.guard.record(u.name, u.input, !res.isError);
+      // A change made through a server (Blender, Unity, ...) gets looked at by DROPs at the finish.
+      require('./harness-discipline').noteMcpWork(run, hit.server.name, hit.tool, !res.isError);
       meta.status = res.isError ? 'error' : 'done';
       meta.output = text.slice(0, 20000);
       this.emit('tool-end', { id: u.id, ok: !res.isError, output: meta.output });
