@@ -9,6 +9,6 @@ test('reclaims stale lockfile and blocks fresh lockfile', () => {
   fs.writeFileSync(f, '1000');
   assert.throws(() => acquireLock(f, 30000, 5000), /ELOCKED/);
   acquireLock(f, 30000, 50000);
-  assert.equal(fs.readFileSync(f, 'utf8'), '5000');
+  assert.equal(fs.readFileSync(f, 'utf8'), '50000');
   fs.rmSync(f, { force: true });
 });

@@ -11,6 +11,15 @@ const fixUrl = (u) => (u || 'http://127.0.0.1:11434').replace(/\/+$/, '').replac
 
 const isHeavyLocalModel = (model) => /(muse-glimmer|26b|27b|30b|31b|32b|34b|70b|72b)/i.test(bare(model));
 
+/**
+ * Context window used when the user has not set one ("Auto"): as large as this machine's memory comfortably
+ * holds. 16k left local models summarising their own history every few steps.
+ */
+function autoCtx(totalMemBytes = os.totalmem()) {
+  const totalGb = totalMemBytes / (1024 ** 3);
+  return totalGb <= 12 ? 16384 : totalGb <= 24 ? 32768 : 65536;
+}
+
 function effectiveCtx(model, requestedCtx = 16384, totalMemBytes = os.totalmem()) {
   const req = Math.max(2048, Number(requestedCtx) || 16384);
   const totalGb = totalMemBytes / (1024 ** 3);
@@ -360,4 +369,4 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
 
 }
 
-module.exports = { isOllama, isCloud, listModels, streamTurn, pull, validPullName, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };
+module.exports = { autoCtx, isOllama, isCloud, listModels, streamTurn, pull, validPullName, friendly, RECOMMENDED, parseToolJson, extractTextToolCalls, effectiveCtx, mapEffortToThink, toMessages };

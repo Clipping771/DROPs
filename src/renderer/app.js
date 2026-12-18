@@ -279,6 +279,11 @@ function reconcileMarkdown(el, parsed, start = null) {
   for (let node = start; node; node = node.nextSibling) old.push(node);
   const next = [...parsed.childNodes];
   for (let i = 0; i < next.length; i++) {
+    if (old[i]?.classList?.contains('md-table-wrap') && next[i].nodeName === 'TABLE') {
+      const shown = old[i].querySelector(':scope > table');
+      if (shown && !shown.isEqualNode(next[i])) shown.replaceWith(next[i]);
+      continue;
+    }
     if (!old[i]) el.appendChild(next[i]);
     else if (!old[i].isEqualNode(next[i])) {
       const before = old[i].firstChild;
@@ -359,6 +364,25 @@ function ensureCodeHeads(el, final = false) {
   });
 }
 
+// Tables scroll inside a wrapper. It is added while the reply streams too, so the table does not change
+// size when the answer finishes.
+function wrapMarkdownTables(el, final) {
+  el.querySelectorAll('table').forEach((tbl) => {
+    let wrap = tbl.parentElement?.classList.contains('md-table-wrap') ? tbl.parentElement : null;
+    if (!wrap) {
+      wrap = h('div', 'md-table-wrap');
+      tbl.replaceWith(wrap);
+      wrap.appendChild(tbl);
+    }
+    if (final && !wrap.hasAttribute('role')) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Scrollable table');
+      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+    }
+  });
+}
+
 function renderMd(el, text, final, project = S.project, skipReconcile = false) {
   if (!skipReconcile) {
     const parsed = DOMPurify.sanitize(marked.parse(text || ''), { RETURN_DOM_FRAGMENT: true });
@@ -386,18 +410,7 @@ function renderMd(el, text, final, project = S.project, skipReconcile = false) {
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener noreferrer');
   });
-  el.querySelectorAll('table').forEach((tbl) => {
-    if (tbl.parentElement?.classList.contains('md-table-wrap')) return;
-    const wrap = h('div', 'md-table-wrap');
-    if (final) {
-      wrap.tabIndex = 0;
-      wrap.setAttribute('role', 'region');
-      wrap.setAttribute('aria-label', 'Scrollable table');
-      for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
-    }
-    tbl.replaceWith(wrap);
-    wrap.appendChild(tbl);
-  });
+  wrapMarkdownTables(el, true);
   // file:line references open in the editor (only for real file paths/extensions, not console.log or e.g.)
   el.querySelectorAll('code').forEach((c) => {
     if (!project || c.closest('pre, a')) return;
@@ -487,6 +500,7 @@ function emptyResponseEl(v, prompt) {
 }
 function place(v, el) {
   if (v.historyTarget) return v.historyTarget.appendChild(el);
+  if (v.holdTail && el.classList) el.classList.add('turn-tail-pending');
   if (el.classList?.contains('msg-user') || el.classList?.contains('inline-reply')) {
     v.group = null;
     v.progressHost = null;
@@ -532,6 +546,7 @@ function renderDraftMarkdown(el, paint) {
   if (!freeze) {
     reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
     ensureCodeHeads(el, false);
+    wrapMarkdownTables(el, false);
     return;
   }
   const frozen = fragment(tokens.slice(0, freeze));
@@ -541,6 +556,7 @@ function renderDraftMarkdown(el, paint) {
   frozen.appendChild(remainder);
   reconcileMarkdown(el, frozen, firstTail);
   ensureCodeHeads(el, false);
+  wrapMarkdownTables(el, false);
   paint.markdownOffset += frozenChars;
   for (let i = 0; i < count; i++) {
     paint.markdownAnchor = paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild;
@@ -579,6 +595,7 @@ function paintResponse(v, el, text, final = false) {
         renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir, true);
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
+        revealTurnTail(v);
         autoScroll(v);
       },
     });
@@ -587,7 +604,31 @@ function paintResponse(v, el, text, final = false) {
   tw.pushText(text, final);
 }
 
+// The footer, result chips and next-step card of a turn wait until its answer has finished typing, so
+// the still-growing answer never pushes them down. They are added last, so showing them moves nothing.
+function revealTurnTail(v) {
+  if (v.el.querySelector('.md.is-streaming:not(.inline-reply .md)')) return;
+  clearTimeout(v.tailTimer);
+  for (const el of v.el.querySelectorAll('.turn-tail-pending')) el.classList.remove('turn-tail-pending');
+}
+
 const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+
+// The bars above the composer float over the thread; the thread keeps the same space free at its end so
+// the last message is never hidden under them, and a followed chat stays pinned when they appear.
+(() => {
+  const overlays = document.getElementById('composerOverlays');
+  if (!overlays || typeof ResizeObserver !== 'function') return;
+  let last = -1;
+  new ResizeObserver(() => {
+    const height = Math.ceil(overlays.offsetHeight);
+    if (height === last) return;
+    last = height;
+    document.documentElement.style.setProperty('--composer-overlay-h', `${height}px`);
+    const v = typeof currentView === 'function' ? currentView() : null;
+    if (v?.scroll?.following) autoScroll(v);
+  }).observe(overlays);
+})();
 
 function setChatFollow(v, following) {
   v.scroll.following = following;
@@ -2398,7 +2439,8 @@ function onEvent(ev) {
     }
     case 'proc': Panels.onProc(v, ev); break;
     case 'error': {
-      v.lastError = true;
+      // Keep the reason (first line, short) so the status strip can say what went wrong.
+      v.lastError = String(ev.message || '').split('\n')[0].trim().slice(0, 140) || 'The last reply ended with an error';
       if (cur) Panels.renderStatus();
       const e = h('div', 'err-card');
       e.setAttribute('role', 'status');
@@ -2463,6 +2505,7 @@ function onEvent(ev) {
         const responseParts = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer'))
           .map((md) => responsePaints.get(md)?.buffer ?? responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
+        v.holdTail = !!v.el.querySelector('.md.is-streaming:not(.inline-reply .md)');
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
         if (!ev.aborted) turnEvidenceChips(v, {
           changes: v.turnChangedPaths?.size || 0,
@@ -2480,6 +2523,12 @@ function onEvent(ev) {
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
         if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
+        if (v.holdTail) {
+          v.holdTail = false;
+          clearTimeout(v.tailTimer);
+          v.tailTimer = setTimeout(() => { for (const el of v.el.querySelectorAll('.turn-tail-pending')) el.classList.remove('turn-tail-pending'); }, 15000);
+          revealTurnTail(v);
+        }
         v.pendingWrapUp = null;
         v.started = null;
         maybePlanCta(v);
@@ -3513,8 +3562,54 @@ async function setProject(p, keepSession) {
     Panels.loadTree(),
     Panels.refreshGit(),
     Panels.renderSessions(true),
+    renderTrustBar(),
   ]);
 }
+
+// A project's instruction files (AGENTS.md, DROPs.md, …) and skills reach the agent only after the
+// user trusts that exact content. This bar says what is waiting and asks main for the native review.
+async function renderTrustBar() {
+  const bar = $('#trustBar');
+  if (!bar) return;
+  const project = S.project;
+  let st = null;
+  try { st = project ? await api.trustStatus(project) : null; } catch { st = null; }
+  if (project !== S.project) return;
+  bar.replaceChildren();
+  const files = st && !st.instructions?.trusted ? st.instructions.files || [] : [];
+  const skills = st?.skills || [];
+  if ((!files.length && !skills.length) || S.trustBarDismissed === project) { bar.hidden = true; return; }
+  const text = h('span', 'trust-text');
+  const parts = [];
+  if (files.length) parts.push(`instruction files (${files.slice(0, 3).join(', ')}${files.length > 3 ? `, +${files.length - 3}` : ''})`);
+  if (skills.length) parts.push(`${skills.length} skill${skills.length === 1 ? '' : 's'}`);
+  text.textContent = `The agent is not using this project's ${parts.join(' and ')} until you review and trust them.`;
+  bar.append(text);
+  const actions = h('span', 'trust-actions');
+  const button = (label, title, run) => {
+    const b = h('button', 'btn sm', label); b.type = 'button'; b.title = title;
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await run();
+        if (r?.error) toast(r.error);
+      } catch (e) { toast(e.message); }
+      await renderTrustBar();
+    };
+    return b;
+  };
+  if (files.length) actions.append(button('Review instructions', 'Shows the file list and hash in a system dialog before trusting', () => api.trustInstructions(project)));
+  for (const k of skills.slice(0, 3)) {
+    actions.append(button(`${k.integrity === 'modified' ? 'Re-trust' : 'Trust'} skill: ${k.name}`, `${k.description || ''}\n${k.file}`, () => api.skillsTrust(k.file, k.sha256)));
+  }
+  const close = h('button', 'icon-btn'); close.type = 'button'; close.title = 'Hide for this project'; close.setAttribute('aria-label', 'Hide');
+  close.innerHTML = icon('x', 'xs');
+  close.onclick = () => { S.trustBarDismissed = project; bar.hidden = true; };
+  actions.append(close);
+  bar.append(actions);
+  bar.hidden = false;
+}
+
 async function pickProject() { const p = await api.openProject(); if (p) await setProject(p); }
 async function openScratchProject() {
   try {
@@ -4722,6 +4817,47 @@ async function lessonsBox() {
   const done = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
   const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
   document.addEventListener('keydown', onEsc, true);
+  close.onclick = done; $('.modal-close', m).onclick = done; o.onclick = (e) => { if (e.target === o) done(); };
+  close.focus();
+}
+
+/** Dream Mode: the last Morning Brief for this project, and a button to run a cycle now. */
+async function dreamBox() {
+  if (!S.project) { toast('Open a project first.'); return; }
+  const project = S.project;
+  const o = h('div', 'overlay center');
+  const m = h('div', 'modal'); m.style.width = 'min(620px, 94vw)';
+  m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', 'Dream Mode');
+  m.innerHTML = `<div class="modal-head"><h2>Dream Mode</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div><div class="modal-body dream-body"></div>`;
+  const body = $('.dream-body', m);
+  const paint = (brief, note = '') => {
+    body.replaceChildren();
+    body.appendChild(h('p', 'muted', 'While DROPs is open and idle, Dream checks this project about every six hours on a copy: it reruns a flaky-test command, tries a mutation probe, and reviews lessons. It never changes your files.'));
+    if (note) body.appendChild(h('p', 'dream-note', note));
+    if (!brief) { body.appendChild(h('div', 'empty', 'No Morning Brief yet for this project.')); return; }
+    body.appendChild(h('p', 'muted', `Last brief: ${new Date(brief.ts).toLocaleString()}`));
+    const ul = h('ul', 'dream-summary');
+    for (const line of String(brief.summary || '').split(' | ').filter(Boolean)) ul.appendChild(h('li', '', line));
+    body.appendChild(ul);
+  };
+  paint(await api.dreamBrief(project).catch(() => null));
+  const f = h('div', 'modal-foot');
+  const run = h('button', 'btn', 'Run now'); run.type = 'button';
+  const close = h('button', 'btn primary', 'Done'); close.type = 'button';
+  f.append(run, close); m.appendChild(f);
+  o.appendChild(m); document.body.appendChild(o);
+  const release = trapFocus(m);
+  const done = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
+  const onEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+  document.addEventListener('keydown', onEsc, true);
+  run.onclick = async () => {
+    run.disabled = true; run.textContent = 'Running…';
+    try {
+      const r = await api.dreamRun(project);
+      paint(r?.skipped ? await api.dreamBrief(project) : r, r?.skipped ? `Skipped: ${r.reason}.` : 'Cycle finished.');
+    } catch (e) { paint(await api.dreamBrief(project).catch(() => null), `Dream failed: ${e.message}`); }
+    run.disabled = false; run.textContent = 'Run now';
+  };
   close.onclick = done; $('.modal-close', m).onclick = done; o.onclick = (e) => { if (e.target === o) done(); };
   close.focus();
 }

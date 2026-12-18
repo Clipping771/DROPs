@@ -4819,6 +4819,30 @@ button.ov-metric:hover { background: var(--hover); }
   color-scheme: dark;
 }
 
+/* Dark theme: black backdrop, and each panel is one even surface instead of three slightly different
+   near-black greys. Neutral greys only, no tint. */
+:root:not([data-theme="light"]) .stage-panel,
+:root:not([data-theme="light"]) body:not(.is-home) .chat {
+  background: #08080a;
+  border-color: rgba(255, 255, 255, .08);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .5);
+}
+:root:not([data-theme="light"]) .stage-head,
+:root:not([data-theme="light"]) .stage-panel:has(#browserBody:not([hidden])) .stage-head,
+:root:not([data-theme="light"]) .bp-stage,
+:root:not([data-theme="light"]) .bp-stage:has(.bp-empty:not([hidden])),
+:root:not([data-theme="light"]) #stagePreviewFooter { background: transparent; }
+:root:not([data-theme="light"]) .stage-head,
+:root:not([data-theme="light"]) .bp-toolbar,
+:root:not([data-theme="light"]) #stagePreviewFooter { border-color: rgba(255, 255, 255, .07); }
+:root:not([data-theme="light"]) .bp-address { background: #131315; border-color: transparent; }
+:root:not([data-theme="light"]) .bp-address:focus-within { border-color: rgba(255, 255, 255, .18); }
+:root:not([data-theme="light"]) .bp-empty-ic { background: #131315; border-color: transparent; }
+/* The address is a URL, not code: the interface font reads calmer than a typewriter face. */
+.bp-addr { font-family: var(--sans); font-variant-ligatures: normal; }
+/* Inter is bundled up to weight 500; heavier weights were faked by the browser and looked smeared. */
+.bp-empty-t { font-weight: 500; }
+
 :root[data-theme="light"] {
   --bg: #f5f5f7;
   --surface: #ffffff;
@@ -8410,10 +8434,13 @@ body:not(.is-home) #body.browser-wide .chat {
   overflow: hidden;
 }
 .md-file-ref {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  /* Inline, not inline-flex: the chip must not make its line taller when the final render adds it,
+     or every line below it jumps. */
+  display: inline;
+  line-height: inherit;
   padding: 1px 7px 1px 5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   border-radius: 6px;
   background: rgba(121, 192, 255, 0.09);
   border: 1px solid rgba(121, 192, 255, 0.18);
@@ -8425,6 +8452,7 @@ body:not(.is-home) #body.browser-wide .chat {
 }
 .md-file-ref::before {
   content: attr(data-ext);
+  margin-right: 5px;
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -8917,3 +8945,48 @@ body:not(.is-home) #body.browser-wide .chat {
   align-self: center;
   margin-top: 12px;
 }
+
+/* Composer overlays: the approval dock, verification pill, queue bar and status strip float above the
+   composer instead of taking space from the chat thread, so showing or hiding them never resizes it.
+   #threads gets the same height as bottom padding (set from a ResizeObserver) so the last message stays
+   readable above them. */
+.composer-overlays {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+/* Edge to edge, so no thread text shows through a gap between the bars. */
+.composer-overlays > * { pointer-events: auto; margin-top: 0; margin-bottom: 0; }
+.composer-overlays > :not([hidden]) ~ :not([hidden]) { margin-top: -1px; }
+.composer-overlays .verification-status { background: var(--bg-elev); }
+.composer-overlays > .quiet-status-strip { margin-top: 6px; margin-bottom: 8px; }
+#threads { padding-bottom: var(--composer-overlay-h, 0px); }
+#threads .turn-tail-pending { display: none; }
+.thread-wrap { scrollbar-gutter: stable; }
+/* The code header is drawn while the reply streams and gains its Copy/Preview buttons at the end; a fixed
+   height means adding the buttons never makes the block taller. */
+.md pre .code-head { box-sizing: border-box; height: 32px; min-height: 32px; padding-top: 0; padding-bottom: 0; }
+.md pre .code-head .btn { height: 22px; min-height: 0; padding-top: 0; padding-bottom: 0; }
+/* While an answer is visibly typing, its cursor already shows the agent is working: the working pill
+   under it would only be pushed down line by line. It comes back when typing stops. */
+.thread:has(.md.is-streaming) > .working { display: none; }
+
+/* Project instructions and skills waiting for the user's trust. */
+.trust-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.trust-bar[hidden] { display: none; }
+.trust-bar .trust-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

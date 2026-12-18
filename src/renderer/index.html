@@ -113,6 +113,7 @@
       </aside>
 
       <main class="chat">
+        <div class="trust-bar" id="trustBar" role="status" hidden></div>
         <div class="mission-bar" id="missionBar" hidden></div>
         <section class="mission-deck" id="missionDeck" hidden></section>
         <div class="thread-wrap" id="threadWrap" tabindex="0" role="region" aria-label="Chat messages">
@@ -124,12 +125,6 @@
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
           <div class="float-island" id="floatIsland" hidden></div>
-          <div class="approval-dock" id="approvalDock" hidden></div>
-          <details class="verification-status" id="verificationStatus" hidden>
-            <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
-            <ul id="verificationFailures"></ul>
-          </details>
-          <div class="queue-bar" id="queueBar" hidden></div>
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>

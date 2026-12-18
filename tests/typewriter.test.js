@@ -16,7 +16,6 @@ test('TYPEWRITER_CONFIG and computeCharDelayMs enforce human rhythm, pauses, and
   assert.equal(TYPEWRITER_CONFIG.commaPauseMs, 140);
   assert.equal(TYPEWRITER_CONFIG.sentencePauseMs, 260);
   assert.equal(TYPEWRITER_CONFIG.codeCharDelayMs, 3);
-  assert.equal(TYPEWRITER_CONFIG.rebuildMinMs, 80);
 
   const midRand = () => 0.5; // 24ms base
   const normal = computeCharDelayMs('a', 'b', 10, false, TYPEWRITER_CONFIG, midRand);
@@ -109,7 +108,7 @@ test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and
   }
 });
 
-test('TypewriterMessage preserves minHeight during streaming rebuilds to avoid layout shift and clears on finalize', () => {
+test('TypewriterMessage without renderIncremental grows the text it shows and never clears it or pins a height', async () => {
   const makeNode = (tag) => {
     const attrs = new Map();
     const classes = new Set();
@@ -117,10 +116,10 @@ test('TypewriterMessage preserves minHeight during streaming rebuilds to avoid l
       tagName: String(tag || 'div').toUpperCase(),
       children: [],
       style: {},
-      offsetHeight: 0,
       textContent: '',
       hidden: false,
       innerHTML: '',
+      lastElementChild: null,
       classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
       setAttribute: (k, v) => attrs.set(k, String(v)),
       getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
@@ -138,17 +137,28 @@ test('TypewriterMessage preserves minHeight during streaming rebuilds to avoid l
   global.document = { createElement: makeNode };
   try {
     const host = makeNode('div');
+    const painted = [];
+    let completed = '';
+    const fast = { ...TYPEWRITER_CONFIG, baseDelayMinMs: 0, baseDelayMaxMs: 0, commaPauseMs: 0, sentencePauseMs: 0 };
     const tw = new TypewriterMessage({
       el: host,
-      renderSanitized: () => {},
+      cfg: fast,
+      renderSanitized: (_el, md) => painted.push(md),
       isReducedMotion: () => false,
+      onComplete: (text) => { completed = text; },
     });
-    tw.bodyEl.offsetHeight = 142;
-    tw.buffer = 'Streaming paragraph';
-    tw._build();
-    assert.equal(tw.bodyEl.style.minHeight, '142px', 'preserves previous height during streaming rebuild');
-    tw._finalize();
-    assert.equal(tw.bodyEl.style.minHeight, '', 'clears minHeight once finalized');
+    const text = 'First paragraph here.\n\nSecond **bold** paragraph.';
+    tw.pushText(text.slice(0, 20));
+    tw.pushText(text, true);
+    for (let i = 0; i < 200 && !completed; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(completed, text, 'the full reply is shown at the end');
+    assert.ok(painted.length >= 2, 'the reply is drawn step by step');
+    for (let i = 1; i < painted.length; i++) {
+      assert.ok(painted[i].length >= painted[i - 1].length, `paint ${i} never shrinks the text already shown`);
+      assert.ok(painted[i].length > 0, 'shown text is never cleared to re-type it');
+    }
+    assert.ok(!painted.some((md) => (md.match(/\*\*/g) || []).length % 2 === 1), 'half-typed bold markers are never drawn');
+    assert.equal(tw.bodyEl.style.minHeight, undefined, 'no height is pinned on the message');
     tw.destroy();
   } finally {
     global.document = prevDoc;

@@ -65,7 +65,7 @@ const DEFAULTS = {
   maxTokensPerTask: 0,
   ollamaEnabled: true,
   ollamaUrl: 'http://127.0.0.1:11434',
-  ollamaCtx: 16384,
+  ollamaCtx: 0, // 0 = Auto: sized to this machine's memory (ollama.autoCtx)
   // tools
   mcpServers: {},
   allowProjectMcp: false,
@@ -577,8 +577,10 @@ function isValidProviderUrl(u) {
   }
 }
 
-const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeShown', 'updateDismissed', 'trustedSkillHashes', 'schedules']);
-const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', 'trustedSkillHashes']);
+// Trust maps change only through the main-process trust handlers, which ask for native confirmation.
+const TRUST_MAP_KEYS = ['trustedSkillHashes', 'trustedInstructionHashes'];
+const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeShown', 'updateDismissed', ...TRUST_MAP_KEYS, 'schedules']);
+const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', ...TRUST_MAP_KEYS]);
 const SETTABLE_KEYS = new Set([
   ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
   'scheduleAnswerMinutes',
@@ -638,7 +640,7 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p,
       ...rest
     } = patch || {};
-    if (!internal) delete rest.trustedSkillHashes;
+    if (!internal) for (const key of TRUST_MAP_KEYS) delete rest[key];
     const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
     for (const [k, v] of Object.entries(rest)) {
       const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));

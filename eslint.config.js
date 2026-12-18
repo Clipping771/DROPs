@@ -34,7 +34,7 @@ module.exports = [
         addAttachedFile: 'readonly', addImageFile: 'readonly', allSlash: 'readonly', applyAppearance: 'readonly', applySendKey: 'readonly', applyThemeAttr: 'readonly', autosize: 'readonly', baseName: 'readonly',
         checkForUpdatesNow: 'readonly', closePop: 'readonly', compactNow: 'readonly', contextMax: 'readonly', currentOpts: 'readonly', currentView: 'readonly',
         exportSession: 'readonly', fillModelSelect: 'readonly', fmtCost: 'readonly', fmtTok: 'readonly', importSession: 'readonly', insertAtCursor: 'readonly',
-        lessonsBox: 'readonly', loadCustomCommands: 'readonly', makeView: 'readonly', modelUsable: 'readonly', newSession: 'readonly', newWorktreeSession: 'readonly',
+        lessonsBox: 'readonly', dreamBox: 'readonly', loadCustomCommands: 'readonly', makeView: 'readonly', modelUsable: 'readonly', newSession: 'readonly', newWorktreeSession: 'readonly',
         'ensureBrowserStageOpen': 'readonly', 'onBrowserStream': 'readonly', onEvent: 'readonly', openOptsMenu: 'readonly', 'updateBrowserFrameUi': 'readonly', openSession: 'readonly', openSplitPicker: 'readonly', persistOpts: 'readonly', pickProject: 'readonly', openScratchProject: 'readonly', promptText: 'readonly',
         notifyDesktop: 'readonly', reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', doSend: 'readonly', sendText: 'readonly', approveAndRunPlan: 'readonly', sendWithCtrl: 'readonly',
         beginBrowserAction: 'readonly', recordBrowserActivity: 'readonly', renderBrowserActivity: 'readonly', renderPreviewStatus: 'readonly', updatePreviewLaunchAction: 'readonly',

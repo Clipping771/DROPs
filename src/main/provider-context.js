@@ -10,7 +10,9 @@ function withLiveContext(system, messages, stableSystem, liveContext) {
     system: stableSystem,
     messages: [...messages.slice(0, -1), { ...last, content: [...content, {
       type: 'text',
-      text: `[DROPs live session state] Verify prior results against the workspace before claiming completion.\n<session_state>\n${liveContext}\n</session_state>`,
+      // Background, not an instruction: a bare "verify before claiming completion" made models answer a greeting
+      // with a workspace report. The completion guards still enforce verification when work is claimed done.
+      text: `[DROPs live session state] Background from earlier work in this session, for reference only. Answer the user's message above; use this only if it is relevant, and check it against the workspace before relying on it.\n<session_state>\n${liveContext}\n</session_state>`,
     }] }],
   };
 }

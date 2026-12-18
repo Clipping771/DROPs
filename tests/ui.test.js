@@ -52,6 +52,7 @@ before(async () => {
   env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   await app.evaluate(({ dialog }) => {
+    globalThis.systemShowMessageBox = dialog.showMessageBox;
     const show = dialog.showMessageBox.bind(dialog);
     dialog.showMessageBox = (owner, options) => options?.title === 'DROPs approval'
       ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
@@ -491,6 +492,38 @@ test('a web tool and its final answer can share a model response without hiding 
   await final.waitFor();
   assert.equal(await narration.count(), 1);
   await narration.waitFor({ state: 'visible' });
+});
+
+test('the palette opens Dream Mode, which shows the brief state and runs a cycle on demand', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'dream-'));
+  await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); }, project);
+  await win.keyboard.press('Control+k');
+  await win.waitForSelector('.palette', { state: 'visible' });
+  await win.fill('.palette input', 'dream');
+  await win.waitForFunction(() => /Dream Mode/.test(document.querySelector('.palette .list')?.textContent || ''));
+  await win.keyboard.press('Enter');
+  const dialog = win.getByRole('dialog', { name: 'Dream Mode' });
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /No Morning Brief yet/);
+  await dialog.getByRole('button', { name: 'Run now' }).click();
+  await win.waitForFunction(() => /Cycle finished|Skipped:|Dream failed/.test(document.querySelector('.dream-body')?.textContent || ''), null, { timeout: 60000 });
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+});
+
+test('a project with instruction files shows the trust bar until hidden; a plain project does not', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'trust-bar-'));
+  fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Always run the tests.\n');
+  const plain = fs.mkdtempSync(path.join(tmp, 'trust-bar-plain-'));
+  const bar = win.locator('#trustBar');
+  await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); }, project);
+  await bar.waitFor({ state: 'visible' });
+  assert.match(await bar.innerText(), /not using this project's instruction files \(AGENTS\.md\)/);
+  assert.equal(await bar.getByRole('button', { name: 'Review instructions' }).count(), 1);
+  await bar.getByRole('button', { name: 'Hide' }).click();
+  await bar.waitFor({ state: 'hidden' });
+  await win.evaluate(async (plain) => { await window.drops.setSettings({ recentProjects: [plain] }); await setProject(plain); }, plain);
+  assert.equal(await bar.isHidden(), true);
 });
 
 test('unresolved verification survives reopening a session and clears after a passing recheck', async () => {
@@ -3067,4 +3100,169 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
     const btn = document.querySelector('#approvalDock .perm-card .btn.primary, #threads .perm-card .btn.primary');
     if (btn) btn.dataset.shortcutTested = '1';
   });
+});
+
+test('the DROPs approval window decides alone: the chat page, a wrong token or a scripted click cannot approve', async () => {
+  const shots = process.env.DROPS_APPROVAL_SHOTS;
+  await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
+  await app.evaluate(({ dialog }) => {
+    globalThis.stubbedShowMessageBox = dialog.showMessageBox;
+    dialog.showMessageBox = globalThis.systemShowMessageBox;
+  });
+  /** Asks from the chat page to set a command that runs after every edit (an executable setting). */
+  const ask = async () => {
+    await win.bringToFront();
+    const opened = app.waitForEvent('window', { timeout: 15000 });
+    await win.evaluate(() => {
+      window.yoloAsk = window.drops.setSettings({ afterEditCommand: 'echo checked' }).then(() => 'saved', (e) => String(e?.message || e));
+    });
+    const prompt = await opened;
+    await prompt.waitForSelector('body.ready');
+    return prompt;
+  };
+  const outcome = () => win.evaluate(() => Promise.race([window.yoloAsk, new Promise((r) => setTimeout(() => r('pending'), 400))]));
+  try {
+    const prompt = await ask();
+    assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
+    assert.match(await prompt.textContent('pre'), /afterEditCommand/);
+    await prompt.waitForSelector('body[data-fitted]', { state: 'attached', timeout: 10000 });
+    const fit = await prompt.evaluate(() => { const pre = document.querySelector('pre'); return { scroll: pre.scrollHeight, client: pre.clientHeight, inner: window.innerHeight }; });
+    assert.ok(fit.scroll <= fit.client + 1, `the detail is fully visible (${JSON.stringify(fit)})`);
+    assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
+    if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
+
+    // The chat page has no way to answer it.
+    assert.equal(await win.evaluate(() => typeof window.approval), 'undefined');
+    // A forged answer from the chat page's webContents is ignored, even with the right channel.
+    await app.evaluate(({ BrowserWindow, ipcMain }) => {
+      const main = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow());
+      ipcMain.emit('approval:answer', { sender: main.webContents, senderFrame: main.webContents.mainFrame }, 'forged', 1);
+    });
+    // Inside the prompt: a wrong token and a scripted (untrusted) click are ignored too.
+    await prompt.waitForTimeout(450);
+    await prompt.evaluate(() => { window.approval.answer('not-the-token', 1); document.getElementById('ok').click(); });
+    assert.equal(await outcome(), 'pending');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
+
+    // Cancel refuses.
+    await prompt.click('#cancel');
+    assert.match(await outcome(), /not approved/);
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
+
+    // Escape refuses.
+    const again = await ask();
+    await again.keyboard.press('Escape').catch(() => {}); // the window closes as the key lands
+    assert.match(await outcome(), /not approved/);
+
+    // A real click on the action button approves.
+    const last = await ask();
+    await last.waitForTimeout(450);
+    await last.click('#ok', { noWaitAfter: true }).catch(() => {});
+    assert.equal(await outcome(), 'saved');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand, 'echo checked');
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.stubbedShowMessageBox; });
+    await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
+  }
+});
+
+test('Phase A layout stability: bars above the composer never resize the thread, and streamed tables are wrapped before the reply ends', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'pa-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+  }, project);
+  await win.waitForSelector('#threadWrap', { state: 'visible' });
+  await win.waitForTimeout(300);
+
+  // 1. Showing the approval dock and the status strip leaves the thread's height alone; the thread
+  //    reserves the same space at its end instead, so its last message stays readable.
+  const before = await win.evaluate(() => document.getElementById('threadWrap').clientHeight);
+  await win.evaluate(() => {
+    const v = currentView();
+    showPermission(v, {
+      toolId: 'pa-perm', reqId: 'pa-perm:perm', kind: 'shell', name: 'shell',
+      input: { command: 'npm test' }, commandPreview: 'npm test',
+      approval: { title: 'Run tests?', summary: 'npm test' },
+    });
+    Panels.renderStatus();
+  });
+  await win.waitForSelector('#approvalDock:not([hidden])');
+  await win.waitForTimeout(200);
+  const during = await win.evaluate(() => ({
+    height: document.getElementById('threadWrap').clientHeight,
+    reserved: parseFloat(getComputedStyle(document.getElementById('threads')).paddingBottom),
+    overlay: document.getElementById('composerOverlays').offsetHeight,
+  }));
+  assert.equal(during.height, before, 'the approval dock does not shrink the chat thread');
+  assert.ok(during.overlay > 40, 'the approval dock is shown above the composer');
+  assert.equal(Math.round(during.reserved), Math.ceil(during.overlay), 'the thread keeps room for the bars at its end');
+  await win.evaluate(() => {
+    const v = currentView();
+    for (const prompt of [...(v.pendingPrompts || [])]) prompt.el?.remove();
+    v.pendingPrompts = [];
+    v.waiting.clear();
+    document.getElementById('approvalDock').replaceChildren();
+    document.getElementById('approvalDock').hidden = true;
+    Panels.renderStatus();
+  });
+  await win.waitForTimeout(200);
+  assert.equal(await win.evaluate(() => document.getElementById('threadWrap').clientHeight), before, 'hiding the dock does not resize the thread either');
+
+  // 2. A table drawn while streaming already has its scroll wrapper, so finishing the reply does not
+  //    change its size; a later chunk updates the table inside the same wrapper.
+  const streamed = await win.evaluate(() => {
+    const el = document.createElement('div');
+    el.className = 'md';
+    document.querySelector('#threads .thread:not([hidden])')?.appendChild(el);
+    const text = 'Intro.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+    const paint = { text, shown: text.length, markdownOffset: 0, markdownAnchor: null };
+    renderDraftMarkdown(el, paint);
+    const wrap = el.querySelector('.md-table-wrap');
+    const grown = `${text}| 3 | 4 |\n`;
+    renderDraftMarkdown(el, { ...paint, text: grown, shown: grown.length });
+    const result = { wrapped: !!wrap, sameWrap: el.querySelector('.md-table-wrap') === wrap, rows: el.querySelectorAll('.md-table-wrap tbody tr').length, bare: el.querySelectorAll(':scope > table').length };
+    el.remove();
+    return result;
+  });
+  assert.equal(streamed.wrapped, true, 'a streamed table is wrapped right away');
+  assert.equal(streamed.sameWrap, true, 'the wrapper stays mounted as rows arrive');
+  assert.equal(streamed.rows, 2);
+  assert.equal(streamed.bare, 0, 'no unwrapped table is left beside it');
+});
+
+test('status strip says what went wrong in plain words, never "true", and keeps cost neutral', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'qs-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    const v = currentView();
+    v.data.usage.cost = 0.55;
+    onEvent({ sessionId: v.id, type: 'error', message: 'Stopped after 250 steps (limit in Settings).\nstack line' });
+    Panels.renderStatus();
+  }, project);
+  const strip = win.locator('#quietStatusStrip');
+  await strip.waitFor({ state: 'visible' });
+  assert.equal(await strip.getAttribute('data-state'), 'problem');
+  const text = await strip.textContent();
+  assert.match(text, /Stopped after 250 steps \(limit in Settings\)\./, 'the first line of the error is shown');
+  assert.doesNotMatch(text, /true|stack line/, 'no raw flag or stack text');
+  const look = await strip.evaluate((el) => {
+    // The theme's error colour, resolved the same way the browser resolves the strip's colours.
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--err, #ef4444)';
+    document.body.appendChild(probe);
+    const err = getComputedStyle(probe).color;
+    probe.remove();
+    return { err, border: getComputedStyle(el).borderTopColor, text: getComputedStyle(el).color, cost: getComputedStyle(el.querySelector('.qs-cost')).color };
+  });
+  assert.notEqual(look.cost, look.err, 'cost text is not painted as an error');
+  assert.notEqual(look.text, look.err, 'the strip text is not painted red');
+  assert.notEqual(look.border, look.err, 'the whole strip is not outlined in red');
+  // A session restored from disk only knows that the reply failed: it still reads as words.
+  await win.evaluate(() => { const v = currentView(); v.lastError = true; Panels.renderStatus(); });
+  assert.match(await strip.textContent(), /The last reply ended with an error/);
+  await win.evaluate(() => { const v = currentView(); v.lastError = false; v.data.usage.cost = 0; Panels.renderStatus(); });
 });
