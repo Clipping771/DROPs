@@ -310,3 +310,70 @@ test('plan follow-up: a plan written after the work, as a log of it, is not an e
   discipline.notePlan(run, [], [{ content: 'Fix the crash in app.js', status: 'completed' }, { content: 'Run the tests', status: 'completed' }, { content: 'Style header.css', status: 'completed' }]);
   assert.deepEqual(discipline.planProblems(run).unbacked, ['Style header.css (header.css was never changed)'], 'a named file still has to have changed');
 });
+
+// A PNG the way the browser writes one (8-bit RGBA, filter 0 rows), for the screenshot measurements.
+function png(width, height, pixel) {
+  const zlib = require('node:zlib');
+  const rows = [];
+  for (let y = 0; y < height; y++) { const row = Buffer.alloc(1 + width * 4); for (let x = 0; x < width; x++) row.set(pixel(x, y), 1 + x * 4); rows.push(row); }
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); return Buffer.concat([len, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('design: the screenshot is measured (flat colour, a dark scene) and turned into findings', () => {
+  const black = discipline.screenStats(png(60, 40, () => [4, 4, 6, 255]));
+  assert.ok(black.flat > 0.97 && black.brightness < 10);
+  const scene = discipline.screenStats(png(60, 40, (x, y) => [(x * 4) % 256, (y * 6) % 256, ((x + y) * 3) % 256, 255]));
+  assert.ok(scene.flat < 0.5 && scene.colors > 12);
+  assert.equal(discipline.screenStats(Buffer.from('not a png')), null);
+
+  assert.match(discipline.designFindings({ issues: [], canvasPage: true }, black).map((i) => i.text).join(), /one flat colour/);
+  const dark = discipline.designFindings({ issues: [], canvasPage: true }, { brightness: 15, flat: 0.6, colors: 40 });
+  assert.equal(dark[0].severe, true);
+  assert.match(dark[0].text, /very dark[\s\S]*lighting/);
+  assert.deepEqual(discipline.designFindings({ issues: [], canvasPage: false }, { brightness: 15, flat: 0.6, colors: 40 }), [], 'a dark theme on a normal page is a choice, not a fault');
+  assert.deepEqual(discipline.designFindings({ issues: [], canvasPage: false }, { brightness: 250, flat: 0.99, colors: 6 }), [], 'a clean page with white space is not "flat"');
+});
+
+test('real browser: a cheap page gets measured design problems; a finished one gets none', { timeout: 120_000 }, async (t) => {
+  const browser = require('../src/main/browser');
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const cheap = session(), good = session(), game = session();
+  try {
+    fs.writeFileSync(path.join(cheap.dir, 'index.html'), `<!doctype html><title>Shop</title>
+<h1>My Shop</h1><p style="color:#c8c8c8">Welcome to the best shop with the best products for everyone who likes products.</p>
+<p style="color:#d0d0d0">Free shipping</p><p style="color:#cfcfcf">Call us any time</p>
+<img src="missing.png" width="80" height="80"><button>🛒</button>`);
+    fs.writeFileSync(path.join(good.dir, 'index.html'), `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shop</title>
+<style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#0f172a;background:#fff;line-height:1.6}
+main{max-width:65ch;margin:0 auto;padding:48px 24px}h1{font-size:40px;margin:0 0 16px}p{font-size:18px;color:#334155}
+button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1d4ed8;color:#fff}</style></head>
+<body><main><h1>My Shop</h1><p>Welcome to the best shop with the best products.</p><button>Add to cart</button></main></body></html>`);
+    fs.writeFileSync(path.join(game.dir, 'index.html'), `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chess</title>
+<style>html,body{margin:0;height:100%;background:#000}canvas{display:block;width:100vw;height:100vh}</style><canvas></canvas>
+<script>const c=document.querySelector('canvas');c.width=innerWidth;c.height=innerHeight;const g=c.getContext('2d');g.fillStyle='#050506';g.fillRect(0,0,c.width,c.height);</script>`);
+
+    const bad = await discipline.lookAtStaticSite(cheap.agent, undefined, { settleMs: 200 });
+    const text = bad.design.map((d) => d.text).join('\n');
+    assert.match(text, /no styling at all/);
+    assert.match(text, /hard to read \(contrast below 4\.5:1\)/);
+    assert.match(text, /image\(s\) are broken/);
+    assert.match(text, /emoji as the icon/);
+    assert.match(text, /on a phone \(375px\): no <meta name="viewport">/);
+    assert.ok(bad.issue, 'there is a problem to fix (here the broken image\'s 404 comes first; the game page below shows a design problem alone)');
+    const msg = discipline.selfCheckMessage(bad, 'build a shop page', true);
+    assert.match(msg, /Design problems DROPs measured[\s\S]*\[must fix\] the page has no styling/);
+
+    const fine = await discipline.lookAtStaticSite(good.agent, undefined, { settleMs: 200 });
+    assert.deepEqual(fine.design, [], `a finished page is not flagged: ${JSON.stringify(fine.design)}`);
+    assert.equal(fine.issue, null);
+
+    const dark = await discipline.lookAtStaticSite(game.agent, undefined, { settleMs: 200 });
+    assert.match(dark.design.map((d) => d.text).join('\n'), /one flat colour|very dark/);
+    assert.match(dark.issue, /^design: /, 'a severe design problem alone is a problem to fix, not a note');
+  } finally {
+    for (const x of [cheap, good, game]) x.agent.dispose({ save: false });
+    await browser.closeAll();
+  }
+});
