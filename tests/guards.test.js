@@ -174,14 +174,34 @@ test('agent: verification guard nudges when todo_write items remain unfinished',
   const t = scriptedAgent([
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] } },
     { text: 'All done.' }, // should nudge for unfinished Step 2
+    // The step is worked on before it is ticked (ticking with no work at all is its own check, tested below).
+    { tool: 'powershell', input: { command: 'echo step 2' } },
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'completed' }] } },
     { text: 'All steps finished.' },
   ]);
   await t.agent.send('do plan', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   const all = JSON.stringify(t.data.messages);
   assert.match(all, /still has unfinished items \(Step 2\)/);
-  assert.strictEqual(t.calls(), 4);
+  assert.strictEqual(t.calls(), 5);
   t.agent.dispose();
+});
+
+test('plan follow-up: a model that ticks every step without doing any of them is sent back, then labeled', async () => {
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] } },
+    { text: 'All done.' },
+    { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'completed' }] } },
+    { text: 'All steps finished.' },
+    { text: 'Everything is complete.' },
+    { text: 'It is done.' },
+  ]);
+  try {
+    await t.agent.send('do plan', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = JSON.stringify(t.data.messages);
+    assert.match(all, /\[DROPs plan check\][^"]*Marked completed but not done: \\"Step 1\\"; \\"Step 2\\"/);
+    const last = t.data.messages.filter((m) => m.role === 'assistant').pop();
+    assert.match(JSON.stringify(last.content), /\*\*DROPs:\*\* these plan steps were not done: \\"Step 1\\"; \\"Step 2\\"/, 'the false "done" reaches the user labeled');
+  } finally { t.agent.dispose(); }
 });
 
 test('agent: one guard nudge includes missing verification and unfinished tasks', async () => {

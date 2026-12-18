@@ -1105,6 +1105,8 @@ class AgentSession {
   updateTodos(todos, readyIds) {
     this.data.todosUpdatedAt = Date.now();
     const updated = keepUserFollowUps(this.data.todos, todos);
+    // Plan follow-up: which steps the model wrote, ticked, or removed in this run.
+    require('./harness-discipline').notePlan(this._activeRunState, this.data.todos, updated);
     let assigned;
     if (readyIds !== undefined && !updated.some((task) => task.status === 'in_progress')) {
       const index = updated.findIndex((task) => task.status === 'pending'

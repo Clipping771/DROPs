@@ -245,6 +245,39 @@ async function selfCheckFindings(session, t, findings, images) {
 }
 
 /**
+ * Plan follow-up: the model's own plan is checked at the finish. A step ticked with no work behind it, a step that
+ * names a file never changed, or a step deleted from the plan undone sends the model back (twice at most); after
+ * that, and for steps still unfinished after the plan reminders, the reply carries a plain DROPs line saying so.
+ */
+function planFollowUpFindings(session, t, findings) {
+  const { run } = t;
+  const { unbacked, dropped } = discipline.planProblems(run);
+  const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
+  if ((unbacked.length || dropped.length) && (run.planNudges || 0) < 2) {
+    run.planNudges = (run.planNudges || 0) + 1;
+    findings.push('[DROPs plan check] Your plan does not match what you did.'
+      + (unbacked.length ? ` Marked completed but not done: ${list(unbacked)}.` : '')
+      + (dropped.length ? ` Removed from the plan without being done: ${list(dropped)}.` : '')
+      + ' Do each of these now and check it, then mark it completed with todo_write. If one truly cannot be done, mark it "blocked" with the reason and say so to the user. Do not tell the user it is done.');
+    session.emit('notice', { message: `Plan check: ${unbacked.length + dropped.length} plan step(s) ticked or removed without being done; sending the agent back.` });
+  }
+}
+
+/** The answer stands (nothing sent the model back): plan steps it never did are named in the reply itself. */
+function planFollowUpLabel(session, t, message) {
+  const { run } = t;
+  if (run.planLabeled || !Array.isArray(message?.content)) return;
+  const { unbacked, dropped } = discipline.planProblems(run);
+  const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
+  const open = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-') && (x.status === 'pending' || x.status === 'in_progress')).map((x) => x.content);
+  const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 ? open : [])];
+  if (!notDone.length) return;
+  run.planLabeled = true;
+  message.content.push({ type: 'text', text: `\n\n> **DROPs:** these plan steps were not done: ${list(notDone)}${notDone.length > 5 ? ` and ${notDone.length - 5} more` : ''}. The work described above is not finished.` });
+  session.emit('notice', { message: `${notDone.length} plan step(s) were not done: the reply's claim is not complete.` });
+}
+
+/**
  * The plan gate refused the agent's edit and it is finishing anyway: nothing it describes was written. Without
  * this, a refused edit left the run "unedited", so no other check fired and a false "done" went straight through.
  */
@@ -415,6 +448,7 @@ async function verifyCompletion(session, t, message) {
   const images = [];
   await selfCheckFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
+  planFollowUpFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
   const { eligible, gateOn } = auditEligibility(session, t, msg);
@@ -426,6 +460,7 @@ async function verifyCompletion(session, t, message) {
     if (gate.msg) msg = gate.msg;
   }
   if (!msg) {
+    planFollowUpLabel(session, t, message);
     // Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled.
     if (run.uiIssue && !run.uiIssueLabeled && Array.isArray(message?.content)) {
       run.uiIssueLabeled = true;
@@ -442,4 +477,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel };
