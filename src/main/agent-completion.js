@@ -12,6 +12,7 @@ const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllow
 const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
 const discipline = require('./harness-discipline');
+const logger = require('./logger');
 
 /**
  * Completion audit: an independent model call judges whether the whole task is finished, given the
@@ -245,6 +246,40 @@ async function selfCheckFindings(session, t, findings, images) {
   findings.push(discipline.selfCheckMessage(look, session.data.lastUserGoal?.text, withImage));
   if (withImage) images.push(...look.images);
   session.emit('notice', { message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
+  // Errors first: a design opinion on a page that is broken would only distract from the fix.
+  if (!look.issue && !look.errors?.length) await designReviewFindings(session, t, look, findings);
+}
+
+/**
+ * Design second opinion: the measured design check catches basics (contrast, tiny text, a blank or flat scene) but
+ * not "unfinished" or "not what was asked". A second model that can see looks at DROPs' screenshot with a short
+ * rubric and lists visible defects; the working model fixes the real ones. This is how a small or text-only model
+ * gets a designer's eye. Twice per run at most; designReview: false (or uiCheck: false) turns it off.
+ */
+async function designReviewFindings(session, t, look, findings) {
+  const { s, run, signal } = t;
+  if (s.designReview === false || !look.images?.length || (run.designReviews || 0) >= 2) return;
+  const worker = t.opts?.model;
+  const reviewer = [providers.criticModelFor(worker, s), worker].find((m) => discipline.canReviewImages(m));
+  if (!reviewer) return;
+  run.designReviews = (run.designReviews || 0) + 1;
+  let defects = null;
+  try {
+    const res = await session.requestModel('Design review', {
+      model: reviewer, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
+      messages: [{ role: 'user', content: [...look.images.slice(0, 1), { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text) }] }],
+      tools: [], effort: 'low', signal, emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
+    });
+    session.accountSubUsage?.(res.usage, res.model || reviewer);
+    defects = discipline.parseDesignReview(res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n'));
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    logger.quiet('agent', 'design-review')(e);
+    return;
+  }
+  if (!defects?.length) return;
+  findings.push(discipline.designReviewMessage(reviewer, defects));
+  session.emit('notice', { message: `Design review: ${reviewer} saw ${defects.length} visible defect(s) in the page; sending the agent back.` });
 }
 
 /**

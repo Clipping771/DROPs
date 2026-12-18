@@ -119,6 +119,58 @@ test('finishing after a static page changed: DROPs looks itself and hands the mo
   } finally { discipline.lookAtStaticSite = real; agent.dispose({ save: false }); }
 });
 
+test('design second opinion: a model that can see reviews the screenshot, also for a small local worker', async () => {
+  const { agent, dir } = session();
+  const real = discipline.lookAtStaticSite;
+  const realReq = agent.requestModel;
+  try {
+    fs.writeFileSync(path.join(dir, 'index.html'), '<h1>Shop</h1>');
+    agent.data.lastUserGoal = { text: 'make the shop page look premium', at: Date.now() };
+    const png = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+    discipline.lookAtStaticSite = async () => ({ url: 'http://127.0.0.1:1/', issue: null, errors: [], text: 'Shop', images: [png] });
+    const calls = [];
+    agent.requestModel = async (label, req) => {
+      calls.push({ label, req });
+      return { content: [{ type: 'text', text: '{"defects": ["The Buy button text is cut off on the right", "Large blank area below the header"]}' }], usage: {} };
+    };
+
+    // A small local worker cannot see; a configured Gemini model reviews for it.
+    const findings = [], images = [];
+    const t = { s: { hasGemini: true }, run: { uiDirty: true }, opts: { model: 'ollama:qwen3:4b' }, signal: new AbortController().signal };
+    await selfCheckFindings(agent, t, findings, images);
+    assert.equal(calls.length, 1, 'one review call');
+    assert.match(calls[0].req.model, /^gemini/, 'the reviewer is a model that can see');
+    assert.equal(calls[0].req.messages[0].content[0], png, 'it is shown the screenshot');
+    assert.match(calls[0].req.messages[0].content[1].text, /look premium/, 'and the request');
+    assert.equal(images.length, 0, 'the small worker itself still gets text, not the image');
+    const review = findings.find((f) => f.startsWith('[DROPs design review]'));
+    assert.ok(review, 'the defects go back to the worker');
+    assert.match(review, /Buy button text is cut off[\s\S]*blank area/);
+
+    // At most twice per run.
+    await selfCheckFindings(agent, { ...t, run: t.run }, [], []);
+    t.run.uiDirty = true; await selfCheckFindings(agent, t, [], []);
+    assert.equal(calls.length, 2, 'two reviews at most per request');
+
+    // No model that can see: no call. Turned off: no call. A page with errors: fix those first, no review.
+    calls.length = 0;
+    await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: { model: 'ollama:qwen3:4b' }, signal: t.signal }, [], []);
+    await selfCheckFindings(agent, { s: { designReview: false }, run: { uiDirty: true }, opts: { model: 'gemini-3.5-flash-lite' }, signal: t.signal }, [], []);
+    discipline.lookAtStaticSite = async () => ({ url: 'http://127.0.0.1:1/', issue: null, errors: ['TypeError: x is undefined'], text: '', images: [png] });
+    await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: { model: 'gemini-3.5-flash-lite' }, signal: t.signal }, [], []);
+    assert.equal(calls.length, 0);
+
+    // A reply that is not the JSON asked for, or a failed call, adds nothing and does not break the finish.
+    discipline.lookAtStaticSite = async () => ({ url: 'http://127.0.0.1:1/', issue: null, errors: [], text: 'Shop', images: [png] });
+    agent.requestModel = async () => { throw new Error('network down'); };
+    const f2 = [];
+    await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: { model: 'gemini-3.5-flash-lite' }, signal: t.signal }, f2, []);
+    assert.equal(f2.filter((f) => f.startsWith('[DROPs design review]')).length, 0);
+    assert.deepEqual(discipline.parseDesignReview('looks fine to me'), null);
+    assert.deepEqual(discipline.parseDesignReview('{"defects": []}'), []);
+  } finally { discipline.lookAtStaticSite = real; agent.requestModel = realReq; agent.dispose({ save: false }); }
+});
+
 test('real browser: DROPs opens a broken static page and sees the error and a screenshot', { timeout: 90_000 }, async (t) => {
   if (!require('../src/main/browser').available()) { t.skip('no browser on this machine'); return; }
   const { agent, dir } = session();
