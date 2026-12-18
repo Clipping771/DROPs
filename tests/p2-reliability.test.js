@@ -27,7 +27,9 @@ test('TaskManager: 1000 tasks complete fast without 200-entry index truncation a
       if ((i + 1) % 200 === 0) { const now = performance.now(); slices.push(now - sliceStart); sliceStart = now; }
     }
     const elapsedMs = performance.now() - t0;
-    const early = Math.min(slices[0], slices[1]), late = Math.max(slices[3], slices[4]);
+    // Growth shows in BOTH late slices; one slow-disk moment shows in one (Windows CI: 263 208 209 229 777), so the
+    // lower of the two late slices is compared. A version that rescans all tasks per create still fails this.
+    const early = Math.min(slices[0], slices[1]), late = Math.min(slices[3], slices[4]);
     assert.ok(late <= early * 3 + 100, `creating tasks must not slow down as they pile up: per-200 ms ${slices.map((x) => x.toFixed(0)).join(' ')}`);
     assert.ok(elapsedMs < 20000, `Expected 1000-task creation well under 20s, took ${elapsedMs.toFixed(1)}ms`);
     const listed = m.listTasks();
