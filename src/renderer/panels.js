@@ -3179,9 +3179,52 @@ const Panels = (() => {
 
   // ---------- status bar ----------
   const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function renderQuietStatusStrip(v) {
+    const strip = $('#quietStatusStrip');
+    if (!strip) return;
+    if (!v) {
+      strip.hidden = true;
+      strip.dataset.state = 'hidden';
+      strip.textContent = '';
+      return;
+    }
+    const items = [];
+    let state = 'hidden';
+    const waitingCount = v.waiting?.size || 0;
+    const cost = Number(v.data?.usage?.cost) || 0;
+    if (v.lastError) {
+      state = 'problem';
+      const reason = typeof v.lastError === 'string' ? v.lastError : 'The last reply ended with an error';
+      items.push({ kind: 'problem', label: 'Problem: ', text: reason.slice(0, 120) });
+    }
+    if (waitingCount > 0) {
+      if (state === 'hidden') state = 'approval';
+      items.push({ kind: 'approval', text: `Approval needed (${waitingCount}) · Ctrl+Shift+Y` });
+    }
+    if (cost > 0) {
+      if (state === 'hidden') state = 'cost';
+      items.push({ kind: 'cost', label: 'Cost: ', text: `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}` });
+    }
+    strip.dataset.state = state;
+    if (!items.length) {
+      strip.hidden = true;
+      strip.textContent = '';
+      return;
+    }
+    strip.hidden = false;
+    strip.replaceChildren(...items.map((item) => {
+      const span = h('span', `qs-pill qs-${item.kind}`);
+      span.title = item.text;
+      if (item.label) span.appendChild(h('span', 'sr-only', item.label));
+      span.appendChild(document.createTextNode(item.text));
+      return span;
+    }));
+  }
+
   function renderStatus() {
     const sr = $('#statusRight');
     const v = currentView();
+    renderQuietStatusStrip(v);
     if (sr && window.DROPsUI?.StatusText) {
       if (!v) {
         if (sr.childElementCount) sr.innerHTML = '';

@@ -3079,7 +3079,10 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
     onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-err', ok: false, output: 'Process failed with exit 1' });
   }, project);
 
-  assert.equal(await win.locator('#quietStatusStrip').count(), 0, 'quietStatusStrip must be permanently removed');
+  const strip = win.locator('#quietStatusStrip');
+  assert.equal(await strip.getAttribute('data-state'), 'hidden');
+  assert.equal(await strip.isVisible(), false);
+
   const okCard = win.locator('.tool[data-name="read_file"]').last();
   const errCard = win.locator('.tool[data-name="shell"]').last();
   assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), true, 'ok tool card collapses');

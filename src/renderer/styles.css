@@ -688,6 +688,14 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 }
 .thread-wrap.following-chat { overflow-anchor: none; }
 .tw-body { overflow-anchor: none; }
+/* A small pill above the composer, not a full-width banner: neutral text, only the dot carries colour. */
+.quiet-status-strip { align-self: flex-start; display: inline-flex; align-items: center; gap: 14px; max-width: 100%; padding: 4px 12px; margin: 0 0 8px 6px; font-size: 12px; line-height: 18px; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--hairline-2); color: var(--text-2); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
+.quiet-status-strip[hidden] { display: none; }
+.quiet-status-strip .qs-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quiet-status-strip .qs-problem::before,
+.quiet-status-strip .qs-approval::before { content: ''; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--err, #ef4444); }
+.quiet-status-strip .qs-approval::before { background: var(--warn, #f59e0b); }
+.quiet-status-strip .qs-cost { color: var(--dim); font-variant-numeric: tabular-nums; }
 .thread {
   max-width: var(--thread-w);
   margin: 0 auto;
