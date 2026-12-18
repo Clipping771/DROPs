@@ -1,6 +1,7 @@
 // Discipline the harness enforces itself, so a small model cannot skip it (DROPs' goal: small models doing
 // excellent work through the architecture, not through hoping the model follows its prompt).
 //  1. Plan first: a request with several parts gets a todo_write plan before the first edit.
+//  1b. Plan follow-up: a step ticked with no work behind it, or deleted from the plan undone, is sent back.
 //  2. DROPs looks itself: after a web page, app or game changes, DROPs serves it (static) or runs its dev server
 //     (React, Vite, Next, ...), opens it in the browser and hands the model what a user would see (problems, visible text, a screenshot) before it may finish.
 'use strict';
@@ -53,6 +54,79 @@ function planGate(session, run, toolName) {
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '
     + '(each one a change you will make and then check; the last step: open the result and check it the way the user would), '
     + 'mark the first step in_progress, then make this edit again.';
+}
+
+// ---------- 1b. Plan follow-up: a ticked step must have been worked on ----------
+
+// Tool calls that do work (change files, run checks, use the app). Reading and planning do not count.
+const WORK_TOOLS = new Set([...PLAN_GATED, 'shell', 'powershell', 'start_process', 'browser', 'app', 'verify_build', 'check_requirement', 'computer']);
+const CHANGE_VERB = /\b(add|create|make|build|implement|write|update|edit|change|fix|refactor|style|redesign|rewrite|improve|replace|move|rename|remove|delete|wire|hook|connect|banao|bana|thik)\b/i;
+const FILE_IN_STEP = /(?:^|[\s`'"(])([\w@./-]*[\w-]\.(?:[cm]?[jt]sx?|css|scss|less|html?|vue|svelte|astro|py|rb|go|rs|java|kt|swift|php|json|ya?ml|toml|md|sql|sh|ps1))\b/gi;
+const isUserFollowUp = (t) => String(t?.id || '').startsWith('follow-up-');
+const words = (t) => new Set(String(t).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
+function similar(a, b) {
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return false;
+  let both = 0;
+  for (const w of A) if (B.has(w)) both++;
+  return both / Math.min(A.size, B.size) >= 0.6;
+}
+
+/** Counts a tool call that did real work, so a plan step ticked with none behind it can be told apart. */
+function noteWork(run, toolName, isError) {
+  if (run && !isError && WORK_TOOLS.has(toolName)) run.work = (run.work || 0) + 1;
+}
+
+/**
+ * Follows the model's own plan across todo_write calls: which steps it wrote, which it ticked, and which vanished
+ * from the list without being done (a model that cannot finish a step often just deletes it).
+ */
+function notePlan(run, before, after) {
+  if (!run || !Array.isArray(after)) return;
+  const items = after.filter((t) => t && !isUserFollowUp(t) && t.content);
+  if (!items.length && !run.plan) return;
+  // A plan first written with every step already done, after work was done, is a log of that work, not empty ticks.
+  run.plan ||= { steps: new Map(), startWork: run.work || 0, log: (run.work || 0) > 0 && items.every((t) => t.status === 'completed') };
+  const steps = run.plan.steps;
+  const keyOf = (t) => (t.id ? `id:${t.id}` : `c:${String(t.content).trim().toLowerCase()}`);
+  const present = new Set();
+  for (const t of items) {
+    let key = keyOf(t);
+    if (!steps.has(key)) {
+      // Reworded, not new: the same step under a new title keeps its history.
+      const was = [...steps.entries()].find(([k, v]) => !k.startsWith('id:') && !items.some((x) => keyOf(x) === k) && similar(v.content, t.content));
+      if (was) { steps.delete(was[0]); steps.set(key, was[1]); } else steps.set(key, { content: t.content, status: t.status });
+    }
+    const step = steps.get(key);
+    step.content = t.content;
+    step.status = t.status;
+    step.dropped = false;
+    present.add(key);
+  }
+  for (const [key, step] of steps) {
+    if (!present.has(key) && step.status !== 'completed' && step.status !== 'blocked') step.dropped = true;
+  }
+}
+
+/**
+ * What is wrong with the plan at the finish: steps ticked with no work done since the plan was written, steps
+ * that name a file to change that was never changed, and steps removed without being done or marked blocked.
+ */
+function planProblems(run) {
+  const out = { unbacked: [], dropped: [] };
+  if (!run?.plan) return out;
+  const noWork = !run.plan.log && (run.work || 0) === run.plan.startWork;
+  const changed = new Set([...(run.editedFiles || []), ...(run.createdFiles || [])].map((f) => path.basename(String(f)).toLowerCase()));
+  for (const step of run.plan.steps.values()) {
+    if (step.dropped) { out.dropped.push(step.content); continue; }
+    if (step.status !== 'completed') continue;
+    if (noWork) { out.unbacked.push(step.content); continue; }
+    if (!CHANGE_VERB.test(step.content)) continue;
+    const named = [...String(step.content).matchAll(FILE_IN_STEP)].map((m) => path.basename(m[1]).toLowerCase());
+    const missing = named.filter((f) => !changed.has(f));
+    if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
+  }
+  return out;
 }
 
 // ---------- 2. DROPs looks at the page itself ----------
@@ -267,4 +341,4 @@ function selfCheckMessage(look, goal, withImage) {
     + 'If it is right, say briefly what you saw. Do not claim anything this check did not show.';
 }
 
-module.exports = { needsPlan, planGate, PLAN_GATED, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
+module.exports = { needsPlan, planGate, PLAN_GATED, noteWork, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };

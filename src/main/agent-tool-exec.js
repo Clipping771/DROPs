@@ -181,6 +181,8 @@ function recordToolMetrics(run, name, elapsedMs, isError) {
   if (isError) run.toolMetrics.errors++;
   const tm = (run.toolMetrics.byTool[name] ||= { calls: 0, errors: 0, totalMs: 0 });
   tm.calls++; tm.totalMs += elapsedMs; if (isError) tm.errors++;
+  // Plan follow-up: work done, so a plan step ticked afterwards has something behind it.
+  discipline.noteWork(run, name, isError);
 }
 
 /** After a successful edit: the after-edit hook, project contracts and Never-Again regressions. */

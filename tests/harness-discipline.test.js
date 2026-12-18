@@ -236,3 +236,77 @@ test('a dev server the model already started is reused, not started twice', { ti
     assert.equal(agent.procs.get(p.id).running, true, 'the model\'s own server is left running');
   } finally { agent.dispose({ save: false }); }
 });
+
+test('plan follow-up: steps ticked with no work, naming an untouched file, or deleted undone are caught', () => {
+  const run = { editedFiles: new Set(), createdFiles: new Set() };
+  const plan = (todos) => { discipline.notePlan(run, [], todos); };
+  plan([{ content: 'Rewrite chess.js with a 3D board', status: 'pending' }, { content: 'Add lighting and shadows in scene.js', status: 'pending' },
+    { content: 'Add move animations', status: 'pending' }, { content: 'Check it in the browser', status: 'pending' }]);
+  // Ticked everything straight away, with nothing done.
+  plan([{ content: 'Rewrite chess.js with a 3D board', status: 'completed' }, { content: 'Add lighting and shadows in scene.js', status: 'completed' },
+    { content: 'Add move animations', status: 'completed' }, { content: 'Check it in the browser', status: 'completed' }]);
+  assert.equal(discipline.planProblems(run).unbacked.length, 4, 'no work at all since the plan: every tick is empty');
+
+  // Now it really edits chess.js (the real chess session), but still claims scene.js and drops a step.
+  discipline.noteWork(run, 'read_file', false);
+  assert.equal(discipline.planProblems(run).unbacked.length, 4, 'reading is not work');
+  discipline.noteWork(run, 'write_file', true);
+  assert.equal(discipline.planProblems(run).unbacked.length, 4, 'a failed edit is not work');
+  discipline.noteWork(run, 'write_file', false);
+  run.editedFiles.add('C:/proj/chess.js');
+  plan([{ content: 'Rewrite chess.js with a 3D board', status: 'completed' }, { content: 'Add lighting and shadows in scene.js', status: 'completed' },
+    { content: 'Check it in the browser', status: 'completed' }]);
+  const p = discipline.planProblems(run);
+  assert.deepEqual(p.unbacked, ['Add lighting and shadows in scene.js (scene.js was never changed)']);
+  assert.deepEqual(p.dropped, [], '"Add move animations" was completed before it vanished, so it is not dropped');
+});
+
+test('plan follow-up: a step removed undone is dropped; a reworded or blocked step is not', () => {
+  const run = { work: 0, editedFiles: new Set(), createdFiles: new Set() };
+  discipline.notePlan(run, [], [{ content: 'Build the login form', status: 'in_progress' }, { content: 'Add the export button to the dashboard', status: 'pending' },
+    { content: 'Write unit tests for the parser', status: 'pending' }, { id: 'follow-up-1', content: 'User follow-up', status: 'pending' }]);
+  discipline.noteWork(run, 'edit_file', false);
+  discipline.notePlan(run, [], [
+    { content: 'Build the login form', status: 'completed' },
+    { content: 'Add an export button to the dashboard page', status: 'pending' }, // reworded, same step
+    // "Write unit tests for the parser" silently removed
+  ]);
+  assert.deepEqual(discipline.planProblems(run).dropped, ['Write unit tests for the parser']);
+  assert.equal([...run.plan.steps.values()].some((s) => s.content === 'User follow-up'), false, 'the user\'s own follow-ups are not the model\'s plan');
+
+  discipline.notePlan(run, [], [{ content: 'Build the login form', status: 'completed' }, { content: 'Add an export button to the dashboard page', status: 'completed' },
+    { content: 'Write unit tests for the parser', status: 'blocked', blocker: 'no test runner in this project' }]);
+  assert.deepEqual(discipline.planProblems(run), { unbacked: [], dropped: [] }, 'marked blocked with a reason is honest, not dropped');
+});
+
+test('plan follow-up: the finish check sends back twice, then labels the reply instead of letting it pass', () => {
+  const { planFollowUpFindings, planFollowUpLabel } = require('../src/main/agent-completion');
+  const { agent } = session();
+  try {
+    const run = { editedFiles: new Set(), createdFiles: new Set() };
+    discipline.notePlan(run, [], [{ content: 'Add sound effects', status: 'completed' }]);
+    const t = { s: {}, run, opts: {} };
+    for (let i = 0; i < 2; i++) {
+      const f = [];
+      planFollowUpFindings(agent, t, f);
+      assert.match(f[0] || '', /\[DROPs plan check\][\s\S]*"Add sound effects"[\s\S]*Do not tell the user it is done/, `send back ${i + 1}`);
+    }
+    const f = [];
+    planFollowUpFindings(agent, t, f);
+    assert.equal(f.length, 0, 'never more than twice: the run is not stalled');
+    const message = { content: [{ type: 'text', text: 'Added sound effects.' }] };
+    planFollowUpLabel(agent, t, message);
+    assert.match(message.content[1].text, /\*\*DROPs:\*\* these plan steps were not done: "Add sound effects"/);
+    planFollowUpLabel(agent, t, message);
+    assert.equal(message.content.length, 2, 'labeled once');
+  } finally { agent.dispose({ save: false }); }
+});
+
+test('plan follow-up: a plan written after the work, as a log of it, is not an empty tick', () => {
+  const run = { editedFiles: new Set(['C:/p/app.js']), createdFiles: new Set() };
+  discipline.noteWork(run, 'edit_file', false);
+  discipline.notePlan(run, [], [{ content: 'Fix the crash in app.js', status: 'completed' }, { content: 'Run the tests', status: 'completed' }]);
+  assert.deepEqual(discipline.planProblems(run), { unbacked: [], dropped: [] });
+  discipline.notePlan(run, [], [{ content: 'Fix the crash in app.js', status: 'completed' }, { content: 'Run the tests', status: 'completed' }, { content: 'Style header.css', status: 'completed' }]);
+  assert.deepEqual(discipline.planProblems(run).unbacked, ['Style header.css (header.css was never changed)'], 'a named file still has to have changed');
+});
