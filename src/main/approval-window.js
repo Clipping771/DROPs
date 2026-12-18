@@ -52,6 +52,21 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
    * @param {{ title?: string, message: string, detail?: string, buttons: string[] }} options
    * @returns {Promise<{ response: number }>}
    */
+  // Runs in the approval page (from the main process): waits until the page has filled in its text and its
+  // fonts are loaded, then returns the card's height with nothing cut off or scrolled.
+  const MEASURE = `new Promise((resolve) => {
+    const go = () => document.fonts.ready.then(() => {
+      const card = document.querySelector('.card');
+      card.style.height = 'auto';
+      const h = card.getBoundingClientRect().height + 2;
+      card.style.height = '';
+      resolve(h);
+    });
+    if (document.body.classList.contains('ready')) go();
+    else new MutationObserver((_, o) => { if (document.body.classList.contains('ready')) { o.disconnect(); go(); } })
+      .observe(document.body, { attributes: true });
+  })`;
+
   function show(owner, options) {
     const dark = (() => {
       const t = getTheme();
@@ -101,9 +116,16 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
       });
       win.on('closed', () => finish(0));
       win.webContents.on('render-process-gone', () => finish(0));
-      win.once('ready-to-show', () => {
+      win.once('ready-to-show', async () => {
+        // The estimate above is only a start: fonts differ by platform (macOS text runs wider), so measure the
+        // filled card once its text and fonts are in and fit the window to it before showing it.
+        const natural = await Promise.race([
+          win.webContents.executeJavaScript(MEASURE, false).catch(() => 0),
+          new Promise((r) => setTimeout(() => r(0), 1500)),
+        ]);
         const entry = open.get(id);
         if (!entry || win.isDestroyed()) return;
+        if (natural > 0) win.setContentSize(480, Math.min(560, Math.max(150, Math.ceil(natural))));
         entry.shownAt = Date.now();
         win.show();
         win.focus();
