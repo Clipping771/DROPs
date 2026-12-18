@@ -14,14 +14,22 @@ test('TaskManager: 1000 tasks complete fast without 200-entry index truncation a
   try {
     const { TaskManager, STATUS } = require('../src/main/tasks');
     const m = new TaskManager({ getAgent: () => null, sendEvent: () => {} });
+    // "Fast" means creating a task does not get slower as tasks pile up (no index rewrite per task, no scan of all
+    // tasks): the last 200 take about as long as the first 200. That holds on any disk; a fixed 3.5s limit failed
+    // on slow Windows CI disks (4.4s) while creation was linear. A loose total limit still catches a disaster.
     const t0 = performance.now();
     const ids = [];
+    const slices = [];
+    let sliceStart = t0;
     for (let i = 0; i < 1000; i++) {
       const task = m.createTask({ session_id: `s${i % 5}`, workspace_id: dir, prompt: `Task #${i}` });
       ids.push(task.task_id);
+      if ((i + 1) % 200 === 0) { const now = performance.now(); slices.push(now - sliceStart); sliceStart = now; }
     }
     const elapsedMs = performance.now() - t0;
-    assert.ok(elapsedMs < 3500, `Expected 1000-task creation well under 3.5s, took ${elapsedMs.toFixed(1)}ms`);
+    const early = Math.min(slices[0], slices[1]), late = Math.max(slices[3], slices[4]);
+    assert.ok(late <= early * 3 + 100, `creating tasks must not slow down as they pile up: per-200 ms ${slices.map((x) => x.toFixed(0)).join(' ')}`);
+    assert.ok(elapsedMs < 20000, `Expected 1000-task creation well under 20s, took ${elapsedMs.toFixed(1)}ms`);
     const listed = m.listTasks();
     assert.equal(listed.length, 1000, 'all 1000 tasks must remain indexed (no 200-entry truncation)');
     assert.equal(m.getTask(ids[0]).title, 'Task #0');

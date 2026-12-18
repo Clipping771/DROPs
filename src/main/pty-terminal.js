@@ -182,6 +182,11 @@ class PtyTerminalManager {
         if (ptyProc._agent) {
           ptyProc._agent._outSocket?.on?.('error', () => {});
           ptyProc._agent._inSocket?.on?.('error', () => {});
+          // ConPTY output runs through a worker thread that pipes it to a socket. When the terminal stops or
+          // restarts, that pipe can be written after its far end closed: the worker throws EPIPE ("socket has
+          // been ended by the other party"), and a worker error with no listener is an uncaught exception in
+          // the main process. The terminal is going away at that point, so the error is expected and harmless.
+          ptyProc._agent._conoutSocketWorker?._worker?.on?.('error', () => {});
           if (typeof ptyProc._agent._getConsoleProcessList === 'function') {
             ptyProc._agent._getConsoleProcessList = () => Promise.resolve([ptyProc.pid]);
           }
