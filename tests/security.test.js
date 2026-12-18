@@ -182,6 +182,32 @@ test('credential files cannot enter model reads, automatic commits, or rewind sn
   });
 });
 
+// Git keeps file times in seconds on Linux and macOS: an edit in the same second as the commit, with the same size, is
+// only noticed through the index's own time. The snapshot's copy of the index lost it, and a rewind would have
+// brought back the old content. (Git for Windows also compares finer times, so there this passes either way.)
+test('a rewind snapshot sees a same-size edit made in the same second as the commit', async (t) => {
+  const git = require('../src/main/git');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-same-second-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const nextSecond = () => new Promise((resolve) => setTimeout(resolve, 1020 - (Date.now() % 1000)));
+  await git.git(dir, ['init', '-q']);
+  const file = path.join(dir, 'app.js');
+  const second = () => Math.floor(fs.statSync(file).mtimeMs / 1000);
+  let same = false;
+  for (let attempt = 0; attempt < 5 && !same; attempt++) {
+    await nextSecond();
+    fs.writeFileSync(file, 'original\n');
+    const before = second();
+    await git.git(dir, ['add', '-A']);
+    fs.writeFileSync(file, 'modified\n');
+    same = second() === before;
+  }
+  assert.ok(same, 'the edit landed in the same second');
+  await nextSecond();
+  const tree = await git.snapshot(dir);
+  assert.match(await git.git(dir, ['show', `${tree}:app.js`]), /modified/);
+});
+
 test('fetch_url: the address is checked again when connecting (no DNS rebinding between check and connect)', async (t) => {
   const dns = require('node:dns').promises;
   const { guardedLookup } = require('../src/main/tools');
