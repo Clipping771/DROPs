@@ -1086,7 +1086,7 @@ const Panels = (() => {
             if (p.filesChanged?.length) card.append(h('div', 'muted', `Files: ${p.filesChanged.join(', ')}`));
             if (p.patch) {
               const pre = h('pre', '');
-              pre.style.cssText = 'max-height:150px;overflow:auto;font-size:11.5px;padding:8px;border-radius:6px;background:var(--bg)';
+              pre.style.cssText = 'max-height:150px;overflow:auto;font-size:12px;padding:8px;border-radius:6px;background:var(--bg)';
               pre.textContent = p.patch;
               card.append(pre);
             }
@@ -1356,7 +1356,7 @@ const Panels = (() => {
     }
     if (!count) {
       const note = h('div', 'muted', 'No changes yet — edit or create a file to commit.');
-      note.style.cssText = 'font-size:11.5px;margin-top:6px;';
+      note.style.cssText = 'font-size:12px;margin-top:6px;';
       top.appendChild(note);
     }
     box.appendChild(top);

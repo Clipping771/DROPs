@@ -596,6 +596,7 @@ function paintResponse(v, el, text, final = false) {
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
         revealTurnTail(v);
+        if (v.id === S.current) renderMissionBar(v);
         autoScroll(v);
       },
     });
@@ -837,12 +838,14 @@ function renderMissionBar(v) {
     ['code', 'Code', sig.hasCode],
     ['run', 'Run', sig.hasRun],
     ['verify', 'Verify', sig.hasVerify],
-    ['done', sig.failed ? 'Stopped' : 'Done', !v.busy && !sig.failed && v.data.messages.length > 0],
+    ['done', sig.failed ? 'Stopped' : 'Done', !v.busy && !sig.failed && v.data.messages.length > 0 && !v.el?.querySelector('.md.is-streaming:not(.inline-reply .md)')],
   ];
   const phaseMap = { plan: 'Planning', code: 'Editing', run: 'Running', verify: 'Verifying', done: 'Finishing' };
+  // The answer may still be typing out after the run ends: say "Writing" until it has, never "Done" early.
+  const typing = !v.busy && !sig.failed && !!v.el?.querySelector('.md.is-streaming:not(.inline-reply .md)');
   const phaseKey = v.busy ? (sig.curStage || 'plan') : 'done';
-  const stCls = v.busy ? 'active' : sig.failed ? 'err' : 'done';
-  const lblText = v.busy ? (phaseMap[phaseKey] || 'Working') : (sig.failed ? 'Stopped' : 'Done');
+  const stCls = v.busy || typing ? 'active' : sig.failed ? 'err' : 'done';
+  const lblText = v.busy ? (phaseMap[phaseKey] || 'Working') : typing ? 'Writing' : (sig.failed ? 'Stopped' : 'Done');
   let totalA = 0;
   let totalD = 0;
   for (const f of sig.chKeys) {
@@ -3119,7 +3122,7 @@ async function openSplitPicker() {
   for (const s of others) {
     const live = S.views.get(s.id)?.data;
     const b = h('button', 'btn ghost split-item');
-    b.innerHTML = `<span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="muted" style="font-size:11.5px"></span>`;
+    b.innerHTML = `<span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="muted" style="font-size:12px"></span>`;
     $('.grow', b).textContent = live?.title || s.title || 'Untitled session';
     $('.muted', b).textContent = timeAgo(live?.updated || s.updated);
     b.onclick = async () => { close(); if (!S.views.get(s.id)) { const data = await api.loadSession(s.id); if (data) makeView(data); } setSplit(s.id); };

@@ -1353,6 +1353,27 @@ test('in a narrow window (sidebar and Settings menu hidden), Escape still closes
   } finally { await fitDesktop(); }
 });
 
+test('at 800x600 with the right panel open, the chat stays readable above it and both fit the window', async () => {
+  const size = (width, height) => app.evaluate(({ BrowserWindow }, s) => { const b = BrowserWindow.getAllWindows()[0]; b.webContents.disableDeviceEmulation(); b.webContents.setZoomFactor(1); b.setMinimumSize(300, 300); b.setBounds({ x: 0, y: 0, ...s }); }, { width, height });
+  try {
+    // A session that has messages, with the right panel showing.
+    assert.ok(await win.evaluate(() => document.body.classList.contains('is-home') === false && !!document.querySelector('.stage-panel')), 'an open session from the earlier tests');
+    await win.evaluate(() => { document.body.classList.remove('stage-hidden'); });
+    await size(800, 600);
+    await win.waitForFunction(() => innerWidth <= 820 && innerHeight <= 620);
+    await win.waitForTimeout(400);
+    const m = await win.evaluate(() => {
+      const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const chat = r('.chat'), stage = r('.stage-panel'), wrap = r('#threadWrap');
+      return { vw: innerWidth, vh: innerHeight, chat: { top: chat.top, bottom: chat.bottom, w: chat.width }, stage: { top: stage.top, bottom: stage.bottom, h: stage.height }, threadH: wrap.height };
+    });
+    assert.ok(m.chat.bottom <= m.stage.top + 1, `chat sits above the panel, not under it: ${JSON.stringify(m)}`);
+    assert.ok(m.stage.bottom <= m.vh, `the panel fits the window: ${JSON.stringify(m)}`);
+    assert.ok(m.chat.w >= m.vw - 40, `the chat uses the full width once stacked: ${JSON.stringify(m)}`);
+    assert.ok(m.threadH >= 120, `messages get real room, not a sliver (was ~0 before): ${JSON.stringify(m)}`);
+  } finally { await fitDesktop(); }
+});
+
 test('in-session mid-run reply: sending a message mid-run stays in the same session, answers immediately, and lets the running task finish', async () => {
   const http = require('node:http');
   let releaseMain;
