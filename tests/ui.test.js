@@ -165,8 +165,17 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   try {
     assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'pressing the divider keeps the resize cursor');
     for (const delta of [1, 48, -24]) {
-      await win.mouse.move(x + delta, y);
-      await win.waitForFunction(([width, t]) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= t, [chatWidth + delta, tol]);
+      // macOS can drop a lone synthetic pointer move during a drag: send it again (same position) before judging,
+      // and if the chat still has not followed, say what it measured instead of a bare timeout.
+      let followed = false;
+      for (let attempt = 0; attempt < 3 && !followed; attempt++) {
+        await win.mouse.move(x + delta, y, { steps: attempt + 1 });
+        followed = await win.waitForFunction(([width, t]) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= t, [chatWidth + delta, tol], { timeout: 4000 }).then(() => true, () => false);
+      }
+      if (!followed) {
+        const got = await win.evaluate(() => ({ chat: document.querySelector('.chat').getBoundingClientRect().width, resizing: document.body.classList.contains('is-resizing-stage'), w: innerWidth }));
+        assert.fail(`the chat did not follow a ${delta}px drag: wanted ${chatWidth + delta}±${tol.toFixed(2)}, got ${JSON.stringify(got)} (zoom ${zoom})`);
+      }
       const after = await divider.boundingBox();
       near(after.x - start.x, delta, `handle follows a ${delta}px drag`);
       assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor);
