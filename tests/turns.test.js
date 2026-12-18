@@ -461,6 +461,43 @@ test('Phase 3: single-agent default, 30 tools with full descriptions, cached pre
   } finally { agent.dispose(); }
 });
 
+test('A small local model gets the same rules in fewer words, and only about tools it has', () => {
+  const { agent } = session();
+  try {
+    const small = 'ollama:qwen3:4b';
+    const big = 'claude-opus-5-5';
+    const names = new Set(agent.toolDefs(small).map((d) => d.name));
+    const sys = agent.stableSystemPrompt(small);
+    // No note about a tool the model was not given: on a 4B model it only distracts.
+    for (const tool of ['computer', 'web_search', 'fetch_url', 'install_bit', 'wrap_up', 'impact']) {
+      assert.equal(names.has(tool), false, `${tool} is not offered to a small model`);
+      assert.equal(sys.includes('`' + tool + '`'), false, `the small-model prompt does not mention ${tool}`);
+    }
+    // The rules themselves stay.
+    for (const rule of [/Before — <screen>/, /After — <screen>/, /\[User steering\]/, /still broken, earlier passes do not count/,
+      /Never say you are tired/, /todo_write/, /Never ask for, read or type a token/, /Search only inside the project/,
+      /Never claim checks pass unless you ran them/, /MCP server/]) {
+      assert.match(sys, rule);
+    }
+    const bigSys = agent.stableSystemPrompt(big);
+    assert.match(bigSys, /Tier 4: Use `computer`/, 'a large model keeps the full connector tiers');
+    assert.ok(sys.length < bigSys.length - 2000, `small prompt ${sys.length} chars vs large ${bigSys.length}`);
+  } finally { agent.dispose(); }
+});
+
+test('A small model gets its most relevant lessons, within a smaller budget', () => {
+  const lessons = require('../src/main/lessons');
+  for (const t of ['Run the type-checker after changing shared types, before finishing.', 'Read a file again after an edit fails because it changed.',
+    'Start servers with start_process, never with a blocking shell command.', 'Check the page in the browser after changing its layout.']) lessons.add(t, 'user');
+  const before = lessons.selectForPrompt({ projectDir: process.cwd(), query: 'x' });
+  const small = lessons.selectForPrompt({ projectDir: process.cwd(), query: 'x', budget: 200 });
+  assert.ok(before.length >= 4 && small.length >= 1 && small.length < before.length, `${small.length} of ${before.length}`);
+  const len = small.reduce((n, l) => n + l.text.length + 2, 0);
+  assert.ok(len <= 200 + 40, `budget respected, got ${len}`);
+  // The ones kept are the top of the same ranking.
+  assert.deepEqual(small.map((l) => l.id), before.slice(0, small.length).map((l) => l.id));
+});
+
 test('Phase 3: prompt cache prefix stays byte-identical across turns and anthropicTurn marks only stableSystem cacheable', async () => {
   const { agent, data } = session();
   try {
