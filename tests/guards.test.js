@@ -224,6 +224,81 @@ test('a model that keeps claiming "done and verified" past every send-back still
   } finally { t.agent.dispose(); }
 });
 
+// Every guard sends the model back once or twice, then gives up. What it still finds must be in the reply.
+const lastReply = (t) => JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
+
+test('give-up label: "fixed" for a reported bug with no edit is labeled after the bug-fix guard gives up (the live case)', async () => {
+  const t = scriptedAgent([{ text: 'I fixed the header.' }, { text: 'The header is fixed and ready now.' }]);
+  try {
+    await t.agent.send('the header is still broken, fix it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(t.notices.some((n) => /Bug-fix guard/.test(n)), 'sent back once');
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the reported bug: no file was changed, so the fix described above was not made/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: "cannot verify" after an edit is labeled as not checked', async () => {
+  const t = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { text: 'Done.' },
+    { text: 'I cannot verify this in the current environment.' },
+  ]);
+  try {
+    await t.agent.send('change a to 2', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*no test, build or type-check passed after the last change \(a\.js\)/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: a failing check called "pre-existing" is labeled, not passed', async () => {
+  const t = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: 'module.exports = 1;', new_string: "module.exports = 'one';" } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { text: 'Done.' },
+    { text: 'That test failure is pre-existing and unrelated to my change.' },
+  ]);
+  try {
+    await t.agent.send('make a a string', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the last check failed and was not passed again/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: a runtime bug checked only by a build is labeled; an honest verified run gets no label', async () => {
+  const bug = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    // A build verifies that it compiles, not the behaviour the user said is broken.
+    { tool: 'powershell', input: { command: 'npm run build' } },
+    { text: 'Fixed.' },
+    { text: 'Fixed, it compiles.' },
+  ]);
+  fs.writeFileSync(path.join(bug.dir, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node --test', build: 'node --check a.js' } }));
+  try {
+    await bug.agent.send('the counter is broken, fix it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(bug), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the reported behaviour was not tested/);
+  } finally { bug.agent.dispose(); }
+
+  const honest = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { text: 'Changed a to 2; npm test passes.' },
+  ]);
+  try {
+    await honest.agent.send('change a to 2', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.doesNotMatch(lastReply(honest), /DROPs:\*\*/, 'nothing open, nothing labeled');
+  } finally { honest.agent.dispose(); }
+});
+
+test('give-up findings: pages never opened are listed only where the UI check is on; guards that never fired say nothing', () => {
+  const { givenUpFindings } = require('../src/main/agent-completion');
+  const on = { uiCheckOn: () => true }, off = { uiCheckOn: () => false };
+  const run = { uiDirty: true, uiNudges: 2, editedFiles: new Set() };
+  assert.deepEqual(givenUpFindings(on, { s: {}, run }, 'Done.'), ['the changed pages were never opened in a browser']);
+  assert.deepEqual(givenUpFindings(off, { s: {}, run }, 'Done.'), [], 'the UI check is off in this mode: it never asked, so it does not label');
+  assert.deepEqual(givenUpFindings(on, { s: {}, run: { edited: true, verifiedAfterEdit: false, editedFiles: new Set(['x.js']) } }, 'Done.'), [], 'the verification guard never fired (e.g. turned off): no label');
+});
+
 test('agent: one guard nudge includes missing verification and unfinished tasks', async () => {
   const t = scriptedAgent([
     { tool: 'todo_write', input: { todos: [{ content: 'Check the change', status: 'in_progress' }] } },

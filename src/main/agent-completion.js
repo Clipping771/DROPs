@@ -116,6 +116,7 @@ async function verificationFindings(session, t, replyText, findings) {
       || CANNOT.test(replyText);
     const repeated = run.nudges >= 1 && run.lastNudgeReply && replyText.trim().toLowerCase() === run.lastNudgeReply;
     if (!(run.nudges >= 1 && (impossible || repeated))) {
+      run.verifyNudges = (run.verifyNudges || 0) + 1;
       findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
       session.emit('notice', { message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
@@ -137,6 +138,8 @@ async function verificationFindings(session, t, replyText, findings) {
   }
 }
 
+const CLAIMS_FIXED = /\b(fixed|perfect|already|thik|ready|resolved|verified)\b/i;
+
 /** Guards about the final answer: admitted unfinished work, refusals, repetition, unfixed reported bugs. */
 function answerFindings(session, t, replyText, findings) {
   const { run } = t;
@@ -157,7 +160,7 @@ function answerFindings(session, t, replyText, findings) {
     run.repeatNudges = (run.repeatNudges || 0) + 1;
     findings.push('[DROPs anti-repetition guard] Your reply repeats your previous response without resolving the user\'s complaint. Do not repeat old build hashes or QA counts. Investigate what was missed (e.g. another controller, mode, or file) and fix it.');
     session.emit('notice', { message: 'Anti-repetition guard: reply repeated the previous turn; sending the agent back to investigate.' });
-  } else if (run.userReportedBug && !run.edited && (run.bugNudges || 0) < 1 && /\b(fixed|perfect|already|thik|ready|resolved|verified)\b/i.test(replyText)) {
+  } else if (run.userReportedBug && !run.edited && (run.bugNudges || 0) < 1 && CLAIMS_FIXED.test(replyText)) {
     run.bugNudges = (run.bugNudges || 0) + 1;
     findings.push('[DROPs bug-fix guard] The user reported this is still broken, and you made no edits this turn. Do not claim it is already fixed — inspect all related code paths (including secondary modes/controllers) and fix the root cause.');
     session.emit('notice', { message: 'Bug-fix guard: no edits were made for a reported bug; sending the agent back to inspect and fix.' });
@@ -432,6 +435,46 @@ async function crossModelGate(session, t, replyText) {
   return applyGateVerdict(session, t, sel, verdict, replyText);
 }
 
+/**
+ * What every guard still finds when the answer stands. Each guard sends the model back only once or twice; when it
+ * gives up, its finding must not vanish: it is written into the reply, so a false "done" never passes silently.
+ * Only guards that already sent the model back are listed (the ones that are off or did not apply say nothing).
+ */
+function givenUpFindings(session, t, replyText) {
+  const { s, run } = t;
+  const out = [];
+  if (run.userReportedBug && !run.edited && run.bugNudges && CLAIMS_FIXED.test(replyText)) {
+    out.push('the reported bug: no file was changed, so the fix described above was not made');
+  }
+  if (run.edited && run.lastVerify === 'fail' && run.failNudged) {
+    out.push('the last check failed and was not passed again after a fix (any claim that it was already failing was not proven)');
+  } else if (run.edited && !run.verifiedAfterEdit && run.verifyNudges) {
+    out.push(`no test, build or type-check passed after the last change (${[...run.editedFiles].slice(0, 3).map((f) => require('node:path').basename(String(f))).join(', ')}): it was not checked`);
+  }
+  if (run.userReportedBug && run.edited && run.verifiedAfterEdit && !run.ranBehaviorCheck && run.behaviorNudges) {
+    out.push('the reported behaviour was not tested: only a build or compile check ran');
+  }
+  if (run.uiDirty && run.uiNudges && session.uiCheckOn?.(s)) {
+    out.push('the changed pages were never opened in a browser');
+  }
+  return out;
+}
+
+/** Writes what the guards still find into the reply (once per run), and says it on screen too. */
+function givenUpLabel(session, t, message, replyText) {
+  const { run } = t;
+  if (run.givenUpLabeled || !Array.isArray(message?.content)) return;
+  const open = givenUpFindings(session, t, replyText);
+  if (!open.length) return;
+  run.givenUpLabeled = true;
+  // The refused-edit label already says nothing changed: do not say it twice.
+  const list = run.noChangeLabeled ? open.filter((x) => !/no file was changed/.test(x)) : open;
+  if (!list.length) return;
+  if (list.some((x) => /no file was changed/.test(x))) run.noChangeLabeled = true;
+  message.content.push({ type: 'text', text: `\n\n> **DROPs:** not done or not checked:\n${list.map((x) => `> - ${x}`).join('\n')}\n> Treat the claims above with care.` });
+  session.emit('notice', { message: `The reply stands, but ${list.length} thing(s) were not done or not checked: ${list[0].slice(0, 90)}${list.length > 1 ? '…' : ''}` });
+}
+
 const MAX_NUDGES = 8;
 
 /** Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled. */
@@ -503,6 +546,7 @@ async function verifyCompletion(session, t, message) {
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);
+    givenUpLabel(session, t, message, replyText);
     return null;
   }
   run.nudges++;
@@ -514,4 +558,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, MAX_NUDGES };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, MAX_NUDGES };
