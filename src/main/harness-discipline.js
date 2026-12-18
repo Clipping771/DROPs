@@ -17,6 +17,9 @@ const BIG_BN = ['গেম', 'অ্যাপ', 'এপ', 'ওয়েবসা
 const IMPROVE = /\b(improve|better|upgrade|polish|redesign|rewrite|overhaul|advanced|unnoto|unnot|sundor|valo kor|better kor|smart)\b/i;
 const IMPROVE_BN = ['উন্নত', 'সুন্দর', 'ভালো কর', 'বানাও', 'তৈরি'];
 const MISSING = /\b(nai|missing|lacks?|no)\b/i;
+const MAKE = /\b(make|build|create|develop|design|banao|bana|toiri|quality)\b/i;
+// "make the shop page" is one change; "make a chess game" has many parts. Only the latter needs a plan from "make".
+const MANY_PARTS = /\b(game|games|app|apps|website|dashboard|system|3d|aaa|engine|editor|clone|portal)\b/i;
 
 /** Whether a request has several parts, so the agent must write a plan before its first edit. */
 function needsPlan(text) {
@@ -29,6 +32,7 @@ function needsPlan(text) {
   const big = BIG.test(t) || BIG_BN.some((w) => t.includes(w));
   const improve = IMPROVE.test(t) || IMPROVE_BN.some((w) => t.includes(w));
   if (big && (category === 'feature' || improve || MISSING.test(t))) return true;
+  if (MAKE.test(t) && (MANY_PARTS.test(t) || BIG_BN.some((w) => t.includes(w)))) return true;
   const parts = (t.match(/\b(and|also|then|plus|ar|abar|tarpor)\b|,/gi) || []).length;
   return category === 'feature' && parts >= 3;
 }
@@ -41,8 +45,9 @@ function planGate(session, run, toolName) {
   const steps = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-'));
   const plannedNow = (session.data.todosUpdatedAt || 0) >= (run.startedAt || 0) && steps.length >= 2;
   const planOpen = steps.some((x) => x.status === 'pending' || x.status === 'in_progress');
-  // At most two refusals: a model that cannot plan still gets to work rather than stall.
-  if (plannedNow || planOpen || (run.planBlocks || 0) >= 2) return null;
+  // One refusal is the reminder. A model that insists still gets to work (and is checked when it finishes):
+  // refusing the same call again would trip the loop guard and end the run with nothing done.
+  if (plannedNow || planOpen || (run.planBlocks || 0) >= 1) return null;
   run.planBlocks = (run.planBlocks || 0) + 1;
   session.emit?.('notice', { message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '

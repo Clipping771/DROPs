@@ -239,6 +239,32 @@ async function selfCheckFindings(session, t, findings, images) {
   session.emit('notice', { message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
 }
 
+/**
+ * The plan gate refused the agent's edit and it is finishing anyway: nothing it describes was written. Without
+ * this, a refused edit left the run "unedited", so no other check fired and a false "done" went straight through.
+ */
+function refusedEditFindings(session, t, findings, message) {
+  const { run } = t;
+  if (!(run.planBlocks || run.editRefused) || run.edited) return;
+  if ((run.refusedEditNudges || 0) >= 2) {
+    // The model still claims the work without having written anything: tell the user plainly, in the reply.
+    if (!run.noChangeLabeled && Array.isArray(message?.content)) {
+      run.noChangeLabeled = true;
+      message.content.push({ type: 'text', text: '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.' });
+      // The reply has already streamed to the screen: say it there too.
+      session.emit('notice', { message: 'No file was changed in this reply: the edit was never made, so the work it describes is not done.' });
+    }
+    return;
+  }
+  run.refusedEditNudges = (run.refusedEditNudges || 0) + 1;
+  findings.push(run.planBlocks
+    ? '[DROPs plan first] Your edit was refused because there is no plan yet, so no file has changed: nothing you described '
+      + 'was done. Call `todo_write` with the steps, then make the change and check it. Do not tell the user it is done.'
+    : '[DROPs no change made] Your edit was refused (see the tool error), so no file has changed: nothing you described was done. '
+      + 'Fix what the error says (for example read the file first), make the change, and check it. Do not tell the user it is done.');
+  session.emit('notice', { message: 'The agent tried to finish although its edit was refused and nothing changed; sending it back.' });
+}
+
 /** Whether the completion audit / cross-model gate should review this final answer. */
 function auditEligibility(session, t, msg) {
   const { s, run, signal } = t;
@@ -380,6 +406,7 @@ async function verifyCompletion(session, t, message) {
   await verificationFindings(session, t, replyText, findings);
   answerFindings(session, t, replyText, findings);
   evidenceFindings(session, t, findings);
+  refusedEditFindings(session, t, findings, message);
   const images = [];
   await selfCheckFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
@@ -393,7 +420,15 @@ async function verifyCompletion(session, t, message) {
     if (gate.stop) return 'break';
     if (gate.msg) msg = gate.msg;
   }
-  if (!msg) return null;
+  if (!msg) {
+    // Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled.
+    if (run.uiIssue && !run.uiIssueLabeled && Array.isArray(message?.content)) {
+      run.uiIssueLabeled = true;
+      message.content.push({ type: 'text', text: `\n\n> **DROPs:** the page still shows a problem the agent did not fix: ${run.uiIssue}. The work described above is not finished.` });
+      session.emit('notice', { message: `The page still shows an unfixed problem (${run.uiIssue.slice(0, 100)}): the reply's claim is not true yet.` });
+    }
+    return null;
+  }
   run.nudges++;
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
@@ -402,4 +437,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings };

@@ -385,7 +385,12 @@ function runPreparedTool(session, call) {
     const planFirst = discipline.planGate(session, call.run, u.name);
     if (planFirst) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || '' }); return fail(planFirst); }
     let prep;
-    try { prep = await tools.prepare(ctx, u.name, u.input); } catch (e) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || u.input?.to || '' }); return fail(e.message); }
+    try { prep = await tools.prepare(ctx, u.name, u.input); } catch (e) {
+      // A refused edit ("read it first", a bad old_string…) changed nothing: remembered so a later "done" is checked.
+      if (discipline.PLAN_GATED.has(u.name) && call.run) call.run.editRefused = true;
+      session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || u.input?.to || '' });
+      return fail(e.message);
+    }
     meta.summary = prep.summary;
     if (prep.preview) meta.diff = prep.preview;
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: prep.summary, diff: prep.preview });

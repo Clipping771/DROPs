@@ -31,9 +31,11 @@ test('multi-part requests need a plan; small edits, questions and "start it" do 
     'build a dashboard with login, charts and export',
     '1. add a header\n2. add a footer\n3. dark mode',
     'একটা দাবা গেম বানাও',
+    'make the 3D chess game AAA quality',
   ]) assert.equal(discipline.needsPlan(ask), true, ask);
   for (const ask of [
     'start the game',
+    'make the shop page',
     'what does chess.js do?',
     'fix the typo in README',
     'rename foo to bar in utils.js',
@@ -62,11 +64,10 @@ test('the first edit of a multi-part request is refused until a todo_write plan 
   } finally { agent.dispose({ save: false }); }
 });
 
-test('a model that cannot plan is refused at most twice, then allowed to work', () => {
+test('a model that insists without a plan is refused once, then allowed to work (never stalled)', () => {
   const { agent } = session();
   try {
     const run = { planRequired: true, startedAt: Date.now(), edited: false };
-    assert.ok(discipline.planGate(agent, run, 'edit_file'));
     assert.ok(discipline.planGate(agent, run, 'edit_file'));
     assert.equal(discipline.planGate(agent, run, 'edit_file'), null);
   } finally { agent.dispose({ save: false }); }
