@@ -1050,7 +1050,7 @@ handle('settings:set', async (patch) => {
   if (patch.customBaseUrl !== undefined) modelCatalogs.delete('custom');
   if (patch.lmstudioUrl !== undefined || patch.lmstudioEnabled !== undefined) modelCatalogs.delete('lmstudio');
   if (patch.theme !== undefined) applyTheme(patch.theme);
-  if (patch.mcpServers !== undefined || patch.allowProjectMcp !== undefined) syncMcp().catch(() => {});
+  if (patch.mcpServers !== undefined || patch.allowProjectMcp !== undefined) syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers'));
   return s;
 });
 handle('ollama:test', async () => {
@@ -1321,7 +1321,7 @@ handle('project:use', (p) => {
   if (!p || typeof p !== 'string' || !fs.existsSync(p) || !isKnownProject(p)) return null;
   try { if (!fs.statSync(p).isDirectory()) return null; } catch { return null; }
   store.addRecentProject(p);
-  if (p !== currentProject) { currentProject = p; startBitWatch(p); if (store.getSettings().allowProjectMcp) syncMcp().catch(() => {}); }
+  if (p !== currentProject) { currentProject = p; startBitWatch(p); if (store.getSettings().allowProjectMcp) syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers')); }
   return p;
 });
 
@@ -1387,7 +1387,7 @@ handle('project:trash', async (selectedRoot) => {
       throw error;
     } finally { trashingProject = null; }
     try { store.pruneMissingProjects(); } catch { /* the regular project list refresh will retry */ }
-    syncMcp().catch(() => {});
+    syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers'));
     return { ok: true, permanent };
   } catch (error) { return { error: error.message }; }
 });
@@ -2082,7 +2082,7 @@ app.whenReady().then(async () => {
   if (startHidden && keepInBackground()) ensureTray();
 });
 app.on('window-all-closed', () => { app.quit(); });
-app.whenReady().then(() => syncMcp().catch(() => {}));
+app.whenReady().then(() => syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers at start')));
 app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
@@ -2092,7 +2092,7 @@ app.whenReady().then(() => {
     try {
       if (!currentProject || quitting) return;
       if ([...agents.values()].some((a) => a.busy)) return;
-      require('./dream').runConfiguredCycle(currentProject, { dueOnly: true }).catch(() => {});
+      require('./dream').runConfiguredCycle(currentProject, { dueOnly: true }).catch(require('./logger').quiet('dream', 'scheduled dream cycle'));
     } catch { /* best-effort */ }
   }, 30 * 60_000);
   dreamTimer.unref?.();

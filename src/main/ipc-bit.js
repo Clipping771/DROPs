@@ -531,7 +531,7 @@ function createBitController(ctx) {
         const { config: cfg, valid } = require('../bit/config').loadConfig(rootDir);
         const scheduled = (trigger) => {
           if (valid && bitWatch.root === rootDir && !workerStarts.has(rootDir) && !hasWorker(rootDir)) {
-            runBitObservation(rootDir, trigger).catch(() => {});
+            runBitObservation(rootDir, trigger).catch(require('./logger').quiet('bit', 'observation'));
           }
         };
         if (cfg.wakeOnAppStart) {
@@ -592,7 +592,7 @@ function createBitController(ctx) {
       fs.promises.mkdir(path.dirname(rtLog), { recursive: true })
         .then(() => fs.promises.appendFile(rtLog, `[${new Date(now).toISOString()}] [${source}] ${clean.slice(0, 1000)}\n`, 'utf8'))
         .then(() => scheduleErrorWake(rootDir, source, config))
-        .catch(() => {});
+        .catch(require('./logger').quiet('bit', 'record a runtime error'));
     } catch { return; }
   }
 
@@ -602,7 +602,7 @@ function createBitController(ctx) {
     const t = setTimeout(() => {
       bitAutoWakeTimers.delete(rootDir);
       lastErrorWake.set(rootDir, Date.now());
-      runBitObservation(rootDir, source).catch(() => {});
+      runBitObservation(rootDir, source).catch(require('./logger').quiet('bit', 'observation'));
     }, delay);
     t.unref?.();
     bitAutoWakeTimers.set(rootDir, t);
@@ -817,7 +817,7 @@ function createBitController(ctx) {
           return applied ? { ok: true, status: 'applied', state: r.state } :
             { ok: false, error: r.reason || 'Bit could not verify and apply this proposal.' };
         }
-        runBitAutoFix(p, { findings: [], proposals: [prop] }).catch(() => {});
+        runBitAutoFix(p, { findings: [], proposals: [prop] }).catch(require('./logger').quiet('bit', 'auto-fix'));
         return { ok: true, status: 'fixing' };
       }
       return { ok: false, error: 'Unknown decision' };

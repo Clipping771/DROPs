@@ -88,3 +88,22 @@ test('keys: without an OS key store, a saved key is encrypted (not plain base64)
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('quiet(): a failure DROPs carries on past is logged (debug, redacted), at most 3 times then every 100th', () => {
+  const logger = require('../src/main/logger');
+  const seen = [];
+  const orig = logger.logger.log;
+  logger.logger.log = (level, sub, msg, data) => { seen.push({ level, sub, msg, data }); };
+  try {
+    const onFail = logger.quiet('mcp', `sync test ${Date.now()}`);
+    for (let i = 0; i < 205; i++) onFail(new Error('server blender refused'));
+    assert.equal(seen.length, 5, 'first 3, then the 100th and 200th');
+    assert.equal(seen[0].level, 'debug');
+    assert.equal(seen[0].sub, 'mcp');
+    assert.match(seen[0].msg, /failed; carried on$/);
+    assert.match(seen[3].msg, /\(100 times\)/);
+    assert.equal(seen[0].data.error.message, 'server blender refused');
+    logger.logger.log = () => { throw new Error('disk full'); };
+    assert.doesNotThrow(() => logger.quiet('x', 'y')(new Error('z')), 'the handler never throws');
+  } finally { logger.logger.log = orig; }
+});
