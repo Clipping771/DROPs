@@ -218,15 +218,20 @@ function uiAndPlanFindings(session, t, replyText, findings) {
 }
 
 /**
- * DROPs looks at a changed static page itself instead of asking the model to: it serves the project, opens it,
- * and hands the model the problems, the visible text and (for models that can see) a screenshot.
+ * DROPs looks at a changed page itself instead of asking the model to: it serves a static site or runs a web
+ * app's own dev server (React, Vite, Next, ...), opens it, and hands the model the problems, the visible text and
+ * (for models that can see) a screenshot. A dev server that crashes or never comes up is the problem it reports.
  */
 async function selfCheckFindings(session, t, findings, images) {
   const { s, run } = t;
   t.selfChecked = false;
-  if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3 || !session.isStaticSite?.()) return;
+  if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
+  const isStatic = !!session.isStaticSite?.();
+  // Running a project's dev server executes its scripts: only where the UI check is on (full auto, or the
+  // setting turned on), so the default modes gain no new prompt.
+  if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
   let look = null;
-  try { look = await discipline.lookAtStaticSite(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
+  try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;

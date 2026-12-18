@@ -1,8 +1,8 @@
 // Discipline the harness enforces itself, so a small model cannot skip it (DROPs' goal: small models doing
 // excellent work through the architecture, not through hoping the model follows its prompt).
 //  1. Plan first: a request with several parts gets a todo_write plan before the first edit.
-//  2. DROPs looks itself: after a static web page or game changes, DROPs serves it, opens it in the browser and
-//     hands the model what a user would see (problems, visible text, a screenshot) before it may finish.
+//  2. DROPs looks itself: after a web page, app or game changes, DROPs serves it (static) or runs its dev server
+//     (React, Vite, Next, ...), opens it in the browser and hands the model what a user would see (problems, visible text, a screenshot) before it may finish.
 'use strict';
 const fs = require('node:fs');
 const http = require('node:http');
@@ -97,21 +97,15 @@ function canSeeImages(model) {
   return !!model && p !== 'ollama' && !String(model).startsWith('lmstudio:');
 }
 
-/**
- * DROPs serves the static site, opens it, waits for it to draw, and captures what a user would see.
- * Returns { url, issue, text, images } or null when it cannot look (no browser, not a static site).
- */
-async function lookAtStaticSite(session, signal, { browser = require('./browser'), settleMs = 1500 } = {}) {
-  if (!session.isStaticSite?.() || !browser.available()) return null;
-  const srv = await serveStatic(session.data.projectDir);
+/** Opens a URL in a throwaway browser page, lets it draw, and captures what a user would see. */
+async function lookAt(session, signal, url, { browser, settleMs, mapUrl = (u) => u }) {
   const key = `${session.data.projectDir}::selfcheck::${Date.now()}`;
   try {
-    const url = `${srv.url}/`;
-    const opened = await browser.act(key, { action: 'open', url }, { signal });
+    const opened = await browser.act(key, { action: 'open', url }, { signal, mapUrl });
     // Let scripts, WebGL scenes and animations draw their first frames before the capture.
     await new Promise((r) => setTimeout(r, settleMs));
-    const shot = await browser.act(key, { action: 'screenshot' }, { signal });
-    await session.emitFrame?.(key, 'DROPs checks the page').catch?.(() => {});
+    const shot = await browser.act(key, { action: 'screenshot' }, { signal, mapUrl });
+    await session.emitFrame?.(key, 'DROPs checks the page')?.catch?.(() => {});
     const errors = String(shot.text || opened.text || '').split('\n').filter((l) => /error|failed|exception|uncaught/i.test(l)).slice(0, 6);
     return {
       url,
@@ -122,14 +116,150 @@ async function lookAtStaticSite(session, signal, { browser = require('./browser'
     };
   } finally {
     await browser.act(key, { action: 'close' }).catch(() => {});
+  }
+}
+
+/**
+ * DROPs serves the static site, opens it, waits for it to draw, and captures what a user would see.
+ * Returns { url, issue, text, images } or null when it cannot look (no browser, not a static site).
+ */
+async function lookAtStaticSite(session, signal, { browser = require('./browser'), settleMs = 1500 } = {}) {
+  if (!session.isStaticSite?.() || !browser.available()) return null;
+  const srv = await serveStatic(session.data.projectDir);
+  try {
+    return await lookAt(session, signal, `${srv.url}/`, { browser, settleMs });
+  } finally {
     await srv.close();
   }
+}
+
+// ---------- 2b. DROPs runs the app itself (React, Vite, Next, Vue, Svelte, ...) ----------
+
+const WEB_DEPS = ['next', 'react', 'react-dom', 'vue', 'svelte', '@sveltejs/kit', 'vite', 'astro', '@angular/core', 'nuxt', 'solid-js', 'preact', 'parcel', 'webpack-dev-server'];
+const LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+\/?[^\s'"]*/i;
+
+/**
+ * The command that starts this project's web dev server, or null when it is not a web app DROPs can run itself
+ * (no package.json, no web framework, an Electron app, no dev/start script, or dependencies not installed).
+ */
+function devServerCommand(root) {
+  let pkg;
+  try { pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+  const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+  if ('electron' in deps || !WEB_DEPS.some((d) => d in deps)) return null;
+  const scripts = pkg.scripts || {};
+  const script = ['dev', 'start', 'serve', 'preview'].find((n) => typeof scripts[n] === 'string' && scripts[n].trim());
+  // Installing packages runs other people's code and takes minutes: DROPs only runs what is already installed.
+  if (!script || !fs.existsSync(path.join(root, 'node_modules'))) return null;
+  const has = (f) => fs.existsSync(path.join(root, f));
+  const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : (has('bun.lockb') || has('bun.lock')) ? 'bun' : 'npm';
+  return { command: pm === 'npm' ? `npm run ${script}` : `${pm} run ${script}`, script };
+}
+
+/** Waits until the process prints a localhost URL (or dies, or time runs out). */
+async function waitForUrl(p, signal, readyMs) {
+  const end = Date.now() + readyMs;
+  while (Date.now() < end) {
+    if (signal?.aborted) throw signal.reason || new Error('aborted');
+    const m = require('./shell').stripAnsi(p.output || '').match(LOCAL_URL);
+    if (m) return m[0].replace(/0\.0\.0\.0|\[::1\]/, 'localhost').replace(/[.,;)]+$/, '');
+    if (!p.running) return null;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
+}
+
+/** Waits until the server answers HTTP at all (a dev server prints its URL a moment before it serves). */
+async function waitForHttp(url, signal, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (signal?.aborted) throw signal.reason || new Error('aborted');
+    const ok = await new Promise((resolve) => {
+      const req = http.get(url, { timeout: 2000 }, (res) => { res.resume(); resolve(true); });
+      req.on('timeout', () => { req.destroy(); resolve(false); });
+      req.on('error', () => resolve(false));
+    });
+    if (ok) return true;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return false;
+}
+
+/** A dev server this session already has running (the model started it): reuse it instead of a second one. */
+function runningDevUrl(session) {
+  for (const p of session.procs?.list?.() || []) {
+    const proc = session.procs.get?.(p.id) || p;
+    if (!proc?.running) continue;
+    const m = require('./shell').stripAnsi(proc.output || '').match(LOCAL_URL);
+    if (m) return m[0].replace(/0\.0\.0\.0|\[::1\]/, 'localhost').replace(/[.,;)]+$/, '');
+  }
+  return null;
+}
+
+/**
+ * DROPs starts the project's own dev server (or reuses the one already running), opens the app, captures what a
+ * user would see, and stops what it started. A server that crashes or never comes up is itself the finding.
+ * Outside full auto it asks once before running the project's script (Always allow remembers it for the session).
+ * Returns a look like lookAtStaticSite, or null when it cannot or may not look.
+ */
+async function lookAtDevApp(session, signal, { browser = require('./browser'), settleMs = 2500, readyMs = 90000 } = {}) {
+  if (!browser.available() || !session.procs) return null;
+  const root = session.data.projectDir;
+  const dev = devServerCommand(root);
+  if (!dev) return null;
+  const sb = session.procs.sandbox;
+  const mapUrl = (u) => (sb ? sb.mapUrl(u) : u);
+  const reuse = runningDevUrl(session);
+  if (reuse) return lookAt(session, signal, reuse, { browser, settleMs, mapUrl });
+
+  const permKey = `selfcheck-dev:${dev.command}`;
+  if (session.data.mode !== 'yolo' && !session.alwaysAllow?.has(permKey)) {
+    if (session.data.scheduleId || typeof session.askPermission !== 'function') return null;
+    const r = await session.askPermission({ id: `selfcheck:${Date.now()}`, name: 'start_process', input: { command: dev.command } },
+      { kind: 'shell', summary: `${dev.command} (DROPs starts the app to look at the result itself, then stops it)` }, false, 'DROPs checks the page itself');
+    if (r?.decision === 'deny') return null;
+    if (r?.decision === 'always') session.alwaysAllow?.add(permKey);
+  }
+  const p = await session.procs.start(dev.command, 'DROPs page check');
+  try {
+    const url = await waitForUrl(p, signal, readyMs);
+    const tail = () => require('./shell').stripAnsi(p.output || '').trim().split('\n').slice(-12).join('\n');
+    if (!url) {
+      const why = p.running ? `\`${dev.command}\` printed no localhost address within ${Math.round(readyMs / 1000)}s` : `\`${dev.command}\` stopped (exit code ${p.code}) before the app came up`;
+      return { url: '(the app did not start)', issue: `${why}. Its last output:\n${tail()}`, errors: [], text: '', images: [] };
+    }
+    if (!(await waitForHttp(mapUrl(url), signal, 30000))) {
+      return { url, issue: `the dev server printed ${url} but it never answered. Its last output:\n${tail()}`, errors: [], text: '', images: [] };
+    }
+    const look = await lookAt(session, signal, url, { browser, settleMs, mapUrl });
+    // Build and compile errors often show only in the server's own output, not on the page.
+    const serverErrors = tail().split('\n').filter((l) => /\b(error|failed to compile|cannot find module|unexpected token|exception)\b/i.test(l)).slice(0, 4);
+    if (serverErrors.length) look.errors = [...look.errors, ...serverErrors.map((l) => `(dev server) ${l}`)];
+    return look;
+  } finally {
+    // Wait for it to exit, so its port is free again for the model's own `npm run dev`.
+    if (session.procs.stop(p.id)) {
+      for (let i = 0; i < 50 && p.running; i++) await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
+/** DROPs looks at the changed project itself: a static site it serves, or a web app whose dev server it runs. */
+async function lookAtProject(session, signal, opts = {}) {
+  // Through module.exports, so a test (or a later caller) can swap either look.
+  if (session.isStaticSite?.()) return module.exports.lookAtStaticSite(session, signal, opts);
+  return module.exports.lookAtDevApp(session, signal, opts);
+}
+
+/** Whether DROPs can look at this project itself (decides between its own look and asking the model to). */
+function canLookItself(session) {
+  return !!session.isStaticSite?.() || !!devServerCommand(session.data.projectDir);
 }
 
 /** The message that hands the model DROPs' own look at the page. */
 function selfCheckMessage(look, goal, withImage) {
   const problems = look.issue ? `Problem a user would hit: ${look.issue}` : look.errors.length ? `Errors on the page:\n${look.errors.join('\n')}` : 'No errors in the console or on the page.';
-  return `[DROPs checked the page itself] DROPs served the project and opened it in the browser (${look.url}).\n${problems}\n`
+  return `[DROPs checked the page itself] DROPs ran the project and opened it in the browser (${look.url}).\n${problems}\n`
     + `What the page shows:\n${look.text || '(nothing readable: the page may be blank or drawn only on a canvas)'}\n\n`
     + (withImage ? 'The screenshot DROPs took is attached. ' : '')
     + `Compare it with what the user asked for${goal ? ` ("${goal.slice(0, 300)}")` : ''}: is every requested part there, and does it look finished `
@@ -137,4 +267,4 @@ function selfCheckMessage(look, goal, withImage) {
     + 'If it is right, say briefly what you saw. Do not claim anything this check did not show.';
 }
 
-module.exports = { needsPlan, planGate, PLAN_GATED, serveStatic, lookAtStaticSite, selfCheckMessage, canSeeImages };
+module.exports = { needsPlan, planGate, PLAN_GATED, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
