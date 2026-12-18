@@ -250,6 +250,8 @@ async function selfCheckFindings(session, t, findings, images) {
   if (!look.issue && !look.errors?.length) await designReviewFindings(session, t, look, findings);
 }
 
+// How long one reviewer may take; a working one answers in about five seconds.
+const DESIGN_REVIEW_MS = 15_000;
 /**
  * Design second opinion: the measured design check catches basics (contrast, tiny text, a blank or flat scene) but
  * not "unfinished" or "not what was asked". A second model that can see looks at DROPs' screenshot with a short
@@ -260,21 +262,34 @@ async function designReviewFindings(session, t, look, findings) {
   const { s, run, signal } = t;
   if (s.designReview === false || !look.images?.length || (run.designReviews || 0) >= 2) return;
   const worker = t.opts?.model;
-  const reviewer = [providers.criticModelFor(worker, s), worker].find((m) => discipline.canReviewImages(m));
-  if (!reviewer) return;
+  const down = (run.reviewersDown ||= new Set()); // did not answer earlier in this run: not asked again
+  const reviewers = discipline.designReviewers(worker, s).filter((m) => !down.has(m));
+  if (!reviewers.length) return;
   run.designReviews = (run.designReviews || 0) + 1;
-  let defects = null;
-  try {
-    const res = await session.requestModel('Design review', {
-      model: reviewer, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
-      messages: [{ role: 'user', content: [...look.images.slice(0, 1), { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text) }] }],
-      tools: [], effort: 'low', signal, emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
-    });
-    session.accountSubUsage?.(res.usage, res.model || reviewer);
-    defects = discipline.parseDesignReview(res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n'));
-  } catch (e) {
-    if (signal?.aborted) throw e;
-    logger.quiet('agent', 'design-review')(e);
+  // An overloaded reviewer is not waited for: the next model that can see is asked instead.
+  let defects = null, reviewer = null, failed = null;
+  for (const model of reviewers) {
+    const limit = AbortSignal.timeout(DESIGN_REVIEW_MS);
+    try {
+      const res = await session.requestModel('Design review', {
+        model, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
+        messages: [{ role: 'user', content: [...look.images.slice(0, 1), { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text) }] }],
+        tools: [], effort: 'low', signal: signal ? AbortSignal.any([signal, limit]) : limit, retryDelays: [],
+        emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
+      });
+      session.accountSubUsage?.(res.usage, res.model || model);
+      reviewer = model;
+      defects = discipline.parseDesignReview(res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n'));
+      break;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      logger.quiet('agent', 'design-review')(e);
+      down.add(model);
+      failed = limit.aborted ? 'no answer in time' : providers.friendlyError(e).message;
+    }
+  }
+  if (!reviewer) {
+    session.emit('notice', { message: `Design review skipped: ${reviewers.join(', ')} could not answer (${String(failed).split('\n')[0].slice(0, 120)}).` });
     return;
   }
   if (!defects?.length) return;
@@ -316,7 +331,20 @@ async function mcpLookFindings(session, t, findings, images) {
       res = { text: String(e?.message || e), isError: true };
     }
     const shots = canSee && !res.isError ? (res.images || []).slice(0, 2).map(({ type, media_type, data }) => ({ type, source: { type: 'base64', media_type, data } })) : [];
-    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0 }, session.data.lastUserGoal?.text));
+    // A screenshot alone can mislead (a splash screen over the view, a picture from before the redraw): the list of
+    // what the scene holds goes with it. It is the same server, already allowed above.
+    const listTool = shots.length ? discipline.pickMcpLook(mcp, server, 'text') : null;
+    let scene = null;
+    if (listTool) {
+      try {
+        const listed = await mcp.call(listTool, {}, t.signal);
+        if (!listed.isError) scene = { tool: mcp.find(listTool).tool.name, text: listed.text };
+      } catch (e) {
+        if (t.signal?.aborted) throw e;
+        logger.quiet('agent', 'mcp-look-list')(e);
+      }
+    }
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, session.data.lastUserGoal?.text));
     images.push(...shots);
     session.emit('notice', { message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;

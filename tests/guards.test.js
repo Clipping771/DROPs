@@ -1231,6 +1231,8 @@ function fakeBlender({ trust = true } = {}) {
   const tools = [
     { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] } },
     { name: 'get_screenshot_of_window_as_image', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    // The real server lists this one too: window panels and their sizes, nothing about the scene.
+    { name: 'get_screenshot_of_window_as_json', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
     { name: 'get_objects_summary', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
     { name: 'render_viewport_to_path', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
   ];
@@ -1261,11 +1263,12 @@ test('MCP self-check: after a change in Blender, DROPs takes the screenshot itse
   t.agent.deps.mcp = mcp;
   try {
     await t.agent.send('add a red sphere to the scene', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    assert.deepEqual(mcp.calls, ['mcp__blender__execute_blender_code', 'mcp__blender__get_screenshot_of_window_as_image'], 'DROPs called the screenshot tool, not the one needing a path');
+    assert.deepEqual(mcp.calls, ['mcp__blender__execute_blender_code', 'mcp__blender__get_screenshot_of_window_as_image', 'mcp__blender__get_objects_summary'], 'DROPs called the screenshot tool, not the one needing a path, and the list of objects');
     const back = t.data.messages.find((m) => m.role === 'user' && JSON.stringify(m.content).includes('[DROPs looked at the result in blender]'));
     assert.ok(back, 'the model was handed the look');
     assert.ok(back.content.some((c) => c.type === 'image'), 'with the screenshot for a model that can see');
     assert.match(JSON.stringify(back.content), /add a red sphere/);
+    assert.match(JSON.stringify(back.content), /Cube \(mesh\), Camera, Light/, 'and what the scene holds, as a screenshot can be covered or old');
     assert.ok(t.notices.some((n) => /looked at the result in blender/.test(n)));
   } finally { t.agent.dispose(); }
 });
@@ -1284,6 +1287,11 @@ test('MCP self-check: a small local model gets the text summary; a model that lo
   assert.deepEqual([...run.mcpDirty], ['blender']);
   noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_image' }, true);
   assert.equal(run.mcpDirty.size, 0, 'the model looked itself');
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_json' }, true);
+  assert.equal(run.mcpDirty.size, 0, 'reading the window layout changes nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, true);
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_json' }, true);
+  assert.equal(run.mcpDirty.size, 1, 'and is no look at the result');
 
   const t = scriptedAgent([
     { tool: 'mcp__blender__execute_blender_code', input: { code: 'x' } },

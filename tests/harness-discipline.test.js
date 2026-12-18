@@ -160,6 +160,33 @@ test('design second opinion: a model that can see reviews the screenshot, also f
     await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: { model: 'gemini-3.5-flash-lite' }, signal: t.signal }, [], []);
     assert.equal(calls.length, 0);
 
+    // An overloaded reviewer: the next model that can see is asked at once, without waiting for retries.
+    discipline.lookAtStaticSite = async () => ({ url: 'http://127.0.0.1:1/', issue: null, errors: [], text: 'Shop', images: [png] });
+    const asked = [], notices = [];
+    const realEmit = agent.emit;
+    agent.emit = (type, p) => { if (type === 'notice') notices.push(p.message); };
+    agent.requestModel = async (_label, req) => {
+      asked.push(req.model);
+      assert.deepEqual(req.retryDelays, [], 'no waiting on a busy model');
+      if (asked.length === 1) throw new Error('overloaded');
+      return { content: [{ type: 'text', text: '{"defects": ["The cards overlap"]}' }], usage: {} };
+    };
+    const f1 = [];
+    const busy = { s: { hasGemini: true }, run: { uiDirty: true }, opts: { model: 'ollama:qwen3:4b' }, signal: t.signal };
+    await selfCheckFindings(agent, busy, f1, []);
+    assert.equal(asked.length, 2);
+    assert.notEqual(asked[0], asked[1]);
+    busy.run.uiDirty = true;
+    await selfCheckFindings(agent, busy, [], []);
+    assert.deepEqual(asked.slice(2), [asked[1]], 'the busy model is not waited for again in this run');
+    assert.ok(f1.some((f) => f.startsWith('[DROPs design review]') && f.includes(asked[1]) && f.includes('cards overlap')));
+    // None could answer: the user is told, so a missing review is not taken for a good one.
+    agent.requestModel = async () => { throw new Error('overloaded'); };
+    notices.length = 0;
+    await selfCheckFindings(agent, { s: { hasGemini: true }, run: { uiDirty: true }, opts: { model: 'ollama:qwen3:4b' }, signal: t.signal }, [], []);
+    assert.ok(notices.some((n) => /Design review skipped/.test(n)), notices.join('; '));
+    agent.emit = realEmit;
+
     // A reply that is not the JSON asked for, or a failed call, adds nothing and does not break the finish.
     discipline.lookAtStaticSite = async () => ({ url: 'http://127.0.0.1:1/', issue: null, errors: [], text: 'Shop', images: [png] });
     agent.requestModel = async () => { throw new Error('network down'); };
