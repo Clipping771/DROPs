@@ -57,8 +57,13 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
       const t = getTheme();
       return t === 'light' ? false : t === 'dark' ? true : nativeTheme.shouldUseDarkColors;
     })();
-    const lines = String(options.detail || '').split('\n').length;
-    const height = Math.min(520, 172 + Math.min(14, lines) * 20 + (String(options.detail || '').length > 160 ? 40 : 0));
+    // Size the window to the text as it wraps (the detail box is about 56 characters wide at 12px, the title
+    // about 46 at 15px), so a two-line sentence is never cut off behind a scrollbar. Very long details scroll.
+    const wrapped = (text, perLine) => String(text || '').split('\n')
+      .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
+    const detailLines = options.detail ? wrapped(options.detail, 56) : 0;
+    const titleLines = wrapped(options.message, 46);
+    const height = Math.min(560, 164 + (titleLines - 1) * 21 + detailLines * 19 + (detailLines ? 20 : -10));
     const win = new BrowserWindow({
       parent: owner, modal: true, show: false, frame: false, resizable: false, minimizable: false,
       maximizable: false, fullscreenable: false, skipTaskbar: true, width: 480, height,

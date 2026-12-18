@@ -3182,6 +3182,31 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
     await again.keyboard.press('Escape').catch(() => {}); // the window closes as the key lands
     assert.match(await outcome(), /not approved/);
 
+    // The Full Auto prompt (a sentence that wraps) shows all of its text, with no scrollbar.
+    await win.bringToFront();
+    const fullAutoOpened = app.waitForEvent('window', { timeout: 15000 });
+    const fullAutoProject = fs.mkdtempSync(path.join(tmp, 'full-auto-'));
+    await win.evaluate(async (dir) => {
+      await window.drops.setSettings({ recentProjects: [dir] });
+      await setProject(dir);
+      await newSession();
+    }, fullAutoProject);
+    await win.evaluate(async () => {
+      window.fullAutoAsk = window.drops.setSessionOptions(currentView().id, { mode: 'yolo' }).catch((e) => String(e?.message || e));
+    });
+    const fullAuto = await fullAutoOpened;
+    await fullAuto.waitForSelector('body.ready');
+    assert.match(await fullAuto.textContent('h1'), /Enable Full Auto/);
+    const fits = await fullAuto.evaluate(() => {
+      const pre = document.querySelector('pre');
+      const card = document.querySelector('.card');
+      return { pre: pre.scrollHeight <= pre.clientHeight + 1, card: card.scrollHeight <= window.innerHeight + 1 };
+    });
+    assert.deepEqual(fits, { pre: true, card: true }, 'the whole Full Auto explanation is visible');
+    if (shots) await fullAuto.screenshot({ path: path.join(shots, 'approval-full-auto.png') });
+    await fullAuto.click('#cancel').catch(() => {});
+    await win.evaluate(() => window.fullAutoAsk);
+
     // A real click on the action button approves.
     const last = await ask();
     await last.waitForTimeout(450);
