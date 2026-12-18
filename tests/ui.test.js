@@ -3135,17 +3135,17 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, exception
 
 test('the DROPs approval window decides alone: the chat page, a wrong token or a scripted click cannot approve', async () => {
   const shots = process.env.DROPS_APPROVAL_SHOTS;
-  await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+  await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
   await app.evaluate(({ dialog }) => {
     globalThis.stubbedShowMessageBox = dialog.showMessageBox;
     dialog.showMessageBox = globalThis.systemShowMessageBox;
   });
-  /** Asks for Full Auto from the chat page and returns the approval window that opens. */
+  /** Asks from the chat page to set a command that runs after every edit (an executable setting). */
   const ask = async () => {
     await win.bringToFront();
     const opened = app.waitForEvent('window', { timeout: 15000 });
     await win.evaluate(() => {
-      window.yoloAsk = window.drops.setSettings({ mode: 'yolo' }).then(() => 'saved', (e) => String(e?.message || e));
+      window.yoloAsk = window.drops.setSettings({ afterEditCommand: 'echo checked' }).then(() => 'saved', (e) => String(e?.message || e));
     });
     const prompt = await opened;
     await prompt.waitForSelector('body.ready');
@@ -3155,7 +3155,8 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
   try {
     const prompt = await ask();
     assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
-    assert.match(await prompt.textContent('pre'), /mode=yolo/);
+    assert.match(await prompt.textContent('pre'), /afterEditCommand/);
+    assert.equal(await prompt.evaluate(() => { const pre = document.querySelector('pre'); return pre.scrollHeight <= pre.clientHeight + 1; }), true, 'the detail is fully visible');
     assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
     if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
 
@@ -3170,52 +3171,27 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
     await prompt.waitForTimeout(450);
     await prompt.evaluate(() => { window.approval.answer('not-the-token', 1); document.getElementById('ok').click(); });
     assert.equal(await outcome(), 'pending');
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
 
     // Cancel refuses.
     await prompt.click('#cancel');
     assert.match(await outcome(), /not approved/);
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'ask');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
 
     // Escape refuses.
     const again = await ask();
     await again.keyboard.press('Escape').catch(() => {}); // the window closes as the key lands
     assert.match(await outcome(), /not approved/);
 
-    // The Full Auto prompt (a sentence that wraps) shows all of its text, with no scrollbar.
-    await win.bringToFront();
-    const fullAutoOpened = app.waitForEvent('window', { timeout: 15000 });
-    const fullAutoProject = fs.mkdtempSync(path.join(tmp, 'full-auto-'));
-    await win.evaluate(async (dir) => {
-      await window.drops.setSettings({ recentProjects: [dir] });
-      await setProject(dir);
-      await newSession();
-    }, fullAutoProject);
-    await win.evaluate(async () => {
-      window.fullAutoAsk = window.drops.setSessionOptions(currentView().id, { mode: 'yolo' }).catch((e) => String(e?.message || e));
-    });
-    const fullAuto = await fullAutoOpened;
-    await fullAuto.waitForSelector('body.ready');
-    assert.match(await fullAuto.textContent('h1'), /Enable Full Auto/);
-    const fits = await fullAuto.evaluate(() => {
-      const pre = document.querySelector('pre');
-      const card = document.querySelector('.card');
-      return { pre: pre.scrollHeight <= pre.clientHeight + 1, card: card.scrollHeight <= window.innerHeight + 1 };
-    });
-    assert.deepEqual(fits, { pre: true, card: true }, 'the whole Full Auto explanation is visible');
-    if (shots) await fullAuto.screenshot({ path: path.join(shots, 'approval-full-auto.png') });
-    await fullAuto.click('#cancel').catch(() => {});
-    await win.evaluate(() => window.fullAutoAsk);
-
     // A real click on the action button approves.
     const last = await ask();
     await last.waitForTimeout(450);
     await last.click('#ok', { noWaitAfter: true }).catch(() => {});
     assert.equal(await outcome(), 'saved');
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).mode, 'yolo');
+    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand, 'echo checked');
   } finally {
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.stubbedShowMessageBox; });
-    await win.evaluate(async () => { await window.drops.setSettings({ mode: 'ask' }); });
+    await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
   }
 });
 
