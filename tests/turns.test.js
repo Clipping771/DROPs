@@ -433,7 +433,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
 
-test('Phase 3: single-agent default, 30 tools with full descriptions, cached prefix under 6,000 tokens and first request under 8,500', () => {
+test('Phase 3: single-agent default, 30 tools with full descriptions, cached prefix under 8,000 tokens and first request under 10,000', () => {
   const store = require('../src/main/store');
   const defaults = store.getSettings();
   assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
@@ -451,11 +451,13 @@ test('Phase 3: single-agent default, 30 tools with full descriptions, cached pre
     assert.equal(defs.length, 30, 'default tool count');
     const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
     // Tool descriptions are sent whole (they carry each tool's rules); this prefix is cached, so it is paid once.
-    assert.ok(Math.ceil(baseChars / 4) < 6000, `cached prefix (system + tools) should be <6000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    // 8,000 (was 6,000): the full working procedure, tools notes and visual-results guidance came back on
+    // 2026-12-18 after trimming them made the agent stop planning and checking its work.
+    assert.ok(Math.ceil(baseChars / 4) < 8000, `cached prefix (system + tools) should be <8000 tokens, got ${Math.ceil(baseChars / 4)}`);
     // The first request also carries the per-turn context (repo map, plan, lessons). Keep it bounded too.
     const firstChars = baseChars + agent.dynamicPromptContext(model, 'fix the login bug').length;
     // Room for the 12,000-character repo map a real project gets (about 3,000 tokens).
-    assert.ok(Math.ceil(firstChars / 4) < 8500, `first request should be <8500 tokens, got ${Math.ceil(firstChars / 4)}`);
+    assert.ok(Math.ceil(firstChars / 4) < 10000, `first request should be <10000 tokens, got ${Math.ceil(firstChars / 4)}`);
   } finally { agent.dispose(); }
 });
 
