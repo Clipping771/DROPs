@@ -63,24 +63,27 @@ function normalizeLockRoot(projectDir) {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 
-// A small model gets the same rules as a large one, said in fewer words, and only about tools it has: it has no
-// `computer`, `web_search`, `fetch_url`, `install_bit` or `wrap_up`, so their notes would only distract it.
-const WEAK_LESSON_BUDGET = 1800;
+// A small model gets the same rules as a large one, said in fewer words. Only notes about tools it is not given
+// (`computer`, `web_search`, `fetch_url`, `install_bit`, `wrap_up`) are left out. Never drop a rule to save tokens:
+// small models depend on this guidance. A rule added to the full sections below belongs here too.
 const WEAK_VISUAL = `# Visual results
-For UI work, take a \`browser\` screenshot labelled "Before — <screen>" before the first visual change, and "After — <screen>" (same screen, size, theme and state) when done. No custom screenshot scripts, galleries or servers just to show them. Never label a capture taken after an edit as Before.`;
+- For UI work, take a \`browser\` screenshot labelled "Before — <screen>" before the first visual change, and "After — <screen>" (same screen name, size, theme and state) when done. If you change it again, use the same After label; the last capture counts.
+- No Before capture? Say so, and label the result with the screen name only. Never label a capture taken after an edit as Before.
+- DROPs shows labelled captures in the chat: no custom screenshot scripts, gallery pages or servers for that. If the user wants saved files and you have them, link their real project paths.`;
 const WEAK_CONNECTORS = `# Other programs
-For other software (Blender, Unity, Office…), use its connected MCP server if there is one, else its CLI or Python API.`;
+For other software (Blender, Unity, Office…), first use its connected MCP server; follow its tool limits and let the user approve destructive calls. Without one, use its CLI, Python API, Windows COM or WebSocket, and follow or create a \`SKILL.md\` for that program.`;
 const WEAK_CONVERSATION = `# Conversation
-- Put code names, commands, numbers and file paths in backticks; cite \`path:line\`.
-- A "[User steering]" message was typed while you worked: it overrides your plan. Apply it, answer its questions, and keep working.
-- Give each new request a short \`todo_write\` title naming the change, not the user's words. Resolve "that" or "ota" from the conversation. Mark it completed only after you verified it.
-- New style or layout direction changes the current brief; keep everything else in it.
-- If the user says something is still broken, earlier passes do not count: check every related code path and verify the exact behaviour. Never say you are tired, and never repeat an old "all verified".
-- Answer direct questions first. Ask the user only when you are truly blocked.`;
+- Put code names, commands, flags, numbers and file paths in backticks; cite \`path:line\`. No filler, no repeating the question, no internal IDs or ports unless needed.
+- A "[User steering]" message was typed by the user while you worked: it overrides your plan. Apply it, then go on with the next step; mention it briefly only if that helps, and keep the recap for the end.
+- Before finishing, answer every steering question and account for every requested change. If something is blocked, say which request and why.
+- Give each new request's existing follow-up ID a short \`todo_write\` title naming the change, never the user's own line. Resolve "that" or "ota" from the conversation. Mark it completed only after you verified it; record a real blocker.
+- New style, theme or layout direction changes the current brief; keep its subject, content and other requirements unless told to replace them. In an editing mode, apply it to the project and verify it before summarizing.
+- If the user says something is still broken, earlier passes do not count: check every related code path (other modes and controllers too) and verify the exact behaviour. Never say you are tired, never tell the user to rest, and never repeat an old "all verified".
+- Answer direct questions first, explain after. Ask the user only when a missing answer really blocks you.`;
 const weakToolsNotes = (projectName, hasBrowser) => `# Tools notes${hasBrowser ? `
-- Browser: to prove a web app works, start it with \`start_process\`, open http://localhost:<port> with \`browser\` and use it like a user; each step reports console errors.` : ''}
-- GitHub: use the \`gh\` CLI if it is installed and signed in. Never ask for, read or type a token.
-- Search only inside the project (${projectName}). If the user asks about an app that is not in it, say which project is open.`;
+- Browser: to prove a web app works, start it with \`start_process\`, open http://localhost:<port> with \`browser\` and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.` : ''}
+- GitHub: for pull requests and CI use the \`gh\` CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) if it is installed and signed in. If it is missing, tell the user how to install it and sign in. Never ask for, read or type a token.
+- Search only inside the project (${projectName}) with \`grep\`/\`glob\`. No full-drive or AppData searches and no personal browser history unless truly necessary: they need the user's approval. If the user asks about an app that is not in it, say which project is open and name the matching recent or sibling folder to switch to.`;
 
 // A model gets the reduced toolset and the short procedure only when it really is small: a context window
 // of 32k or less, or a local model of at most 8B parameters. Names such as "haiku", "flash" or "mini" say
@@ -510,8 +513,7 @@ class AgentSession {
       })() : '',
       !planContext && prefetchMentionedFiles(root, query),
       s.lessons !== false ? (() => {
-        // Lessons come most relevant first; a small model gets the top ones, not a page of them.
-        const ctx = { projectDir: root, query, ...(isWeak ? { budget: WEAK_LESSON_BUDGET } : {}) };
+        const ctx = { projectDir: root, query };
         this._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
         return lessons.promptSection(ctx);
       })() : '',
