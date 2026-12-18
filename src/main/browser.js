@@ -466,6 +466,98 @@ async function snapshot(page, s, { full = false } = {}) {
 }
 
 /**
+ * Measures how finished a page looks, in the page itself: things a person sees at a glance as "cheap" that a
+ * small model will not notice in a screenshot. Returns { issues: [{ severe, text }], canvasPage }.
+ */
+async function designAudit(page) {
+  return page.evaluate(() => {
+    const issues = [];
+    const add = (severe, text) => { if (issues.length < 12) issues.push({ severe, text }); };
+    const W = window.innerWidth, H = window.innerHeight;
+    const shown = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05; };
+    const rgba = (c) => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+    const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    // The colour behind an element: the first ancestor with an opaque background (null over images/gradients).
+    const behind = (el) => {
+      for (let n = el; n; n = n.parentElement) {
+        const st = getComputedStyle(n);
+        if (st.backgroundImage && st.backgroundImage !== 'none') return null;
+        const c = rgba(st.backgroundColor);
+        if (c && c.a > 0.9) return c;
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    };
+    // Elements that carry text of their own.
+    const texts = [];
+    for (const el of /** @type {any[]} */ ([...document.body.querySelectorAll('*')])) {
+      if (texts.length >= 300) break;
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'CANVAS'].includes(el.tagName)) continue;
+      const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1);
+      if (own && shown(el)) texts.push(el);
+    }
+    const canvases = [...document.querySelectorAll('canvas')].filter(shown);
+    const canvasPage = canvases.some((c) => { const r = c.getBoundingClientRect(); return r.width * r.height > W * H * 0.4; });
+
+    // No styling at all: the browser's own font and no stylesheet rules.
+    let rules = 0;
+    for (const sh of [...document.styleSheets]) { try { rules += sh.cssRules.length; } catch { rules += 1; } }
+    const bodyFont = getComputedStyle(document.body).fontFamily.toLowerCase();
+    const defaultFont = /^("?times new roman"?|times|serif)$/.test(bodyFont.split(',')[0].trim()) || bodyFont.trim() === '';
+    if (!rules && texts.length && !canvasPage) add(true, 'the page has no styling at all (no CSS: browser default font, colours and spacing)');
+    else if (defaultFont && texts.length > 3 && !canvasPage) add(false, 'body text uses the browser\'s default serif font (Times): set a deliberate font stack');
+
+    // Contrast (WCAG): 4.5:1, or 3:1 for large text.
+    const low = [];
+    for (const el of texts) {
+      const st = getComputedStyle(el);
+      // Disabled controls are allowed to look faded (WCAG exempts them).
+      if (el.closest(':disabled, [aria-disabled="true"]')) continue;
+      const fg = rgba(st.color), bg = behind(el);
+      if (!fg || !bg || fg.a < 0.5) continue;
+      const size = parseFloat(st.fontSize), bold = Number(st.fontWeight) >= 700;
+      const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+      const r = ratio(fg, bg);
+      if (r < need) low.push({ t: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30), r });
+    }
+    if (low.length) {
+      low.sort((a, b) => a.r - b.r);
+      add(low.length >= Math.max(3, texts.length * 0.2), `${low.length} text element(s) are hard to read (contrast below 4.5:1), e.g. ${low.slice(0, 3).map((x) => `"${x.t}" ${x.r.toFixed(1)}:1`).join(', ')}`);
+    }
+
+    // Typography: tiny text, too many families and sizes, lines too long to read.
+    const tiny = texts.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 12);
+    if (tiny.length) add(tiny.length > 5, `${tiny.length} text element(s) are smaller than 12px`);
+    const fams = new Set(texts.map((el) => getComputedStyle(el).fontFamily.split(',')[0].trim().replace(/["']/g, '').toLowerCase()));
+    if (fams.size > 3) add(false, `${fams.size} different fonts (${[...fams].slice(0, 5).join(', ')}): use one or two`);
+    const sizes = new Set(texts.map((el) => Math.round(parseFloat(getComputedStyle(el).fontSize))));
+    if (sizes.size > 9) add(false, `${sizes.size} different text sizes: use a small type scale`);
+    const longLines = texts.filter((el) => el.textContent.trim().length > 160 && el.getBoundingClientRect().width / parseFloat(getComputedStyle(el).fontSize) > 48);
+    if (longLines.length) add(false, `${longLines.length} paragraph(s) run wider than ~90 characters a line: limit text width (max-width ~65ch)`);
+
+    // Layout: text jammed against the window edge on a wide screen.
+    if (W >= 700) {
+      const edge = texts.filter((el) => { const r = el.getBoundingClientRect(); return r.left < 6 && r.width > 40; });
+      if (edge.length >= 3) add(false, `${edge.length} text element(s) touch the left edge of the window: add page margins`);
+    }
+
+    // Icons, images, targets.
+    const emojiOnly = [...document.querySelectorAll('button, a, [role="button"]')].filter(shown)
+      .filter((el) => { const t = el.textContent.trim(); return t && t.length <= 4 && /\p{Extended_Pictographic}/u.test(t) && !el.querySelector('svg, img'); });
+    if (emojiOnly.length) add(false, `${emojiOnly.length} button(s) use an emoji as the icon: use real SVG icons`);
+    const broken = [...document.images].filter((im) => im.complete && im.naturalWidth === 0 && shown(im));
+    if (broken.length) add(true, `${broken.length} image(s) are broken (did not load): ${broken.slice(0, 3).map((im) => im.getAttribute('src')).join(', ')}`);
+    const smallTargets = [...document.querySelectorAll('button, a[href], input, select, [role="button"]')].filter(shown)
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.height < 24 || r.width < 24; });
+    if (smallTargets.length > 2 && W < 700) add(false, `${smallTargets.length} buttons or links are smaller than 24px: hard to tap`);
+    if (W < 700 && !document.querySelector('meta[name="viewport"]')) add(true, 'no <meta name="viewport">: on a phone the page shows zoomed out and tiny');
+    if (document.documentElement.scrollWidth > W + 1 && W < 700) add(true, 'the page scrolls sideways on a phone');
+    if (!texts.length && !canvases.length && !document.querySelector('img, svg, video')) add(true, 'the page is empty: nothing is drawn');
+    return { issues, canvasPage };
+  });
+}
+
+/**
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
@@ -577,6 +669,12 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         }
         const view = await snapshot(page, s);
         return { ...view, text: `${view.text}\n\n[screenshot of ${view.url}: shown below]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }] };
+      }
+      case 'design': {
+        // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
+        const d = await designAudit(page);
+        const view = await snapshot(page, s);
+        return { ...view, design: d };
       }
       default: throw new Error(`Unknown browser action "${action}". Use open, click, fill, select, check, press, wait, back, reload, read, screenshot or close.`);
     }

@@ -171,6 +171,69 @@ function canSeeImages(model) {
   return !!model && p !== 'ollama' && !String(model).startsWith('lmstudio:');
 }
 
+/**
+ * What a screenshot looks like in numbers: average brightness (0-255) and how much of it is one flat colour.
+ * Decodes the browser's own PNG (8-bit RGB/RGBA, not interlaced) with zlib; null for anything else.
+ */
+function screenStats(png) {
+  try {
+    const buf = Buffer.isBuffer(png) ? png : Buffer.from(String(png), 'base64');
+    if (buf.readUInt32BE(0) !== 0x89504e47) return null;
+    let pos = 8, width = 0, height = 0, depth = 0, type = 0, interlace = 0;
+    const idat = [];
+    while (pos < buf.length) {
+      const len = buf.readUInt32BE(pos), kind = buf.toString('latin1', pos + 4, pos + 8);
+      const data = buf.subarray(pos + 8, pos + 8 + len);
+      if (kind === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); depth = data[8]; type = data[9]; interlace = data[12]; }
+      else if (kind === 'IDAT') idat.push(data);
+      else if (kind === 'IEND') break;
+      pos += 12 + len;
+    }
+    const bpp = type === 6 ? 4 : type === 2 ? 3 : 0;
+    if (!bpp || depth !== 8 || interlace || !width || !height) return null;
+    const raw = require('node:zlib').inflateSync(Buffer.concat(idat));
+    const stride = width * bpp;
+    let prev = Buffer.alloc(stride), cur = Buffer.alloc(stride);
+    const buckets = new Map();
+    let sum = 0, n = 0;
+    for (let y = 0; y < height; y++) {
+      const off = y * (stride + 1), filter = raw[off];
+      for (let x = 0; x < stride; x++) {
+        const v = raw[off + 1 + x], a = x >= bpp ? cur[x - bpp] : 0, b = prev[x], c = x >= bpp ? prev[x - bpp] : 0;
+        let out = v;
+        if (filter === 1) out = v + a;
+        else if (filter === 2) out = v + b;
+        else if (filter === 3) out = v + ((a + b) >> 1);
+        else if (filter === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); out = v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c); }
+        cur[x] = out & 255;
+      }
+      if (y % 3 === 0) {
+        for (let x = 0; x < width; x += 3) {
+          const i = x * bpp, r = cur[i], g = cur[i + 1], bl = cur[i + 2];
+          sum += 0.299 * r + 0.587 * g + 0.114 * bl; n++;
+          const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (bl >> 4);
+          buckets.set(key, (buckets.get(key) || 0) + 1);
+        }
+      }
+      [prev, cur] = [cur, prev];
+    }
+    const top = Math.max(...buckets.values());
+    return { brightness: Math.round(sum / n), flat: top / n, colors: buckets.size };
+  } catch { return null; }
+}
+
+/** Design findings from the page's measured look and the screenshot. Severe ones count as a problem to fix. */
+function designFindings(audit, stats) {
+  const issues = [...(audit?.issues || [])];
+  // Only for a page drawn on a canvas (a game, a 3D scene): a clean page with white space is one colour too.
+  if (stats && audit?.canvasPage) {
+    if (stats.flat >= 0.97) issues.push({ severe: true, text: `${Math.round(stats.flat * 100)}% of the screen is one flat colour: almost nothing is drawn` });
+    else if (stats.brightness < 28) issues.push({ severe: true, text: `the scene is very dark (average brightness ${stats.brightness}/255): the lighting does not light it` });
+    else if (stats.colors < 12) issues.push({ severe: false, text: `the scene uses only ${stats.colors} colours: flat, untextured look` });
+  }
+  return issues;
+}
+
 /** Opens a URL in a throwaway browser page, lets it draw, and captures what a user would see. */
 async function lookAt(session, signal, url, { browser, settleMs, mapUrl = (u) => u }) {
   const key = `${session.data.projectDir}::selfcheck::${Date.now()}`;
@@ -181,9 +244,19 @@ async function lookAt(session, signal, url, { browser, settleMs, mapUrl = (u) =>
     const shot = await browser.act(key, { action: 'screenshot' }, { signal, mapUrl });
     await session.emitFrame?.(key, 'DROPs checks the page')?.catch?.(() => {});
     const errors = String(shot.text || opened.text || '').split('\n').filter((l) => /error|failed|exception|uncaught/i.test(l)).slice(0, 6);
+    // How finished it looks, measured: on the desktop, and at phone width for what only breaks there.
+    const desk = await browser.act(key, { action: 'design' }, { signal, mapUrl }).catch(() => null);
+    const phone = await browser.act(key, { action: 'design', width: 375, height: 812 }, { signal, mapUrl }).catch(() => null);
+    const png = Array.isArray(shot.images) && shot.images[0]?.source?.data;
+    const deskIssues = designFindings(desk?.design, png ? screenStats(png) : null);
+    const seen = new Set(deskIssues.map((i) => i.text));
+    const phoneIssues = (phone?.design?.issues || []).filter((i) => !seen.has(i.text)).map((i) => ({ ...i, text: `on a phone (375px): ${i.text}` }));
+    const design = [...deskIssues, ...phoneIssues];
+    const severe = design.find((i) => i.severe);
     return {
       url,
-      issue: shot.issue || opened.issue || null,
+      issue: shot.issue || opened.issue || (severe ? `design: ${severe.text}` : null),
+      design,
       errors,
       text: String(shot.visibleText || opened.visibleText || shot.text || opened.text || '').slice(0, 1500),
       images: Array.isArray(shot.images) ? shot.images : [],
@@ -333,7 +406,10 @@ function canLookItself(session) {
 /** The message that hands the model DROPs' own look at the page. */
 function selfCheckMessage(look, goal, withImage) {
   const problems = look.issue ? `Problem a user would hit: ${look.issue}` : look.errors.length ? `Errors on the page:\n${look.errors.join('\n')}` : 'No errors in the console or on the page.';
-  return `[DROPs checked the page itself] DROPs ran the project and opened it in the browser (${look.url}).\n${problems}\n`
+  const design = Array.isArray(look.design) && look.design.length
+    ? `Design problems DROPs measured (these make it look unfinished or cheap; fix every one, worst first):\n${[...look.design].sort((x, y) => Number(y.severe) - Number(x.severe)).map((d) => `- ${d.severe ? '[must fix] ' : ''}${d.text}`).join('\n')}\n`
+    : '';
+  return `[DROPs checked the page itself] DROPs ran the project and opened it in the browser (${look.url}).\n${problems}\n${design}`
     + `What the page shows:\n${look.text || '(nothing readable: the page may be blank or drawn only on a canvas)'}\n\n`
     + (withImage ? 'The screenshot DROPs took is attached. ' : '')
     + `Compare it with what the user asked for${goal ? ` ("${goal.slice(0, 300)}")` : ''}: is every requested part there, and does it look finished `
@@ -341,4 +417,4 @@ function selfCheckMessage(look, goal, withImage) {
     + 'If it is right, say briefly what you saw. Do not claim anything this check did not show.';
 }
 
-module.exports = { needsPlan, planGate, PLAN_GATED, noteWork, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
+module.exports = { screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
