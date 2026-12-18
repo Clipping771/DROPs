@@ -444,9 +444,18 @@ async function snapshot(root, { signal = undefined } = {}) {
     const realIndex = path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'index'], { signal })).trim());
     const tmp = path.join(os.tmpdir(), `drops-snap-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     try {
-      await fs.promises.copyFile(realIndex, tmp).catch((error) => {
+      // Git re-reads a file whose time is not older than the index's own time, since such a file may have changed
+      // after it was added without its time (kept in seconds) or size showing it. A fresh copy has a newer time,
+      // so git trusted the old record and the snapshot kept the old content. The copy keeps the original's time;
+      // it is read before copying, so an index replaced meanwhile only makes git check more.
+      const indexStat = await fs.promises.stat(realIndex).catch((error) => {
         if (error.code !== 'ENOENT') throw error;
+        return null;
       });
+      if (indexStat) {
+        await fs.promises.copyFile(realIndex, tmp);
+        await fs.promises.utimes(tmp, indexStat.atime, indexStat.mtime);
+      }
       const env = { GIT_INDEX_FILE: tmp };
       const { isCredentialFile } = require('./tools');
       const changed = await gitEnv(root, ['ls-files', '--modified', '--deleted', '--others', '--exclude-standard', '-z', '--', '.'], env, { timeout: 60_000, signal });
