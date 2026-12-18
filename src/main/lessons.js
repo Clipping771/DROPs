@@ -422,7 +422,7 @@ function selectForPrompt(ctx = {}) {
   for (const item of ranked) {
     const l = item.lesson;
     const line = `- ${l.text}${(l.count || 1) > 1 ? ` (seen ${l.count}×)` : ''}`;
-    if (used + line.length > PROMPT_BUDGET) break;
+    if (used + line.length > (ctx?.budget || PROMPT_BUDGET)) break;
     selected.push({ ...l, whyInjected: item.reasons.length ? item.reasons.join(', ') : 'general' });
     used += line.length;
   }
