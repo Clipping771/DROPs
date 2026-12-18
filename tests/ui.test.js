@@ -161,10 +161,14 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   const resizeCursor = await divider.evaluate((el) => getComputedStyle(el).cursor);
   assert.match(resizeCursor, /ew-resize$/);
   assert.notEqual(await divider.evaluate((el) => getComputedStyle(el, '::before').backgroundColor), idleLine);
+  // The chat is capped at 1000px (and 72% of the window). In a wide window, such as the zoomed-out macOS runner
+  // (1829 CSS px), it already starts at the cap and cannot grow, so every move goes the way that has room.
+  const room = Math.min(1000, await win.evaluate(() => innerWidth * 0.72)) - chatWidth;
+  const dir = room >= 100 ? 1 : -1;
   await win.mouse.down();
   try {
     assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'pressing the divider keeps the resize cursor');
-    for (const delta of [1, 48, -24]) {
+    for (const delta of dir > 0 ? [1, 48, -24] : [-1, -48, -24]) {
       // macOS can drop a lone synthetic pointer move during a drag: send it again (same position) before judging,
       // and if the chat still has not followed, say what it measured instead of a bare timeout.
       let followed = false;
@@ -180,11 +184,11 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
       near(after.x - start.x, delta, `handle follows a ${delta}px drag`);
       assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor);
     }
-    await win.mouse.move(x + 80, y);
+    await win.mouse.move(x + dir * 80, y);
   } finally {
     await win.mouse.up();
   }
-  near((await divider.boundingBox()).x - start.x, 80, 'release applies the final pointer position');
+  near((await divider.boundingBox()).x - start.x, dir * 80, 'release applies the final pointer position');
   assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
   await divider.dblclick();
   near(await chat.evaluate((el) => el.getBoundingClientRect().width), chatWidth, 'double-click restores the chat width');
@@ -199,13 +203,13 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, maxChatWidth);
     assert.ok((await stage.boundingBox()).width >= Math.min(panelWidth, 300) - 1);
     assert.equal(await stage.evaluate((el) => getComputedStyle(el).cursor), 'default');
-    await win.mouse.move(x + 30, y);
-    await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + 30);
+    await win.mouse.move(x + dir * 30, y);
+    await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + dir * 30);
     assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'the cursor returns at the divider');
     await win.evaluate(() => window.dispatchEvent(new Event('blur')));
     assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
-    await win.mouse.move(x + 64, y);
-    assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 30) <= 1, 'movement after losing focus leaves the divider in place');
+    await win.mouse.move(x + dir * 64, y);
+    assert.ok(Math.abs((await divider.boundingBox()).x - start.x - dir * 30) <= 1, 'movement after losing focus leaves the divider in place');
   } finally {
     await win.mouse.up();
   }
