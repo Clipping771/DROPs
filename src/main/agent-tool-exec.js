@@ -7,6 +7,7 @@ const path = require('path');
 const brand = require('./brand');
 const tools = require('./tools');
 const guards = require('./guards');
+const discipline = require('./harness-discipline');
 const shell = require('./shell');
 const lessons = require('./lessons');
 const contracts = require('./contracts');
@@ -380,8 +381,16 @@ function toolResult(session, { u, meta, run }, prep, { res, text, isError, actio
 function runPreparedTool(session, call) {
   const { u, meta, ctx, fail } = call;
   return session.withFileLocks(session.editLockKeys(u.name, u.input), ctx.signal, async () => {
+    // Plan first: the first edit of a multi-part request waits for a todo_write plan.
+    const planFirst = discipline.planGate(session, call.run, u.name);
+    if (planFirst) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || '' }); return fail(planFirst); }
     let prep;
-    try { prep = await tools.prepare(ctx, u.name, u.input); } catch (e) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || u.input?.to || '' }); return fail(e.message); }
+    try { prep = await tools.prepare(ctx, u.name, u.input); } catch (e) {
+      // A refused edit ("read it first", a bad old_string…) changed nothing: remembered so a later "done" is checked.
+      if (discipline.PLAN_GATED.has(u.name) && call.run) call.run.editRefused = true;
+      session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || u.input?.to || '' });
+      return fail(e.message);
+    }
     meta.summary = prep.summary;
     if (prep.preview) meta.diff = prep.preview;
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: prep.summary, diff: prep.preview });

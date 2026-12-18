@@ -222,19 +222,88 @@ test('admitsUnfinished catches an agent admitting work is left, not finished rep
 });
 
 test('agent: completion guard sends the agent back when it says features remain', async () => {
+  // "build the app" has several parts, so the agent plans first (harness-discipline.js), then builds.
   const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'in_progress' }, { id: 'd', content: 'Deals and tasks', status: 'pending' }] } },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
     { tool: 'powershell', input: { command: 'npm test' } },
     { text: 'Contacts done. The app is ready for the remaining features (deals, tasks).' },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '2', new_string: '3' } },
     { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'completed' }, { id: 'd', content: 'Deals and tasks', status: 'completed' }] } },
     { text: 'Deals and tasks are implemented; npm test passes.' },
   ]);
   await t.agent.send('build the app', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   assert.match(JSON.stringify(t.data.messages), /completion guard/);
+  assert.doesNotMatch(JSON.stringify(t.data.messages), /plan first/, 'a planned build is never refused');
   assert.ok(t.notices.some((n) => /Completion guard/.test(n)));
-  assert.strictEqual(t.calls(), 6, 'agent continued and finished the rest');
+  assert.strictEqual(t.calls(), 8, 'agent continued and finished the rest');
   t.agent.dispose();
+});
+
+test('agent: a multi-part request gets a plan before its first edit, then the edit goes through', async () => {
+  const t = scriptedAgent([
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } }, // no plan yet: refused
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'in_progress' }, { id: 'l', content: 'Lighting', status: 'pending' }] } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'completed' }, { id: 'l', content: 'Lighting', status: 'completed' }] } },
+    { text: 'Board and lighting are done; npm test passes.' },
+  ]);
+  await t.agent.send('create a 3D chess game with better lighting', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const all = JSON.stringify(t.data.messages);
+  assert.match(all, /\[DROPs plan first\]/);
+  assert.equal(fs.readFileSync(path.join(t.dir, 'a.js'), 'utf8').includes('2'), true, 'after planning, the edit was made');
+  assert.ok(t.notices.some((n) => /Plan first/.test(n)));
+  assert.strictEqual(t.calls(), 6);
+  t.agent.dispose();
+});
+
+test('agent: a model that never plans cannot pass off a refused edit as done (the real chess session, replayed)', async () => {
+  // What the small model did in a real session: rewrite the game script, check only its syntax, claim AAA quality,
+  // and keep claiming it. Its edit is refused (no plan), so nothing changes, and DROPs must not stay quiet.
+  const script = [
+    { tool: 'write_file', input: { path: 'a.js', content: 'module.exports = 2;\n' } },
+    { tool: 'powershell', input: { command: 'node -c a.js' } },
+    { text: 'The chess game is now AAA quality: cinematic lighting, premium pieces.' },
+  ];
+  for (let k = 0; k < 4; k++) script.push({ tool: 'powershell', input: { command: 'node -c a.js' } }, { text: 'Verified again. The game is complete and AAA quality.' });
+  const t = scriptedAgent(script);
+  await t.agent.send('make the 3D chess game AAA quality', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const all = JSON.stringify(t.data.messages);
+  assert.match(all, /Your edit was refused[^"]*so no file has changed/);
+  assert.equal(fs.readFileSync(path.join(t.dir, 'a.js'), 'utf8'), 'module.exports = 1;\n', 'the refused edit really did not happen');
+  const last = [...t.data.messages].reverse().find((m) => m.role === 'assistant');
+  assert.match(JSON.stringify(last.content), /DROPs:\*\* no file was changed in this reply/, 'the user is told plainly');
+  assert.ok(t.notices.some((n) => /No file was changed in this reply/.test(n)));
+  t.agent.dispose();
+});
+
+test('agent: DROPs opens a changed static page itself, catches the runtime error, and never lets a false "done" stand', { timeout: 120_000 }, async (tt) => {
+  if (!require('../src/main/browser').available()) return tt.skip('no playwright-core');
+  // The real chess session, replayed with a model that never fixes anything: DROPs must find the bug itself,
+  // show it to the model, and finally tell the user the page is still broken.
+  const script = [
+    { tool: 'todo_write', input: { todos: [{ id: 'a', content: 'Scene', status: 'in_progress' }, { id: 'b', content: 'Check it', status: 'pending' }] } },
+    { tool: 'write_file', input: { path: 'chess.js', content: 'const scene = createScene3D();\n' } },
+    { tool: 'powershell', input: { command: 'node -c chess.js' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'a', content: 'Scene', status: 'completed' }, { id: 'b', content: 'Check it', status: 'completed' }] } },
+    { text: 'The chess game is now AAA quality.' },
+  ];
+  for (let k = 0; k < 5; k++) script.push({ tool: 'powershell', input: { command: 'node -c chess.js' } }, { text: 'Verified. AAA quality.' });
+  const t = scriptedAgent(script);
+  fs.rmSync(path.join(t.dir, 'package.json'));
+  fs.writeFileSync(path.join(t.dir, 'index.html'), '<!doctype html><title>Chess</title><h1>Chess</h1><script src="chess.js"></script>');
+  try {
+    await t.agent.send('make the 3D chess game AAA quality', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = JSON.stringify(t.data.messages);
+    assert.match(all, /\[DROPs checked the page itself\][^"]*createScene3D is not defined/, 'DROPs found the runtime error itself');
+    assert.ok(t.data.messages.some((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some((b) => b.type === 'image')), 'the model was shown the screenshot');
+    const last = [...t.data.messages].reverse().find((m) => m.role === 'assistant');
+    assert.match(JSON.stringify(last.content), /DROPs:\*\* the page still shows a problem[^"]*createScene3D/, 'the false "done" is labeled for the user');
+  } finally {
+    t.agent.dispose(); await require('../src/main/browser').closeAll();
+  }
 });
 
 test('agent: UI check sends the agent to open changed pages in the browser before finishing', { timeout: 120_000 }, async (tt) => {
@@ -299,6 +368,7 @@ test('agent: UI check refuses a "verified" claim while the browser shows a dead 
 
 test('evidence: a spec task is not done until DROPs itself verified every requirement', async () => {
   const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ id: 'p1', content: 'Build every requirement', status: 'completed' }, { id: 'p2', content: 'Check every requirement', status: 'completed' }] } }, // plans first (harness-discipline.js)
     { tool: 'write_file', input: { path: 'b.js', content: 'module.exports = 2;\n' } },
     { tool: 'check_requirement', input: { id: 'FR-1', kind: 'command', command: 'echo it works' } }, // proves nothing: refused
     { tool: 'check_requirement', input: { id: 'FR-1', kind: 'command', command: 'npm test' } },
@@ -321,7 +391,7 @@ test('evidence: a spec task is not done until DROPs itself verified every requir
   assert.equal(t.data.evidenceSummary.selfChecked, 4);
   assert.equal(t.data.evidenceSummary.verified, 0);
   assert.equal(t.data.requirements[2].evidence.kind, 'command');
-  assert.strictEqual(t.calls(), 9, 'finished once every requirement had evidence');
+  assert.strictEqual(t.calls(), 10, 'finished once every requirement had evidence (9 steps + the plan)');
   t.agent.dispose();
 });
 
