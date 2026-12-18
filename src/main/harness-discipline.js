@@ -466,4 +466,38 @@ function selfCheckMessage(look, goal, withImage) {
     + 'If it is right, say briefly what you saw. Do not claim anything this check did not show.';
 }
 
-module.exports = { noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
+/** Whether a model can be asked to review a screenshot: Claude, Gemini and OpenAI's vision models (not DeepSeek or local). */
+function canReviewImages(model) {
+  const m = String(model || '');
+  const p = providers.providerOf(m);
+  if (p === 'anthropic' || p === 'gemini') return true;
+  return /^(?:oai|openai):(?:gpt-4o|gpt-4\.1|gpt-5|o3|o4)/i.test(m);
+}
+
+/** The rubric a second model uses to look at DROPs' screenshot of the page against the request. */
+function designReviewPrompt(goal) {
+  return `This is a screenshot of a page a coding agent just built or changed.${goal ? ` The user asked for: "${String(goal).slice(0, 400)}".` : ''}\n`
+    + 'List the defects a careful designer would see, worst first: parts of the request that are missing; broken, overlapping or '
+    + 'cut-off layout; text that is unreadable, too small or low in contrast; uneven spacing or alignment; sizes or proportions that '
+    + 'look wrong; placeholder or lorem text; blank areas; anything that looks unfinished or cheap. Only what you can see in this '
+    + 'image: do not guess about code. Reply with JSON only: {"defects": ["short concrete defect and where it is", ...]} '
+    + '(at most 6; an empty list when it looks finished and matches the request).';
+}
+
+/** The defects from a design reviewer's reply, or null when the reply is not the JSON asked for. */
+function parseDesignReview(text) {
+  try {
+    const j = JSON.parse((String(text || '').match(/\{[\s\S]*\}/) || ['null'])[0]);
+    if (!j || !Array.isArray(j.defects)) return null;
+    return j.defects.map((d) => String(d).replace(/\s+/g, ' ').trim().slice(0, 240)).filter(Boolean).slice(0, 6);
+  } catch { return null; }
+}
+
+/** What the working model is told about a second model's design review. */
+function designReviewMessage(reviewer, defects) {
+  return `[DROPs design review] A second model (${reviewer}) looked at the screenshot against the request and saw:\n`
+    + defects.map((d) => `- ${d}`).join('\n')
+    + '\nFix each one that is real, worst first, then look at the page again. If one is wrong, say why in one line.';
+}
+
+module.exports = { noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewPrompt, parseDesignReview, designReviewMessage };

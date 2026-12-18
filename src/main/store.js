@@ -588,6 +588,7 @@ const SETTABLE_KEYS = new Set([
   'crossModelGate',
   'parallelPlanning',
   'uiCheck',
+  'designReview',
   'crossFileGuard',
   'specPlan',
   'autoFallback',
@@ -641,7 +642,7 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       ...rest
     } = patch || {};
     if (!internal) for (const key of TRUST_MAP_KEYS) delete rest[key];
-    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
+    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'designReview', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
     for (const [k, v] of Object.entries(rest)) {
       const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
       if (!allowed) {
