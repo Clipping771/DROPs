@@ -1700,7 +1700,7 @@ class AgentSession {
           });
         } catch { /* live preview is best-effort */ }
       }, 180);
-    }).catch(() => {});
+    }).catch(require('./logger').quiet('preview', 'live preview'));
   }
 
   /** Sends the browser session's current picture to the live pane. */

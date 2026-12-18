@@ -382,7 +382,25 @@ defaultLogger.writeEntry = (entry) => {
 const flush = () => storage.enabled() ? storage.run('barrier') : Promise.resolve();
 
 
+/**
+ * For a failure DROPs carries on past (best-effort work): note it in the log instead of dropping it silently.
+ * Use as `.catch(quiet('mcp', 'sync servers'))` or `catch (e) { quiet('tasks', 'restore task')(e); }`. Each spot logs
+ * its first 3 failures, then every 100th, so a failure that repeats in a loop cannot flood the log.
+ */
+const quietCounts = new Map();
+function quiet(subsystem, where) {
+  return (err) => {
+    try {
+      const key = `${subsystem}:${where}`;
+      const n = (quietCounts.get(key) || 0) + 1;
+      quietCounts.set(key, n);
+      if (n <= 3 || n % 100 === 0) defaultLogger.log('debug', subsystem, `${where} failed; carried on${n > 3 ? ` (${n} times)` : ''}`, { error: err });
+    } catch { /* logging must never throw from an error handler */ }
+  };
+}
+
 module.exports = {
+  quiet,
   flush,
   StructuredLogger,
   logger: defaultLogger,

@@ -251,7 +251,7 @@ class McpManager {
           const delay = 1500 * (2 ** attempt);
           const timer = setTimeout(() => {
             if (this.servers.get(name) !== entry || entry.closing) return;
-            this.connect(name, cfg, allowLocal).catch(() => {});
+            this.connect(name, cfg, allowLocal).catch(require('./logger').quiet('mcp', `reconnect ${name}`));
           }, delay);
           timer.unref?.();
         }
