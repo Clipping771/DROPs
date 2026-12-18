@@ -132,3 +132,107 @@ test('real browser: DROPs opens a broken static page and sees the error and a sc
     assert.equal(look.images.length, 1);
   } finally { agent.dispose({ save: false }); await require('../src/main/browser').closeAll(); }
 });
+
+// A small web app the way a Vite/React project looks to DROPs: a web framework in package.json, installed
+// dependencies, and a dev script that prints its localhost address like Vite does.
+function devApp(dir, { page = '<!doctype html><title>Shop</title><h1>Cart</h1><script>Cart.render()</script>', dev = 'node server.js' } = {}) {
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { dev }, devDependencies: { vite: '^6.0.0' } }));
+  fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'server.js'), `const http = require('http');
+const s = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(${JSON.stringify(page)}); });
+s.listen(0, '127.0.0.1', () => console.log('  VITE v6.0.0  ready in 120 ms\\n  ➜  Local:   http://localhost:' + s.address().port + '/'));`);
+}
+
+test('DROPs knows which projects it can run itself, and never installs packages to do it', () => {
+  const { agent, dir } = session();
+  try {
+    assert.equal(discipline.devServerCommand(dir), null, 'no package.json');
+    devApp(dir);
+    assert.deepEqual(discipline.devServerCommand(dir), { command: 'npm run dev', script: 'dev' });
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), '');
+    assert.equal(discipline.devServerCommand(dir).command, 'pnpm run dev', 'the project\'s own package manager');
+    fs.rmSync(path.join(dir, 'node_modules'), { recursive: true });
+    assert.equal(discipline.devServerCommand(dir), null, 'dependencies not installed: DROPs does not install them itself');
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'electron .' }, devDependencies: { electron: '1', react: '1' } }));
+    assert.equal(discipline.devServerCommand(dir), null, 'an Electron app is checked with the app tool, not a browser');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'node cli.js' }, dependencies: { chalk: '1' } }));
+    assert.equal(discipline.devServerCommand(dir), null, 'not a web app');
+  } finally { agent.dispose({ save: false }); }
+});
+
+test('outside full auto DROPs runs nothing of the project without asking, and a "no" means it does not look', async () => {
+  const { agent, dir } = session();
+  try {
+    devApp(dir);
+    agent.data.mode = 'auto-edit';
+    let asked = null;
+    agent.askPermission = async (u, meta) => { asked = meta.summary; return { decision: 'deny' }; };
+    const fakeBrowser = { available: () => true, act: async () => { throw new Error('must not open anything'); } };
+    const look = await discipline.lookAtDevApp(agent, undefined, { browser: fakeBrowser });
+    assert.equal(look, null);
+    assert.match(asked, /npm run dev[\s\S]*DROPs starts the app/);
+    assert.equal(agent.procs.list().length, 0, 'nothing was started');
+
+    // In the default modes (UI check not on) the completion check does not even ask.
+    const real = discipline.lookAtDevApp;
+    let called = false;
+    discipline.lookAtDevApp = async () => { called = true; return null; };
+    try {
+      await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: {} }, [], []);
+      assert.equal(called, false, 'no new prompt in the default modes');
+    } finally { discipline.lookAtDevApp = real; }
+  } finally { agent.dispose({ save: false }); }
+});
+
+test('real browser: DROPs starts a web app\'s dev server itself, sees the runtime error, and stops the server', { timeout: 120_000 }, async (t) => {
+  if (!require('../src/main/browser').available()) { t.skip('no browser on this machine'); return; }
+  const { agent, dir } = session();
+  try {
+    devApp(dir);
+    agent.data.mode = 'yolo';
+    agent.data.lastUserGoal = { text: 'build the shop cart page', at: Date.now() };
+    const findings = [], images = [];
+    const run = { uiDirty: true };
+    await selfCheckFindings(agent, { s: {}, run, opts: { model: 'gemini-3.5-flash-lite' } }, findings, images);
+    assert.equal(findings.length, 1, 'DROPs looked itself');
+    assert.match(findings[0], /\[DROPs checked the page itself\][\s\S]*http:\/\/localhost:\d+/);
+    assert.match(findings[0], /Cart/, 'what the page shows');
+    assert.match(`${findings[0]} ${run.uiIssue}`, /Cart is not defined|Cart/);
+    assert.ok(run.uiIssue || /error/i.test(findings[0]), 'the runtime error is reported');
+    assert.equal(images.length, 1, 'with the screenshot');
+    assert.ok(agent.procs.list().every((p) => !agent.procs.get(p.id)?.running), 'the server DROPs started is stopped again');
+    const url = findings[0].match(/http:\/\/localhost:\d+\//)[0];
+    const alive = await new Promise((r) => { const q = require('node:http').get(url, { timeout: 1500 }, (res) => { res.resume(); r(true); }); q.on('error', () => r(false)); q.on('timeout', () => { q.destroy(); r(false); }); });
+    assert.equal(alive, false, 'and nothing of it is left listening (npm\'s child node process too)');
+  } finally { agent.dispose({ save: false }); await require('../src/main/browser').closeAll(); }
+});
+
+test('a dev server that crashes is itself the problem DROPs reports (no false "done")', { timeout: 60_000 }, async () => {
+  const { agent, dir } = session();
+  try {
+    devApp(dir, { dev: 'node -e "console.error(\'Error: Cannot find module ./App\'); process.exit(1)"' });
+    agent.data.mode = 'yolo';
+    const fakeBrowser = { available: () => true, act: async () => { throw new Error('nothing to open'); } };
+    const look = await discipline.lookAtDevApp(agent, undefined, { browser: fakeBrowser, readyMs: 20000 });
+    assert.ok(look);
+    assert.match(look.issue, /stopped \(exit code \d+\) before the app came up[\s\S]*Cannot find module/);
+  } finally { agent.dispose({ save: false }); }
+});
+
+test('a dev server the model already started is reused, not started twice', { timeout: 60_000 }, async () => {
+  const { agent, dir } = session();
+  try {
+    devApp(dir);
+    agent.data.mode = 'yolo';
+    const p = await agent.procs.start('node server.js', 'dev');
+    for (let i = 0; i < 100 && !/Local:/.test(p.output); i++) await new Promise((r) => setTimeout(r, 100));
+    const opened = [];
+    const fakeBrowser = { available: () => true, act: async (key, input) => { if (input.action === 'open') opened.push(input.url); return { text: '', images: [] }; } };
+    await discipline.lookAtDevApp(agent, undefined, { browser: fakeBrowser, settleMs: 0 });
+    assert.equal(opened.length, 1);
+    assert.match(opened[0], /^http:\/\/localhost:\d+\/$/);
+    assert.equal(agent.procs.list().length, 1, 'no second server');
+    assert.equal(agent.procs.get(p.id).running, true, 'the model\'s own server is left running');
+  } finally { agent.dispose({ save: false }); }
+});
