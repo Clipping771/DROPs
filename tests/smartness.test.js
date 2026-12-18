@@ -121,3 +121,22 @@ test('a failure from an earlier task does not fail a later one, and a check on a
   assert.deepEqual(data.unresolvedIssues, []);
   assert.equal(data.verificationChecks.some((c) => c.failure), false);
 });
+
+test('in a static site, changing the page script (chess.js) means the page must be looked at', () => {
+  const { trackEdit } = require('../src/main/agent-tool-exec');
+  const { agent, dir } = session();
+  try {
+    fs.writeFileSync(path.join(dir, 'index.html'), '<script src="chess.js"></script>');
+    fs.writeFileSync(path.join(dir, 'chess.js'), '');
+    assert.equal(agent.isStaticSite(), true);
+    const run = { editedFiles: new Set(), diagErrors: new Map() };
+    trackEdit(agent, { u: { name: 'write_file', input: { path: 'chess.js' } }, run }, {}, [path.join(dir, 'chess.js')], false, 'Diagnostics: syntax OK.');
+    assert.equal(run.uiDirty, true, 'a script edit in a static site needs the UI check');
+    assert.equal(agent.uiCheckOn({ uiCheck: true }), true);
+
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    const other = { editedFiles: new Set(), diagErrors: new Map() };
+    trackEdit(agent, { u: { name: 'write_file', input: { path: 'chess.js' } }, run: other }, {}, [path.join(dir, 'chess.js')], false, '');
+    assert.notEqual(other.uiDirty, true, 'with a package.json, a plain .js file is not assumed to be page code');
+  } finally { agent.dispose({ save: false }); }
+});

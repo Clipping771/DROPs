@@ -355,6 +355,12 @@ class AgentSession {
    */
   /** The UI check runs for web apps when a browser is available: always in yolo/headless mode, and in
    *  other modes when the uiCheck setting is on. */
+  /** A web page served as files (index.html at the root, no package.json): its scripts are its UI. */
+  isStaticSite() {
+    const root = this.data.projectDir;
+    return fs.existsSync(path.join(root, 'index.html')) && !fs.existsSync(path.join(root, 'package.json'));
+  }
+
   uiCheckOn(s) {
     if (s.uiCheck === false || !require('./browser').available()) return false;
     if (s.uiCheck !== true && this.data.mode !== 'yolo') return false;

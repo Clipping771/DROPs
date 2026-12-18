@@ -249,7 +249,9 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
     run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false;
     for (const k of keys) {
       run.editedFiles.add(k);
-      if (guards.isUiFile(k)) run.uiDirty = true;
+      // In a plain static site the page's behaviour lives in its .js files (a game's chess.js), so changing them
+      // changes the UI too and the page must be looked at, not only syntax-checked.
+      if (guards.isUiFile(k) || (/\.m?js$/i.test(k) && session.isStaticSite?.())) run.uiDirty = true;
     }
   }
   if (run.cross) run.cross.gen++;
@@ -391,4 +393,4 @@ function runPreparedTool(session, call) {
   });
 }
 
-module.exports = { runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
+module.exports = { trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
