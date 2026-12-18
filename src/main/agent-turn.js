@@ -21,7 +21,7 @@ const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
 const git = require('./git');
-const { sourceFingerprint, specRequirements, mergeRequirements, specPlanNote, admitsUnfinished, executionLedgerSections } = require('./agent-evidence');
+const { sourceFingerprint, specRequirements, mergeRequirements, specPlanNote, admitsUnfinished, executionLedgerSections, pruneStaleChecks } = require('./agent-evidence');
 const agentQa = require('./agent-qa');
 const { inlineConversationContext } = require('./chat-response');
 const { instructionTrustState } = require('./agent-instructions');
@@ -237,6 +237,9 @@ function escalateModel(session, t, reason) {
 }
 
 /** The per-run guard state, plus Auto & Fusion routing of the starting model. */
+/** Refusals of a repeated failing call, in one run, after which the run stops as stuck. */
+const LOOP_BLOCK_STOP = 8;
+
 function createRunState(session, t) {
   const { s, text } = t;
   t.strictVerification = s.requireVerification === true && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode);
@@ -252,6 +255,8 @@ function createRunState(session, t) {
     edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
     editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(session.data.projectDir).verify,
   };
+  run.startedAt = Date.now();
+  pruneStaleChecks(session.data, session.data.projectDir);
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
@@ -343,6 +348,11 @@ async function stepPreamble(session, t) {
   if (run.steps === 1 && isPlanContinuation(text, approvedPlan) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
     && (session.data.plan?.structuredDag || approvedPlan) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
     await drivePlan(session, t);
+  }
+  // The loop guard refuses a repeated failing call, and each refusal already escalates the model. When the agent
+  // keeps hitting it anyway it is stuck: stop and say so instead of burning the rest of the step budget.
+  if ((run.guard.metrics?.loopBlocks || 0) >= LOOP_BLOCK_STOP) {
+    return stopWithError(session, t, { message: `Stopped: the agent repeated a failing approach ${run.guard.metrics.loopBlocks} times and did not change course. Say what to try differently, or send "continue" to let it try again.` });
   }
   if (t.maxSteps > 0 && run.steps > t.maxSteps) {
     return stopWithError(session, t, { message: `Stopped after ${t.maxSteps} steps (limit in Settings). Send "continue" to keep going.` });

@@ -58,14 +58,16 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
   session.emit('compact-start', { reason, messages: head.length });
   const stateLines = buildExecutionLedger(data);
   const stateNote = stateLines.length ? `\n\n<session_state>\n${stateLines.join('\n')}\n</session_state>` : '';
-  const summary = await session.trackModelRequest('Context summary', (onModel) => providers.completeEconomy({
+  // The working model writes the summary: everything older than the last few messages becomes this text, so
+  // it must keep what the main model understood, not what the cheapest model in the family made of it.
+  const summary = await session.trackModelRequest('Context summary', (onModel) => providers.complete({
     model: opts.model, system: ctxEngine.SUMMARY_SYSTEM, activity: 'Context summary',
     sessionId: data.id, turnIndex: data.turns.length - 1, workload: data.bitGuardrails ? 'bit' : 'chat',
     ...(providers.providerOf(opts.model) === 'ollama' ? {} : { effort: 'medium' }),
     deps: session.deps, signal,
     prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
     onModel, onUsage: (usage, model) => session.accountSubUsage(usage, model),
-  }, providers.complete), signal);
+  }), signal);
   signal.throwIfAborted();
   if (!summary) throw new Error('Compaction produced an empty summary.');
   // The task being worked on and the session state are copied exactly, not left to the summarizer.

@@ -99,16 +99,17 @@ function preflight(session, call) {
 // ---------- handlers that run before the turn's starting Git checkpoint ----------
 
 function searchTools(session, { u, meta, run, fail }) {
-  session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: 'MCP tool discovery' });
-  const query = u.input.query.trim().toLowerCase();
+  session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: 'Tool discovery' });
+  const query = String(u.input.query || '').trim().toLowerCase();
   if (!query || query.length > 256) return fail('Provide a tool name or up to 256 characters of search terms.');
-  const defs = session.deps.mcp?.toolDefs?.(new Set()) || [];
+  // Built-in opt-in tools (apply_patch, verify_build, remember, ...) first, then connected MCP tools.
+  const defs = [...(session.searchableBuiltinDefs?.() || []), ...(session.deps.mcp?.toolDefs?.(new Set()) || [])];
   const exact = defs.find((def) => def.name.toLowerCase() === query);
   const terms = query.match(/[\p{L}\p{N}]+/gu) || [];
   const names = exact ? [exact.name] : defs.filter(({ name, description }) => terms.length &&
     terms.every((term) => `${name} ${description}`.toLowerCase().includes(term))).slice(0, 5).map(({ name }) => name);
   for (const name of names) loadMcpSchema(run, name);
-  const text = names.length ? `MCP schemas available on the next call: ${names.join(', ')}` : 'No connected MCP tools match that query.';
+  const text = names.length ? `Tools available on the next call: ${names.join(', ')}` : 'No built-in or connected MCP tools match that query.';
   run.guard.record(u.name, u.input, true);
   return done(session, u, meta, text);
 }

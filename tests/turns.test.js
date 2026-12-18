@@ -433,7 +433,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
 
-test('Phase 3: single-agent default, 24 tools, cached prefix under 4,000 tokens and first request under 5,000', () => {
+test('Phase 3: single-agent default, 30 tools with full descriptions, cached prefix under 8,000 tokens and first request under 10,000', () => {
   const store = require('../src/main/store');
   const defaults = store.getSettings();
   assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
@@ -446,12 +446,18 @@ test('Phase 3: single-agent default, 24 tools, cached prefix under 4,000 tokens 
     const names = new Set(defs.map((d) => d.name));
     assert.equal(names.has('swarm'), false, 'swarm omitted by default');
     assert.equal(names.has('run_workflow'), false, 'run_workflow omitted by default');
-    assert.equal(defs.length, 24, 'default tool count');
+    // 24 core tools plus the code-intelligence tools that are now always offered (code_search, find_references,
+    // type_check, multi_edit, rename_symbol) and search_tools, which also finds built-in opt-in tools.
+    assert.equal(defs.length, 30, 'default tool count');
     const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
-    assert.ok(Math.ceil(baseChars / 4) < 4000, `cached prefix (system + tools) should be <4000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    // Tool descriptions are sent whole (they carry each tool's rules); this prefix is cached, so it is paid once.
+    // 8,000 (was 6,000): the full working procedure, tools notes and visual-results guidance came back on
+    // 2026-12-18 after trimming them made the agent stop planning and checking its work.
+    assert.ok(Math.ceil(baseChars / 4) < 8000, `cached prefix (system + tools) should be <8000 tokens, got ${Math.ceil(baseChars / 4)}`);
     // The first request also carries the per-turn context (repo map, plan, lessons). Keep it bounded too.
     const firstChars = baseChars + agent.dynamicPromptContext(model, 'fix the login bug').length;
-    assert.ok(Math.ceil(firstChars / 4) < 5000, `first request should be <5000 tokens, got ${Math.ceil(firstChars / 4)}`);
+    // Room for the 12,000-character repo map a real project gets (about 3,000 tokens).
+    assert.ok(Math.ceil(firstChars / 4) < 10000, `first request should be <10000 tokens, got ${Math.ceil(firstChars / 4)}`);
   } finally { agent.dispose(); }
 });
 

@@ -65,7 +65,7 @@ const DEFAULTS = {
   maxTokensPerTask: 0,
   ollamaEnabled: true,
   ollamaUrl: 'http://127.0.0.1:11434',
-  ollamaCtx: 16384,
+  ollamaCtx: 0, // 0 = Auto: sized to this machine's memory (ollama.autoCtx)
   // tools
   mcpServers: {},
   allowProjectMcp: false,
