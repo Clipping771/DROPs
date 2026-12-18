@@ -73,8 +73,17 @@ function similar(a, b) {
 }
 
 /** Counts a tool call that did real work, so a plan step ticked with none behind it can be told apart. */
-function noteWork(run, toolName, isError) {
-  if (run && !isError && WORK_TOOLS.has(toolName)) run.work = (run.work || 0) + 1;
+// A command that only prints, lists, moves around or waits does no work for a plan step: "echo step 2" before
+// ticking step 2 must not count as doing it. Every part of a chained command must be such a no-op to be ignored.
+const NO_OP_PART = /^\s*(?:echo|printf|write-(?:host|output)|ls|dir|gci|get-childitem|pwd|get-location|cd|set-location|pushd|popd|cls|clear|sleep|start-sleep|true|:|exit|whoami|date|get-date|cat|type|gc|get-content|head|tail|more)\b[^|;&]*$/i;
+function isNoOpCommand(cmd) {
+  const parts = String(cmd || '').split(/&&|\|\||;|\r?\n/).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((x) => NO_OP_PART.test(x));
+}
+function noteWork(run, toolName, isError, input) {
+  if (!run || isError || !WORK_TOOLS.has(toolName)) return;
+  if ((toolName === 'shell' || toolName === 'powershell') && isNoOpCommand(input?.command)) return;
+  run.work = (run.work || 0) + 1;
 }
 
 /**
@@ -417,4 +426,4 @@ function selfCheckMessage(look, goal, withImage) {
     + 'If it is right, say briefly what you saw. Do not claim anything this check did not show.';
 }
 
-module.exports = { screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };
+module.exports = { screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages };

@@ -174,7 +174,7 @@ function recordActionCheckpoint(session, u, prep) {
   return actionCheckpointId;
 }
 
-function recordToolMetrics(run, name, elapsedMs, isError) {
+function recordToolMetrics(run, name, elapsedMs, isError, input) {
   run.toolMetrics = run.toolMetrics || { calls: 0, errors: 0, totalMs: 0, byTool: {} };
   run.toolMetrics.calls++;
   run.toolMetrics.totalMs += elapsedMs;
@@ -182,7 +182,7 @@ function recordToolMetrics(run, name, elapsedMs, isError) {
   const tm = (run.toolMetrics.byTool[name] ||= { calls: 0, errors: 0, totalMs: 0 });
   tm.calls++; tm.totalMs += elapsedMs; if (isError) tm.errors++;
   // Plan follow-up: work done, so a plan step ticked afterwards has something behind it.
-  discipline.noteWork(run, name, isError);
+  discipline.noteWork(run, name, isError, input);
 }
 
 /** After a successful edit: the after-edit hook, project contracts and Never-Again regressions. */
@@ -331,7 +331,7 @@ async function execute(session, call, prep) {
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
   const isError = (typeof res === 'object' && res.isError) || emptySuite;
   if (emptySuite) text += '\n[DROPs] The test runner reported no passing tests.';
-  recordToolMetrics(run, u.name, toolElapsedMs, isError);
+  recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);
   session.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!session.procs.sandbox), u.name);

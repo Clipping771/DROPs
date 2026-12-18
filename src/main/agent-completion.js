@@ -230,8 +230,8 @@ async function selfCheckFindings(session, t, findings, images) {
   t.selfChecked = false;
   if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
   const isStatic = !!session.isStaticSite?.();
-  // Running a project's dev server executes its scripts: only where the UI check is on (full auto, or the
-  // setting turned on), so the default modes gain no new prompt.
+  // Running a project's dev server executes its scripts: only where the UI check is on, and outside full auto only
+  // after the user says yes to starting it (lookAtDevApp asks, with "always" for that command).
   if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
   let look = null;
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }

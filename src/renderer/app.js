@@ -4625,12 +4625,14 @@ async function doSend(v, text, images, action = 'inline') {
     tag?.setAttribute('role', 'status');
   }
   if (!isRunning) u.classList.add('pending');
-  // Be honest once per session: a small local model is the main limit on how well the agent works.
+  // Say once per session how DROPs works with a small local model: it keeps it to a plan and checks its work, and
+  // the reply says plainly what was not done or checked. (DROPs exists to make small models do good work, so it
+  // does not tell the user to switch to a bigger one.)
   const pickedModel = v.id === S.current ? $('#modelSel').value : v.data.model;
   const mi = S.info?.models.find((x) => x.id === pickedModel);
   if (!isRunning && !v.smallWarned && mi?.params && mi.params < 14 && !mi.cloud) {
     v.smallWarned = true;
-    place(v, noticeEl('info', `${mi.label.split(' — ')[0]} is a small local model: fine for simple edits, weaker on big or complex projects. For those, pick Auto, Claude or a Gemini Pro model.`));
+    place(v, noticeEl('info', `${mi.label.split(' — ')[0]} is a small local model. DROPs keeps it to a plan, checks each change, and says plainly in the reply what was not done or not checked. Big jobs go best as a few smaller asks.`));
   }
   autoScroll(v);
   if (!isRunning) { v.busy = true; v.started = Date.now(); setWorking(v, true, 'Thinking'); }

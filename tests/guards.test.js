@@ -175,7 +175,7 @@ test('agent: verification guard nudges when todo_write items remain unfinished',
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] } },
     { text: 'All done.' }, // should nudge for unfinished Step 2
     // The step is worked on before it is ticked (ticking with no work at all is its own check, tested below).
-    { tool: 'powershell', input: { command: 'echo step 2' } },
+    { tool: 'powershell', input: { command: 'node -e "require(\'fs\').writeFileSync(\'step2.txt\', \'2\')"' } },
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'completed' }] } },
     { text: 'All steps finished.' },
   ]);
@@ -184,6 +184,25 @@ test('agent: verification guard nudges when todo_write items remain unfinished',
   assert.match(all, /still has unfinished items \(Step 2\)/);
   assert.strictEqual(t.calls(), 5);
   t.agent.dispose();
+});
+
+test('plan follow-up: "echo step 2" before ticking step 2 is not work, so the step is caught as ticked with nothing behind it', async () => {
+  const { isNoOpCommand } = require('../src/main/harness-discipline');
+  for (const c of ['echo step 2', 'Write-Host done', 'ls; pwd', 'cd src && dir', 'Start-Sleep 1', 'cat a.js']) assert.equal(isNoOpCommand(c), true, c);
+  for (const c of ['npm test', 'node build.js', 'echo hi > a.txt && npm run build', 'git commit -m x', 'echo x | node fix.js', 'cat a | sort > b']) assert.equal(isNoOpCommand(c), false, c);
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Add the cart page', status: 'in_progress' }] } },
+    { tool: 'powershell', input: { command: 'echo adding the cart page' } },
+    { tool: 'todo_write', input: { todos: [{ content: 'Add the cart page', status: 'completed' }] } },
+    { text: 'All done, the cart page is added.' },
+    { text: 'Done.' },
+    { text: 'Done.' },
+  ]);
+  try {
+    await t.agent.send('add a cart page', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(JSON.stringify(t.data.messages), /Add the cart page/);
+    assert.ok(t.notices.some((n) => /plan/i.test(n)) || /ticked|nothing behind|no work/i.test(JSON.stringify(t.data.messages)), 'the echo did not count as doing the step');
+  } finally { t.agent.dispose(); }
 });
 
 test('plan follow-up: a model that ticks every step without doing any of them is sent back, then labeled', async () => {
