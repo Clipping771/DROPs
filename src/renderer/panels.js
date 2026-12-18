@@ -3188,14 +3188,12 @@ const Panels = (() => {
       strip.textContent = '';
       return;
     }
-    // One quiet line: only the dot is coloured (red problem, amber approval), the text stays neutral.
     const items = [];
     let state = 'hidden';
     const waitingCount = v.waiting?.size || 0;
     const cost = Number(v.data?.usage?.cost) || 0;
     if (v.lastError) {
       state = 'problem';
-      // Older sessions only know that the last reply failed, not why.
       const reason = typeof v.lastError === 'string' ? v.lastError : 'The last reply ended with an error';
       items.push({ kind: 'problem', label: 'Problem: ', text: reason.slice(0, 120) });
     }
@@ -3217,7 +3215,6 @@ const Panels = (() => {
     strip.replaceChildren(...items.map((item) => {
       const span = h('span', `qs-pill qs-${item.kind}`);
       span.title = item.text;
-      // The label is for screen readers; on screen the dot says it.
       if (item.label) span.appendChild(h('span', 'sr-only', item.label));
       span.appendChild(document.createTextNode(item.text));
       return span;
@@ -3903,6 +3900,17 @@ const Panels = (() => {
         el.appendChild(slot);
       }
       el.append(h('span', 'sr-only', 'DROPs'), h('h1', 'hero-greet-1', greeting()), h('p', 'hero-greet-2', 'What shall we build?'));
+    }
+    const existingConnect = $('#connectModelBtn');
+    const needsModel = !S.settings?.hasKey && !(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled);
+    if (needsModel && !existingConnect) {
+      const btn = h('button', 'ui-text-btn hero-connect-btn', 'Connect a model →');
+      btn.id = 'connectModelBtn';
+      btn.type = 'button';
+      btn.onclick = () => openSettings('providers');
+      el.appendChild(btn);
+    } else if (!needsModel && existingConnect) {
+      existingConnect.remove();
     }
 
     renderHomeContinue();

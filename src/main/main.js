@@ -568,7 +568,7 @@ function createWindow({ reveal = false } = {}) {
     winIcon = resolveWindowIcon();
   } catch (e) { console.error('Window icon setup failed:', e); }
   win = new BrowserWindow({
-    width: 1560, height: 960, ...bounds.rect, minWidth: 1100, minHeight: 640,
+    width: 1560, height: 960, ...bounds.rect, minWidth: 640, minHeight: 520,
     backgroundColor: OVERLAY[t].color,
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
