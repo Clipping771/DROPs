@@ -3156,7 +3156,9 @@ test('the DROPs approval window decides alone: the chat page, a wrong token or a
     const prompt = await ask();
     assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
     assert.match(await prompt.textContent('pre'), /afterEditCommand/);
-    assert.equal(await prompt.evaluate(() => { const pre = document.querySelector('pre'); return pre.scrollHeight <= pre.clientHeight + 1; }), true, 'the detail is fully visible');
+    await prompt.waitForSelector('body[data-fitted]', { state: 'attached', timeout: 10000 });
+    const fit = await prompt.evaluate(() => { const pre = document.querySelector('pre'); return { scroll: pre.scrollHeight, client: pre.clientHeight, inner: window.innerHeight }; });
+    assert.ok(fit.scroll <= fit.client + 1, `the detail is fully visible (${JSON.stringify(fit)})`);
     assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
     if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
 

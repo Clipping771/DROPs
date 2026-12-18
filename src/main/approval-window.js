@@ -125,7 +125,20 @@ function createApprovalWindows({ BrowserWindow, ipcMain, nativeTheme, getTheme }
         ]);
         const entry = open.get(id);
         if (!entry || win.isDestroyed()) return;
-        if (natural > 0) win.setContentSize(480, Math.min(560, Math.max(150, Math.ceil(natural))));
+        if (natural > 0) {
+          const h = Math.min(560, Math.max(150, Math.ceil(natural)));
+          // macOS can ignore a programmatic resize of a non-resizable window: allow it just for this call.
+          win.setResizable(true);
+          win.setContentSize(480, h);
+          win.setResizable(false);
+          // Mark the page once the new size has reached it (tests wait for this; the user never sees the old size).
+          await win.webContents.executeJavaScript(`new Promise((r) => { const t = Date.now();
+            const check = () => (window.innerHeight >= ${h} - 2 || Date.now() - t > 1000) ? r() : setTimeout(check, 16); check(); })
+            .then(() => { document.body.dataset.fitted = '1'; })`, false).catch(() => {});
+          if (win.isDestroyed()) return;
+        } else if (!win.isDestroyed()) {
+          await win.webContents.executeJavaScript(`document.body.dataset.fitted = '1'`, false).catch(() => {});
+        }
         entry.shownAt = Date.now();
         win.show();
         win.focus();
