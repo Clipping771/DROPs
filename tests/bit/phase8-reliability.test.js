@@ -291,3 +291,40 @@ test('Phase 3, 4, 5, 6 & 7: critic, trust, canary, journal, integrity, doctor, a
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// Windows: the worker replaces .bit/worker.json while DROPs reads it. A read during the rename, or a rename while
+// the file is open, fails with EPERM/EBUSY for a moment. Seen on CI: DROPs stopped a healthy worker 24 ms after it
+// started ("stopped", no error), so Bit never became Active.
+test('worker status survives a busy file on Windows: rename and read retry instead of failing', () => {
+  const nodeFs = require('node:fs');
+  const { atomicWriteFile, retryBusy } = require('../../src/bit/reliability');
+  const { readWorkerStatus } = require('../../src/bit/worker');
+  const dir = nodeFs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'bit-busy-'));
+  const file = require('node:path').join(dir, '.bit', 'worker.json');
+  const busy = (code) => Object.assign(new Error(`${code}: operation not permitted`), { code });
+
+  const realRename = nodeFs.renameSync;
+  let renames = 0;
+  nodeFs.renameSync = (...args) => { renames++; if (renames <= 2) throw busy('EPERM'); return realRename(...args); };
+  try {
+    atomicWriteFile(file, JSON.stringify({ pid: process.pid, status: 'checking', heartbeatAt: new Date().toISOString() }));
+  } finally { nodeFs.renameSync = realRename; }
+  assert.equal(renames, 3, 'the rename was retried');
+  assert.equal(JSON.parse(nodeFs.readFileSync(file, 'utf8')).status, 'checking');
+
+  const realRead = nodeFs.readFileSync;
+  let reads = 0;
+  nodeFs.readFileSync = (p, ...rest) => { if (String(p) === file && ++reads === 1) throw busy('EBUSY'); return realRead(p, ...rest); };
+  let st;
+  try { st = readWorkerStatus(dir); } finally { nodeFs.readFileSync = realRead; }
+  assert.equal(st.status, 'checking', 'a live worker is not reported unreadable because of one busy read');
+
+  // Other errors are not retried, and a file that stays busy still fails in the end.
+  let calls = 0;
+  assert.throws(() => retryBusy(() => { calls++; throw busy('ENOSPC'); }), /ENOSPC/);
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.throws(() => retryBusy(() => { calls++; throw busy('EBUSY'); }), /EBUSY/);
+  assert.equal(calls, 11);
+  nodeFs.rmSync(dir, { recursive: true, force: true });
+});
