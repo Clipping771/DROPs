@@ -248,6 +248,47 @@ async function selfCheckFindings(session, t, findings, images) {
 }
 
 /**
+ * MCP self-check: after the model changed something through an MCP server (Blender, Unity, UE5, ...) and did not
+ * look at it itself, DROPs calls the server's screenshot tool (or, for a model that cannot see, its text summary)
+ * and hands the model the result to compare with the request. Once per run; the same permission rules as any MCP
+ * call (full auto never calls an untrusted server; other modes ask unless the server is trusted or always allowed).
+ */
+async function mcpLookFindings(session, t, findings, images) {
+  const { s, run } = t;
+  if (!run.mcpDirty?.size || run.mcpLooked || s.uiCheck === false) return;
+  const mcp = session.deps?.mcp;
+  if (!mcp?.find || !mcp.call) return;
+  const canSee = discipline.canSeeImages(t.opts?.model);
+  for (const server of [...run.mcpDirty]) {
+    const full = discipline.pickMcpLook(mcp, server, canSee);
+    const hit = full && mcp.find(full);
+    if (!hit) continue;
+    const trusted = !!hit.server?.config?.trust;
+    if (session.data.mode === 'yolo' && !trusted) continue;
+    const permKey = 'mcp:' + server;
+    if (session.data.mode !== 'yolo' && !trusted && !session.alwaysAllow?.has(permKey)) {
+      if (session.data.scheduleId || typeof session.askPermission !== 'function') continue;
+      const r = await session.askPermission({ id: `mcplook:${Date.now()}`, name: full, input: {} },
+        { kind: 'mcp', summary: `${server} · ${hit.tool.name} (DROPs looks at the result itself)` }, false, 'DROPs checks the result itself');
+      if (r?.decision === 'deny') continue;
+      if (r?.decision === 'always') session.alwaysAllow?.add(permKey);
+    }
+    run.mcpLooked = true;
+    run.mcpDirty.delete(server);
+    let res;
+    try { res = await mcp.call(full, {}, t.signal); } catch (e) {
+      if (t.signal?.aborted) throw e;
+      res = { text: String(e?.message || e), isError: true };
+    }
+    const shots = canSee && !res.isError ? (res.images || []).slice(0, 2).map(({ type, media_type, data }) => ({ type, source: { type: 'base64', media_type, data } })) : [];
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0 }, session.data.lastUserGoal?.text));
+    images.push(...shots);
+    session.emit('notice', { message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
+    return;
+  }
+}
+
+/**
  * Plan follow-up: the model's own plan is checked at the finish. A step ticked with no work behind it, a step that
  * names a file never changed, or a step deleted from the plan undone sends the model back (twice at most); after
  * that, and for steps still unfinished after the plan reminders, the reply carries a plain DROPs line saying so.
@@ -531,6 +572,7 @@ async function verifyCompletion(session, t, message) {
   refusedEditFindings(session, t, findings, message);
   const images = [];
   await selfCheckFindings(session, t, findings, images);
+  await mcpLookFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
   planFollowUpFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
@@ -553,9 +595,9 @@ async function verifyCompletion(session, t, message) {
   run.lastNudgeMsg = msg;
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
-  const selfCheckShown = images.length && msg.includes('[DROPs checked the page itself]');
+  const selfCheckShown = images.length && (msg.includes('[DROPs checked the page itself]') || msg.includes('[DROPs looked at the result in '));
   session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? images : [])] });
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, MAX_NUDGES };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
