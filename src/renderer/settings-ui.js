@@ -132,7 +132,7 @@ window.SettingsUI = (() => {
           <div class="set-card"><div class="set-sub">Local models (Ollama)</div>
             ${setItem('Use Ollama', 'Run models fully offline on this PC: private and free. Needs a model with tool support, such as qwen3 or llama3.1.', tgl('setOllama'))}
             ${setItem('Ollama URL', '<span id="ollamaStatus"></span>', '<input class="input" id="setOllamaUrl"><button type="button" class="btn sm" id="testOllama">Test</button>')}
-            ${setItem('Context window (tokens)', '8192 is a good start for 27B–30B models with 16 GB RAM. Bigger needs more memory.', '<input class="input num" type="number" id="setOllamaCtx" min="4096" step="4096">')}
+            ${setItem('Context window (tokens)', 'Leave empty for Auto (sized to this computer\'s memory). Bigger needs more memory.', '<input class="input num" type="number" id="setOllamaCtx" min="4096" step="4096" placeholder="Auto">')}
             <div class="set-pad" id="ollamaDl"></div>
           </div>
         </section>
@@ -325,7 +325,7 @@ window.SettingsUI = (() => {
     timeoutField.placeholder = '{"models":{"custom:muse-glimmer":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
     val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || 0);
-    val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
+    val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || ''); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
     val('#setHealSentry', s.healSentryUrl || '');
@@ -907,7 +907,7 @@ window.SettingsUI = (() => {
         computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
-        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
+        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: Number($('#setOllamaCtx', m).value) > 0 ? Math.max(4096, Number($('#setOllamaCtx', m).value)) : 0,
         specFirst: $('#setSpecFirst', m).classList.contains('on'),
         parallelPlanning: T.parallelPlanning.classList.contains('on'),
         autonomousMode: T.autonomous.classList.contains('on'),

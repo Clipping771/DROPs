@@ -75,7 +75,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     const res = await session.requestModel('Completion check', {
       model, system: 'You are a strict, fair reviewer of a coding agent\'s work. You reply with JSON only.',
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
-      effort: providers.providerOf(model) === 'ollama' ? false : 'low', signal, emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
+      effort: providers.providerOf(model) === 'ollama' ? false : 'medium', signal, emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
     });
     session.accountSubUsage?.(res.usage, res.model || model);
     const out = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -86,6 +86,11 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
 }
 
 /** Guards about the code itself: new type errors, diagnostics, web wiring, missing or failed verification. */
+// The guards below give way when the agent explains a check is impossible, a failure was already there, or
+// part of the task cannot be done. Those explanations may be in Bangla or Banglish as well as English.
+const CANNOT = /\b(cannot|can't|impossible|unable|not possible|blocked|out of scope|sombhob na|somvob na|parbo na|kora jabe na|kora jay na|possible na)\b|সম্ভব না|পারব না|করা যাবে না|করা যায় না/i;
+const PRE_EXISTING = /\b(pre-existing|already fail|original code|unrelated|age thekei|aage thekei|age theke|aage theke)\b|আগে থেকেই|সম্পর্ক নেই|সম্পর্কিত নয়/i;
+
 async function verificationFindings(session, t, replyText, findings) {
   const { s, run, signal } = t;
   const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
@@ -106,7 +111,8 @@ async function verificationFindings(session, t, replyText, findings) {
     session.emit('notice', { message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
   }
   if (run.edited && !run.verifiedAfterEdit) {
-    const impossible = /\b(cannot verify|can't verify|unable to verify|impossible to verify|verification (?:is )?impossible|no (?:source |project )?files|have been deleted|environment)\b/i.test(replyText);
+    const impossible = /\b(cannot verify|can't verify|unable to verify|impossible to verify|verification (?:is )?impossible|no (?:source |project )?files|have been deleted|environment)\b/i.test(replyText)
+      || CANNOT.test(replyText);
     const repeated = run.nudges >= 1 && run.lastNudgeReply && replyText.trim().toLowerCase() === run.lastNudgeReply;
     if (!(run.nudges >= 1 && (impossible || repeated))) {
       findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
@@ -120,7 +126,7 @@ async function verificationFindings(session, t, replyText, findings) {
     session.emit('notice', { message: 'Debugging: asking the agent for a regression test and the root cause.' });
   }
   if (run.edited && run.lastVerify === 'fail') {
-    if (!(run.failNudged && /\b(pre-existing|already fail|original code|unrelated|cannot verify|impossible)\b/i.test(replyText))) {
+    if (!(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
       run.failNudged = true;
       run.escalate('its verification failed');
       findings.push('[DROPs verification guard] Verification has unresolved failures. Re-run the failed checks after fixing them before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.'
@@ -134,7 +140,7 @@ async function verificationFindings(session, t, replyText, findings) {
 function answerFindings(session, t, replyText, findings) {
   const { run } = t;
   if (run.edited && (run.incompleteNudges || 0) < 2 && admitsUnfinished(replyText)
-    && !(run.incompleteNudges && /\b(cannot|can't|impossible|blocked|out of scope|not possible)\b/i.test(replyText))) {
+    && !(run.incompleteNudges && CANNOT.test(replyText))) {
     // The agent's own final words say part of the task is still undone ("ready for the remaining
     // features"). A plan marked all-completed does not override that admission.
     run.incompleteNudges = (run.incompleteNudges || 0) + 1;
@@ -187,7 +193,7 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     session.emit('notice', { message: `UI check: the browser showed an unfixed problem (${run.uiIssue.slice(0, 80)}); sending the agent back.` });
     session.autoLesson('Treat what the browser shows as the truth: if a click or submit changes nothing or shows errors, it is broken, whatever the build says. Fix it and check again before claiming success.', 'ui-issue');
   } else if (run.uiDirty && (run.uiNudges || 0) < 2 && session.uiCheckOn(s)
-    && !(run.uiNudges && /\b(cannot|impossible|environment|headless|no display)\b/i.test(replyText))) {
+    && !(run.uiNudges && (/\b(environment|headless|no display)\b/i.test(replyText) || CANNOT.test(replyText)))) {
     // UI check: a build and type-check passing does not mean the pages work. Look at them.
     run.uiNudges = (run.uiNudges || 0) + 1;
     const pages = [...run.editedFiles].filter((f) => guards.isUiFile(f)).slice(0, 5).join(', ');

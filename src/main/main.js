@@ -914,6 +914,7 @@ async function getOllamaModels(force) {
     const list = await require('./ollama').listModels(s.ollamaUrl);
     if (seq !== ollamaSeq) return ollamaModels || list;
     ollamaModels = list;
+    providers.setInstalledOllama(list);
     ollamaState = ollamaModels.length ? 'ready' : 'empty';
   } catch {
     if (seq !== ollamaSeq) return ollamaModels || [];

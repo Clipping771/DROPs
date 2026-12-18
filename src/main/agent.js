@@ -63,12 +63,26 @@ function normalizeLockRoot(projectDir) {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 
-const isCompactOrWeakModel = (model, ctxWin = 200_000) => Boolean(model) && (
-  providers.providerOf(model) === 'ollama'
-  || String(model).startsWith('lmstudio:')
-  || ctxWin <= 32_768
-  || /\b(mini|nano|haiku|flash|lite|small|3b|7b|8b|14b)\b/i.test(String(model))
-);
+// A model gets the reduced toolset and the short procedure only when it really is small: a context window
+// of 32k or less, or a local model of at most 8B parameters. Names such as "haiku", "flash" or "mini" say
+// nothing about that (Claude Haiku 5.5 has a 1M window), so they no longer count.
+const isCompactOrWeakModel = (model, ctxWin = 200_000) => {
+  if (!model) return false;
+  if (ctxWin <= 32_768) return true;
+  const local = providers.providerOf(model) === 'ollama' || String(model).startsWith('lmstudio:');
+  const size = String(model).match(/(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
+  return local && Boolean(size) && Number(size[1]) <= 8;
+};
+
+/** Built-in tools offered only once used or loaded through `search_tools`. */
+function optInToolNames() {
+  return new Set([
+    'swarm', 'run_workflow', 'mark_chapter', 'generate_wiki', 'install_bit',
+    'computer', 'app', 'generate_image', 'schedule', 'find_breaking_change',
+    'impact', 'audit', 'verify_build', 'wrap_up', 'remember',
+    'notebook_edit', 'apply_patch', 'learn_lesson', 'send_process_input',
+  ]);
+}
 
 /** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */
 function prefetchMentionedFiles(root, query) {
@@ -348,7 +362,11 @@ class AgentSession {
       const pkg = JSON.parse(fs.readFileSync(path.join(this.data.projectDir, 'package.json'), 'utf8'));
       const deps = { ...pkg.dependencies, ...pkg.devDependencies };
       return ['next', 'react', 'vue', 'svelte', 'vite', 'astro', '@angular/core', 'nuxt'].some((d) => d in deps);
-    } catch { return false; }
+    } catch {
+      // A plain static site (index.html with its own scripts, no package.json) is a web app too: a game or page
+      // built this way must be looked at, not only syntax-checked.
+      return fs.existsSync(path.join(this.data.projectDir, 'index.html'));
+    }
   }
 
   auditCompletion(task, finalAnswer, model, signal) { return auditCompletion(this, task, finalAnswer, model, signal); }
@@ -402,8 +420,8 @@ class AgentSession {
       s.explainMode ? `# Teaching mode is ON\nExplain briefly (1-3 sentences) after key changes and add "What you can learn from this" (2-4 bullets).` : '',
       `# Project profile\n${profile.text}${profile.verify.length ? `\n- Verify: ${profile.verify.map((v) => '`' + v + '`').join(', ')}` : ''}`,
       isWeak
-        ? `# Operating procedure\n1. Read target files with \`read_file\`/\`grep\` before editing.\n2. Implement completely (no TODOs/stubs) with \`edit_file\`/\`write_file\`.\n3. Run tests/typecheck/build via \`shell\` after final edit; never claim untested passes.`
-        : `# Operating procedure\n1. Inspect code with \`grep\`/\`glob\`/\`read_file\` before editing.\n2. For 3+ steps, use \`todo_write\` (and \`save_plan\` for complex specs).\n3. Implement completely end-to-end (no placeholders/stubs) and fix syntax/type diagnostics.\n4. Verify end-to-end via \`shell\` (and \`browser\`/\`start_process\` for UI/web apps); never claim untested passes.\n5. Batch independent read-only calls; follow \`[User steering]\` immediately.`,
+        ? `# Operating procedure\n1. Read target files with \`read_file\`/\`grep\` before editing.\n2. Implement completely (no TODOs/stubs) with \`edit_file\`/\`write_file\`.\n3. Run tests/typecheck/build via \`shell\` after final edit; never claim untested passes. For web pages, open them with \`browser\` yourself.`
+        : `# Operating procedure\n1. Inspect code with \`grep\`/\`glob\`/\`read_file\` before editing.\n2. For 3+ steps, use \`todo_write\` (and \`save_plan\` for complex specs).\n3. Implement completely end-to-end (no placeholders/stubs) and fix syntax/type diagnostics.\n4. Verify end-to-end via \`shell\` (and \`browser\`/\`start_process\` for UI/web apps); never claim untested passes.\n   You can see web pages yourself: serve them with \`start_process\` (e.g. \`npx serve .\` or \`python -m http.server\`), open them with \`browser\`, read the console and take a screenshot. Never ask the user to open DevTools or describe the screen for you.\n5. Batch independent read-only calls; follow \`[User steering]\` immediately.`,
       `# Conversation\n- Use backticks for identifiers, commands, flags, numbers, and \`path:line\`. No filler.\n- Never claim to be tired, tell the user to sleep, or repeat an old "verified" summary after a bug report; inspect all related modes/controllers and verify the fix.`,
       isPlanMode(this.data.mode)
         ? `# PLAN MODE IS ON\nRead-only inspection only; call \`save_plan\` with goal, rationale, goalAlignment, architecture, files, steps, risks, and verification, then ask for approval.`
@@ -424,7 +442,9 @@ class AgentSession {
     const root = this.data.projectDir;
     const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
     const isWeak = isCompactOrWeakModel(model, ctxWin);
-    const mapLimit = isWeak ? 2000 : 4000;
+    // A few dozen file names is not a picture of a real project. Large-context models get a map that names the
+    // symbols in the files that matter; small ones a shorter one.
+    const mapLimit = isWeak ? 3000 : 12000;
     if (planContext && !planContext.repoMaps.has(mapLimit)) {
       planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
     }
@@ -455,6 +475,18 @@ class AgentSession {
     return [this.stableSystemPrompt(model, planContext), this.dynamicPromptContext(model, query, planContext)].filter(Boolean).join('\n\n');
   }
 
+  /** Every built-in tool definition, before mode, model and settings filters. */
+  builtinToolDefs() {
+    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+  }
+
+  /** Opt-in built-in tools that `search_tools` may load. Tools gated by a setting (computer, swarm, app, ...) are not. */
+  searchableBuiltinDefs() {
+    const gated = new Set(['computer', 'swarm', 'run_workflow', 'app', 'install_bit']);
+    const optIn = optInToolNames();
+    return this.builtinToolDefs().filter((d) => optIn.has(d.name) && !gated.has(d.name));
+  }
+
   toolDefs(model, loadedMcp = new Set()) {
     const s = this.settings?.() || {};
     const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
@@ -471,18 +503,15 @@ class AgentSession {
       'save_plan', 'search_tools',
     ]);
     // Rarely-used / multi-agent / specialized tools are opt-in or on-demand so default turns stay single-agent and lean.
-    const OPT_IN_TOOLS = new Set([
-      'swarm', 'run_workflow', 'mark_chapter', 'generate_wiki', 'install_bit',
-      'computer', 'app', 'generate_image', 'schedule', 'find_breaking_change',
-      'impact', 'audit', 'verify_build', 'wrap_up', 'remember',
-      'notebook_edit', 'apply_patch', 'multi_edit', 'rename_symbol', 'learn_lesson',
-      'type_check', 'code_search', 'find_references', 'send_process_input',
-    ]);
-    let defs = [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    // Code-intelligence tools (code_search, find_references, type_check, multi_edit, rename_symbol) are always
+    // offered: an engineer needs them on every real codebase. The rest are opt-in and stay discoverable through
+    // `search_tools`, which loads them for the next call (see searchTools in agent-tool-dispatch.js).
+    const OPT_IN_TOOLS = optInToolNames();
+    let defs = this.builtinToolDefs();
     if (compactMode) {
-      defs = defs.filter((d) => LITE_CORE_TOOLS.has(d.name) || usedTools.has(d.name));
+      defs = defs.filter((d) => LITE_CORE_TOOLS.has(d.name) || usedTools.has(d.name) || loadedMcp.has(d.name));
     } else {
-      defs = defs.filter((d) => !OPT_IN_TOOLS.has(d.name) || usedTools.has(d.name)
+      defs = defs.filter((d) => !OPT_IN_TOOLS.has(d.name) || usedTools.has(d.name) || loadedMcp.has(d.name)
         || (d.name === 'swarm' && s.swarmEnabled)
         || (d.name === 'computer' && s.computerUse)
         || ((d.name === 'impact' || d.name === 'verify_build') && isPlanMode(this.data.mode)));
@@ -493,7 +522,6 @@ class AgentSession {
     }
     const mcpDefs = requiresSandbox(this.data.mode) ? [] : this.deps.mcp?.toolDefs?.(loadedMcp) || [];
     const resourceServers = requiresSandbox(this.data.mode) ? [] : this.deps.mcp?.resourceServers?.() || [];
-    if (!mcpDefs.length) defs = defs.filter((d) => d.name !== 'search_tools');
     defs = defs.flatMap((d) => {
       if (!MCP_RESOURCE_TOOLS.has(d.name)) return [d];
       if (!resourceServers.length) return [];
@@ -511,6 +539,10 @@ class AgentSession {
       if (firstSent && firstSent[0].length <= max) return firstSent[0];
       return clean.slice(0, max - 1) + '…';
     };
+    // Tool descriptions carry the rules that make a tool work (unique old_string, start_process for servers,
+    // browser actions). They sit in the cached prefix, so they are sent whole; only a small local context
+    // window (32k or less) gets the short form.
+    if (ctxWin > 32_768) return defs;
     return defs.map((d) => {
       const props = d.input_schema?.properties;
       if (!props) return { ...d, description: clip(d.description, compactMode ? 90 : 140) };
