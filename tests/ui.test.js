@@ -1749,7 +1749,13 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   await bitBtn.click();
   // Turning Bit on installs it, starts its worker and runs the project's first check (npm test): a cold npm on the
   // Windows CI runner alone can pass 10s, which made this wait fail now and then.
-  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 45000 });
+  // On a timeout, say what Bit showed and what its worker wrote, so a CI failure names the cause.
+  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 45000 }).catch(async (error) => {
+    const label = await win.evaluate(() => `${document.querySelector('#bitTopBtn')?.textContent} | ${document.querySelector('#bitTopBtn')?.title}`).catch(() => '?');
+    const workerState = fs.existsSync(workerFile) ? fs.readFileSync(workerFile, 'utf8') : '(no worker.json)';
+    const status = await win.evaluate((project) => window.drops.bitStatus(project), proj).catch((e) => ({ error: e.message }));
+    assert.fail(`Bit never became Active (${error.message}). Button: ${label}. Worker: ${workerState}. Status: ${JSON.stringify(status).slice(0, 1500)}`);
+  });
   const worker = JSON.parse(fs.readFileSync(workerFile, 'utf8'));
   assert.equal(worker.status, 'waiting');
   assert.ok(worker.lastSuccessAt);
