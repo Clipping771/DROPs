@@ -24,13 +24,17 @@ async function fitDesktop() {
   // The page's own size once the window has settled (macOS applies a new size a moment later and keeps a
   // window inside a small screen). When it is smaller than a desktop window, the page is zoomed out until it
   // lays out like one (zoom, unlike device emulation, keeps Playwright's clicks on target).
-  for (let i = 0; i < 4; i++) {
+  // A new zoom shows up in innerWidth a moment later (on macOS sometimes well after 600ms): wait for the page size
+  // to change before judging it, and try a few more rounds, so a slow runner does not fail every test at once.
+  for (let i = 0; i < 8; i++) {
     await new Promise((r) => setTimeout(r, 600));
     const { w, h } = await win.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     if (w >= 1400 && h >= 820) return;
     const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
     const next = Math.max(0.4, zoom * Math.min(w / 1440, h / 860));
+    if (Math.abs(next - zoom) < 0.005) continue;
     await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), next);
+    await win.waitForFunction((before) => innerWidth !== before, w, { timeout: 3000 }).catch(() => {});
   }
   const { w } = await win.evaluate(() => ({ w: innerWidth }));
   if (w < 1300) throw new Error(`The page is only ${w} px wide even zoomed out: the desktop layout cannot be tested on this screen.`);
@@ -136,6 +140,12 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   assert.equal(await mapTab.isVisible(), true);
   assert.equal(await win.getAttribute('#moreMenuBtn', 'aria-expanded'), 'false');
 
+  // On a small screen (the macOS CI runner) the page is zoomed out to lay out like a desktop window, so a pointer
+  // step and a box edge land on device pixels: sizes are then exact only to one device pixel, not one CSS pixel.
+  const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  const tol = zoom >= 1 ? 1 : 1 / zoom + 0.5;
+  const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= tol, `${what}: ${actual} vs ${expected} (zoom ${zoom})`);
+
   // Grab the edge of the handle. The divider should follow the pointer without
   // snapping to the centre of the handle on the first movement.
   const divider = win.locator('#stageResize');
@@ -156,19 +166,19 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
     assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor, 'pressing the divider keeps the resize cursor');
     for (const delta of [1, 48, -24]) {
       await win.mouse.move(x + delta, y);
-      await win.waitForFunction((width) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= 1, chatWidth + delta);
+      await win.waitForFunction(([width, t]) => Math.abs(document.querySelector('.chat').getBoundingClientRect().width - width) <= t, [chatWidth + delta, tol]);
       const after = await divider.boundingBox();
-      assert.ok(Math.abs(after.x - start.x - delta) <= 1, `handle follows a ${delta}px drag`);
+      near(after.x - start.x, delta, `handle follows a ${delta}px drag`);
       assert.equal(await divider.evaluate((el) => getComputedStyle(el).cursor), resizeCursor);
     }
     await win.mouse.move(x + 80, y);
   } finally {
     await win.mouse.up();
   }
-  assert.ok(Math.abs((await divider.boundingBox()).x - start.x - 80) <= 1, 'release applies the final pointer position');
+  near((await divider.boundingBox()).x - start.x, 80, 'release applies the final pointer position');
   assert.equal(await win.locator('body').evaluate((el) => el.classList.contains('is-resizing-stage')), false);
   await divider.dblclick();
-  assert.equal(await chat.evaluate((el) => el.getBoundingClientRect().width), chatWidth);
+  near(await chat.evaluate((el) => el.getBoundingClientRect().width), chatWidth, 'double-click restores the chat width');
 
   // A large move cannot crush the workbench, and moving back reverses the drag immediately.
   const panelWidth = await stage.evaluate((el) => el.getBoundingClientRect().width);
@@ -238,25 +248,25 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   try {
     for (const delta of [-1, -64, -30]) {
       await win.mouse.move(grabX + delta, grabY);
-      await win.waitForFunction((width) => Math.abs(document.querySelector('#inspector').getBoundingClientRect().width - width) <= 1, original.width - delta);
-      assert.ok(Math.abs((await grip.boundingBox()).x - handle.x - delta) <= 1);
+      await win.waitForFunction(([width, t]) => Math.abs(document.querySelector('#inspector').getBoundingClientRect().width - width) <= t, [original.width - delta, tol]);
+      near((await grip.boundingBox()).x - handle.x, delta, `the details grip follows a ${delta}px drag`);
       assert.equal(await grip.evaluate((el) => getComputedStyle(el).cursor), cursor);
     }
     await win.mouse.move(grabX - 80, grabY);
   } finally {
     await win.mouse.up();
   }
-  assert.equal((await details.boundingBox()).width, original.width + 80);
-  assert.equal(await win.evaluate(() => localStorage.getItem('drops.insp.w')), String(original.width + 80));
+  near((await details.boundingBox()).width, original.width + 80, 'release applies the final width');
+  near(Number(await win.evaluate(() => localStorage.getItem('drops.insp.w'))), original.width + 80, 'the width is saved');
   await grip.press('ArrowRight');
-  assert.equal((await details.boundingBox()).width, original.width + 60);
+  near((await details.boundingBox()).width, original.width + 60, 'arrow keys resize by 20px');
   await details.getByRole('button', { name: 'Close session details' }).click();
   await details.waitFor({ state: 'hidden' });
   await win.click('#moreMenuBtn');
   await win.click('#inspToggle');
-  assert.equal((await details.boundingBox()).width, original.width + 60);
+  near((await details.boundingBox()).width, original.width + 60, 'arrow keys resize by 20px');
   await grip.dblclick();
-  assert.equal((await details.boundingBox()).width, original.width);
+  near((await details.boundingBox()).width, original.width, 'back to the original width');
   assert.equal(await win.evaluate(() => localStorage.getItem('drops.insp.w')), null);
   await win.getByRole('tab', { name: 'Overview', exact: true }).press('ArrowRight');
   assert.equal(await win.getByRole('tab', { name: 'Tasks', exact: true }).getAttribute('aria-selected'), 'true');
@@ -1728,7 +1738,9 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   await win.evaluate(() => { const v = currentView(); if (v) v.busy = false; });
   await more.click();
   await bitBtn.click();
-  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 10000 });
+  // Turning Bit on installs it, starts its worker and runs the project's first check (npm test): a cold npm on the
+  // Windows CI runner alone can pass 10s, which made this wait fail now and then.
+  await win.waitForFunction(() => document.querySelector('#bitTopBtn')?.textContent === 'Bit Active', null, { timeout: 45000 });
   const worker = JSON.parse(fs.readFileSync(workerFile, 'utf8'));
   assert.equal(worker.status, 'waiting');
   assert.ok(worker.lastSuccessAt);
