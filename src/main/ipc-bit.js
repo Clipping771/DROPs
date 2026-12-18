@@ -69,7 +69,9 @@ function createBitController(ctx) {
       });
       return await new Promise((resolve) => {
         let settled = false;
-        const finish = (error = '') => {
+        // announced: the worker itself said it is ready. A status read that fails at that moment (the worker is
+        // replacing the file on Windows) is then no reason to stop it; only a worker that already stopped is.
+        const finish = (error = '', announced = false) => {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
@@ -78,11 +80,12 @@ function createBitController(ctx) {
           if (child.connected) child.disconnect();
           child.unref();
           const worker = readWorkerStatus(root);
-          const ready = ['running', 'checking', 'waiting', 'retrying'].includes(worker.status);
+          const ready = ['running', 'checking', 'waiting', 'retrying'].includes(worker.status)
+            || (announced && !['stopped', 'not-started'].includes(worker.status));
           if (!ready) child.kill();
           resolve(ready ? { ok: true, worker } : { ok: false, error: error || 'Bit worker did not publish a heartbeat.' });
         };
-        const onReady = (message) => { if (message?.type === 'bit-worker-ready') finish(); };
+        const onReady = (message) => { if (message?.type === 'bit-worker-ready') finish('', true); };
         const onExit = (code, signal) => finish(`Bit worker exited before startup (${signal || code}).`);
         const timeout = setTimeout(() => finish('Bit worker did not publish a heartbeat. Try Start monitoring again.'), 6000);
         child.on('message', onReady);

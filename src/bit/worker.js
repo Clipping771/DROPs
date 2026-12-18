@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { loadConfig } = require('./config');
-const { atomicWriteFile } = require('./reliability');
+const { atomicWriteFile, retryBusy } = require('./reliability');
 const { acquireLock, releaseLock, isPidAlive } = require('./waker');
 const { scrubText } = require('./scrub');
 
@@ -16,7 +16,8 @@ const statePath = (rootDir) => path.join(rootDir, '.bit', 'worker.json');
 function readWorkerStatus(rootDir) {
   let state;
   try {
-    state = JSON.parse(fs.readFileSync(statePath(rootDir), 'utf8'));
+    // Read while the worker replaces the file (Windows): retry instead of calling a live worker unreadable.
+    state = JSON.parse(retryBusy(() => fs.readFileSync(statePath(rootDir), 'utf8')));
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'not-started' : 'unreadable' };
   }
@@ -94,9 +95,11 @@ async function runWorker(rootDir, signal) {
     atomicWriteFile(statePath(rootDir), JSON.stringify(state, null, 2));
   };
 
-  const heartbeat = setInterval(() => {
+  // A status write that fails (the file busy on Windows even after retries) must not stop the monitoring itself.
+  const tryPublish = () => {
     try { publish(); } catch (error) { console.error(scrubText(error.message).slice(0, 500)); }
-  }, heartbeatMs);
+  };
+  const heartbeat = setInterval(tryPublish, heartbeatMs);
   heartbeat.unref();
   let failures = 0;
   let checkedRuntime = false;
@@ -109,7 +112,7 @@ async function runWorker(rootDir, signal) {
       state.status = 'checking';
       state.checkStartedAt = new Date().toISOString();
       state.nextCheckAt = null;
-      publish();
+      tryPublish();
       let delayMs;
       try {
         const { config, valid, errors } = loadConfig(rootDir);
@@ -151,7 +154,7 @@ async function runWorker(rootDir, signal) {
         state.historyError = 'Observation history could not be saved.';
       }
       state.nextCheckAt = new Date(Date.now() + delayMs).toISOString();
-      publish();
+      tryPublish();
       await sleep(delayMs, undefined, { signal }).catch((error) => {
         if (error.name !== 'AbortError') throw error;
       });

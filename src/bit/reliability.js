@@ -8,6 +8,25 @@ const { loadConfig } = require('./config');
 const { isGitRepo } = require('./rollback');
 const { detectVerifyProfile } = require('./verifier');
 
+// On Windows a file that another process has open (a reader of the same status file) cannot be replaced for a
+// moment: rename and read fail with EPERM/EBUSY/EACCES. Both sides retry briefly instead of failing.
+const BUSY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * Runs fn, retrying for up to about half a second while the file is busy on Windows.
+ * @template T
+ * @param {() => T} fn
+ * @returns {T}
+ */
+function retryBusy(fn) {
+  for (let attempt = 0; ; attempt++) {
+    try { return fn(); } catch (error) {
+      if (attempt >= 10 || !BUSY_CODES.has(/** @type {any} */ (error)?.code)) throw error;
+      pause(10 + attempt * 5);
+    }
+  }
+}
+
 /**
  * Atomic file write using temp file + fsync + rename.
  * @param {string} filePath
@@ -24,7 +43,7 @@ function atomicWriteFile(filePath, content) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmp, filePath);
+    retryBusy(() => fs.renameSync(tmp, filePath));
   } catch (error) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the original write error */ }
     throw error;
@@ -179,7 +198,7 @@ function runBitDoctor(rootDir = process.cwd()) {
   };
 }
 
-module.exports = {
+module.exports = { retryBusy,
   atomicWriteFile,
   appendJournal,
   readIncompleteJournals,
