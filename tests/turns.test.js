@@ -476,7 +476,12 @@ test('A small local model gets the same rules in fewer words, and only about too
     // The rules themselves stay.
     for (const rule of [/Before — <screen>/, /After — <screen>/, /\[User steering\]/, /still broken, earlier passes do not count/,
       /Never say you are tired/, /todo_write/, /Never ask for, read or type a token/, /Search only inside the project/,
-      /Never claim checks pass unless you ran them/, /MCP server/]) {
+      /Never claim checks pass unless you ran them/, /MCP server/,
+      // Dropped once by mistake when this prompt was shortened (2026-12-18).
+      /No Before capture\? Say so/, /use the same After label/, /link their real project paths/, /user approve destructive calls/, /SKILL\.md/,
+      /say which request and why/, /account for every requested change/, /No filler/, /record a real blocker/, /never tell the user to rest/,
+      /other modes and controllers/, /sites that need JavaScript/, /gh run view <id> --log-failed/, /tell the user how to install it/,
+      /No full-drive or AppData searches/, /recent or sibling folder/]) {
       assert.match(sys, rule);
     }
     const bigSys = agent.stableSystemPrompt(big);
@@ -485,17 +490,34 @@ test('A small local model gets the same rules in fewer words, and only about too
   } finally { agent.dispose(); }
 });
 
-test('A small model gets its most relevant lessons, within a smaller budget', () => {
+test('A small model gets the same past lessons as a large one', () => {
   const lessons = require('../src/main/lessons');
-  for (const t of ['Run the type-checker after changing shared types, before finishing.', 'Read a file again after an edit fails because it changed.',
-    'Start servers with start_process, never with a blocking shell command.', 'Check the page in the browser after changing its layout.']) lessons.add(t, 'user');
-  const before = lessons.selectForPrompt({ projectDir: process.cwd(), query: 'x' });
-  const small = lessons.selectForPrompt({ projectDir: process.cwd(), query: 'x', budget: 200 });
-  assert.ok(before.length >= 4 && small.length >= 1 && small.length < before.length, `${small.length} of ${before.length}`);
-  const len = small.reduce((n, l) => n + l.text.length + 2, 0);
-  assert.ok(len <= 200 + 40, `budget respected, got ${len}`);
-  // The ones kept are the top of the same ranking.
-  assert.deepEqual(small.map((l) => l.id), before.slice(0, small.length).map((l) => l.id));
+  // More than 1,800 characters of unrelated lessons (similar ones are merged): a cut for small models would drop some.
+  const seeded = [
+    'Login forms: submit an empty password and a wrong password before calling the form finished, because only the success path was tried last time and the error text was missing.',
+    'Database migrations must be run twice on a copy of real rows; the second run crashed on a duplicate column and nobody noticed until the deploy failed.',
+    'Image uploads need a 10 megabyte file and a renamed text file as samples, since the size limit and type sniffing were both broken while small pictures worked.',
+    'Payment webhooks arrive more than once: store the event id and ignore repeats, otherwise customers are charged or credited twice.',
+    'Calendar exports have to state the timezone explicitly; events moved by several hours for people travelling abroad.',
+    'Keyboard shortcuts should be checked while a text field has focus, as typing the letter n opened a new window during writing.',
+    'Search filters combined with paging must reset to page one, or the list looks empty although matching rows exist.',
+    'Email templates render differently in Outlook; use tables for columns and inline styles rather than flexbox.',
+    'Websocket reconnects want a growing delay with jitter, because every client hammered the server at once after a restart.',
+    'Invoice totals are computed in whole cents with integers; floating point sums drifted by a cent on long orders.',
+    'Cache headers for index.html must forbid storing, while hashed assets may live forever, or users keep an outdated bundle.',
+    'Changing locale should also update number and date formats, not just translated labels, which confused German testers.',
+    'Printing to PDF cuts off wide tables; give long columns a wrapping rule and look at page two before calling the report ready.',
+    'Drag and drop lists must also work with the arrow keys, since a screen reader user could not reorder anything at all.',
+    'Background jobs should record when they started and why they stopped, because a silent crash looked exactly like a quiet night.',
+    'Audio playback is blocked until the first click in most browsers; start the sound from the button handler itself.',
+  ];
+  for (const t of seeded) lessons.add(t, 'user');
+  const { agent } = session();
+  try {
+    const section = (model) => agent.dynamicPromptContext(model, 'fix the header').split('# Repository map')[0];
+    assert.deepEqual(seeded.filter((t) => !section('ollama:qwen3:4b').includes(t)), [], 'every lesson reaches the small model');
+    assert.equal(section('ollama:qwen3:4b'), section('claude-opus-5-5'));
+  } finally { agent.dispose(); }
 });
 
 test('Phase 3: prompt cache prefix stays byte-identical across turns and anthropicTurn marks only stableSystem cacheable', async () => {
