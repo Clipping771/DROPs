@@ -353,8 +353,9 @@ class AgentSession {
    * documents it names, a map of the project's source files (sizes reveal placeholders) and the
    * agent's final answer. Returns { done, remaining[] } or null when the review itself fails.
    */
-  /** The UI check runs for web apps when a browser is available: always in yolo/headless mode, and in
-   *  other modes when the uiCheck setting is on. */
+  /** The UI check runs for web apps when a browser is available, in every mode, unless the uiCheck setting is off.
+   *  Outside full auto, DROPs asks before it starts a dev server to look (lookAtDevApp), so nothing runs unasked.
+   *  (It used to be full-auto only, so in the default "Ask first" mode a React/Vite/Next page was never looked at.) */
   /** A web page served as files (index.html at the root, no package.json): its scripts are its UI. */
   isStaticSite() {
     const root = this.data.projectDir;
@@ -363,7 +364,6 @@ class AgentSession {
 
   uiCheckOn(s) {
     if (s.uiCheck === false || !require('./browser').available()) return false;
-    if (s.uiCheck !== true && this.data.mode !== 'yolo') return false;
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(this.data.projectDir, 'package.json'), 'utf8'));
       const deps = { ...pkg.dependencies, ...pkg.devDependencies };

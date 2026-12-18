@@ -174,13 +174,18 @@ test('outside full auto DROPs runs nothing of the project without asking, and a 
     assert.match(asked, /npm run dev[\s\S]*DROPs starts the app/);
     assert.equal(agent.procs.list().length, 0, 'nothing was started');
 
-    // In the default modes (UI check not on) the completion check does not even ask.
+    // In the default modes the completion check looks too (asking first, as above): a React/Vite page changed in
+    // "Ask first" is no longer left unseen. Only the uiCheck setting turned off keeps it from asking.
     const real = discipline.lookAtDevApp;
-    let called = false;
-    discipline.lookAtDevApp = async () => { called = true; return null; };
+    let called = 0;
+    discipline.lookAtDevApp = async () => { called++; return null; };
     try {
-      await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: {} }, [], []);
-      assert.equal(called, false, 'no new prompt in the default modes');
+      if (require('../src/main/browser').available()) {
+        await selfCheckFindings(agent, { s: {}, run: { uiDirty: true }, opts: {} }, [], []);
+        assert.equal(called, 1, 'the default modes look at the page (lookAtDevApp asks before starting anything)');
+      }
+      await selfCheckFindings(agent, { s: { uiCheck: false }, run: { uiDirty: true }, opts: {} }, [], []);
+      assert.equal(called, require('../src/main/browser').available() ? 1 : 0, 'with the UI check turned off it does not ask');
     } finally { discipline.lookAtDevApp = real; }
   } finally { agent.dispose({ save: false }); }
 });
