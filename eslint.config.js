@@ -28,9 +28,9 @@ module.exports = [
         ...globals.browser,
         ...globals.node,
         marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', importScripts: 'readonly',
-        // Cross-file renderer globals (app.js, boot.js, components.js, editor.js, i18n.js, icons.js, panels.js, settings-ui.js)
+        // Cross-file renderer globals (app.js, boot.js, components.js, editor.js, i18n.js, icons.js, project-map.js, terminals.js, bit-panel.js, panels.js, settings-ui.js)
         $: 'readonly', $$: 'readonly', h: 'readonly', S: 'readonly', api: 'readonly', esc: 'readonly', toast: 'readonly', confirmBox: 'readonly', trapFocus: 'readonly', clickable: 'readonly', labelControls: 'readonly',
-        icon: 'readonly', hydrateIcons: 'readonly', Editor: 'readonly', Panels: 'readonly', SettingsUI: 'readonly', I18n: 'readonly',
+        icon: 'readonly', hydrateIcons: 'readonly', Editor: 'readonly', Panels: 'readonly', ProjectMap: 'readonly', Terminals: 'readonly', BitPanel: 'readonly', SettingsUI: 'readonly', I18n: 'readonly',
         addAttachedFile: 'readonly', addImageFile: 'readonly', allSlash: 'readonly', applyAppearance: 'readonly', applySendKey: 'readonly', applyThemeAttr: 'readonly', autosize: 'readonly', baseName: 'readonly',
         checkForUpdatesNow: 'readonly', closePop: 'readonly', compactNow: 'readonly', contextMax: 'readonly', currentOpts: 'readonly', currentView: 'readonly',
         exportSession: 'readonly', fillModelSelect: 'readonly', fmtCost: 'readonly', fmtTok: 'readonly', importSession: 'readonly', insertAtCursor: 'readonly',
