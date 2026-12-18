@@ -264,13 +264,13 @@ function planFollowUpFindings(session, t, findings) {
 }
 
 /** The answer stands (nothing sent the model back): plan steps it never did are named in the reply itself. */
-function planFollowUpLabel(session, t, message) {
+function planFollowUpLabel(session, t, message, atCap = false) {
   const { run } = t;
   if (run.planLabeled || !Array.isArray(message?.content)) return;
   const { unbacked, dropped } = discipline.planProblems(run);
   const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
   const open = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-') && (x.status === 'pending' || x.status === 'in_progress')).map((x) => x.content);
-  const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 ? open : [])];
+  const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 || atCap ? open : [])];
   if (!notDone.length) return;
   run.planLabeled = true;
   message.content.push({ type: 'text', text: `\n\n> **DROPs:** these plan steps were not done: ${list(notDone)}${notDone.length > 5 ? ` and ${notDone.length - 5} more` : ''}. The work described above is not finished.` });
@@ -432,13 +432,54 @@ async function crossModelGate(session, t, replyText) {
   return applyGateVerdict(session, t, sel, verdict, replyText);
 }
 
+const MAX_NUDGES = 8;
+
+/** Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled. */
+function uiIssueLabel(session, t, message) {
+  const { run } = t;
+  if (!run.uiIssue || run.uiIssueLabeled || !Array.isArray(message?.content)) return;
+  run.uiIssueLabeled = true;
+  message.content.push({ type: 'text', text: `\n\n> **DROPs:** the page still shows a problem the agent did not fix: ${run.uiIssue}. The work described above is not finished.` });
+  session.emit('notice', { message: `The page still shows an unfixed problem (${run.uiIssue.slice(0, 100)}): the reply's claim is not true yet.` });
+}
+
+/** The headline of each check in a send-back message ("[DROPs UI check] The browser showed…"), shortened. */
+function checkHeadlines(msg) {
+  return [...String(msg || '').matchAll(/\[DROPs[^\]]*\][^\n]*/g)]
+    .map((m) => { const line = m[0].replace(/\s+/g, ' ').trim(); const end = line.search(/(?<=[.!?])\s/); return (end > 0 ? line.slice(0, end) : line).slice(0, 180); })
+    .slice(0, 3);
+}
+
+/**
+ * The model was sent back as often as allowed and still says it is done. Its reply stands (DROPs never loops
+ * forever), but every problem DROPs still knows of is written into it: a false "done" is never passed silently.
+ */
+function capLabels(session, t, message) {
+  const { run } = t;
+  if (!Array.isArray(message?.content)) return;
+  if ((run.planBlocks || run.editRefused) && !run.edited && !run.noChangeLabeled) {
+    run.noChangeLabeled = true;
+    message.content.push({ type: 'text', text: '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.' });
+  }
+  uiIssueLabel(session, t, message);
+  planFollowUpLabel(session, t, message, true);
+  if (run.capLabeled) return;
+  run.capLabeled = true;
+  const open = checkHeadlines(run.lastNudgeMsg);
+  if (!open.length) return;
+  message.content.push({ type: 'text', text: `\n\n> **DROPs:** this reply was sent back ${run.nudges} times and the last check still found:\n${open.map((x) => `> - ${x}`).join('\n')}\n> The work described above is not verified.` });
+  session.emit('notice', { message: `Sent back ${run.nudges} times; the reply still has open problems (${open.length}): it is labeled, not passed.` });
+}
+
 /**
  * Runs every completion guard on a final answer. Returns 'continue' when the agent was sent back
  * with a nudge, 'break' when a gate escalation ended the turn, or null when the answer stands.
  */
 async function verifyCompletion(session, t, message) {
   const { s, run } = t;
-  if (!(s.autoVerify !== false && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && run.nudges < 8)) return null;
+  if (!(s.autoVerify !== false && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode))) return null;
+  // Sent back as often as allowed: the reply stands, but what is still wrong is said in it, never silently passed.
+  if (run.nudges >= MAX_NUDGES) { capLabels(session, t, message); return null; }
   const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   const findings = [];
   await verificationFindings(session, t, replyText, findings);
@@ -461,15 +502,11 @@ async function verifyCompletion(session, t, message) {
   }
   if (!msg) {
     planFollowUpLabel(session, t, message);
-    // Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled.
-    if (run.uiIssue && !run.uiIssueLabeled && Array.isArray(message?.content)) {
-      run.uiIssueLabeled = true;
-      message.content.push({ type: 'text', text: `\n\n> **DROPs:** the page still shows a problem the agent did not fix: ${run.uiIssue}. The work described above is not finished.` });
-      session.emit('notice', { message: `The page still shows an unfixed problem (${run.uiIssue.slice(0, 100)}): the reply's claim is not true yet.` });
-    }
+    uiIssueLabel(session, t, message);
     return null;
   }
   run.nudges++;
+  run.lastNudgeMsg = msg;
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
   const selfCheckShown = images.length && msg.includes('[DROPs checked the page itself]');
@@ -477,4 +514,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel };
+module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, MAX_NUDGES };
