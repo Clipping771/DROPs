@@ -7,6 +7,9 @@ const { spawn } = require('child_process');
 const mapping = require('./adapter-mapping.json');
 const { scrubValue, scrubText } = require('./scrub');
 
+// 'close' normally ends a stopped run first; this is the longest wait for it. taskkill takes about half a second.
+const KILL_WAIT_MS = process.platform === 'win32' ? 3000 : 150;
+
 function killProcessTree(child) {
   const pid = child?.pid;
   if (!pid) return;
@@ -126,7 +129,7 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
       if (settled || timedOut) return;
       timedOut = true;
       killProcessTree(child);
-      setTimeout(() => finish(-1), 150);
+      setTimeout(() => finish(-1), KILL_WAIT_MS);
     };
     const timer = setTimeout(abort, Math.max(50, timeoutSeconds * 1000));
 
@@ -173,7 +176,7 @@ async function invokeDropsOnce({ cliPath, cliRuntime, proposalDir, worktreeDir, 
       if (outputBytes > outputLimit) {
         outputTooLarge = true;
         killProcessTree(child);
-        setTimeout(() => finish(-1), 150);
+        setTimeout(() => finish(-1), KILL_WAIT_MS);
       } else if (stream === 'stdout') {
         stdout += chunk;
       } else {
