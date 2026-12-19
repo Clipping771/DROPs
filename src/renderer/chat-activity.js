@@ -387,6 +387,7 @@ function onEvent(ev) {
     case 'status':
       v.busy = ev.busy;
       setWorking(v, ev.busy);
+      showFollowUpStates(v);
       if (ev.busy) { v.lastAborted = false; v.lastError = false; v.turnStartCost = v.data.usage.cost; v.turnStartOut = v.data.usage.output || 0; }
       if (cur) { updateComposer(); Panels.renderStatus(); Panels.renderPlan(); renderMissionBar(v); }
       Panels.markSession(v);
@@ -671,6 +672,7 @@ function onEvent(ev) {
       const follows = (v.data.todos || []).some(isUserFollowUp) || ev.todos.some(isUserFollowUp);
       v.data.todos = ev.todos;
       renderTaskCard(v);
+      showFollowUpStates(v);
       if (follows && v.data.plan) renderPlanArtifact(v, v.data.plan);
       if (cur) { Panels.renderPlan(); renderMissionBar(v); }
       break;
@@ -822,6 +824,10 @@ function onEvent(ev) {
     }
     case 'model-switched': v.data.model = ev.model; if (cur) { $('#modelSel').value = ev.model; syncPills(); } toast(`Switched to ${ev.model}`); break;
     case 'steer-queued': {
+      if (ev.taskId && ev.followUpId && ev.quiet) {
+        (v.followUpOf ||= new Map()).set(ev.taskId, ev.followUpId);
+        showFollowUpStates(v);
+      }
       if (!ev.taskId || ev.quiet) break;
       const existing = v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.taskId)}"]`);
       const tag = existing?.querySelector('.tag') || $('.msg-user:not([data-task]) .tag.steer:not(.done)', v.el);
@@ -903,11 +909,19 @@ function onEvent(ev) {
     }
     case 'inline-done': {
       v.activeInlineIds?.delete(ev.replyId);
+      if (ev.handedOver) v.data.inlineExchanges = (v.data.inlineExchanges || []).filter((reply) => reply.replyId !== ev.replyId);
       const savedReply = v.data.inlineExchanges?.find((reply) => reply.replyId === ev.replyId);
       if (savedReply) Object.assign(savedReply, { text: ev.text, error: ev.error, partial: ev.partial });
       const entry = v.inlineReplies?.get(ev.replyId);
       if (!entry) break;
       v.inlineReplies.delete(ev.replyId);
+      if (ev.handedOver) {
+        const message = entry.wrap.previousElementSibling;
+        entry.tag?.remove();
+        entry.wrap.remove();
+        if (message?.classList.contains('msg-user')) { message.dataset.task = ev.taskId; showFollowUpState(v, message); }
+        break;
+      }
       if (cur) announceChat(ev.error ? 'Quick reply failed.' : 'Quick reply ready.');
       if (ev.error) {
         showInlineReplyError(v, entry, ev.error, ev.partial || entry.text);

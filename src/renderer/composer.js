@@ -398,7 +398,21 @@ async function doSend(v, text, images, action = 'inline') {
   }
   renderMissionBar(v);
   const isRunning = v.busy;
-  const automaticAction = isRunning && action === 'inline' ? window.MidRunIntent.midRunAction(text) : action;
+  let automaticAction = action;
+  if (isRunning && action === 'inline') {
+    automaticAction = window.MidRunIntent.midRunAction(text);
+    if (automaticAction === 'stop' && !images.length) return stopCurrentRun();
+    if (automaticAction === 'stop') automaticAction = 'steer';
+    // DROPs waits for one answer. Any words answer its question, but a "yes" never approves a command: the message
+    // may have been typed before the card appeared, so that takes the card's own button.
+    const waiting = v.pendingPrompts?.length === 1 ? v.pendingPrompts[0].kind : '';
+    if (waiting === 'permission' && window.MidRunIntent.isYes(text)) {
+      toast('To approve, press the button on the card');
+      restoreComposerPrompt(v, { text, images });
+      return;
+    }
+    if (waiting === 'question' && automaticAction === 'inline' && !window.MidRunIntent.isStandaloneQuestion(text)) automaticAction = 'steer';
+  }
   const quiet = automaticAction !== action;
   action = automaticAction;
   const isInline = isRunning && action === 'inline';
@@ -485,6 +499,7 @@ async function doSend(v, text, images, action = 'inline') {
       const tag = u.querySelector('.tag.steer');
       if (status && tag) applySteerStatus(tag, status);
       v.earlySteerStatus?.delete(r.task.task_id);
+      showFollowUpState(v, u);
     }
     Panels.renderTasks?.();
   } else if (r?.error) {

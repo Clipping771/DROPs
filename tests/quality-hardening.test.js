@@ -216,12 +216,11 @@ test('quitting waits until the processes it stops have ended', { timeout: 30000 
 test('shell: a command stopped while it is still starting leaves nothing running', { timeout: 60000 }, async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-stop-'));
   const script = path.join(base, 'late.js');
-  // Whatever outlives the stop writes a file later. npm starts its script through two more processes, and on Windows
+  // Whatever outlives the stop keeps writing the time. npm starts its script through two more processes, and on Windows
   // one born while the stop is under way used to escape it.
-  fs.writeFileSync(script, "setTimeout(() => require('fs').writeFileSync(process.argv[2], 'alive'), 9000); setTimeout(() => {}, 10000);");
+  fs.writeFileSync(script, "setInterval(() => require('fs').writeFileSync(process.argv[2], String(Date.now())), 100); setTimeout(() => process.exit(), 20000);");
   const delays = [150, 250, 350, 450];
   try {
-    const started = Date.now();
     const results = await Promise.all(delays.map(async (delay) => {
       const dir = path.join(base, String(delay));
       fs.mkdirSync(dir);
@@ -231,8 +230,11 @@ test('shell: a command stopped while it is still starting leaves nothing running
       return shell.run('npm run test', { cwd: dir, signal: stop.signal, timeoutMs: 30000 });
     }));
     assert.deepEqual(results.map((r) => r.killed), delays.map(() => 'aborted'));
-    await new Promise((r) => setTimeout(r, Math.max(0, started + 13000 - Date.now())));
-    assert.deepEqual(delays.filter((delay) => fs.existsSync(path.join(base, String(delay), 'alive.txt'))), [], 'stopped at these moments, the command ran on');
+    await shell.killsSettled();
+    const ended = Date.now();
+    await new Promise((r) => setTimeout(r, 3000));
+    const lastSign = (delay) => { try { return Number(fs.readFileSync(path.join(base, String(delay), 'alive.txt'), 'utf8')); } catch { return 0; } };
+    assert.deepEqual(delays.filter((delay) => lastSign(delay) > ended + 300), [], 'stopped at these moments, the command ran on');
   } finally {
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }

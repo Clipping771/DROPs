@@ -10,6 +10,13 @@ const banglaAction = /\b(?:koro|kore\s*(?:dao|den)|banao|baniye\s*dao|dekho\s*to
 const question = /^(?:why|what|how|when|where|which|who|is|are|does|do|did|have|has|was|were|should|could|can|would|kon|কোন)\s|^(?:tumi|apni|তুমি|আপনি)\s+(?:ki|কি|কী)\s+|^(?:please\s+)?(?:explain|tell me|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|\b(?:keno|kivabe|kibhabe|kokhon|kothay|konta|koyta|koto\s*dur|ki mone hoy|ki obostha|parbe ki)\b|\b(?:ki|kee)\s+(?:pass|fail|hobe|hoise|hoyeche|bujhso|dekhso)\b|\b(?:hoise|hoyeche|korso|korcho|dekhecho|ach[e]?|ase)\s+ki\b|(?:কেন|কীভাবে|কিভাবে|কখন|কোথায়|কোথায়|কোনটা|কয়টা|কত\s*দূর|কী মনে হয়|কি মনে হয়)|(?:কি|কী)\s+(?:হবে|হয়েছে|হয়েছে|দেখেছ|পাস|ফেল)|[?？]$/i;
 const resultQuestion = /^(?:tests?|build|deploy|run)\s+(?:(?:ki\s+)?(?:pass|fail)\s+(?:hoise|hoyeche|korse|korche)|(?:hoise|hoyeche)(?:\s+ki)?|(?:status|results?)\s*(?:please)?)\s*[?!.]*$/i;
 
+// "ki" or "koto" anywhere makes a sentence a question in Banglish, and people rarely type the question mark.
+const banglaQuestion = /\b(?:ki|kee|ken|keno|koto|kobe|kemne|kemon|kothay|kon)\b|(?:^|\s)(?:কি|কী|কেন|কত|কবে|কেমন|কোথায়|কোথায়)(?=\s|$)/i;
+// Said to DROPs, not asked of it: there is nothing to do.
+const smallTalk = /^(?:(?:ok(?:ay)?|thanks?|thank you|thx|ty|great|nice|cool|good(?: job| work)?|perfect|awesome|well done|hi|hello|hey|salam|wait|hmm+|yes|yeah|yep|no|nah?|never ?mind|lol|wow|continue|resume|go on|keep going|ha+|hae|hya|ji|accha|acha|thik ?ache|dhonnobad|(?:onek |khub )?(?:valo|bhalo|shundor|sundor)(?: (?:hoyeche|hoise|hocche|hocce|lagche|lagse))?|vai|bhai|bro|so much|a lot|ধন্যবাদ|আচ্ছা|ঠিক আছে|হ্যাঁ|না|(?:খুব |অনেক )?(?:ভালো|সুন্দর)(?: (?:হয়েছে|হয়েছে|হচ্ছে|লাগছে))?|ভাই)(?:[\s,!.]+|$))+$/i;
+const yes = /^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|allow|approve|go ahead|do it|run it|ha+|hae|hya|ji|thik ?ache|koro|kore dao|dao|হ্যাঁ|ঠিক আছে|করো|করুন|করে দাও)(?:[\s,!.]+|$))+$/i;
+const stop = /^(?:(?:please|vai|bhai|ekhon|ekhoni|ভাই|এখন) )?(?:stop|stop it|stop now|stop please|abort|cancel|thamo|thamao|thamun|থামো|থামাও|থামুন)(?: (?:please|now|vai|bhai|ekhon|ekhoni|ভাই|এখন))?$/;
+
 function hasActionRequest(text) {
   const clauses = text.split(/(?:[!?।\n;,]+|\.{2,}|\.\s+|\b(?:and then|then|and please|ki holo|ki hoise)\s+)/i);
   return clauses.some((part) => actionStart.test(part.trim())) || banglaAction.test(text);
@@ -46,24 +53,27 @@ function testResultQuestionLanguage(prompt) {
 
 function isStandaloneQuestion(prompt) {
   const text = prompt.trim();
-  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || (question.test(text) && !isWorkRequest(text));
+  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || ((question.test(text) || banglaQuestion.test(text)) && !isWorkRequest(text));
 }
 
 function isWorkRequest(prompt) {
   const text = normalizeQuestion(prompt);
-  if (!text || statusQuestionLanguage(text) || resultQuestion.test(text) || /^(?:stop|cancel|continue|resume)$/.test(text)) return false;
+  if (!text || statusQuestionLanguage(text) || resultQuestion.test(text) || stop.test(text)) return false;
   if (hasActionRequest(text)) return true;
-  if (question.test(prompt.trim()) || /\b(?:ki|kee) (?:hocce|hocche|hochhe|hoitese)\b|(?:কি|কী) হচ্ছে/.test(text)) return false;
-  const desiredChange = /^(?:i (?:need|want) (?:a |the )?|ami (?:chai|chacchi|chacci) |আমি চাই ).+/.test(text);
-  const symptom = /\b(?:stops? working|doesn['’]t (?:work|load|open|save|respond)|is broken|keeps crashing|turns? white|goes white|not working|kaj kore na|shada dekha jay|sada dekha jay)\b|(?:কাজ করে না|সাদা হয়ে যায়|সাদা হয়ে যায়|খুলছে না)/.test(text);
-  return desiredChange || symptom;
+  if (question.test(prompt.trim()) || banglaQuestion.test(text) || smallTalk.test(text)) return false;
+  // What is neither a question nor small talk is about the work: "dark mode chai", "font choto", "not that one, the
+  // left one". Reading these as questions got a polite answer and no change.
+  return true;
 }
 
+const isYes = (prompt) => yes.test(prompt.trim());
+
 function midRunAction(prompt) {
+  if (stop.test(normalizeQuestion(prompt))) return 'stop';
   if (/^(?:after (?:this|the current task|you) (?:finishes?|is done|are done)|once (?:this|the current task) (?:finishes|is done)|kaj shesh hole)\b/i.test(prompt.trim()) ||
       /^কাজ শেষ হলে(?:\s|[,।])/.test(prompt.trim())) return 'queue';
   return isWorkRequest(prompt) ? 'steer' : 'inline';
 }
 
-return { isStandaloneQuestion, isWorkRequest, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+return { isStandaloneQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
 });

@@ -54,6 +54,28 @@ function renderToc(v) {
   }
 }
 
+// One quiet line under a message sent while DROPs works: where that request stands now.
+function showFollowUpState(v, message) {
+  const id = v.followUpOf?.get(message.dataset.task);
+  const task = id && (v.data.todos || []).find((x) => x.id === id);
+  if (!task) { message.querySelector('.follow-up-state')?.remove(); return; }
+  const stopped = !v.busy && (task.status === 'pending' || task.status === 'in_progress');
+  const state = stopped ? 'Not finished' : {
+    in_progress: 'Working on this now', completed: task.unchecked ? 'Done, not checked' : 'Done',
+    blocked: 'Blocked', failed: 'Failed',
+  }[task.status] || 'Next, after the current step';
+  let line = message.querySelector('.follow-up-state');
+  if (!line) { line = h('div', 'follow-up-state'); line.setAttribute('role', 'status'); message.appendChild(line); }
+  if (line.textContent !== state) line.textContent = state;
+}
+
+function showFollowUpStates(v) {
+  for (const taskId of v.followUpOf?.keys() || []) {
+    const message = v.el.querySelector(`.msg-user[data-task="${CSS.escape(taskId)}"]`);
+    if (message) showFollowUpState(v, message);
+  }
+}
+
 function isUserFollowUp(task) {
   return String(task.id || '').startsWith('follow-up-');
 }

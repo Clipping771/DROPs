@@ -1041,15 +1041,15 @@ function resultCard(v, r, box = null, live = false) {
   const card = h('section', `result-card is-${r.state}`);
   card.setAttribute('aria-label', say('Result', 'ফলাফল'));
   const head = h('div', 'rc-head');
+  // The same marks as the plan: a ring for work that is open, a tick for work that is proven.
   const mark = h('span', 'rc-mark');
-  mark.innerHTML = icon(r.state === 'verified' ? 'check' : r.state === 'failed' ? 'x' : r.state === 'stopped' ? 'square' : 'alert', 'xs');
+  mark.innerHTML = r.state === 'failed' ? icon('x', 'sm') : r.state === 'stopped' ? icon('square', 'xs') : taskMark(r.state === 'verified' ? 'completed' : 'pending');
   head.append(mark, h('strong', 'rc-state', say(text[0], text[1])));
   if (r.files) head.appendChild(changedFilesButton(v, r.files));
   card.appendChild(head);
   const list = h('ul', 'rc-list');
   const line = (kind, content) => {
     const li = h('li', `rc-line is-${kind}`);
-    li.insertAdjacentHTML('beforeend', icon(kind === 'ok' ? 'check' : kind === 'bad' ? 'x' : 'alert', 'xs'));
     li.append(...content);
     list.appendChild(li);
   };
@@ -1059,7 +1059,7 @@ function resultCard(v, r, box = null, live = false) {
     if (tool) { name.type = 'button'; name.title = say('Show this step', 'এই ধাপটি দেখুন'); name.onclick = () => focusToolCard(v, tool); }
     const note = !c.ok ? c.why || say('failed', 'ব্যর্থ')
       : [c.tests ? say(`${c.tests} test${c.tests === 1 ? '' : 's'} passed`, `${c.tests}টি টেস্ট পাস`) : say('passed', 'পাস'), c.old && say('before the last change', 'শেষ পরিবর্তনের আগে')].filter(Boolean).join(', ');
-    line(c.ok ? (c.old ? 'warn' : 'ok') : 'bad', [name, h('span', 'rc-note', note)]);
+    line(c.ok ? (c.old ? 'old' : 'ok') : 'bad', [name, h('span', 'rc-note', note)]);
   }
   if (r.moreChecks) line('ok', [h('span', 'rc-note', say(`${r.moreChecks} more checks in Activity`, `আরও ${r.moreChecks}টি যাচাই Activity-তে`))]);
   if (r.requirements) line(r.requirements.verified === r.requirements.total ? 'ok' : 'warn', [h('span', '', say(`${r.requirements.verified} of ${r.requirements.total} requirements verified`, `${r.requirements.total}টির মধ্যে ${r.requirements.verified}টি শর্ত যাচাই হয়েছে`))]);
@@ -1071,8 +1071,16 @@ function resultCard(v, r, box = null, live = false) {
     line('warn', [b]);
   }
   if (list.childElementCount) card.appendChild(list);
-  // The agent's own question says what is needed; otherwise the state does.
-  if (text[2] && !box?.ask) card.appendChild(h('p', 'rc-todo', say(text[2], text[3])));
+  // What is missing comes first, then the proof. The agent's own question says what is needed; otherwise the state does.
+  const more = r.left ? r.left.total - r.left.done - 1 : 0;
+  const todo = r.left
+    ? `${r.error ? say('An error ended the work early. ', 'একটি সমস্যায় কাজ আগেই থেমে গেছে। ') : ''}${say('Still to do: ', 'এখনও বাকি: ')}${r.left.next}${more ? say(`, and ${more} more step${more === 1 ? '' : 's'}`, `, আর ${more}টি ধাপ`) : ''}`
+    : r.error ? say('An error ended the work before it was done.', 'একটি সমস্যায় কাজ শেষ হওয়ার আগেই থেমে গেছে।')
+      : text[2] && !box?.ask ? say(text[2], text[3]) : '';
+  if (todo) {
+    const p = h('p', 'rc-todo', todo);
+    if (r.left) head.after(p); else card.appendChild(p);
+  }
   if (box) card.appendChild(wrapUpCard(v, box, live));
   return card;
 }
