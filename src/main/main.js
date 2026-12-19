@@ -1472,6 +1472,9 @@ handle('commands:list', (root) => {
     .map((k) => ({ name: k.name, description: `Skill: ${k.description}`, prompt: `Use the "${k.name}" skill (load it with the skill tool) for this: $ARGUMENTS`, source: k.source }));
   return [...cmds, ...skills];
 });
+const userSkillsDir = () => path.join(app.getPath('userData'), 'skills');
+handle('skills:installed', () => require('./skill-store').installedSkills(userSkillsDir()));
+handle('skills:remove', (name) => ({ ok: require('./skill-store').removeSkill(String(name || ''), userSkillsDir()) }));
 handle('commands:openFolder', async (where) => {
   const dir = where === 'project' && currentProject ? path.join(currentProject, '.drops', 'commands') : path.join(app.getPath('userData'), 'commands');
   await fs.promises.mkdir(dir, { recursive: true });

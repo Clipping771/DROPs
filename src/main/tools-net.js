@@ -103,7 +103,7 @@ function pinnedGet(url, { signal = undefined, headers = {}, timeoutMs = 30000 } 
         const charset = (String(res.headers['content-type'] || '').match(/charset=([\w-]+)/i) || [])[1] || 'utf-8';
         let text;
         try { text = new TextDecoder(charset).decode(buf); } catch { text = buf.toString('utf8'); }
-        resolve({ status: res.statusCode, headers: { get: (n) => { const v = res.headers[String(n).toLowerCase()]; return Array.isArray(v) ? v.join(', ') : v ?? null; } }, text: async () => text });
+        resolve({ status: res.statusCode, headers: { get: (n) => { const v = res.headers[String(n).toLowerCase()]; return Array.isArray(v) ? v.join(', ') : v ?? null; } }, text: async () => text, bytes: async () => buf });
       });
     });
     req.on('timeout', () => req.destroy(new Error(`fetch_url timed out after ${Math.round(timeoutMs / 1000)}s.`)));

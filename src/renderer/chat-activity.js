@@ -10,7 +10,7 @@ const STEP_KIND = (n) => (n === 'read_file' ? 'read' : n === 'list_dir' ? 'list'
     : n === 'fetch_url' || n === 'web_fetch' ? 'fetch' : n === 'web_search' ? 'web' : n === 'task' ? 'agent'
       : n === 'browser' ? 'browser' : n === 'app' ? 'app' : n === 'computer' ? 'computer'
         : n === 'check_requirement' ? 'verify' : ['impact', 'find_breaking_change', 'audit'].includes(n) ? 'audit'
-          : n === 'skill' ? 'skill' : n === 'schedule' ? 'schedule'
+          : n === 'skill' ? 'skill' : n === 'find_skill' ? 'findskill' : n === 'schedule' ? 'schedule'
             : n.startsWith('mcp__') ? 'mcp' : n === 'ask_user' ? 'ask' : n === 'remember' ? 'note'
               : n === 'process_output' || n === 'stop_process' ? 'proc' : 'other');
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
@@ -39,6 +39,7 @@ function stepsPhrase(cards, thought) {
   if (by.verify) parts.push('verified requirements');
   if (by.audit) parts.push('audited the code');
   if (by.skill) parts.push('loaded a skill');
+  if (by.findskill) parts.push('looked for a skill');
   if (by.schedule) parts.push('updated a schedule');
   if (by.mcp) parts.push(plural(by.mcp.length, 'called an MCP tool', 'MCP tools').replace(/^(\d+)/, 'called $1'));
   if (by.ask) parts.push('asked you a question');

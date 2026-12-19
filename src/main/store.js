@@ -39,6 +39,7 @@ const DEFAULTS = {
   updateCheck: true,
   runInBackground: false,
   evidenceCheck: true,
+  skillSearch: true, // the agent may look for skills online; adding one still asks
   shellCheckpoints: true,
   lessons: true,
   compactAt: 180000,
