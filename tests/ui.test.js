@@ -135,6 +135,16 @@ test('Ctrl+B opens and closes the menu drawer', async () => {
   assert.equal(await filter.getAttribute('aria-expanded'), 'false');
   await win.keyboard.press('Control+b');
   assert.ok(!(await win.$eval('body', (b) => b.classList.contains('menu-open'))), 'Ctrl+B closes it again');
+  // The icon after the shortcut: it used to open a menu 2 px wide.
+  const width = async () => (await win.locator('#sidebar').boundingBox())?.width || 0;
+  await win.click('#menuBtn');
+  assert.ok(await width() > 200, 'the icon opens the menu at its full width');
+  await win.click('#menuBtn');
+  assert.equal(await width(), 0, 'and closes it');
+  await win.keyboard.press('Control+b');
+  assert.ok(await width() > 200);
+  await win.click('#menuBtn');
+  assert.equal(await width(), 0);
 });
 
 test('stage tabs and details drawer open and switch cleanly, plus Light/Dark theme', async () => {

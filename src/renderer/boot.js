@@ -494,10 +494,8 @@ async function init() {
   };
   if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
   if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
-  if ($('#menuBtn')) $('#menuBtn').onclick = () => {
-    document.body.classList.toggle('menu-open');
-    document.body.classList.remove('details-open');
-  };
+  // The same as Ctrl+B. With a toggle of its own the icon opened a menu 2 px wide after Ctrl+B had closed it.
+  if ($('#menuBtn')) $('#menuBtn').onclick = () => Panels.toggleSide();
   $('#inspToggle').onclick = () => {
     document.body.classList.toggle('details-open');
     document.body.classList.remove('menu-open');
