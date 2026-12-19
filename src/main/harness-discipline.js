@@ -523,4 +523,23 @@ function designReviewMessage(reviewer, defects) {
     + '\nFix each one that is real, worst first, then look at the page again. If one is wrong, say why in one line.';
 }
 
-module.exports = { runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
+const READ_TOOLS = new Set(['read_file', 'grep', 'glob', 'list_dir', 'code_search', 'find_references', 'task']);
+const EDIT_TOOLS = new Set(['edit_file', 'multi_edit', 'apply_patch', 'write_file', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol']);
+const READS_BEFORE_NOTE = 5, MAX_READ_NOTES = 3;
+/**
+ * A small model that knows what to change can keep reading "to be sure" until the time is gone. Once a task is
+ * marked in progress, a row of steps that only read gets a short reminder. It is advice: nothing is refused.
+ */
+function endlessReadingNote(data, run, uses) {
+  if (/^(?:plan|review)/.test(String(data.mode || ''))) return null;
+  if (uses.some((u) => EDIT_TOOLS.has(u.name))) { run.readRow = 0; return null; }
+  const task = (data.todos || []).find((x) => x.status === 'in_progress');
+  if (!task || !uses.some((u) => READ_TOOLS.has(u.name))) return null;
+  run.readRow = (run.readRow || 0) + 1;
+  if (run.readRow < READS_BEFORE_NOTE || (run.readNotes || 0) >= MAX_READ_NOTES) return null;
+  run.readRow = 0;
+  run.readNotes = (run.readNotes || 0) + 1;
+  return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${READS_BEFORE_NOTE} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
+}
+
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
