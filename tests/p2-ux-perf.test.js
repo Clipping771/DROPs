@@ -181,6 +181,32 @@ test('Stage 3.1 (Adversarial PTY Terminal): ConPTY I/O, resize, interrupt, resta
   }
 });
 
+test('restarting and stopping the terminal quickly raises no stray EPIPE from the ConPTY output worker', { skip: process.platform !== 'win32' && 'ConPTY is Windows only' }, async () => {
+  // node-pty pipes ConPTY output through a worker thread; stopping the terminal while that pipe is busy made the
+  // worker throw EPIPE, an uncaught exception in the main process (and this file's intermittent CI failure).
+  const stray = [];
+  const onErr = (e) => stray.push(String(e?.message || e));
+  process.on('uncaughtException', onErr);
+  const dirs = [0, 1].map((i) => fs.mkdtempSync(path.join(os.tmpdir(), `drops-pty-epipe-${i}-`)));
+  try {
+    for (let i = 0; i < 8; i++) {
+      const mgr = new PtyTerminalManager({ flushMs: 20, onData: () => {} });
+      mgr.start({ cwd: dirs[0], cols: 100, rows: 30 });
+      mgr.inputLine('Write-Output hi');
+      await new Promise((r) => setTimeout(r, 300 + (i % 4) * 100));
+      mgr.interrupt();
+      mgr.start({ cwd: dirs[1], cols: 90, rows: 24 });
+      await new Promise((r) => setTimeout(r, (i % 3) * 50));
+      mgr.stop();
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual(stray, [], 'no uncaught errors from the terminal');
+  } finally {
+    process.off('uncaughtException', onErr);
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ } }
+  }
+});
+
 test('Stage 3.2 (Adversarial Diff Hunk Review): multi-order accept/reject, CRLF/LF/empty/EOF-newline/Unicode/large files, stale diffs, file deletion, symlinks, junctions, and concurrent writes', async () => {
   // 1. 4-hunk file tested in multiple accept/reject orders (forward, reverse, mixed) with CRLF and Unicode
   const makeDoc = (a, b, c, d, eol = '\r\n', trailing = true) => [

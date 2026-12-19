@@ -1,0 +1,68 @@
+// The result card's facts: the state comes from what ran and what changed, never from the model's words.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { turnResult, passedTests, notePoints } = require('../src/main/turn-result');
+
+const turn = { at: 1000, files: { 'a.js': {} } };
+const run = (o = {}) => ({ edited: true, verifiedAfterEdit: true, diagErrors: new Map(), ...o });
+const pass = { display: 'npm run test', failure: null, checkedAt: 2000, toolId: 't1', tests: 12 };
+const fail = { display: 'npm run build', failure: 'error TS1', checkedAt: 2000, toolId: 't2' };
+const state = (o) => turnResult({ turn, run: run(), checks: [], ...o })?.state;
+
+test('verified needs a check that passed in this turn, after the last change, with nothing left open', () => {
+  assert.deepEqual(turnResult({ turn, run: run(), checks: [pass] }), { state: 'verified', files: 1, checks: [{ text: 'npm run test', ok: true, toolId: 't1', tests: 12 }], open: [] });
+  assert.equal(state({}), 'untested');
+  assert.equal(state({ checks: [{ ...pass, checkedAt: 500 }] }), 'untested', 'a check from an earlier turn proves nothing');
+  const old = turnResult({ turn, run: run({ verifiedAfterEdit: false }), checks: [pass] });
+  assert.equal(old.state, 'untested');
+  assert.equal(old.checks[0].old, true, 'it ran before the last change');
+  assert.equal(state({ checks: [pass], notes: ['\n\n> **DROPs:** not done or not checked:\n> - the page was never opened\n>\n> Care.'] }), 'untested');
+  assert.equal(state({ checks: [pass], requirements: [{ status: 'verified', evidence: { at: 1500 } }, { status: 'unverified' }] }), 'untested');
+  assert.equal(state({ requirements: [{ status: 'verified', evidence: { at: 1500 } }] }), 'verified');
+});
+
+test('a failure, missing work and a stop are each said plainly', () => {
+  assert.equal(state({ checks: [pass, fail] }), 'failed');
+  assert.equal(turnResult({ turn, run: run(), checks: [pass, fail] }).checks[0].ok, false, 'the failure comes first');
+  assert.equal(state({ checks: [pass], run: run({ diagErrors: new Map([['a.js', 'x']]) }) }), 'failed');
+  assert.equal(state({ checks: [pass], run: run({ uiIssue: 'blank page' }) }), 'unfinished');
+  assert.equal(state({ checks: [pass], run: run({ planLabeled: true }) }), 'unfinished');
+  assert.equal(state({ checks: [pass], error: true }), 'unfinished');
+  assert.equal(state({ checks: [pass], stopped: true }), 'stopped');
+  assert.equal(turnResult({ turn: { at: 1000, files: {} }, run: run({ edited: false }), checks: [fail] }).state, 'failed', 'also when no file changed');
+});
+
+test('unfinished work names the next open step and how many are left', () => {
+  const todos = [{ content: 'Rules', status: 'completed' }, { content: 'Lighting', status: 'pending' }, { content: 'Text sizes', status: 'in_progress' }];
+  const r = turnResult({ turn, run: run(), checks: [pass], error: true, todos });
+  assert.deepEqual([r.state, r.left, r.error], ['unfinished', { done: 1, total: 3, next: 'Text sizes' }, true]);
+  assert.equal(turnResult({ turn, run: run(), checks: [pass], todos }).left, undefined, 'a verified turn does not list old plan steps');
+});
+
+test('each requirement is listed with its state, the open ones first', () => {
+  const r = turnResult({ turn, run: run(), checks: [pass], requirements: [{ id: 'a', text: 'Saves', status: 'verified', evidence: { at: 1500 } },
+    { id: 'b', text: 'Loads', status: 'unverified' }, { id: 'c', status: 'failed' }] });
+  assert.deepEqual(r.requirements, { verified: 1, total: 3, items: [{ text: 'Loads', status: 'open' }, { text: 'c', status: 'failed' }, { text: 'Saves', status: 'verified' }] });
+});
+
+test('a plain answer, an error or a stop with nothing to show gets no card', () => {
+  const empty = { turn: { at: 1000, files: {} }, run: run({ edited: false }) };
+  assert.equal(turnResult(empty), null);
+  assert.equal(turnResult({ ...empty, stopped: true }), null);
+  assert.equal(turnResult({ ...empty, error: true, notes: ['x'] }), null);
+  assert.equal(turnResult({ ...empty, run: run({ edited: false, noChangeLabeled: true }), notes: ['\n\n> **DROPs:** no file was changed in this reply.'] }).state, 'unfinished');
+  assert.equal(turnResult(), null);
+});
+
+test('text is short and redacted, and test counts come from real runner output', () => {
+  const r = turnResult({ turn, run: run(), checks: [{ ...fail, display: `x ${'y'.repeat(200)}`, failure: 'password=hunter2secret '.repeat(30) }] });
+  assert.ok(r.checks[0].text.length <= 80 && r.checks[0].why.length <= 160);
+  assert.deepEqual(notePoints('> **DROPs:** no file was changed.'), ['no file was changed.']);
+  assert.equal(passedTests('# tests 13\n# pass 12\n# fail 1'), 12);
+  assert.equal(passedTests('\u2139 tests 4\n\u2139 pass 4'), 4);
+  assert.equal(passedTests('Test Suites: 2 passed, 2 total\nTests:       1 skipped, 9 passed, 10 total'), 9);
+  assert.equal(passedTests(' Test Files  3 passed (3)\n      Tests  21 passed (21)'), 21);
+  assert.equal(passedTests('===== 7 passed in 0.12s ====='), 7);
+  assert.equal(passedTests('  5 passing (20ms)'), 5);
+  assert.equal(passedTests('built in 2s'), 0);
+});

@@ -23,7 +23,7 @@
 @font-face {
   font-family: 'Inter';
   src: url('fonts/inter-latin-500-normal.woff2') format('woff2');
-  font-weight: 500;
+  font-weight: 500 900; /* the boldest file there is: without this range the browser smears a fake bold */
   font-style: normal;
   font-display: swap;
 }
@@ -37,7 +37,7 @@
 @font-face {
   font-family: 'JetBrains Mono';
   src: url('fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2');
-  font-weight: 500;
+  font-weight: 500 900; /* the boldest file there is: without this range the browser smears a fake bold */
   font-style: normal;
   font-display: swap;
 }

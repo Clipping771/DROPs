@@ -16,7 +16,6 @@ test('TYPEWRITER_CONFIG and computeCharDelayMs enforce human rhythm, pauses, and
   assert.equal(TYPEWRITER_CONFIG.commaPauseMs, 140);
   assert.equal(TYPEWRITER_CONFIG.sentencePauseMs, 260);
   assert.equal(TYPEWRITER_CONFIG.codeCharDelayMs, 3);
-  assert.equal(TYPEWRITER_CONFIG.rebuildMinMs, 80);
 
   const midRand = () => 0.5; // 24ms base
   const normal = computeCharDelayMs('a', 'b', 10, false, TYPEWRITER_CONFIG, midRand);
@@ -103,6 +102,114 @@ test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and
     assert.equal(completedText, 'Hello **world**!');
     assert.equal(tw.liveRegion.textContent, 'Hello **world**!');
     assert.equal(tw.bodyEl.getAttribute('aria-hidden'), null);
+    tw.destroy();
+  } finally {
+    global.document = prevDoc;
+  }
+});
+
+test('TypewriterMessage without renderIncremental grows the text it shows and never clears it or pins a height', async () => {
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      children: [],
+      style: {},
+      textContent: '',
+      hidden: false,
+      innerHTML: '',
+      lastElementChild: null,
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { node.children.push(c); return c; },
+      append: (...args) => node.children.push(...args),
+      replaceChildren: (...args) => { node.children = [...args]; },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      remove: () => {},
+    };
+    return node;
+  };
+  const prevDoc = global.document;
+  global.document = { createElement: makeNode };
+  try {
+    const host = makeNode('div');
+    const painted = [];
+    let completed = '';
+    const fast = { ...TYPEWRITER_CONFIG, baseDelayMinMs: 0, baseDelayMaxMs: 0, commaPauseMs: 0, sentencePauseMs: 0 };
+    const tw = new TypewriterMessage({
+      el: host,
+      cfg: fast,
+      renderSanitized: (_el, md) => painted.push(md),
+      isReducedMotion: () => false,
+      onComplete: (text) => { completed = text; },
+    });
+    const text = 'First paragraph here.\n\nSecond **bold** paragraph.';
+    tw.pushText(text.slice(0, 20));
+    tw.pushText(text, true);
+    for (let i = 0; i < 200 && !completed; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(completed, text, 'the full reply is shown at the end');
+    assert.ok(painted.length >= 2, 'the reply is drawn step by step');
+    for (let i = 1; i < painted.length; i++) {
+      assert.ok(painted[i].length >= painted[i - 1].length, `paint ${i} never shrinks the text already shown`);
+      assert.ok(painted[i].length > 0, 'shown text is never cleared to re-type it');
+    }
+    assert.ok(!painted.some((md) => (md.match(/\*\*/g) || []).length % 2 === 1), 'half-typed bold markers are never drawn');
+    assert.equal(tw.bodyEl.style.minHeight, undefined, 'no height is pinned on the message');
+    tw.destroy();
+  } finally {
+    global.document = prevDoc;
+  }
+});
+
+test('TypewriterMessage uses renderIncremental without TreeWalker text-blanking when provided', () => {
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      children: [],
+      style: {},
+      textContent: '',
+      hidden: false,
+      innerHTML: '',
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { node.children.push(c); return c; },
+      replaceChildren: (...args) => { node.children = [...args]; },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      remove: () => {},
+    };
+    return node;
+  };
+  const prevDoc = global.document;
+  global.document = { createElement: makeNode };
+  try {
+    const host = makeNode('div');
+    let incCalls = 0;
+    let sanCalls = 0;
+    let completed = '';
+    const tw = new TypewriterMessage({
+      el: host,
+      renderSanitized: () => { sanCalls++; },
+      renderIncremental: (_el, md, state) => { incCalls++; state.markdownOffset = md.length; },
+      onComplete: (txt) => { completed = txt; },
+      isReducedMotion: () => false,
+    });
+    tw.pushText('Hello world', false);
+    assert.equal(sanCalls, 0, 'should not call full-rebuild renderSanitized during incremental push');
+    assert.equal(tw.total, 11);
+    tw.completeNow();
+    assert.ok(incCalls >= 1, 'should call renderIncremental on completeNow');
+    assert.equal(sanCalls, 0, 'should not fall back to full rebuild when incremental handles full buffer');
+    tw.pushText('Hello world', true);
+    assert.equal(completed, 'Hello world');
     tw.destroy();
   } finally {
     global.document = prevDoc;

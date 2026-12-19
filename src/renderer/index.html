@@ -113,6 +113,7 @@
       </aside>
 
       <main class="chat">
+        <div class="trust-bar" id="trustBar" role="status" hidden></div>
         <div class="mission-bar" id="missionBar" hidden></div>
         <section class="mission-deck" id="missionDeck" hidden></section>
         <div class="thread-wrap" id="threadWrap" tabindex="0" role="region" aria-label="Chat messages">
@@ -124,21 +125,20 @@
         <div class="composer-wrap">
           <div class="popup" id="popup" hidden></div>
           <div class="float-island" id="floatIsland" hidden></div>
-          <div class="approval-dock" id="approvalDock" hidden></div>
-          <details class="verification-status" id="verificationStatus" hidden>
-            <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
-            <ul id="verificationFailures"></ul>
-          </details>
-          <div class="queue-bar" id="queueBar" hidden></div>
+          <!-- Floats above the composer: showing or hiding these never resizes the chat thread. -->
+          <div class="composer-overlays" id="composerOverlays">
+            <div class="approval-dock" id="approvalDock" hidden></div>
+            <details class="verification-status" id="verificationStatus" hidden>
+              <summary><span id="verificationCount"></span><span id="verificationFirst"></span></summary>
+              <ul id="verificationFailures"></ul>
+            </details>
+            <div class="queue-bar" id="queueBar" hidden></div>
+            <div class="quiet-status-strip" id="quietStatusStrip" role="status" aria-live="polite" hidden></div>
+          </div>
           <div class="composer" id="composer">
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>
             <div class="composer-input-wrap">
-              <div class="composer-rotator" id="composerRotator" aria-hidden="true">
-                <span>Build a web page and check it in the browser</span>
-                <span>Find and fix the bugs in this project</span>
-                <span>Explain how this codebase works</span>
-              </div>
               <textarea id="input" rows="1" aria-label="Message to DROPs" aria-describedby="busyChatShortcuts" placeholder="Message DROPs…"></textarea>
               <div class="composer-prompt-slide" id="busyComposerPrompt" aria-hidden="true" hidden></div>
               <p class="sr-only" id="busyChatShortcuts" hidden></p>
@@ -243,8 +243,14 @@
   <script defer src="i18n.js"></script>
   <script defer src="typewriter.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="chat-activity.js"></script>
+  <script defer src="chat-cards.js"></script>
+  <script defer src="composer.js"></script>
   <script defer src="browser-pane.js"></script>
   <script defer src="settings-ui.js"></script>
+  <script defer src="project-map.js"></script>
+  <script defer src="terminals.js"></script>
+  <script defer src="bit-panel.js"></script>
   <script defer src="panels.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="boot.js"></script>

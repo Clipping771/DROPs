@@ -77,24 +77,58 @@ function compatibleAutoModel(settings = {}) {
   return builtin ? TIERS[builtin][1] : null;
 }
 // 0 = quick question / small change, 1 = normal coding task, 2 = large or hard task.
+// Words that mark a request, in English, Banglish (Bangla in Latin letters) and Bangla script. Bangla script is
+// matched as plain text: \b does not see Bangla letters as word characters.
+const HARD_WORDS = /\b(refactor|architecture|redesign|migrat|rewrite|concurren|race condition|deadlock|memory leak|performance|security|across the (code|repo)|entire|whole (project|codebase)|from scratch|build (an?|the) (app|system|service)|implement .{0,40}(system|engine|framework)|pura (project|code)|puro (project|code)|shob (file|module)|sob (file|module)|notun kore|gora theke)/;
+const HARD_BN = ['পুরো প্রজেক্ট', 'সব ফাইল', 'নতুন করে', 'রিফ্যাক্টর', 'আর্কিটেকচার', 'নিরাপত্তা'];
+const ACTION_WORDS = /\b(fix|add|implement|change|write|create|update|refactor|broken|bug|error|fail|crash|reversed|inverted|wrong|issue|not working|ulta|kaj (kore|korche|korena|kortese) ?na|kaj kore na|thik koro|thik kor|banao|bana|toiri|jog koro|add koro|lagao|bodlao|change koro|vul|bhul|somossa|problem|nosto)\b/;
+const ACTION_BN = ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর', 'বানাও', 'তৈরি', 'যোগ কর', 'বদলাও', 'পরিবর্তন'];
+const QUESTION_START = /^(what|why|how|where|which|explain|show|list|find|is|are|does|can|ki|keno|kivabe|kemne|kothay|kon|bolo|bujhao)\b/;
+const QUESTION_BN = ['কী', 'কি ', 'কেন', 'কীভাবে', 'কিভাবে', 'কোথায়', 'কোন', 'বুঝিয়ে'];
+const hasAny = (text, words) => words.some((w) => text.includes(w));
+
 function initialTier(prompt) {
-  const p = prompt.toLowerCase();
-  const hard = /\b(refactor|architecture|redesign|migrat|rewrite|concurren|race condition|deadlock|memory leak|performance|security|across the (code|repo)|entire|whole (project|codebase)|from scratch|build (an?|the) (app|system|service)|implement .{0,40}(system|engine|framework))/.test(p);
-  const trivial = /^(what|why|how|where|which|explain|show|list|find|is|are|does|can)\b/.test(p)
-    && p.length < 220
-    && !/\b(fix|add|implement|change|write|create|update|refactor|broken|bug|error|fail|crash|reversed|inverted|ulta|kaj|wrong|issue|not working)\b/.test(p);
+  const p = String(prompt || '').toLowerCase();
+  const hard = HARD_WORDS.test(p) || hasAny(p, HARD_BN);
+  const action = ACTION_WORDS.test(p) || hasAny(p, ACTION_BN);
+  // Only a short plain question goes to the smallest model; one that spans modules or flows needs more.
+  const trivial = (QUESTION_START.test(p) || QUESTION_BN.some((w) => p.startsWith(w)))
+    && p.length < 160 && !action
+    && !/\b(all|every|across|flow|architecture|whole|entire|modules|shob|sob)\b/.test(p);
   if (hard || prompt.length > 1500) return 2;
   if (trivial) return 0;
   return 1;
 }
+// Local models Ollama reports as installed (main.js refreshes this). Auto picks among these instead of a
+// hard-coded model the user may never have pulled.
+let installedOllama = [];
+/** @param {{ id: string, params?: number|null, tools?: boolean|null, cloud?: boolean }[]} list */
+function setInstalledOllama(list) {
+  installedOllama = Array.isArray(list) ? list.filter((m) => m && typeof m.id === 'string') : [];
+}
+
+/** The local model for a tier: the user's default if it is local, else installed models from small to large. */
+function ollamaModelForTier(settings = {}, tier = 1) {
+  const s = /** @type {any} */ (settings);
+  if (s.ollamaDefaultModel) return s.ollamaDefaultModel;
+  if (isOllama(s.defaultModel || '')) return s.defaultModel;
+  const usable = installedOllama.filter((m) => !m.cloud && m.tools !== false)
+    .sort((a, b) => (a.params ?? 1e9) - (b.params ?? 1e9));
+  if (!usable.length) return null;
+  const at = Math.round((Math.max(0, Math.min(2, tier)) / 2) * (usable.length - 1));
+  return usable[at].id;
+}
+
 const resolveAuto = (settings = {}, tier = 1) => {
   if (!settings.hasAnthropic && !settings.hasGemini && settings.autoProvider !== 'ollama') {
     const compatible = compatibleAutoModel(settings);
     if (compatible) return compatible;
   }
   const prov = autoProvider(settings);
-  const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;
-  if (prov === 'ollama' && ollamaModel) return ollamaModel;
+  if (prov === 'ollama') {
+    const local = ollamaModelForTier(settings, tier);
+    if (local) return local;
+  }
   return TIERS[prov][Math.max(0, Math.min(2, tier))];
 };
 
@@ -125,11 +159,14 @@ function resolveConcreteModel(model, settings = {}) {
 /** Classifies a user prompt into a coarse task category for historical model routing. */
 function inferTaskCategory(prompt = '') {
   const p = String(prompt || '');
-  if (/\b(bug|fix|broken|crash|error|fail|regression)\b/i.test(p)) return 'bugfix';
-  if (/\b(refactor|clean ?up|extract|modular|rename|reorganize)\b/i.test(p)) return 'refactor';
-  if (/\b(test|spec|coverage|benchmark)\b/i.test(p)) return 'test';
-  if (/\b(add|implement|build|create|feature|support)\b/i.test(p)) return 'feature';
-  if (/^(what|why|how|where|which|explain|show|list)\b/i.test(p.trim())) return 'question';
+  const low = p.toLowerCase();
+  if (/\b(bug|fix|broken|crash|error|fail|regression|thik koro|thik kor|kaj kore na|kaj korche na|vul|bhul|somossa|nosto)\b/i.test(p)
+    || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর'])) return 'bugfix';
+  if (/\b(refactor|clean ?up|extract|modular|rename|reorganize|gochao|gusiye)\b/i.test(p) || hasAny(low, ['রিফ্যাক্টর', 'গুছিয়ে'])) return 'refactor';
+  if (/\b(test|spec|coverage|benchmark)\b/i.test(p) || hasAny(low, ['টেস্ট'])) return 'test';
+  if (/\b(add|implement|build|create|feature|support|banao|bana|toiri|jog koro|lagao)\b/i.test(p)
+    || hasAny(low, ['বানাও', 'তৈরি', 'যোগ কর', 'ফিচার'])) return 'feature';
+  if (QUESTION_START.test(low.trim()) || QUESTION_BN.some((w) => low.trim().startsWith(w))) return 'question';
   return 'general';
 }
 
@@ -270,8 +307,10 @@ function selectOptimalModel({ prompt = '', category = '', settings = /** @type {
     if (compatible) return compatible;
   }
   const prov = autoProvider(settings);
-  const ollamaModel = /** @type {any} */ (settings).ollamaDefaultModel;
-  if (prov === 'ollama' && ollamaModel) return ollamaModel;
+  if (prov === 'ollama') {
+    const local = ollamaModelForTier(settings, tier);
+    if (local) return local;
+  }
   const candidates = TIERS[prov] || TIERS.gemini;
   const minIdx = tier >= 2 ? 1 : 0;
   const scored = candidates.map((m, idx) => {
@@ -289,7 +328,7 @@ function selectOptimalModel({ prompt = '', category = '', settings = /** @type {
 }
 const cheapModelFor = (model, settings = {}) => {
   const prov = model === 'auto' ? autoProvider(settings) : providerOf(model);
-  if (prov === 'ollama' && model !== 'auto') return model;
+  if (prov === 'ollama') return model !== 'auto' ? model : (ollamaModelForTier(settings, 0) || TIERS.ollama[0]);
   return TIERS[prov] ? TIERS[prov][0] : model;
 };
 /**
@@ -320,12 +359,31 @@ const criticSelectionFor = (workerModel, settings = {}) => {
 
 /** Picks a cross-family critic/QA model for any worker (frontier or budget) when available. */
 const criticModelFor = (workerModel, settings = {}) => criticSelectionFor(workerModel, settings).model || workerModel;
+// The limit a server named when it refused a request as too long. It is the server's real setting (an own Ollama or
+// llama.cpp often runs with far less than the model supports), so it beats every guess below.
+const learnedContext = new Map(); // model id -> tokens
+function contextLimitFrom(message) {
+  const text = String(message || '');
+  const hit = text.match(/context (?:size|length|window|limit)\D{0,24}(\d[\d,]{2,})/i) || text.match(/>\s*(\d[\d,]{2,})\s*(?:tokens\s*)?maximum/i);
+  const limit = hit ? Number(hit[1].replace(/,/g, '')) : 0;
+  return limit >= 1024 && limit <= 10_000_000 ? limit : 0;
+}
+function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, limit); }
+function forgetContextWindows(match) { for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id); }
+/** Tokens the model can take: what the user set for its provider, or a default, but never more than its server allows. */
 const contextWindow = (model, settings = {}) => {
+  const id = String(model || '');
+  const own = (settings?.customProviders || []).find((p) => p?.id && id.startsWith(`${p.id}:`));
+  const window = Number(own?.context) > 0 ? Number(own.context) : defaultContextWindow(model, settings);
+  const learned = learnedContext.get(id) || Number(settings?.learnedContext?.[id]) || 0;
+  return learned ? Math.min(window, learned) : window;
+};
+const defaultContextWindow = (model, settings) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
   const prov = providerOf(model);
   if (prov === 'ollama') {
-    const requested = settings?.ollamaCtx || 16384;
+    const requested = Number(settings?.ollamaCtx) > 0 ? Number(settings.ollamaCtx) : require('./ollama').autoCtx();
     return isRemote(settings.ollamaUrl) ? requested : require('./ollama').effectiveCtx(model, requested);
   }
   if (prov === 'anthropic') return CLAUDE[model]?.ctx || 200_000;
@@ -394,7 +452,9 @@ function anthropicClient(deps, timeouts) {
 const DEFAULT_RETRY_BUDGET_MS = 30_000;
 
 async function anthropicTurn({ model, system, stableSystem = '', liveContext = '', messages, tools, effort, signal, emit: rawEmit, deps, state, web = true, maxOutputTokens = 64000, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, onModel, observe = undefined, _client }) {
-  const m = CLAUDE[model];
+  // A Claude id that is not in the table yet (a newer release) is a current model: give it thinking, effort and
+  // the long output limit instead of the 4,096-token legacy path.
+  const m = CLAUDE[model] || (/^claude-(?:opus|sonnet|fable|haiku)-[5-9]/.test(String(model)) ? { web: !/haiku/.test(model), fallback: false } : null);
   const st = deps?.getSettings?.() || {};
   const plan = timeouts || timeoutPolicy({ provider: 'anthropic', model, settings: st, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
   const client = _client || anthropicClient(deps, plan);
@@ -465,7 +525,7 @@ async function anthropicTurn({ model, system, stableSystem = '', liveContext = '
       const compatibilityIssue = /\b(?:cache_control|eager_input_streaming|output_config|adaptive thinking|server.side.fallback|web_search|web_fetch)\b/i.test(err?.message || '');
       if (!signal?.aborted && !emitted && compatibilityIssue && err instanceof anthropicSdk().BadRequestError && !state.compat) {
         state.compat = true;
-        emit('notice', { message: 'The API rejected an advanced option; retrying in compatibility mode.' });
+        emit('notice', { internal: true, message: 'The API rejected an advanced option; retrying in compatibility mode.' });
         continue;
       }
       throw err;
@@ -532,7 +592,7 @@ function failureKind(error) {
   if (error?.code === 'ESTREAMSTALL') return error.phase || 'timeout';
   if (transportFailureCode(error) === 'UND_ERR_CONNECT_TIMEOUT') return 'connection';
   if (error?.needsKey || [401, 403].includes(error?.status)) return 'authentication';
-  if (/context.{0,24}(length|limit|window|overflow)|too many tokens/i.test(message)) return 'context-overflow';
+  if (/context.{0,24}(length|limit|window|overflow|size)|too many tokens|prompt is too long/i.test(message)) return 'context-overflow';
   if (error?.status === 429) return 'rate-limit';
   if ([520, 521, 522, 523, 524, 525, 526, 530].includes(error?.status)) return 'gateway-or-tunnel';
   if ([500, 502, 503, 504, 529].includes(error?.status)) return 'overload-or-outage';
@@ -618,7 +678,7 @@ async function callWithRetry(opts) {
         const hit = detectRepetitionLoop(streamText);
         if (hit) {
           loopHit = hit;
-          opts.emit?.('notice', { message: `Stopped runaway repetition loop from ${opts.model}.` });
+          opts.emit?.('notice', { internal: true, message: `Stopped runaway repetition loop from ${opts.model}.` });
           loopAc.abort();
           return;
         }
@@ -660,7 +720,7 @@ async function callWithRetry(opts) {
       }
       const wait = rawWait;
       opts.onModel?.({ model: opts.model, phase: 'retrying' });
-      opts.emit?.('notice', { message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
+      opts.emit?.('notice', { transient: true, message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
       await new Promise((resolve) => {
         const onAbort = () => { clearTimeout(t); resolve(undefined); };
         const t = setTimeout(() => {
@@ -832,4 +892,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

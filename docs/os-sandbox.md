@@ -1,6 +1,6 @@
 # OS sandbox for agent shell commands
 
-Status: implemented behind the `osSandbox` setting (default `auto`).
+Status: implemented behind the `osSandbox` setting (default `off`).
 
 ## Why
 
@@ -26,15 +26,18 @@ The regex checks stay in front of the sandbox (defense in depth); the sandbox is
 
 `osSandbox` setting:
 
-- `auto` (default): on in Full Auto (`yolo`), off in the prompting modes.
+- `off` (default): never.
+- `auto`: on in Full Auto (`yolo`), off in the prompting modes.
 - `always`: on in every mode that runs commands on the host (`ask`, `auto-edit`, `plan`, `spec`, `review`, `yolo`).
-- `off`: never.
+
+Why it is off by default: with it on, package installs fail until network is allowed, a dev server started
+inside it may not open in the browser, and on Windows tools in folders an AppContainer cannot read (a Node.js
+MSI install, for example) do not run until an administrator grants access once.
 
 Where: Settings → Safety & sandbox → OS sandbox (`osSandbox`, `osSandboxNetwork`), or for the
 headless CLI `--os-sandbox auto|always|off` and `--os-sandbox-network`. A caller that passes no
 `osSandbox` setting at all (the CLI without the flag, embedders, the test suite) falls back to the
-`DROPS_OS_SANDBOX` environment variable, then to `auto`. Turning the sandbox off or giving it network
-in Settings asks for confirmation, like other settings that widen what the agent can do.
+`DROPS_OS_SANDBOX` environment variable, then to `off`.
 
 Docker wins: when the session uses the Docker sandbox (`sandbox`/`auto-review` profiles or the `sandbox`
 setting) the OS sandbox is not used, and Docker behaves exactly as before.
@@ -43,7 +46,8 @@ When the OS sandbox is wanted but cannot start (for example bubblewrap is missin
 are disabled), the turn stops with an error that says how to fix it or to set `osSandbox` to `off`.
 It fails closed: Full Auto never silently falls back to unsandboxed host execution.
 
-Covered: the `shell` tool and `start_process` (dev servers, watchers). Not covered (unchanged): the
+Covered: the `shell` tool, `start_process` (dev servers, watchers), project checks (`verify`), requirement
+checks, the after-edit command and best-of-N checks. Not covered (unchanged): the
 `fetch_url`/browser tools, MCP servers (which have their own isolation in `mcp-sandbox.js`), hooks
 (disabled for project hooks in Full Auto already) and DROPs' own git operations.
 
@@ -58,6 +62,7 @@ bwrap --ro-bind / / --dev /dev --proc /proc
       --bind /tmp /tmp --bind <tmpdir> <tmpdir> --bind <project> <project>
       --tmpfs ~/.ssh --tmpfs ~/.aws ...            # hide secrets that exist
       --unshare-net                                 # unless network is allowed
+      --unshare-pid
       --die-with-parent --new-session --chdir <cwd>
       -- /bin/bash -lc <command>
 ```

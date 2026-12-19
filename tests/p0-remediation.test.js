@@ -118,7 +118,9 @@ test('P0-1: report.toHtml adds strict CSP, escapes malicious diff/role/status/us
 });
 
 test('P0-1: renderer setSources and renderDiff escape numbers and reject non-http(s) URLs', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  // app.js and the files split out of it.
+  const src = ['app.js', 'chat-activity.js', 'chat-cards.js', 'composer.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
   assert.match(src, /u\.protocol === 'http:' \|\| u\.protocol === 'https:'/);
   assert.match(src, /esc\(l\.o \?\? ''\)/);
   assert.match(src, /esc\(l\.n \?\? ''\)/);
@@ -610,7 +612,7 @@ test('P0-15: AgentSession.toolDefs exposes lsp_query', () => {
   }
 });
 
-test('Phase 5-1: yolo mode and privileged bridge IPCs cannot bypass native confirmation', async () => {
+test('Phase 5-1: a click in DROPs is enough: Bit and Git actions run without a second prompt (owner decision 2026-12-19)', async () => {
   const dir = tmpDir('drops-p5-ipc-');
   try {
     fs.mkdirSync(path.join(dir, '.bit'), { recursive: true });
@@ -629,15 +631,10 @@ test('Phase 5-1: yolo mode and privileged bridge IPCs cannot bypass native confi
       AgentSession,
       deps: makeDeps(),
       resolveUtilityModel: async () => null,
-      confirmNative: async () => false,
     });
-    const installRes = await bitHandlers.get('bit:install')(dir, {});
-    assert.equal(installRes.ok, false);
-    assert.match(installRes.error, /not approved/i);
     const resumeRes = await bitHandlers.get('bit:resume')(dir);
-    assert.equal(resumeRes.ok, false);
-    assert.match(resumeRes.error, /not approved/i);
-    assert.equal(fs.existsSync(path.join(dir, '.bit', 'KILL')), true, '.bit/KILL must remain when native dialog denies');
+    assert.equal(resumeRes.ok, true, resumeRes.error);
+    assert.equal(fs.existsSync(path.join(dir, '.bit', 'KILL')), false, 'Resume resumes');
 
     const gitHandlers = new Map();
     const { registerGitIpc } = require('../src/main/ipc-git');
@@ -649,22 +646,19 @@ test('Phase 5-1: yolo mode and privileged bridge IPCs cannot bypass native confi
       shell: require('../src/main/shell'),
       deps: makeDeps(),
       resolveUtilityModel: async () => null,
-      confirmNative: async () => false,
     });
-    const pushRes = await gitHandlers.get('git:push')(dir);
-    assert.match(pushRes.error, /not approved/i);
+    const git = require('../src/main/git');
+    await git.git(dir, ['init', '-q']);
     const remoteRes = await gitHandlers.get('git:setRemote')(dir, 'https://example.com/repo.git');
-    assert.match(remoteRes.error, /not approved/i);
-    const prRes = await gitHandlers.get('git:oneClickPr')(dir, {});
-    assert.match(prRes.error, /not approved/i);
+    assert.ok(!remoteRes?.error, remoteRes?.error);
+    assert.match(await git.git(dir, ['remote', 'get-url', 'origin']), /example\.com\/repo\.git/);
+    assert.match((await gitHandlers.get('git:setRemote')(dir, 'file:///etc')).error, /valid https/, 'the address is still checked');
 
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-    assert.match(mainSrc, /handle\('verify:build'[\s\S]{0,300}confirmNative/);
-    assert.match(mainSrc, /handle\('skills:trust'[\s\S]{0,300}confirmNative/);
-    assert.match(mainSrc, /handle\('instructions:trust'[\s\S]{0,400}confirmNative/);
-    assert.match(mainSrc, /handle\('schedule:save'[\s\S]{0,400}confirmNative/);
-    assert.match(mainSrc, /handle\('session:setOptions'[\s\S]{0,300}ensureYoloConfirmed/);
-    assert.match(mainSrc, /opts\?\.mode === 'yolo' \|\| a\.data\.mode === 'yolo'\) && !confirmedYoloSessions\.has\(id\) && !await ensureYoloConfirmed\(id\)/);
+    assert.doesNotMatch(mainSrc, /confirmNative|approval-window/);
+    // Yolo behaviour is driven through the real gate in tests/approval-gates.test.js; here, only that main.js uses it.
+    assert.match(mainSrc, /handle\('session:setOptions'[\s\S]{0,200}yoloGate\.setOptions/);
+    assert.match(mainSrc, /handle\('agent:send'[\s\S]{0,400}yoloGate\.checkSend/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

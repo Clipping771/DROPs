@@ -24,7 +24,7 @@ function wanted(settings, mode, env = process.env) {
   const s = settings || {};
   if (mode === 'sandbox' || mode === 'auto-review' || s.sandbox === true) return false; // Docker wins
   const pref = s.osSandbox !== undefined ? (PREFS.includes(s.osSandbox) ? s.osSandbox : 'auto')
-    : PREFS.includes(env.DROPS_OS_SANDBOX || '') ? env.DROPS_OS_SANDBOX : 'auto';
+    : PREFS.includes(env.DROPS_OS_SANDBOX || '') ? env.DROPS_OS_SANDBOX : 'off';
   if (pref === 'off') return false;
   if (pref === 'always') return MODES_ON_HOST.has(mode);
   return mode === 'yolo';
@@ -44,17 +44,24 @@ function secretDirs(root) {
   let dataDir = null;
   try { dataDir = require('./brand').appDataDir(); } catch { /* no brand module */ }
   return ['.ssh', '.aws', '.gnupg', '.docker', '.kube', '.config/gh'].map((d) => path.join(home, d)).concat(dataDir ? [dataDir] : [])
+    // The user's session bus lives here; through it a command could start a process outside the sandbox.
+    .concat(process.platform === 'linux' && process.getuid ? [`/run/user/${process.getuid()}`] : [])
     .filter((d) => fs.existsSync(d)).map(real).filter((d) => !contains(d, root));
+}
+/** Container-engine sockets: whoever can reach one can start a container that writes anywhere. */
+function engineSockets() {
+  return ['/var/run/docker.sock', '/run/podman/podman.sock', '/run/containerd/containerd.sock'].filter((f) => fs.existsSync(f)).map(real);
 }
 
 /** Arguments for bwrap (Linux). Pure: everything it needs is passed in. */
-function bwrapArgs({ root, tmp, cwd, network, shellFile, cmd, hide = [], systemTmp = '/tmp' }) {
+function bwrapArgs({ root, tmp, cwd, network, shellFile, cmd, hide = [], block = [], systemTmp = '/tmp' }) {
   const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc'];
   if (systemTmp && fs.existsSync(systemTmp)) args.push('--bind', systemTmp, systemTmp);
   args.push('--bind', tmp, tmp, '--bind', root, root);
   for (const d of hide) args.push('--tmpfs', d);
+  for (const f of block) args.push('--ro-bind', '/dev/null', f);
   if (!network) args.push('--unshare-net');
-  args.push('--die-with-parent', '--new-session', '--setenv', 'TMPDIR', tmp, '--chdir', cwd, '--', shellFile, '-lc', cmd);
+  args.push('--unshare-pid', '--die-with-parent', '--new-session', '--setenv', 'TMPDIR', tmp, '--chdir', cwd, '--', shellFile, '-lc', cmd);
   return args;
 }
 
@@ -150,6 +157,11 @@ class HostSandbox {
   get label() {
     return { bubblewrap: 'bubblewrap', seatbelt: 'macOS Seatbelt', appcontainer: 'Windows AppContainer' }[this.kind] || this.kind;
   }
+  /** One line for the system prompt: what this sandbox changes for the model. */
+  get promptNote() {
+    const closed = !this.network || this.kind === 'appcontainer';
+    return ` Commands run inside an OS sandbox (${this.label}): they write only in the project and temp${this.network ? '' : ' and have no network, so installs and downloads fail: say so instead of retrying'}${closed ? '. The browser cannot open a server you start here' : ''}.`;
+  }
   /** Checks the sandbox can start here; rejects with a message that says how to fix it. */
   ensure() {
     if (this.ready) return this.ready;
@@ -216,7 +228,7 @@ class HostSandbox {
     if (!contains(this.root, dir)) throw new Error('Sandbox working directory is outside the project.');
     if (this.kind === 'bubblewrap') {
       const shellFile = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
-      return [this.bwrap || 'bwrap', bwrapArgs({ root: this.root, tmp: this.tmp, cwd: dir, network: this.network, shellFile, cmd, hide: secretDirs(this.root) }), this.env()];
+      return [this.bwrap || 'bwrap', bwrapArgs({ root: this.root, tmp: this.tmp, cwd: dir, network: this.network, shellFile, cmd, hide: secretDirs(this.root), block: engineSockets() }), this.env()];
     }
     if (this.kind === 'seatbelt') {
       const shellFile = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';

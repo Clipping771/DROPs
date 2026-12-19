@@ -10,7 +10,6 @@
     commaPauseMs: 140,
     sentencePauseMs: 260,
     codeCharDelayMs: 3,
-    rebuildMinMs: 80,
     adaptiveBufferLow: 100,
     adaptiveBufferHigh: 900,
     adaptiveMinFactor: 0.14,
@@ -21,7 +20,6 @@
   const GRAPHEME_SEG = typeof Intl !== 'undefined' && Intl.Segmenter
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : null;
-  const INLINE_TAGS = /^(STRONG|EM|B|I|A|CODE|SPAN|DEL|S|U|MARK)$/;
 
   /** End offset of every grapheme, so Bangla conjuncts and emoji are never split. */
   function graphemeEnds(str) {
@@ -86,6 +84,15 @@
       return slice + '\n```';
     }
 
+    // A delimiter run cut in half (`**bold*` while the next character is `*`) would draw a stray `*` and
+    // italics for a frame: hold the whole run back until it is complete.
+    const tailChar = slice[slice.length - 1];
+    if ((tailChar === '*' || tailChar === '_' || tailChar === '`') && rawText[revealLen] === tailChar) {
+      let cut = slice.length;
+      while (cut > 0 && slice[cut - 1] === tailChar) cut--;
+      slice = slice.slice(0, cut);
+    }
+
     // Hold back any trailing unclosed inline markdown delimiter on the active line.
     const lastNl = slice.lastIndexOf('\n');
     const lineStart = lastNl + 1;
@@ -117,13 +124,18 @@
 
   /**
    * Reusable controller for a single animating bot message.
-   * Parses markdown -> sanitized HTML at most every `rebuildMinMs`, then reveals
-   * text nodes grapheme-by-grapheme so only the frontier text node mutates per frame.
+   * Reveals the reply grapheme by grapheme. Each step hands the markdown-safe prefix to
+   * `renderIncremental`, which keeps finished blocks mounted and updates only the trailing one, so text
+   * already on screen is never cleared and re-typed (a selection in it survives). Without a
+   * `renderIncremental`, the prefix is drawn with `renderSanitized`.
    */
   class TypewriterMessage {
     constructor(opts) {
       this.el = opts.el;
       this.renderSanitized = opts.renderSanitized;
+      this.renderIncremental = typeof opts.renderIncremental === 'function'
+        ? opts.renderIncremental
+        : (target, safeText) => this.renderSanitized(target, safeText);
       this.onProgress = opts.onProgress || (() => {});
       this.onComplete = opts.onComplete || (() => {});
       this.isReducedMotion = opts.isReducedMotion || (() => false);
@@ -142,11 +154,11 @@
       this.accMs = 0;
       this.nextCharDelay = this.cfg.baseDelayMinMs;
 
-      this.nodes = [];
       this.total = 0;
-      this.front = 0;
       this.dirty = false;
-      this.lastBuild = 0;
+      this._targetEnds = [];
+      this._lastIncrementalLen = -1;
+      this._streamState = { text: '', shown: 0, markdownOffset: 0, markdownAnchor: null };
 
       // Accessible live region updated once on completion (animating body is aria-hidden).
       this.liveRegion = null;
@@ -205,8 +217,16 @@
     pushText(fullText, streamEnded = false) {
       if (this.destroyed || this.finalized) return;
       const next = String(fullText || '');
-      if (!next.startsWith(this.buffer)) this.shown = 0;
+      if (!next.startsWith(this.buffer)) {
+        this.shown = 0;
+        this._lastIncrementalLen = -1;
+        this._streamState = { text: next, shown: 0, markdownOffset: 0, markdownAnchor: null };
+        if (this.bodyEl) this.bodyEl.innerHTML = '';
+      }
       this.buffer = next;
+      this._targetEnds = graphemeEnds(next);
+      this.total = this._targetEnds.length;
+      if (this.dotsEl && next.length > 0) this.dotsEl.hidden = true;
       if (streamEnded) this.streamEnded = true;
 
       if (this.isReducedMotion()) {
@@ -249,7 +269,9 @@
       if (this.dotsEl) this.dotsEl.hidden = true;
       if (this.stopBtn) this.stopBtn.remove();
       this.cursorEl?.remove();
-      this._paintSanitized(this.buffer, false);
+      if (this._lastIncrementalLen !== this.buffer.length) {
+        this._paintSanitized(this.buffer, false);
+      }
       if (this.bodyEl) this.bodyEl.removeAttribute('aria-hidden');
       if (this.liveRegion) {
         this.liveRegion.textContent = this.buffer;
@@ -263,102 +285,36 @@
     _paintSanitized(markdownText, withCursor) {
       if (!this.bodyEl) return;
       this.cursorEl?.remove();
-      this.renderSanitized(this.bodyEl, markdownText);
-      if (withCursor && this.cursorEl) {
-        const lastBlock = this.bodyEl.lastElementChild;
-        if (lastBlock && !/^(PRE|TABLE|HR)$/i.test(lastBlock.tagName)) {
-          lastBlock.appendChild(this.cursorEl);
-        } else {
-          this.bodyEl.appendChild(this.cursorEl);
-        }
-      }
-    }
-
-    // Parse + sanitize ONCE per rebuild, then collect text nodes for grapheme reveal.
-    _build() {
-      this.dirty = false;
-      this.lastBuild = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (!this.bodyEl) return;
-      this.cursorEl?.remove();
-      const src = this.streamEnded
-        ? this.buffer
-        : safeMarkdownSlice(this.buffer, this.buffer.length, true);
-      this.renderSanitized(this.bodyEl, src);
-
-      if (typeof document !== 'undefined' && typeof NodeFilter !== 'undefined') {
-        const walker = document.createTreeWalker(this.bodyEl, NodeFilter.SHOW_TEXT);
-        const found = [];
-        for (let n; (n = walker.nextNode()); ) {
-          if (n.parentElement?.closest?.('button')) continue;
-          if (n.data.trim()) found.push(n);
-        }
-
-        this.nodes = [];
-        this.total = 0;
-        this.front = 0;
-        for (const node of found) {
-          const full = node.data;
-          const ends = graphemeEnds(full);
-          const p = node.parentElement;
-          this.nodes.push({
-            node, full, ends, count: 0, start: this.total,
-            code: !!p?.closest?.('pre'),
-            blockStart: !node.previousSibling && !!p && !INLINE_TAGS.test(p.tagName),
-          });
-          this.total += ends.length;
-          node.data = '';
-        }
+      if (markdownText === this.buffer) {
+        this._streamState.text = markdownText;
+        this._streamState.shown = markdownText.length;
+        this._lastIncrementalLen = markdownText.length;
+        this.renderIncremental(this.bodyEl, markdownText, this._streamState);
       } else {
-        const ends = graphemeEnds(src);
-        this.nodes = src ? [{ node: { data: '' }, full: src, ends, count: 0, start: 0, code: false, blockStart: true }] : [];
-        this.total = ends.length;
-        this.front = 0;
+        this.renderSanitized(this.bodyEl, markdownText);
       }
-
-      this.shown = Math.min(this.shown, this.total);
-      this._setShown(this.shown);
-      if (this.dotsEl && this.buffer.length > 0) this.dotsEl.hidden = true;
+      if (withCursor && this.cursorEl) {
+        this._attachCursor();
+      }
     }
 
-    // Reveal first k graphemes: only the frontier text node changes per frame.
-    _setShown(k) {
-      this.shown = k;
-      const nodes = this.nodes;
-      for (let i = this.front; i < nodes.length; i++) {
-        const n = nodes[i];
-        const c = Math.max(0, Math.min(n.ends.length, k - n.start));
-        if (c !== n.count) {
-          n.count = c;
-          n.node.data = c ? n.full.slice(0, n.ends[c - 1]) : '';
-        }
-        if (c < n.ends.length) {
-          this.front = i;
-          this._placeCursor(n.node);
-          return;
-        }
+    _attachCursor() {
+      if (!this.cursorEl || !this.bodyEl) return;
+      const lastBlock = this.bodyEl.lastElementChild;
+      if (lastBlock && !/^(PRE|TABLE|HR)$/i.test(lastBlock.tagName)) {
+        lastBlock.appendChild(this.cursorEl);
+      } else {
+        this.bodyEl.appendChild(this.cursorEl);
       }
-      this.front = Math.max(0, nodes.length - 1);
-      this._placeCursor(nodes.length ? nodes[nodes.length - 1].node : null);
     }
 
-    _placeCursor(node) {
-      const c = this.cursorEl;
-      if (!c || !this.bodyEl) return;
-      if (!node || !node.parentNode) {
-        this.bodyEl.appendChild(c);
-        return;
-      }
-      if (node.nextSibling !== c) node.parentNode.insertBefore(c, node.nextSibling);
-    }
-
-    _charAt(k) {
-      let i = this.front;
-      while (i < this.nodes.length - 1 && k >= this.nodes[i].start + this.nodes[i].ends.length) i++;
-      const n = this.nodes[i];
-      const j = k - n.start;
-      const ch = n.full.slice(j ? n.ends[j - 1] : 0, n.ends[j]);
-      const prev = j ? n.full.slice(j > 1 ? n.ends[j - 2] : 0, n.ends[j - 1]) : (n.blockStart ? '\n' : '');
-      return { ch, prev, code: n.code };
+    _charAtIncremental(k) {
+      const start = k ? this._targetEnds[k - 1] : 0;
+      const end = this._targetEnds[k] ?? start;
+      const ch = this.buffer.slice(start, end);
+      const prevStart = k > 1 ? this._targetEnds[k - 2] : 0;
+      const prev = k ? this.buffer.slice(prevStart, start) : '\n';
+      return { ch, prev, code: isInsideCodeFence(this.buffer, start) };
     }
 
     _schedule() {
@@ -374,11 +330,8 @@
         const dt = Math.min(cfg.maxFrameDtMs, Math.max(0, now - this.lastTs));
         this.lastTs = now;
 
-        let remaining = this.total - this.shown;
-        if (this.dirty && (remaining < 8 || now - this.lastBuild >= cfg.rebuildMinMs)) {
-          this._build();
-          remaining = this.total - this.shown;
-        }
+        const remaining = this.total - this.shown;
+        this.dirty = false;
 
         if (remaining <= 0) {
           if (this.streamEnded && !this.dirty) {
@@ -400,7 +353,7 @@
         let moved = false;
         while (k < this.total && this.accMs >= this.nextCharDelay) {
           this.accMs -= this.nextCharDelay;
-          const { ch, prev, code } = this._charAt(k);
+          const { ch, prev, code } = this._charAtIncremental(k);
           k++;
           this.nextCharDelay = code
             ? cfg.codeCharDelayMs
@@ -408,8 +361,20 @@
           moved = true;
         }
         if (moved) {
-          this._setShown(k);
-          this.onProgress();
+          this.shown = k;
+          const revealLen = k ? this._targetEnds[k - 1] : 0;
+          const safe = this.streamEnded && k >= this.total
+            ? this.buffer
+            : safeMarkdownSlice(this.buffer, revealLen, false);
+          if (safe.length !== this._lastIncrementalLen && this.bodyEl) {
+            this._lastIncrementalLen = safe.length;
+            this.cursorEl?.remove();
+            this._streamState.text = this.buffer;
+            this._streamState.shown = safe.length;
+            this.renderIncremental(this.bodyEl, safe, this._streamState);
+            this._attachCursor();
+            this.onProgress();
+          }
         }
 
         if (this.shown >= this.total && this.streamEnded && !this.dirty) {

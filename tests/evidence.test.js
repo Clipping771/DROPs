@@ -293,6 +293,7 @@ test('an agent that never runs a check is nudged up to four times, each naming t
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node -e 0' } }));
   const qa = { checks: [{ id: 'FR-1', kind: 'http', url: 'http://localhost:3000/', expect: 'x' }] };
   const { agent, data } = agentFor(dir, [
+    { tool: 'todo_write', input: { todos: [{ id: 'p1', content: 'Build every requirement', status: 'completed' }, { id: 'p2', content: 'Check every requirement', status: 'completed' }] } }, // plans first (harness-discipline.js)
     { tool: 'write_file', input: { path: 'a.js', content: '1;\n' } },
     { tool: 'shell', input: { command: 'npm test' } }, // a real test run, so only the evidence guard is left
     { text: 'All requirements are met.' }, { text: 'Done.' }, { text: 'Done.' }, { text: 'Done.' }, { text: 'Done.' }, { text: 'Done.' },

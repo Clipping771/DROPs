@@ -4,5 +4,17 @@
   "check": "node --test",
   "filesExist": [
     "test/retry.test.js"
+  ],
+  "mutants": [
+    {
+      "file": "src/retry.js",
+      "with": "mutants/no-retry.js",
+      "name": "no-retry"
+    },
+    {
+      "file": "src/retry.js",
+      "with": "mutants/swallows-final-error.js",
+      "name": "swallows-final-error"
+    }
   ]
 }

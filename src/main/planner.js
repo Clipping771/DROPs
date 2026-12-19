@@ -14,7 +14,7 @@ const MAX_REPLANS = 2;
 function isPlanContinuation(text, approvedPlan = false) {
   const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
   if (approvedPlan && /^(?:go ahead|do it|start|yes|শুরু করো|করে দাও)$/i.test(request)) return true;
-  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
+  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
 }
 
 function blockedPlanOutcome(tasks, blockedTask) {
@@ -25,6 +25,35 @@ function blockedPlanOutcome(tasks, blockedTask) {
   const summary = remaining ? `${remaining} more ${remaining === 1 ? 'step is' : 'steps are'} still waiting.` : '';
   return { status: 'escalated', blockedTask,
     message: [`Plan paused at “${step}”.`, reason, summary].filter(Boolean).join(' ') };
+}
+
+const COMMANDS = new Set(('npm npx pnpm yarn bun bunx deno node tsc tsx eslint prettier vite vitest jest mocha ava playwright cypress python python3 py pip pip3 '
+  + 'pipenv poetry uv uvx pytest mypy ruff black flake8 tox ruby rake bundle rspec php composer phpunit artisan java javac mvn gradle kotlinc cargo '
+  + 'rustc dotnet gcc g++ clang cmake ctest ninja swift flutter dart zig terraform docker docker-compose podman kubectl helm git gh curl wget '
+  + 'powershell pwsh cmd bash sh zsh echo cat ls dir type grep rg cd mkdir exit true false sqlite3 psql mysql redis-cli blender godot').split(' '));
+// Also ordinary English words: only a command when what follows looks like one.
+const WORD_COMMANDS = { go: /^(?:test|build|vet|run|mod|fmt|generate|install)\b/, make: /^(?:$|-|[a-z0-9_.:-]+$)/i, test: /^(?:-[a-z]|!|["'$])/, find: /^[./"']/, sort: /^[-./]/, time: /^[a-z]+ /, just: /^[a-z0-9_:-]+$/ };
+
+function looksLikeCommand(text) {
+  const [word = '', ...rest] = text.split(/\s+/);
+  // "git repository is initialised", "node server starts": a sentence that happens to begin with a tool's name.
+  if (/^(?:is|are|was|the|all|should|must|can|has|works?|server|project|repository|starts?|runs?)\b(?!\s+-)/i.test(rest.join(' ')) && rest[0] !== 'run') return false;
+  const bare = word.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
+  if (Object.hasOwn(WORD_COMMANDS, bare)) return WORD_COMMANDS[bare].test(rest.join(' '));
+  return (COMMANDS.has(bare) && !/^[A-Z]/.test(word)) || /^[A-Z][a-z]+-[A-Z][A-Za-z]+$/.test(word) // Test-Path
+    || /^(?:[.$&([{]|[A-Za-z]:\\)/.test(word) || /[\\/]/.test(word) || /&&|\|\||\s--?[a-z]/.test(text);
+}
+
+/**
+ * The shell command in a plan step's acceptance text, or null when the text only describes the result.
+ * Models are asked for "a check or observation", and smaller ones usually write a sentence.
+ */
+function acceptanceCommand(acceptance) {
+  const text = String(acceptance || '').trim();
+  const direct = text.replace(/^(?:run|execute)\s+/i, '').replace(/^`([^`]+)`$/, '$1')
+    .replace(/\s+(?:passes|succeeds|works|completes|exits (?:with )?(?:code )?0)(?:\s+(?:with|without)\s[^"'|&;]*)?\.?$/i, '');
+  if (!direct.includes('`') && looksLikeCommand(direct)) return direct;
+  return [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim()).find((code) => /\s/.test(code) && looksLikeCommand(code)) || null;
 }
 
 /**
@@ -126,7 +155,7 @@ function acceptedPlanHistory(task, accepted) {
     const files = (step.files || []).slice(0, 8).map((file) => redact(String(file)).text).join(', ').slice(0, 400);
     return [
       { role: 'user', content: [{ type: 'text', text: `Plan step ${step.id}: ${description}` }] },
-      { role: 'assistant', content: [{ type: 'text', text: `[DROPs plan record] The acceptance check passed.${files ? ` Declared target files: ${files}` : ''}` }] },
+      { role: 'assistant', content: [{ type: 'text', text: `[DROPs plan record] ${step.unchecked ? 'The step is finished, but it had no runnable check: nothing has proved it. Look at its files before you build on it.' : 'The acceptance check passed.'}${files ? ` Declared target files: ${files}` : ''}` }] },
     ];
   });
 }
@@ -202,7 +231,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
     try {
       readyIds = plannedTodos(tasks);
     } catch (e) {
-      return { status: 'replan', message: `Plan graph error: ${e.message}` };
+      return { status: 'replan', message: `[DROPs planner] Plan graph error: ${e.message}` };
     }
     if (!readyIds || !readyIds.length) {
       if (tasks.every((task) => task.status === 'completed')) return { status: 'completed' };
@@ -263,6 +292,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
 }
 
 module.exports = {
+  acceptanceCommand,
   MAX_PARALLEL_TASKS,
   MAX_REPLANS,
   targetFilesOf,

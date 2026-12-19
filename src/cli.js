@@ -23,7 +23,7 @@ Options:
       --allow-dangerous   Allow commands DROPs classifies as destructive (use only in throwaway environments)
       --sandbox [image]   Run shell commands inside a Docker container (default image node:22-bookworm)
       --sandbox-network   Allow network access inside the Docker sandbox
-      --os-sandbox <m>    OS sandbox for host commands: auto (Full Auto only, default), always, off
+      --os-sandbox <m>    OS sandbox for host commands: off (default), auto (Full Auto only), always
       --os-sandbox-network  Allow network access inside the OS sandbox
       --max-cost <usd>    Stop after recorded cost reaches this amount (a request can exceed it)
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
@@ -317,7 +317,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
         mcp?.closeAll(),
         require('./main/shell').destroyAllSandboxes(),
         require('./main/store').flushIndex(),
-      ]),
+      ]).then(() => require('./main/shell').killsSettled()),
       new Promise((r) => { const t = setTimeout(r, 3000); t.unref?.(); }),
     ]);
   }
@@ -354,6 +354,7 @@ async function verifyFromCli(o, signalController) {
   } finally {
     clearTimeout(timer);
     await sandbox?.destroy().catch(() => {});
+    await require('./main/shell').killsSettled(); // a stopped check must not outlive this process
   }
   if (o.jsonl) console.log(JSON.stringify({ type: 'verification', ...result, ts: Date.now() }));
   else if (o.json) console.log(JSON.stringify(result, null, 2));

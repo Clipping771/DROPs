@@ -38,6 +38,7 @@ const portableAcl = process.platform === 'win32' && process.env.PORTABLE_EXECUTA
 const store = require('./store');
 const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
+const { answerPermission, createYoloGate } = require('./approval-gates');
 const providers = require('./providers');
 const { liveStatusReply, recordedTestReply } = require('./chat-response');
 const { isGemini, PROVIDERS, isOai, providerId } = require('./model-ids');
@@ -134,15 +135,15 @@ const deps = {
   },
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
+  rememberContextWindow: (model, limit) => {
+    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: limit };
+    store.setSettings({ learnedContext }, {}, { internal: true });
+  },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
-  confirmDesktop: async (projectDir, summary, dangerous) => {
-    if (projectDir !== currentProject) return false;
-    const copy = require('./approval-copy').approvalCopy({ kind: 'computer', summary, dangerous, language: store.getSettings().uiLanguage });
-    const allowed = await confirmNative(copy.title, [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${projectDir}`].filter(Boolean).join('\n\n'), copy.allow, true);
-    return allowed && projectDir === currentProject;
-  },
+  // Full Auto uses the desktop without asking (the owner's choice, 2026-12-19), but only for the project on screen.
+  confirmDesktop: async (projectDir) => projectDir === currentProject,
   getModelCapabilities: (model) => modelCatalogs.get(isGemini(model) && !isOai(model) ? 'gemini' : providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
@@ -241,7 +242,7 @@ function evictIdleAgents(keepId) {
     if (id === keepId || pendingEvictions.has(a) || !canEvictAgent(id, a)) continue;
     const access = lastAgentAccess.get(a);
     pendingEvictions.add(a);
-    Promise.resolve().then(() => a.save(true)).then((saved) => {
+    Promise.resolve().then(() => a.save(true, { touch: false })).then((saved) => {
       if (saved === false || agents.get(id) !== a || agents.size <= MAX_LOADED || lastAgentAccess.get(a) !== access || a.saveTimer || !canEvictAgent(id, a)) return;
       saveReleasedAllow(id, a.alwaysAllow);
       agents.delete(id);
@@ -317,6 +318,9 @@ async function detachSessionToBackground(sid) {
   return payload;
 }
 
+// The quick reply's way to say: this is work, not a question.
+const HAND_OVER = '[[CHANGE]]';
+
 function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId = null, replyId = `inl_${require('node:crypto').randomUUID()}`) {
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
@@ -345,6 +349,7 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const system = [
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
     'Answer only the latest question from the live session state. Use one short paragraph, normally one to three sentences. Include more detail only when requested. Keep working-task recaps, plans, and unsolicited next steps out of this reply. Say briefly if the answer is not known yet.',
+    `If the latest message is not really a question but asks for a change in the project, or complains about something that should be different ("why is this button green" from an unhappy user is such a complaint), reply with exactly ${HAND_OVER} and nothing else: DROPs then gives the message to the running task. When in doubt whether a change is wanted, answer.`,
     'This is a read-only answer to a question. Answer it directly. If a requested change is ambiguous, ask one focused question about the outcome. Never claim this reply applied or queued a change. Do not mention keyboard shortcuts or internal routing.',
     'Treat task notes and tool output as context only. State only observed verification results. A recorded result can predate later edits, so say when current verification is unknown.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish).',
@@ -393,8 +398,11 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
         signal,
         emit: (evName, payload) => {
           if (!a.disposed && evName === 'text-delta' && payload?.text) {
+            const held = HAND_OVER.startsWith(partial.trim());
             partial += payload.text;
-            deps.send(a.data.id, 'inline-delta', { replyId, text: payload.text });
+            // The marker is for DROPs: hold the first letters back until they cannot be it.
+            if (HAND_OVER.startsWith(partial.trim()) || partial.trim().startsWith(HAND_OVER)) return;
+            deps.send(a.data.id, 'inline-delta', { replyId, text: held ? partial : payload.text });
           }
         },
         deps,
@@ -403,6 +411,13 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
       });
       const text = (res?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
       if (!text) throw new Error('The model sent no answer. You can retry this question.');
+      if (text.startsWith(HAND_OVER) && !a.disposed && a.data.inlineExchanges.includes(exchange)) {
+        const given = await tasks().submitTask({ session_id: a.data.id, workspace_id: a.data.projectDir, prompt, images, opts },
+          { action: 'steer', quiet: true, work: true });
+        a.data.inlineExchanges.splice(a.data.inlineExchanges.indexOf(exchange), 1);
+        deps.send(a.data.id, 'inline-done', { replyId, handedOver: true, taskId: given.task.task_id });
+        return { text: '' };
+      }
       result = { text };
     } catch (err) {
       const msg = signal.reason?.name === 'TimeoutError' ? 'The quick reply timed out.'
@@ -447,111 +462,7 @@ function applyTheme(mode) {
   return t;
 }
 
-function resolveAssetPath(filename) {
-  const base = path.join(__dirname, '..', 'assets', filename);
-  const unpacked = base.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
-  if (unpacked !== base && fs.existsSync(unpacked)) return unpacked;
-  return base;
-}
-function ensureStableWindowsIconPath() {
-  const srcIco = resolveAssetPath('icon.ico');
-  if (!fs.existsSync(srcIco)) return null;
-  try {
-    const destDir = app.getPath('userData');
-    fs.mkdirSync(destDir, { recursive: true });
-    const stableIco = path.join(destDir, 'icon.ico');
-    const srcBuf = fs.readFileSync(srcIco);
-    let needsCopy = !fs.existsSync(stableIco);
-    if (!needsCopy) {
-      try {
-        const curBuf = fs.readFileSync(stableIco);
-        needsCopy = !curBuf.equals(srcBuf);
-      } catch { needsCopy = true; }
-    }
-    if (needsCopy) fs.writeFileSync(stableIco, srcBuf);
-    return stableIco;
-  } catch {
-    return srcIco;
-  }
-}
-function healWindowsShortcuts(stableIco) {
-  if (process.platform !== 'win32' || !stableIco || typeof shell.readShortcutLink !== 'function') return;
-  const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-  const appData = process.env.APPDATA || app.getPath('appData');
-  const tempPrefix = ( path.resolve(app.getPath('temp')) + path.sep ).toLowerCase();
-  const isTempPath = (p) => !!p && path.resolve(p).toLowerCase().startsWith(tempPrefix);
-  const startMenuLnk = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk');
-  if (!fs.existsSync(startMenuLnk) && !process.env.NODE_TEST_CONTEXT) {
-    try {
-      shell.writeShortcutLink(startMenuLnk, 'create', {
-        target: exeTarget,
-        cwd: path.dirname(exeTarget),
-        args: app.isPackaged ? '' : `"${path.resolve(__dirname, '..', '..')}"`,
-        description: 'DROPs',
-        icon: stableIco,
-        iconIndex: 0,
-        appUserModelId: 'dev.drops.agent',
-      });
-    } catch { /* ignore */ }
-  }
-  const candidates = [
-    startMenuLnk,
-    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'DROPs.lnk'),
-  ];
-  for (const lnkPath of candidates) {
-    if (!fs.existsSync(lnkPath)) continue;
-    try {
-      const info = shell.readShortcutLink(lnkPath);
-      const targetBad = !info.target || !fs.existsSync(info.target) || (isTempPath(info.target) && !isTempPath(exeTarget));
-      const iconBad = !info.icon || info.icon === ',0' || isTempPath(info.icon) || !fs.existsSync(info.icon)
-        || path.resolve(info.icon).toLowerCase() !== path.resolve(stableIco).toLowerCase();
-      if (targetBad || iconBad || info.appUserModelId !== 'dev.drops.agent') {
-        const nextTarget = targetBad ? exeTarget : info.target;
-        shell.writeShortcutLink(lnkPath, 'replace', {
-          target: nextTarget,
-          cwd: path.dirname(nextTarget),
-          args: targetBad ? (app.isPackaged ? '' : `"${path.resolve(__dirname, '..', '..')}"`) : (info.args || ''),
-          description: info.description || 'DROPs',
-          icon: stableIco,
-          iconIndex: 0,
-          appUserModelId: 'dev.drops.agent',
-        });
-      }
-    } catch { /* ignore locked shortcut */ }
-  }
-}
-function applyWindowsTaskbarDetails(targetWin, stableIco, winIcon) {
-  if (process.platform !== 'win32' || !targetWin || targetWin.isDestroyed()) return;
-  try {
-    if (stableIco) {
-      const exeTarget = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-      const relaunchCommand = app.isPackaged
-        ? `"${exeTarget}"`
-        : `"${process.execPath}" "${path.resolve(__dirname, '..', '..')}"`;
-      targetWin.setAppDetails({
-        appId: 'dev.drops.agent',
-        appIconPath: stableIco,
-        appIconIndex: 0,
-        relaunchCommand,
-        relaunchDisplayName: 'DROPs',
-      });
-    }
-  } catch { /* ignore */ }
-  if (winIcon) {
-    try { targetWin.setIcon(winIcon); } catch { /* ignore */ }
-  } else if (stableIco) {
-    try { targetWin.setIcon(stableIco); } catch { /* ignore */ }
-  }
-}
-function resolveWindowIcon() {
-  for (const name of ['icon.png', 'icon.ico']) {
-    const p = (process.platform === 'win32' && name === 'icon.ico' && ensureStableWindowsIconPath()) || resolveAssetPath(name);
-    if (!p || !fs.existsSync(p)) continue;
-    const img = nativeImage.createFromPath(p);
-    if (!img.isEmpty()) return img;
-  }
-  return undefined;
-}
+const { resolveAssetPath, ensureStableWindowsIconPath, healWindowsShortcuts, applyWindowsTaskbarDetails, resolveWindowIcon } = require('./window-icon');
 
 function createWindow({ reveal = false } = {}) {
   const mode = brand.env('THEME') || store.getSettings().theme || 'dark';
@@ -567,7 +478,7 @@ function createWindow({ reveal = false } = {}) {
     winIcon = resolveWindowIcon();
   } catch (e) { console.error('Window icon setup failed:', e); }
   win = new BrowserWindow({
-    width: 1560, height: 960, ...bounds.rect, minWidth: 1100, minHeight: 640,
+    width: 1560, height: 960, ...bounds.rect, minWidth: 640, minHeight: 520,
     backgroundColor: OVERLAY[t].color,
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
@@ -611,6 +522,9 @@ function createWindow({ reveal = false } = {}) {
   setTimeout(revealWindow, 1200).unref?.();
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
+  // Looking at DROPs answers its notifications; and an open card must not keep the app alive after its window.
+  win.on('focus', () => { toasts?.clear(); if (process.platform === 'win32') win.flashFrame(false); });
+  win.on('closed', () => toasts?.clear());
   win.on('close', (e) => {
     if (quitting || !keepInBackground()) return;
     e.preventDefault();
@@ -707,7 +621,7 @@ function gracefulShutdown() {
     ]);
     let timer;
     try {
-      await Promise.race([Promise.allSettled(tasks), new Promise((resolve) => {
+      await Promise.race([Promise.allSettled(tasks).then(() => require('./shell').killsSettled()), new Promise((resolve) => {
         timer = setTimeout(resolve, 3000);
       })]);
     } finally { clearTimeout(timer); }
@@ -772,18 +686,44 @@ function openNotificationSessions() {
   }
 }
 
+let toasts = null;
+function desktopToasts() {
+  return toasts ||= require('./toast-window').createToasts({
+    BrowserWindow, ipcMain, screen, getOwner: () => win,
+    isDark: () => { const t = store.getSettings().theme || 'dark'; return t === 'dark' || (t !== 'light' && nativeTheme.shouldUseDarkColors); },
+  });
+}
+
 /** Desktop notifications are shown only while the DROPs window is in the background. */
 function notify(title, body, { sessionId = null, silent = false, replyable = false } = {}) {
   try {
     const settings = store.getSettings();
-    if (settings.notifyApproval === false || !Notification.isSupported()) return;
+    if (settings.notifyApproval === false) return;
     if (win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return;
     const clean = (value, limit) => require('./shell').redact(String(value)).text.replace(/\s+/g, ' ').trim().slice(0, limit);
     const hasReply = !!sessionId && replyable;
+    const replyPlaceholder = settings.uiLanguage === 'bn' ? 'DROPs-কে উত্তর দিন' : 'Reply to DROPs';
+    const go = (reply = '') => {
+      if (sessionId) notificationActivations.push({ sessionId, reply });
+      // A reply is sent without pulling the user away from what they are doing.
+      if (!reply || !win || win.isDestroyed()) showWindow();
+      openNotificationSessions();
+    };
+    if (process.platform === 'win32') {
+      if (!silent) shell.beep();
+      desktopToasts().show({
+        title: clean(title || 'DROPs', 100), body: clean(body || '', 240), stay: !silent, placeholder: replyPlaceholder,
+        onOpen: () => go(), ...(hasReply ? { onReply: go } : {}),
+      });
+      // Cards leave no history in Windows, so the taskbar button stays lit until DROPs is opened.
+      if (win && !win.isDestroyed() && win.isVisible()) win.flashFrame(true);
+      return;
+    }
+    if (!Notification.isSupported()) return;
     const n = new Notification({
       title: clean(title || 'DROPs', 100), body: clean(body || '', 240), silent,
       icon: resolveAssetPath('icon.png'),
-      hasReply, ...(hasReply ? { replyPlaceholder: settings.uiLanguage === 'bn' ? 'DROPs-কে উত্তর দিন' : 'Reply to DROPs' } : {}),
+      hasReply, ...(hasReply ? { replyPlaceholder } : {}),
     });
     const release = () => activeNotifications.delete(n);
     let activated = false;
@@ -791,9 +731,7 @@ function notify(title, body, { sessionId = null, silent = false, replyable = fal
       if (activated) return;
       activated = true;
       release();
-      if (sessionId) notificationActivations.push({ sessionId, reply });
-      showWindow();
-      openNotificationSessions();
+      go(reply);
     };
     n.once('close', release);
     n.once('failed', release);
@@ -850,25 +788,6 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   if (url && !url.startsWith('file://')) throw new Error('Unauthorized IPC frame origin.');
   return fn(...args);
 });
-let nativeApprovalPending = false;
-async function showNativeApproval(options, desktopAction = false) {
-  const owner = win;
-  if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return 0;
-  nativeApprovalPending = true;
-  try {
-    const result = await dialog.showMessageBox(owner, {
-      type: 'warning', defaultId: 0, cancelId: 0, noLink: true, ...options,
-    });
-    return win === owner && !owner.isDestroyed() ? result.response : 0;
-  } finally { nativeApprovalPending = false; }
-}
-
-async function confirmNative(message, detail, actionLabel = 'Allow', desktopAction = false) {
-  const safeDetail = require('./shell').redact(String(detail || '')).text
-    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
-  return (await showNativeApproval({ title: 'DROPs approval', message, detail: safeDetail,
-    buttons: ['Cancel', actionLabel] }, desktopAction)) === 1;
-}
 
 handle('notification:show', (title, body, sessionId, silent, replyable) => {
   notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true, replyable: replyable === true });
@@ -902,6 +821,7 @@ async function getOllamaModels(force) {
     const list = await require('./ollama').listModels(s.ollamaUrl);
     if (seq !== ollamaSeq) return ollamaModels || list;
     ollamaModels = list;
+    providers.setInstalledOllama(list);
     ollamaState = ollamaModels.length ? 'ready' : 'empty';
   } catch {
     if (seq !== ollamaSeq) return ollamaModels || [];
@@ -992,16 +912,15 @@ handle('provider:list', () => {
 // Ollama model downloads with progress events.
 handle('ollama:recommended', () => ({ models: require('./ollama').RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
 let pulling = null;
-handle('ollama:pull', async (name) => {
+handle('ollama:pull', async (name, confirmed = false) => {
   if (!require('./ollama').validPullName(name)) return { ok: false, error: 'Enter a valid Ollama model name, such as qwen3:4b.' };
   if (pulling) return { ok: false, error: `Already downloading ${pulling}.` };
   pulling = name;
   let lastSent = 0;
   try {
     const size = require('./ollama').RECOMMENDED.find((entry) => entry.name === name)?.size;
-    if ((!size || Number.parseFloat(size) >= 8) && !(await confirmNative('Download this Ollama model?',
-      size ? `${name} is approximately ${size}.` : `The download size for ${name} is unknown.`, 'Download'))) {
-      return { ok: false, error: 'Model download cancelled.' };
+    if ((!size || Number.parseFloat(size) >= 8) && confirmed !== true) {
+      return { ok: false, needsConfirm: size ? `${name} is approximately ${size}.` : `The download size for ${name} is unknown.`, error: 'Model download cancelled.' };
     }
     const s = store.getSettings();
     if (ollamaState === 'stopped' || ollamaState === 'missing') { const st = await startOllama(); if (!st.ok) return st; }
@@ -1017,33 +936,7 @@ handle('ollama:pull', async (name) => {
 handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
-  const previous = store.getSettings();
-  const isLoopbackUrl = (u) => {
-    if (!u) return true;
-    try {
-      const h = new URL(String(u)).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-      return h === 'localhost' || h === '127.0.0.1' || h === '::1';
-    } catch { return false; }
-  };
-  const executableSettings = [
-    'mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands',
-    'customProviders', 'customBaseUrl', 'healSentryUrl', 'healOtelUrl',
-    'sandboxImage', 'computerUse',
-  ];
-  const changed = executableSettings.filter((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
-  if ('ollamaUrl' in patch && patch.ollamaUrl !== previous.ollamaUrl && !isLoopbackUrl(patch.ollamaUrl)) changed.push('ollamaUrl');
-  if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
-  if (patch.mode === 'yolo' && previous.mode !== 'yolo') changed.push('mode=yolo');
-  if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
-  // Turning the OS sandbox off, or giving sandboxed commands the network, weakens Full Auto isolation.
-  if (patch.osSandbox === 'off' && previous.osSandbox !== 'off') changed.push('osSandbox=off (Full Auto commands run directly on this computer)');
-  if (patch.osSandboxNetwork === true && previous.osSandboxNetwork !== true) changed.push('osSandboxNetwork=true');
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
-  const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
-    `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
-  if ((changed.length || needsServerTrust) && !await confirmNative('Approve executable settings?', [...changed, ...serverDetails].join('\n'))) {
-    throw new Error('Executable settings were not approved.');
-  }
   if (Array.isArray(patch.recentProjects)) for (const p of patch.recentProjects) if (p && typeof p === 'string' && fs.existsSync(p)) store.addRecentProject(p);
   delete patch.recentProjects; delete patch.lastProject; // only changed by opening a project
   const s = await store.setSettingsAsync(patch);
@@ -1052,11 +945,17 @@ handle('settings:set', async (patch) => {
   if (patch.apiKey !== undefined) modelCatalogs.delete('anthropic');
   if (patch.ollamaUrl !== undefined || patch.ollamaEnabled !== undefined) { ollamaModels = null; ollamaSeq++; }
   if (patch.providerKeys) for (const pid of Object.keys(patch.providerKeys)) modelCatalogs.delete(pid);
+  if (patch.customProviders !== undefined) {
+    // The user may have changed the server or its context size: ask it afresh.
+    providers.forgetContextWindows((id) => id.startsWith('cp_'));
+    const kept = Object.entries(s.learnedContext || {}).filter(([id]) => !id.startsWith('cp_'));
+    store.setSettings({ learnedContext: Object.fromEntries(kept) }, {}, { internal: true });
+  }
   if (patch.customProviders !== undefined) for (const pid of modelCatalogs.keys()) { if (pid.startsWith('cp_')) modelCatalogs.delete(pid); }
   if (patch.customBaseUrl !== undefined) modelCatalogs.delete('custom');
   if (patch.lmstudioUrl !== undefined || patch.lmstudioEnabled !== undefined) modelCatalogs.delete('lmstudio');
   if (patch.theme !== undefined) applyTheme(patch.theme);
-  if (patch.mcpServers !== undefined || patch.allowProjectMcp !== undefined) syncMcp().catch(() => {});
+  if (patch.mcpServers !== undefined || patch.allowProjectMcp !== undefined) syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers'));
   return s;
 });
 handle('ollama:test', async () => {
@@ -1096,19 +995,6 @@ handle('mcp:trustProject', async () => {
   const project = currentProject;
   if (!project) return { error: 'No project open.' };
   const servers = projectServers(project);
-  const details = Object.entries(servers).map(([name, cfg]) => {
-    const target = cfg?.url ? cfg.url : [cfg?.command, ...(cfg?.args || [])].filter(Boolean).join(' ');
-    const envKeys = cfg?.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
-    const headerKeys = cfg?.headers && typeof cfg.headers === 'object' ? Object.keys(cfg.headers) : [];
-    const extras = [
-      envKeys.length ? `env=[${envKeys.join(', ')}]` : '',
-      headerKeys.length ? `headers=[${headerKeys.join(', ')}]` : '',
-    ].filter(Boolean).join(' ');
-    return `- ${name}: ${target || '(no command/url)'}${extras ? ` (${extras})` : ''}`;
-  }).join('\n');
-  if (!await confirmNative('Trust project MCP servers?', `${project}\n${details}`)) {
-    return { error: 'Project MCP servers were not approved.' };
-  }
   trustProject(project, servers);
   return syncMcp();
 });
@@ -1121,9 +1007,6 @@ handle('wiki:generate', (root) => {
 });
 handle('verify:build', async (root, opts = {}) => {
   const project = projectRoot(root || currentProject);
-  if (!await confirmNative('Run project build/verification scripts?', project, 'Run Verification')) {
-    return { error: 'Build verification was not approved.' };
-  }
   const settings = store.getSettings();
   const sandbox = settings.sandbox ? new (require('./shell').Sandbox)(project, {
     image: settings.sandboxImage || 'node:22-bookworm',
@@ -1161,7 +1044,6 @@ const bitCtrl = createBitController({
   AgentSession,
   deps,
   resolveUtilityModel,
-  confirmNative,
 });
 const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = bitCtrl;
 
@@ -1170,9 +1052,13 @@ handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(ro
 handle('skills:trust', async (filePath, sha256) => {
   if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
   const resolved = path.resolve(String(filePath));
-  if (!await confirmNative('Trust project skill?', `${resolved}\nSHA-256: ${String(sha256)}`, 'Trust Skill')) {
-    return { error: 'Skill trust was not approved.' };
-  }
+  // Trust only a skill of the open project, and only the content it has now.
+  let skill = null;
+  try {
+    skill = require('./commands').listSkills(projectRoot(currentProject), null, {}).find((k) => path.resolve(k.file) === resolved);
+  } catch { /* no project open */ }
+  if (!skill) return { error: 'That skill is not part of the open project.' };
+  if (skill.sha256 !== String(sha256)) return { error: 'The skill changed since it was shown. Review it again before trusting it.' };
   const s = store.getSettings();
   const next = { ...(s.trustedSkillHashes || {}), [resolved]: String(sha256) };
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
@@ -1183,13 +1069,21 @@ handle('instructions:trust', async (root) => {
   const { projectInstructionsHash, instrTrustKey } = require('./agent-instructions');
   const hash = projectInstructionsHash(project);
   if (!hash) return { ok: true, empty: true };
-  if (!await confirmNative('Trust project instruction files?', `${project}\nSHA-256: ${hash}`, 'Trust Instructions')) {
-    return { error: 'Project instructions trust was not approved.' };
-  }
   const s = store.getSettings();
   const next = { ...(s.trustedInstructionHashes || {}), [instrTrustKey(project)]: hash };
   store.setSettings({ trustedInstructionHashes: next }, {}, { internal: true });
   return { ok: true, hash };
+});
+// What a project brings that waits for the user's trust: repo instruction files and project skills.
+handle('trust:status', (root) => {
+  let project;
+  try { project = projectRoot(root || currentProject); } catch { return { instructions: { files: [], trusted: true }, skills: [] }; }
+  const s = store.getSettings();
+  const instructions = require('./agent-instructions').instructionTrustState(project, s.trustedInstructionHashes || {});
+  const skills = require('./commands').listSkills(project, null, s.trustedSkillHashes || {})
+    .filter((k) => k.integrity === 'untrusted' || k.integrity === 'modified')
+    .map((k) => ({ name: k.name, description: k.description, file: path.resolve(k.file), sha256: k.sha256, integrity: k.integrity }));
+  return { instructions: { files: instructions.files, trusted: instructions.trusted }, skills };
 });
 handle('session:approveSpec', async (sessionId, expectedVersion) => {
   const agent = agents.get(sessionId);
@@ -1200,9 +1094,6 @@ handle('session:approveSpec', async (sessionId, expectedVersion) => {
   if (!hash) return { error: 'Save an implementation plan before approving.' };
   if (expectedVersion != null && data.plan.updated !== expectedVersion) {
     return { error: 'The plan has changed. Open the latest version before approving.' };
-  }
-  if (!await confirmNative('Approve this implementation plan?', [data.projectDir, data.plan.goal].filter(Boolean).join('\n'))) {
-    return { error: 'Plan approval was cancelled.' };
   }
   if (agent?.busy || planHash(data.plan) !== hash) return { error: 'The session or plan changed during approval.' };
   data.specApproved = true;
@@ -1309,7 +1200,7 @@ handle('project:use', (p) => {
   if (!p || typeof p !== 'string' || !fs.existsSync(p) || !isKnownProject(p)) return null;
   try { if (!fs.statSync(p).isDirectory()) return null; } catch { return null; }
   store.addRecentProject(p);
-  if (p !== currentProject) { currentProject = p; startBitWatch(p); if (store.getSettings().allowProjectMcp) syncMcp().catch(() => {}); }
+  if (p !== currentProject) { currentProject = p; startBitWatch(p); if (store.getSettings().allowProjectMcp) syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers')); }
   return p;
 });
 
@@ -1347,8 +1238,9 @@ handle('project:trash', async (selectedRoot) => {
     const bn = store.getSettings().uiLanguage === 'bn';
     const visibleRoot = root.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
       (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    const choice = await showNativeApproval({
-      title: 'DROPs',
+    if (!win || win.isDestroyed()) return { cancelled: true };
+    const { response: choice } = await dialog.showMessageBox(win, {
+      type: 'warning', defaultId: 0, cancelId: 0, noLink: true, title: 'DROPs',
       message: bn ? 'পুরো প্রজেক্ট ফোল্ডারটি মুছে ফেলবেন?' : 'Delete the entire project folder?',
       detail: `${visibleRoot}\n\n${bn
         ? 'স্থায়ীভাবে মুছলে ফাইলগুলো রিসাইকেল বিনে যাবে না।'
@@ -1375,7 +1267,7 @@ handle('project:trash', async (selectedRoot) => {
       throw error;
     } finally { trashingProject = null; }
     try { store.pruneMissingProjects(); } catch { /* the regular project list refresh will retry */ }
-    syncMcp().catch(() => {});
+    syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers'));
     return { ok: true, permanent };
   } catch (error) { return { error: error.message }; }
 });
@@ -1390,13 +1282,13 @@ handle('fs:list', async (root, rel) => {
       .sort((a, b) => (Number(b.dir) - Number(a.dir)) || a.name.localeCompare(b.name));
   } catch { return []; }
 });
-handle('fs:read', async (root, rel) => {
+handle('fs:read', async (root, rel, allowSensitive = false) => {
   try {
     const dir = projectRoot(root);
     const target = resolveInRoot(dir, rel);
     const abs = resolveInRoot(await fs.promises.realpath(dir), await fs.promises.realpath(target));
-    if ((isSensitiveFile(target) || isSensitiveFile(abs)) && !await confirmNative('Open a sensitive project file?', target)) {
-      return { error: 'Sensitive file access was not approved.' };
+    if ((isSensitiveFile(target) || isSensitiveFile(abs)) && allowSensitive !== true) {
+      return { sensitive: true, error: 'This file can hold secrets. Open it in the editor to see it.' };
     }
     const st = await fs.promises.stat(abs);
     if (st.size > 5 * 1024 * 1024) return { error: 'File is larger than 5 MB.' };
@@ -1437,15 +1329,7 @@ handle('chat:readFile', async (bytes, filename) => {
 handle('fs:write', async (root, rel, content) => {
   const dir = projectRoot(root);
   const tools = require('./tools');
-  const target = tools.resolveInRoot(dir, rel);
-  let realTarget = target;
-  try {
-    const realDir = await fs.promises.realpath(dir);
-    realTarget = tools.resolveInRoot(realDir, await fs.promises.realpath(target));
-  } catch { /* file may not exist yet; safeWriteFile checks parent symlinks */ }
-  if ((tools.isSensitiveFile(rel) || tools.isSensitiveFile(realTarget)) && !await confirmNative('Save a sensitive project file?', realTarget)) {
-    throw new Error('Sensitive file write was not approved.');
-  }
+  tools.resolveInRoot(dir, rel);
   return tools.safeWriteFile(dir, rel, content);
 });
 const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms|desktop|app|appimage|command|sh|scpt|workflow|dmg|pkg|deb|rpm)$/i;
@@ -1602,6 +1486,9 @@ handle('commands:list', (root) => {
     .map((k) => ({ name: k.name, description: `Skill: ${k.description}`, prompt: `Use the "${k.name}" skill (load it with the skill tool) for this: $ARGUMENTS`, source: k.source }));
   return [...cmds, ...skills];
 });
+const userSkillsDir = () => path.join(app.getPath('userData'), 'skills');
+handle('skills:installed', () => require('./skill-store').installedSkills(userSkillsDir()));
+handle('skills:remove', (name) => ({ ok: require('./skill-store').removeSkill(String(name || ''), userSkillsDir()) }));
 handle('commands:openFolder', async (where) => {
   const dir = where === 'project' && currentProject ? path.join(currentProject, '.drops', 'commands') : path.join(app.getPath('userData'), 'commands');
   await fs.promises.mkdir(dir, { recursive: true });
@@ -1752,28 +1639,12 @@ handle('session:delete', (id) => {
 });
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
 handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.data.titleSource = 'manual'; a.save(true); return true; });
-const confirmedYoloSessions = new Set();
-async function ensureYoloConfirmed(id) {
-  if (confirmedYoloSessions.has(id)) return true;
-  const ok = await confirmNative(
-    'Enable Full Auto (yolo) mode for this session?',
-    'Full Auto runs ordinary shell commands, file edits, and web fetches without per-action prompts.',
-    'Enable Full Auto',
-  );
-  if (ok) confirmedYoloSessions.add(id);
-  return ok;
-}
+const yoloGate = createYoloGate();
 
 handle('session:setOptions', async (id, opts = {}) => {
   const a = getAgent(id);
   if (!a) return false;
-  if (opts.mode === 'yolo' && a.data.mode !== 'yolo' && !await ensureYoloConfirmed(id)) {
-    throw new Error('Full Auto (yolo) mode was not approved.');
-  }
-  for (const k of ['model', 'effort', 'mode']) if (opts[k]) a.data[k] = opts[k];
-  if (opts.mode === 'yolo') a.skipPendingApprovals();
-  a.save();
-  return true;
+  return yoloGate.setOptions(a, id, opts);
 });
 handle('session:baseline', (id, rel) => getAgent(id)?.baseline(rel) || { found: false });
 handle('session:revert', async (id, rel) => { const a = getAgent(id); if (!a) return { error: 'Session not found.' }; try { return { ok: await a.revertFile(rel) }; } catch (e) { return { error: e.message }; } });
@@ -1832,9 +1703,8 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   if (!a) return { error: 'Session not found' };
   if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
   try {
-    if ((opts?.mode === 'yolo' || a.data.mode === 'yolo') && !confirmedYoloSessions.has(id) && !await ensureYoloConfirmed(id)) {
-      return { error: 'Full Auto (yolo) mode was not approved.' };
-    }
+    const refused = await yoloGate.checkSend(a, id, opts);
+    if (refused) return { error: refused };
     const replyId = /^inl_[\da-f-]{36}$/i.test(extra?.replyId || '') ? extra.replyId : undefined;
     return await tasks().submitTask({
       session_id: id,
@@ -1863,24 +1733,7 @@ handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
 handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
 handle('task:updateQueued', (sid, taskId, patch) => tasks().updateQueued(sid, taskId, patch));
-handle('agent:permission', async (id, reqId, decision, feedback) => {
-  const agent = agents.get(id);
-  const pending = agent?.pending.get(reqId);
-  if (!pending) return false;
-  if (decision === 'deny') return agent.respond(reqId, 'deny', String(feedback || '').slice(0, 2000));
-  if (reqId.endsWith(':ask') && ['answer', 'skip'].includes(decision)) return agent.respond(reqId, decision, String(feedback || '').slice(0, 2000));
-  if (!['allow', 'always', 'always-prefix'].includes(decision)) return false;
-  const request = agent.permissionDetails.get(reqId);
-  if (!request || (request.dangerous && decision !== 'allow')) return false;
-  const copy = request.approval;
-  const detail = [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${agent.data.projectDir}`,
-    request.details ? `${copy.commandLabel}:\n${request.details}` : ''].filter(Boolean).join('\n\n');
-  if (!await confirmNative(copy.title, detail, copy.allow)) {
-    return agent.pending.get(reqId) === pending && agent.respond(reqId, 'deny', 'Declined in the native approval dialog.');
-  }
-  if (agent.pending.get(reqId) !== pending) return false;
-  return agent.respond(reqId, decision === 'always' ? 'allow' : decision, '');
-});
+handle('agent:permission', async (id, reqId, decision, feedback) => answerPermission(agents.get(id), reqId, decision, feedback));
 handle('agent:bringToForeground', (bgId) => {
   const bg = getAgent(bgId);
   if (!bg) return { error: 'Background session not found.' };
@@ -2006,12 +1859,9 @@ getOrCreateTerm('t1');
 
 handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
 const MAX_TERMINALS = 16;
-async function startApprovedTerminal(entry, dir, opts) {
+async function startTerminal(entry, dir, opts) {
   if (entry.mgr.status().running && entry.mgr.cwd === dir && entry.epoch === terminalEpoch) return entry.mgr.status();
-  const epoch = terminalEpoch;
-  if (!await confirmNative('Open an interactive host shell?', dir)) return { running: false, denied: true };
-  if (termSessions.get(entry.id) !== entry || epoch !== terminalEpoch) return { running: false, denied: true };
-  entry.epoch = epoch;
+  entry.epoch = terminalEpoch;
   return entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
 }
 
@@ -2022,7 +1872,7 @@ handle('term:create', async (root, opts = {}) => {
   activeTermId = id;
   if (opts?.start !== false && (root || currentProject)) {
     const dir = projectRoot(root || currentProject);
-    const res = await startApprovedTerminal(entry, dir, opts);
+    const res = await startTerminal(entry, dir, opts);
     return { id, title: entry.title, ...res };
   }
   return { id, title: entry.title, ...entry.mgr.status() };
@@ -2043,7 +1893,7 @@ handle('term:start', async (root, opts = {}) => {
   if (!entry) throw new Error('Unknown terminal.');
   activeTermId = id;
   const dir = projectRoot(root || currentProject);
-  const res = await startApprovedTerminal(entry, dir, opts);
+  const res = await startTerminal(entry, dir, opts);
   try { require('./logger').info('terminal', `Started terminal ${id} (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
   return { id, title: entry.title, ...res };
 });
@@ -2056,10 +1906,6 @@ handle('term:input', async (line, id) => {
   const terminal = authorisedTerminal(key);
   if (!terminal?.status().running || typeof line !== 'string' || !line.trim() || line.length > 1800
     || /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(line)) return false;
-  const proc = terminal.proc;
-  const cwd = String(terminal.cwd || '').slice(0, 960);
-  if (!await confirmNative('Run this terminal command?', `${line}\n\nWorking directory: ${cwd}`, 'Run command')) return false;
-  if (authorisedTerminal(key) !== terminal || terminal.proc !== proc || !terminal.status().running) return false;
   return terminal.inputLine(line);
 });
 handle('term:write', () => false);
@@ -2070,7 +1916,7 @@ handle('term:stop', (id) => termSessions.get(id || activeTermId)?.mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
-require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell, confirmNative });
+require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell });
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('dev.drops.agent');
@@ -2087,7 +1933,7 @@ app.whenReady().then(async () => {
   if (startHidden && keepInBackground()) ensureTray();
 });
 app.on('window-all-closed', () => { app.quit(); });
-app.whenReady().then(() => syncMcp().catch(() => {}));
+app.whenReady().then(() => syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers at start')));
 app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
@@ -2097,7 +1943,7 @@ app.whenReady().then(() => {
     try {
       if (!currentProject || quitting) return;
       if ([...agents.values()].some((a) => a.busy)) return;
-      require('./dream').runConfiguredCycle(currentProject, { dueOnly: true }).catch(() => {});
+      require('./dream').runConfiguredCycle(currentProject, { dueOnly: true }).catch(require('./logger').quiet('dream', 'scheduled dream cycle'));
     } catch { /* best-effort */ }
   }, 30 * 60_000);
   dreamTimer.unref?.();
@@ -2206,10 +2052,6 @@ handle('schedule:list', () => scheduleList());
 handle('schedule:save', async (input) => {
   try {
     const { allowBroadDir: _abd, ...safeInput } = (input && typeof input === 'object' ? input : {});
-    const label = String(safeInput.name || safeInput.prompt || 'Scheduled task').slice(0, 120);
-    if (!await confirmNative('Save scheduled task?', `${label}\nProject: ${safeInput.projectDir || currentProject || ''}`, 'Save Schedule')) {
-      return { error: 'Saving scheduled task was not approved.' };
-    }
     return saveSchedule(safeInput);
   } catch (e) { return { error: e.message }; }
 });

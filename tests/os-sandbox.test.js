@@ -13,7 +13,7 @@ const shell = require('../src/main/shell');
 
 const IS_WIN = process.platform === 'win32';
 
-test('osSandbox setting: on by default in Full Auto only, Docker wins, "always" covers prompting modes', () => {
+test('osSandbox setting: auto means Full Auto only, Docker wins, "always" covers prompting modes', () => {
   const { wanted } = osSandbox;
   assert.strictEqual(wanted({ osSandbox: 'auto' }, 'yolo'), true);
   assert.strictEqual(wanted({ osSandbox: 'auto' }, 'ask'), false);
@@ -24,8 +24,8 @@ test('osSandbox setting: on by default in Full Auto only, Docker wins, "always" 
   assert.strictEqual(wanted({ osSandbox: 'bogus' }, 'yolo'), true, 'an unknown value falls back to auto');
   assert.strictEqual(wanted({ osSandbox: 'always' }, 'sandbox'), false, 'Docker profile keeps Docker');
   assert.strictEqual(wanted({ osSandbox: 'always' }, 'auto-review'), false);
-  assert.strictEqual(wanted({ sandbox: true, osSandbox: 'always' }, 'yolo'), false, 'Docker setting keeps Docker');  // No setting at all (headless embedders, tests): DROPS_OS_SANDBOX decides, then auto.
-  assert.strictEqual(wanted({}, 'yolo', {}), true);
+  assert.strictEqual(wanted({ sandbox: true, osSandbox: 'always' }, 'yolo'), false, 'Docker setting keeps Docker');  // No setting at all (headless embedders, tests): DROPS_OS_SANDBOX decides, then off.
+  assert.strictEqual(wanted({}, 'yolo', {}), false, 'off until someone asks for it');
   assert.strictEqual(wanted({}, 'yolo', { DROPS_OS_SANDBOX: 'off' }), false);
   assert.strictEqual(wanted({}, 'ask', { DROPS_OS_SANDBOX: 'always' }), true);
   assert.strictEqual(wanted({ osSandbox: 'auto' }, 'yolo', { DROPS_OS_SANDBOX: 'off' }), true, 'a saved setting beats the variable');
@@ -41,10 +41,10 @@ test('Windows command-line quoting survives quotes, spaces and trailing backslas
   assert.strictEqual(winQuote(''), '""');
 });
 
-test('osSandbox settings are validated and default to auto with network off', () => {
+test('osSandbox settings are validated and default to off with network off', () => {
   const store = require('../src/main/store');
   const s = store.getSettings();
-  assert.strictEqual(s.osSandbox, 'auto');
+  assert.strictEqual(s.osSandbox, 'off');
   assert.strictEqual(s.osSandboxNetwork, false);
   assert.throws(() => store.setSettings({ osSandbox: 'sometimes' }), /osSandbox/);
   assert.throws(() => store.setSettings({ osSandboxNetwork: 'yes' }), /boolean/);
@@ -56,7 +56,7 @@ test('bubblewrap arguments: read-only root, writable project and temp, secrets h
   assert.match(s, /^--ro-bind \/ \/ /);
   assert.match(s, /--bind \/tmp\/drops-sbx-x \/tmp\/drops-sbx-x --bind \/work\/p \/work\/p/);
   assert.match(s, /--tmpfs \/home\/u\/\.ssh/);
-  assert.ok(args.includes('--unshare-net'));
+  assert.ok(args.includes('--unshare-net') && args.includes('--unshare-pid'));
   assert.ok(args.includes('--die-with-parent') && args.includes('--new-session'));
   assert.deepStrictEqual(args.slice(args.indexOf('--chdir'), args.indexOf('--chdir') + 2), ['--chdir', '/work/p/sub']);
   assert.ok(!osSandbox.bwrapArgs({ root: '/w', tmp: '/t', cwd: '/w', network: true, shellFile: '/bin/sh', cmd: 'x', systemTmp: null }).includes('--unshare-net'));
@@ -191,7 +191,7 @@ test('Full Auto agent runs shell commands in the OS sandbox and says so', { time
   const script = [
     { tool: 'shell', input: { command: writeCmd(path.join(dir, 'in.txt'), 'in') } },
     // Spelled so the regex danger check does not see an absolute path: only the sandbox stops it.
-    { tool: 'shell', input: { command: IS_WIN ? `$p = Join-Path $HOME '${path.basename(outside)}'; Set-Content -LiteralPath $p -Value out` : `f="$HOME"; printf out > "$f"'/${path.basename(outside)}'` } },
+    { tool: 'shell', input: { command: IS_WIN ? `$p = Join-Path $HOME '${path.basename(outside)}'; Set-Content -LiteralPath $p -Value out` : `touch "$(printenv HOME)/${path.basename(outside)}"` } },
   ];
   let i = 0;
   const orig = providers.callModel;
@@ -215,9 +215,43 @@ test('Full Auto agent runs shell commands in the OS sandbox and says so', { time
   });
   await agent.send('write files', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   assert.ok(events.some((e) => e.type === 'notice' && /OS sandbox: commands run with/.test(e.message)), 'the user is told commands are sandboxed');
-  assert.ok(agent.procs.hostSandbox, 'Full Auto uses the OS sandbox by default');
+  assert.ok(agent.procs.hostSandbox, 'Full Auto uses the OS sandbox when it is set to auto');
   assert.strictEqual(fs.readFileSync(path.join(dir, 'in.txt'), 'utf8').trim(), 'in');
   const results = data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((x) => x.type === 'tool_result');
   assert.doesNotMatch(String(results[1]?.content), /Full auto blocked/, 'the command reached the sandbox (not the regex check)');
   assert.strictEqual(fs.existsSync(outside), false, `Full Auto could not write outside the project:\n${results[1]?.content}`);
+});
+
+test('OS sandbox: project checks run inside it, and the model is told what it changes', { timeout: 600000 }, async (t) => {
+  const s = await makeSandbox(t);
+  if (!s) return;
+  const outside = path.join(os.homedir(), `drops-sandbox-verify-${crypto.randomBytes(6).toString('hex')}.txt`);
+  t.after(() => fs.rmSync(outside, { force: true }));
+  const { runBuildVerification } = require('../src/main/verify');
+  const command = IS_WIN ? `Set-Content checked.txt ok; $p = Join-Path $env:USERPROFILE '${path.basename(outside)}'; Set-Content -LiteralPath $p -Value out -ErrorAction Stop` : `touch checked.txt && touch "$(printenv HOME)/${path.basename(outside)}"`;
+  const cwd = fs.realpathSync(s.root);
+  const res = await runBuildVerification(cwd, { plan: /** @type {any} */ ([{ name: 'lint', scope: '.', command, cwd, packageJson: '' }]), hostSandbox: s.box });
+  assert.strictEqual(res.ok, false, JSON.stringify(res).slice(0, 600));
+  assert.ok(fs.existsSync(path.join(cwd, 'checked.txt')), 'the check itself ran');
+  assert.strictEqual(fs.existsSync(outside), false, 'a project check wrote outside the project');
+  assert.match(s.box.promptNote, /no network, so installs and downloads fail/);
+});
+
+test('a wanted OS sandbox that cannot start stops the turn instead of running unprotected', async (t) => {
+  const { AgentSession } = require('../src/main/agent');
+  const providers = require('../src/main/providers');
+  const orig = providers.callModel;
+  const ensure = osSandbox.HostSandbox.prototype.ensure;
+  let calls = 0;
+  providers.callModel = async () => { calls++; return { content: [{ type: 'text', text: 'hi' }], model: 'fake', stop_reason: 'end_turn', usage: {} }; };
+  osSandbox.HostSandbox.prototype.ensure = async () => { throw new Error('OS sandbox could not start'); };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-ossbx-fail-'));
+  const events = [];
+  const data = { id: 'f', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: (_id, type, p) => events.push({ type, ...p }), save: () => {}, getSettings: () => ({ autoVerify: false, osSandbox: 'auto' }), getApiKey: () => 'x', getGeminiKey: () => null });
+  t.after(() => { providers.callModel = orig; osSandbox.HostSandbox.prototype.ensure = ensure; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const r = await agent.send('create a file', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  assert.match(String(r?.error), /could not start/);
+  assert.strictEqual(calls, 0);
+  assert.strictEqual(agent.procs.hostSandbox, null);
 });

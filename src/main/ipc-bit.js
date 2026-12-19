@@ -19,14 +19,13 @@ const hasWorker = (root) => ['running', 'checking', 'waiting', 'retrying'].inclu
  *   agents: Map<string, any>,
  *   AgentSession: any,
  *   deps: any,
- *   confirmNative: (message: string, detail: string, actionLabel?: string) => Promise<boolean>,
  *   resolveUtilityModel: (m: string) => Promise<string|null>,
  * }} ctx
  */
 function createBitController(ctx) {
   const {
     handle, getWin, getCurrentProject, projectRoot, notify,
-    store, agents, AgentSession, deps, resolveUtilityModel, confirmNative,
+    store, agents, AgentSession, deps, resolveUtilityModel,
   } = ctx;
 
   const bitWatch = {
@@ -69,7 +68,9 @@ function createBitController(ctx) {
       });
       return await new Promise((resolve) => {
         let settled = false;
-        const finish = (error = '') => {
+        // announced: the worker itself said it is ready. A status read that fails at that moment (the worker is
+        // replacing the file on Windows) is then no reason to stop it; only a worker that already stopped is.
+        const finish = (error = '', announced = false) => {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
@@ -78,11 +79,12 @@ function createBitController(ctx) {
           if (child.connected) child.disconnect();
           child.unref();
           const worker = readWorkerStatus(root);
-          const ready = ['running', 'checking', 'waiting', 'retrying'].includes(worker.status);
+          const ready = ['running', 'checking', 'waiting', 'retrying'].includes(worker.status)
+            || (announced && !['stopped', 'not-started'].includes(worker.status));
           if (!ready) child.kill();
           resolve(ready ? { ok: true, worker } : { ok: false, error: error || 'Bit worker did not publish a heartbeat.' });
         };
-        const onReady = (message) => { if (message?.type === 'bit-worker-ready') finish(); };
+        const onReady = (message) => { if (message?.type === 'bit-worker-ready') finish('', true); };
         const onExit = (code, signal) => finish(`Bit worker exited before startup (${signal || code}).`);
         const timeout = setTimeout(() => finish('Bit worker did not publish a heartbeat. Try Start monitoring again.'), 6000);
         child.on('message', onReady);
@@ -531,7 +533,7 @@ function createBitController(ctx) {
         const { config: cfg, valid } = require('../bit/config').loadConfig(rootDir);
         const scheduled = (trigger) => {
           if (valid && bitWatch.root === rootDir && !workerStarts.has(rootDir) && !hasWorker(rootDir)) {
-            runBitObservation(rootDir, trigger).catch(() => {});
+            runBitObservation(rootDir, trigger).catch(require('./logger').quiet('bit', 'observation'));
           }
         };
         if (cfg.wakeOnAppStart) {
@@ -592,7 +594,7 @@ function createBitController(ctx) {
       fs.promises.mkdir(path.dirname(rtLog), { recursive: true })
         .then(() => fs.promises.appendFile(rtLog, `[${new Date(now).toISOString()}] [${source}] ${clean.slice(0, 1000)}\n`, 'utf8'))
         .then(() => scheduleErrorWake(rootDir, source, config))
-        .catch(() => {});
+        .catch(require('./logger').quiet('bit', 'record a runtime error'));
     } catch { return; }
   }
 
@@ -602,7 +604,7 @@ function createBitController(ctx) {
     const t = setTimeout(() => {
       bitAutoWakeTimers.delete(rootDir);
       lastErrorWake.set(rootDir, Date.now());
-      runBitObservation(rootDir, source).catch(() => {});
+      runBitObservation(rootDir, source).catch(require('./logger').quiet('bit', 'observation'));
     }, delay);
     t.unref?.();
     bitAutoWakeTimers.set(rootDir, t);
@@ -719,9 +721,6 @@ function createBitController(ctx) {
   handle('bit:resume', async (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      if (!await confirmNative('Resume Bit (remove .bit/KILL)?', p, 'Resume Bit')) {
-        return { ok: false, error: 'Resuming Bit was not approved.' };
-      }
       const killFile = path.join(p, '.bit', 'KILL');
       if (fs.existsSync(killFile)) fs.unlinkSync(killFile);
       pollBitWatch();
@@ -770,9 +769,6 @@ function createBitController(ctx) {
           }
           const { auditFinalDiff } = require('../bit/guardrails');
           if (!auditFinalDiff({ diffText: patch, filesChanged: candidate.files }).ok) throw new Error('Patch failed the current policy check.');
-          if (!await confirmNative('Apply this verified Bit patch?', p + '\n' + patch)) {
-            return { ok: false, error: 'Patch was not approved.' };
-          }
           const current = require('../bit/config').loadConfig(p);
           const kill = require('../bit/killswitch').checkKillSwitch(p, current.config);
           const latest = loadProposals(proposalsDir).find((row) => row.proposalId === proposalId);
@@ -799,11 +795,6 @@ function createBitController(ctx) {
         if (prop.source !== 'template' && !require('../bit/rollback').isGitRepo(p)) {
           return { ok: false, error: 'Bit needs a Git checkout with a commit to verify and review a generated repair.' };
         }
-        const verification = cfg.verify || require('../bit/verifier').detectVerifyProfile(p);
-        const commands = [...new Set([cfg.host?.testCommand, ...(verification.steps || []).map((step) => step.cmd)].filter(Boolean))];
-        if (!await confirmNative('Verify this Bit proposal?', [p, prop.diffSummary, ...commands].join('\n'))) {
-          return { ok: false, error: 'Verification was not approved.' };
-        }
         const latestConfig = require('../bit/config').loadConfig(p);
         const latestProposal = loadProposals(proposalsDir).find((row) => row.proposalId === proposalId);
         if (!latestConfig.valid || JSON.stringify(latestConfig.config) !== JSON.stringify(cfg)
@@ -817,7 +808,7 @@ function createBitController(ctx) {
           return applied ? { ok: true, status: 'applied', state: r.state } :
             { ok: false, error: r.reason || 'Bit could not verify and apply this proposal.' };
         }
-        runBitAutoFix(p, { findings: [], proposals: [prop] }).catch(() => {});
+        runBitAutoFix(p, { findings: [], proposals: [prop] }).catch(require('./logger').quiet('bit', 'auto-fix'));
         return { ok: true, status: 'fixing' };
       }
       return { ok: false, error: 'Unknown decision' };
@@ -856,9 +847,6 @@ function createBitController(ctx) {
   handle('bit:install', async (root, opts = {}) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      if (!await confirmNative('Install Bit into this project?', p, 'Install Bit')) {
-        return { ok: false, error: 'Bit installation was not approved.' };
-      }
       const res = require('../bit/installer').installBitIntoProject(p, { approved: true, ...(opts || {}) });
       if (getCurrentProject() === p) startBitWatch(p, true);
       const monitor = await startBitWorker(p);
@@ -893,7 +881,6 @@ function createBitController(ctx) {
       if (require('../bit/killswitch').isKilled(p, config) || config.enabled === false) throw new Error('Resume Bit before running verification.');
       if (require('./shell').assessCommand(command, p).dangerous) throw new Error('This test command requires review in a trusted terminal.');
       if (verificationRunning.has(p)) throw new Error('Project verification is already running.');
-      if (!await confirmNative('Run Bit project verification?', p + '\n' + command)) throw new Error('Project verification was not approved.');
       if (verificationRunning.has(p) || selectedTest(require('../bit/config').loadConfig(p).config) !== command) {
         throw new Error('The verification state changed during approval.');
       }

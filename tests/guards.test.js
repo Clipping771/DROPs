@@ -23,6 +23,8 @@ test('project verify commands and running an edited file count', () => {
   assert.ok(isVerificationCommand('node src/app.js --dry-run', [], ['src/app.js']));
   assert.ok(isVerificationCommand('python scripts\\tool.py', [], ['scripts/tool.py']));
   assert.ok(!isVerificationCommand('node other.js', [], ['src/app.js']));
+  for (const c of ['node test.js', 'node .\\tests\\test.mjs', 'python tests/test_cart.py', 'node src/cart.test.js', 'tsx cart.spec.ts']) assert.ok(isVerificationCommand(c), c);
+  for (const c of ['node latest.js', 'node testdata.js', 'node contest.js', 'cat test.js']) assert.ok(!isVerificationCommand(c), c);
 });
 
 test('failure keys group variations of the same attempt', () => {
@@ -174,14 +176,148 @@ test('agent: verification guard nudges when todo_write items remain unfinished',
   const t = scriptedAgent([
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] } },
     { text: 'All done.' }, // should nudge for unfinished Step 2
+    // The step is worked on before it is ticked (ticking with no work at all is its own check, tested below).
+    { tool: 'powershell', input: { command: 'node -e "require(\'fs\').writeFileSync(\'step2.txt\', \'2\')"' } },
     { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'completed' }] } },
     { text: 'All steps finished.' },
   ]);
   await t.agent.send('do plan', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   const all = JSON.stringify(t.data.messages);
   assert.match(all, /still has unfinished items \(Step 2\)/);
-  assert.strictEqual(t.calls(), 4);
+  assert.strictEqual(t.calls(), 5);
   t.agent.dispose();
+});
+
+test('plan follow-up: "echo step 2" before ticking step 2 is not work, so the step is caught as ticked with nothing behind it', async () => {
+  const { isNoOpCommand } = require('../src/main/harness-discipline');
+  for (const c of ['echo step 2', 'Write-Host done', 'ls; pwd', 'cd src && dir', 'Start-Sleep 1', 'cat a.js']) assert.equal(isNoOpCommand(c), true, c);
+  for (const c of ['npm test', 'node build.js', 'echo hi > a.txt && npm run build', 'git commit -m x', 'echo x | node fix.js', 'cat a | sort > b']) assert.equal(isNoOpCommand(c), false, c);
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Add the cart page', status: 'in_progress' }] } },
+    { tool: 'powershell', input: { command: 'echo adding the cart page' } },
+    { tool: 'todo_write', input: { todos: [{ content: 'Add the cart page', status: 'completed' }] } },
+    { text: 'All done, the cart page is added.' },
+    { text: 'Done.' },
+    { text: 'Done.' },
+  ]);
+  try {
+    await t.agent.send('add a cart page', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(JSON.stringify(t.data.messages), /Add the cart page/);
+    assert.ok(t.notices.some((n) => /plan/i.test(n)) || /ticked|nothing behind|no work/i.test(JSON.stringify(t.data.messages)), 'the echo did not count as doing the step');
+  } finally { t.agent.dispose(); }
+});
+
+test('plan follow-up: a model that ticks every step without doing any of them is sent back, then labeled', async () => {
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] } },
+    { text: 'All done.' },
+    { tool: 'todo_write', input: { todos: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'completed' }] } },
+    { text: 'All steps finished.' },
+    { text: 'Everything is complete.' },
+    { text: 'It is done.' },
+  ]);
+  try {
+    await t.agent.send('do plan', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = JSON.stringify(t.data.messages);
+    assert.match(all, /\[DROPs plan check\][^"]*Marked completed but not done: \\"Step 1\\"; \\"Step 2\\"/);
+    const last = t.data.messages.filter((m) => m.role === 'assistant').pop();
+    assert.match(JSON.stringify(last.content), /\*\*DROPs:\*\* these plan steps were not done: \\"Step 1\\"; \\"Step 2\\"/, 'the false "done" reaches the user labeled');
+  } finally { t.agent.dispose(); }
+});
+
+test('a model that keeps claiming "done and verified" past every send-back still reaches the user labeled, never silently', async () => {
+  const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ content: 'Edit a.js', status: 'in_progress' }, { content: 'Add docs in README.md', status: 'pending' }] } },
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    // From here it only ever says it is finished, in new words each time (an identical reply is its own stop):
+    // never verifies, never finishes the plan.
+    ...Array.from({ length: 12 }, (_, n) => ({ text: `Everything is done and verified (${n + 1}).` })),
+  ]);
+  try {
+    await t.agent.send('edit a.js and add docs', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const sendBacks = t.data.messages.filter((m) => m.role === 'user' && /\[DROPs/.test(JSON.stringify(m.content))).length;
+    assert.equal(sendBacks, 8, 'sent back as often as allowed, then the reply stands (no endless loop)');
+    const last = JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
+    assert.match(last, /\*\*DROPs:\*\* this reply was sent back 8 times and the last check still found:[\s\S]*?verification guard\] You changed a\.js but have not run a real verification/);
+    assert.match(last, /\*\*DROPs:\*\* these plan steps were not done: [\s\S]*?Add docs in README\.md/);
+    assert.ok(t.notices.some((n) => /Sent back 8 times/.test(n)), 'said on screen too');
+  } finally { t.agent.dispose(); }
+});
+
+// Every guard sends the model back once or twice, then gives up. What it still finds must be in the reply.
+const lastReply = (t) => JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
+
+test('give-up label: "fixed" for a reported bug with no edit is labeled after the bug-fix guard gives up (the live case)', async () => {
+  const t = scriptedAgent([{ text: 'I fixed the header.' }, { text: 'The header is fixed and ready now.' }]);
+  try {
+    await t.agent.send('the header is still broken, fix it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.ok(t.notices.some((n) => /Bug-fix guard/.test(n)), 'sent back once');
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the reported bug: no file was changed, so the fix described above was not made/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: "cannot verify" after an edit is labeled as not checked', async () => {
+  const t = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { text: 'Done.' },
+    { text: 'I cannot verify this in the current environment.' },
+  ]);
+  try {
+    await t.agent.send('change a to 2', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*no test, build or type-check passed after the last change \(a\.js\)/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: a failing check called "pre-existing" is labeled, not passed', async () => {
+  const t = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: 'module.exports = 1;', new_string: "module.exports = 'one';" } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { text: 'Done.' },
+    { text: 'That test failure is pre-existing and unrelated to my change.' },
+  ]);
+  try {
+    await t.agent.send('make a a string', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(t), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the last check failed and was not passed again/);
+  } finally { t.agent.dispose(); }
+});
+
+test('give-up label: a runtime bug checked only by a build is labeled; an honest verified run gets no label', async () => {
+  const bug = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    // A build verifies that it compiles, not the behaviour the user said is broken.
+    { tool: 'powershell', input: { command: 'npm run build' } },
+    { text: 'Fixed.' },
+    { text: 'Fixed, it compiles.' },
+  ]);
+  fs.writeFileSync(path.join(bug.dir, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node --test', build: 'node --check a.js' } }));
+  try {
+    await bug.agent.send('the counter is broken, fix it', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(lastReply(bug), /\*\*DROPs:\*\* not done or not checked:[\s\S]*the reported behaviour was not tested/);
+  } finally { bug.agent.dispose(); }
+
+  const honest = scriptedAgent([
+    { tool: 'read_file', input: { path: 'a.js' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { text: 'Changed a to 2; npm test passes.' },
+  ]);
+  try {
+    await honest.agent.send('change a to 2', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.doesNotMatch(lastReply(honest), /DROPs:\*\*/, 'nothing open, nothing labeled');
+  } finally { honest.agent.dispose(); }
+});
+
+test('give-up findings: pages never opened are listed only where the UI check is on; guards that never fired say nothing', () => {
+  const { givenUpFindings } = require('../src/main/agent-completion');
+  const on = { uiCheckOn: () => true }, off = { uiCheckOn: () => false };
+  const run = { uiDirty: true, uiNudges: 2, editedFiles: new Set() };
+  assert.deepEqual(givenUpFindings(on, { s: {}, run }, 'Done.'), ['the changed pages were never opened in a browser']);
+  assert.deepEqual(givenUpFindings(off, { s: {}, run }, 'Done.'), [], 'the UI check is off in this mode: it never asked, so it does not label');
+  assert.deepEqual(givenUpFindings(on, { s: {}, run: { edited: true, verifiedAfterEdit: false, editedFiles: new Set(['x.js']) } }, 'Done.'), [], 'the verification guard never fired (e.g. turned off): no label');
 });
 
 test('agent: one guard nudge includes missing verification and unfinished tasks', async () => {
@@ -222,19 +358,88 @@ test('admitsUnfinished catches an agent admitting work is left, not finished rep
 });
 
 test('agent: completion guard sends the agent back when it says features remain', async () => {
+  // "build the app" has several parts, so the agent plans first (harness-discipline.js), then builds.
   const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'in_progress' }, { id: 'd', content: 'Deals and tasks', status: 'pending' }] } },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
     { tool: 'powershell', input: { command: 'npm test' } },
     { text: 'Contacts done. The app is ready for the remaining features (deals, tasks).' },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '2', new_string: '3' } },
     { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'completed' }, { id: 'd', content: 'Deals and tasks', status: 'completed' }] } },
     { text: 'Deals and tasks are implemented; npm test passes.' },
   ]);
   await t.agent.send('build the app', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
   assert.match(JSON.stringify(t.data.messages), /completion guard/);
+  assert.doesNotMatch(JSON.stringify(t.data.messages), /plan first/, 'a planned build is never refused');
   assert.ok(t.notices.some((n) => /Completion guard/.test(n)));
-  assert.strictEqual(t.calls(), 6, 'agent continued and finished the rest');
+  assert.strictEqual(t.calls(), 8, 'agent continued and finished the rest');
   t.agent.dispose();
+});
+
+test('agent: a multi-part request gets a plan before its first edit, then the edit goes through', async () => {
+  const t = scriptedAgent([
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } }, // no plan yet: refused
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'in_progress' }, { id: 'l', content: 'Lighting', status: 'pending' }] } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { tool: 'powershell', input: { command: 'npm test' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'b', content: 'Board', status: 'completed' }, { id: 'l', content: 'Lighting', status: 'completed' }] } },
+    { text: 'Board and lighting are done; npm test passes.' },
+  ]);
+  await t.agent.send('create a 3D chess game with better lighting', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const all = JSON.stringify(t.data.messages);
+  assert.match(all, /\[DROPs plan first\]/);
+  assert.equal(fs.readFileSync(path.join(t.dir, 'a.js'), 'utf8').includes('2'), true, 'after planning, the edit was made');
+  assert.ok(t.notices.some((n) => /Plan first/.test(n)));
+  assert.strictEqual(t.calls(), 6);
+  t.agent.dispose();
+});
+
+test('agent: a model that never plans cannot pass off a refused edit as done (the real chess session, replayed)', async () => {
+  // What the small model did in a real session: rewrite the game script, check only its syntax, claim AAA quality,
+  // and keep claiming it. Its edit is refused (no plan), so nothing changes, and DROPs must not stay quiet.
+  const script = [
+    { tool: 'write_file', input: { path: 'a.js', content: 'module.exports = 2;\n' } },
+    { tool: 'powershell', input: { command: 'node -c a.js' } },
+    { text: 'The chess game is now AAA quality: cinematic lighting, premium pieces.' },
+  ];
+  for (let k = 0; k < 4; k++) script.push({ tool: 'powershell', input: { command: 'node -c a.js' } }, { text: 'Verified again. The game is complete and AAA quality.' });
+  const t = scriptedAgent(script);
+  await t.agent.send('make the 3D chess game AAA quality', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const all = JSON.stringify(t.data.messages);
+  assert.match(all, /Your edit was refused[^"]*so no file has changed/);
+  assert.equal(fs.readFileSync(path.join(t.dir, 'a.js'), 'utf8'), 'module.exports = 1;\n', 'the refused edit really did not happen');
+  const last = [...t.data.messages].reverse().find((m) => m.role === 'assistant');
+  assert.match(JSON.stringify(last.content), /DROPs:\*\* no file was changed in this reply/, 'the user is told plainly');
+  assert.ok(t.notices.some((n) => /No file was changed in this reply/.test(n)));
+  t.agent.dispose();
+});
+
+test('agent: DROPs opens a changed static page itself, catches the runtime error, and never lets a false "done" stand', { timeout: 120_000 }, async (tt) => {
+  if (!require('../src/main/browser').available()) return tt.skip('no playwright-core');
+  // The real chess session, replayed with a model that never fixes anything: DROPs must find the bug itself,
+  // show it to the model, and finally tell the user the page is still broken.
+  const script = [
+    { tool: 'todo_write', input: { todos: [{ id: 'a', content: 'Scene', status: 'in_progress' }, { id: 'b', content: 'Check it', status: 'pending' }] } },
+    { tool: 'write_file', input: { path: 'chess.js', content: 'const scene = createScene3D();\n' } },
+    { tool: 'powershell', input: { command: 'node -c chess.js' } },
+    { tool: 'todo_write', input: { todos: [{ id: 'a', content: 'Scene', status: 'completed' }, { id: 'b', content: 'Check it', status: 'completed' }] } },
+    { text: 'The chess game is now AAA quality.' },
+  ];
+  for (let k = 0; k < 5; k++) script.push({ tool: 'powershell', input: { command: 'node -c chess.js' } }, { text: 'Verified. AAA quality.' });
+  const t = scriptedAgent(script);
+  fs.rmSync(path.join(t.dir, 'package.json'));
+  fs.writeFileSync(path.join(t.dir, 'index.html'), '<!doctype html><title>Chess</title><h1>Chess</h1><script src="chess.js"></script>');
+  try {
+    await t.agent.send('make the 3D chess game AAA quality', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = JSON.stringify(t.data.messages);
+    assert.match(all, /\[DROPs checked the page itself\][^"]*createScene3D is not defined/, 'DROPs found the runtime error itself');
+    assert.ok(t.data.messages.some((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some((b) => b.type === 'image')), 'the model was shown the screenshot');
+    const last = [...t.data.messages].reverse().find((m) => m.role === 'assistant');
+    assert.match(JSON.stringify(last.content), /DROPs:\*\* the page still shows a problem[^"]*createScene3D/, 'the false "done" is labeled for the user');
+  } finally {
+    t.agent.dispose(); await require('../src/main/browser').closeAll();
+  }
 });
 
 test('agent: UI check sends the agent to open changed pages in the browser before finishing', { timeout: 120_000 }, async (tt) => {
@@ -299,6 +504,7 @@ test('agent: UI check refuses a "verified" claim while the browser shows a dead 
 
 test('evidence: a spec task is not done until DROPs itself verified every requirement', async () => {
   const t = scriptedAgent([
+    { tool: 'todo_write', input: { todos: [{ id: 'p1', content: 'Build every requirement', status: 'completed' }, { id: 'p2', content: 'Check every requirement', status: 'completed' }] } }, // plans first (harness-discipline.js)
     { tool: 'write_file', input: { path: 'b.js', content: 'module.exports = 2;\n' } },
     { tool: 'check_requirement', input: { id: 'FR-1', kind: 'command', command: 'echo it works' } }, // proves nothing: refused
     { tool: 'check_requirement', input: { id: 'FR-1', kind: 'command', command: 'npm test' } },
@@ -321,7 +527,7 @@ test('evidence: a spec task is not done until DROPs itself verified every requir
   assert.equal(t.data.evidenceSummary.selfChecked, 4);
   assert.equal(t.data.evidenceSummary.verified, 0);
   assert.equal(t.data.requirements[2].evidence.kind, 'command');
-  assert.strictEqual(t.calls(), 9, 'finished once every requirement had evidence');
+  assert.strictEqual(t.calls(), 10, 'finished once every requirement had evidence (9 steps + the plan)');
   t.agent.dispose();
 });
 
@@ -1020,4 +1226,94 @@ test('architecture fixes: bug prompts avoid tier-0 free downgrade, 429 falls bac
     providers.callModel = origCall;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A fake MCP server like Blender's: a tool that changes the scene, a screenshot tool, a text summary tool.
+function fakeBlender({ trust = true } = {}) {
+  const tools = [
+    { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] } },
+    { name: 'get_screenshot_of_window_as_image', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    // The real server lists this one too: window panels and their sizes, nothing about the scene.
+    { name: 'get_screenshot_of_window_as_json', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { name: 'get_objects_summary', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+    { name: 'render_viewport_to_path', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
+  ];
+  const server = { name: 'blender', status: 'connected', config: { trust }, tools };
+  const full = (t) => `mcp__blender__${t}`;
+  const calls = [];
+  return {
+    calls,
+    toolDefs: () => tools.map((t) => ({ name: full(t.name), description: t.name, input_schema: t.inputSchema, _mcp: { server: 'blender', tool: t.name, trusted: trust, readOnly: !!t.annotations?.readOnlyHint } })),
+    find: (n) => { const t = tools.find((x) => full(x.name) === n); return t ? { server, tool: t } : null; },
+    call: async (n) => {
+      calls.push(n);
+      if (n.endsWith('as_image')) return { text: '[image image/png]', images: [{ type: 'image', media_type: 'image/png', data: 'iVBORw0KGgo=' }], server: 'blender', tool: 'shot' };
+      if (n.endsWith('objects_summary')) return { text: 'Objects: Cube (mesh), Camera, Light. No sphere.', server: 'blender', tool: 'sum' };
+      return { text: 'ok', server: 'blender', tool: 'exec' };
+    },
+    resourceServers: () => [],
+  };
+}
+
+test('MCP self-check: after a change in Blender, DROPs takes the screenshot itself and hands it to the model', async () => {
+  const t = scriptedAgent([
+    { tool: 'mcp__blender__execute_blender_code', input: { code: 'bpy.ops.mesh.primitive_uv_sphere_add()' } },
+    { text: 'Added the red sphere.' },
+    { text: 'The screenshot shows the sphere: it matches.' },
+  ]);
+  const mcp = fakeBlender();
+  t.agent.deps.mcp = mcp;
+  try {
+    await t.agent.send('add a red sphere to the scene', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.deepEqual(mcp.calls, ['mcp__blender__execute_blender_code', 'mcp__blender__get_screenshot_of_window_as_image', 'mcp__blender__get_objects_summary'], 'DROPs called the screenshot tool, not the one needing a path, and the list of objects');
+    const back = t.data.messages.find((m) => m.role === 'user' && JSON.stringify(m.content).includes('[DROPs looked at the result in blender]'));
+    assert.ok(back, 'the model was handed the look');
+    assert.ok(back.content.some((c) => c.type === 'image'), 'with the screenshot for a model that can see');
+    assert.match(JSON.stringify(back.content), /add a red sphere/);
+    assert.match(JSON.stringify(back.content), /Cube \(mesh\), Camera, Light/, 'and what the scene holds, as a screenshot can be covered or old');
+    assert.ok(t.notices.some((n) => /looked at the result in blender/.test(n)));
+  } finally { t.agent.dispose(); }
+});
+
+test('MCP self-check: a small local model gets the text summary; a model that looked itself is not asked again', async () => {
+  const { pickMcpLook, noteMcpWork } = require('../src/main/harness-discipline');
+  const mcp = fakeBlender();
+  assert.equal(pickMcpLook(mcp, 'blender', true), 'mcp__blender__get_screenshot_of_window_as_image');
+  assert.equal(pickMcpLook(mcp, 'blender', false), 'mcp__blender__get_objects_summary', 'text for a model that cannot see');
+  const run = {};
+  noteMcpWork(run, 'blender', { name: 'get_objects_summary', annotations: { readOnlyHint: true } }, true);
+  assert.equal(run.mcpDirty, undefined, 'reading changes nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, false);
+  assert.equal(run.mcpDirty, undefined, 'a failed call changed nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, true);
+  assert.deepEqual([...run.mcpDirty], ['blender']);
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_image' }, true);
+  assert.equal(run.mcpDirty.size, 0, 'the model looked itself');
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_json' }, true);
+  assert.equal(run.mcpDirty.size, 0, 'reading the window layout changes nothing');
+  noteMcpWork(run, 'blender', { name: 'execute_blender_code' }, true);
+  noteMcpWork(run, 'blender', { name: 'get_screenshot_of_window_as_json' }, true);
+  assert.equal(run.mcpDirty.size, 1, 'and is no look at the result');
+
+  const t = scriptedAgent([
+    { tool: 'mcp__blender__execute_blender_code', input: { code: 'x' } },
+    { tool: 'mcp__blender__get_screenshot_of_window_as_image', input: {} },
+    { text: 'Added it; the screenshot shows it.' },
+  ]);
+  const m2 = fakeBlender();
+  t.agent.deps.mcp = m2;
+  try {
+    await t.agent.send('add a sphere', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.equal(m2.calls.length, 2, 'DROPs did not look again');
+  } finally { t.agent.dispose(); }
+});
+
+test('MCP self-check: full auto never calls an untrusted server to look', async () => {
+  const { mcpLookFindings } = require('../src/main/agent-completion');
+  const mcp = fakeBlender({ trust: false });
+  const session = { deps: { mcp }, data: { mode: 'yolo' }, alwaysAllow: new Set(), emit: () => {} };
+  const findings = [];
+  await mcpLookFindings(session, { s: {}, run: { mcpDirty: new Set(['blender']) }, opts: { model: 'claude-opus-5-5' } }, findings, []);
+  assert.deepEqual(findings, []);
+  assert.deepEqual(mcp.calls, []);
 });

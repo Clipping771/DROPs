@@ -142,13 +142,16 @@ async function init() {
   }
   S.info = S.info || {
     models: bootModels,
-    efforts: ['low', 'medium', 'high'],
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     theme: S.settings.theme || 'dark',
     platform: 'win32',
   };
   applyThemeAttr(S.settings.theme === 'light' ? 'light' : 'dark');
   fillModelSelect($('#modelSel'));
   if (S.settings.defaultModel) $('#modelSel').value = S.settings.defaultModel;
+  for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; $('#effortSel').appendChild(o); }
+  $('#effortSel').value = S.settings.effort || 'high';
+  setMode(S.settings.mode || 'ask');
   syncPills();
   applyAppearance(S.settings);
   applySendKey();
@@ -491,10 +494,8 @@ async function init() {
   };
   if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
   if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
-  if ($('#menuBtn')) $('#menuBtn').onclick = () => {
-    document.body.classList.toggle('menu-open');
-    document.body.classList.remove('details-open');
-  };
+  // The same as Ctrl+B. With a toggle of its own the icon opened a menu 2 px wide after Ctrl+B had closed it.
+  if ($('#menuBtn')) $('#menuBtn').onclick = () => Panels.toggleSide();
   $('#inspToggle').onclick = () => {
     document.body.classList.toggle('details-open');
     document.body.classList.remove('menu-open');
@@ -634,6 +635,10 @@ async function init() {
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
+    else if ((e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && k === 'y') || (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'a')) {
+      const approveBtn = $('#approvalDock .perm-card .btn.primary, #threads .perm-card .btn.primary');
+      if (approveBtn) { e.preventDefault(); approveBtn.click(); }
+    }
     else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'l') {
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();
@@ -653,7 +658,6 @@ async function init() {
   else { await Promise.all([Panels.loadTree(), Panels.renderSessions()]); showCurrent(); }
   Panels.renderStageHeader?.('browser');
   window.applyI18n?.(S.settings.uiLanguage || 'en');
-  if (!S.settings.hasKey) setTimeout(() => Panels.openSettings('providers'), 300);
   startupNotices();
   t.focus();
   let notificationQueue = Promise.resolve();
@@ -667,7 +671,11 @@ async function init() {
       }
       // The user pressed Reply in the OS notification. Send to that chat without touching its draft.
       await doSend(view, reply, [], 'queue');
-    }).catch((error) => toast(error.message || 'Could not open this notification.'));
+    }).catch((error) => {
+      toast(error.message || 'Could not open this notification.');
+      // The reply was typed outside the window, so say there that it did not go through.
+      if (reply) notifyDesktop('Your reply was not sent', error.message || 'Open DROPs and try again.', sessionId);
+    });
   });
   await api.notificationReady();
 
@@ -684,9 +692,6 @@ async function init() {
     }
   }
   const eff = $('#effortSel');
-  if (eff && !eff.options.length) {
-    for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; eff.appendChild(o); }
-  }
   if (eff) eff.value = currentView()?.data.effort || S.settings.effort || 'high';
   setMode(currentView()?.data.mode || S.settings.mode || 'ask');
   syncPills();
