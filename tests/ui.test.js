@@ -1144,7 +1144,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       assert.ok(layout.gap >= 0 && layout.gap <= 8, JSON.stringify(layout));
     }
     assert.ok(Math.abs(composerAlignment[0].inset - composerAlignment[1].inset) < 1);
-    const signatureDrop = win.locator('.thread:not([hidden]) .working .water-drop');
+    const signatureDrop = win.locator('.thread:not([hidden]) .working .ring-flow');
     await signatureDrop.waitFor();
     await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor({ state: 'hidden' });
     assert.deepEqual(await signatureDrop.evaluate((el) => {
@@ -1153,14 +1153,13 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       try {
         return ['dark', 'light'].map((theme) => {
           root.dataset.theme = theme;
-          const body = getComputedStyle(el.querySelector('.drop-body'));
-          const ripple = getComputedStyle(el.querySelector('.drop-ripple'));
-          return [body.fill, ripple.stroke, body.animationName, ripple.animationName];
+          const styles = ['.rf-neck', '.rf-a', '.rf-ring > i'].map((q) => getComputedStyle(el.querySelector(q)));
+          return [styles[0].backgroundColor, ...styles.map((s) => s.animationName)];
         });
       } finally { root.dataset.theme = original; }
     }), [
-      ['rgb(245, 245, 247)', 'rgb(245, 245, 247)', 'dropFall', 'dropRipple'],
-      ['rgb(29, 29, 31)', 'rgb(29, 29, 31)', 'dropFall', 'dropRipple'],
+      ['rgb(245, 245, 247)', 'rf-neck', 'rf-a', 'rf-fill'],
+      ['rgb(29, 29, 31)', 'rf-neck', 'rf-a', 'rf-fill'],
     ]);
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.

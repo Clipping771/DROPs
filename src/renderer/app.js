@@ -760,7 +760,7 @@ function initChatScroll() {
   observer.observe($('#threads'));
 }
 const countWords = (s) => { const t = (s || '').trim(); return t ? (t.match(/\S+/g) || []).length : 0; };
-// A single falling water drop that lands in a small ripple (kept for chat working indicator).
+// A single falling water drop that lands in a small ripple (status bar and the floating activity pill).
 function waterOrbSVG(size = 22) {
   return `<span class="water-drop" style="width:${size}px;height:${size}px" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse class="drop-ripple" cx="12" cy="20.5" rx="6" ry="1.6"/><path class="drop-body" d="M12 3.5C12 3.5 7.5 9.4 7.5 12.6a4.5 4.5 0 0 0 9 0C16.5 9.4 12 3.5 12 3.5Z"/></svg></span>`;
 }
@@ -769,14 +769,21 @@ function waveGridSVG(size = 16) {
   const s = Math.max(9, Math.round(size * 0.68));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
+// Seven rings on the working line. Neighbours fill up, flow together like water and part again, pair by pair, while
+// the whole group turns slowly. Plain elements moved with transforms, so the page itself does no work per frame.
+function ringFlow() {
+  const ring = (cls) => `<i class="rf-ring ${cls}"><i></i></i>`;
+  const pair = (n) => `<i class="rf-pair rf-pair${n}"><i class="rf-span"><i class="rf-neck"></i></i>${ring('rf-a')}${ring('rf-b')}</i>`;
+  return `<span class="ring-flow" aria-hidden="true">${pair(1)}${pair(2)}${pair(3)}${ring('rf-one')}</span>`;
+}
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
-    // The drop, plus one quiet line: what it is doing · how long · tokens written this turn.
+    // The rings, plus one quiet line: what it is doing · how long · tokens written this turn.
     if (!v.working) {
       v.working = h('div', 'working');
       v.working.setAttribute('role', 'status');
-      v.working.innerHTML = waterOrbSVG(22) + '<span class="wl-label"></span><span class="wl-meta"></span>';
+      v.working.innerHTML = ringFlow() + '<span class="wl-label"></span><span class="wl-meta"></span>';
     }
     if (!v.started) v.started = Date.now();
     v.workLabel = label;
