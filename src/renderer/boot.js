@@ -670,7 +670,11 @@ async function init() {
       }
       // The user pressed Reply in the OS notification. Send to that chat without touching its draft.
       await doSend(view, reply, [], 'queue');
-    }).catch((error) => toast(error.message || 'Could not open this notification.'));
+    }).catch((error) => {
+      toast(error.message || 'Could not open this notification.');
+      // The reply was typed outside the window, so say there that it did not go through.
+      if (reply) notifyDesktop('Your reply was not sent', error.message || 'Open DROPs and try again.', sessionId);
+    });
   });
   await api.notificationReady();
 

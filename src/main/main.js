@@ -504,6 +504,9 @@ function createWindow({ reveal = false } = {}) {
   setTimeout(revealWindow, 1200).unref?.();
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
+  // Looking at DROPs answers its notifications; and an open card must not keep the app alive after its window.
+  win.on('focus', () => { toasts?.clear(); if (process.platform === 'win32') win.flashFrame(false); });
+  win.on('closed', () => toasts?.clear());
   win.on('close', (e) => {
     if (quitting || !keepInBackground()) return;
     e.preventDefault();
@@ -665,18 +668,44 @@ function openNotificationSessions() {
   }
 }
 
+let toasts = null;
+function desktopToasts() {
+  return toasts ||= require('./toast-window').createToasts({
+    BrowserWindow, ipcMain, screen, getOwner: () => win,
+    isDark: () => { const t = store.getSettings().theme || 'dark'; return t === 'dark' || (t !== 'light' && nativeTheme.shouldUseDarkColors); },
+  });
+}
+
 /** Desktop notifications are shown only while the DROPs window is in the background. */
 function notify(title, body, { sessionId = null, silent = false, replyable = false } = {}) {
   try {
     const settings = store.getSettings();
-    if (settings.notifyApproval === false || !Notification.isSupported()) return;
+    if (settings.notifyApproval === false) return;
     if (win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return;
     const clean = (value, limit) => require('./shell').redact(String(value)).text.replace(/\s+/g, ' ').trim().slice(0, limit);
     const hasReply = !!sessionId && replyable;
+    const replyPlaceholder = settings.uiLanguage === 'bn' ? 'DROPs-কে উত্তর দিন' : 'Reply to DROPs';
+    const go = (reply = '') => {
+      if (sessionId) notificationActivations.push({ sessionId, reply });
+      // A reply is sent without pulling the user away from what they are doing.
+      if (!reply || !win || win.isDestroyed()) showWindow();
+      openNotificationSessions();
+    };
+    if (process.platform === 'win32') {
+      if (!silent) shell.beep();
+      desktopToasts().show({
+        title: clean(title || 'DROPs', 100), body: clean(body || '', 240), stay: !silent, placeholder: replyPlaceholder,
+        onOpen: () => go(), ...(hasReply ? { onReply: go } : {}),
+      });
+      // Cards leave no history in Windows, so the taskbar button stays lit until DROPs is opened.
+      if (win && !win.isDestroyed() && win.isVisible()) win.flashFrame(true);
+      return;
+    }
+    if (!Notification.isSupported()) return;
     const n = new Notification({
       title: clean(title || 'DROPs', 100), body: clean(body || '', 240), silent,
       icon: resolveAssetPath('icon.png'),
-      hasReply, ...(hasReply ? { replyPlaceholder: settings.uiLanguage === 'bn' ? 'DROPs-কে উত্তর দিন' : 'Reply to DROPs' } : {}),
+      hasReply, ...(hasReply ? { replyPlaceholder } : {}),
     });
     const release = () => activeNotifications.delete(n);
     let activated = false;
@@ -684,9 +713,7 @@ function notify(title, body, { sessionId = null, silent = false, replyable = fal
       if (activated) return;
       activated = true;
       release();
-      if (sessionId) notificationActivations.push({ sessionId, reply });
-      showWindow();
-      openNotificationSessions();
+      go(reply);
     };
     n.once('close', release);
     n.once('failed', release);

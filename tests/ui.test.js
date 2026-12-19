@@ -66,6 +66,8 @@ before(async () => {
   await win.waitForSelector('#hero', { state: 'visible', timeout: 30000 });
   // Boot is done when the home screen and the Overview panel have their content.
   await win.waitForFunction(() => /DROPs/.test(document.querySelector('#hero')?.textContent || '') && (document.querySelector('#planBody')?.textContent || '').length > 20, null, { timeout: 30000 });
+  // Test turns end while the window is in the background: no notifications on the screen of whoever runs this.
+  await win.evaluate(() => window.drops.setSettings({ notifyApproval: false }));
   // With no API key, first run stays on the calm welcome screen with a clear "Connect a model" action.
   const autoOpened = await win.locator('.settings-page').isVisible().catch(() => false);
   assert.equal(autoOpened, false, 'first run should not auto-open full settings page');
@@ -1984,7 +1986,79 @@ test('the permission picker stays above its trigger and overlays a newly arrived
   }
 });
 
-test('desktop notifications open the originating session and send its quick reply once', async () => {
+test('on Windows DROPs shows its own notification card: it opens the chat, sends one reply, and never takes focus', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'card-project-'));
+  const sessionId = await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: true });
+    await setProject(cwd);
+    await newSession();
+    const id = currentView().id;
+    await newSession();
+    const original = doSend;
+    window.testCardSends = [];
+    doSend = async (view, text, images, action) => { window.testCardSends.push({ sessionId: view.id, text, action }); };
+    window.restoreCardSend = () => { doSend = original; };
+    return id;
+  }, project);
+  const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('toast.html')).isVisible());
+  const hide = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('toast.html')).hide());
+  const cardPage = async () => {
+    for (let i = 0; i < 100; i++) {
+      const page = app.windows().find((p) => p.url().includes('toast.html'));
+      if (page) { await page.locator('.card').first().waitFor(); return page; }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('No notification card appeared');
+  };
+  const cardGone = async () => {
+    for (let i = 0; i < 100 && app.windows().some((p) => p.url().includes('toast.html')); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(app.windows().some((p) => p.url().includes('toast.html')), false, 'the window is gone with its last card');
+  };
+  try {
+    await hide();
+    await win.evaluate((id) => notifyDesktop('Fix <b>header</b>', 'It wraps on phones now.', id, true, true), sessionId);
+    let page = await cardPage();
+    assert.equal(await page.locator('.title').textContent(), 'Fix <b>header</b>', 'text, never HTML');
+    assert.equal(await page.locator('.body').textContent(), 'It wraps on phones now.');
+    const state = await app.evaluate(({ BrowserWindow, screen }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('toast.html'));
+      const area = screen.getDisplayMatching(w.getBounds()).workArea, b = w.getBounds();
+      return { focused: w.isFocused(), inside: b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height };
+    });
+    assert.deepEqual(state, { focused: false, inside: true });
+    assert.equal(await page.evaluate(() => typeof window.drops), 'undefined', 'the card cannot reach the app');
+    const field = page.getByRole('textbox', { name: 'Reply to DROPs' });
+    assert.equal(await page.getByRole('button', { name: 'Send' }).isDisabled(), true);
+    await field.fill('  Run the tests.  ');
+    await field.press('Enter');
+    await page.getByText('Sent', { exact: true }).waitFor();
+    await win.waitForFunction(() => window.testCardSends.length === 1);
+    assert.deepEqual(await win.evaluate(() => window.testCardSends), [{ sessionId, text: 'Run the tests.', action: 'queue' }]);
+    assert.equal(await visible(), false, 'a reply does not pull DROPs to the front');
+    await cardGone();
+
+    // A question has no reply field; a click opens its chat. Only the newest three are kept.
+    await win.evaluate(async (id) => { await newSession(); for (let i = 1; i <= 4; i++) await notifyDesktop(`Note ${i}`, 'x', id, true); }, sessionId);
+    page = await cardPage();
+    await page.getByText('Note 4').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 3);
+    assert.deepEqual(await page.locator('.title').allTextContents(), ['Note 2', 'Note 3', 'Note 4']);
+    assert.equal(await page.locator('.reply:visible').count(), 0);
+    await page.getByText('Note 4').click();
+    await win.waitForFunction((id) => currentView()?.id === id, sessionId, { timeout: 5000 });
+    assert.equal(await visible(), true);
+  } finally {
+    await win.evaluate(() => { window.restoreCardSend?.(); return window.drops.setSettings({ notifyApproval: false }); });
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('toast.html')); w.show(); w.focus(); });
+  }
+  await cardGone();
+});
+
+test('desktop notifications open the originating session and send its quick reply once', {
+  skip: process.platform === 'win32' && 'Windows uses the card tested above',
+}, async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'notification-project-'));
   const sessionId = await win.evaluate(async (cwd) => {
     await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: true });
@@ -2051,7 +2125,7 @@ test('desktop notifications open the originating session and send its quick repl
       { sessionId, text: 'Run the remaining checks.', images: [], action: 'queue', draft: 'Unsent draft' },
     ]);
   } finally {
-    await win.evaluate(() => window.restoreNotificationSend?.());
+    await win.evaluate(() => { window.restoreNotificationSend?.(); return window.drops.setSettings({ notifyApproval: false }); });
     await app.evaluate(({ BrowserWindow }) => {
       globalThis.restoreTestNotification?.();
       BrowserWindow.getAllWindows()[0].show();
