@@ -242,7 +242,7 @@ function evictIdleAgents(keepId) {
     if (id === keepId || pendingEvictions.has(a) || !canEvictAgent(id, a)) continue;
     const access = lastAgentAccess.get(a);
     pendingEvictions.add(a);
-    Promise.resolve().then(() => a.save(true)).then((saved) => {
+    Promise.resolve().then(() => a.save(true, { touch: false })).then((saved) => {
       if (saved === false || agents.get(id) !== a || agents.size <= MAX_LOADED || lastAgentAccess.get(a) !== access || a.saveTimer || !canEvictAgent(id, a)) return;
       saveReleasedAllow(id, a.alwaysAllow);
       agents.delete(id);

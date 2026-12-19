@@ -3501,6 +3501,9 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
   assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), true, 'ok tool card collapses');
   assert.equal(await errCard.evaluate((el) => el.classList.contains('collapsed')), false, 'error tool card stays expanded');
 
+  // The cards are inside the turn's folded steps: open those first.
+  assert.equal(await okCard.isVisible(), false);
+  await okCard.evaluate((el) => el.closest('.step-group')._g.open(true));
   await okCard.locator('.tool-verb').click();
   assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), false, 'clicking summary expands tool card');
   await okCard.locator('.tool-verb').click();

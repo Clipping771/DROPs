@@ -352,11 +352,12 @@ class AgentSession {
     try { lessons.add(text, 'auto', context); } catch { /* lessons are best-effort */ }
   }
   settings() { return this.deps.getSettings(); }
-  save(now = false) {
+  /** `touch: false` writes without making the chat look newly used (closing it is not using it). */
+  save(now = false, { touch = true } = {}) {
     if (this.disposed) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    this.data.updated = Date.now();
+    if (touch) this.data.updated = Date.now();
     if (now) return this.deps.save(this.data);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -2423,7 +2424,7 @@ class AgentSession {
   dispose({ save = true } = {}) {
     if (this.disposed) return Promise.resolve(); // idempotent: a second call must not close another session's shared preview
     if (save) {
-      try { this.save(true); } catch { /* ignore */ }
+      try { this.save(true, { touch: false }); } catch { /* ignore */ }
     }
     this.disposed = true;
     liveSessions.delete(this);
