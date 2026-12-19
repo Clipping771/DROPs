@@ -184,6 +184,60 @@ test('shell: killTree terminates a spawned process given either a ChildProcess o
   }
 });
 
+test('quitting waits until the processes it stops have ended', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-quit-'));
+  const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  let server = 0;
+  try {
+    // A command that starts a server, as `npm run dev` does.
+    fs.writeFileSync(path.join(base, 'server.js'), "require('fs').writeFileSync('pid.txt', String(process.pid)); setTimeout(() => {}, 20000);");
+    const child = await shell.spawnShell('node server.js', { cwd: base });
+    child.stdout.resume(); child.stderr.resume();
+    for (let i = 0; i < 200 && !server; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      try { server = Number(fs.readFileSync(path.join(base, 'pid.txt'), 'utf8')); } catch { /* not started yet */ }
+    }
+    assert.ok(server && isAlive(server));
+    // On Windows DROPs ends the tree itself and has taskkill only as a fallback. Out of reach here, taskkill cannot
+    // hide that the first way is broken.
+    const PATH = process.env.PATH;
+    if (process.platform === 'win32') process.env.PATH = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+    try { shell.killTree(child); await shell.killsSettled(); } finally { process.env.PATH = PATH; }
+    for (let i = 0; i < 20 && process.platform !== 'win32' && isAlive(server); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(isAlive(server), false);
+    const quit = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').match(/function gracefulShutdown[\s\S]*?\r?\n}\r?\n/)[0];
+    assert.match(quit, /allSettled\(tasks\)\.then\(\(\) => require\('\.\/shell'\)\.killsSettled\(\)\)/);
+  } finally {
+    if (server && isAlive(server)) process.kill(server, 'SIGKILL');
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test('shell: a command stopped while it is still starting leaves nothing running', { timeout: 60000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-stop-'));
+  const script = path.join(base, 'late.js');
+  // Whatever outlives the stop writes a file later. npm starts its script through two more processes, and on Windows
+  // one born while the stop is under way used to escape it.
+  fs.writeFileSync(script, "setTimeout(() => require('fs').writeFileSync(process.argv[2], 'alive'), 9000); setTimeout(() => {}, 10000);");
+  const delays = [150, 250, 350, 450];
+  try {
+    const started = Date.now();
+    const results = await Promise.all(delays.map(async (delay) => {
+      const dir = path.join(base, String(delay));
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node ../late.js alive.txt' } }));
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), delay);
+      return shell.run('npm run test', { cwd: dir, signal: stop.signal, timeoutMs: 30000 });
+    }));
+    assert.deepEqual(results.map((r) => r.killed), delays.map(() => 'aborted'));
+    await new Promise((r) => setTimeout(r, Math.max(0, started + 13000 - Date.now())));
+    assert.deepEqual(delays.filter((delay) => fs.existsSync(path.join(base, String(delay), 'alive.txt'))), [], 'stopped at these moments, the command ran on');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
 // ---- shell: .NET deletion methods and dynamic & $var invocation must be flagged ----
 test('shell: catches .NET IO::Delete, pipeline .Delete(), and dynamic & $var invocation without flagging safe commands', () => {
   for (const cmd of [
