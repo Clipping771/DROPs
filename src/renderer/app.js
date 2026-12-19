@@ -57,6 +57,12 @@ const timeAgo = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? 'jus
 const S = { info: null, settings: null, theme: 'dark', lens: 'default', project: null, sessions: [], current: null, views: new Map(), git: null, attachments: [] };
 const INTERRUPTED = '[Request interrupted by user]';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
+// Notes DROPs writes to the model travel as user messages. Older chats hold a few without the [DROPs…] mark.
+const INTERNAL_NOTE = /^(?:\[DROPs|\[Untrusted hook output|Plan graph error: |Your previous tool call had malformed JSON|<mentioned_)/;
+/** The texts of a saved user message that the user really wrote: their prompt (always the first) and mid-run messages. */
+function ownTexts(texts, turnStart, toolResult) {
+  return texts.filter((t, i) => t.text.startsWith('[User steering] ') || (!toolResult && i === 0 && (turnStart || !INTERNAL_NOTE.test(t.text))));
+}
 const DROPS_NOTES = { plan: 'DROPs gave the agent the requirement checklist', 'evidence check': 'Evidence check: some requirements still need proof', 'completion guard': 'Completion guard: the task list still has open items', 'completion audit': 'Completion audit: a reviewer found missing work' };
 const SUMMARY_PREFIX = '[Context summary of the earlier conversation';
 const CONTEXT_MAX = 1_000_000; // fallback when a model's own window is unknown
@@ -392,6 +398,8 @@ function renderMd(el, text, final, project = S.project, skipReconcile = false) {
   if (!final) return;
   renderedMarkdown.set(el, text || '');
   if (final) groupMarkdownImages(el, project);
+  // What DROPs adds to an answer ("not checked: …") reads as a quiet side note, not as part of the answer.
+  for (const q of el.querySelectorAll('blockquote')) if (/^\s*DROPs:/.test(q.textContent)) q.classList.add('drops-note');
   el.querySelectorAll('a').forEach((a) => {
     const imageFile = a.dataset.projectImage;
     if (imageFile) {
@@ -480,6 +488,12 @@ function makeAssistantGroup(v, working = false) {
   place(v, row);
   return body;
 }
+/** Moves answers DROPs sent back out of the way: the next answer replaces them. They stay readable in the step list. */
+function supersedeAnswers(group, answers) {
+  if (!group || !answers.length) return;
+  for (const el of answers) el.classList.replace('chat-answer', 'superseded-answer');
+  stepsHost(group).append(...answers);
+}
 function friendlyErrorSummary(raw) {
   const s = String(raw || '').trim();
   const code = s.match(/\b(5\d{2}|429|401|403|404)\b/)?.[1];
@@ -487,7 +501,7 @@ function friendlyErrorSummary(raw) {
   if (code === '401' || code === '403') return `Authentication failed (${code}). Check your API key in Settings.`;
   if (code && code.startsWith('5')) return `The model service had a problem (${code}). Retried automatically.`;
   if (/timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i.test(s)) return 'The connection timed out. Please try again.';
-  return 'Something went wrong while running this step.';
+  return s.split('\n')[0].slice(0, 220) || 'Something went wrong while running this step.';
 }
 function emptyResponseEl(v, prompt) {
   const box = h('div', 'empty-resp');
@@ -988,7 +1002,7 @@ function openChatDetails(tab) {
   else $('#inspTabs [aria-selected="true"]')?.focus();
 }
 
-function turnEvidenceChips(v, { changes = 0, browser = false, steps = [], turnIndex = null } = {}) {
+function turnEvidenceChips(v, { changes = 0 } = {}) {
   const row = h('div', 'done-chips-row');
   row.setAttribute('aria-label', 'Turn results');
   if (changes) row.appendChild(changedFilesButton(v, changes));
@@ -1005,17 +1019,6 @@ function turnEvidenceChips(v, { changes = 0, browser = false, steps = [], turnIn
       card.collapse(false);
       if (chatScrollView === v) setChatFollow(v, false);
       card.el.scrollIntoView({ block: 'nearest' });
-    };
-    row.appendChild(button);
-  }
-  if (browser) row.appendChild(h('span', 'done-chip', 'Browser preview available'));
-  if (steps.length) {
-    const button = h('button', 'done-chip done-changes quiet-activity-link', 'Activity');
-    button.type = 'button';
-    button.setAttribute('aria-controls', 'activityBody');
-    button.onclick = () => {
-      v.selectedActivityTurn = turnIndex < v.activityTurnIndex && v.activityTurns.has(turnIndex) ? turnIndex : null;
-      openChatDetails('activity');
     };
     row.appendChild(button);
   }
@@ -1204,15 +1207,17 @@ function renderHistory(v) {
     let group = null;
     let prompt, turnIndex;
     let responseParts = [];
+    let answers = []; // answer elements of the latest assistant message
     let sources = [];
     const footer = () => {
       if (responseParts.length && !(v.busy && turnIndex === d.turns.length - 1)) {
         const turn = d.turns[turnIndex];
         const count = Object.keys(turn?.files || {}).length;
-        turnEvidenceChips(v, { changes: count, steps: turn?.steps || [], turnIndex });
-        place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources));
+        turnEvidenceChips(v, { changes: count });
+        place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
       }
       responseParts = [];
+      answers = [];
       sources = [];
     };
     msgs.forEach((m, mi) => {
@@ -1228,12 +1233,14 @@ function renderHistory(v) {
         const shots = blocks.filter((b) => b.type === 'image' && b._toolImage);
         if (shots.length && v.lastCard) v.lastCard.setImages(shots);
         if (m._summary) { group = null; return; }
-        for (const t of texts) {
-          if (t.text.startsWith('[DROPs verification guard]') || t.text.startsWith('[DROPs web contract guard]')) continue;
-          if (t.text.startsWith('[DROPs report]') || t.text.startsWith('[DROPs] The turn stopped early.')) continue;
-          // Internal notes DROPs added for the agent are hidden from the chat thread.
-          const note = /^\[DROPs (plan|evidence check|completion guard|completion audit)\]/.exec(t.text);
-          if (note) continue;
+        const own = ownTexts(texts, live && turnAt.has(start + mi), toolResult);
+        // Only a note from DROPs: the answer before it was sent back, so a later one replaces it.
+        if (texts.length && !own.length && !toolResult && !texts[0].text.startsWith('[DROPs] The turn stopped early.')) {
+          supersedeAnswers(group, answers);
+          responseParts.length = Math.max(0, responseParts.length - answers.length);
+          answers = [];
+        }
+        for (const t of own) {
           const steer = t.text.startsWith('[User steering] ');
           if (!steer) {
             footer();
@@ -1251,6 +1258,7 @@ function renderHistory(v) {
         return;
       }
       const content = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : [];
+      answers = [];
       const lastActivity = content.findLastIndex((b) => isActivityBlock(b.type, b.name));
       const lastServerTool = content.findLastIndex((b) => b.type === 'server_tool_use');
       for (const [index, b] of content.entries()) {
@@ -1259,18 +1267,20 @@ function renderHistory(v) {
           group = null;
           continue;
         }
-        if (!group) group = makeAssistantGroup(v, false);
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
-          if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', 'Stopped by an error: ' + b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
+          if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
+        }
+        if (!group) group = makeAssistantGroup(v, false);
+        if (b.type === 'text') {
           if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v, prompt)); continue; }
           if (!b.text.trim()) continue;
           const activity = index < lastActivity || index < lastServerTool;
           const md = h('div', activity ? 'md step-note' : 'md chat-answer');
           renderMd(md, b.text, true, d.projectDir);
           (activity ? stepsHost(group) : group).appendChild(md);
-          if (!activity) responseParts.push(b.text);
+          if (!activity) { responseParts.push(b.text); answers.push(md); }
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;

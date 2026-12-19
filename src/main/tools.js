@@ -287,7 +287,7 @@ const TOOL_DEFS = [
             properties: {
               id: { type: 'string', description: 'Stable task ID when using dependencies' },
               dependsOn: { type: 'array', items: { type: 'string' } },
-              acceptance: { type: 'string', description: 'A concrete check or observation that proves completion' },
+              acceptance: { type: 'string', description: 'A shell command that proves completion (for example: npm run build), or one sentence saying what must be true' },
               blocker: { type: 'string' },
               content: { type: 'string', description: 'Short, scannable task title (5-12 words, max ~80 chars; avoid long comma-separated lists)' },
               status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'blocked'] },

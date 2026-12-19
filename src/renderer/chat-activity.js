@@ -705,26 +705,21 @@ function onEvent(ev) {
       if (cur) { renderVerificationStatus(v); Panels.renderToolActivity(); Panels.renderProblemEvidence(); }
       break;
     }
+    case 'answer-superseded':
+      supersedeAnswers(v.group, [...v.blocks.values()].filter((b) => b.type === 'text' && b.el?.classList.contains('chat-answer')).map((b) => b.el));
+      break;
     case 'verify-scorecard': {
+      // Only what needs a look: a clean result is not news. The full result is in Details.
       const card = h('div', 'verify-pill');
-      const rt = h('button', `verify-pill-item ${ev.redTeamFindings ? 'warn' : 'ok'}`, `Security Check: ${ev.redTeamScore ?? 100}/100`);
-      rt.type = 'button'; rt.title = 'Inspect problems & security checks';
-      rt.onclick = () => Panels.switchTab?.('problems');
-      const ct = h('button', `verify-pill-item ${ev.contractViolations ? 'warn' : 'ok'}`, ev.contractViolations ? `Contracts: ${ev.contractViolations} issue(s)` : 'Contracts: Clean');
-      ct.type = 'button'; ct.title = 'Inspect problems & contracts';
-      ct.onclick = () => Panels.switchTab?.('problems');
-      const tm = h('button', 'verify-pill-item', `Saved ${ev.changedCount || 0} file(s)`);
-      tm.type = 'button'; tm.title = 'View changed files';
-      tm.onclick = () => Panels.switchTab?.('changes');
-      card.append(rt, ct, tm);
-      if (ev.criticModel || ev.criticMode === 'unavailable' || ev.gateVerdict === 'unavailable') {
-        const isUnavail = !ev.criticModel || ev.criticMode === 'unavailable' || ev.gateVerdict === 'unavailable';
-        const label = isUnavail
-          ? 'Independent check unavailable'
-          : (ev.criticMode === 'same-family' ? `Checked by ${ev.criticModel} (same-family)` : `Checked by ${ev.criticModel}`);
-        const gk = h('span', `verify-pill-item ${isUnavail ? 'warn' : 'ok'}`, label);
-        card.append(gk);
-      }
+      const warn = (text) => {
+        const b = h('button', 'verify-pill-item warn', text);
+        b.type = 'button'; b.title = 'Open Problems'; b.onclick = () => Panels.switchTab?.('problems');
+        card.append(b);
+      };
+      if (ev.redTeamFindings) warn(`Security check: ${ev.redTeamFindings} issue${ev.redTeamFindings === 1 ? '' : 's'}`);
+      if (ev.contractViolations) warn(`Contracts: ${ev.contractViolations} issue${ev.contractViolations === 1 ? '' : 's'}`);
+      if (ev.criticMode === 'unavailable' || ev.gateVerdict === 'unavailable') card.append(h('span', 'verify-pill-item warn', 'Independent check unavailable'));
+      if (!card.childElementCount) break;
       place(v, card);
       autoScroll(v);
       break;
@@ -755,7 +750,16 @@ function onEvent(ev) {
     case 'notice': {
       if (ev.planBlocked) break;
       const msg = String(ev.message || '');
-      if (/^(Verification guard|Completion guard|Evidence check|Completion audit|Cross-file guard|Web contract guard|UI check|Loop guard|Debugging|Milestone checkpoint|Milestone commit):|^The same check failed twice:|^A tool call arrived malformed|^Output limit reached|^Context compaction failed/i.test(msg)) break;
+      // DROPs sending the agent back to work is its own business; a short wait shows on the working line.
+      if (ev.internal) break;
+      if (ev.transient) { if (v.busy) setWorking(v, true, msg.replace(/[.…]+$/, '')); break; }
+      if (ev.label) {
+        const note = h('div', 'md chat-answer');
+        if (v.el.querySelector('.md.is-streaming:not(.inline-reply .md)')) note.classList.add('turn-tail-pending');
+        renderMd(note, ev.label, true, v.data.projectDir);
+        (v.group || makeAssistantGroup(v)).appendChild(note);
+        break;
+      }
       const key = /(?:switching to|falling back to)\s+\S+/i.test(msg)
         ? 'switch-notice'
         : `notice:${msg.replace(/\d+/g, '#')}`;
@@ -954,16 +958,13 @@ function onEvent(ev) {
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
         if (!ev.aborted) turnEvidenceChips(v, {
           changes: v.turnChangedPaths?.size || 0,
-          browser: !!v.browserFrame?.data && !v.browserFrame.errorPage,
-          steps: v.activity,
-          turnIndex: lastTurn,
         });
         if (ev.aborted && v.turnChangedPaths?.size) {
           const review = h('button', 'btn-review-solid', 'Review changes');
           review.onclick = () => openSessionChanges(v);
           f.appendChild(review);
         }
-        place(v, responseFooter(v, lastTurn, responseParts, f, v.turnSources));
+        place(v, responseFooter(v, lastTurn, responseParts, f, v.turnSources, v.activity));
         if (cur) announceChat(ev.aborted ? 'Task stopped.' : v.lastError ? 'The response ended with an error.' : 'DROPs responded.');
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
@@ -1008,13 +1009,15 @@ function announceChat(message) {
 function turnFooterMetrics(metrics) {
   const footer = h('div', 'turn-footer');
   if (!metrics) return footer;
-  if (metrics.seconds > 0) footer.appendChild(h('span', 'tf-pill', `${metrics.seconds}s`));
-  if (!metrics.costUnknown || metrics.cost) footer.appendChild(h('span', 'tf-pill', fmtCost(metrics.cost)));
-  if (Number.isFinite(metrics.context)) footer.appendChild(h('span', 'tf-pill', `${fmtTok(metrics.context)} context`));
+  footer.appendChild(h('span', 'tf-metrics', [
+    metrics.seconds > 0 && `${metrics.seconds}s`,
+    (!metrics.costUnknown || metrics.cost) && fmtCost(metrics.cost),
+    Number.isFinite(metrics.context) && `${fmtTok(metrics.context)} context`,
+  ].filter(Boolean).join(' · ')));
   return footer;
 }
 
-function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), sources = []) {
+function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), sources = [], steps = []) {
   const links = h('ul', 'chat-source-links');
   const seen = new Set();
   for (const source of sources) {
@@ -1036,29 +1039,46 @@ function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), s
   if (parts.length) {
     const copy = h('button', 'btn ghost sm');
     copy.type = 'button'; copy.title = 'Copy response';
-    copy.innerHTML = icon('copy', 'xs') + 'Copy';
+    copy.setAttribute('aria-label', 'Copy response');
+    copy.innerHTML = icon('copy', 'xs');
     copy.onclick = async () => {
       try { await navigator.clipboard.writeText(parts.join('\n\n')); }
       catch { toast('Could not copy this response.'); return; }
       copy.innerHTML = icon('check', 'xs') + 'Copied';
-      setTimeout(() => { copy.innerHTML = icon('copy', 'xs') + 'Copy'; }, 1400);
+      setTimeout(() => { copy.innerHTML = icon('copy', 'xs'); }, 1400);
     };
     footer.appendChild(copy);
   }
   if (turnIndex >= 0) {
-    const retry = h('button', 'btn ghost sm', 'Retry');
-    retry.type = 'button';
+    const retry = h('button', 'btn ghost sm');
+    retry.type = 'button'; retry.innerHTML = icon('refresh', 'xs');
+    retry.setAttribute('aria-label', 'Retry');
     retry.title = 'Send this prompt and its attachments again as a new turn';
     retry.onclick = () => retryTurn(v, turnIndex);
-    const undo = h('button', 'btn ghost sm', 'Undo to checkpoint');
-    undo.type = 'button'; undo.onclick = () => rewind(v, turnIndex);
+    const undo = h('button', 'btn ghost sm');
+    undo.type = 'button'; undo.innerHTML = icon('undo', 'xs');
+    undo.title = 'Undo to checkpoint'; undo.setAttribute('aria-label', 'Undo to checkpoint');
+    undo.onclick = () => rewind(v, turnIndex);
     footer.append(retry, undo);
   }
   const fork = h('button', 'btn ghost sm');
-  fork.type = 'button'; fork.innerHTML = icon('branch', 'xs') + 'Fork';
+  fork.type = 'button'; fork.innerHTML = icon('branch', 'xs');
+  fork.setAttribute('aria-label', 'Fork');
   fork.title = 'Start a new session with this conversation';
   fork.onclick = () => forkSession(v);
   footer.appendChild(fork);
+  if (steps?.length) {
+    const activity = h('button', 'btn ghost sm quiet-activity-link');
+    activity.type = 'button'; activity.innerHTML = icon('list', 'xs');
+    activity.title = 'See every step of this turn';
+    activity.setAttribute('aria-label', 'Activity');
+    activity.setAttribute('aria-controls', 'activityBody');
+    activity.onclick = () => {
+      v.selectedActivityTurn = turnIndex < v.activityTurnIndex && v.activityTurns.has(turnIndex) ? turnIndex : null;
+      openChatDetails('activity');
+    };
+    footer.appendChild(activity);
+  }
   return footer;
 }
 
@@ -1106,7 +1126,8 @@ function renderTaskCard(v) {
   const actionable = todos.some((t) => t.status === 'pending' || t.status === 'in_progress');
   const allDone = done === todos.length;
   const pct = todos.length ? Math.round((done / todos.length) * 100) : 0;
-  if (!v.busy && allDone && !v.taskCard) return;
+  // The finished list has done its job: the answer says what was done.
+  if (!v.busy && allDone) { v.taskCard?.remove(); v.taskCard = null; return; }
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
   const collapsed = !!v._taskCardCollapsed;
   const previousFollowUps = new Set([...v.taskCard.querySelectorAll('[data-follow-up]')].map((row) => row.dataset.followUp));

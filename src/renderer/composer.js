@@ -451,13 +451,13 @@ async function doSend(v, text, images, action = 'inline') {
     tag?.setAttribute('role', 'status');
   }
   if (!isRunning) u.classList.add('pending');
-  // Say once per session how DROPs works with a small local model: it keeps it to a plan and checks its work, and
+  // Say once per model how DROPs works with a small local model: it keeps it to a plan and checks its work, and
   // the reply says plainly what was not done or checked. (DROPs exists to make small models do good work, so it
   // does not tell the user to switch to a bigger one.)
   const pickedModel = v.id === S.current ? $('#modelSel').value : v.data.model;
   const mi = S.info?.models.find((x) => x.id === pickedModel);
-  if (!isRunning && !v.smallWarned && mi?.params && mi.params < 14 && !mi.cloud) {
-    v.smallWarned = true;
+  if (!isRunning && !localStorage.getItem(`smallModelNote:${mi?.id}`) && mi?.params && mi.params < 14 && !mi.cloud) {
+    localStorage.setItem(`smallModelNote:${mi.id}`, '1');
     place(v, noticeEl('info', `${mi.label.split(' — ')[0]} is a small local model. DROPs keeps it to a plan, checks each change, and says plainly in the reply what was not done or not checked. Big jobs go best as a few smaller asks.`));
   }
   autoScroll(v);

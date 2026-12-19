@@ -6742,6 +6742,31 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   font-size: 12px;
   border-radius: var(--r-pill);
 }
+/* The end of an answer stays quiet: small icons, and the numbers only when the pointer is there. */
+.turn-footer { gap: 2px; padding-top: 0; }
+.turn-footer .btn.sm { height: 28px; min-width: 28px; padding: 0 7px; color: var(--text-3); justify-content: center; }
+.turn-footer .btn.sm:hover { color: var(--text); }
+.turn-footer .tf-metrics { order: 9; margin-left: 8px; opacity: 0; transition: opacity var(--dur-ui) var(--ease); font-variant-numeric: tabular-nums; }
+.turn-footer:hover .tf-metrics,
+.turn-footer:focus-within .tf-metrics { opacity: 1; }
+.superseded-answer { opacity: .7; }
+/* A status line is one quiet line of text under the message, in both themes: no box, not centred. */
+.notice {
+  align-self: flex-start;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 2px 0 !important;
+}
+.md blockquote.drops-note {
+  margin: 4px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line-2);
+  border-radius: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.md blockquote.drops-note :is(p, ul, li) { margin-block: 2px; font-size: inherit; }
 .btn-review-solid {
   display: inline-flex;
   align-items: center;
@@ -7656,7 +7681,6 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 13px;
   line-height: 1.55;
 }
-.notice,
 .working {
   background: var(--fill-1) !important;
   border: 1px solid var(--hairline) !important;
@@ -8008,9 +8032,6 @@ body:not(.is-home) #body.browser-wide .chat {
   color: #ffffff !important;
 }
 [data-theme="light"] .notice {
-  background: transparent !important;
-  border: 0 !important;
-  padding: 2px 0 !important;
   color: #6e6e73 !important;
 }
 [data-theme="light"] .wrapup {
@@ -8822,63 +8843,16 @@ body:not(.is-home) #body.browser-wide .chat {
   border: 1px solid var(--hairline);
   background: rgba(255, 255, 255, 0.025);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  padding: 11px 14px;
+  padding: 6px 8px 6px 14px;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+  align-items: center;
+  gap: 4px;
 }
 [data-theme="light"] .ghost-predict-card {
   background: rgba(15, 23, 42, 0.025);
   box-shadow: none;
 }
-.gp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.gp-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-2);
-}
-.gp-conf {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-3);
-  background: var(--fill-1);
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  padding: 1px 7px;
-  margin-right: auto;
-}
-.gp-acts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.gp-acts .gp-accept {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 999px;
-  padding: 4px 11px;
-  background: var(--text);
-  color: var(--bg);
-  border-color: transparent;
-  font-weight: 500;
-}
-.gp-acts .gp-accept:hover {
-  opacity: 0.9;
-}
-.gp-task {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text);
-}
+.gp-task { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); }
 
 .bg-notify-stack {
   position: fixed;

@@ -422,7 +422,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.equal(await activityNote.count(), 1);
     await activityNote.waitFor({ state: 'visible' });
     await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]//div[contains(concat(" ",normalize-space(@class)," ")," tool ")]').waitFor({ state: 'hidden' });
-    await win.locator('#threads .done-chips-row').getByRole('button', { name: 'Activity', exact: true }).click();
+    await win.locator('#threads .turn-footer').getByRole('button', { name: 'Activity', exact: true }).click();
     await win.locator('#activityBody').getByText(/hello\.txt/).waitFor();
     await win.keyboard.press('Escape');
     await win.locator('#inspector').waitFor({ state: 'hidden' });
@@ -1619,9 +1619,10 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await win.getByText('I addressed the hover report in the current task.').waitFor();
-    await win.locator('.thread:not([hidden]) .tci-row.completed').getByText(followUpTitle, { exact: true }).waitFor();
+    await win.waitForFunction((title) => currentView()?.data.todos.some((t) => t.content === title && t.status === 'completed'), followUpTitle);
     await win.getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
+    await win.locator('.thread:not([hidden]) .task-card-inline').waitFor({ state: 'detached' });
     await win.evaluate(async (id) => {
       S.views.get(id).el.remove();
       S.views.delete(id);
@@ -3224,8 +3225,8 @@ test('Phase A layout stability: bars above the composer never resize the thread,
   assert.equal(streamed.bare, 0, 'no unwrapped table is left beside it');
 });
 
-test('status strip says what went wrong in plain words, never "true", and keeps cost neutral', async () => {
-  const project = fs.mkdtempSync(path.join(tmp, 'qs-'));
+test('an error is said once, in the chat with its reason; the strip above the composer is only for approvals', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'quiet-strip-'));
   await win.evaluate(async (dir) => {
     await window.drops.setSettings({ recentProjects: [dir] });
     await setProject(dir);
@@ -3236,25 +3237,89 @@ test('status strip says what went wrong in plain words, never "true", and keeps 
     Panels.renderStatus();
   }, project);
   const strip = win.locator('#quietStatusStrip');
-  await strip.waitFor({ state: 'visible' });
-  assert.equal(await strip.getAttribute('data-state'), 'problem');
-  const text = await strip.textContent();
-  assert.match(text, /Stopped after 250 steps \(limit in Settings\)\./, 'the first line of the error is shown');
-  assert.doesNotMatch(text, /true|stack line/, 'no raw flag or stack text');
-  const look = await strip.evaluate((el) => {
-    // The theme's error colour, resolved the same way the browser resolves the strip's colours.
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--err, #ef4444)';
-    document.body.appendChild(probe);
-    const err = getComputedStyle(probe).color;
-    probe.remove();
-    return { err, border: getComputedStyle(el).borderTopColor, text: getComputedStyle(el).color, cost: getComputedStyle(el.querySelector('.qs-cost')).color };
+  assert.equal(await strip.isVisible(), false, 'no second copy of the error, no running cost');
+  assert.equal(await win.locator('.thread:not([hidden]) .err-summary').textContent(), 'Stopped after 250 steps (limit in Settings).');
+  await win.evaluate(() => { const v = currentView(); v.waiting.add('x'); Panels.renderStatus(); });
+  assert.match(await strip.textContent(), /Approval needed \(1\)/);
+  await win.evaluate(() => { const v = currentView(); v.waiting.clear(); v.lastError = false; v.data.usage.cost = 0; Panels.renderStatus(); });
+  assert.equal(await strip.isVisible(), false);
+});
+
+test('a reopened chat shows only what the user and the agent said, not the notes DROPs writes to the model', async () => {
+  const shown = await win.evaluate(() => {
+    const say = (role, ...texts) => ({ role, content: texts.map((text) => ({ type: 'text', text })) });
+    const data = { id: 'clean-chat', title: 'Clean', projectDir: S.project, changes: {}, usage: {}, toolMeta: {}, archive: [], todos: [],
+      turns: [{ msgIndex: 0 }, { msgIndex: 5 }, { msgIndex: 8 }],
+      messages: [
+        say('user', 'fix the sum', '[DROPs bug report] Inspect every path.', '<mentioned_git>\nclean\n</mentioned_git>'),
+        say('user', '[DROPs planner] Plan paused at “Setup”.'),
+        say('assistant', 'Fixed, first try.'),
+        say('user', '[DROPs verification guard] You have not run a test.'),
+        say('assistant', 'Fixed and tested.\n\n> **DROPs:** not done or not checked:\n> - the page'),
+        say('user', 'continue', '[DROPs continuation] Resume this exact work.'),
+        say('user', 'Plan graph error: cycle'),
+        say('assistant', '[DROPs] Stopped by an error: out of credits'),
+        say('user', '[DROPs planner] is what I keep seeing, why?'),
+        say('assistant', 'That was a private note.'),
+      ] };
+    const v = makeView(data);
+    v.el.hidden = false;
+    const out = {
+      bubbles: [...v.el.querySelectorAll('.msg-user .bubble')].map((x) => x.textContent),
+      answers: [...v.el.querySelectorAll('.chat-answer')].map((x) => x.textContent.trim().split('\n')[0]),
+      sentBack: [...v.el.querySelectorAll('.superseded-answer')].map((x) => [x.textContent.trim(), x.getClientRects().length > 0]),
+      notices: [...v.el.querySelectorAll('.notice')].map((x) => x.textContent.trim()),
+      emptyGroups: [...v.el.querySelectorAll('.assistant')].filter((x) => !x.childElementCount).length,
+      noteMarked: !!v.el.querySelector('blockquote.drops-note'),
+    };
+    S.views.delete(data.id); v.el.remove();
+    return out;
   });
-  assert.notEqual(look.cost, look.err, 'cost text is not painted as an error');
-  assert.notEqual(look.text, look.err, 'the strip text is not painted red');
-  assert.notEqual(look.border, look.err, 'the whole strip is not outlined in red');
-  // A session restored from disk only knows that the reply failed: it still reads as words.
-  await win.evaluate(() => { const v = currentView(); v.lastError = true; Panels.renderStatus(); });
-  assert.match(await strip.textContent(), /The last reply ended with an error/);
-  await win.evaluate(() => { const v = currentView(); v.lastError = false; v.data.usage.cost = 0; Panels.renderStatus(); });
+  assert.deepEqual(shown, {
+    bubbles: ['fix the sum', 'continue', '[DROPs planner] is what I keep seeing, why?'],
+    answers: ['Fixed and tested.', 'That was a private note.'],
+    sentBack: [['Fixed, first try.', false]],
+    notices: ['out of credits'],
+    emptyGroups: 0,
+    noteMarked: true,
+  });
+});
+
+test('during a turn the chat shows the answer, not how DROPs checked it', async () => {
+  const shown = await win.evaluate(async () => {
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    const answer = (text) => { ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text }); ev('block-stop', { index: 0 }); };
+    v.data.messages.push({ role: 'user', content: 'fix it' });
+    v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    if (!v.el.getClientRects().length) return { text: 'the chat is not on screen' };
+    ev('turn-start', { turnIndex: 0, title: 'Quiet' });
+    ev('status', { busy: true });
+    ev('todos', { todos: [{ id: 'a', content: 'Fix it', status: 'completed' }] });
+    answer('Done, first try.');
+    ev('notice', { internal: true, message: 'Bug-fix guard: sending the agent back.' });
+    ev('answer-superseded');
+    ev('notice', { transient: true, message: 'fake: rate limit reached; waiting 5s…' });
+    const waiting = v.working.textContent;
+    answer('Done and tested.');
+    ev('notice', { label: '> **DROPs:** not done or not checked:\n> - the page', message: 'The reply stands' });
+    ev('verify-scorecard', { redTeamScore: 100, redTeamFindings: 0, contractViolations: 0, changedCount: 1 });
+    ev('status', { busy: false });
+    ev('done');
+    ev('predict-ready', { prediction: { id: 'p', task: 'Add a test', confidence: 0.81 } });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const text = v.el.innerText;
+    const clean = !v.el.querySelector('.verify-pill');
+    ev('verify-scorecard', { redTeamFindings: 2, contractViolations: 1 });
+    return { text, waiting, clean, problems: v.el.querySelector('.verify-pill')?.textContent };
+  });
+  assert.match(shown.waiting, /rate limit reached; waiting 5s/, 'a short wait shows on the working line');
+  assert.match(shown.text, /Done and tested\./);
+  assert.match(shown.text, /not done or not checked/, 'what was not checked is still said');
+  assert.match(shown.text, /Add a test/);
+  assert.doesNotMatch(shown.text, /first try|guard|rate limit|The reply stands|Plan completed|81%|Security/);
+  assert.equal(shown.clean, true, 'a clean check is not news');
+  assert.match(shown.problems, /Security check: 2 issues.*Contracts: 1 issue/, 'a problem is');
 });

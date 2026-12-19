@@ -112,7 +112,7 @@ async function maybeAutoCompact(session, { turn, opts, signal, run, compactAt })
   } catch (e) {
     if (signal.aborted) throw e;
     run.retryCompactionAt = Date.now() + 30_000;
-    if (!controller.signal.aborted) session.emit('notice', { message: `Context compaction failed (${e.message}); continuing with the full context.` });
+    if (!controller.signal.aborted) session.emit('notice', { internal: true, message: `Context compaction failed (${e.message}); continuing with the full context.` });
   } finally {
     session.autoCompaction = null;
   }
