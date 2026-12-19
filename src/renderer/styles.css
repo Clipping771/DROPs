@@ -7518,11 +7518,12 @@ body:not(.is-home) #body.browser-wide .chat {
   padding: 0;
 }
 .steps-body > .step-note p { margin: 8px 0; }
-[data-chat-activity="inspector"] .step-group:not(.open, .waiting):not(:has(.step-note:not(:empty))) {
+[data-chat-activity="inspector"] .step-group.live:not(.open, .waiting):not(:has(.step-note:not(:empty))),
+[data-chat-activity="inspector"] .step-group.no-steps:not(.open, .waiting) {
   display: none;
 }
-[data-chat-activity="inspector"] .step-group:not(.open, .waiting) > .steps-head,
-[data-chat-activity="inspector"] .step-group:not(.open, .waiting) > .steps-body > :not(.step-note),
+[data-chat-activity="inspector"] .step-group.live:not(.open, .waiting) > .steps-head,
+[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes):not(.open, .waiting) > .steps-body > :not(.step-note),
 [data-chat-activity="inspector"] .agent-turn-orb,
 [data-chat-activity="inspector"] .msg-user .steer-history {
   display: none;
@@ -7530,7 +7531,15 @@ body:not(.is-home) #body.browser-wide .chat {
 .working { max-width: 100%; min-width: 0; }
 .working .wl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working .wl-meta { flex: none; white-space: nowrap; }
-[data-chat-activity="inspector"] .step-group:not(.open, .waiting):has(.step-note:not(:empty)) > .steps-body {
+[data-chat-activity="inspector"] .step-group:not(.waiting) > .steps-head > :is(.steps-sum, .steps-now, .steps-diff, .steps-err),
+[data-chat-activity="inspector"] .step-group.waiting > .steps-head > :is(.steps-count, .steps-bad),
+[data-chat-activity="inspector"] .step-group:not(.waiting) > .steps-head > .steps-st:not(.running),
+[data-chat-activity="inline"] .steps-head > :is(.steps-count, .steps-bad),
+.steps-head > .steps-bad:empty {
+  display: none;
+}
+[data-chat-activity="inspector"] .step-group.open > .steps-body > .step-note { font-size: 13px; color: var(--text-2); }
+[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes):not(.open, .waiting):has(.step-note:not(:empty)) > .steps-body {
   display: block;
   margin: 0 !important;
   padding: 0 !important;

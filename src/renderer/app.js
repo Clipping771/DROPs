@@ -483,7 +483,7 @@ function makeAssistantGroup(v, working = false) {
     v.latestOrb = window.DROPsUI.DropletOrb({ size: 'mini', state: working ? 'working' : 'idle' });
     orbWrap.appendChild(v.latestOrb);
   }
-  const body = h('div', 'assistant agent-turn-body');
+  const body = h('div', 'assistant agent-turn-body' + (working ? ' is-turn-live' : ''));
   row.append(orbWrap, body);
   place(v, row);
   return body;
@@ -1207,10 +1207,16 @@ function renderHistory(v) {
     let group = null;
     let prompt, turnIndex;
     let responseParts = [];
+    let turnGroups = [];
     let answers = []; // answer elements of the latest assistant message
     let sources = [];
     const footer = () => {
-      if (responseParts.length && !(v.busy && turnIndex === d.turns.length - 1)) {
+      const running = v.busy && turnIndex === d.turns.length - 1;
+      const steps = turnGroups.flatMap((el) => [...el.querySelectorAll(':scope > .step-group')]);
+      if (running) for (const el of steps) el.classList.add('live');
+      else settleSteps(steps, responseParts.length > 0);
+      turnGroups = [];
+      if (responseParts.length && !running) {
         const turn = d.turns[turnIndex];
         const count = Object.keys(turn?.files || {}).length;
         turnEvidenceChips(v, { changes: count });
@@ -1272,7 +1278,7 @@ function renderHistory(v) {
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
           if (b.text.startsWith(STOPPED_BY_ERROR)) { place(v, noticeEl('alert', b.text.slice(STOPPED_BY_ERROR.length).trim())); continue; }
         }
-        if (!group) group = makeAssistantGroup(v, false);
+        if (!group) turnGroups.push(group = makeAssistantGroup(v, false));
         if (b.type === 'text') {
           if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v, prompt)); continue; }
           if (!b.text.trim()) continue;

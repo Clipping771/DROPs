@@ -5,7 +5,8 @@ const responseStyle = `# Response format
 - If permission policy blocks an action, state what was blocked and never suggest workarounds.
 - For diagnoses/reviews, cite \`path:line\` evidence and note uncertainties.
 - For changes, report only observed results and checks that actually ran.
-- Use concise headings/bullets/tables when helpful; skip repetitive play-by-play and generic sign-offs.`;
+- For a small job or a short question, write 1-3 plain sentences without headings. Do not list the steps you took: the user can open them. Always say what failed, was not done or was not checked.
+- For bigger answers, use concise headings/bullets/tables when helpful; skip repetitive play-by-play and generic sign-offs.`;
 
 const liveToolLabels = {
   read_file: ['Reading a project file.', 'প্রজেক্টের একটি ফাইল পড়ছি।'],

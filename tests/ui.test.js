@@ -422,7 +422,11 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     const activityNote = win.locator('#threads .step-note').filter({ hasText: 'read the file first' });
     assert.equal(await win.getAttribute('html', 'data-chat-activity'), 'inspector');
     assert.equal(await activityNote.count(), 1);
+    await activityNote.waitFor({ state: 'hidden' });
+    const stepsLine = win.locator('#threads .steps-head').filter({ hasText: '1 step' });
+    await stepsLine.click();
     await activityNote.waitFor({ state: 'visible' });
+    await stepsLine.click();
     await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]//div[contains(concat(" ",normalize-space(@class)," ")," tool ")]').waitFor({ state: 'hidden' });
     await win.locator('#threads .turn-footer').getByRole('button', { name: 'Activity', exact: true }).click();
     await win.locator('#activityBody').getByText(/hello\.txt/).waitFor();
@@ -447,7 +451,8 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     }, sid);
     await formatted.getByRole('heading', { name: 'Details' }).waitFor();
     assert.equal(await activityNote.count(), 1);
-    await activityNote.waitFor({ state: 'visible' });
+    await activityNote.waitFor({ state: 'hidden' }); // folded, as before it was reopened
+    await stepsLine.waitFor({ state: 'visible' });
     assert.equal(await win.textContent('#sessionTitle'), 'What is in hello.txt?');
     assert.match(await win.textContent('#sessionList .row.session.on .tt'), /What is in hello\.txt\?/);
     const title = await win.evaluate(async () => (await window.drops.loadSession(S.current)).title);
@@ -510,7 +515,66 @@ test('a web tool and its final answer can share a model response without hiding 
   await win.evaluate(() => renderHistory(currentView()));
   await final.waitFor();
   assert.equal(await narration.count(), 1);
-  await narration.waitFor({ state: 'visible' });
+  await narration.waitFor({ state: 'hidden' }); // the turn is over: the remark is folded above the answer
+});
+
+test('steps and remarks fold into one line when a turn ends, the same after a reload, and stay when there is no answer', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'fold-'));
+  await win.evaluate(async (project) => {
+    await window.drops.setSettings({ recentProjects: [project] });
+    await setProject(project);
+    await newSession();
+    await setMode('yolo');
+    const v = currentView();
+    window.foldTurn = (prompt, remark, answer, failed) => {
+      const event = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+      const text = (index, value) => { event('block-start', { blockType: 'text', index }); event('text-delta', { index, text: value }); event('block-stop', { index }); };
+      const id = `fold-${v.data.messages.length}`;
+      v.data.turns.push({ msgIndex: v.data.messages.length, files: {} });
+      v.data.messages.push({ role: 'user', content: prompt });
+      showCurrent();
+      v.busy = true;
+      event('turn-start', { turnIndex: v.data.turns.length - 1 });
+      event('iteration-start');
+      text(0, remark);
+      event('block-start', { blockType: 'tool_use', id, name: 'read_file', index: 1 });
+      event('tool-start', { id, name: 'read_file', input: { path: 'a.js' } });
+      event('tool-end', { id, ok: !failed, output: failed ? 'ENOENT' : 'ok' });
+      v.data.toolMeta[id] = { status: failed ? 'error' : 'done', input: { path: 'a.js' } };
+      v.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: remark }, { type: 'tool_use', id, name: 'read_file', input: { path: 'a.js' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] });
+      if (answer) {
+        event('iteration-start');
+        text(0, answer);
+        v.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: answer }] });
+      }
+    };
+    window.foldEnd = () => onEvent({ sessionId: v.id, type: 'done', aborted: false, quiet: false });
+  }, project);
+  const thread = win.locator('.thread:not([hidden])');
+  const remark = (text) => thread.locator('.step-note').getByText(text, { exact: true });
+  await win.evaluate(() => window.foldTurn('Fix it', 'I will look first.', 'The bug is fixed.', false));
+  await remark('I will look first.').waitFor({ state: 'visible' });
+  assert.equal(await thread.locator('.steps-head:visible').count(), 0, 'while it runs there is no line yet');
+  await win.evaluate(() => window.foldEnd());
+  await remark('I will look first.').waitFor({ state: 'hidden' });
+  assert.equal((await thread.locator('.steps-head:visible').innerText()).trim(), '1 step');
+
+  await win.evaluate(() => { window.foldTurn('And this', 'Reading the other file.', '', true); window.foldEnd(); });
+  const check = async () => {
+    assert.deepEqual((await thread.locator('.steps-head:visible').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim()), ['1 step', '1 step 1 failed'], 'a failure is never hidden');
+    assert.equal(await remark('I will look first.').isVisible(), false);
+    await remark('Reading the other file.').waitFor({ state: 'visible' }); // without an answer the remark is all the user got
+  };
+  await win.waitForFunction(() => document.querySelector('.thread:not([hidden]) .keep-notes .steps-bad')?.textContent === '1 failed');
+  await check();
+  await win.evaluate(() => renderHistory(currentView()));
+  await win.waitForFunction(() => document.querySelector('.thread:not([hidden]) .keep-notes .steps-bad')?.textContent === '1 failed');
+  await check();
+  const line = thread.locator('.steps-head:visible').first();
+  await line.click();
+  await remark('I will look first.').waitFor({ state: 'visible' });
+  assert.equal(await line.getAttribute('aria-expanded'), 'true');
 });
 
 test('the palette opens Dream Mode, which shows the brief state and runs a cycle on demand', async () => {
