@@ -1970,6 +1970,77 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   }
 });
 
+test('Enter during a run: work joins the plan and says where it stands, a complaint is handed over, "ha" answers, "thamo" stops', async () => {
+  const http = require('node:http');
+  let release; let held = new Promise((r) => { release = r; });
+  const seen = [];
+  const complaint = 'eto file ashe keno screen vore fele';
+  const srv = http.createServer((req, res) => {
+    let body = ''; req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fake:latest', details: { parameter_size: '4B' } }] }));
+      if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
+      if (req.url !== '/api/chat') return res.end('{}');
+      const parsed = JSON.parse(body || '{}');
+      const all = JSON.stringify(parsed.messages || []);
+      const send = (message) => res.end(JSON.stringify({ message: { role: 'assistant', ...message }, done: true }) + '\n');
+      if (all.includes('answering a mid-run user question')) return send({ content: '[[CHANGE]]' });
+      seen.push(all);
+      const answered = (parsed.messages || []).some((m) => m.role === 'tool');
+      if (all.includes('Ask me first') && !answered) return send({ tool_calls: [{ function: { name: 'ask_user', arguments: { question: 'Use dark colors?' } } }] });
+      const ids = [...new Set(all.match(/follow-up-[a-f0-9-]{6,}/g) || [])];
+      if (ids.length && !answered) {
+        return setTimeout(() => send({ tool_calls: [{ function: { name: 'todo_write', arguments: { todos: ids.map((id) => ({ id, content: `Handle ${id}`, status: 'completed' })) } } }] }), 700);
+      }
+      held.then(() => send({ content: 'All handled.' }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const proj = path.join(tmp, 'proj-enter'); fs.mkdirSync(proj, { recursive: true });
+  const say = async (text) => { await win.fill('#input', text); await win.keyboard.press('Enter'); };
+  const idle = () => win.waitForFunction(() => !currentView()?.busy, null, { timeout: 20000 });
+  const stateOf = (text) => win.locator('.thread:not([hidden]) .msg-user').filter({ hasText: text }).locator('.follow-up-state');
+  try {
+    await win.evaluate(async ({ url, projDir }) => {
+      await window.drops.setSettings({ ollamaUrl: url, ollamaEnabled: true, defaultModel: 'ollama:fake:latest', recentProjects: [projDir], autoVerify: false, completionAudit: false });
+      S.settings.sendKey = 'enter';
+      await setProject(projDir); await reloadModels(); await newSession(); setMode('ask');
+      document.querySelector('#modelSel').value = 'ollama:fake:latest'; syncPills();
+    }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
+    await say('Build the chess page');
+    await win.waitForFunction(() => currentView()?.busy);
+
+    await say('dark mode chai');
+    await win.locator('.thread:not([hidden]) .tci-t').getByText('Dark mode chai', { exact: true }).waitFor();
+    await stateOf('dark mode chai').getByText('Next, after the current step').waitFor();
+    // The model says this "question" is a request: nothing of its marker shows, and the message joins the plan.
+    await say(complaint);
+    await stateOf(complaint).getByText('Next, after the current step').waitFor();
+    assert.equal(await win.locator('.thread:not([hidden]) .inline-reply').count(), 0);
+    assert.doesNotMatch(await win.locator('#threads').innerText(), /CHANGE/);
+
+    release();
+    await stateOf(complaint).getByText('Working on this now').waitFor();
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    await idle();
+    assert.deepEqual(await Promise.all([stateOf('dark mode chai').textContent(), stateOf(complaint).textContent()]), ['Done', 'Done']);
+    assert.ok(seen.some((b) => b.includes('[User steering] dark mode chai') && b.includes(`[User steering] ${complaint}`)));
+
+    await win.evaluate(async () => { await newSession(); setMode('ask'); await doSend(currentView(), 'Ask me first', []); });
+    await win.locator('#approvalDock').getByText('Use dark colors?').waitFor();
+    await say('ha');
+    await idle();
+    assert.ok(seen.some((b) => b.includes('Ask me first') && /"role":"tool"[^}]*\bha\b/.test(b)), 'the typed "ha" answered the question');
+
+    held = new Promise((r) => { release = r; });
+    await win.evaluate(async () => { await newSession(); await doSend(currentView(), 'Long work', []); });
+    await win.waitForFunction(() => currentView()?.busy);
+    await say('thamo');
+    await idle();
+  } finally { release(); srv.close(); }
+});
+
 test('permission picker exposes four permission profiles and preserves legacy sessions', async () => {
   await win.evaluate(() => setMode('review'));
   const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';

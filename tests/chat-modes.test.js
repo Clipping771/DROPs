@@ -20,6 +20,22 @@ test('mid-run chat distinguishes a question, a bug report, and explicitly deferr
   assert.equal(midRunAction('কাজ শেষ হলে আবার টেস্ট চালাও'), 'queue');
 });
 
+// Real messages. Half of the first list used to get a polite answer and no change.
+test('a message sent during a run is work unless it is a question or small talk', () => {
+  const work = ['make ui better', 'button ta boro koro', 'oita bodlao', 'board ta majhkhane ano', 'make it smart', 'dark mode chai',
+    'sound lagbe', 'eta valo lagche na', 'ei icon e chap dile menu ashe nah', 'login kaj kore na', 'font choto', 'no, use blue',
+    'not that one, the left one', 'and tests too', 'hover e shada dekhay', 'menu ta remove kor', 'emon chai', 'na oita na',
+    'wait, do the login first', 'leave the header alone', 'nice but make it bigger', 'ডার্ক মোড যোগ করো', 'cancel button ta boro koro'];
+  for (const text of work) assert.equal(midRunAction(text), 'steer', text);
+  const talk = ['kotodur holo?', 'ki korcho ekhon', 'what are you doing?', 'koto baki', 'tests pass koreche?', 'kon file e kaj korcho',
+    'eta ki safe', 'why did you pick vite', 'কত বাকি?', 'thanks vai', 'ok', 'valo hoyeche', 'wait', 'green rakhcos ken'];
+  for (const text of talk) assert.equal(midRunAction(text), 'inline', text);
+  for (const text of ['stop', 'thamo', 'vai thamo', 'থামো', 'Stop now!']) assert.equal(midRunAction(text), 'stop', text);
+  assert.equal(midRunAction('stop the music'), 'steer');
+  assert.equal(followUpTitle('make ui better', 'en'), 'Make ui better', 'the plan shows the user\'s words, not "Apply the latest feedback"');
+  assert.ok(followUpTitle(`board ${'boro '.repeat(30)}`, 'en').length <= 61);
+});
+
 test('rewriting a plan preserves a user follow-up until its own ID is updated', () => {
   const tracked = { id: 'follow-up-123', content: 'Fix hover contrast', status: 'pending' };
   const todo = { content: 'Verify layout', status: 'pending' };
