@@ -143,7 +143,20 @@ function setColorScheme(mode) {
 
 const available = () => !!pwLoad();
 
-async function launch() {
+// A headless browser draws WebGL on the CPU unless told otherwise: an open 3D page took 7 to 10 cores at 11 frames a
+// second, and 0.2 cores at 60 on the graphics card.
+const graphicsArgs = (platform = process.platform) => (platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []);
+
+let graphicsWork = true; // until a launch on this PC shows otherwise
+
+/** On a PC without a usable card these options leave no WebGL at all, so a 3D page would stay empty: look first. */
+async function draws3d(browser) {
+  const page = await browser.newPage();
+  try { return await page.evaluate(() => !!document.createElement('canvas').getContext('webgl')); } finally { await page.close(); }
+}
+
+async function launch(graphics = graphicsWork ? graphicsArgs() : []) {
+  /** @type {{ executablePath?: string, channel?: string }[]} */
   const tries = [{}];
   if (process.platform === 'linux' && fs.existsSync('/usr/bin/chromium')) {
     tries.push({ executablePath: '/usr/bin/chromium' });
@@ -151,6 +164,15 @@ async function launch() {
   tries.push({ channel: 'msedge' }, { channel: 'chrome' });
   let last;
   for (const t of tries) {
+    if (graphics.length) {
+      let browser = null;
+      try {
+        browser = await pwLoad().chromium.launch({ headless: true, ...t, args: graphics });
+        if (await draws3d(browser)) return browser;
+        graphicsWork = false;
+      } catch { /* the plain start below says what is wrong */ }
+      await browser?.close().catch(() => {});
+    }
     try { return await pwLoad().chromium.launch({ headless: true, ...t }); } catch (e) { last = e; }
   }
   throw new Error(`No browser could be started (${String(last?.message || last).split('\n')[0]}). Install Chrome or Edge, or run \`npx playwright install chromium\`.`);
@@ -826,4 +848,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync };
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync };
