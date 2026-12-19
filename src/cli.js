@@ -312,7 +312,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
         mcp?.closeAll(),
         require('./main/shell').destroyAllSandboxes(),
         require('./main/store').flushIndex(),
-      ]),
+      ]).then(() => require('./main/shell').killsSettled()),
       new Promise((r) => { const t = setTimeout(r, 3000); t.unref?.(); }),
     ]);
   }
@@ -349,6 +349,7 @@ async function verifyFromCli(o, signalController) {
   } finally {
     clearTimeout(timer);
     await sandbox?.destroy().catch(() => {});
+    await require('./main/shell').killsSettled(); // a stopped check must not outlive this process
   }
   if (o.jsonl) console.log(JSON.stringify({ type: 'verification', ...result, ts: Date.now() }));
   else if (o.json) console.log(JSON.stringify(result, null, 2));

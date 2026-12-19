@@ -198,11 +198,14 @@ test('quitting waits until the processes it stops have ended', { timeout: 30000 
       try { server = Number(fs.readFileSync(path.join(base, 'pid.txt'), 'utf8')); } catch { /* not started yet */ }
     }
     assert.ok(server && isAlive(server));
-    shell.killTree(child);
-    await shell.killsSettled();
+    // On Windows DROPs ends the tree itself and has taskkill only as a fallback. Out of reach here, taskkill cannot
+    // hide that the first way is broken.
+    const PATH = process.env.PATH;
+    if (process.platform === 'win32') process.env.PATH = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+    try { shell.killTree(child); await shell.killsSettled(); } finally { process.env.PATH = PATH; }
     for (let i = 0; i < 20 && process.platform !== 'win32' && isAlive(server); i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(isAlive(server), false);
-    const quit = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').match(/function gracefulShutdown[\s\S]*?\n}\n/)[0];
+    const quit = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').match(/function gracefulShutdown[\s\S]*?\r?\n}\r?\n/)[0];
     assert.match(quit, /allSettled\(tasks\)\.then\(\(\) => require\('\.\/shell'\)\.killsSettled\(\)\)/);
   } finally {
     if (server && isAlive(server)) process.kill(server, 'SIGKILL');

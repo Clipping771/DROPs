@@ -215,46 +215,74 @@ function killPosixTree(pid) {
   try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
 }
 
-// taskkill lists the tree first and ends it afterwards. A process born in between (npm, when a command is stopped
-// right after it starts) is not on the list, loses its parent and ran on unseen until it was done by itself.
-// Returns the PIDs of such orphans: parent among `ended` and gone, born after the stop began. The time keeps a PID
-// that Windows has used before from pointing at somebody else's process.
-function findOrphans(ended, since) {
-  return new Promise((resolve) => {
-    const query = `$all = Get-CimInstance Win32_Process; $alive = @{}; foreach ($p in $all) { $alive[[int]$p.ProcessId] = 1 }; `
-      + `$since = [DateTimeOffset]::FromUnixTimeMilliseconds(${since}).LocalDateTime; `
-      + `foreach ($p in $all) { $parent = [int]$p.ParentProcessId; if ((${ended.join(',')}) -contains $parent -and -not $alive[$parent] -and $p.CreationDate -ge $since) { $p.ProcessId } }`;
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 10000 }, (err, out) =>
-      resolve(err ? [] : String(out).split(/\s+/).map(Number).filter((pid) => pid > 4 && pid !== process.pid)));
-  });
-}
+// Ends a tree on Windows. taskkill lists the tree once and ends it half a second later; a process born in between (npm,
+// when a command is stopped right after it starts) lost its parent and ran on unseen. Here every process is suspended
+// as soon as it is listed, so it can start nothing more, until a new list shows nothing new. Then all of them end.
+// A child is younger than its parent: that keeps a process ID that Windows has used before from pointing at somebody
+// else's program.
+const END_TREE = String.raw`
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class DropsTree {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Entry { public int size, usage, pid; public IntPtr heap; public int module, threads, parent, priority, flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string exe; }
+  [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(int flags, int pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr list, ref Entry e);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr list, ref Entry e);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr p, out long born, out long ended, out long kernel, out long user);
+  [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr p, int code);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr p);
+  class Found { public long Born; public IntPtr Handle; }
+  static Found Open(int pid) {
+    IntPtr h = OpenProcess(0x1801, false, pid); long born, ended, kernel, user; // suspend, end, read the times
+    if (h == IntPtr.Zero) return null;
+    if (!GetProcessTimes(h, out born, out ended, out kernel, out user) || ended != 0) { CloseHandle(h); return null; }
+    return new Found { Born = born, Handle = h };
+  }
+  // Returns an object: Windows PowerShell 5.1 fails on an int here ("not compatible with the result type 'System.Object'").
+  public static object End(int root, int self) {
+    var tree = new Dictionary<int, Found>();
+    // The first process may be gone already: then only what was born about now can be its child.
+    tree[root] = Open(root) ?? new Found { Born = DateTime.UtcNow.AddSeconds(-5).ToFileTimeUtc() };
+    if (tree[root].Handle != IntPtr.Zero) NtSuspendProcess(tree[root].Handle);
+    for (bool grew = true; grew;) {
+      grew = false;
+      var e = new Entry(); e.size = Marshal.SizeOf(typeof(Entry));
+      IntPtr list = CreateToolhelp32Snapshot(2, 0);
+      for (bool more = Process32FirstW(list, ref e); more; more = Process32NextW(list, ref e)) {
+        if (tree.ContainsKey(e.pid) || !tree.ContainsKey(e.parent) || e.pid == self || e.pid <= 4) continue;
+        Found child = Open(e.pid);
+        if (child == null) continue;
+        if (child.Born < tree[e.parent].Born) { CloseHandle(child.Handle); continue; }
+        NtSuspendProcess(child.Handle); tree[e.pid] = child; grew = true;
+      }
+      CloseHandle(list);
+    }
+    int failed = 0;
+    foreach (Found f in tree.Values) if (f.Handle != IntPtr.Zero) { if (!TerminateProcess(f.Handle, 1)) failed++; CloseHandle(f.Handle); }
+    return failed;
+  }
+}`;
 
 const activeKills = new Set();
-/** Resolves when every stop under way is done. Windows ends taskkill together with DROPs, so quitting waits for it. */
+/** Resolves when every stop under way is done. Windows ends the helper together with DROPs, so quitting waits for it. */
 async function killsSettled() {
   while (activeKills.size) await Promise.allSettled([...activeKills]);
 }
 
-/** @param {() => boolean} finished whether nothing can be left, so the slower search is not needed */
-function killWindowsTree(pid, onFail, finished = () => false, rounds = 3) {
-  const since = Date.now();
-  let listed = '';
-  const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  killer.stdout.on('data', (d) => { listed += d; });
-  const work = (async () => {
-    const code = await new Promise((resolve) => { killer.on('error', () => resolve(1)); killer.on('close', resolve); });
-    if (code) onFail();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    if (rounds > 1 && !finished()) {
-      // The text is in the language of Windows; the numbers are the ended processes and their parents.
-      const ended = [...new Set([pid, ...(listed.match(/\d+/g) || []).map(Number)])].filter((id) => id > 4 && id !== process.pid);
-      for (const orphan of await findOrphans(ended, since)) killWindowsTree(orphan, () => {}, undefined, rounds - 1);
-    }
-  })().catch(() => {}).finally(() => activeKills.delete(work));
+function killWindowsTree(pid, onFail) {
+  const script = `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition @'\n${END_TREE}\n'@\n$left = [DropsTree]::End(${Number(pid)}, $PID)\nexit [int]$left`;
+  const work = new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 20000 }, (failed) => {
+        if (!failed) { resolve(undefined); return; }
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (err) => { if (err) onFail(); resolve(undefined); });
+      });
+  }).finally(() => activeKills.delete(work));
   activeKills.add(work);
 }
 
-// Ends a process and everything it started. On Windows taskkill finds the children through the parent, so a caller
+// Ends a process and everything it started. On Windows the children are found through the parent, so a caller
 // must not also kill the parent: it would be gone first, and its children (npm test, a dev server) would run on.
 function killTree(child) {
   const pid = typeof child === 'number' ? child : child?.pid;
@@ -262,10 +290,7 @@ function killTree(child) {
   const killParent = () => { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } };
   try {
     if (!IS_WIN) { killPosixTree(pid); return; }
-    // 'close' means that nobody holds the output of the command any more, so no part of it is left.
-    let closed = false;
-    if (child?.stdout) child.once?.('close', () => { closed = true; });
-    killWindowsTree(pid, killParent, () => closed);
+    killWindowsTree(pid, killParent);
   } catch { killParent(); }
 }
 
@@ -311,8 +336,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
     const onAbort = () => {
       killed = 'aborted';
       killTree(child);
-      // 'close' comes as soon as the tree is gone: about half a second with taskkill, two or three when a process
-      // slipped through it and has to be found. Do not wait forever for it.
+      // 'close' comes as soon as the tree is gone: about a second on Windows, more on a busy PC. Do not wait forever for it.
       abortTimer = setTimeout(() => done(-1), IS_WIN ? 6000 : 250);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
