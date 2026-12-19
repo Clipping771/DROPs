@@ -2036,6 +2036,15 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
     held = new Promise((r) => { release = r; });
     await win.evaluate(async () => { await newSession(); await doSend(currentView(), 'Long work', []); });
     await win.waitForFunction(() => currentView()?.busy);
+    // A typed "ha" is not a click on the card: the command stays unanswered and the word goes back to the box.
+    await win.evaluate(() => showPermission(currentView(), { toolId: 'typed-yes', reqId: 'typed-yes:perm', name: 'shell', kind: 'shell', summary: 'npm install' }));
+    const before = await win.locator('.thread:not([hidden]) .msg-user').count();
+    await say('ha');
+    await win.getByText('To approve, press the button on the card').waitFor();
+    assert.equal(await win.inputValue('#input'), 'ha');
+    assert.equal(await win.locator('#approvalDock .perm').count(), 1);
+    assert.equal(await win.locator('.thread:not([hidden]) .msg-user').count(), before);
+    await win.evaluate(() => removePendingPrompt(currentView(), 'typed-yes'));
     await say('thamo');
     await idle();
   } finally { release(); srv.close(); }
