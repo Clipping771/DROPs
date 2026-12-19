@@ -1983,6 +1983,40 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   }
 });
 
+test('the result offers one next move and lists the requirements on a click', async () => {
+  const project = path.join(tmp, 'proj-result-next'); fs.mkdirSync(project, { recursive: true });
+  const items = [{ text: 'Loads the saved game', status: 'open' }, { text: 'Sound can be muted', status: 'failed' }, { text: 'Pieces move', status: 'verified' }];
+  const out = await win.evaluate(async ({ dir, items }) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir); await newSession();
+    const v = currentView(); const base = { files: 1, checks: [], open: [] };
+    const label = (r, box = null, live = true) => resultCard(v, { ...base, ...r }, box, live).querySelector('.rc-action')?.textContent || '';
+    const labels = [label({ state: 'verified' }), label({ state: 'untested' }), label({ state: 'stopped' }), label({ state: 'unfinished' }),
+      label({ state: 'unfinished', left: { done: 0, total: 1, next: 'x' } }), label({ state: 'failed' }, { ask: 'Go on?', options: [] }), label({ state: 'failed' }, null, false)];
+    const send = window.doSend; window.sentByCard = [];
+    window.doSend = (_v, text) => { window.sentByCard.push(text); };
+    window.restoreSend = () => { window.doSend = send; };
+    const result = { ...base, state: 'failed', checks: [{ text: 'npm run build', ok: false, why: 'error TS6133' }], requirements: { verified: 1, total: 3, items } };
+    v.data = { ...v.data, turns: [{ msgIndex: 0, files: {}, result }], messages: [
+      { role: 'user', content: [{ type: 'text', text: 'build it' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Built.' }] }] };
+    renderHistory(v); showCurrent();
+    return labels;
+  }, { dir: project, items });
+  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', '', '', '']);
+  try {
+    const card = win.locator('.thread:not([hidden]) .result-card').last();
+    const toggle = card.getByRole('button', { name: '1 of 3 requirements verified' });
+    assert.equal(await card.locator('.rc-reqs').isVisible(), false);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(await card.locator('.rc-req').allTextContents(), ['Not verified: Loads the saved game', 'Failed: Sound can be muted', 'Verified: Pieces move']);
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    await card.getByRole('button', { name: 'Try again' }).click();
+    assert.deepEqual(await win.evaluate(() => window.sentByCard), ['This check still fails: npm run build (error TS6133). Find the cause, fix it, and run the check again.']);
+    assert.equal(await card.locator('.rc-action').count(), 0, 'it is sent once');
+  } finally { await win.evaluate(() => window.restoreSend()); }
+});
+
 test('Enter during a run: work joins the plan and says where it stands, a complaint is handed over, "ha" answers, "thamo" stops', async () => {
   const http = require('node:http');
   let release; let held = new Promise((r) => { release = r; });

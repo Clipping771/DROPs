@@ -39,6 +39,12 @@ test('unfinished work names the next open step and how many are left', () => {
   assert.equal(turnResult({ turn, run: run(), checks: [pass], todos }).left, undefined, 'a verified turn does not list old plan steps');
 });
 
+test('each requirement is listed with its state, the open ones first', () => {
+  const r = turnResult({ turn, run: run(), checks: [pass], requirements: [{ id: 'a', text: 'Saves', status: 'verified', evidence: { at: 1500 } },
+    { id: 'b', text: 'Loads', status: 'unverified' }, { id: 'c', status: 'failed' }] });
+  assert.deepEqual(r.requirements, { verified: 1, total: 3, items: [{ text: 'Loads', status: 'open' }, { text: 'c', status: 'failed' }, { text: 'Saves', status: 'verified' }] });
+});
+
 test('a plain answer, an error or a stop with nothing to show gets no card', () => {
   const empty = { turn: { at: 1000, files: {} }, run: run({ edited: false }) };
   assert.equal(turnResult(empty), null);

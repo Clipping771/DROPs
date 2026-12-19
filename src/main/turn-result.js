@@ -51,7 +51,10 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   return {
     state, files, checks: list.slice(0, 6), open: [...new Set(open.map((x) => short(x, 220)))].slice(0, 5),
     ...(list.length > 6 ? { moreChecks: list.length - 6 } : {}),
-    ...(current.length ? { requirements: { verified, total: requirements.length } } : {}),
+    ...(current.length ? { requirements: { verified, total: requirements.length,
+      // What is still open comes first; the list is for reading, so a very long one is cut.
+      items: [...requirements].sort((a, b) => Number(a.status === 'verified') - Number(b.status === 'verified')).slice(0, 30)
+        .map((r) => ({ text: short(r.text || r.id, 160), status: ['verified', 'failed'].includes(r.status) ? r.status : 'open' })) } } : {}),
     ...(files && run?.ranBehaviorCheck && run.lookedInBrowser ? { looked: true } : {}),
     ...(findings ? { findings } : {}),
     ...(left ? { left } : {}),

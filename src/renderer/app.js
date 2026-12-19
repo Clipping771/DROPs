@@ -1033,6 +1033,19 @@ const RESULT_TEXT = {
   unfinished: ['Not finished', 'শেষ হয়নি', 'Part of the work is missing.', 'কাজের কিছু অংশ বাকি আছে।'],
   stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।'],
 };
+function resultAction(v, r, say) {
+  const failed = (r.checks || []).find((c) => !c.ok);
+  if (r.state === 'failed') {
+    return { label: say('Try again', 'আবার চেষ্টা করুন'),
+      prompt: failed ? `This check still fails: ${failed.text}${failed.why ? ` (${failed.why})` : ''}. Find the cause, fix it, and run the check again.`
+        : 'Something still fails in the last change. Find the cause, fix it, and check it again.' };
+  }
+  if (r.state === 'untested') return { label: say('Test it now', 'এখন পরীক্ষা করুন'), prompt: 'Test what you changed in the last answer, fix what fails, and tell me what you ran.' };
+  if (r.state === 'stopped' || (r.state === 'unfinished' && !r.left)) {
+    return { label: say('Continue', 'চালিয়ে যান'), prompt: r.left ? 'Continue and finish the remaining tasks in the execution plan.' : 'Continue the work that stopped, and finish it.' };
+  }
+  return null;
+}
 /** The card under a finished answer: the state, what proves it, what is open, and what the user is asked. */
 function resultCard(v, r, box = null, live = false) {
   const bn = S.settings?.uiLanguage === 'bn';
@@ -1062,7 +1075,29 @@ function resultCard(v, r, box = null, live = false) {
     line(c.ok ? (c.old ? 'old' : 'ok') : 'bad', [name, h('span', 'rc-note', note)]);
   }
   if (r.moreChecks) line('ok', [h('span', 'rc-note', say(`${r.moreChecks} more checks in Activity`, `আরও ${r.moreChecks}টি যাচাই Activity-তে`))]);
-  if (r.requirements) line(r.requirements.verified === r.requirements.total ? 'ok' : 'warn', [h('span', '', say(`${r.requirements.verified} of ${r.requirements.total} requirements verified`, `${r.requirements.total}টির মধ্যে ${r.requirements.verified}টি শর্ত যাচাই হয়েছে`))]);
+  let reqList = null;
+  if (r.requirements) {
+    const { verified, total, items } = r.requirements;
+    const label = say(`${verified} of ${total} requirements verified`, `${total}টির মধ্যে ${verified}টি শর্ত যাচাই হয়েছে`);
+    if (items?.length) {
+      const toggle = h('button', 'rc-check rc-reqs-toggle', label);
+      toggle.type = 'button';
+      toggle.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
+      toggle.setAttribute('aria-expanded', 'false');
+      reqList = h('ul', 'rc-reqs');
+      reqList.hidden = true;
+      for (const x of items) {
+        const li = h('li', `rc-req is-${x.status}`);
+        li.innerHTML = x.status === 'failed' ? icon('x', 'sm') : taskMark(x.status === 'verified' ? 'completed' : 'pending');
+        const state = h('span', 'sr-only', x.status === 'verified' ? say('Verified: ', 'যাচাই হয়েছে: ') : x.status === 'failed' ? say('Failed: ', 'ব্যর্থ: ') : say('Not verified: ', 'যাচাই হয়নি: '));
+        li.append(state, h('span', '', x.text));
+        reqList.appendChild(li);
+      }
+      if (total > items.length) reqList.appendChild(h('li', 'rc-req', say(`and ${total - items.length} more`, `আরও ${total - items.length}টি`)));
+      toggle.onclick = () => { reqList.hidden = !reqList.hidden; toggle.setAttribute('aria-expanded', String(!reqList.hidden)); };
+      line(verified === total ? 'ok' : 'warn', [toggle]);
+    } else line(verified === total ? 'ok' : 'warn', [h('span', '', label)]);
+  }
   if (r.looked) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
   for (const open of r.open || []) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
   if (r.findings) {
@@ -1071,6 +1106,7 @@ function resultCard(v, r, box = null, live = false) {
     line('warn', [b]);
   }
   if (list.childElementCount) card.appendChild(list);
+  if (reqList) card.appendChild(reqList);
   // What is missing comes first, then the proof. The agent's own question says what is needed; otherwise the state does.
   const more = r.left ? r.left.total - r.left.done - 1 : 0;
   const todo = r.left
@@ -1080,6 +1116,15 @@ function resultCard(v, r, box = null, live = false) {
   if (todo) {
     const p = h('p', 'rc-todo', todo);
     if (r.left) head.after(p); else card.appendChild(p);
+  }
+  // One button for the obvious next move, on the newest answer only. The agent's own question takes its place, and the
+  // plan above already has a Continue button for its open steps.
+  const next = !live || box ? null : resultAction(v, r, say);
+  if (next) {
+    const b = h('button', 'btn sm rc-action', next.label);
+    b.type = 'button';
+    b.onclick = () => { if (v.busy) return; b.remove(); doSend(v, next.prompt, []); };
+    card.appendChild(b);
   }
   if (box) card.appendChild(wrapUpCard(v, box, live));
   return card;

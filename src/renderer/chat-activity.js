@@ -354,6 +354,7 @@ function onEvent(ev) {
   const cur = S.current === v.id;
   switch (ev.type) {
     case 'turn-start': {
+      for (const b of v.el.querySelectorAll('.rc-action')) b.remove();
       v.activity = [];
       v.activityTurnIndex = ev.turnIndex;
       v.proof = [];
