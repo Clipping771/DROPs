@@ -1,6 +1,7 @@
 // @ts-check
 // Shell execution for every platform, an optional Docker sandbox, and command/secret security.
 const fs = require('fs');
+const os = require('node:os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile, execFileSync } = require('child_process');
@@ -272,12 +273,13 @@ async function killsSettled() {
 
 function killWindowsTree(pid, onFail) {
   const script = `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition @'\n${END_TREE}\n'@\n$left = [DropsTree]::End(${Number(pid)}, $PID)\nexit [int]$left`;
+  // On a PC that a runaway program keeps busy, a stop at normal priority took half a minute.
+  const hurry = (helper) => { try { os.setPriority(helper.pid, os.constants.priority.PRIORITY_HIGH); } catch { /* already gone */ } };
   const work = new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 20000 }, (failed) => {
-        if (!failed) { resolve(undefined); return; }
-        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (err) => { if (err) onFail(); resolve(undefined); });
-      });
+    hurry(execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 60000 }, (failed) => {
+      if (!failed) { resolve(undefined); return; }
+      hurry(execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (err) => { if (err) onFail(); resolve(undefined); }));
+    }));
   }).finally(() => activeKills.delete(work));
   activeKills.add(work);
 }

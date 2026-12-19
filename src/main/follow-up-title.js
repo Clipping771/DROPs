@@ -27,7 +27,9 @@ function followUpTitle(text, language) {
   }
   if (/\b(?:restyle|redesign|theme|layout)\b|(?:থিম|লেআউট)/i.test(title)) return say('Update the design', 'ডিজাইন আপডেট করুন');
   if (/\b(?:fix|repair|debug|bug|not working|kaj kore na)\b|(?:কাজ করে না|ঠিক করো)/i.test(title)) return say('Investigate and fix the reported issue', 'জানানো সমস্যাটি খুঁজে ঠিক করুন');
-  return say('Apply the latest feedback', 'সর্বশেষ নির্দেশ অনুযায়ী কাজ করুন');
+  // The user's own words say more than any label that would fit every message.
+  const words = title.length > 60 ? title.slice(0, 60).replace(/\s+\S*$/, '') + '…' : title;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 module.exports = { followUpRequestKey, followUpTitle };

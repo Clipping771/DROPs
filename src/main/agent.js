@@ -478,14 +478,15 @@ class AgentSession {
   }
 
   // ---------- steering ----------
-  steer(text, images = [], taskId = null, quiet = false) {
+  /** @param {boolean} [work] Already known to be a request, however it reads ("why is this button green"). */
+  steer(text, images = [], taskId = null, quiet = false, work = false) {
     if (!this.busy) return false;
     this.autoCompaction?.abort();
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
     const said = String(text || '').trim();
     let followUpId = null;
-    if (isWorkRequest(said)) {
+    if (work || isWorkRequest(said)) {
       const safeText = shell.redact(said).text;
       const requestKey = followUpRequestKey(safeText);
       const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&
@@ -513,7 +514,7 @@ class AgentSession {
       return true;
     }
     this.steerQueue.push({ text, images, taskId, followUpId });
-    this.emit('steer-queued', { text, taskId, quiet });
+    this.emit('steer-queued', { text, taskId, quiet, followUpId });
     return true;
   }
   takeSteering() {
@@ -933,7 +934,7 @@ class AgentSession {
         context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
       endTurn.steps = [...(this.data.activeRun?.completedTools || [])];
       const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
-        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed });
+        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed, todos: this.data.todos });
       if (result) endTurn.result = result;
     }
     this.data.activeRun = null;
