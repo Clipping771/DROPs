@@ -58,7 +58,7 @@ module.exports = [
   },
   {
     // These pass functions to a web page (page.evaluate), where browser names exist.
-    files: ['src/main/preload.js', 'src/main/browser.js', 'tests/ui.test.js'],
+    files: ['src/main/preload.js', 'src/main/browser.js', 'src/toast/*.js', 'tests/ui.test.js'],
     languageOptions: { globals: { ...globals.browser } },
   },
   {

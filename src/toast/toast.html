@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'" />
+  <title>DROPs notification</title>
+  <link rel="stylesheet" href="toast.css" />
+</head>
+<body>
+  <main id="stack" aria-live="polite"></main>
+  <template id="card">
+    <article class="card">
+      <img class="logo" src="../assets/icon.png" alt="" />
+      <button type="button" class="open">
+        <span class="title"></span>
+        <span class="body"></span>
+      </button>
+      <button type="button" class="x" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg></button>
+      <form class="reply">
+        <input type="text" maxlength="3000" autocomplete="off" />
+        <button type="submit" aria-label="Send" title="Send" disabled><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M3.8 7.5 8 3.2l4.2 4.3" /></svg></button>
+      </form>
+    </article>
+  </template>
+  <script src="toast.js"></script>
+</body>
+</html>
