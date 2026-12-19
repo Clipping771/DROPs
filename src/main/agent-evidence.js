@@ -197,7 +197,16 @@ function admitsUnfinished(text) {
     /এখনো[^।.!?\n]{0,50}(?:তৈরি|যোগ|শেষ|বানানো|সম্পন্ন)\s*(?:করা\s*)?(?:হয়নি|হয়নি|হয় নি|হয় নি|হয়নাই|বাকি)/,
     /(?:পরে|পরের ধাপে|এরপর)[^।.!?\n]{0,50}(?:বানাব|যোগ করব|যোগ করা হবে|তৈরি করব|তৈরি করা হবে|শেষ করব)/,
   ];
-  for (const p of pats) { const m = t.match(p); if (m) return m[0].trim(); }
+  // "If you want, I can add a wishlist later" offers something extra; it does not say the task is unfinished.
+  const offer = /\b(?:if you(?:'d| would)?\s+(?:want|like|prefer|wish)|optional(?:ly)?|chai?le|chan\s+to|bolle|dorkar\s+hole|lagle)\b|চাইলে|বললে|দরকার হলে|লাগলে/i;
+  const later = /\b(?:later|next|in a|pore|porer|erpor)\b|er\s+por|পরে|পরের|এরপর/i;
+  for (const p of pats) {
+    for (const m of t.matchAll(new RegExp(p.source, `${p.flags}g`))) {
+      const from = Math.max(...['.', '!', '?', '।', '\n'].map((c) => t.lastIndexOf(c, m.index - 1))) + 1;
+      const sentence = t.slice(from).split(/(?<=[.!?।\n])/)[0];
+      if (!(offer.test(sentence) && later.test(m[0]))) return m[0].trim();
+    }
+  }
   return null;
 }
 

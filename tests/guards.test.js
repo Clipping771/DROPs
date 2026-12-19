@@ -350,6 +350,12 @@ test('admitsUnfinished understands Banglish and Bangla', () => {
     'Erpor `npm start` diye chalao.', 'Reload er pore cart thake.', 'সব কাজ শেষ, কিছু বাকি নেই।', 'বাকি টেস্টগুলোও পাস করেছে।', 'রিলোডের পরে কার্ট থাকে।']) assert.strictEqual(admitsUnfinished(done), null, done);
 });
 
+test('an offer of something extra is not unfinished work; the same words without the offer are', () => {
+  const { admitsUnfinished } = require('../src/main/agent');
+  for (const ok of ['Chaile pore wishlist add kore dibo.', 'If you want, a wishlist can be added later.', 'চাইলে পরে উইশলিস্ট যোগ করব।']) assert.equal(admitsUnfinished(ok), null, ok);
+  for (const bad of ['Pore wishlist add kore dibo.', 'The wishlist can be added later.', 'Chaile dekhen. Search page pore banabo.', 'Chaile dekhen, search er kaj baki ache.']) assert.ok(admitsUnfinished(bad), bad);
+});
+
 test('admitsUnfinished catches an agent admitting work is left, not finished reports', () => {
   const { admitsUnfinished } = require('../src/main/agent');
   // The real CRM benchmark reply that stopped after building only contacts.
