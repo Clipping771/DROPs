@@ -525,7 +525,13 @@ test('the result card shows each state live and after reopening, with one place 
     await window.drops.setSettings({ recentProjects: [dir] });
     await setProject(dir);
     const out = {};
-    const read = (v) => [...v.el.querySelectorAll('.result-card')].map((c) => c.innerText.replace(/\s*\n\s*/g, ' | '));
+    // A row scrolled off the screen is not drawn and has no innerText: read a copy that is.
+    const read = (v) => [...v.el.querySelectorAll('.result-card')].map((c) => {
+      const copy = document.body.appendChild(c.cloneNode(true));
+      const text = copy.innerText.replace(/\s*\n\s*/g, ' | ');
+      copy.remove();
+      return text;
+    });
     const note = '\n\n> **DROPs:** not done or not checked:\n> - the changed pages were never opened in a browser\n>\n> Treat the claims above with care.';
     const turns = [
       ['fix it', 'Fixed the sum.', { state: 'verified', files: 2, checks: [{ text: 'npm run test', ok: true, tests: 12 }], open: [] }],
