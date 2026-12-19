@@ -450,13 +450,22 @@ async function snapshot(page, s, { full = false } = {}) {
     const layoutIssues = [];
     if (document.documentElement.scrollWidth > window.innerWidth + 1) layoutIssues.push('the page scrolls sideways at this width');
     const boxes = [];
+    // A sticky header with the page scrolling under it, or an open drawer over the page, is meant to cover things.
+    // Only a fixed bar that hides what is at the top before any scrolling is a mistake (the page needs room for it).
+    const layerOf = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (/fixed|sticky/.test(getComputedStyle(n).position)) return n; return null; };
+    const meantToCover = (a, b) => {
+      if (a.layer === b.layer) return false;
+      if (a.layer && b.layer) return true;
+      const bar = (a.layer || b.layer).getBoundingClientRect();
+      return window.scrollY > 0 || bar.top > 1 || bar.height > window.innerHeight * 0.4;
+    };
     for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"]')])) {
       if (!visible(el) || boxes.length >= 60) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4) continue;
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 32);
       if (r.right > window.innerWidth + 2 && layoutIssues.length < 6) layoutIssues.push(`"${name}" extends past the right edge of the viewport`);
-      boxes.push({ el, r, name });
+      boxes.push({ el, r, name, layer: layerOf(el) });
     }
     for (let i = 0; i < boxes.length && layoutIssues.length < 6; i++) {
       for (let j = i + 1; j < boxes.length && layoutIssues.length < 6; j++) {
@@ -464,7 +473,7 @@ async function snapshot(page, s, { full = false } = {}) {
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
         const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
         const oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-        if (ox >= 4 && oy >= 4) layoutIssues.push(`"${a.name}" overlaps "${b.name}" (fix CSS wrapping/spacing)`);
+        if (ox >= 4 && oy >= 4 && !meantToCover(a, b)) layoutIssues.push(`"${a.name}" overlaps "${b.name}" (fix CSS wrapping/spacing)`);
       }
     }
     return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };

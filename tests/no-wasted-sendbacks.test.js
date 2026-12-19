@@ -1,0 +1,87 @@
+// Checks that sent a small model back for nothing while it built a shop page (21 minutes, half of them wasted).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const browser = require('../src/main/browser');
+const providers = require('../src/main/providers');
+const { AgentSession } = require('../src/main/agent');
+
+const temp = (t, files) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-sendback-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text);
+  return dir;
+};
+
+test('browser: a sticky header or an open drawer over the page is no layout problem; controls really on top of each other are', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const button = (name, style = '') => `<button style="height:40px;width:140px;${style}">${name}</button>`;
+  const pages = {
+    sticky: `<header style="position:sticky;top:0;height:60px;background:#fff">${button('Cart')}</header><main style="height:3000px"><div style="padding-top:500px">${button('Buy now')}</div></main><script>scrollTo(0, 560)</script>`,
+    drawer: `<header style="position:sticky;top:0;height:60px">${button('Cart')}</header><main style="height:900px">${button('Buy now')}</main><aside style="position:fixed;inset:0 auto 0 0;width:300px;background:#fff">${button('Close cart')}<p style="margin:0">Your cart</p>${button('Pay')}</aside>`,
+    covered: `<header style="position:fixed;top:0;left:0;right:0;height:60px;background:#fff">${button('Menu')}</header><main>${button('Sign up')}</main>`,
+    clash: `<main>${button('One', 'position:absolute;left:20px;top:200px')}${button('Two', 'position:absolute;left:60px;top:210px')}</main>`,
+  };
+  const srv = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title><body style="margin:0">${pages[req.url.slice(1)] || ''}`); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  t.after(() => { srv.close(); return browser.act('sendback-layout', { action: 'close' }); });
+  const seen = {};
+  for (const name of Object.keys(pages)) {
+    const r = await browser.act('sendback-layout', { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/${name}` });
+    seen[name] = r.text.match(/"[^"]+" overlaps "[^"]+"/)?.[0] || '';
+  }
+  assert.deepEqual(seen, { sticky: '', drawer: '', covered: '"Menu" overlaps "Sign up"', clash: '"One" overlaps "Two"' });
+});
+
+/** Runs scripted model steps in Full Auto; returns what DROPs sent back to the model. */
+async function play(t, dir, steps, settings = {}) {
+  const orig = providers.callModel;
+  let i = 0;
+  providers.callModel = async () => {
+    const s = steps[Math.min(i++, steps.length - 1)];
+    return { content: typeof s === 'string' ? [{ type: 'text', text: s }] : [{ type: 'tool_use', id: `t${i}`, ...s }], model: 'fake', stop_reason: typeof s === 'string' ? 'end_turn' : 'tool_use', usage: {} };
+  };
+  const data = { id: `sendback-${Math.random()}`, title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ completionAudit: false, crossModelGate: false, designReview: false, evidenceCheck: false, pagePictures: false, ...settings }), getApiKey: () => 'x', getGeminiKey: () => null });
+  t.after(() => { providers.callModel = orig; agent.dispose(); });
+  await agent.send('make the button count clicks', { model: 'ollama:gemma4:4b', effort: 'low', mode: 'yolo' });
+  return data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'text' && /\[DROPs/.test(b.text)).map((b) => b.text);
+}
+const PAGE = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Counter</title></head><body style="font:18px sans-serif;margin:60px"><h1>Counter</h1><p>Press the button to count.</p><button id="b" style="padding:12px 24px;font-size:18px">Count</button><p id="n">0</p><script src="app.js"></script></body></html>';
+const edit = { name: 'write_file', input: { path: 'app.js', content: "let n = 0;\ndocument.getElementById('b').onclick = () => { document.getElementById('n').textContent = String(++n); };\n" } };
+
+test('a plain site that was used in the browser after the last change needs no invented test script', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const dir = temp(t, { 'index.html': PAGE, 'app.js': '' });
+  const { serveStatic } = require('../src/main/harness-discipline');
+  const srv = await serveStatic(dir);
+  t.after(() => srv.close());
+  const open = { name: 'browser', input: { action: 'open', url: `${srv.url}/index.html` } }, click = { name: 'browser', input: { action: 'click', target: '#b' } };
+  const asked = (list) => list.some((m) => /verification guard\] You changed/.test(m));
+  assert.equal(asked(await play(t, dir, [{ name: 'read_file', input: { path: 'app.js' } }, edit, open, click, 'The button counts now.'])), false);
+  const unused = await play(t, dir, [{ name: 'read_file', input: { path: 'app.js' } }, edit, open, 'The button counts now.']);
+  assert.equal(asked(unused), true, 'only looking at it does not show that the button works');
+  assert.match(unused[0], /final answer about the whole task/, 'a model sent back is told its next reply replaces this one');
+});
+
+test('a reviewer that was slow to fail is not waited for a second time', async (t) => {
+  const { verifyCompletion } = require('../src/main/agent-completion');
+  const calls = async (slow) => {
+    let asked = 0;
+    const agent = new AgentSession({ id: 'gate', title: 'x', projectDir: temp(t, {}), messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, mode: 'yolo', usage: {} },
+      { send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'x', getGeminiKey: () => 'x' });
+    t.after(() => agent.dispose({ save: false }));
+    const now = Date.now;
+    let clock = now();
+    Date.now = () => clock;
+    agent.auditCompletion = async () => { asked++; if (slow) clock += 60_000; return null; };
+    const run = { edited: true, editedFiles: new Set(['a.py', 'b.py', 'c.py']), createdFiles: new Set(), verifiedAfterEdit: true, lastVerify: null, toolCalls: 9, nudges: 0, audits: 0, verify: [], diagErrors: new Map(), steps: 9, cross: null, ranBehaviorCheck: true };
+    try { await verifyCompletion(agent, { s: { crossModelGate: true, completionAudit: true, hasAnthropic: true, hasGemini: true, crossFileGuard: false }, run, signal: new AbortController().signal, opts: { model: 'claude-opus-5-5' }, text: 'x', turn: { files: {} } }, { role: 'assistant', content: [{ type: 'text', text: 'All three files are changed.' }] }); } finally { Date.now = now; }
+    return asked;
+  };
+  assert.equal(await calls(false), 2, 'a quick failure is tried again');
+  assert.equal(await calls(true), 1);
+});

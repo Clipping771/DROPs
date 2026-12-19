@@ -38,7 +38,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
         if (/^(node_modules|\.next|\.git|dist|build|coverage|\.h2o|\.drops)$/.test(d.name)) continue;
         const p = path.join(dir, d.name);
         if (d.isDirectory()) walk(p, depth + 1);
-        else if (/\.(tsx?|jsx?|py|go|rs|java|cs|rb|php|vue|svelte|prisma|sql)$/.test(d.name)) {
+        else if (/\.(html?|css|tsx?|jsx?|py|go|rs|java|cs|rb|php|vue|svelte|prisma|sql)$/.test(d.name)) {
           try { files.push(`${path.relative(root, p).replace(/\\/g, '/')} (${fs.readFileSync(p, 'utf8').split('\n').length} lines)`); } catch { /* unreadable */ }
         }
       }
@@ -521,10 +521,11 @@ async function crossModelGate(session, t, replyText) {
     return {};
   }
   run.audits = (run.audits || 0) + 1;
+  const asked = Date.now();
   let verdict = await session.auditCompletion(t.text, replyText, sel.model, signal);
   signal.throwIfAborted();
-  if (!verdict) {
-    // Retry once on error or bad JSON
+  // Retry once on a quick error or bad JSON. A reviewer that was slow to fail is not waited for a second time.
+  if (!verdict && Date.now() - asked < 20_000) {
     verdict = await session.auditCompletion(t.text, replyText, sel.model, signal);
     signal.throwIfAborted();
   }
@@ -626,6 +627,10 @@ function capLabels(session, t, message) {
   session.emit('notice', { label, message: `Sent back ${run.nudges} times; the reply still has open problems (${open.length}): it is labeled, not passed.` });
 }
 
+// Sent back for one detail, a small model ends with a reply about that detail alone; the user asked for a shop page
+// and reads "fixed the header overlap".
+const WHOLE_ANSWER = '\n\n[DROPs] The user does not see the reply you just wrote: your next one replaces it. When this is settled, write the final answer about the whole task (what you made or changed, how to open or use it, what you checked), not only about this point.';
+
 /**
  * Runs every completion guard on a final answer. Returns 'continue' when the agent was sent back
  * with a nudge, 'break' when a gate escalation ended the turn, or null when the answer stands.
@@ -664,6 +669,7 @@ async function verifyCompletion(session, t, message) {
   }
   run.nudges++;
   run.lastNudgeMsg = msg;
+  msg += WHOLE_ANSWER;
   session.emit('answer-superseded', {});
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');

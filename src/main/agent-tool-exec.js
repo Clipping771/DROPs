@@ -251,6 +251,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
       for (const k of keys) run.createdFiles.add(fileKey(k));
     } else if (run.scratchSnap) run.scratchSnap.real = true;
     run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false; run.lookedInBrowser = false;
+    if (keys.some((k) => !/\.(?:css|svg|md|txt)$/i.test(k))) run.pageUsed = false; // the page's behaviour may have changed
     for (const k of keys) {
       run.editedFiles.add(k);
       // In a plain static site the page's behaviour lives in its .js files (a game's chess.js), so changing them
@@ -289,6 +290,10 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
   if (issue) run.uiIssue = issue;
   // Only a click or Enter that worked clears it; re-opening a page proves nothing.
   else if (!isError && ['click', 'press'].includes(u.input.action)) run.uiIssue = null;
+  // A plain site has no tests or build: using the page and seeing it work is its real check.
+  if (!isError && ['click', 'press', 'fill'].includes(u.input.action)) run.pageUsed = true;
+  if (run.edited && run.pageUsed && !run.uiDirty && !run.uiIssue && !run.diagErrors?.size && session.isStaticSite?.()
+    && !session.settings?.().requireVerification && [...run.editedFiles].every((f) => /\.(?:html?|css|m?js|json|svg|md|txt)$/i.test(f))) run.verifiedAfterEdit = true;
 }
 
 /** A verification command's outcome is recorded unless project files changed while it ran. */
