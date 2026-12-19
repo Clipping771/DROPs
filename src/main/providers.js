@@ -336,9 +336,9 @@ const cheapModelFor = (model, settings = {}) => {
  * Prefers the strongest available model from a DIFFERENT family (cross-family),
  * falling back to same-family if only one family is configured, or unavailable if no second model exists.
  */
-const criticSelectionFor = (workerModel, settings = {}) => {
+const criticSelectionFor = (workerModel, settings = {}, skip = /** @type {{ has: (model: string) => boolean }} */ (new Set())) => {
   const wFam = familyOf(workerModel);
-  const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model) !== 'ollama');
+  const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model) !== 'ollama' && !skip.has(c.model));
   if (!pool.length) {
     return { model: null, workerModel, workerFamily: wFam, criticFamily: null, mode: 'unavailable' };
   }
@@ -369,7 +369,11 @@ function contextLimitFrom(message) {
   return limit >= 1024 && limit <= 10_000_000 ? limit : 0;
 }
 function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, limit); }
-function forgetContextWindows(match) { for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id); }
+function forgetContextWindows(match) {
+  for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id);
+  const { statedContext, askedForSizes } = require('./oai');
+  for (const id of statedContext.keys()) if (match(id)) { statedContext.delete(id); askedForSizes.delete(id.split(':')[0]); }
+}
 /** Tokens the model can take: what the user set for its provider, or a default, but never more than its server allows. */
 const contextWindow = (model, settings = {}) => {
   const id = String(model || '');
@@ -390,6 +394,8 @@ const defaultContextWindow = (model, settings) => {
   if (prov === 'gemini') return 1_000_000;
   const bare = raw.replace(/^(?:oai|openai):/, '').toLowerCase();
   if (settings?.oaiCtx) return Number(settings.oaiCtx) || 65_536;
+  const stated = require('./oai').statedContext.get(raw);
+  if (stated) return stated;
   if (/deepseek/.test(bare)) return 65_536;
   if (/^(?:gpt-4\.1|gpt-5)/.test(bare)) return 1_000_000;
   if (/^(?:o1|o3|o4)/.test(bare)) return 200_000;

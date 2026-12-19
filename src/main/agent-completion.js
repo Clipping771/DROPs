@@ -20,6 +20,7 @@ const logger = require('./logger');
  * Returns { done, remaining[] } or null when the review itself fails.
  */
 async function auditCompletion(session, task, finalAnswer, model, signal) {
+  session.auditError = '';
   try {
     const root = session.data.projectDir;
     const docs = [];
@@ -75,6 +76,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
       }
     }
     const res = await session.requestModel('Completion check', {
+      retryDelays: [], // another reviewer is faster than waiting for an overloaded one
       model, system: 'You are a strict, fair reviewer of a coding agent\'s work. You reply with JSON only.',
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
       effort: providers.providerOf(model) === 'ollama' ? false : 'medium', signal, emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
@@ -84,7 +86,10 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     const j = JSON.parse((out.match(/\{[\s\S]*\}/) || ['null'])[0]);
     if (!j || typeof j.done !== 'boolean') return null;
     return { done: j.done, remaining: (Array.isArray(j.remaining) ? j.remaining : []).map(String).filter(Boolean).slice(0, 8) };
-  } catch { return null; }
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) session.auditError = providers.friendlyError(e, model).message.slice(0, 160) || 'no answer';
+    return null;
+  }
 }
 
 /** Guards about the code itself: new type errors, diagnostics, web wiring, missing or failed verification. */
@@ -505,10 +510,15 @@ function applyGateVerdict(session, t, sel, verdict, replyText) {
   return {};
 }
 
+const REVIEW_LIMIT_MS = 60_000, REVIEWER_REST_MS = 10 * 60_000;
+const restingReviewers = new Map(); // model -> until when it is not asked again
+
 /** Cross-model gate: a critic from another model family judges the work. */
 async function crossModelGate(session, t, replyText) {
   const { s, run, signal } = t;
-  const sel = providers.criticSelectionFor(t.opts.model, s);
+  const resting = { has: (model) => (restingReviewers.get(model) || 0) > Date.now() };
+  const first = providers.criticSelectionFor(t.opts.model, s, resting);
+  let sel = first.model ? first : providers.criticSelectionFor(t.opts.model, s); // all resting: ask the best one anyway
   session.data.gateDecisions ||= [];
   if (sel.mode === 'unavailable' || !sel.model) {
     const entry = {
@@ -521,14 +531,20 @@ async function crossModelGate(session, t, replyText) {
     return {};
   }
   run.audits = (run.audits || 0) + 1;
-  const asked = Date.now();
-  let verdict = await session.auditCompletion(t.text, replyText, sel.model, signal);
-  signal.throwIfAborted();
-  // Retry once on a quick error or bad JSON. A reviewer that was slow to fail is not waited for a second time.
-  if (!verdict && Date.now() - asked < 20_000) {
-    verdict = await session.auditCompletion(t.text, replyText, sel.model, signal);
+  const ask = async () => {
+    const limited = AbortSignal.any([signal, AbortSignal.timeout(REVIEW_LIMIT_MS)]);
+    const answer = await session.auditCompletion(t.text, replyText, sel.model, limited);
     signal.throwIfAborted();
-  }
+    return answer;
+  };
+  const asked = Date.now();
+  let verdict = await ask();
+  if (!verdict && (session.auditError || Date.now() - asked >= 20_000)) {
+    // Overloaded, over its limit or silent: the next reviewer is asked instead, and this one rests for a while.
+    restingReviewers.set(sel.model, Date.now() + REVIEWER_REST_MS);
+    const next = providers.criticSelectionFor(t.opts.model, s, resting);
+    if (next.model) { sel = next; verdict = await ask(); }
+  } else if (!verdict) verdict = await ask(); // unreadable answer: once more
   if (!verdict) {
     const entry = {
       at: Date.now(), workerModel: t.opts.model, workerFamily: sel.workerFamily,
@@ -536,7 +552,7 @@ async function crossModelGate(session, t, replyText) {
       verdict: 'unavailable', remaining: [],
     };
     recordGateDecision(session, run, entry);
-    session.emit('notice', { message: `Completion audit unavailable (${sel.model}); independent check did not run.` });
+    session.emit('notice', { message: `Completion audit unavailable (${sel.model}${session.auditError ? `: ${session.auditError}` : ''}); independent check did not run.` });
     session.emit('gate-verdict', entry);
     return {};
   }
