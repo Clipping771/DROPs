@@ -10,14 +10,18 @@ const { scrubValue, scrubText } = require('./scrub');
 function killProcessTree(child) {
   const pid = child?.pid;
   if (!pid) return;
+  const killParent = () => { try { child.kill('SIGKILL'); } catch { /* ignore */ } };
+  if (process.platform !== 'win32') {
+    try { process.kill(-pid, 'SIGKILL'); } catch { /* ignore */ }
+    killParent();
+    return;
+  }
+  // taskkill finds the children through the parent: killing the parent here as well would leave them running.
   try {
-    if (process.platform === 'win32') {
-      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
-    } else {
-      try { process.kill(-pid, 'SIGKILL'); } catch { /* ignore */ }
-    }
-  } catch { /* ignore */ }
-  try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', killParent);
+    killer.on('exit', (code) => { if (code) killParent(); });
+  } catch { killParent(); }
 }
 
 /** Return the archive only when the entry belongs to the configured installed DROPs binary. */
