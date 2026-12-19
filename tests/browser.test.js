@@ -99,6 +99,17 @@ test('browser: a 3D page is drawn, on Windows by the graphics card and not by th
   } finally { await browser.closeKey(glKey); gl.close(); }
 });
 
+test('browser: where the graphics options leave no WebGL, it starts without them', { timeout: 120_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  let b;
+  try { b = await browser.launch(['--disable-gpu', '--disable-software-rasterizer', '--disable-3d-apis']); }
+  catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+  try {
+    const page = await b.newPage();
+    assert.equal(await page.evaluate("!!document.createElement('canvas').getContext('webgl')"), true);
+  } finally { await b.close(); }
+});
+
 test('browser: a dead button and missing page code are reported as issues', { timeout: 120_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const dead = http.createServer((req, res) => {
