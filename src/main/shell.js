@@ -215,13 +215,18 @@ function killPosixTree(pid) {
   try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
 }
 
+// Ends a process and everything it started. On Windows taskkill finds the children through the parent, so a caller
+// must not also kill the parent: it would be gone first, and its children (npm test, a dev server) would run on.
 function killTree(child) {
   const pid = typeof child === 'number' ? child : child?.pid;
   if (!pid) return;
+  const killParent = () => { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } };
   try {
-    if (IS_WIN) spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
-    else killPosixTree(pid);
-  } catch { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } }
+    if (!IS_WIN) { killPosixTree(pid); return; }
+    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', killParent);
+    killer.on('exit', (code) => { if (code) killParent(); });
+  } catch { killParent(); }
 }
 
 const projectLocks = new Map();
@@ -266,8 +271,8 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
     const onAbort = () => {
       killed = 'aborted';
       killTree(child);
-      try { child.kill('SIGKILL'); } catch { /* ignore */ }
-      abortTimer = setTimeout(() => done(-1), 250);
+      // 'close' comes as soon as the tree is gone; taskkill takes about half a second. Do not wait forever for it.
+      abortTimer = setTimeout(() => done(-1), IS_WIN ? 3000 : 250);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('close', (code) => done(code ?? -1));
