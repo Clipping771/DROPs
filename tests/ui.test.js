@@ -586,6 +586,56 @@ test('the result card shows each state live and after reopening, with one place 
   assert.equal(shown.wide, false);
 });
 
+test('after a restart the saved model, mode and effort stay, also when the model server is off or slow', async () => {
+  const http = require('node:http');
+  for (const slow of [false, true]) {
+    const dir = fs.mkdtempSync(path.join(tmp, 'restart-')), data = path.join(dir, 'appdata', 'DROPs'), file = path.join(data, 'settings.json');
+    fs.mkdirSync(data, { recursive: true });
+    const sockets = new Set();
+    let answer = !slow;
+    const held = [];
+    const reply = (res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: [{ id: 'gemma4:26b' }, { id: 'another' }] })); };
+    const serve = () => http.createServer((req, res) => { if (answer) reply(res); else held.push(res); }).on('connection', (s) => sockets.add(s));
+    let server = serve();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    if (!slow) await new Promise((resolve) => server.close(resolve)); // off while DROPs starts
+    const other = http.createServer((req, res) => reply(res)); // a second server that works must not take over
+    await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+    fs.writeFileSync(file, JSON.stringify({ defaultModel: 'cp_mine:gemma4:26b', mode: 'yolo', effort: 'medium', ollamaEnabled: false, notifyApproval: false, customProviders: [
+      { id: 'cp_other', label: 'Other', baseURL: `http://127.0.0.1:${other.address().port}/v1` },
+      { id: 'cp_mine', label: 'Mine', baseURL: `http://127.0.0.1:${port}/v1` }] }));
+    const env = { ...process.env, APPDATA: path.join(dir, 'appdata'), DROPS_USER_DIR: path.join(dir, 'home') };
+    for (const k of Object.keys(env)) if (/_API_KEY$/.test(k)) delete env[k];
+    delete env.ELECTRON_RUN_AS_NODE;
+    const second = await _electron.launch({ executablePath: require('electron'), args: [root, `--user-data-dir=${data}`], cwd: root, env, timeout: 60000 });
+    try {
+      const page = await second.firstWindow();
+      const shown = () => page.evaluate(() => ({ ...currentOpts(), label: document.querySelector('#modelLabel').textContent }));
+      const saved = () => { const s = JSON.parse(fs.readFileSync(file, 'utf8')); return { model: s.defaultModel, effort: s.effort, mode: s.mode }; };
+      await page.waitForSelector('#hero', { state: 'visible' });
+      if (slow) await page.waitForFunction(() => !!document.querySelector('#effortSel').value);
+      else await page.waitForFunction(() => S.info.models.some((m) => m.id === '__cp_mine:catalog'));
+      assert.deepEqual(await shown(), { model: 'cp_mine:gemma4:26b', effort: 'medium', mode: 'yolo', label: 'gemma4:26b' });
+      // Changing only the mode must not save another model or a blank effort.
+      await page.evaluate(() => { setMode('sandbox'); persistOpts(); });
+      await page.waitForFunction(async () => (await window.drops.getSettings()).mode === 'sandbox');
+      assert.deepEqual(saved(), { model: 'cp_mine:gemma4:26b', effort: 'medium', mode: 'sandbox' });
+      if (slow) { answer = true; held.forEach(reply); }
+      else { server = serve(); await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve)); }
+      await page.evaluate(() => reloadModels(true));
+      await page.waitForFunction(() => S.info.models.some((m) => m.id === 'cp_mine:another'));
+      assert.equal(await page.evaluate(() => S.info.models.filter((m) => m.id === 'cp_mine:gemma4:26b').map((m) => m.note || '').join('|')), '', 'listed once, without the note');
+      assert.equal((await shown()).model, 'cp_mine:gemma4:26b');
+      assert.equal((await shown()).mode, 'sandbox');
+    } finally {
+      await second.close().catch(() => {});
+      sockets.forEach((s) => s.destroy());
+      server.close(); other.closeAllConnections(); other.close();
+    }
+  }
+});
+
 test('skills added from the web are listed in Settings and can be removed', async () => {
   const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
   fs.mkdirSync(dir, { recursive: true });

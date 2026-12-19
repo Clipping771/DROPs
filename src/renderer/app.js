@@ -1681,6 +1681,7 @@ function showCurrent() {
   if (v) v.el.classList.toggle('split-empty', !!side && empty);
   $('#sessionTitle').textContent = v ? v.data.title : '';
   const d = v?.data || { model: S.settings.defaultModel, effort: S.settings.effort, mode: S.settings.mode };
+  if (keepChosenModel(d.model)) fillModelSelect($('#modelSel'));
   $('#modelSel').value = v ? d.model : usableModel(d.model);
   if (!$('#modelSel').value) $('#modelSel').value = usableModel(d.model);
   $('#effortSel').value = d.effort || 'high';
@@ -1783,6 +1784,20 @@ function modelUsable(x) {
     return !!S.settings?.hasKey || !!(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && m.provider !== 'Auto' && modelUsable(m));
   }
   return true; // local & configured OpenAI-compatible models
+}
+/**
+ * A server that is off or slow returns no model list. The chosen model stays in the picker then, marked as not
+ * reachable: replacing it would lose the user's choice, and the next change would save the replacement.
+ */
+function keepChosenModel(id) {
+  const models = S.info?.models || [];
+  if (!id || models.some((m) => m.id === id)) return false;
+  const pid = id.startsWith('claude') ? 'anthropic' : id.includes(':') ? id.slice(0, id.indexOf(':')) : '';
+  // Each group without a working list starts with a status row. An Ollama that runs has a true list: not kept there.
+  const at = pid ? models.findIndex((m) => m.id === (pid === 'ollama' ? '__ollama:stopped' : `__${pid}:catalog`)) : -1;
+  if (at < 0) return false;
+  models.splice(at + 1, 0, { id, label: id.slice(id.indexOf(':') + 1), provider: models[at].provider, note: S.settings?.uiLanguage === 'bn' ? 'এখন পাওয়া যাচ্ছে না' : 'not reachable now' });
+  return true;
 }
 function usableModel(id) {
   const models = S.info?.models || [];
@@ -2130,7 +2145,11 @@ function escOpts(e) {
   closeOptsMenu();
   trigger?.focus();
 }
-function currentOpts() { return { model: $('#modelSel').value, effort: $('#effortSel').value, mode: $('#modeSeg button.on')?.dataset.mode || 'ask' }; }
+function currentOpts() {
+  // While DROPs starts, a control can still be empty: the saved choice counts, never a blank.
+  const s = S.settings || {};
+  return { model: $('#modelSel').value || s.defaultModel || 'auto', effort: $('#effortSel').value || s.effort || 'high', mode: $('#modeSeg button.on')?.dataset.mode || s.mode || 'ask' };
+}
 function persistOpts() {
   const v = currentView(); const o = currentOpts();
   syncPills();

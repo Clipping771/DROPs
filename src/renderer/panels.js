@@ -2671,6 +2671,8 @@ async function reloadModels(force = false) {
   const info = await api.info(force);
   if (seq !== modelRefreshSeq) return;
   S.info = info;
+  keepChosenModel(S.settings.defaultModel);
+  keepChosenModel(currentView()?.data.model);
   const sel = $('#modelSel');
   const keep = sel.value || currentView()?.data.model || S.settings.defaultModel;
   fillModelSelect(sel);
