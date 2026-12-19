@@ -1,7 +1,26 @@
 // Lint rules that catch real bugs (undefined names, unreachable code, bad comparisons), not style.
 // Run: npm run lint
+const fs = require('node:fs');
+const path = require('node:path');
+const acorn = require('acorn');
 const js = require('@eslint/js');
 const globals = require('globals');
+
+// Every top-level name of the window's scripts (as loaded by index.html), and those they put on `window`.
+const rendererGlobals = (() => {
+  const dir = path.join(__dirname, 'src', 'renderer');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const names = {};
+  for (const [, file] of html.matchAll(/<script defer src="((?:\.\.\/shared\/)?[\w-]+\.js)"/g)) {
+    for (const node of acorn.parse(fs.readFileSync(path.join(dir, file), 'utf8'), { ecmaVersion: 'latest' }).body) {
+      if (node.id) names[node.id.name] = 'readonly';
+      for (const d of node.type === 'VariableDeclaration' ? node.declarations : []) if (d.id.type === 'Identifier') names[d.id.name] = node.kind === 'let' ? 'writable' : 'readonly';
+      const left = node.type === 'ExpressionStatement' && node.expression.type === 'AssignmentExpression' && node.expression.left;
+      if (left && left.type === 'MemberExpression' && left.object.name === 'window' && !left.computed) names[left.property.name] = 'readonly';
+    }
+  }
+  return names;
+})();
 
 module.exports = [
   { ignores: ['node_modules/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/renderer.bundle.js'] },
@@ -20,7 +39,7 @@ module.exports = [
   },
   {
     // The window's scripts are classic scripts that share top-level names with each other.
-    // Cross-file globals are listed explicitly so `no-undef` and `no-redeclare` catch real bugs.
+    // Those names are read from the files, so `no-undef` also catches one that was renamed or removed.
     files: ['src/renderer/**/*.js', 'src/shared/**/*.js'],
     languageOptions: {
       sourceType: 'script',
@@ -28,20 +47,7 @@ module.exports = [
         ...globals.browser,
         ...globals.node,
         marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', importScripts: 'readonly',
-        // Cross-file renderer globals (app.js, boot.js, components.js, editor.js, i18n.js, icons.js, project-map.js, terminals.js, bit-panel.js, panels.js, settings-ui.js)
-        $: 'readonly', $$: 'readonly', h: 'readonly', S: 'readonly', api: 'readonly', esc: 'readonly', toast: 'readonly', confirmBox: 'readonly', trapFocus: 'readonly', clickable: 'readonly', labelControls: 'readonly',
-        icon: 'readonly', hydrateIcons: 'readonly', Editor: 'readonly', Panels: 'readonly', ProjectMap: 'readonly', Terminals: 'readonly', BitPanel: 'readonly', SettingsUI: 'readonly', I18n: 'readonly',
-        addAttachedFile: 'readonly', addImageFile: 'readonly', allSlash: 'readonly', applyAppearance: 'readonly', applySendKey: 'readonly', applyThemeAttr: 'readonly', autosize: 'readonly', baseName: 'readonly',
-        checkForUpdatesNow: 'readonly', closePop: 'readonly', compactNow: 'readonly', contextMax: 'readonly', currentOpts: 'readonly', currentView: 'readonly',
-        exportSession: 'readonly', fillModelSelect: 'readonly', fmtCost: 'readonly', fmtTok: 'readonly', importSession: 'readonly', insertAtCursor: 'readonly',
-        lessonsBox: 'readonly', dreamBox: 'readonly', loadCustomCommands: 'readonly', makeView: 'readonly', modelUsable: 'readonly', newSession: 'readonly', newWorktreeSession: 'readonly',
-        'ensureBrowserStageOpen': 'readonly', 'onBrowserStream': 'readonly', onEvent: 'readonly', openOptsMenu: 'readonly', 'updateBrowserFrameUi': 'readonly', openSession: 'readonly', openSplitPicker: 'readonly', persistOpts: 'readonly', pickProject: 'readonly', openScratchProject: 'readonly', promptText: 'readonly',
-        notifyDesktop: 'readonly', reloadModels: 'readonly', renderBrowserPane: 'readonly', renderMd: 'readonly', send: 'readonly', doSend: 'readonly', sendText: 'readonly', approveAndRunPlan: 'readonly', sendWithCtrl: 'readonly',
-        beginBrowserAction: 'readonly', recordBrowserActivity: 'readonly', renderBrowserActivity: 'readonly', renderPreviewStatus: 'readonly', updatePreviewLaunchAction: 'readonly',
-        focusToolCard: 'readonly', setLens: 'readonly', setMode: 'readonly', setProject: 'readonly', setSplit: 'readonly', setTheme: 'readonly', setWorking: 'readonly', stopCurrentRun: 'readonly', toolInfo: 'readonly',
-        showCurrent: 'readonly', syncPills: 'readonly', taskMark: 'readonly', timeAgo: 'readonly', toggleInspector: 'readonly', toggleTheme: 'readonly',
-        updateComposer: 'readonly', updateCtx: 'readonly', updateFloatIsland: 'readonly', initChatScroll: 'readonly', usableModel: 'readonly', waterOrbSVG: 'readonly', DROPsTypewriter: 'readonly',
-        clearComposerDrafts: 'readonly', findInConversation: 'readonly',
+        ...rendererGlobals,
       },
     },
     rules: {

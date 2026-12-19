@@ -18,7 +18,8 @@ test('Stage 2.1 & Audit 7: renderer innerHTML sinks escape untrusted values, enf
     .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
   const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'settings-ui.js'), 'utf8');
   const editorSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'editor.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const appSrc = ['app.js', 'chat-activity.js', 'chat-cards.js', 'composer.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
 
   // Dead #list selector replaced with #sessionList
   assert.ok(!panelsSrc.includes("$('#list')"), 'panels.js must not query non-existent #list');

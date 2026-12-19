@@ -118,7 +118,9 @@ test('P0-1: report.toHtml adds strict CSP, escapes malicious diff/role/status/us
 });
 
 test('P0-1: renderer setSources and renderDiff escape numbers and reject non-http(s) URLs', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  // app.js and the files split out of it.
+  const src = ['app.js', 'chat-activity.js', 'chat-cards.js', 'composer.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
   assert.match(src, /u\.protocol === 'http:' \|\| u\.protocol === 'https:'/);
   assert.match(src, /esc\(l\.o \?\? ''\)/);
   assert.match(src, /esc\(l\.n \?\? ''\)/);
