@@ -2290,7 +2290,7 @@ test('on Windows DROPs shows its own notification card: it opens the chat, sends
 }, async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'card-project-'));
   const sessionId = await win.evaluate(async (cwd) => {
-    await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: true });
+    await window.drops.setSettings({ recentProjects: [cwd], notifyApproval: false });
     await setProject(cwd);
     await newSession();
     const id = currentView().id;
@@ -2317,6 +2317,10 @@ test('on Windows DROPs shows its own notification card: it opens the chat, sends
   };
   try {
     await hide();
+    // Earlier tests can leave cards on the screen when another window has the focus: start without any.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes('toast.html')).forEach((w) => w.destroy()));
+    await cardGone();
+    await win.evaluate(() => window.drops.setSettings({ notifyApproval: true }));
     await win.evaluate((id) => notifyDesktop('Fix <b>header</b>', 'It wraps on phones now.', id, true, true), sessionId);
     let page = await cardPage();
     assert.equal(await page.locator('.title').textContent(), 'Fix <b>header</b>', 'text, never HTML');
