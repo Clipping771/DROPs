@@ -17,7 +17,7 @@ test('only a row of reading steps inside a started task is pointed out, a few ti
   assert.deepEqual(notes({ todos }, [read, read, read, read, edit, read, read, read, read]), [], 'an edit starts the count again');
   assert.deepEqual(notes({ todos }, Array(8).fill(check)), [], 'running tests is not reading');
   assert.deepEqual(notes({ todos: [{ content: 'x', status: 'pending' }] }, Array(9).fill(read)), [], 'looking around before the work starts is fine');
-  for (const mode of ['plan', 'review']) assert.deepEqual(notes({ todos, mode }, Array(9).fill(read)), [], mode);
+  for (const mode of ['plan', 'architect', 'review']) assert.deepEqual(notes({ todos, mode }, Array(9).fill(read)), [], mode);
   assert.deepEqual(notes({ todos }, Array(40).fill(read)), [5, 10, 15]);
 });
 

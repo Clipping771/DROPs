@@ -531,7 +531,7 @@ const READS_BEFORE_NOTE = 5, MAX_READ_NOTES = 3;
  * marked in progress, a row of steps that only read gets a short reminder. It is advice: nothing is refused.
  */
 function endlessReadingNote(data, run, uses) {
-  if (/^(?:plan|review)/.test(String(data.mode || ''))) return null;
+  if (/^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
   if (uses.some((u) => EDIT_TOOLS.has(u.name))) { run.readRow = 0; return null; }
   const task = (data.todos || []).find((x) => x.status === 'in_progress');
   if (!task || !uses.some((u) => READ_TOOLS.has(u.name))) return null;
