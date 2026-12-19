@@ -30,9 +30,12 @@ const SYNTAX_ONLY_RE = /^(?:node\s+(?:--check|-c)\b|python3?\s+-m\s+py_compile\b
 
 function isVerificationCommand(cmd, verifyList = [], editedFiles = []) {
   if (!cmd) return false;
-  const c = norm(cmd);
+  let c = norm(cmd);
   if (verifyList.some((v) => c.includes(norm(v)))) return true;
-  if (SYNTAX_ONLY_RE.test(c)) return false;
+  // Syntax checks say nothing about behaviour, also when several are chained. `node --check index.html` fails for
+  // every HTML file, and counted as a failed test.
+  if (/\s(?:--check|-c|py_compile)\s/.test(c)) c = c.split(/\s*(?:&&|\|\||;|\n)\s*/).filter((part) => !SYNTAX_ONLY_RE.test(part)).join(' ; ');
+  if (!c) return false;
   if (VERIFY_RE.test(c)) return true;
   // Running a file that was just edited (node app.js, python script.py, ./tool.ps1 …)
   return editedFiles.some((f) => {
