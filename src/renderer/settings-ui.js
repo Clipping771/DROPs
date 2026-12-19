@@ -821,7 +821,8 @@ window.SettingsUI = (() => {
         fill.style.width = (p.total ? pct : 5) + '%';
         note.textContent = p.total ? `${p.status} — ${pct}% of ${(p.total / 1e9).toFixed(1)} GB` : p.status;
       });
-      const r = await api.ollamaPull(name);
+      let r = await api.ollamaPull(name);
+      if (r.needsConfirm && await confirmBox('Download this Ollama model?', r.needsConfirm, 'Download')) r = await api.ollamaPull(name, true);
       btn.disabled = false;
       if (r.ok) { fill.style.width = '100%'; note.textContent = `Downloaded — pick "${name}" in the model menu.`; note.className = 'dl-note ok-text'; await reloadModels(); }
       else { note.textContent = r.error; note.className = 'dl-note err-text'; bar.hidden = true; }

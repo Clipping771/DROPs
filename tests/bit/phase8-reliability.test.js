@@ -59,7 +59,7 @@ test('desktop Bit retries a completed failed check in a clean worktree under the
       git(root, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'Fixture']);
       const proposals = path.join(root, '.bit', 'proposals');
       saveProposal(proposals, { proposalId: 'repair-test', findingFingerprint: 'fixture', status: 'pending', source: 'drops', diffSummary: 'Fix fixture', filesChanged: [] });
-      const calls = [], approvals = [];
+      const calls = [];
       const handlers = new Map();
       let finish;
       const finished = new Promise((resolve) => { finish = resolve; });
@@ -87,7 +87,6 @@ test('desktop Bit retries a completed failed check in a clean worktree under the
         store: { newSession: (projectDir) => ({ projectDir, usage: {}, turns: [] }) },
         agents: new Map(), AgentSession: FixtureAgent, deps: { getSettings: () => ({}) },
         resolveUtilityModel: async () => 'claude-opus-5-5', notify: () => {},
-        confirmNative: async (message) => { approvals.push(message); return message === 'Verify this Bit proposal?'; },
       });
       const decision = await handlers.get('bit:decide')(root, { proposalId: 'repair-test', decision: 'approve' });
       assert.equal(decision.status, 'fixing');
@@ -104,7 +103,6 @@ test('desktop Bit retries a completed failed check in a clean worktree under the
         assert.equal(calls[1].tokens, calls[0].tokens - 1000);
         assert.match(calls[1].prompt, /previous candidate failed verification/);
       }
-      assert.deepEqual(approvals, ['Verify this Bit proposal?']);
       assert.equal(fs.readFileSync(path.join(root, 'app.cjs'), 'utf8'), 'module.exports = 0;\n');
       assert.match(git(root, ['worktree', 'list', '--porcelain']), /worktree /);
       assert.doesNotMatch(git(root, ['worktree', 'list', '--porcelain']), /bit\/worktrees/);

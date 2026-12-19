@@ -1,42 +1,27 @@
 // @ts-check
 'use strict';
 
-// Main-process gates for settings and modes that let the agent act without per-action prompts.
-// main.js wires these to IPC handlers; tests drive them directly with a fake confirmNative.
+// How the main process takes the user's decisions. A click in DROPs is the decision: nothing asks a second
+// time (the owner chose this on 2026-12-19). main.js wires these to IPC handlers; tests drive them directly.
 
-/** Settings that start programs, send data off the machine, or widen what runs unattended. */
-const EXECUTABLE_SETTINGS = [
-  'mcpServers', 'hooks', 'afterEditCommand', 'allowProjectMcp', 'allowCommands', 'denyCommands',
-  'customProviders', 'customBaseUrl', 'healSentryUrl', 'healOtelUrl',
-  'sandboxImage', 'computerUse',
-];
-
-/** True for an empty URL or one that points at this machine. */
-function isLoopbackUrl(u) {
-  if (!u) return true;
-  try {
-    const h = new URL(String(u)).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    return h === 'localhost' || h === '127.0.0.1' || h === '::1';
-  } catch { return false; }
-}
-
-/** Names of the settings in `patch` that need native confirmation before they are saved. */
-function executableSettingChanges(patch, previous) {
-  const changed = EXECUTABLE_SETTINGS.filter((key) => key in patch
-    && JSON.stringify(patch[key]) !== JSON.stringify(previous[key] ?? (key === 'mcpServers' ? {} : '')));
-  if ('ollamaUrl' in patch && patch.ollamaUrl !== previous.ollamaUrl && !isLoopbackUrl(patch.ollamaUrl)) changed.push('ollamaUrl');
-  if ('lmstudioUrl' in patch && patch.lmstudioUrl !== previous.lmstudioUrl && !isLoopbackUrl(patch.lmstudioUrl)) changed.push('lmstudioUrl');
-  if (patch.autonomousMode === true && previous.autonomousMode !== true) changed.push('autonomousMode=true');
-  return changed;
+/** agent:permission. Passes the answer on an approval card to the waiting agent; false when it cannot apply. */
+function answerPermission(agent, reqId, decision, feedback) {
+  if (!agent?.pending.get(reqId)) return false;
+  const note = String(feedback || '').slice(0, 2000);
+  if (decision === 'deny') return agent.respond(reqId, 'deny', note);
+  if (String(reqId).endsWith(':ask') && ['answer', 'skip'].includes(decision)) return agent.respond(reqId, decision, note);
+  if (!['allow', 'always', 'always-prefix'].includes(decision)) return false;
+  const request = agent.permissionDetails.get(reqId);
+  // A dangerous action is allowed once at a time, never "always".
+  if (!request || (request.dangerous && decision !== 'allow')) return false;
+  return agent.respond(reqId, decision, '');
 }
 
 /**
  * Full Auto (yolo) switches on without a confirmation prompt: the owner chose this (2026-12-18), as in
- * Claude Code and similar tools. Choosing Full Auto in the mode menu is the decision. `confirmNative` is
- * kept in the signature so main.js wiring stays the same; it is not called for Full Auto.
- * @param {(message: string, detail: string, actionLabel?: string) => Promise<boolean>} _confirmNative
+ * Claude Code and similar tools. Choosing Full Auto in the mode menu is the decision.
  */
-function createYoloGate(_confirmNative) {
+function createYoloGate() {
   const confirmed = new Set();
   async function ensure(id) {
     confirmed.add(id);
@@ -62,4 +47,4 @@ function createYoloGate(_confirmNative) {
   };
 }
 
-module.exports = { EXECUTABLE_SETTINGS, isLoopbackUrl, executableSettingChanges, createYoloGate };
+module.exports = { answerPermission, createYoloGate };

@@ -19,14 +19,13 @@ const hasWorker = (root) => ['running', 'checking', 'waiting', 'retrying'].inclu
  *   agents: Map<string, any>,
  *   AgentSession: any,
  *   deps: any,
- *   confirmNative: (message: string, detail: string, actionLabel?: string) => Promise<boolean>,
  *   resolveUtilityModel: (m: string) => Promise<string|null>,
  * }} ctx
  */
 function createBitController(ctx) {
   const {
     handle, getWin, getCurrentProject, projectRoot, notify,
-    store, agents, AgentSession, deps, resolveUtilityModel, confirmNative,
+    store, agents, AgentSession, deps, resolveUtilityModel,
   } = ctx;
 
   const bitWatch = {
@@ -722,9 +721,6 @@ function createBitController(ctx) {
   handle('bit:resume', async (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      if (!await confirmNative('Resume Bit (remove .bit/KILL)?', p, 'Resume Bit')) {
-        return { ok: false, error: 'Resuming Bit was not approved.' };
-      }
       const killFile = path.join(p, '.bit', 'KILL');
       if (fs.existsSync(killFile)) fs.unlinkSync(killFile);
       pollBitWatch();
@@ -773,9 +769,6 @@ function createBitController(ctx) {
           }
           const { auditFinalDiff } = require('../bit/guardrails');
           if (!auditFinalDiff({ diffText: patch, filesChanged: candidate.files }).ok) throw new Error('Patch failed the current policy check.');
-          if (!await confirmNative('Apply this verified Bit patch?', p + '\n' + patch)) {
-            return { ok: false, error: 'Patch was not approved.' };
-          }
           const current = require('../bit/config').loadConfig(p);
           const kill = require('../bit/killswitch').checkKillSwitch(p, current.config);
           const latest = loadProposals(proposalsDir).find((row) => row.proposalId === proposalId);
@@ -801,11 +794,6 @@ function createBitController(ctx) {
         }
         if (prop.source !== 'template' && !require('../bit/rollback').isGitRepo(p)) {
           return { ok: false, error: 'Bit needs a Git checkout with a commit to verify and review a generated repair.' };
-        }
-        const verification = cfg.verify || require('../bit/verifier').detectVerifyProfile(p);
-        const commands = [...new Set([cfg.host?.testCommand, ...(verification.steps || []).map((step) => step.cmd)].filter(Boolean))];
-        if (!await confirmNative('Verify this Bit proposal?', [p, prop.diffSummary, ...commands].join('\n'))) {
-          return { ok: false, error: 'Verification was not approved.' };
         }
         const latestConfig = require('../bit/config').loadConfig(p);
         const latestProposal = loadProposals(proposalsDir).find((row) => row.proposalId === proposalId);
@@ -859,9 +847,6 @@ function createBitController(ctx) {
   handle('bit:install', async (root, opts = {}) => {
     try {
       const p = projectRoot(root || getCurrentProject());
-      if (!await confirmNative('Install Bit into this project?', p, 'Install Bit')) {
-        return { ok: false, error: 'Bit installation was not approved.' };
-      }
       const res = require('../bit/installer').installBitIntoProject(p, { approved: true, ...(opts || {}) });
       if (getCurrentProject() === p) startBitWatch(p, true);
       const monitor = await startBitWorker(p);
@@ -896,7 +881,6 @@ function createBitController(ctx) {
       if (require('../bit/killswitch').isKilled(p, config) || config.enabled === false) throw new Error('Resume Bit before running verification.');
       if (require('./shell').assessCommand(command, p).dangerous) throw new Error('This test command requires review in a trusted terminal.');
       if (verificationRunning.has(p)) throw new Error('Project verification is already running.');
-      if (!await confirmNative('Run Bit project verification?', p + '\n' + command)) throw new Error('Project verification was not approved.');
       if (verificationRunning.has(p) || selectedTest(require('../bit/config').loadConfig(p).config) !== command) {
         throw new Error('The verification state changed during approval.');
       }

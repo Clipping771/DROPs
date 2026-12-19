@@ -38,7 +38,7 @@ const portableAcl = process.platform === 'win32' && process.env.PORTABLE_EXECUTA
 const store = require('./store');
 const { AgentSession, planHash } = require('./agent');
 const { getTaskManager } = require('./tasks');
-const { executableSettingChanges, createYoloGate } = require('./approval-gates');
+const { answerPermission, createYoloGate } = require('./approval-gates');
 const providers = require('./providers');
 const { liveStatusReply, recordedTestReply } = require('./chat-response');
 const { isGemini, PROVIDERS, isOai, providerId } = require('./model-ids');
@@ -138,12 +138,8 @@ const deps = {
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
-  confirmDesktop: async (projectDir, summary, dangerous) => {
-    if (projectDir !== currentProject) return false;
-    const copy = require('./approval-copy').approvalCopy({ kind: 'computer', summary, dangerous, language: store.getSettings().uiLanguage });
-    const allowed = await confirmNative(copy.title, [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${projectDir}`].filter(Boolean).join('\n\n'), copy.allow, true);
-    return allowed && projectDir === currentProject;
-  },
+  // Full Auto uses the desktop without asking (the owner's choice, 2026-12-19), but only for the project on screen.
+  confirmDesktop: async (projectDir) => projectDir === currentProject,
   getModelCapabilities: (model) => modelCatalogs.get(isGemini(model) && !isOai(model) ? 'gemini' : providerId(model))?.models.find((entry) => entry.id === model),
   mcp,
   // Steering that arrived too late for the turn that just ended: it runs next, ahead of the queue.
@@ -747,36 +743,6 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   if (url && !url.startsWith('file://')) throw new Error('Unauthorized IPC frame origin.');
   return fn(...args);
 });
-let nativeApprovalPending = false;
-// Two-button approvals use DROPs' own prompt window (approval-window.js). Tests drive approvals by
-// replacing dialog.showMessageBox from the main process, so a replaced one is still honoured; the
-// renderer cannot replace it.
-const systemMessageBox = dialog.showMessageBox;
-let approvalWindows = null;
-async function showNativeApproval(options, desktopAction = false, styled = false) {
-  const owner = win;
-  if (!owner || owner.isDestroyed() || !owner.isVisible() || (!desktopAction && !owner.isFocused()) || nativeApprovalPending) return 0;
-  nativeApprovalPending = true;
-  try {
-    const full = { type: 'warning', defaultId: 0, cancelId: 0, noLink: true, ...options };
-    if (styled && !approvalWindows) {
-      approvalWindows = require('./approval-window').createApprovalWindows({
-        BrowserWindow, ipcMain, nativeTheme, getTheme: () => store.getSettings().theme || 'dark',
-      });
-    }
-    const result = styled && dialog.showMessageBox === systemMessageBox
-      ? await approvalWindows.show(owner, full)
-      : await dialog.showMessageBox(owner, full);
-    return win === owner && !owner.isDestroyed() ? result.response : 0;
-  } finally { nativeApprovalPending = false; }
-}
-
-async function confirmNative(message, detail, actionLabel = 'Allow', desktopAction = false) {
-  const safeDetail = require('./shell').redact(String(detail || '')).text
-    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 3000);
-  return (await showNativeApproval({ title: 'DROPs approval', message, detail: safeDetail,
-    buttons: ['Cancel', actionLabel] }, desktopAction, true)) === 1;
-}
 
 handle('notification:show', (title, body, sessionId, silent, replyable) => {
   notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true, replyable: replyable === true });
@@ -901,16 +867,15 @@ handle('provider:list', () => {
 // Ollama model downloads with progress events.
 handle('ollama:recommended', () => ({ models: require('./ollama').RECOMMENDED, ramGb: Math.round(require('os').totalmem() / 1024 ** 3) }));
 let pulling = null;
-handle('ollama:pull', async (name) => {
+handle('ollama:pull', async (name, confirmed = false) => {
   if (!require('./ollama').validPullName(name)) return { ok: false, error: 'Enter a valid Ollama model name, such as qwen3:4b.' };
   if (pulling) return { ok: false, error: `Already downloading ${pulling}.` };
   pulling = name;
   let lastSent = 0;
   try {
     const size = require('./ollama').RECOMMENDED.find((entry) => entry.name === name)?.size;
-    if ((!size || Number.parseFloat(size) >= 8) && !(await confirmNative('Download this Ollama model?',
-      size ? `${name} is approximately ${size}.` : `The download size for ${name} is unknown.`, 'Download'))) {
-      return { ok: false, error: 'Model download cancelled.' };
+    if ((!size || Number.parseFloat(size) >= 8) && confirmed !== true) {
+      return { ok: false, needsConfirm: size ? `${name} is approximately ${size}.` : `The download size for ${name} is unknown.`, error: 'Model download cancelled.' };
     }
     const s = store.getSettings();
     if (ollamaState === 'stopped' || ollamaState === 'missing') { const st = await startOllama(); if (!st.ok) return st; }
@@ -926,14 +891,7 @@ handle('ollama:pull', async (name) => {
 handle('settings:get', () => store.getSettings());
 handle('settings:set', async (patch) => {
   patch = { ...patch };
-  const previous = store.getSettings();
-  const changed = executableSettingChanges(patch, previous);
   const needsServerTrust = patch.mcpServers && Object.keys(patch.mcpServers).length > 0 && !areSettingsServersTrusted(patch.mcpServers);
-  const serverDetails = needsServerTrust ? untrustedRows(patch.mcpServers).map(({ name, command }) =>
-    `${name}: ${command}${patch.mcpServers[name]?.allowLocal === true ? ' (allow this loopback origin)' : ''}`) : [];
-  if ((changed.length || needsServerTrust) && !await confirmNative('Approve executable settings?', [...changed, ...serverDetails].join('\n'))) {
-    throw new Error('Executable settings were not approved.');
-  }
   if (Array.isArray(patch.recentProjects)) for (const p of patch.recentProjects) if (p && typeof p === 'string' && fs.existsSync(p)) store.addRecentProject(p);
   delete patch.recentProjects; delete patch.lastProject; // only changed by opening a project
   const s = await store.setSettingsAsync(patch);
@@ -986,19 +944,6 @@ handle('mcp:trustProject', async () => {
   const project = currentProject;
   if (!project) return { error: 'No project open.' };
   const servers = projectServers(project);
-  const details = Object.entries(servers).map(([name, cfg]) => {
-    const target = cfg?.url ? cfg.url : [cfg?.command, ...(cfg?.args || [])].filter(Boolean).join(' ');
-    const envKeys = cfg?.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
-    const headerKeys = cfg?.headers && typeof cfg.headers === 'object' ? Object.keys(cfg.headers) : [];
-    const extras = [
-      envKeys.length ? `env=[${envKeys.join(', ')}]` : '',
-      headerKeys.length ? `headers=[${headerKeys.join(', ')}]` : '',
-    ].filter(Boolean).join(' ');
-    return `- ${name}: ${target || '(no command/url)'}${extras ? ` (${extras})` : ''}`;
-  }).join('\n');
-  if (!await confirmNative('Trust project MCP servers?', `${project}\n${details}`)) {
-    return { error: 'Project MCP servers were not approved.' };
-  }
   trustProject(project, servers);
   return syncMcp();
 });
@@ -1011,9 +956,6 @@ handle('wiki:generate', (root) => {
 });
 handle('verify:build', async (root, opts = {}) => {
   const project = projectRoot(root || currentProject);
-  if (!await confirmNative('Run project build/verification scripts?', project, 'Run Verification')) {
-    return { error: 'Build verification was not approved.' };
-  }
   const settings = store.getSettings();
   const sandbox = settings.sandbox ? new (require('./shell').Sandbox)(project, {
     image: settings.sandboxImage || 'node:22-bookworm',
@@ -1051,7 +993,6 @@ const bitCtrl = createBitController({
   AgentSession,
   deps,
   resolveUtilityModel,
-  confirmNative,
 });
 const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = bitCtrl;
 
@@ -1067,9 +1008,6 @@ handle('skills:trust', async (filePath, sha256) => {
   } catch { /* no project open */ }
   if (!skill) return { error: 'That skill is not part of the open project.' };
   if (skill.sha256 !== String(sha256)) return { error: 'The skill changed since it was shown. Review it again before trusting it.' };
-  if (!await confirmNative('Trust project skill?', `${skill.name}\n${resolved}\nSHA-256: ${skill.sha256}`, 'Trust Skill')) {
-    return { error: 'Skill trust was not approved.' };
-  }
   const s = store.getSettings();
   const next = { ...(s.trustedSkillHashes || {}), [resolved]: String(sha256) };
   store.setSettings({ trustedSkillHashes: next }, {}, { internal: true });
@@ -1080,9 +1018,6 @@ handle('instructions:trust', async (root) => {
   const { projectInstructionsHash, instrTrustKey } = require('./agent-instructions');
   const hash = projectInstructionsHash(project);
   if (!hash) return { ok: true, empty: true };
-  if (!await confirmNative('Trust project instruction files?', `${project}\nSHA-256: ${hash}`, 'Trust Instructions')) {
-    return { error: 'Project instructions trust was not approved.' };
-  }
   const s = store.getSettings();
   const next = { ...(s.trustedInstructionHashes || {}), [instrTrustKey(project)]: hash };
   store.setSettings({ trustedInstructionHashes: next }, {}, { internal: true });
@@ -1108,9 +1043,6 @@ handle('session:approveSpec', async (sessionId, expectedVersion) => {
   if (!hash) return { error: 'Save an implementation plan before approving.' };
   if (expectedVersion != null && data.plan.updated !== expectedVersion) {
     return { error: 'The plan has changed. Open the latest version before approving.' };
-  }
-  if (!await confirmNative('Approve this implementation plan?', [data.projectDir, data.plan.goal].filter(Boolean).join('\n'))) {
-    return { error: 'Plan approval was cancelled.' };
   }
   if (agent?.busy || planHash(data.plan) !== hash) return { error: 'The session or plan changed during approval.' };
   data.specApproved = true;
@@ -1255,8 +1187,9 @@ handle('project:trash', async (selectedRoot) => {
     const bn = store.getSettings().uiLanguage === 'bn';
     const visibleRoot = root.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
       (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    const choice = await showNativeApproval({
-      title: 'DROPs',
+    if (!win || win.isDestroyed()) return { cancelled: true };
+    const { response: choice } = await dialog.showMessageBox(win, {
+      type: 'warning', defaultId: 0, cancelId: 0, noLink: true, title: 'DROPs',
       message: bn ? 'পুরো প্রজেক্ট ফোল্ডারটি মুছে ফেলবেন?' : 'Delete the entire project folder?',
       detail: `${visibleRoot}\n\n${bn
         ? 'স্থায়ীভাবে মুছলে ফাইলগুলো রিসাইকেল বিনে যাবে না।'
@@ -1298,13 +1231,13 @@ handle('fs:list', async (root, rel) => {
       .sort((a, b) => (Number(b.dir) - Number(a.dir)) || a.name.localeCompare(b.name));
   } catch { return []; }
 });
-handle('fs:read', async (root, rel) => {
+handle('fs:read', async (root, rel, allowSensitive = false) => {
   try {
     const dir = projectRoot(root);
     const target = resolveInRoot(dir, rel);
     const abs = resolveInRoot(await fs.promises.realpath(dir), await fs.promises.realpath(target));
-    if ((isSensitiveFile(target) || isSensitiveFile(abs)) && !await confirmNative('Open a sensitive project file?', target)) {
-      return { error: 'Sensitive file access was not approved.' };
+    if ((isSensitiveFile(target) || isSensitiveFile(abs)) && allowSensitive !== true) {
+      return { sensitive: true, error: 'This file can hold secrets. Open it in the editor to see it.' };
     }
     const st = await fs.promises.stat(abs);
     if (st.size > 5 * 1024 * 1024) return { error: 'File is larger than 5 MB.' };
@@ -1345,15 +1278,7 @@ handle('chat:readFile', async (bytes, filename) => {
 handle('fs:write', async (root, rel, content) => {
   const dir = projectRoot(root);
   const tools = require('./tools');
-  const target = tools.resolveInRoot(dir, rel);
-  let realTarget = target;
-  try {
-    const realDir = await fs.promises.realpath(dir);
-    realTarget = tools.resolveInRoot(realDir, await fs.promises.realpath(target));
-  } catch { /* file may not exist yet; safeWriteFile checks parent symlinks */ }
-  if ((tools.isSensitiveFile(rel) || tools.isSensitiveFile(realTarget)) && !await confirmNative('Save a sensitive project file?', realTarget)) {
-    throw new Error('Sensitive file write was not approved.');
-  }
+  tools.resolveInRoot(dir, rel);
   return tools.safeWriteFile(dir, rel, content);
 });
 const EXEC_EXT = /\.(exe|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|mst|scr|com|pif|hta|lnk|url|reg|scf|cpl|msc|jar|inf|chm|appref-ms|settingcontent-ms|desktop|app|appimage|command|sh|scpt|workflow|dmg|pkg|deb|rpm)$/i;
@@ -1660,7 +1585,7 @@ handle('session:delete', (id) => {
 });
 handle('session:pin', (id, on) => { const a = getAgent(id); if (!a) return false; a.data.pinned = !!on; a.save(true); return true; });
 handle('session:rename', (id, title) => { const a = getAgent(id); if (!a) return false; a.data.title = title; a.data.titleSource = 'manual'; a.save(true); return true; });
-const yoloGate = createYoloGate(confirmNative);
+const yoloGate = createYoloGate();
 
 handle('session:setOptions', async (id, opts = {}) => {
   const a = getAgent(id);
@@ -1754,24 +1679,7 @@ handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
 handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
 handle('task:updateQueued', (sid, taskId, patch) => tasks().updateQueued(sid, taskId, patch));
-handle('agent:permission', async (id, reqId, decision, feedback) => {
-  const agent = agents.get(id);
-  const pending = agent?.pending.get(reqId);
-  if (!pending) return false;
-  if (decision === 'deny') return agent.respond(reqId, 'deny', String(feedback || '').slice(0, 2000));
-  if (reqId.endsWith(':ask') && ['answer', 'skip'].includes(decision)) return agent.respond(reqId, decision, String(feedback || '').slice(0, 2000));
-  if (!['allow', 'always', 'always-prefix'].includes(decision)) return false;
-  const request = agent.permissionDetails.get(reqId);
-  if (!request || (request.dangerous && decision !== 'allow')) return false;
-  const copy = request.approval;
-  const detail = [copy.description, copy.target, copy.caution, `${copy.projectLabel}: ${agent.data.projectDir}`,
-    request.details ? `${copy.commandLabel}:\n${request.details}` : ''].filter(Boolean).join('\n\n');
-  if (!await confirmNative(copy.title, detail, copy.allow)) {
-    return agent.pending.get(reqId) === pending && agent.respond(reqId, 'deny', 'Declined in the native approval dialog.');
-  }
-  if (agent.pending.get(reqId) !== pending) return false;
-  return agent.respond(reqId, decision === 'always' ? 'allow' : decision, '');
-});
+handle('agent:permission', async (id, reqId, decision, feedback) => answerPermission(agents.get(id), reqId, decision, feedback));
 handle('agent:bringToForeground', (bgId) => {
   const bg = getAgent(bgId);
   if (!bg) return { error: 'Background session not found.' };
@@ -1897,12 +1805,9 @@ getOrCreateTerm('t1');
 
 handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
 const MAX_TERMINALS = 16;
-async function startApprovedTerminal(entry, dir, opts) {
+async function startTerminal(entry, dir, opts) {
   if (entry.mgr.status().running && entry.mgr.cwd === dir && entry.epoch === terminalEpoch) return entry.mgr.status();
-  const epoch = terminalEpoch;
-  if (!await confirmNative('Open an interactive host shell?', dir)) return { running: false, denied: true };
-  if (termSessions.get(entry.id) !== entry || epoch !== terminalEpoch) return { running: false, denied: true };
-  entry.epoch = epoch;
+  entry.epoch = terminalEpoch;
   return entry.mgr.start({ cwd: dir, cols: opts?.cols, rows: opts?.rows });
 }
 
@@ -1913,7 +1818,7 @@ handle('term:create', async (root, opts = {}) => {
   activeTermId = id;
   if (opts?.start !== false && (root || currentProject)) {
     const dir = projectRoot(root || currentProject);
-    const res = await startApprovedTerminal(entry, dir, opts);
+    const res = await startTerminal(entry, dir, opts);
     return { id, title: entry.title, ...res };
   }
   return { id, title: entry.title, ...entry.mgr.status() };
@@ -1934,7 +1839,7 @@ handle('term:start', async (root, opts = {}) => {
   if (!entry) throw new Error('Unknown terminal.');
   activeTermId = id;
   const dir = projectRoot(root || currentProject);
-  const res = await startApprovedTerminal(entry, dir, opts);
+  const res = await startTerminal(entry, dir, opts);
   try { require('./logger').info('terminal', `Started terminal ${id} (${res.backend})`, { cwd: dir, backend: res.backend, label: res.label }); } catch { /* ignore */ }
   return { id, title: entry.title, ...res };
 });
@@ -1947,10 +1852,6 @@ handle('term:input', async (line, id) => {
   const terminal = authorisedTerminal(key);
   if (!terminal?.status().running || typeof line !== 'string' || !line.trim() || line.length > 1800
     || /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(line)) return false;
-  const proc = terminal.proc;
-  const cwd = String(terminal.cwd || '').slice(0, 960);
-  if (!await confirmNative('Run this terminal command?', `${line}\n\nWorking directory: ${cwd}`, 'Run command')) return false;
-  if (authorisedTerminal(key) !== terminal || terminal.proc !== proc || !terminal.status().running) return false;
   return terminal.inputLine(line);
 });
 handle('term:write', () => false);
@@ -1961,7 +1862,7 @@ handle('term:stop', (id) => termSessions.get(id || activeTermId)?.mgr.stop());
 
 // ---------- git ----------
 // Like the file calls, git only works on the open project (the renderer's root is never trusted).
-require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell, confirmNative });
+require('./ipc-git').registerGitIpc({ handle, projectRoot, resolveInRoot, git, providers, resolveUtilityModel, deps, shell });
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('dev.drops.agent');
@@ -2097,10 +1998,6 @@ handle('schedule:list', () => scheduleList());
 handle('schedule:save', async (input) => {
   try {
     const { allowBroadDir: _abd, ...safeInput } = (input && typeof input === 'object' ? input : {});
-    const label = String(safeInput.name || safeInput.prompt || 'Scheduled task').slice(0, 120);
-    if (!await confirmNative('Save scheduled task?', `${label}\nProject: ${safeInput.projectDir || currentProject || ''}`, 'Save Schedule')) {
-      return { error: 'Saving scheduled task was not approved.' };
-    }
     return saveSchedule(safeInput);
   } catch (e) { return { error: e.message }; }
 });
