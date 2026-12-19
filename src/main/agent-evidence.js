@@ -211,16 +211,20 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   const previous = checks.find((check) => check.key === key);
   const detail = String(output).split(/\r?\n/).find((line) => /Error|FAIL|not ok/i.test(line))
     || String(output).trim().split(/\r?\n/).at(-1) || 'verification failed';
+  const tests = passed ? require('./turn-result').passedTests(output) : 0;
   const isShellSyntaxNoise = !passed && /not a valid statement separator|ParserError/i.test(String(output));
   const failure = (passed || isShellSyntaxNoise) ? null : detail.trim().slice(0, 240);
   const recovered = passed && previous?.failure ? previous.failure : previous?.recovered;
   const recoveredToolId = passed && previous?.failure ? previous.toolId : previous?.recoveredToolId;
   const next = isShellSyntaxNoise
     ? checks
-    : [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now() }];
+    : [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(), ...(tests ? { tests } : {}) }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
-  const hasFailingCheck = data.verificationChecks.some((check) => check.failure);
+  // Only a failure seen in this task fails this task. An older one stays listed as an unresolved issue, but
+  // it no longer sends every later task back to "fix" it.
+  const since = run.startedAt || 0;
+  const hasFailingCheck = data.verificationChecks.some((check) => check.failure && (check.checkedAt || 0) >= since);
   const oldIssues = (passed && !hasFailingCheck)
     ? []
     : (data.unresolvedIssues || []).filter((issue) => !checks.some((check) =>
@@ -230,6 +234,29 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   run.verifiedAfterEdit = true;
   run.lastVerify = hasFailingCheck ? 'fail' : 'pass';
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
+}
+
+/**
+ * Drops failed checks (and their unresolved-issue lines) that name project files which no longer exist, such
+ * as `python chess3d.py` after chess3d.py was deleted: they can never pass again and only confuse the agent.
+ */
+function pruneStaleChecks(data, root) {
+  const fs = require('fs');
+  const path = require('path');
+  const gone = (text) => {
+    const files = String(text).match(/[\w./\\-]+\.[a-z0-9]{1,5}\b/gi) || [];
+    const local = files.filter((f) => !/^https?:/i.test(f) && !/^\d+(\.\d+)+$/.test(f));
+    return local.length > 0 && local.every((f) => {
+      try { return !fs.existsSync(path.resolve(root, f)); } catch { return false; }
+    });
+  };
+  const stale = (data.verificationChecks || []).filter((check) => check.failure && gone(check.display));
+  if (!stale.length) return 0;
+  const staleDisplays = new Set(stale.map((check) => check.display));
+  data.verificationChecks = data.verificationChecks.filter((check) => !stale.includes(check));
+  data.unresolvedIssues = (data.unresolvedIssues || []).filter((issue) =>
+    ![...staleDisplays].some((display) => issue.startsWith(`${display}: `)));
+  return stale.length;
 }
 
 const MAX_PLAN_TASKS = 40;
@@ -405,7 +432,7 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = {
+module.exports = { pruneStaleChecks,
   unprovenClaimNote,
   sourceFingerprint,
   verifiedCount,
@@ -427,5 +454,6 @@ module.exports = {
   keepUserFollowUps,
   plannedTodos,
   decomposePlan,
+  MAX_PLAN_TASKS,
   recordVerification,
 };

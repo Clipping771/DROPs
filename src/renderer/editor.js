@@ -526,6 +526,15 @@ const Editor = (() => {
     if (!tabs.length) hide();
   }
 
+  /** Reads a file to show it; one that can hold secrets (.env, keys) is asked about first. Null when the user says no. */
+  async function readAsking(rel) {
+    const project = S.project;
+    const read = (allow) => api.readFile(project, rel, allow).catch((e) => ({ error: e.message }));
+    const r = await read(false);
+    if (!r.sensitive) return r;
+    return await confirmBox('Open this file?', `${rel} can hold passwords or keys.`, 'Open') ? read(true) : null;
+  }
+
   async function openFile(rel, line = 0, fileOpts = {}) {
     if (!S.project) return;
     rel = rel.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -534,7 +543,8 @@ const Editor = (() => {
     const wantPreview = md && !(line > 0) && fileOpts.preview !== false;
     let t = tabs.find((x) => x.kind === 'file' && x.rel === rel);
     if (!t) {
-      const r = await api.readFile(S.project, rel).catch((e) => ({ error: e.message }));
+      const r = await readAsking(rel);
+      if (!r) { if (!tabs.length) hide(); return; }
       if (r.error) { toast(`${baseName(rel)}: ${r.error.replace(/^Error invoking remote method[^:]*: (Error: )?/, '')}`); if (!tabs.length) hide(); return; }
       const uri = monaco.Uri.file(`/drops/${projSlug()}/${rel}`);
       const existing = monaco.editor.getModel(uri);
@@ -577,7 +587,8 @@ const Editor = (() => {
     const v = currentView();
     if (!v || !S.project) return;
     const b = await api.baseline(v.id, rel);
-    const cur = await api.readFile(S.project, rel).catch(() => ({ content: '' }));
+    const cur = await readAsking(rel);
+    if (!cur) return;
     if (!b.found) { const g = await api.gitVersions(S.project, rel); return openDiff(rel, g.original, cur.content || '', 'vs HEAD'); }
     return openDiff(rel, b.content ?? '', cur.content ?? '', 'session changes');
   }
@@ -613,7 +624,7 @@ const Editor = (() => {
     for (const t of tabs) {
       if (t.rel !== rel) continue;
       if (t.kind === 'file' && !t.dirty) {
-        const r = await api.readFile(S.project, rel).catch(() => null);
+        const r = await api.readFile(S.project, rel, true).catch(() => null);
         if (r?.content != null && r.content !== t.model.getValue()) {
           t.model.setValue(r.content); t.saved = t.model.getAlternativeVersionId(); t.dirty = false;
           if (active === t && t.previewMode && mdPreview) {
@@ -622,7 +633,7 @@ const Editor = (() => {
           }
         }
       } else if (t.kind === 'diff') {
-        const r = await api.readFile(S.project, rel).catch(() => null);
+        const r = await api.readFile(S.project, rel, true).catch(() => null);
         if (r?.content != null) t.modified.setValue(r.content);
       }
     }

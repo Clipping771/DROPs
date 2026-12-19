@@ -4,5 +4,22 @@
   "check": "node --test",
   "filesExist": [
     "test/sanitize.test.js"
+  ],
+  "mutants": [
+    {
+      "file": "src/sanitize.js",
+      "with": "mutants/no-ampersand.js",
+      "name": "no-ampersand"
+    },
+    {
+      "file": "src/sanitize.js",
+      "with": "mutants/no-quotes.js",
+      "name": "no-quotes"
+    },
+    {
+      "file": "src/sanitize.js",
+      "with": "mutants/no-angle-brackets.js",
+      "name": "no-angle-brackets"
+    }
   ]
 }

@@ -310,7 +310,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
       }
       const waitMs = Math.min(waits[attempt] * 1000, remaining);
       const waitSec = waitMs === waits[attempt] * 1000 ? waits[attempt] : Math.round(waitMs / 1000);
-      opts.emit('notice', { message: `${bare(opts.model)}: ${st === 429 ? 'rate limit reached' : 'temporarily unavailable'}; waiting ${waitSec}s before trying again (${attempt + 1}/${waits.length}).` });
+      opts.emit('notice', { transient: true, message: `${bare(opts.model)}: ${st === 429 ? 'rate limit reached' : 'temporarily unavailable'}; waiting ${waitSec}s before trying again (${attempt + 1}/${waits.length}).` });
       await waitFor(waitMs, opts.signal);
     }
   }

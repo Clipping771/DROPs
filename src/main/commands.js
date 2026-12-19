@@ -48,13 +48,18 @@ function listCommands(projectDir, userDir) {
 //   ---
 // The agent sees every skill's name and description, and loads the full instructions with the
 // `skill` tool when a task matches. Files next to SKILL.md (templates, scripts) can be read through it.
+/** One front matter value: plain, quoted, or a YAML block ("description: >" with indented lines below). */
+function frontMatterValue(front, key) {
+  const m = front.match(new RegExp(`^${key}:[ \\t]*(.*(?:\\r?\\n[ \\t]+.*)*)`, 'm'));
+  return (m?.[1] || '').replace(/^[|>][+-]?\d?[ \t]*(?=\r?\n|$)/, '').replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, '');
+}
 function parseSkill(text, fallbackName) {
   let body = String(text || '').replace(/^\uFEFF/, '');
   let name = '', description = '';
   const fm = body.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (fm) {
-    name = ((fm[1].match(/^name:\s*(.+)$/m) || [])[1] || '').trim().replace(/^["']|["']$/g, '');
-    description = ((fm[1].match(/^description:\s*(.+)$/m) || [])[1] || '').trim().replace(/^["']|["']$/g, '');
+    name = frontMatterValue(fm[1], 'name');
+    description = frontMatterValue(fm[1], 'description');
     body = body.slice(fm[0].length);
   }
   body = body.trim();
@@ -121,4 +126,4 @@ function readSkillFile(skill, rel) {
   return fs.readFileSync(real, 'utf8');
 }
 
-module.exports = { parseCommandFile, readCommandDir, listCommands, parseSkill, readSkillDir, listSkills, readSkillFile };
+module.exports = { parseCommandFile, readCommandDir, listCommands, skillIntegrityHash, parseSkill, readSkillDir, listSkills, readSkillFile };

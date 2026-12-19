@@ -180,7 +180,9 @@ test('weak-model scaffolding: prunes overlapping tools, prefetches mentioned fil
     { text: 'Checked.' },
   ], 'Weak scaffold');
   try {
-    const weakDefs = agent.toolDefs('gpt-4o-mini').map((d) => d.name);
+    // A genuinely small model (a local 4B) gets the reduced toolset; a name like "mini" alone no longer does.
+    const weakDefs = agent.toolDefs('ollama:qwen3:4b').map((d) => d.name);
+    assert.ok(agent.toolDefs('gpt-4o-mini').some((d) => d.name === 'code_search'), 'gpt-4o-mini (128k) gets the full toolset');
     assert.ok(weakDefs.includes('edit_file') && weakDefs.includes('read_file') && weakDefs.includes('save_plan'));
     assert.ok(!weakDefs.includes('multi_edit') && !weakDefs.includes('apply_patch') && !weakDefs.includes('code_search'));
 

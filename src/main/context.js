@@ -252,4 +252,30 @@ const SUMMARY_SYSTEM = `You compress a coding session so the agent can continue 
 ## Next steps — the remaining plan.
 Be specific (paths, names, numbers). No pleasantries.`;
 
-module.exports = { projectProfile, repoMap, transcriptText, SUMMARY_SYSTEM };
+/**
+ * Shortens tool results in place, oldest first, until about `tokens` are saved. Needs no model. The newest messages
+ * keep much more, so the running step still has what it just read. Returns the tokens saved.
+ */
+function trimToolResults(messages, tokens) {
+  const want = tokens * 4;
+  let saved = 0;
+  const cut = (text, keep) => {
+    if (text.length <= keep + 200) return text;
+    const next = `${text.slice(0, Math.floor(keep * 0.7))}\n… [shortened to fit the model's context; run or read it again if you need it] …\n${text.slice(-Math.floor(keep * 0.3))}`;
+    saved += text.length - next.length;
+    return next;
+  };
+  const pass = (list, keep) => {
+    for (const m of list) for (const b of Array.isArray(m.content) ? m.content : []) {
+      if (saved >= want) return;
+      if (b.type !== 'tool_result') continue;
+      if (typeof b.content === 'string') b.content = cut(b.content, keep);
+      else for (const part of b.content || []) if (part.type === 'text') part.text = cut(part.text, keep);
+    }
+  };
+  pass(messages.slice(0, -4), 500);
+  pass(messages, 4000);
+  return Math.round(saved / 4);
+}
+
+module.exports = { trimToolResults, projectProfile, repoMap, transcriptText, SUMMARY_SYSTEM };

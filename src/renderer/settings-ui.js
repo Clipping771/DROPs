@@ -104,6 +104,7 @@ window.SettingsUI = (() => {
                 <div class="add-prov-row"><label class="muted">Base URL</label><input class="input" id="addCustomUrl" placeholder="https://api.example.com/v1"></div>
                 <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addCustomKey" autocomplete="off" placeholder="Optional"></div>
                 <div class="add-prov-row"><label class="muted">Models</label><input class="input" id="addCustomModels" placeholder="Optional comma-separated IDs (leave blank to auto-fetch /models)"></div>
+                <div class="add-prov-row"><label class="muted" for="addCustomContext">Context size</label><input class="input" id="addCustomContext" inputmode="numeric" placeholder="Automatic"></div>
                 <div class="add-prov-acts"><span class="grow"></span><button type="button" class="btn sm" id="cancelAddCustom">Cancel</button><button type="button" class="btn sm primary" id="confirmAddCustom">Add &amp; Test</button></div>
               </div>
               <div class="prov-status" id="addProvStatus"></div>
@@ -132,7 +133,7 @@ window.SettingsUI = (() => {
           <div class="set-card"><div class="set-sub">Local models (Ollama)</div>
             ${setItem('Use Ollama', 'Run models fully offline on this PC: private and free. Needs a model with tool support, such as qwen3 or llama3.1.', tgl('setOllama'))}
             ${setItem('Ollama URL', '<span id="ollamaStatus"></span>', '<input class="input" id="setOllamaUrl"><button type="button" class="btn sm" id="testOllama">Test</button>')}
-            ${setItem('Context window (tokens)', '8192 is a good start for 27B–30B models with 16 GB RAM. Bigger needs more memory.', '<input class="input num" type="number" id="setOllamaCtx" min="4096" step="4096">')}
+            ${setItem('Context window (tokens)', 'Leave empty for Auto (sized to this computer\'s memory). Bigger needs more memory.', '<input class="input num" type="number" id="setOllamaCtx" min="4096" step="4096" placeholder="Auto">')}
             <div class="set-pad" id="ollamaDl"></div>
           </div>
         </section>
@@ -144,6 +145,7 @@ window.SettingsUI = (() => {
             ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
             ${setItem('Independent QA agent', 'When a task names SPEC.md, a separate QA call writes browser or HTTP checks from the spec alone before coding starts.', tgl('setQaAgent'))}
             ${setItem('Cross-model gate', 'Reviews completed edits with a model from a different family before finishing (defaults on when 2+ families are configured).', tgl('setCrossModelGate'))}
+            ${setItem('Design second opinion', 'After DROPs opens a changed page, a model that can see (Claude, Gemini or GPT) looks at the screenshot against your request and lists what looks wrong or unfinished. Costs one extra call each time, at most twice per request.', tgl('setDesignReview'))}
             ${setItem('Auto-compact context at (tokens)', 'Older turns are summarised past this size. Lower is cheaper; higher keeps more detail.', '<input class="input num" type="number" id="setCompact" min="20000" step="10000">')}
             ${setItem('Maximum steps per request', 'Safety limit on agent iterations for one message.', '<input class="input num" type="number" id="setSteps" min="10" step="10">')}
             ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
@@ -174,6 +176,10 @@ window.SettingsUI = (() => {
           <div class="set-card">
             ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
             ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
+          </div>
+          <div class="set-card"><div class="set-sub">Skills</div>
+            ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
+            ${setItem('Added from the web', 'Available in every project.', '<div id="skillList" class="mcp-list"></div>', 'stack')}
           </div>
           <div class="set-card"><div class="set-sub">Custom slash commands</div>
             ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
@@ -325,7 +331,7 @@ window.SettingsUI = (() => {
     timeoutField.placeholder = '{"models":{"custom:muse-glimmer":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
     val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || 0);
-    val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || 16384); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
+    val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || ''); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
     val('#setHealSentry', s.healSentryUrl || '');
@@ -345,6 +351,21 @@ window.SettingsUI = (() => {
       } finally { pollHeal.disabled = !S.project; }
     };
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
+    const paintSkills = async () => {
+      const box = $('#skillList', m); if (!box) return;
+      const list = await api.skillsInstalled().catch(() => []);
+      box.replaceChildren(...(list.length ? list.map((k) => {
+        const row = h('div', 'mcp-row');
+        const remove = h('button', 'btn ghost sm', 'Remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `Remove the skill ${k.name}`);
+        remove.onclick = async () => { remove.disabled = true; await api.skillsRemove(k.name); paintSkills(); };
+        row.title = k.description;
+        row.append(h('b', '', k.name), h('span', 'muted', k.source), remove);
+        return row;
+      }) : [h('span', 'muted', 'None yet.')]));
+    };
+    paintSkills();
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
@@ -410,8 +431,8 @@ window.SettingsUI = (() => {
     const gateDefaultOn = defaultCrossModelGate(s);
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
-      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
-      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
+      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
+      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
     const toggleAutonomous = T.autonomous.onclick;
@@ -452,6 +473,12 @@ window.SettingsUI = (() => {
         $('b', r).textContent = x.name;
         $('.muted', r).textContent = x.status === 'connected' ? `${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}${x.trusted ? ' · trusted' : ''}` : x.status === 'error' || x.status === 'approval required' ? x.error : x.status;
         r.title = x.untrusted ? x.command : (x.tools || []).join(', ');
+        if (x.signIn) {
+          $('.muted', r).textContent = `${x.error} Opens ${x.signIn} in your browser.`;
+          const b = h('button', 'btn sm', 'Sign in'); b.type = 'button';
+          b.onclick = async () => { b.disabled = true; paintMcp(await api.mcpSignIn(x.name, x.signIn)); };
+          r.appendChild(b);
+        }
         if (x.untrusted) {
           const b = h('button', 'btn sm'); b.type = 'button'; b.innerHTML = icon('shield', 'xs') + 'Review and trust';
           b.onclick = async () => {
@@ -678,6 +705,9 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).value = '';
       $('#addCustomKey', m).placeholder = 'sk-... (optional for local servers)';
       $('#addCustomModels', m).value = '';
+      $('#addCustomContext', m).value = '';
+      $('#addCustomContext', m).closest('.add-prov-row').hidden = false;
+      $('#addCustomContext', m).placeholder = 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Add Provider';
       $('#addProvStatus', m).textContent = '';
       const sel = $('#addProvPreset', m);
@@ -698,6 +728,10 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).value = '';
       $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
       $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
+      $('#addCustomContext', m).closest('.add-prov-row').hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
+      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => Number(n));
+      $('#addCustomContext', m).value = cp.context ? String(cp.context) : '';
+      $('#addCustomContext', m).placeholder = found.length ? `Automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Save Changes';
       $('#addProvStatus', m).textContent = '';
       addPanel.hidden = false;
@@ -742,6 +776,11 @@ window.SettingsUI = (() => {
       const models = $('#addCustomModels', m).value.split(',').map((x) => x.trim()).filter(Boolean);
       const st = $('#addProvStatus', m);
       if (!baseURL) { st.className = 'prov-status err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
+      // "32768", "32,768" and "32k" all work; empty means DROPs finds out by itself.
+      const typed = $('#addCustomContext', m).value.trim().replace(/[,\s]/g, '');
+      const size = typed.match(/^(\d+)(k?)$/i);
+      if (typed && !size) { st.className = 'prov-status err-text'; st.textContent = 'Enter the context size in tokens, for example 32768, or leave it empty.'; return; }
+      const context = size ? Number(size[1]) * (size[2] ? 1024 : 1) : undefined;
       const isEdit = Boolean(editingProvId);
       const id = editingProvId === '__legacy_custom__' ? 'custom' : (editingProvId || `cp_${Date.now().toString(36)}`);
       let patch;
@@ -749,11 +788,11 @@ window.SettingsUI = (() => {
         patch = { customLabel: label, customBaseUrl: baseURL };
         if (apiKey) patch.providerKeys = { custom: apiKey };
       } else if (editingProvId) {
-        const next = (S.settings.customProviders || []).map((x) => (x.id === editingProvId ? { ...x, label, baseURL, models } : x));
+        const next = (S.settings.customProviders || []).map((x) => (x.id === editingProvId ? { ...x, label, baseURL, models, context } : x));
         patch = { customProviders: next };
         if (apiKey) patch.providerKeys = { [editingProvId]: apiKey };
       } else {
-        const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
+        const next = [...(S.settings.customProviders || []), { id, label, baseURL, models, ...(context ? { context } : {}) }];
         patch = { customProviders: next };
         if (apiKey) patch.providerKeys = { [id]: apiKey };
       }
@@ -820,7 +859,8 @@ window.SettingsUI = (() => {
         fill.style.width = (p.total ? pct : 5) + '%';
         note.textContent = p.total ? `${p.status} — ${pct}% of ${(p.total / 1e9).toFixed(1)} GB` : p.status;
       });
-      const r = await api.ollamaPull(name);
+      let r = await api.ollamaPull(name);
+      if (r.needsConfirm && await confirmBox('Download this Ollama model?', r.needsConfirm, 'Download')) r = await api.ollamaPull(name, true);
       btn.disabled = false;
       if (r.ok) { fill.style.width = '100%'; note.textContent = `Downloaded — pick "${name}" in the model menu.`; note.className = 'dl-note ok-text'; await reloadModels(); }
       else { note.textContent = r.error; note.className = 'dl-note err-text'; bar.hidden = true; }
@@ -907,7 +947,7 @@ window.SettingsUI = (() => {
         computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),
-        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: num('#setOllamaCtx', 16384, 4096),
+        ollamaEnabled: T.ollama.classList.contains('on'), ollamaUrl: $('#setOllamaUrl', m).value.trim() || 'http://127.0.0.1:11434', ollamaCtx: Number($('#setOllamaCtx', m).value) > 0 ? Math.max(4096, Number($('#setOllamaCtx', m).value)) : 0,
         specFirst: $('#setSpecFirst', m).classList.contains('on'),
         parallelPlanning: T.parallelPlanning.classList.contains('on'),
         autonomousMode: T.autonomous.classList.contains('on'),
@@ -918,11 +958,12 @@ window.SettingsUI = (() => {
         healOtelUrl: $('#setHealOtel', m).value.trim(),
         milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
-        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'),
+        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
         chatActivity: $('#setChatActivity', m).value,
+        designReview: T.designReview.classList.contains('on'),
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
       };
       if (typeof s.crossModelGate === 'boolean' || T.crossModelGate.classList.contains('on') !== gateDefaultOn) {

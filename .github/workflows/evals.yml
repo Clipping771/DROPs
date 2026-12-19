@@ -1,0 +1,80 @@
+# Live eval: the 24 golden tasks, repeated, against a pinned model. Manual only (Actions > Run workflow):
+# it never runs on a schedule or on pull requests, and it blocks nothing. Reports are uploaded as
+# artifacts (not committed). Skips itself when no model key is configured.
+#
+# Configure in the repository settings:
+#   variables  EVAL_MODEL      exact model id, e.g. claude-sonnet-5-5 or custom:glm-5.3-flash
+#              EVAL_BASE_URL   only for custom: models (OpenAI-compatible endpoint)
+#   secrets    ANTHROPIC_API_KEY, or DROPS_CUSTOM_API_KEY for custom: models
+name: DROPs Evals (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Exact model id (defaults to the EVAL_MODEL variable)'
+        required: false
+      repeat:
+        description: 'Runs per task (1-10)'
+        required: false
+        default: '3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      EVAL_MODEL: ${{ inputs.model || vars.EVAL_MODEL }}
+      EVAL_REPEAT: ${{ inputs.repeat || '3' }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DROPS_CUSTOM_API_KEY: ${{ secrets.DROPS_CUSTOM_API_KEY }}
+      DROPS_CUSTOM_BASE_URL: ${{ vars.EVAL_BASE_URL }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Check configuration
+        id: cfg
+        shell: bash
+        run: |
+          if [ -z "$EVAL_MODEL" ] || { [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$DROPS_CUSTOM_API_KEY" ]; }; then
+            echo "Evals skipped: set the EVAL_MODEL variable and a model API key secret." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.cfg.outputs.run == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.cfg.outputs.run == 'true'
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+        if: steps.cfg.outputs.run == 'true'
+      - name: Run golden tasks
+        if: steps.cfg.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          node evals/run.js --model "$EVAL_MODEL" --repeat "$EVAL_REPEAT" --timeout 300 2>&1 | tee eval.log
+      - name: Summary
+        if: always() && steps.cfg.outputs.run == 'true'
+        shell: bash
+        run: |
+          f=$(ls -t evals/results/*.md 2>/dev/null | head -1)
+          if [ -n "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.cfg.outputs.run == 'true'
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: |
+            evals/results/*.json
+            evals/results/*.md
+            eval.log
+          if-no-files-found: warn

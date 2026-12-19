@@ -13,10 +13,13 @@ const { Readable } = require('node:stream');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 test('Stage 2.1 & Audit 7: renderer innerHTML sinks escape untrusted values, enforce rel="noopener noreferrer", and use #sessionList', () => {
-  const panelsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'panels.js'), 'utf8');
+  // panels.js and the files split out of it.
+  const panelsSrc = ['panels.js', 'project-map.js', 'terminals.js', 'bit-panel.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
   const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'settings-ui.js'), 'utf8');
   const editorSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'editor.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const appSrc = ['app.js', 'chat-activity.js', 'chat-cards.js', 'composer.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
 
   // Dead #list selector replaced with #sessionList
   assert.ok(!panelsSrc.includes("$('#list')"), 'panels.js must not query non-existent #list');

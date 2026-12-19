@@ -233,7 +233,7 @@ class TaskManager {
             require('./store').writeJson(f, full);
             this._cacheTask(full, fileStamp(f));
           }
-        } catch { }
+        } catch (e) { require('./logger').quiet('tasks', 'restore a task file')(e); }
       }
       for (const entry of entries) {
         if (entry.status === STATUS.RUNNING) {
@@ -251,7 +251,7 @@ class TaskManager {
               full.completed_at = entry.completed_at;
               require('./store').writeJson(f, full);
               this._cacheTask(full, fileStamp(f));
-            } catch { }
+            } catch (e) { require('./logger').quiet('tasks', 'reconcile a task file')(e); }
           }
         }
       }
@@ -337,7 +337,7 @@ class TaskManager {
         this._cacheTask(parsed, fileStamp(f));
         return parsed;
       }
-    } catch { }
+    } catch (e) { require('./logger').quiet('tasks', 'read a task file')(e); }
     return null;
   }
 
@@ -413,7 +413,7 @@ class TaskManager {
 
   // Submit a task into the system. If session has an active running task,
   // queue it by default, unless action === 'steer' or concurrent === true.
-  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false } = {}) {
+  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false, work = false } = {}) {
     this._ensureLoaded();
     const priorSplit = this.pendingSplits.get(taskParams.session_id);
     if (priorSplit) await priorSplit.catch(() => {});
@@ -430,7 +430,7 @@ class TaskManager {
       // Steer active agent safely at turn boundary
       const agent = this.deps.getAgent?.(sid);
       if (agent && agent.busy) {
-        agent.steer(task.prompt, task.images, task.task_id, quiet);
+        agent.steer(task.prompt, task.images, task.task_id, quiet, work);
         task.status = STATUS.STEERED;
         task.execution_metadata.steered = true;
         this.saveTask(task);
@@ -907,7 +907,7 @@ class TaskManager {
     const subs = this.subscribers.get(taskId);
     if (subs) {
       for (const fn of subs) {
-        try { fn(event); } catch { }
+        try { fn(event); } catch (e) { require('./logger').quiet('tasks', 'task event listener')(e); }
       }
     }
 
@@ -925,7 +925,7 @@ class TaskManager {
     const log = this.eventLogs.get(taskId) || [];
     for (const ev of log) {
       if (ev.seq > fromSeq) {
-        try { fn(ev); } catch { }
+        try { fn(ev); } catch (e) { require('./logger').quiet('tasks', 'task event replay')(e); }
       }
     }
 
@@ -941,7 +941,7 @@ class TaskManager {
   notifySession(sessionId, type, payload) {
     try {
       this.deps.sendEvent?.(sessionId, type, payload);
-    } catch { }
+    } catch (e) { require('./logger').quiet('tasks', 'send a task event')(e); }
   }
 }
 

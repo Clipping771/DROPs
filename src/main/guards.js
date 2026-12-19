@@ -19,6 +19,8 @@ const VERIFY_RE = new RegExp([
   String.raw`\bcargo\s+(test|check|build|clippy)\b`, String.raw`\bgo\s+(test|build|vet)\b`,
   String.raw`\bdotnet\s+(build|test)\b`, String.raw`\b(mvn|mvnw|gradle|gradlew)\b.*\b(test|build|verify|check|compile)\b`,
   String.raw`\bmake\s+(test|check|build|all)?\b`, String.raw`\bphp\s+artisan\s+test\b`, String.raw`\bflutter\s+(test|analyze)\b`,
+  // A test file run directly: node test.js, python tests/test_cart.py, node cart.test.js
+  String.raw`\b(node|tsx|bun|deno\s+run|python3?|py|ruby|php)\s+(?:[\w.-]+/)*(?:tests?|test_\w+|[\w-]+[._-](?:test|spec))\.(?:[cm]?[jt]s|py|rb|php)\b`,
   String.raw`\bdeno\s+(test|check|lint)\b`, String.raw`\bswift\s+(build|test)\b`,
 ].join('|'), 'i');
 

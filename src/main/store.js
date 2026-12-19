@@ -39,6 +39,7 @@ const DEFAULTS = {
   updateCheck: true,
   runInBackground: false,
   evidenceCheck: true,
+  skillSearch: true, // the agent may look for skills online; adding one still asks
   shellCheckpoints: true,
   lessons: true,
   compactAt: 180000,
@@ -65,7 +66,7 @@ const DEFAULTS = {
   maxTokensPerTask: 0,
   ollamaEnabled: true,
   ollamaUrl: 'http://127.0.0.1:11434',
-  ollamaCtx: 16384,
+  ollamaCtx: 0, // 0 = Auto: sized to this machine's memory (ollama.autoCtx)
   // tools
   mcpServers: {},
   allowProjectMcp: false,
@@ -94,6 +95,7 @@ const DEFAULTS = {
   // OpenAI-compatible providers
   providerKeysEnc: {},
   customProviders: [],
+  learnedContext: {}, // model id -> context size its server reported when a request was too long
   customBaseUrl: '',
   customLabel: 'Custom',
   lmstudioEnabled: false,
@@ -618,8 +620,10 @@ function isValidProviderUrl(u) {
   }
 }
 
-const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeShown', 'updateDismissed', 'trustedSkillHashes', 'schedules']);
-const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', 'trustedSkillHashes']);
+// Trust maps change only through the main-process trust handlers, which ask for native confirmation.
+const TRUST_MAP_KEYS = ['trustedSkillHashes', 'trustedInstructionHashes'];
+const INTERNAL_ONLY_KEYS = new Set(['crashSeenAt', 'windowBounds', 'trayNoticeShown', 'updateDismissed', 'learnedContext', ...TRUST_MAP_KEYS, 'schedules']);
+const INTERNAL_SETTINGS_KEYS = new Set(['apiKeyEnc', 'geminiKeyEnc', 'providerKeysEnc', ...TRUST_MAP_KEYS]);
 const SETTABLE_KEYS = new Set([
   ...Object.keys(DEFAULTS).filter((k) => !INTERNAL_SETTINGS_KEYS.has(k)),
   'scheduleAnswerMinutes',
@@ -627,6 +631,7 @@ const SETTABLE_KEYS = new Set([
   'crossModelGate',
   'parallelPlanning',
   'uiCheck',
+  'designReview',
   'crossFileGuard',
   'specPlan',
   'autoFallback',
@@ -692,8 +697,8 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       apiKeyEnc: _a, geminiKeyEnc: _g, providerKeysEnc: _p,
       ...rest
     } = patch || {};
-    if (!internal) delete rest.trustedSkillHashes;
-    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
+    if (!internal) for (const key of TRUST_MAP_KEYS) delete rest[key];
+    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'designReview', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
     for (const [k, v] of Object.entries(rest)) {
       const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
       if (!allowed) {
@@ -741,6 +746,9 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     }
     if (Array.isArray(rest.customProviders)) {
       for (const cp of rest.customProviders) {
+        if (cp?.context !== undefined && !(Number.isInteger(cp.context) && cp.context >= 1024 && cp.context <= 10_000_000)) {
+          throw new Error(`Provider "${cp.label || cp.id}": the context size must be a number of tokens, for example 32768.`);
+        }
         if (cp?.baseURL && !isValidProviderUrl(cp.baseURL)) {
           throw new Error(`Provider "${cp.label || cp.id}" base URL must use https:// (or http:// for localhost only).`);
         }

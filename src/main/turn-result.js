@@ -1,0 +1,65 @@
+// The result card under an answer: what state the work is in and what proves it. It is built only from what DROPs
+// recorded (commands that ran, files that changed, checks that failed), never from what the model says about its work.
+const { redact } = require('./shell');
+
+const short = (text, max) => { const s = redact(String(text || '')).text.replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+
+/** How many tests passed, from the output of the common test runners; 0 when it does not say. */
+function passedTests(output) {
+  const text = String(output || '').replace(/\u001b\[[0-9;]*m/g, '');
+  const hit = text.match(/^[#ℹ]\s*pass\s+(\d+)/m) // node --test
+    || text.match(/^\s*Tests:?\s+(?:\d+ (?!passed)\w+[,|]?\s*(?:\|\s*)?)*(\d+) passed/m) // jest, vitest
+    || text.match(/\b(\d+) passed\b/) || text.match(/\b(\d+) passing\b/); // pytest, playwright, cargo; mocha
+  return hit ? Number(hit[1]) : 0;
+}
+
+/** The points of a note DROPs wrote under the answer: its bullets, or its one sentence. */
+function notePoints(label) {
+  const bullets = [...String(label).matchAll(/^>\s*-\s+(.+)$/gm)].map((m) => m[1]);
+  return bullets.length ? bullets : [String(label).replace(/^[\s>]*(?:\*\*DROPs:\*\*|\[DROPs\])\s*/, '')];
+}
+
+/**
+ * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number, todos?: any[] }} facts
+ * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
+ *   null when there is nothing to report, such as after a plain answer.
+ */
+function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
+  if (!turn) return null;
+  const files = Object.keys(turn.files || {}).length;
+  const ran = checks.filter((c) => (c.checkedAt || 0) >= turn.at);
+  // An error or a stop with nothing to show for it already has its own line in the chat.
+  if (!files && !ran.length && (stopped || error || !notes.length)) return null;
+  const fresh = !run?.edited || !!run.verifiedAfterEdit;
+  const list = ran.map((c) => ({ text: short(c.display, 80), ok: !c.failure, toolId: c.toolId,
+    ...(c.failure ? { why: short(c.failure, 160) } : {}), ...(c.tests ? { tests: c.tests } : {}), ...(!c.failure && !fresh ? { old: true } : {}) }))
+    .sort((a, b) => Number(a.ok) - Number(b.ok));
+  const open = notes.flatMap(notePoints);
+  for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
+  const current = requirements.filter((r) => r.evidence?.at >= turn.at);
+  const verified = requirements.filter((r) => r.status === 'verified').length;
+  const failed = list.some((c) => !c.ok) || current.some((r) => r.status === 'failed') || !!run?.diagErrors?.size;
+  const proven = fresh && (list.some((c) => c.ok) || current.some((r) => r.status === 'verified'));
+  const state = stopped ? 'stopped' : failed ? 'failed'
+    : error || run?.uiIssue || run?.noChangeLabeled || run?.planLabeled ? 'unfinished'
+      : proven && !open.length && (!current.length || verified === requirements.length) ? 'verified' : 'untested';
+  // Work that is not done is named: the first open step of the plan, and how many there are.
+  const steps = todos.filter((x) => x.status !== 'completed');
+  const next = steps.find((x) => x.status === 'in_progress') || steps[0];
+  const left = next && !run?.planLabeled && (state === 'unfinished' || state === 'stopped')
+    ? { done: todos.length - steps.length, total: todos.length, next: short(next.content, 120) } : null;
+  return {
+    state, files, checks: list.slice(0, 6), open: [...new Set(open.map((x) => short(x, 220)))].slice(0, 5),
+    ...(list.length > 6 ? { moreChecks: list.length - 6 } : {}),
+    ...(current.length ? { requirements: { verified, total: requirements.length,
+      // What is still open comes first; the list is for reading, so a very long one is cut.
+      items: [...requirements].sort((a, b) => Number(a.status === 'verified') - Number(b.status === 'verified')).slice(0, 30)
+        .map((r) => ({ text: short(r.text || r.id, 160), status: ['verified', 'failed'].includes(r.status) ? r.status : 'open' })) } } : {}),
+    ...(files && run?.ranBehaviorCheck && run.lookedInBrowser ? { looked: true } : {}),
+    ...(findings ? { findings } : {}),
+    ...(left ? { left } : {}),
+    ...(error && state === 'unfinished' ? { error: true } : {}),
+  };
+}
+
+module.exports = { turnResult, passedTests, notePoints };

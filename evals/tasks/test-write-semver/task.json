@@ -4,5 +4,22 @@
   "check": "node --test",
   "filesExist": [
     "test/semver.test.js"
+  ],
+  "mutants": [
+    {
+      "file": "src/semver.js",
+      "with": "mutants/major-only.js",
+      "name": "major-only"
+    },
+    {
+      "file": "src/semver.js",
+      "with": "mutants/string-compare.js",
+      "name": "string-compare"
+    },
+    {
+      "file": "src/semver.js",
+      "with": "mutants/reversed.js",
+      "name": "reversed"
+    }
   ]
 }

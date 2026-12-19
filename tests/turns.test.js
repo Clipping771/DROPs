@@ -200,6 +200,72 @@ test('a short outage is retried; a quota error is not', { timeout: 30_000 }, asy
   } finally { srv.close(); }
 });
 
+test('a chat too long for the server: DROPs learns the limit from the refusal, shortens old results and answers', { timeout: 60_000 }, async () => {
+  const LIMIT = 32768, model = 'cp_small:gemma4:31b';
+  const sizes = [], refused = [], remembered = [];
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const tokens = Math.ceil(body.length / 4);
+      if (tokens > LIMIT) {
+        refused.push(tokens);
+        res.writeHead(400, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code: 400, message: `request (${tokens} tokens) exceeds the available context size (${LIMIT} tokens), try increasing it`, type: 'exceed_context_size_error' } }));
+      }
+      sizes.push(tokens);
+      const chunk = (delta, finish) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'gemma4:31b', choices: [{ index: 0, delta, finish_reason: finish || null }], ...(finish ? { usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } } : {}) })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`${chunk({ role: 'assistant', content: 'It fits now.' })}${chunk({}, 'stop')}data: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const settings = { customProviders: [{ id: 'cp_small', label: 'Mine', baseURL: `http://127.0.0.1:${srv.address().port}/v1`, models: ['gemma4:31b'] }], lessons: false, evidenceCheck: false, predictEnabled: false, completionAudit: false };
+  const { agent, data } = session();
+  const before = agent.deps.getSettings;
+  agent.deps.getSettings = () => ({ ...before(), ...settings });
+  agent.deps.getProviderKey = () => 'test';
+  agent.deps.rememberContextWindow = (id, limit) => remembered.push([id, limit]);
+  const errors = [];
+  agent.deps.send = (id, type, payload) => { if (type === 'error') errors.push(payload.message); };
+  data.messages = [{ role: 'user', content: [{ type: 'text', text: 'Read the files' }] }];
+  for (let i = 0; i < 6; i++) {
+    data.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${i}`, name: 'read_file', input: { path: `f${i}.js` } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: `file ${i} ${'const value = 1;\n'.repeat(1800)} end ${i}` }] });
+  }
+  data.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'I read them.' }] });
+  data.turns = [{ msgIndex: 0, files: {} }];
+  try {
+    assert.equal(providers.contextWindow(model, settings), 65_536, 'the guess before the server said anything');
+    await agent.send('What did you read?', { ...opts, model });
+    assert.deepEqual(errors, [], 'the user sees no error');
+    assert.equal(refused.length, 1, 'one refusal is enough');
+    assert.ok(sizes.length >= 1 && sizes.every((n) => n <= LIMIT));
+    assert.match(textOf(data.messages.at(-1)), /It fits now\./);
+    assert.deepEqual(remembered, [[model, LIMIT]]);
+    assert.equal(providers.contextWindow(model, settings), LIMIT);
+    assert.equal(providers.contextWindow(model, { ...settings, customProviders: [{ id: 'cp_small', context: 16384 }] }), 16384, 'a smaller size the user set wins');
+    providers.forgetContextWindows((id) => id.startsWith('cp_'));
+    assert.equal(providers.contextWindow(model, { customProviders: [{ id: 'cp_small', context: 131072 }] }), 131072);
+    assert.equal(providers.contextWindow(model, { learnedContext: { [model]: LIMIT } }), LIMIT, 'still known after a restart');
+  } finally { agent.dispose(); srv.closeAllConnections(); srv.close(); providers.forgetContextWindows(() => true); }
+});
+
+test('context limits are read from what servers really say, and small models are small on any server', () => {
+  const limit = providers.contextLimitFrom;
+  assert.equal(limit('400 request (32916 tokens) exceeds the available context size (32768 tokens), try increasing it'), 32768);
+  assert.equal(limit("This model's maximum context length is 128,000 tokens. However, your messages resulted in 130512 tokens."), 128000);
+  assert.equal(limit('prompt is too long: 210000 tokens > 200000 maximum'), 200000);
+  assert.equal(limit('The context window was exceeded'), 0);
+  for (const message of ['400 request (9 tokens) exceeds the available context size (8 tokens)', 'prompt is too long: 210000 tokens > 200000 maximum']) {
+    assert.equal(providers.failureKind(Object.assign(new Error(message), { status: 400 })), 'context-overflow');
+  }
+  const { isCompactOrWeakModel: weak } = require('../src/main/agent-prompt');
+  for (const id of ['cp_x:gemma4:e4b', 'cp_x:qwen3:4b', 'ollama:qwen3:8b', 'groq:llama-3.1-8b-instant']) assert.equal(weak(id), true, id);
+  for (const id of ['cp_x:gemma4:31b', 'openrouter:mistral/mixtral-8x7b', 'claude-haiku-5-5', 'cp_x:glm-4.7-flash:latest']) assert.equal(weak(id), false, id);
+  assert.equal(weak('cp_x:gemma4:31b', 32768), true, 'any model with a small window');
+});
+
 test('steering that misses the final answer runs next, ahead of a queued message, and is never dropped', async () => {
   const { TaskManager } = require('../src/main/tasks');
   const { agent, data } = session();
@@ -433,7 +499,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
 
-test('Phase 3: single-agent default and base prompt under 4,000 tokens', () => {
+test('Phase 3: single-agent default, 30 tools with full descriptions, cached prefix under 8,000 tokens and first request under 10,000', () => {
   const store = require('../src/main/store');
   const defaults = store.getSettings();
   assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
@@ -446,8 +512,96 @@ test('Phase 3: single-agent default and base prompt under 4,000 tokens', () => {
     const names = new Set(defs.map((d) => d.name));
     assert.equal(names.has('swarm'), false, 'swarm omitted by default');
     assert.equal(names.has('run_workflow'), false, 'run_workflow omitted by default');
+    // 24 core tools plus the code-intelligence tools that are now always offered (code_search, find_references,
+    // type_check, multi_edit, rename_symbol) and search_tools, which also finds built-in opt-in tools.
+    assert.equal(defs.length, 30, 'default tool count');
     const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
-    assert.ok(Math.ceil(baseChars / 4) < 4000, `base prompt should be <4000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    // Tool descriptions are sent whole (they carry each tool's rules); this prefix is cached, so it is paid once.
+    // 8,000 (was 6,000): the full working procedure, tools notes and visual-results guidance came back on
+    // 2026-12-18 after trimming them made the agent stop planning and checking its work.
+    assert.ok(Math.ceil(baseChars / 4) < 8000, `cached prefix (system + tools) should be <8000 tokens, got ${Math.ceil(baseChars / 4)}`);
+    // The first request also carries the per-turn context (repo map, plan, lessons). Keep it bounded too.
+    const firstChars = baseChars + agent.dynamicPromptContext(model, 'fix the login bug').length;
+    // Room for the 12,000-character repo map a real project gets (about 3,000 tokens).
+    assert.ok(Math.ceil(firstChars / 4) < 10000, `first request should be <10000 tokens, got ${Math.ceil(firstChars / 4)}`);
+  } finally { agent.dispose(); }
+});
+
+test('closing a chat writes it but keeps its date; using it changes the date', async () => {
+  const { agent } = session();
+  let written = null;
+  agent.deps.save = (data) => { written = data.updated; };
+  agent.data.updated = 1000;
+  agent.save(true, { touch: false });
+  assert.equal(written, 1000);
+  agent.save(true);
+  assert.ok(written > 1000);
+  agent.data.updated = 2000;
+  written = null;
+  await agent.dispose();
+  assert.equal(written, 2000, 'an old chat must not move to the top of the list because it was closed');
+});
+
+test('A small local model gets the same rules in fewer words, and only about tools it has', () => {
+  const { agent } = session();
+  try {
+    const small = 'ollama:qwen3:4b';
+    const big = 'claude-opus-5-5';
+    const names = new Set(agent.toolDefs(small).map((d) => d.name));
+    const sys = agent.stableSystemPrompt(small);
+    // No note about a tool the model was not given: on a 4B model it only distracts.
+    for (const tool of ['computer', 'web_search', 'fetch_url', 'install_bit', 'wrap_up', 'impact']) {
+      assert.equal(names.has(tool), false, `${tool} is not offered to a small model`);
+      assert.equal(sys.includes('`' + tool + '`'), false, `the small-model prompt does not mention ${tool}`);
+    }
+    // The rules themselves stay.
+    for (const rule of [/Before — <screen>/, /After — <screen>/, /\[User steering\]/, /still broken, earlier passes do not count/,
+      /Never say you are tired/, /todo_write/, /Never ask for, read or type a token/, /Search only inside the project/,
+      /Never claim checks pass unless you ran them/, /MCP server/,
+      // Dropped once by mistake when this prompt was shortened (2026-12-18).
+      /No Before capture\? Say so/, /use the same After label/, /link their real project paths/, /user approve destructive calls/, /SKILL\.md/,
+      /say which request and why/, /account for every requested change/, /No filler/, /record a real blocker/, /never tell the user to rest/,
+      /other modes and controllers/, /sites that need JavaScript/, /gh run view <id> --log-failed/, /tell the user how to install it/,
+      /No full-drive or AppData searches/, /recent or sibling folder/]) {
+      assert.match(sys, rule);
+    }
+    const bigSys = agent.stableSystemPrompt(big);
+    // Both talk to the user the same way: news while working, no routine, an honest and readable ending.
+    for (const prompt of [sys, bigSys]) {
+      for (const rule of [/like a capable colleague/, /only when there is news/, /Never announce routine steps/, /Lead with the answer or outcome/, /Always say what failed, was not done or was not checked/, /checks that actually ran/, /never suggest workarounds/]) assert.match(prompt, rule);
+    }
+    assert.match(bigSys, /Tier 4: Use `computer`/, 'a large model keeps the full connector tiers');
+    assert.ok(sys.length < bigSys.length - 2000, `small prompt ${sys.length} chars vs large ${bigSys.length}`);
+  } finally { agent.dispose(); }
+});
+
+test('A small model gets the same past lessons as a large one', () => {
+  const lessons = require('../src/main/lessons');
+  // More than 1,800 characters of unrelated lessons (similar ones are merged): a cut for small models would drop some.
+  const seeded = [
+    'Login forms: submit an empty password and a wrong password before calling the form finished, because only the success path was tried last time and the error text was missing.',
+    'Database migrations must be run twice on a copy of real rows; the second run crashed on a duplicate column and nobody noticed until the deploy failed.',
+    'Image uploads need a 10 megabyte file and a renamed text file as samples, since the size limit and type sniffing were both broken while small pictures worked.',
+    'Payment webhooks arrive more than once: store the event id and ignore repeats, otherwise customers are charged or credited twice.',
+    'Calendar exports have to state the timezone explicitly; events moved by several hours for people travelling abroad.',
+    'Keyboard shortcuts should be checked while a text field has focus, as typing the letter n opened a new window during writing.',
+    'Search filters combined with paging must reset to page one, or the list looks empty although matching rows exist.',
+    'Email templates render differently in Outlook; use tables for columns and inline styles rather than flexbox.',
+    'Websocket reconnects want a growing delay with jitter, because every client hammered the server at once after a restart.',
+    'Invoice totals are computed in whole cents with integers; floating point sums drifted by a cent on long orders.',
+    'Cache headers for index.html must forbid storing, while hashed assets may live forever, or users keep an outdated bundle.',
+    'Changing locale should also update number and date formats, not just translated labels, which confused German testers.',
+    'Printing to PDF cuts off wide tables; give long columns a wrapping rule and look at page two before calling the report ready.',
+    'Drag and drop lists must also work with the arrow keys, since a screen reader user could not reorder anything at all.',
+    'Background jobs should record when they started and why they stopped, because a silent crash looked exactly like a quiet night.',
+    'Audio playback is blocked until the first click in most browsers; start the sound from the button handler itself.',
+  ];
+  for (const t of seeded) lessons.add(t, 'user');
+  const { agent } = session();
+  try {
+    const section = (model) => agent.dynamicPromptContext(model, 'fix the header').split('# Repository map')[0];
+    assert.deepEqual(seeded.filter((t) => !section('ollama:qwen3:4b').includes(t)), [], 'every lesson reaches the small model');
+    assert.equal(section('ollama:qwen3:4b'), section('claude-opus-5-5'));
   } finally { agent.dispose(); }
 });
 
@@ -536,7 +690,7 @@ test('Phase 3: 50-turn session compaction drops old tool results, stays under li
     const beforeCount = data.messages.length;
     assert.equal(beforeCount, 200);
     providers.complete = async () => 'Goal: migrate billing webhook.\nCompleted: step 0..45.\nNext: run billing integration tests.';
-    const ok = await agent.compact('claude-sonnet-4-5-20250929', new AbortController().signal, { force: true });
+    const ok = await agent.compact({ model: 'claude-sonnet-4-5-20250929' }, new AbortController().signal, 'manual');
     assert.equal(ok, true);
     assert.ok(data.messages.length < 30, `expected compacted messages < 30, got ${data.messages.length}`);
     const serialized = JSON.stringify(data.messages);

@@ -246,6 +246,15 @@ class McpManager {
   /** Lets servers whose sign-in was declined ask again (the user pressed Reconnect). */
   resetSignIn() { this._authDeclined.clear(); }
 
+  /** Connects a server that is waiting for the user's sign-in again, this time allowed to ask for it. */
+  async signIn(name) {
+    const entry = this.servers.get(name);
+    if (!entry?.signInOrigin || entry.authorizing && entry.status === 'signing in') return entry;
+    this._authDeclined.delete(entry.oauth?.key);
+    this._reconnectAttempts.delete(name);
+    return this.connect(name, entry.config, entry.allowLocal);
+  }
+
   _newClient(name, cfg, allowLocal, entry, injected) {
     // Elicitation: form mode only. Requests are routed to the session whose tool call is running.
     const client = new Client({ name: 'drops', version: '2.0.0' }, { capabilities: { elicitation: { form: {} } } });
@@ -263,7 +272,7 @@ class McpManager {
         const delay = 1500 * (2 ** attempt);
         const timer = setTimeout(() => {
           if (this.servers.get(name) !== entry || entry.closing) return;
-          this.connect(name, cfg, allowLocal).catch(() => {});
+          this.connect(name, cfg, allowLocal).catch(require('./logger').quiet('mcp', `reconnect ${name}`));
         }, delay);
         timer.unref?.();
       }
@@ -283,6 +292,8 @@ class McpManager {
       scope: typeof cfg.oauth?.scope === 'string' ? cfg.oauth.scope : undefined,
       storage: this.options.oauthStorage,
       openUrl: async (serverName, authUrl) => {
+        const entry = this.servers.get(name);
+        if (entry) entry.signInOrigin = authUrl.origin;
         if (!this.options.openAuthUrl || this._authDeclined.has(provider.key)) return false;
         return this.options.openAuthUrl(serverName, authUrl);
       },
@@ -311,7 +322,7 @@ class McpManager {
         if (this.servers.get(name) !== entry) return;
         if (e?.declined) this._authDeclined.add(oauth.key);
         Object.assign(entry, { status: 'error', error: e?.declined
-          ? 'This server needs you to sign in. Press Reconnect to sign in.'
+          ? 'This server needs you to sign in.'
           : `MCP sign-in failed: ${cleanText(e?.message || e, 300)}` });
       } finally {
         oauth.closeListener();
@@ -723,6 +734,7 @@ class McpManager {
       error: s.error,
       tools: s.tools.map((t) => t.name),
       prompts: (s.prompts || []).map((p) => p.name),
+      signIn: s.status === 'error' && s.signInOrigin ? s.signInOrigin : undefined,
       kind: s.config.url ? 'http' : 'stdio',
       trusted: !!s.config.trust,
       policy: inspectMcpServerConfig(s.name, s.config),
