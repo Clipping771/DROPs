@@ -82,8 +82,9 @@ before(async () => {
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   win = await app.firstWindow();
   await win.bringToFront();
-  // On Windows the buttons themselves are off, so a click in the middle of a test changes nothing either.
-  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimizable(false); w.setMaximizable(false); });
+  // On Windows the buttons themselves are off, so a click in the middle of a test changes nothing either. The real
+  // mouse passes through the window: its moves, mixed with the test's own, broke hovers and drags.
+  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimizable(false); w.setMaximizable(false); w.setIgnoreMouseEvents(true); });
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
@@ -2164,6 +2165,27 @@ test('permission picker exposes four permission profiles and preserves legacy se
   await win.keyboard.press('Escape');
   assert.equal(await win.locator(trigger).evaluate((el) => el === document.activeElement), true);
   await win.evaluate(() => { setMode('ask'); persistOpts(); });
+});
+
+test('a drag whose release was missed ends at the next move without a button', async () => {
+  if (!await win.locator('#stageResize').isVisible()) await win.evaluate(() => document.body.classList.remove('stage-hidden'));
+  const left = await win.evaluate(() => {
+    const out = {};
+    for (const [id, cls] of [['#stageResize', 'is-resizing-stage'], ['#sideResize', 'is-resizing-col'], ['#inspResize', 'is-resizing-col']]) {
+      const el = document.querySelector(id);
+      el.setPointerCapture = () => {}; // a made-up pointer cannot be captured
+      const at = (type, buttons, target) => target.dispatchEvent(new PointerEvent(type, { pointerId: 77, isPrimary: true, button: type === 'pointerdown' ? 0 : -1, buttons, clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+      at('pointerdown', 1, el);
+      const started = document.body.classList.contains(cls);
+      at('pointermove', 1, document.body);
+      const held = document.body.classList.contains(cls);
+      at('pointermove', 0, document.body);
+      out[id] = [started, held, document.body.classList.contains(cls)];
+      delete el.setPointerCapture;
+    }
+    return out;
+  });
+  assert.deepEqual(left, { '#stageResize': [true, true, false], '#sideResize': [true, true, false], '#inspResize': [true, true, false] });
 });
 
 test('chat text is selectable and clicking a chat image opens the lightbox with Copy image', async () => {

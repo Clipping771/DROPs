@@ -217,6 +217,7 @@ async function init() {
     resizer.addEventListener('pointercancel', finishDrag);
     resizer.addEventListener('lostpointercapture', finishDrag);
     window.addEventListener('blur', () => finishDrag());
+    window.addEventListener('pointermove', (event) => { if (drag && !(event.buttons & 1)) finishDrag(event); }, true); // a missed release
     const reset = () => {
       drawer.style.removeProperty('--details-w');
       try { localStorage.removeItem('drops.insp.w'); } catch { /* storage unavailable */ }
@@ -299,6 +300,9 @@ async function init() {
     stageResizer.addEventListener('pointercancel', (event) => finishDrag(event));
     stageResizer.addEventListener('lostpointercapture', (event) => finishDrag(event));
     window.addEventListener('blur', () => finishDrag());
+    // The release can be missed. The next move with no button held ends the drag, wherever it is; otherwise the
+    // whole window stays in "resizing", where no text can be selected.
+    window.addEventListener('pointermove', (event) => { if (drag && !(event.buttons & 1)) finishDrag(event); }, true);
     stageResizer.addEventListener('dblclick', () => {
       layout.style.removeProperty('--chat-w');
       try { localStorage.removeItem('drops.chat.w'); } catch { /* storage unavailable */ }
@@ -326,7 +330,7 @@ async function init() {
       const w = Math.max(Math.min(240, maxWidth), Math.min(maxWidth, sideDrag.width + Math.round(e.clientX - sideDrag.startX)));
       $('#body')?.style.setProperty('--side-custom-w', `${w}px`);
     });
-    sideResizer.addEventListener('lostpointercapture', (e) => {
+    const finishSideDrag = (e) => {
       if (sideDrag?.id !== e.pointerId) return;
       sideDrag = null;
       sideResizer.classList.remove('dragging');
@@ -334,7 +338,10 @@ async function init() {
       const raw = $('#body')?.style.getPropertyValue('--side-custom-w');
       const px = parseInt(raw, 10);
       if (px >= 240) { try { localStorage.setItem('drops.side.w', String(px)); } catch { /* ignore */ } }
-    });
+      if (sideResizer.hasPointerCapture(e.pointerId)) sideResizer.releasePointerCapture(e.pointerId);
+    };
+    sideResizer.addEventListener('lostpointercapture', finishSideDrag);
+    window.addEventListener('pointermove', (e) => { if (sideDrag && !(e.buttons & 1)) finishSideDrag(e); }, true);
     sideResizer.addEventListener('dblclick', () => {
       $('#body')?.style.removeProperty('--side-custom-w');
       try { localStorage.removeItem('drops.side.w'); } catch { /* ignore */ }
