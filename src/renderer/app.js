@@ -806,7 +806,8 @@ function tickWorking(v) {
   if (!v.working || v.el.hidden) return;
   const out = Math.max(0, (v.data.usage?.output || 0) - (v.turnStartOut || 0));
   v.working.querySelector('.wl-label').textContent = (v.workLabel || 'Working') + '…';
-  v.working.querySelector('.wl-meta').textContent = `${fmtElapsed(Date.now() - (v.started || Date.now()))}${out ? ` · ${fmtTok(out)} tokens` : ''}`;
+  v.working.querySelector('.wl-meta').textContent = fmtElapsed(Date.now() - (v.started || Date.now()));
+  if (out) v.working.title = `${v.workLabel || 'Working'}… · ${fmtTok(out)} tokens`;
   if (S.current === v.id && !$('#floatIsland')?.hidden) updateFloatIsland();
 }
 

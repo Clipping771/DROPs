@@ -527,6 +527,21 @@ test('Phase 3: single-agent default, 30 tools with full descriptions, cached pre
   } finally { agent.dispose(); }
 });
 
+test('closing a chat writes it but keeps its date; using it changes the date', async () => {
+  const { agent } = session();
+  let written = null;
+  agent.deps.save = (data) => { written = data.updated; };
+  agent.data.updated = 1000;
+  agent.save(true, { touch: false });
+  assert.equal(written, 1000);
+  agent.save(true);
+  assert.ok(written > 1000);
+  agent.data.updated = 2000;
+  written = null;
+  await agent.dispose();
+  assert.equal(written, 2000, 'an old chat must not move to the top of the list because it was closed');
+});
+
 test('A small local model gets the same rules in fewer words, and only about tools it has', () => {
   const { agent } = session();
   try {

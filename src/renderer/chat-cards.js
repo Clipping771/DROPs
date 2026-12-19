@@ -177,6 +177,8 @@ function renderPlanArtifact(v, plan) {
         : 'Implementation Plan';
   const showActions = !isExecutingOrDone;
 
+  // Once it runs, the task list shows the progress: the card shrinks to the link to the plan.
+  card.classList.toggle('is-running', isExecutingOrDone);
   card.innerHTML = `
     <div class="pa-head">
       <span class="pa-badge">${icon('list', 'xs')} ${esc(badgeText)}</span>
