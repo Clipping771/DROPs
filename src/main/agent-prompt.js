@@ -79,11 +79,12 @@ function stableSystemPrompt(session, model, planContext = undefined) {
   const sandbox = session.procs.sandbox;
   const host = shell.detectHostShell();
   const osName = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || process.platform;
-  const shellNote = sandbox
+  const shellNote = (sandbox
     ? `\`shell\` runs bash in Docker (${sandbox.image}${sandbox.network ? '' : ', no network'}) at /workspace.`
     : host.kind === 'powershell'
       ? `\`shell\` runs ${host.label} on ${osName} (use ';' to chain${host.label.includes('5.1') ? ', no &&/||' : ''}; use \`start_process\` for servers).`
-      : `\`shell\` runs ${host.label} on ${osName} (POSIX).`;
+      : `\`shell\` runs ${host.label} on ${osName} (POSIX).`)
+    + (!sandbox && session.procs.hostSandbox ? session.procs.hostSandbox.promptNote : '');
   const hasMcp = !s.hostedReview && !session.data.bitGuardrails && !requiresSandbox(session.data.mode) &&
     session.deps.mcp?.toolDefs?.(new Set()).length;
   const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);

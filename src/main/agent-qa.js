@@ -218,7 +218,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
         if (rPerm.decision === 'deny') return { refused: `Denied by user: ${cmd}` };
         if (rPerm.decision === 'always') session.alwaysAllow?.add(permKey);
       }
-      const r = await shell.run(cmd, { cwd: session.data.projectDir, sandbox: session.procs.sandbox, signal: ctx.signal, timeoutMs: 180000 });
+      const r = await shell.run(cmd, { cwd: session.data.projectDir, sandbox: session.procs.sandbox, hostSandbox: session.procs.hostSandbox, signal: ctx.signal, timeoutMs: 180000 });
       r.output = shell.redact(r.output || '').text;
       const out = shell.redact(shell.stripAnsi(r.output || '')).text;
       const found = !expect || out.includes(expect);

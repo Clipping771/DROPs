@@ -93,7 +93,7 @@ function reportsEmptyTestSuite(output) {
 /**
  * Runs build/test verification stages in `root`. Supports `runs > 1` for flake detection.
  * @param {string} root
- * @param {{ runs?: number, stages?: string[] | null, files?: string[], plan?: ReturnType<typeof planVerification>, timeoutMs?: number, sandbox?: InstanceType<typeof import('./shell').Sandbox> | null, signal?: AbortSignal }} [opts]
+ * @param {{ runs?: number, stages?: string[] | null, files?: string[], plan?: ReturnType<typeof planVerification>, timeoutMs?: number, sandbox?: InstanceType<typeof import('./shell').Sandbox> | null, hostSandbox?: InstanceType<typeof import('./os-sandbox').HostSandbox> | null, signal?: AbortSignal }} [opts]
  */
 async function runBuildVerification(root, opts = {}) {
   if (!root || !fs.existsSync(root)) throw new Error('Project root does not exist.');
@@ -124,7 +124,7 @@ async function runBuildVerification(root, opts = {}) {
       if (executable.some((command) => shell.assessCommand(command, s.cwd, { sandbox: Boolean(opts.sandbox) }).dangerous)) {
         throw new Error('Verification contains a blocked command in ' + s.scope + '.');
       }
-      const res = await shell.run(s.command, { cwd: s.cwd, timeoutMs, sandbox: opts.sandbox, signal: opts.signal, env: { CI: '1' } });
+      const res = await shell.run(s.command, { cwd: s.cwd, timeoutMs, sandbox: opts.sandbox, hostSandbox: opts.hostSandbox, signal: opts.signal, env: { CI: '1' } });
       if (opts.signal?.aborted) throw new Error('Verification stopped.');
       const stat = stageStats[index];
       stat.lastCode = res.code;

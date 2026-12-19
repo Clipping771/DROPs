@@ -19,6 +19,7 @@ const providers = require('./providers');
 const ctxEngine = require('./context');
 const guards = require('./guards');
 const shell = require('./shell');
+const osSandbox = require('./os-sandbox');
 const lessons = require('./lessons');
 const git = require('./git');
 const { sourceFingerprint, specRequirements, mergeRequirements, specPlanNote, admitsUnfinished, executionLedgerSections, pruneStaleChecks } = require('./agent-evidence');
@@ -314,7 +315,10 @@ function createBudget(session, t) {
   };
 }
 
-/** Both isolated profiles require Docker. Returns an error message when the sandbox cannot start. */
+/**
+ * Both isolated profiles require Docker; otherwise the OS sandbox runs when the settings ask for it. Returns an
+ * error message when a wanted sandbox cannot start: the turn then stops instead of running commands unprotected.
+ */
 async function ensureSandbox(session, t) {
   const { s } = t;
   const isolated = requiresSandbox(t.opts.mode);
@@ -325,6 +329,17 @@ async function ensureSandbox(session, t) {
     session.emit('notice', { transient: true, message: `Sandbox: commands run inside Docker (${cfg.image})…` });
     try { await session.procs.sandbox.ensure(); } catch (e) { return e.message; }
   } else if (session.procs.sandbox) session.procs.sandbox = null;
+  if (session.procs.sandbox || !osSandbox.wanted(s, t.opts.mode)) { session.procs.hostSandbox = null; return null; }
+  const network = s.osSandboxNetwork === true;
+  const before = session.procs.hostSandbox;
+  if (before && before.network === network) {
+    try { await before.ensure(); return null; } catch (e) { session.procs.hostSandbox = null; return e.message; }
+  }
+  const box = new osSandbox.HostSandbox(session.data.projectDir, { network });
+  try { await box.ensure(); } catch (e) { session.procs.hostSandbox = null; return e.message; }
+  session.procs.hostSandbox = box;
+  session.emit('notice', { message: `OS sandbox: commands run with ${box.label}; writes only to the project and temp${network ? '' : ', no network'}.` });
+  for (const warning of box.warnings) session.emit('notice', { message: `OS sandbox: ${warning}` });
   return null;
 }
 

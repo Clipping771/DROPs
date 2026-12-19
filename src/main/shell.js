@@ -158,12 +158,19 @@ async function destroyAllSandboxes() {
 }
 
 // ---------- spawning ----------
-async function spawnShell(cmd, { cwd, sandbox, env = {} }) {
-  let file, args;
-  if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd, cwd); } else[file, args] = hostArgs(cmd);
+/**
+ * Starts `cmd` in the Docker sandbox, the OS sandbox (os-sandbox.js), or directly on the host.
+ * @param {string} cmd
+ * @param {{ cwd?: string, sandbox?: any, hostSandbox?: any, env?: Record<string, string> }} opts
+ */
+async function spawnShell(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, env = {} }) {
+  let file, args, extraEnv = {};
+  if (sandbox) { await sandbox.ensure();[file, args] = sandbox.args(cmd, cwd); }
+  else if (hostSandbox) { await hostSandbox.ensure();[file, args, extraEnv] = hostSandbox.wrap(cmd, cwd); }
+  else[file, args] = hostArgs(cmd);
   return withCapturedStdio((stdio) => spawn(file, args, {
     cwd, stdio, windowsHide: true, detached: !IS_WIN,
-    env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env }),
+    env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env, ...extraEnv }),
   }));
 }
 function listPosixDescendants(rootPid) {
@@ -315,11 +322,11 @@ async function withProjectLock(cwd, fn) {
 }
 
 // Runs a command to completion with timeout/abort, streaming output.
-async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutMs = 120000, onChunk = undefined, env = undefined }) {
+async function run(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, signal = undefined, timeoutMs = 120000, onChunk = undefined, env = undefined }) {
   return withProjectLock(cwd, async () => {
   if (signal?.aborted) return { code: -1, output: '', killed: 'aborted' };
   let child;
-  try { child = await spawnShell(cmd, { cwd, sandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
+  try { child = await spawnShell(cmd, { cwd, sandbox, hostSandbox: sandbox ? undefined : hostSandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
     let output = '', killed = null, settled = false, abortTimer = null;
     const add = (d) => { const s = d.toString('utf8'); output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
@@ -332,6 +339,7 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
       clearTimeout(timer);
       clearTimeout(abortTimer);
       signal?.removeEventListener('abort', onAbort);
+      if (code !== 0 && hostSandbox && !sandbox) output += hostSandbox.explain?.(output) || '';
       resolve({ code, output, killed });
     };
     const timer = setTimeout(() => { killed = 'timeout'; killTree(child); }, timeoutMs);

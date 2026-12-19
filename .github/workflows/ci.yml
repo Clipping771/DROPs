@@ -43,6 +43,13 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: ''
       - run: node node_modules/playwright-core/cli.js install chromium --only-shell
       - run: git config --global user.email ci@example.com && git config --global user.name CI
+      # The OS sandbox for agent commands uses bubblewrap on Linux; Ubuntu 24.04 restricts the unprivileged
+      # user namespaces it needs through AppArmor (docs/os-sandbox.md).
+      - name: Install bubblewrap and allow user namespaces (Linux)
+        if: runner.os == 'Linux' && matrix.suite != 'electron'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: npm run check
         if: matrix.suite == 'core-1'
       - run: npm run lint
