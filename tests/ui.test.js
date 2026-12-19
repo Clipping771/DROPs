@@ -14,6 +14,31 @@ let app, win, tmp;
  *  that size when the screen keeps the window smaller (CI machines have small screens). */
 // UI_TEST_WINDOW=800x600 forces a small window, to check this on a machine with a big screen.
 const forced = (process.env.UI_TEST_WINDOW || '').match(/^(\d+)x(\d+)$/);
+/**
+ * Gives the window this size and waits until the page has it. Someone using the PC may have maximised, minimised or
+ * moved the test's window, and one request can get lost then: it is put back to normal and asked again, up to five
+ * times. If the page still has another size, the error says what the window reported.
+ */
+async function resizeWindow(width, height) {
+  let state;
+  for (let i = 0; i < 5; i++) {
+    state = await app.evaluate(({ BrowserWindow }, s) => {
+      const b = BrowserWindow.getAllWindows()[0];
+      const was = { minimized: b.isMinimized(), maximized: b.isMaximized(), fullScreen: b.isFullScreen(), bounds: b.getBounds() };
+      if (was.minimized) b.restore();
+      if (was.fullScreen) b.setFullScreen(false);
+      if (b.isMaximized()) b.unmaximize();
+      b.webContents.disableDeviceEmulation(); b.webContents.setZoomFactor(1);
+      b.setMinimumSize(300, 300); b.setBounds({ x: 0, y: 0, ...s });
+      return was;
+    }, { width, height });
+    const fits = await win.waitForFunction((s) => innerWidth <= s.width + 20 && innerWidth >= s.width - 60 && innerHeight <= s.height + 20, { width, height }, { timeout: 3000 }).then(() => true, () => false);
+    if (fits) return;
+  }
+  const page = await win.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  throw new Error(`The window did not become ${width}x${height}: page ${JSON.stringify(page)}, window before the last try ${JSON.stringify(state)}`);
+}
+
 async function fitDesktop() {
   const size = forced ? { width: +forced[1], height: +forced[2] } : { width: 1440, height: 900 };
   await app.evaluate(({ BrowserWindow }, s) => {
@@ -1690,10 +1715,9 @@ test('the user data stays in the test folder, and the page logged no errors', as
 });
 
 test('in a narrow window (sidebar and Settings menu hidden), Escape still closes Settings', async () => {
-  const narrow = () => app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; b.webContents.disableDeviceEmulation(); b.webContents.setZoomFactor(1); b.setMinimumSize(300, 300); b.setBounds({ x: 0, y: 0, width: 640, height: 480 }); });
   try {
-    await narrow();
-    await win.waitForFunction(() => innerWidth <= 700);
+    await resizeWindow(640, 480);
+    assert.ok(await win.evaluate(() => innerWidth <= 700));
     await win.keyboard.press('Control+,');
     await win.waitForSelector('.settings-page', { state: 'visible' });
     await win.waitForTimeout(200);
@@ -1704,12 +1728,11 @@ test('in a narrow window (sidebar and Settings menu hidden), Escape still closes
 });
 
 test('at 800x600 with the right panel open, the chat stays readable above it and both fit the window', async () => {
-  const size = (width, height) => app.evaluate(({ BrowserWindow }, s) => { const b = BrowserWindow.getAllWindows()[0]; b.webContents.disableDeviceEmulation(); b.webContents.setZoomFactor(1); b.setMinimumSize(300, 300); b.setBounds({ x: 0, y: 0, ...s }); }, { width, height });
   try {
     // A session that has messages, with the right panel showing.
     assert.ok(await win.evaluate(() => document.body.classList.contains('is-home') === false && !!document.querySelector('.stage-panel')), 'an open session from the earlier tests');
     await win.evaluate(() => { document.body.classList.remove('stage-hidden'); });
-    await size(800, 600);
+    await resizeWindow(800, 600);
     await win.waitForFunction(() => innerWidth <= 820 && innerHeight <= 620);
     await win.waitForTimeout(400);
     const m = await win.evaluate(() => {
