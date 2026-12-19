@@ -704,7 +704,7 @@ const Panels = (() => {
     box.appendChild(top);
 
     const resolveConflict = async (rel, choice) => {
-      const r = await api.readFile(S.project, rel).catch(() => null);
+      const r = await api.readFile(S.project, rel, true).catch(() => null);
       if (!r?.content) { toast(`Could not read ${rel}`); return; }
       const re = /<<<<<<<[^\r\n]*\r?\n([\s\S]*?)=======\r?\n([\s\S]*?)>>>>>>>[^\r\n]*(?:\r?\n)?/g;
       if (!re.test(r.content)) { toast('No conflict markers found'); return; }

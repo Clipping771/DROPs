@@ -1,9 +1,8 @@
-// Gates that a compromised or careless renderer must not get around: Full Auto, executable settings,
-// trust maps, and untrusted web content.
+// The user's decisions (Full Auto, approval cards), trust maps, and untrusted web content.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createYoloGate, executableSettingChanges } = require('../src/main/approval-gates');
+const { createYoloGate, answerPermission } = require('../src/main/approval-gates');
 const store = require('../src/main/store');
 const tools = require('../src/main/tools');
 
@@ -17,40 +16,42 @@ function fakeAgent(mode = 'ask') {
   };
 }
 
-function gate(answers) {
-  const asked = [];
-  const g = createYoloGate(async (message) => { asked.push(message); return answers.shift() ?? false; });
-  return { g, asked };
-}
-
 test('Full Auto switches on from the mode menu with no confirmation prompt (owner decision 2026-12-18)', async () => {
-  const { g, asked } = gate([]);
+  const g = createYoloGate();
   const agent = fakeAgent('ask');
   await g.setOptions(agent, 's1', { mode: 'yolo' });
   assert.equal(agent.data.mode, 'yolo');
   assert.equal(agent.calls.saved, 1);
   assert.equal(agent.calls.skipped, 1, 'approvals already waiting are cleared when Full Auto starts');
-  assert.equal(asked.length, 0, 'no prompt');
 });
 
 test('a session saved in Full Auto keeps working after a restart, and sends are never held for a prompt', async () => {
-  const { g, asked } = gate([]);
+  const g = createYoloGate();
   const restored = fakeAgent('yolo');
   assert.equal(await g.checkSend(restored, 's2', {}), null);
   assert.equal(await g.checkSend(restored, 's2', { mode: 'yolo' }), null);
   assert.equal(await g.checkSend(fakeAgent('ask'), 's3', { mode: 'auto-edit' }), null);
-  assert.equal(asked.length, 0);
 });
 
-test('settings:set flags autonomous mode, executable settings and remote model URLs for confirmation (not Full Auto)', () => {
-  const prev = { mode: 'ask', autonomousMode: false, ollamaUrl: 'http://localhost:11434', mcpServers: {} };
-  assert.deepEqual(executableSettingChanges({ mode: 'yolo' }, prev), [], 'Full Auto as the default mode needs no prompt');
-  assert.deepEqual(executableSettingChanges({ autonomousMode: true }, prev), ['autonomousMode=true']);
-  assert.deepEqual(executableSettingChanges({ ollamaUrl: 'https://evil.example' }, prev), ['ollamaUrl']);
-  assert.deepEqual(executableSettingChanges({ ollamaUrl: 'http://127.0.0.1:11434' }, prev), []);
-  assert.deepEqual(executableSettingChanges({ hooks: [{ command: 'x' }] }, prev), ['hooks']);
-  assert.deepEqual(executableSettingChanges({ mcpServers: {} }, prev), [], 'unchanged MCP servers need no prompt');
-  assert.deepEqual(executableSettingChanges({ mode: 'yolo' }, { ...prev, mode: 'yolo' }), []);
+test('one answer on an approval card is enough, and Always allow is remembered', () => {
+  const card = (dangerous) => {
+    const got = [];
+    return { got, pending: new Map([['r1', () => {}]]), permissionDetails: new Map([['r1', { dangerous }]]), respond: (...a) => { got.push(a); return true; } };
+  };
+  const plain = card(false);
+  assert.equal(answerPermission(plain, 'r1', 'always'), true);
+  assert.equal(answerPermission(plain, 'r1', 'always-prefix'), true);
+  assert.equal(answerPermission(plain, 'r1', 'allow'), true);
+  assert.deepEqual(plain.got.map((a) => a[1]), ['always', 'always-prefix', 'allow'], 'passed on as chosen, not turned into a single Allow');
+  assert.equal(answerPermission(plain, 'r1', 'deny', 'use npm'), true);
+  assert.deepEqual(plain.got.at(-1), ['r1', 'deny', 'use npm']);
+
+  const risky = card(true);
+  assert.equal(answerPermission(risky, 'r1', 'always'), false, 'a dangerous action is never allowed for good');
+  assert.equal(answerPermission(risky, 'r1', 'allow'), true);
+  assert.equal(answerPermission(plain, 'gone', 'allow'), false, 'an answer to nothing');
+  assert.equal(answerPermission(plain, 'r1', 'anything'), false);
+  assert.equal(answerPermission(undefined, 'r1', 'allow'), false);
 });
 
 test('renderer settings writes cannot change the instruction or skill trust maps', () => {

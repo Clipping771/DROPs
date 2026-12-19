@@ -55,12 +55,6 @@ before(async () => {
   if (process.env.DROPS_BUNDLED_RENDERER === '1') env.DROPS_BUNDLED_RENDERER = '1';
   env.DROPS_LESSONS_FILE = path.join(home, 'lessons.json');
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
-  await app.evaluate(({ dialog }) => {
-    globalThis.systemShowMessageBox = dialog.showMessageBox;
-    const show = dialog.showMessageBox.bind(dialog);
-    dialog.showMessageBox = (owner, options) => options?.title === 'DROPs approval'
-      ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(owner, options);
-  });
   win = await app.firstWindow();
   await win.bringToFront();
   await win.emulateMedia({ reducedMotion: 'no-preference' });
@@ -2846,47 +2840,15 @@ test('large saved chat mounts only nearby history and opens an offscreen chapter
 });
 
 
-test('the renderer cannot start or write to a host terminal when native approval is declined', async () => {
-  const project = fs.mkdtempSync(path.join(tmp, 'terminal-native-deny-'));
+test('a terminal opens and runs a typed line without a popup; raw and multi-line input stay refused', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'terminal-no-popup-'));
   await win.evaluate(async (cwd) => {
     await window.drops.setSettings({ recentProjects: [cwd] });
     await setProject(cwd);
   }, project);
-  await app.evaluate(({ dialog }) => {
-    globalThis.restoreTerminalConfirmation = dialog.showMessageBox;
-    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
-  });
-  try {
-    const denied = await win.evaluate(async (cwd) => {
-      const tab = await window.drops.termCreate(cwd, { start: false });
-      try {
-        const start = await window.drops.termStart(cwd, { id: tab.id });
-        return { running: start.running, denied: start.denied, acceptedInput: await window.drops.termWrite('echo fixture', tab.id) };
-      } finally { await window.drops.termClose(tab.id); }
-    }, project);
-    assert.deepEqual(denied, { running: false, denied: true, acceptedInput: false });
-  } finally {
-    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.restoreTerminalConfirmation; });
-  }
-});
-
-test('opening a host terminal does not authorise renderer input or a command', async () => {
-  const project = fs.mkdtempSync(path.join(tmp, 'terminal-command-approval-'));
-  await win.evaluate(async (cwd) => {
-    await window.drops.setSettings({ recentProjects: [cwd] });
-    await setProject(cwd);
-  }, project);
-  await app.evaluate(({ dialog }) => {
-    globalThis.restoreTerminalConfirmation = dialog.showMessageBox;
-    globalThis.commandApprovals = 0;
-    dialog.showMessageBox = async (_owner, options) => {
-      if (options.message === 'Run this terminal command?') {
-        globalThis.commandApprovals++;
-        return { response: 0, checkboxChecked: false };
-      }
-      return { response: 1, checkboxChecked: false };
-    };
-  });
+  const opened = [];
+  const onWindow = (page) => opened.push(page.url());
+  app.on('window', onWindow);
   try {
     const result = await win.evaluate(async (cwd) => {
       const tab = await window.drops.termCreate(cwd, { start: false });
@@ -2900,11 +2862,36 @@ test('opening a host terminal does not authorise renderer input or a command', a
         };
       } finally { await window.drops.termClose(tab.id); }
     }, project);
-    assert.deepEqual(result, { running: true, rawAccepted: false, multilineAccepted: false, lineAccepted: false });
-    assert.equal(await app.evaluate(() => globalThis.commandApprovals), 1);
-  } finally {
-    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.restoreTerminalConfirmation; });
-  }
+    assert.equal(result.running, true);
+    assert.equal(result.rawAccepted, false);
+    assert.equal(result.multilineAccepted, false);
+    assert.notEqual(result.lineAccepted, false);
+    assert.deepEqual(opened, [], 'no popup window');
+  } finally { app.off('window', onWindow); }
+});
+
+test('a file that can hold secrets is asked about inside DROPs, and opens on one click', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'secret-file-'));
+  fs.writeFileSync(path.join(project, '.env'), 'TOKEN=fixture\n');
+  await win.evaluate(async (cwd) => {
+    await window.drops.setSettings({ recentProjects: [cwd] });
+    await setProject(cwd);
+  }, project);
+  const silent = await win.evaluate((cwd) => window.drops.readFile(cwd, '.env'), project);
+  assert.equal(silent.content, undefined, 'nothing is read before the user says yes');
+  assert.equal(silent.sensitive, true);
+  const modal = win.locator('.overlay .modal', { hasText: 'Open this file?' });
+  await win.evaluate(() => { window.secretOpen = Editor.openFile('.env').then(() => true); });
+  await modal.waitFor();
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await win.evaluate(() => window.secretOpen);
+  assert.equal(await win.evaluate(() => monaco.editor.getModels().some((m) => m.getValue().includes('TOKEN=fixture'))), false);
+  await win.evaluate(() => { window.secretOpen = Editor.openFile('.env').then(() => true); });
+  await modal.waitFor();
+  await modal.getByRole('button', { name: 'Open' }).click();
+  await win.evaluate(() => window.secretOpen);
+  assert.equal(await win.evaluate(() => monaco.editor.getModels().some((m) => m.getValue().includes('TOKEN=fixture'))), true);
+  await win.evaluate(() => Editor.closeAll());
 });
 
 test('chat audit regressions preserve drafts, render streaming Markdown, and retry without rewinding', async () => {
@@ -3157,66 +3144,16 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
   });
 });
 
-test('the DROPs approval window decides alone: the chat page, a wrong token or a scripted click cannot approve', async () => {
-  const shots = process.env.DROPS_APPROVAL_SHOTS;
-  await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
-  await app.evaluate(({ dialog }) => {
-    globalThis.stubbedShowMessageBox = dialog.showMessageBox;
-    dialog.showMessageBox = globalThis.systemShowMessageBox;
-  });
-  /** Asks from the chat page to set a command that runs after every edit (an executable setting). */
-  const ask = async () => {
-    await win.bringToFront();
-    const opened = app.waitForEvent('window', { timeout: 15000 });
-    await win.evaluate(() => {
-      window.yoloAsk = window.drops.setSettings({ afterEditCommand: 'echo checked' }).then(() => 'saved', (e) => String(e?.message || e));
-    });
-    const prompt = await opened;
-    await prompt.waitForSelector('body.ready');
-    return prompt;
-  };
-  const outcome = () => win.evaluate(() => Promise.race([window.yoloAsk, new Promise((r) => setTimeout(() => r('pending'), 400))]));
+test('saving a setting that runs commands opens no popup (owner decision 2026-12-19)', async () => {
+  const opened = [];
+  const onWindow = (page) => opened.push(page.url());
+  app.on('window', onWindow);
   try {
-    const prompt = await ask();
-    assert.match(await prompt.textContent('h1'), /Approve executable settings\?/);
-    assert.match(await prompt.textContent('pre'), /afterEditCommand/);
-    await prompt.waitForSelector('body[data-fitted]', { state: 'attached', timeout: 10000 });
-    const fit = await prompt.evaluate(() => { const pre = document.querySelector('pre'); return { scroll: pre.scrollHeight, client: pre.clientHeight, inner: window.innerHeight }; });
-    assert.ok(fit.scroll <= fit.client + 1, `the detail is fully visible (${JSON.stringify(fit)})`);
-    assert.equal(await prompt.evaluate(() => document.activeElement?.id), 'cancel', 'Cancel has focus, so Enter typed ahead never approves');
-    if (shots) await prompt.screenshot({ path: path.join(shots, 'approval-dark.png') });
-
-    // The chat page has no way to answer it.
-    assert.equal(await win.evaluate(() => typeof window.approval), 'undefined');
-    // A forged answer from the chat page's webContents is ignored, even with the right channel.
-    await app.evaluate(({ BrowserWindow, ipcMain }) => {
-      const main = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow());
-      ipcMain.emit('approval:answer', { sender: main.webContents, senderFrame: main.webContents.mainFrame }, 'forged', 1);
-    });
-    // Inside the prompt: a wrong token and a scripted (untrusted) click are ignored too.
-    await prompt.waitForTimeout(450);
-    await prompt.evaluate(() => { window.approval.answer('not-the-token', 1); document.getElementById('ok').click(); });
-    assert.equal(await outcome(), 'pending');
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
-
-    // Cancel refuses.
-    await prompt.click('#cancel');
-    assert.match(await outcome(), /not approved/);
-    assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand || '', '');
-
-    // Escape refuses.
-    const again = await ask();
-    await again.keyboard.press('Escape').catch(() => {}); // the window closes as the key lands
-    assert.match(await outcome(), /not approved/);
-
-    // A real click on the action button approves.
-    const last = await ask();
-    await last.waitForTimeout(450);
-    await last.click('#ok', { noWaitAfter: true }).catch(() => {});
-    assert.equal(await outcome(), 'saved');
+    await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: 'echo checked' }); });
     assert.equal((await win.evaluate(() => window.drops.getSettings())).afterEditCommand, 'echo checked');
+    assert.deepEqual(opened, []);
   } finally {
-    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.stubbedShowMessageBox; });
+    app.off('window', onWindow);
     await win.evaluate(async () => { await window.drops.setSettings({ afterEditCommand: '' }); });
   }
 });
