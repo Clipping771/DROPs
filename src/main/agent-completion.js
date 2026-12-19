@@ -155,7 +155,7 @@ function answerFindings(session, t, replyText, findings) {
     // features"). A plan marked all-completed does not override that admission.
     run.incompleteNudges = (run.incompleteNudges || 0) + 1;
     findings.push(`[DROPs completion guard] Your final answer says part of the task is not done ("${admitsUnfinished(replyText)}"). The task asks for all of it. Do the remaining work now, verify it, and only then finish. If something truly cannot be done here, say exactly what and why in one line.`);
-    session.emit('notice', { internal: true, message: 'Completion guard: the agent said work is still remaining; sending it back to finish.' });
+    session.emit('notice', { internal: true, message: `Completion guard: the agent said work is still remaining ("${admitsUnfinished(replyText)}"); sending it back to finish.` });
     session.autoLesson('Do not end with a progress report while parts of the task remain: keep working until every requirement is implemented and verified, then give one final answer.', 'completion-guard');
   }
   if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {

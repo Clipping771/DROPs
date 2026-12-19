@@ -110,6 +110,27 @@ test('browser: where the graphics options leave no WebGL, it starts without them
   } finally { await b.close(); }
 });
 
+test('browser: an element can be named the way DROPs lists it', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>x</title><p id="log"></p>
+    <button hidden onclick="log.textContent='hidden'">×</button><label>Find <input type="search" oninput="log.textContent='find '+this.value"></label>
+    <button onclick="log.textContent='close'" aria-label="Close cart">×</button><button onclick="log.textContent='homepage'">Home page</button><button onclick="log.textContent='home'">Home</button>
+    <button data-testid="save" onclick="log.textContent='saved'">Save</button><a href="#s" onclick="log.textContent='shop'">Shop</a>`));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const key = `listed-${process.pid}`;
+  t.after(() => { srv.close(); return browser.act(key, { action: 'close' }); });
+  const began = Date.now();
+  const opened = await browser.act(key, { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/` });
+  assert.match(opened.text, /button "Home"/);
+  const did = [];
+  for (const step of [{ action: 'fill', target: 'input[search]', value: 'a' }, { action: 'fill', target: 'input[search] label="Find"', value: 'b' }, { action: 'click', target: 'button "×"' },
+    { action: 'click', target: 'button "Home"' }, { action: 'click', target: 'button testid=save "Save"' }, { action: 'click', target: 'a "Shop" → #s' }]) {
+    did.push((await browser.act(key, step)).text.match(/(find [ab]|hidden|close|homepage|home|saved|shop)\b/)?.[1]);
+  }
+  assert.deepEqual(did, ['find a', 'find b', 'close', 'home', 'saved', 'shop']);
+  assert.ok(Date.now() - began < 20_000, 'none of them waited for something that is not there');
+});
+
 test('browser: a dead button and missing page code are reported as issues', { timeout: 120_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const dead = http.createServer((req, res) => {

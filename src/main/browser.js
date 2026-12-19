@@ -395,11 +395,33 @@ function sessionFor(key) {
   return s;
 }
 
+/**
+ * An element named the way DROPs lists it: `button "Home"`, `input[search] label="Find"`, `a "Shop" → /shop`,
+ * `button testid=save "Save"`. Small models copy the line, and each copy used to cost 20 seconds of waiting.
+ */
+async function fromList(page, t, purpose) {
+  const m = t.match(/^(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
+  if (!m || !(m[2] || m[3] || m[4])) return null;
+  const [, tag, type, testid, name] = m;
+  if (testid) return page.locator(`[data-testid="${testid}"]`).first();
+  if (type && tag.toLowerCase() !== 'input') return null; // a[href] is CSS
+  const typed = type ? (type.toLowerCase() === 'text' ? 'input:is([type="text"], :not([type]))' : `input[type="${type}"]`) : tag;
+  const same = page.locator(`${typed}:visible`);
+  const field = /^(?:input|select|textarea)$/i.test(tag);
+  const options = !name ? [same]
+    : field ? [same.and(page.getByLabel(name)), same.and(page.getByPlaceholder(name)), same.and(page.locator(`[name=${JSON.stringify(name)}]`))]
+      : [same.filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}\\s*$`) }), same.filter({ hasText: name })];
+  for (const option of options) if (await option.count().catch(() => 0)) return option.first();
+  return name ? locate(page, name, purpose) : null;
+}
+
 /** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text. */
 async function locate(page, target, purpose) {
   const t = String(target || '').trim();
   if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
   if (/^testid=/i.test(t)) return page.locator(`[data-testid="${t.slice(7).trim()}"]`).first();
+  const listed = await fromList(page, t, purpose);
+  if (listed) return listed;
   // Selector syntax only when the text has selector characters; plain words ("Log in") are visible text.
   const plainWords = /^[\p{L}\p{N}\s'’&,!?()-]+$/u.test(t);
   if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) return page.locator(t).first();
@@ -636,7 +658,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
   };
   const aimLocator = async (el, label) => {
     try {
-      const box = await el.boundingBox();
+      const box = await el.boundingBox({ timeout: 1000 }); // only moves the shown cursor: the action itself does the waiting
       const vp = page.viewportSize() || { width: 1280, height: 840 };
       if (box && vp.width && vp.height) {
         const xr = Math.max(0.03, Math.min(0.97, (box.x + box.width / 2) / vp.width));
