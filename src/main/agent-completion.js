@@ -101,16 +101,16 @@ async function verificationFindings(session, t, replyText, findings) {
   const webIssues = run.edited && !run.webAuditNudged ? auditWebFiles(session.data.projectDir, run.editedFiles) : [];
   if (cross.length) {
     findings.push(`[DROPs cross-file guard] Your edits introduced ${cross.length} new type error${cross.length > 1 ? 's' : ''} that did not exist before you started (code that uses what you changed is now broken):\n${cross.slice(0, 15).join('\n')}\nFix every caller (or keep the old signature compatible), then run verification again before finishing.`);
-    session.emit('notice', { message: `Cross-file guard: ${cross.length} new type error(s) in code affected by the edits; sending the agent back to fix them.` });
+    session.emit('notice', { internal: true, message: `Cross-file guard: ${cross.length} new type error(s) in code affected by the edits; sending the agent back to fix them.` });
   }
   if (run.diagErrors.size > 0) {
     findings.push(`[DROPs verification guard] Your recent edits left syntax or type errors in ${[...run.diagErrors.keys()].join(', ')}. Fix the diagnostic errors and run verification before finishing.`);
-    session.emit('notice', { message: 'Verification guard: diagnostic errors remain in edited files; sending the agent back to fix them.' });
+    session.emit('notice', { internal: true, message: 'Verification guard: diagnostic errors remain in edited files; sending the agent back to fix them.' });
   }
   if (webIssues.length > 0) {
     run.webAuditNudged = true;
     findings.push(`[DROPs web contract guard] Your edited web files have integration issues:\n- ${webIssues.join('\n- ')}\nFix these mismatches and re-verify before finishing.`);
-    session.emit('notice', { message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
+    session.emit('notice', { internal: true, message: `Web contract guard: ${webIssues.length} HTML/JS wiring issue(s) found; sending the agent back to fix them.` });
   }
   if (run.edited && !run.verifiedAfterEdit) {
     const impossible = /\b(cannot verify|can't verify|unable to verify|impossible to verify|verification (?:is )?impossible|no (?:source |project )?files|have been deleted|environment)\b/i.test(replyText)
@@ -119,14 +119,14 @@ async function verificationFindings(session, t, replyText, findings) {
     if (!(run.nudges >= 1 && (impossible || repeated))) {
       run.verifyNudges = (run.verifyNudges || 0) + 1;
       findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
-      session.emit('notice', { message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
+      session.emit('notice', { internal: true, message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
     }
   } else if (run.debugMode && !run.debugTestNudged && run.lastVerify !== 'fail' && !(run.debugTestFiles?.size)) {
     // A failure that needed real debugging must not come back: ask for a regression test once.
     run.debugTestNudged = true;
     findings.push('[DROPs debug] You fixed a failure that took several tries. Add a regression test that fails without your fix (or say in one line why a test is not possible here), run it, and in your final answer name the root cause in one sentence.');
-    session.emit('notice', { message: 'Debugging: asking the agent for a regression test and the root cause.' });
+    session.emit('notice', { internal: true, message: 'Debugging: asking the agent for a regression test and the root cause.' });
   }
   if (run.edited && run.lastVerify === 'fail') {
     if (!(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
@@ -134,7 +134,7 @@ async function verificationFindings(session, t, replyText, findings) {
       run.escalate('its verification failed');
       findings.push('[DROPs verification guard] Verification has unresolved failures. Re-run the failed checks after fixing them before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.'
         + (session.data.unresolvedIssues?.length ? `\n${session.data.unresolvedIssues.join('\n')}` : ''));
-      session.emit('notice', { message: 'Verification guard: the last check failed; sending the agent back to fix it.' });
+      session.emit('notice', { internal: true, message: 'Verification guard: the last check failed; sending the agent back to fix it.' });
     }
   }
 }
@@ -150,25 +150,25 @@ function answerFindings(session, t, replyText, findings) {
     // features"). A plan marked all-completed does not override that admission.
     run.incompleteNudges = (run.incompleteNudges || 0) + 1;
     findings.push(`[DROPs completion guard] Your final answer says part of the task is not done ("${admitsUnfinished(replyText)}"). The task asks for all of it. Do the remaining work now, verify it, and only then finish. If something truly cannot be done here, say exactly what and why in one line.`);
-    session.emit('notice', { message: 'Completion guard: the agent said work is still remaining; sending it back to finish.' });
+    session.emit('notice', { internal: true, message: 'Completion guard: the agent said work is still remaining; sending it back to finish.' });
     session.autoLesson('Do not end with a progress report while parts of the task remain: keep working until every requirement is implemented and verified, then give one final answer.', 'completion-guard');
   }
   if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
     run.refusalNudges = (run.refusalNudges || 0) + 1;
     findings.push('[DROPs focus guard] Never claim to be tired, tell the user to sleep, or give up with canned status summaries. Inspect the actual code for the user\'s reported issue, make the concrete fix, and verify it.');
-    session.emit('notice', { message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
+    session.emit('notice', { internal: true, message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
   } else if ((run.repeatNudges || 0) < 2 && isRepeatedAssistantReply(replyText, run.prevAssistantReply)) {
     run.repeatNudges = (run.repeatNudges || 0) + 1;
     findings.push('[DROPs anti-repetition guard] Your reply repeats your previous response without resolving the user\'s complaint. Do not repeat old build hashes or QA counts. Investigate what was missed (e.g. another controller, mode, or file) and fix it.');
-    session.emit('notice', { message: 'Anti-repetition guard: reply repeated the previous turn; sending the agent back to investigate.' });
+    session.emit('notice', { internal: true, message: 'Anti-repetition guard: reply repeated the previous turn; sending the agent back to investigate.' });
   } else if (run.userReportedBug && !run.edited && (run.bugNudges || 0) < 1 && CLAIMS_FIXED.test(replyText)) {
     run.bugNudges = (run.bugNudges || 0) + 1;
     findings.push('[DROPs bug-fix guard] The user reported this is still broken, and you made no edits this turn. Do not claim it is already fixed — inspect all related code paths (including secondary modes/controllers) and fix the root cause.');
-    session.emit('notice', { message: 'Bug-fix guard: no edits were made for a reported bug; sending the agent back to inspect and fix.' });
+    session.emit('notice', { internal: true, message: 'Bug-fix guard: no edits were made for a reported bug; sending the agent back to inspect and fix.' });
   } else if (run.userReportedBug && run.edited && run.verifiedAfterEdit && !run.ranBehaviorCheck && (run.behaviorNudges || 0) < 1) {
     run.behaviorNudges = (run.behaviorNudges || 0) + 1;
     findings.push('[DROPs behavior check] The user reported a runtime bug, and you only ran a build/compile check after editing. Verify the actual reported behavior (run a targeted test or check the live app in `browser`) before claiming it is fixed.');
-    session.emit('notice', { message: 'Behavior check: build passed, but the reported runtime behavior has not been tested yet.' });
+    session.emit('notice', { internal: true, message: 'Behavior check: build passed, but the reported runtime behavior has not been tested yet.' });
   }
 }
 
@@ -185,7 +185,7 @@ function evidenceFindings(session, t, findings) {
     ? `You have not run a single check yet, so nothing is proven. Your next step: start the app with start_process, then call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
     : '';
   findings.push(`[DROPs evidence check] ${none}${open.length} of ${reqs.length} requirements have no passing evidence: ${open.slice(0, 12).map((r) => `${r.id}${r.status === 'failed' ? ' (its check failed)' : r.status === 'stale' ? ' (its evidence is stale: recheck the current code)' : ''}`).join(', ')}${open.length > 12 ? ', …' : ''}. Your statement that they work is not evidence.${open.some((r) => r.qa) ? ' Start the app and run check_requirement with use_qa: true for the requirements with QA checks; fix the app until they pass.' : ' Build whatever is missing, then run check_requirement with a test command, browser expectation, or HTTP check.'} Fix and re-check any that fail.`);
-  session.emit('notice', { message: `Evidence check: ${open.length} of ${reqs.length} requirements are not verified yet; sending the agent back.` });
+  session.emit('notice', { internal: true, message: `Evidence check: ${open.length} of ${reqs.length} requirements are not verified yet; sending the agent back.` });
 }
 
 /** UI check (the browser showed a problem, or pages changed unseen) and unfinished todo items. */
@@ -195,7 +195,7 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     // The browser showed a problem and the agent is finishing anyway ("verified").
     run.uiIssueNudges = (run.uiIssueNudges || 0) + 1;
     findings.push(`[DROPs UI check] The browser showed a problem that is not fixed: ${run.uiIssue}. A user would hit this, so the task is not done. Find the cause (read the server output with process_output, the failed request, the page code), fix it, restart the app if you rebuilt it, and check the same step again in the browser before finishing.`);
-    session.emit('notice', { message: `UI check: the browser showed an unfixed problem (${run.uiIssue.slice(0, 80)}); sending the agent back.` });
+    session.emit('notice', { internal: true, message: `UI check: the browser showed an unfixed problem (${run.uiIssue.slice(0, 80)}); sending the agent back.` });
     session.autoLesson('Treat what the browser shows as the truth: if a click or submit changes nothing or shows errors, it is broken, whatever the build says. Fix it and check again before claiming success.', 'ui-issue');
   } else if (run.uiDirty && (run.uiNudges || 0) < 2 && session.uiCheckOn(s)
     && !(run.uiNudges && (/\b(environment|headless|no display)\b/i.test(replyText) || CANNOT.test(replyText)))) {
@@ -210,14 +210,14 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     findings.push(isElectronApp
       ? `[DROPs UI check] You changed the Electron app UI (${pages}) but have not verified it in the live Electron window. Use the \`app\` tool (action: "launch", then click/read/screenshot) to verify layout, interactive flows, and console errors before finishing.`
       : `[DROPs UI check] You changed the app's pages (${pages}) but have not looked at them in a browser. Start the app with start_process (for example \`npm run build && npm start\`, or \`npm run dev\`), then use the browser tool: open the actual localhost URL printed by the dev server (e.g. http://localhost:5173 or http://localhost:3000) and go through the main user journeys the way a real user would (log in with the demo account if there is one, create and edit something, check that lists and messages update). Fix whatever is broken: errors on screen, console errors, failed requests, pages that are missing or empty, sideways scrolling on a phone (width 375). Stop the process when done, then finish.`);
-    session.emit('notice', { message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
+    session.emit('notice', { internal: true, message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
     session.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
   }
   if ((run.todoNudges || 0) < 2 && Array.isArray(session.data.todos) && session.data.todos.length > 0 && session.data.todos.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
     run.todoNudges = (run.todoNudges || 0) + 1;
     const pending = session.data.todos.filter((x) => x.status === 'pending' || x.status === 'in_progress').map((x) => x.content).slice(0, 4).join('; ');
     findings.push(`[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`);
-    session.emit('notice', { message: 'Verification guard: task plan has unfinished items; sending the agent back to finish or update the plan.' });
+    session.emit('notice', { internal: true, message: 'Verification guard: task plan has unfinished items; sending the agent back to finish or update the plan.' });
   }
 }
 
@@ -245,7 +245,7 @@ async function selfCheckFindings(session, t, findings, images) {
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
   findings.push(discipline.selfCheckMessage(look, session.data.lastUserGoal?.text, withImage));
   if (withImage) images.push(...look.images);
-  session.emit('notice', { message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
+  session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.
   if (!look.issue && !look.errors?.length) await designReviewFindings(session, t, look, findings);
 }
@@ -294,7 +294,7 @@ async function designReviewFindings(session, t, look, findings) {
   }
   if (!defects?.length) return;
   findings.push(discipline.designReviewMessage(reviewer, defects));
-  session.emit('notice', { message: `Design review: ${reviewer} saw ${defects.length} visible defect(s) in the page; sending the agent back.` });
+  session.emit('notice', { internal: true, message: `Design review: ${reviewer} saw ${defects.length} visible defect(s) in the page; sending the agent back.` });
 }
 
 /**
@@ -346,7 +346,7 @@ async function mcpLookFindings(session, t, findings, images) {
     }
     findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, session.data.lastUserGoal?.text));
     images.push(...shots);
-    session.emit('notice', { message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
+    session.emit('notice', { internal: true, message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;
   }
 }
@@ -366,7 +366,7 @@ function planFollowUpFindings(session, t, findings) {
       + (unbacked.length ? ` Marked completed but not done: ${list(unbacked)}.` : '')
       + (dropped.length ? ` Removed from the plan without being done: ${list(dropped)}.` : '')
       + ' Do each of these now and check it, then mark it completed with todo_write. If one truly cannot be done, mark it "blocked" with the reason and say so to the user. Do not tell the user it is done.');
-    session.emit('notice', { message: `Plan check: ${unbacked.length + dropped.length} plan step(s) ticked or removed without being done; sending the agent back.` });
+    session.emit('notice', { internal: true, message: `Plan check: ${unbacked.length + dropped.length} plan step(s) ticked or removed without being done; sending the agent back.` });
   }
 }
 
@@ -380,8 +380,9 @@ function planFollowUpLabel(session, t, message, atCap = false) {
   const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 || atCap ? open : [])];
   if (!notDone.length) return;
   run.planLabeled = true;
-  message.content.push({ type: 'text', text: `\n\n> **DROPs:** these plan steps were not done: ${list(notDone)}${notDone.length > 5 ? ` and ${notDone.length - 5} more` : ''}. The work described above is not finished.` });
-  session.emit('notice', { message: `${notDone.length} plan step(s) were not done: the reply's claim is not complete.` });
+  const label = `\n\n> **DROPs:** these plan steps were not done: ${list(notDone)}${notDone.length > 5 ? ` and ${notDone.length - 5} more` : ''}. The work described above is not finished.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, message: `${notDone.length} plan step(s) were not done: the reply's claim is not complete.` });
 }
 
 /**
@@ -395,9 +396,10 @@ function refusedEditFindings(session, t, findings, message) {
     // The model still claims the work without having written anything: tell the user plainly, in the reply.
     if (!run.noChangeLabeled && Array.isArray(message?.content)) {
       run.noChangeLabeled = true;
-      message.content.push({ type: 'text', text: '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.' });
+      const label = '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.';
+      message.content.push({ type: 'text', text: label });
       // The reply has already streamed to the screen: say it there too.
-      session.emit('notice', { message: 'No file was changed in this reply: the edit was never made, so the work it describes is not done.' });
+      session.emit('notice', { label, message: 'No file was changed in this reply: the edit was never made, so the work it describes is not done.' });
     }
     return;
   }
@@ -407,7 +409,7 @@ function refusedEditFindings(session, t, findings, message) {
       + 'was done. Call `todo_write` with the steps, then make the change and check it. Do not tell the user it is done.'
     : '[DROPs no change made] Your edit was refused (see the tool error), so no file has changed: nothing you described was done. '
       + 'Fix what the error says (for example read the file first), make the change, and check it. Do not tell the user it is done.');
-  session.emit('notice', { message: 'The agent tried to finish although its edit was refused and nothing changed; sending it back.' });
+  session.emit('notice', { internal: true, message: 'The agent tried to finish although its edit was refused and nothing changed; sending it back.' });
 }
 
 /** Whether the completion audit / cross-model gate should review this final answer. */
@@ -436,7 +438,7 @@ async function selfAudit(session, t, replyText) {
   signal.throwIfAborted();
   if (!(verdict && verdict.done === false && verdict.remaining.length)) return null;
   const reviewKind = critic === t.opts.model ? 'A self-review' : 'An independent review';
-  session.emit('notice', { message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
+  session.emit('notice', { internal: true, message: `Completion audit: ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
   session.autoLesson('Before the final answer, compare the finished work against every requirement in the task; partial work or placeholder pages are not done.', 'completion-audit');
   return `[DROPs completion audit] ${reviewKind} of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.`;
 }
@@ -455,7 +457,7 @@ function emitGateEscalation(session, escText, escPayload, notice) {
   session.emit('text-delta', { index: 0, text: escText.trim() });
   session.emit('block-stop', { index: 0 });
   session.emit('gate-verdict', escPayload);
-  session.emit('notice', { message: notice });
+  session.emit('notice', { internal: true, message: notice });
 }
 
 /** Applies a cross-model gate verdict. Returns { msg } to send the agent back, or { stop: true } to end the turn. */
@@ -494,7 +496,7 @@ function applyGateVerdict(session, t, sel, verdict, replyText) {
   }
   if (!verdict.done && verdict.remaining.length) {
     const reviewKind = sel.mode === 'cross-family' ? 'An independent review' : 'A same-family review';
-    session.emit('notice', { message: `Completion audit (${sel.model}): ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
+    session.emit('notice', { internal: true, message: `Completion audit (${sel.model}): ${verdict.remaining.length} part(s) of the task are not done; sending the agent back.` });
     session.autoLesson('Before the final answer, compare the finished work against every requirement in the task; partial work or placeholder pages are not done.', 'completion-audit');
     return { msg: `[DROPs completion audit (${sel.mode}: ${sel.model})] ${reviewKind} of the task and the project found it is not finished:\n${verdict.remaining.map((r) => `- ${r}`).join('\n')}\nDo this remaining work now (real implementations, no placeholders), verify it, and only then finish.` };
   }
@@ -575,8 +577,9 @@ function givenUpLabel(session, t, message, replyText) {
   const list = run.noChangeLabeled ? open.filter((x) => !/no file was changed/.test(x)) : open;
   if (!list.length) return;
   if (list.some((x) => /no file was changed/.test(x))) run.noChangeLabeled = true;
-  message.content.push({ type: 'text', text: `\n\n> **DROPs:** not done or not checked:\n${list.map((x) => `> - ${x}`).join('\n')}\n> Treat the claims above with care.` });
-  session.emit('notice', { message: `The reply stands, but ${list.length} thing(s) were not done or not checked: ${list[0].slice(0, 90)}${list.length > 1 ? '…' : ''}` });
+  const label = `\n\n> **DROPs:** not done or not checked:\n${list.map((x) => `> - ${x}`).join('\n')}\n>\n> Treat the claims above with care.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, message: `The reply stands, but ${list.length} thing(s) were not done or not checked: ${list[0].slice(0, 90)}${list.length > 1 ? '…' : ''}` });
 }
 
 const MAX_NUDGES = 8;
@@ -586,8 +589,9 @@ function uiIssueLabel(session, t, message) {
   const { run } = t;
   if (!run.uiIssue || run.uiIssueLabeled || !Array.isArray(message?.content)) return;
   run.uiIssueLabeled = true;
-  message.content.push({ type: 'text', text: `\n\n> **DROPs:** the page still shows a problem the agent did not fix: ${run.uiIssue}. The work described above is not finished.` });
-  session.emit('notice', { message: `The page still shows an unfixed problem (${run.uiIssue.slice(0, 100)}): the reply's claim is not true yet.` });
+  const label = `\n\n> **DROPs:** the page still shows a problem the agent did not fix: ${run.uiIssue}. The work described above is not finished.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, message: `The page still shows an unfixed problem (${run.uiIssue.slice(0, 100)}): the reply's claim is not true yet.` });
 }
 
 /** The headline of each check in a send-back message ("[DROPs UI check] The browser showed…"), shortened. */
@@ -606,7 +610,9 @@ function capLabels(session, t, message) {
   if (!Array.isArray(message?.content)) return;
   if ((run.planBlocks || run.editRefused) && !run.edited && !run.noChangeLabeled) {
     run.noChangeLabeled = true;
-    message.content.push({ type: 'text', text: '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.' });
+    const label = '\n\n> **DROPs:** no file was changed in this reply. The edit was never made, so the work described above is not done.';
+    message.content.push({ type: 'text', text: label });
+    session.emit('notice', { label, message: 'No file was changed in this reply.' });
   }
   uiIssueLabel(session, t, message);
   planFollowUpLabel(session, t, message, true);
@@ -614,8 +620,9 @@ function capLabels(session, t, message) {
   run.capLabeled = true;
   const open = checkHeadlines(run.lastNudgeMsg);
   if (!open.length) return;
-  message.content.push({ type: 'text', text: `\n\n> **DROPs:** this reply was sent back ${run.nudges} times and the last check still found:\n${open.map((x) => `> - ${x}`).join('\n')}\n> The work described above is not verified.` });
-  session.emit('notice', { message: `Sent back ${run.nudges} times; the reply still has open problems (${open.length}): it is labeled, not passed.` });
+  const label = `\n\n> **DROPs:** this reply was sent back ${run.nudges} times and the last check still found:\n${open.map((x) => `> - ${x}`).join('\n')}\n>\n> The work described above is not verified.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, message: `Sent back ${run.nudges} times; the reply still has open problems (${open.length}): it is labeled, not passed.` });
 }
 
 /**
@@ -656,6 +663,7 @@ async function verifyCompletion(session, t, message) {
   }
   run.nudges++;
   run.lastNudgeMsg = msg;
+  session.emit('answer-superseded', {});
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
   const selfCheckShown = images.length && (msg.includes('[DROPs checked the page itself]') || msg.includes('[DROPs looked at the result in '));

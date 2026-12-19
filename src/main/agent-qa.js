@@ -30,8 +30,8 @@ async function writeQaChecks(session, specText, model) {
     r.qa = c.kind === 'browser' ? { kind: 'browser', steps: c.steps.slice(0, 25), expect: String(c.expect).slice(0, 200) } : { kind: 'http', url: c.url, method: c.method || 'GET', body: c.body, expect: String(c.expect).slice(0, 200) };
     n++;
   }
-  session.emit('notice', { message: `QA agent wrote spec-based checks for ${n} of ${reqs.length} requirements.` });
-  await writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+  session.emit('notice', { internal: true, message: `QA agent wrote spec-based checks for ${n} of ${reqs.length} requirements.` });
+  await writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { internal: true, message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
   session.save();
 }
 
@@ -60,7 +60,7 @@ async function writeAdversarialChecks(session, specText, model, facts) {
       : { kind: 'http', url: c.url, method: c.method || 'GET', body: c.body, expect: String(c.expect || '').slice(0, 200), expect_status: Number(c.expect_status) || 0, forbid: String(c.forbid || '').slice(0, 200), why: String(c.why || '').slice(0, 160) });
     n++;
   }
-  session.emit('notice', { message: `Adversarial QA wrote ${n} attack check${n === 1 ? '' : 's'} (wrong input, other users' data, logged-out access).` });
+  session.emit('notice', { internal: true, message: `Adversarial QA wrote ${n} attack check${n === 1 ? '' : 's'} (wrong input, other users' data, logged-out access).` });
 }
 
 async function reviseQaCheck(session, req, dispute, model) {
@@ -77,7 +77,7 @@ async function reviseQaCheck(session, req, dispute, model) {
     && (c.kind === 'http' ? /^http:\/\/localhost:\d+\//.test(String(c.url || '')) : Array.isArray(c.steps) && c.steps.length && c.steps.every((st) => st && typeof st.action === 'string'));
   if (out.decision === 'keep' || valid) req.qaRevised = true;
   if (valid) req.qa = c.kind === 'browser' ? { kind: 'browser', steps: c.steps.slice(0, 25), expect: String(c.expect).slice(0, 200) } : { kind: 'http', url: c.url, method: c.method || 'GET', body: c.body, expect: String(c.expect).slice(0, 200) };
-  session.emit('notice', { message: `QA agent ${valid ? 'revised' : 'kept'} its check for ${req.id}: ${String(out.reason || '').slice(0, 160)}` });
+  session.emit('notice', { internal: true, message: `QA agent ${valid ? 'revised' : 'kept'} its check for ${req.id}: ${String(out.reason || '').slice(0, 160)}` });
   session.save();
   return valid ? `revised (${String(out.reason || '').slice(0, 200)})` : `kept the check (${String(out.reason || 'it matches the specification').slice(0, 200)})`;
 }
@@ -165,7 +165,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   if (!passed && run) {
     run.reqFails = run.reqFails || new Map();
     run.reqFails.set(req.id, (run.reqFails.get(req.id) || 0) + 1);
-    if (run.reqFails.get(req.id) >= 2 && !run.debugMode) { run.debugMode = true; run.debugTestFiles = new Set(); debug = `\n${guards.DEBUG_PROTOCOL}`; session.emit('notice', { message: `${req.id} failed twice: DROPs switched the agent to step-by-step root-cause debugging.` }); }
+    if (run.reqFails.get(req.id) >= 2 && !run.debugMode) { run.debugMode = true; run.debugTestFiles = new Set(); debug = `\n${guards.DEBUG_PROTOCOL}`; session.emit('notice', { internal: true, message: `${req.id} failed twice: DROPs switched the agent to step-by-step root-cause debugging.` }); }
   }
   return finish(`${req.id} ${req.status === 'verified' ? 'VERIFIED' : 'NOT verified'} (${useQa ? 'QA ' : ''}${checks[0].kind}${(req.qaNeg || []).length && useQa ? ` + ${req.qaNeg.length} adversarial` : ''})${body}${note}${debug}`, passed);
 }
@@ -302,7 +302,7 @@ async function reverifyStale(session, ctx, run) {
   const stale = reqs.filter((r) => (r.status === 'verified' || (r.status === 'unverified' && r.evidence?.passed))
     && (!fp || r.evidence?.fingerprint !== fp));
   if (!stale.length) return 0;
-  session.emit('notice', { message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
+  session.emit('notice', { internal: true, message: `The code changed after ${stale.length} requirement${stale.length > 1 ? 's were' : ' was'} verified; DROPs is checking ${stale.length > 1 ? 'them' : 'it'} again.` });
   let broken = 0;
   for (const r of stale) {
     if (ctx.signal?.aborted) break;
@@ -319,7 +319,7 @@ async function reverifyStale(session, ctx, run) {
   }
   session.emit('requirements', { requirements: reqs });
   session.save();
-  if (broken) session.emit('notice', { message: `Re-check after the change: ${broken} of ${stale.length} no longer verified.` });
+  if (broken) session.emit('notice', { internal: true, message: `Re-check after the change: ${broken} of ${stale.length} no longer verified.` });
   return broken;
 }
 

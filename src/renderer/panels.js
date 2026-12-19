@@ -2116,19 +2116,10 @@ const Panels = (() => {
     const items = [];
     let state = 'hidden';
     const waitingCount = v.waiting?.size || 0;
-    const cost = Number(v.data?.usage?.cost) || 0;
-    if (v.lastError) {
-      state = 'problem';
-      const reason = typeof v.lastError === 'string' ? v.lastError : 'The last reply ended with an error';
-      items.push({ kind: 'problem', label: 'Problem: ', text: reason.slice(0, 120) });
-    }
+    // Only what needs the user now. An error is already in the chat, and the cost is in Details > Usage.
     if (waitingCount > 0) {
-      if (state === 'hidden') state = 'approval';
+      state = 'approval';
       items.push({ kind: 'approval', text: `Approval needed (${waitingCount}) · Ctrl+Shift+Y` });
-    }
-    if (cost > 0) {
-      if (state === 'hidden') state = 'cost';
-      items.push({ kind: 'cost', label: 'Cost: ', text: `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}` });
     }
     strip.dataset.state = state;
     if (!items.length) {

@@ -490,6 +490,18 @@ test('Phase 1: decomposePlan builds real DAGs, plannedTodos enforces caps, and s
   }
 });
 
+test('a plan step check is run only when it is a command, not a sentence about the result', () => {
+  const { acceptanceCommand } = require('../src/main/planner');
+  for (const text of ['Dependencies installed successfully', 'Chess logic and sound utility compile', 'Production build and browser verification pass',
+    'make sure the page loads', 'test that login works', 'go to the page and check it', 'node server starts', 'git repository is initialised',
+    'index.html opens in the browser', 'File src/app.js exists', '']) assert.equal(acceptanceCommand(text), null, text);
+  for (const [text, command] of [['npm test', 'npm test'], ['Run npm test', 'npm test'], ['npm run build passes', 'npm run build'],
+    ['`npm run build` succeeds with no errors', 'npm run build'], ['npx tsc --noEmit exits with 0', 'npx tsc --noEmit'], ['make build', 'make build'],
+    ['go test ./...', 'go test ./...'], ['go run .', 'go run .'], ['bun run build', 'bun run build'], ['test -f dist/index.html', 'test -f dist/index.html'],
+    ['Test-Path dist/index.html', 'Test-Path dist/index.html'], ['./gradlew test', './gradlew test'], ['node -e "process.exit(0)"', 'node -e "process.exit(0)"'],
+    ['npm run build && npm test', 'npm run build && npm test']]) assert.equal(acceptanceCommand(text), command, text);
+});
+
 test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verify.js', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-acc-'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
@@ -522,6 +534,11 @@ test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verif
     assert.ok(verifyTask.evidence);
 
     const noAccTask = { id: 't-no-acc' };
+    const prose = { id: 'step_setup', acceptance: 'Dependencies installed successfully' };
+    const proseRes = await agent.runTaskAcceptance(prose, ctx, { editedFiles: new Set() });
+    assert.equal(proseRes.passed, true, 'a sentence is not run as a command, so it cannot stop the plan');
+    assert.match(prose.evidence, /description, not a command, so DROPs did not run it/, 'and is never called checked');
+
     const noAccRes = await agent.runTaskAcceptance(noAccTask, ctx, { editedFiles: new Set() });
     assert.equal(noAccRes.passed, false);
     assert.match(noAccRes.output, /No acceptance check/);

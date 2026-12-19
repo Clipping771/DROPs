@@ -128,7 +128,7 @@ async function authorize(session, call, prep) {
   }
   if (autoCheck) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
-    session.emit('notice', { message: 'Auto review approved a verification command inside Docker.' });
+    session.emit('notice', { internal: true, message: 'Auto review approved a verification command inside Docker.' });
   }
   let ask = needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
   const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';

@@ -743,6 +743,15 @@ class AgentSession {
       } else if (!acc) {
         task.evidence = 'No acceptance check defined for task.';
         return { passed: false, output: task.evidence };
+      } else {
+        const command = require('./planner').acceptanceCommand(acc);
+        if (!command) {
+          // A sentence such as "Dependencies installed successfully" describes the result. Running it as a command
+          // can only fail, and used to stop the whole plan. The checks at the end of the turn still judge the work.
+          task.evidence = `Step finished. Its check is a description, not a command, so DROPs did not run it: ${acc.slice(0, 200)}`;
+          return { passed: true, output: task.evidence };
+        }
+        input = { command };
       }
       const u = { id: `accept-${require('node:crypto').randomUUID()}`, name, input };
       const result = await this.runOne(u, ctx, opts, {
@@ -778,10 +787,10 @@ class AgentSession {
       run.milestoneDirty = false;
       writeProgress(dir, this.data);
       this.save();
-      this.emit('notice', { message: `Milestone checkpoint committed: ${out}` });
+      this.emit('notice', { internal: true, message: `Milestone checkpoint committed: ${out}` });
       return true;
     } catch (e) {
-      this.emit('notice', { message: `Milestone commit skipped (${(e?.message || 'git error').split('\n')[0]}).` });
+      this.emit('notice', { internal: true, message: `Milestone commit skipped (${(e?.message || 'git error').split('\n')[0]}).` });
       return false;
     }
   }
@@ -894,7 +903,7 @@ class AgentSession {
       if (note) {
         const last = this.data.messages[this.data.messages.length - 1];
         last.content = [...(Array.isArray(last.content) ? last.content : [{ type: 'text', text: String(last.content || '') }]), { type: 'text', text: note }];
-        this.emit('notice', { message: note });
+        this.emit('notice', { label: note, message: note });
       }
     }
     if (this._injectedLessonTexts?.length && this.settings().lessons !== false) {
@@ -1181,7 +1190,7 @@ class AgentSession {
       run.debugMode = true;
       run.debugTestFiles = new Set();
       tip += `\n${guards.DEBUG_PROTOCOL}`;
-      this.emit('notice', { message: 'The same check failed twice: DROPs switched the agent to step-by-step root-cause debugging.' });
+      this.emit('notice', { internal: true, message: 'The same check failed twice: DROPs switched the agent to step-by-step root-cause debugging.' });
     }
     return tip;
   }

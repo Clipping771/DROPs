@@ -75,7 +75,7 @@ function preflight(session, call) {
     : run.guard.check(u.name, u.input);
   if (blocked) {
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: 'blocked by loop guard' });
-    session.emit('notice', { message: blocked.split(':')[0] + ': blocked a repeated failing approach.' });
+    session.emit('notice', { internal: true, message: blocked.split(':')[0] + ': blocked a repeated failing approach.' });
     run.escalate?.('it got stuck repeating a failing approach');
     return fail(blocked, true);
   }

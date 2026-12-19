@@ -279,24 +279,17 @@ function renderCrashRecoveryBanner(v) {
 
 function renderGhostPrediction(v, pred) {
   v?.el?.querySelectorAll('.ghost-predict-card')?.forEach((x) => x.remove());
-  if (!v || !pred?.task) return;
+  // One suggestion is enough: the agent's own next step wins.
+  if (!v || !pred?.task || v.pendingWrapUp || v.el.lastElementChild?.classList.contains('wrapup')) return;
   const card = h('div', 'ghost-predict-card');
   card.tabIndex = 0;
-  const pct = Math.round((Number(pred.confidence) || 0) * 100);
-  const why = (pred.rationale || [])[0] || 'Predicted next step from session context';
+  card.title = (pred.rationale || [])[0] || 'Predicted next step from session context';
   card.innerHTML = `
-    <div class="gp-head">
-      <span class="gp-badge">${icon('sparkles', 'xs')} Suggested next</span>
-      <span class="gp-conf" title="">${pct}%</span>
-      <div class="gp-acts">
-        <button type="button" class="btn primary sm gp-accept">${icon('play', 'xs')} Run</button>
-        <button type="button" class="btn ghost sm gp-edit" title="Edit in composer">Edit</button>
-        <button type="button" class="icon-btn gp-dismiss" title="Dismiss (Esc)" aria-label="Dismiss suggestion">${icon('x', 'xs')}</button>
-      </div>
-    </div>
-    <div class="gp-task"></div>
+    <span class="gp-task"></span>
+    <button type="button" class="btn ghost sm gp-accept">Run</button>
+    <button type="button" class="btn ghost sm gp-edit" title="Edit in composer">Edit</button>
+    <button type="button" class="icon-btn gp-dismiss" title="Dismiss (Esc)" aria-label="Dismiss suggestion">${icon('x', 'xs')}</button>
   `;
-  $('.gp-conf', card).title = why;
   $('.gp-task', card).textContent = pred.task;
   const dismiss = async () => {
     card.remove();

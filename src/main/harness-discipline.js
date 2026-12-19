@@ -50,7 +50,7 @@ function planGate(session, run, toolName) {
   // refusing the same call again would trip the loop guard and end the run with nothing done.
   if (plannedNow || planOpen || (run.planBlocks || 0) >= 1) return null;
   run.planBlocks = (run.planBlocks || 0) + 1;
-  session.emit?.('notice', { message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
+  session.emit?.('notice', { internal: true, message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '
     + '(each one a change you will make and then check; the last step: open the result and check it the way the user would), '
     + 'mark the first step in_progress, then make this edit again.';

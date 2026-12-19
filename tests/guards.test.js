@@ -23,6 +23,8 @@ test('project verify commands and running an edited file count', () => {
   assert.ok(isVerificationCommand('node src/app.js --dry-run', [], ['src/app.js']));
   assert.ok(isVerificationCommand('python scripts\\tool.py', [], ['scripts/tool.py']));
   assert.ok(!isVerificationCommand('node other.js', [], ['src/app.js']));
+  for (const c of ['node test.js', 'node .\\tests\\test.mjs', 'python tests/test_cart.py', 'node src/cart.test.js', 'tsx cart.spec.ts']) assert.ok(isVerificationCommand(c), c);
+  for (const c of ['node latest.js', 'node testdata.js', 'node contest.js', 'cat test.js']) assert.ok(!isVerificationCommand(c), c);
 });
 
 test('failure keys group variations of the same attempt', () => {

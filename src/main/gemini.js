@@ -203,7 +203,7 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
     if (!chain.length || round === waits.length || remaining <= 0) break;
     const waitMs = Math.min(waits[round] * 1000, remaining);
     const waitSec = waitMs === waits[round] * 1000 ? waits[round] : Math.round(waitMs / 1000);
-    opts.emit('notice', { message: `Every Gemini model is busy or rate-limited; waiting ${waitSec}s before trying again (${round + 1}/${waits.length}).` });
+    opts.emit('notice', { transient: true, message: `Every Gemini model is busy or rate-limited; waiting ${waitSec}s before trying again (${round + 1}/${waits.length}).` });
     await abortableSleep(waitMs, opts.signal);
   }
   throw Object.assign(new Error(`Every Gemini model is busy or over quota right now (last: ${lastErr?.message}). Free-tier keys have per-minute limits — wait a minute and send again, or add billing in Google AI Studio.`), { status: 429 });

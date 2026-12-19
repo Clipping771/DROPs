@@ -506,7 +506,7 @@ async function anthropicTurn({ model, system, stableSystem = '', liveContext = '
       const compatibilityIssue = /\b(?:cache_control|eager_input_streaming|output_config|adaptive thinking|server.side.fallback|web_search|web_fetch)\b/i.test(err?.message || '');
       if (!signal?.aborted && !emitted && compatibilityIssue && err instanceof anthropicSdk().BadRequestError && !state.compat) {
         state.compat = true;
-        emit('notice', { message: 'The API rejected an advanced option; retrying in compatibility mode.' });
+        emit('notice', { internal: true, message: 'The API rejected an advanced option; retrying in compatibility mode.' });
         continue;
       }
       throw err;
@@ -659,7 +659,7 @@ async function callWithRetry(opts) {
         const hit = detectRepetitionLoop(streamText);
         if (hit) {
           loopHit = hit;
-          opts.emit?.('notice', { message: `Stopped runaway repetition loop from ${opts.model}.` });
+          opts.emit?.('notice', { internal: true, message: `Stopped runaway repetition loop from ${opts.model}.` });
           loopAc.abort();
           return;
         }
@@ -701,7 +701,7 @@ async function callWithRetry(opts) {
       }
       const wait = rawWait;
       opts.onModel?.({ model: opts.model, phase: 'retrying' });
-      opts.emit?.('notice', { message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
+      opts.emit?.('notice', { transient: true, message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
       await new Promise((resolve) => {
         const onAbort = () => { clearTimeout(t); resolve(undefined); };
         const t = setTimeout(() => {
