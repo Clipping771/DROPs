@@ -189,6 +189,13 @@ function admitsUnfinished(text) {
     /\bI(?:'m|\s+am)\s+(?:now\s+)?(?:proceeding|moving\s+on|continuing|going)\s+(?:to|with)\s+(?:implement|build|add|the)\w*\b/i,
     /\bfurther\s+feature\s+(?:implementation|work|development)\b/i,
     /\b(?:further|additional|remaining)\s+(?:specific\s+)?(?:functional\s+)?(?:logic|development|functionality)\b[^.]{0,60}\b(?:can|will|should|needs?)\b/i,
+    // The same in Banglish and Bangla. "Kichu baki nai" (nothing is left) and "baki test pass" are not admissions.
+    /\bbaki\s+(?:ach?he|ase|roye|thaklo|ro(?:i|y)lo)\b/i,
+    /\b(?:ekhono|akhono)\b[^.!?\n]{0,50}\b(?:banano|bananoi|implement|toiri|shesh|sesh|add|jog)\s*(?:kora\s+)?ho(?:y|i)\s*(?:ni|nai|nei)\b/i,
+    /\b(?:pore|porer\s+dhap[ei]|erpor|er\s+por)\b[^.!?\n]{0,50}\b(?:banabo|banate\s+hobe|(?:add|implement|jog|toiri|shesh|sesh)\s+(?:kor(?:bo|a\s+hobe|te\s+hobe)|kore\s+di(?:bo|chchi)))\b/i,
+    /(?:কাজ|ফিচার|অংশ|পেজ)[^।.!?\n]{0,40}বাকি\s*(?:আছে|রয়েছে|রয়েছে|থাকল|রইল)/,
+    /এখনো[^।.!?\n]{0,50}(?:তৈরি|যোগ|শেষ|বানানো|সম্পন্ন)\s*(?:করা\s*)?(?:হয়নি|হয়নি|হয় নি|হয় নি|হয়নাই|বাকি)/,
+    /(?:পরে|পরের ধাপে|এরপর)[^।.!?\n]{0,50}(?:বানাব|যোগ করব|যোগ করা হবে|তৈরি করব|তৈরি করা হবে|শেষ করব)/,
   ];
   for (const p of pats) { const m = t.match(p); if (m) return m[0].trim(); }
   return null;

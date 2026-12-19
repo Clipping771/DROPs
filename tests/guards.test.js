@@ -342,6 +342,14 @@ test('agent: one guard nudge includes missing verification and unfinished tasks'
   }
 });
 
+test('admitsUnfinished understands Banglish and Bangla', () => {
+  const { admitsUnfinished } = require('../src/main/agent');
+  for (const left of ['HTML ar CSS hoyeche. Cart er kaj baki ache.', 'Search ekhono banano hoy nai.', 'Cart ta ekhono add kora hoyni.', 'Checkout page ta pore add korbo.', 'Erpor ami cart ta banabo.',
+    'কার্টের কাজ এখনো বাকি আছে।', 'সার্চ এখনো তৈরি করা হয়নি।', 'চেকআউট পেজ পরে যোগ করব।']) assert.ok(admitsUnfinished(left), left);
+  for (const done of ['Shob kaj shesh, kichu baki nai.', 'Ar kono kaj baki nei, test pass.', 'Baki test gulo o pass korche.', 'File ta pore bujhlam, tarpor bug ta thik korechi.', 'Commit kora hoy nai, tumi bolle korbo.',
+    'Erpor `npm start` diye chalao.', 'Reload er pore cart thake.', 'সব কাজ শেষ, কিছু বাকি নেই।', 'বাকি টেস্টগুলোও পাস করেছে।', 'রিলোডের পরে কার্ট থাকে।']) assert.strictEqual(admitsUnfinished(done), null, done);
+});
+
 test('admitsUnfinished catches an agent admitting work is left, not finished reports', () => {
   const { admitsUnfinished } = require('../src/main/agent');
   // The real CRM benchmark reply that stopped after building only contacts.
