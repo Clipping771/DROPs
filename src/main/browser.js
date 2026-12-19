@@ -143,12 +143,17 @@ function setColorScheme(mode) {
 
 const available = () => !!pwLoad();
 
+// A headless browser draws WebGL on the CPU unless told otherwise: an open 3D page took 7 to 10 cores at 11 frames a
+// second, and 0.2 cores at 60 on the graphics card. Without a usable card, Chromium itself goes back to the CPU.
+const graphicsArgs = (platform = process.platform) => (platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []);
+
 async function launch() {
-  const tries = [{}];
+  const args = graphicsArgs();
+  const tries = args.length ? [{ args }, {}] : [{}];
   if (process.platform === 'linux' && fs.existsSync('/usr/bin/chromium')) {
     tries.push({ executablePath: '/usr/bin/chromium' });
   }
-  tries.push({ channel: 'msedge' }, { channel: 'chrome' });
+  tries.push({ channel: 'msedge', args }, { channel: 'chrome', args });
   let last;
   for (const t of tries) {
     try { return await pwLoad().chromium.launch({ headless: true, ...t }); } catch (e) { last = e; }
@@ -826,4 +831,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync };
+module.exports = { available, graphicsArgs, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync };

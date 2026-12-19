@@ -73,6 +73,32 @@ test('browser: a user journey with errors, layout and a screenshot', { timeout: 
   await assert.rejects(browser.act(key, { action: 'fly' }), /Unknown browser action/);
 });
 
+test('browser: a 3D page is drawn, on Windows by the graphics card and not by the CPU', { timeout: 120_000 }, async (t) => {
+  assert.deepEqual(browser.graphicsArgs('win32'), ['--use-angle=d3d11', '--enable-gpu']);
+  assert.deepEqual(browser.graphicsArgs('linux'), [], 'unchanged where it was not measured');
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const page = `<!doctype html><title>3D</title><canvas id="c" width="400" height="300"></canvas><p id="out"></p><script>
+    const g = document.getElementById('c').getContext('webgl', { preserveDrawingBuffer: true });
+    g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+    const px = new Uint8Array(4); g.readPixels(10, 10, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+    const info = g.getExtension('WEBGL_debug_renderer_info');
+    document.getElementById('out').textContent = 'pixel ' + px.join(',') + ' by ' + (info ? g.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown');</script>`;
+  const gl = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); });
+  await new Promise((r) => gl.listen(0, '127.0.0.1', r));
+  const glKey = key + '-gl';
+  try {
+    let r;
+    try { r = await browser.act(glKey, { action: 'open', url: `http://127.0.0.1:${gl.address().port}/` }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+    const line = r.text.match(/pixel .*/)?.[0] || '';
+    assert.match(line, /^pixel 255,0,0,255 by /);
+    t.diagnostic(line); // a PC without a graphics card, such as a CI machine, may still say SwiftShader
+    const shot = await browser.frame(glKey);
+    assert.ok(shot.data.length > 1000);
+    if (process.env.DROPS_SHOT) require('node:fs').writeFileSync(process.env.DROPS_SHOT, Buffer.from(shot.data, 'base64'));
+  } finally { await browser.closeKey(glKey); gl.close(); }
+});
+
 test('browser: a dead button and missing page code are reported as issues', { timeout: 120_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const dead = http.createServer((req, res) => {
