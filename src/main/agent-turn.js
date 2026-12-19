@@ -774,6 +774,8 @@ async function runTurn(session, t, text, images, extra) {
     session.finish(t.opts); return undefined;
   }
   await createTurnContext(session, t);
+  // Before the prompt and the summary limit are sized: how much this model can take, if its server says so.
+  await require('./oai').learnStatedContext(t.opts.model, t.s || session.settings(), (id) => session.deps.getProviderKey?.(id));
   createRunState(session, t);
   createBudget(session, t);
   const sandboxError = await ensureSandbox(session, t);

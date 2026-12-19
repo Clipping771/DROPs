@@ -38,6 +38,25 @@ function client(pid, settings, getKey, timeouts) {
 
 // Keep every entry visible. Models with a known non-chat output remain catalog-only.
 const NON_CHAT = /(?:^|[/:.-])(?:embed(?:ding)?s?|whisper|tts|transcribe|transcription|moderation|rerank|realtime|dall-e|sora|imagen|veo)(?:$|[/:.-])/i;
+// What a server says its models can take (model id -> tokens). A guess far too small makes DROPs summarise the chat
+// in the middle of a task, which costs time and loses detail.
+const statedContext = new Map();
+const statedSize = (item) => [item?.context_window, item?.context_length, item?.max_model_len, item?.max_context_length, item?.top_provider?.context_length]
+  .map(Number).find((n) => n >= 1024 && n <= 10_000_000) || 0;
+const askedForSizes = new Set();
+/** Reads the server's model list once when the size of this model is not known yet. Never fails, never waits long. */
+async function learnStatedContext(model, settings, getKey, { waitMs = 3000, list = listModels } = {}) {
+  if (!isOai(model) || statedContext.has(model)) return;
+  const pid = providerId(model);
+  if (askedForSizes.has(pid)) return;
+  askedForSizes.add(pid);
+  let timer;
+  await Promise.race([
+    Promise.resolve().then(() => list(pid, settings, getKey)).catch(() => {}),
+    new Promise((resolve) => { timer = setTimeout(resolve, waitMs); }),
+  ]);
+  clearTimeout(timer);
+}
 async function listModels(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);
   const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id })) : [];
@@ -101,6 +120,7 @@ async function listModels(pid, settings, getKey) {
   for (const item of [...manual, ...items]) {
     const id = typeof item === 'string' ? item : item?.id || item?.name;
     if (typeof id !== 'string' || !id.trim()) continue;
+    if (statedSize(item)) statedContext.set(`${pid}:${id}`, statedSize(item));
     const output = item?.architecture?.output_modalities || item?.output_modalities;
     const nonChat = Array.isArray(output) && output.length ? !output.includes('text') : NON_CHAT.test(id) || /^gpt-image(?:-|$)/i.test(id);
     const tools = Array.isArray(item?.supported_parameters) ? item.supported_parameters.includes('tools') : undefined;
@@ -333,4 +353,4 @@ function friendly(err, model, settings) {
   return null;
 }
 
-module.exports = { PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };
+module.exports = { statedContext, askedForSizes, learnStatedContext, PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };

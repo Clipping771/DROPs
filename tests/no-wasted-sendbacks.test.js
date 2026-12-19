@@ -76,21 +76,26 @@ test('syntax checks are not tests, alone or chained; a real test next to one sti
   for (const c of ['node --check app.js && npm test', 'node --check app.js; node app.js', 'python -c "assert 1"']) assert.equal(real(c, [], edited), true, c);
 });
 
-test('a reviewer that was slow to fail is not waited for a second time', async (t) => {
+test('a reviewer that failed is not asked again; the next one is', async (t) => {
   const { verifyCompletion } = require('../src/main/agent-completion');
   const calls = async (slow) => {
-    let asked = 0;
+    const asked = [];
     const agent = new AgentSession({ id: 'gate', title: 'x', projectDir: temp(t, {}), messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, mode: 'yolo', usage: {} },
       { send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'x', getGeminiKey: () => 'x' });
     t.after(() => agent.dispose({ save: false }));
     const now = Date.now;
     let clock = now();
     Date.now = () => clock;
-    agent.auditCompletion = async () => { asked++; if (slow) clock += 60_000; return null; };
+    agent.auditCompletion = async (_task, _answer, model) => { asked.push(model); if (slow === 'slow' && asked.length === 1) clock += 60_000; agent.auditError = slow === 'down' && asked.length === 1 ? 'overloaded' : ''; return null; };
     const run = { edited: true, editedFiles: new Set(['a.py', 'b.py', 'c.py']), createdFiles: new Set(), verifiedAfterEdit: true, lastVerify: null, toolCalls: 9, nudges: 0, audits: 0, verify: [], diagErrors: new Map(), steps: 9, cross: null, ranBehaviorCheck: true };
     try { await verifyCompletion(agent, { s: { crossModelGate: true, completionAudit: true, hasAnthropic: true, hasGemini: true, crossFileGuard: false }, run, signal: new AbortController().signal, opts: { model: 'claude-opus-5-5' }, text: 'x', turn: { files: {} } }, { role: 'assistant', content: [{ type: 'text', text: 'All three files are changed.' }] }); } finally { Date.now = now; }
     return asked;
   };
-  assert.equal(await calls(false), 2, 'a quick failure is tried again');
-  assert.equal(await calls(true), 1);
+  const unreadable = await calls('');
+  assert.deepEqual(unreadable, [unreadable[0], unreadable[0]], 'an unreadable answer is asked for once more');
+  for (const how of ['slow', 'down']) {
+    const [a, b, ...more] = await calls(how);
+    assert.ok(a && b && a !== b && !more.length, `${how}: ${a}, ${b}`);
+    assert.ok(!(await calls('')).includes(a), 'and it rests for the next check');
+  }
 });

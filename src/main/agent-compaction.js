@@ -105,7 +105,7 @@ async function maybeAutoCompact(session, { turn, opts, signal, run, compactAt })
   const controller = new AbortController();
   session.autoCompaction = controller;
   try {
-    const compactSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(45_000)]);
+    const compactSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(120_000)]);
     if (await session.compact(opts, compactSignal, 'auto', { inTurn })) {
       if (session.data.projectDir) writeProgress(session.data.projectDir, session.data);
     }
