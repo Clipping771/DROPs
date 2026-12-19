@@ -215,6 +215,45 @@ function killPosixTree(pid) {
   try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
 }
 
+// taskkill lists the tree first and ends it afterwards. A process born in between (npm, when a command is stopped
+// right after it starts) is not on the list, loses its parent and ran on unseen until it was done by itself.
+// Returns the PIDs of such orphans: parent among `ended` and gone, born after the stop began. The time keeps a PID
+// that Windows has used before from pointing at somebody else's process.
+function findOrphans(ended, since) {
+  return new Promise((resolve) => {
+    const query = `$all = Get-CimInstance Win32_Process; $alive = @{}; foreach ($p in $all) { $alive[[int]$p.ProcessId] = 1 }; `
+      + `$since = [DateTimeOffset]::FromUnixTimeMilliseconds(${since}).LocalDateTime; `
+      + `foreach ($p in $all) { $parent = [int]$p.ParentProcessId; if ((${ended.join(',')}) -contains $parent -and -not $alive[$parent] -and $p.CreationDate -ge $since) { $p.ProcessId } }`;
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 10000 }, (err, out) =>
+      resolve(err ? [] : String(out).split(/\s+/).map(Number).filter((pid) => pid > 4 && pid !== process.pid)));
+  });
+}
+
+const activeKills = new Set();
+/** Resolves when every stop under way is done. Windows ends taskkill together with DROPs, so quitting waits for it. */
+async function killsSettled() {
+  while (activeKills.size) await Promise.allSettled([...activeKills]);
+}
+
+/** @param {() => boolean} finished whether nothing can be left, so the slower search is not needed */
+function killWindowsTree(pid, onFail, finished = () => false, rounds = 3) {
+  const since = Date.now();
+  let listed = '';
+  const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  killer.stdout.on('data', (d) => { listed += d; });
+  const work = (async () => {
+    const code = await new Promise((resolve) => { killer.on('error', () => resolve(1)); killer.on('close', resolve); });
+    if (code) onFail();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (rounds > 1 && !finished()) {
+      // The text is in the language of Windows; the numbers are the ended processes and their parents.
+      const ended = [...new Set([pid, ...(listed.match(/\d+/g) || []).map(Number)])].filter((id) => id > 4 && id !== process.pid);
+      for (const orphan of await findOrphans(ended, since)) killWindowsTree(orphan, () => {}, undefined, rounds - 1);
+    }
+  })().catch(() => {}).finally(() => activeKills.delete(work));
+  activeKills.add(work);
+}
+
 // Ends a process and everything it started. On Windows taskkill finds the children through the parent, so a caller
 // must not also kill the parent: it would be gone first, and its children (npm test, a dev server) would run on.
 function killTree(child) {
@@ -223,9 +262,10 @@ function killTree(child) {
   const killParent = () => { try { child?.kill?.('SIGKILL'); } catch { /* gone */ } };
   try {
     if (!IS_WIN) { killPosixTree(pid); return; }
-    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    killer.on('error', killParent);
-    killer.on('exit', (code) => { if (code) killParent(); });
+    // 'close' means that nobody holds the output of the command any more, so no part of it is left.
+    let closed = false;
+    if (child?.stdout) child.once?.('close', () => { closed = true; });
+    killWindowsTree(pid, killParent, () => closed);
   } catch { killParent(); }
 }
 
@@ -271,8 +311,9 @@ async function run(cmd, { cwd, sandbox = undefined, signal = undefined, timeoutM
     const onAbort = () => {
       killed = 'aborted';
       killTree(child);
-      // 'close' comes as soon as the tree is gone; taskkill takes about half a second. Do not wait forever for it.
-      abortTimer = setTimeout(() => done(-1), IS_WIN ? 3000 : 250);
+      // 'close' comes as soon as the tree is gone: about half a second with taskkill, two or three when a process
+      // slipped through it and has to be found. Do not wait forever for it.
+      abortTimer = setTimeout(() => done(-1), IS_WIN ? 6000 : 250);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('close', (code) => done(code ?? -1));
@@ -529,4 +570,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

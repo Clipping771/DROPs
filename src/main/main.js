@@ -607,7 +607,7 @@ function gracefulShutdown() {
     ]);
     let timer;
     try {
-      await Promise.race([Promise.allSettled(tasks), new Promise((resolve) => {
+      await Promise.race([Promise.allSettled(tasks).then(() => require('./shell').killsSettled()), new Promise((resolve) => {
         timer = setTimeout(resolve, 3000);
       })]);
     } finally { clearTimeout(timer); }
