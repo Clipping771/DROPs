@@ -240,6 +240,7 @@ async function selfCheckFindings(session, t, findings, images) {
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;
   run.uiDirty = false;
+  run.pageLook = look.images[0] || null;
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) run.uiIssue = look.issue;
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);

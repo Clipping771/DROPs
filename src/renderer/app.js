@@ -1410,6 +1410,7 @@ function renderHistory(v) {
           if (b.name === 'wrap_up') { v.histWrapUp = { recap: String(b.input?.recap || ''), ask: String(b.input?.ask || ''), options: (b.input?.options || []).slice(0, 3) }; continue; }
           const meta = d.toolMeta[b.id] || { status: 'done', input: b.input };
           if (meta.screenshot) rememberScreenshot(v, meta.screenshot.label, meta.screenshot.source, meta.screenshot.comparisonId);
+          for (const p of meta.pictures || []) rememberScreenshot(v, p.label, p.source, p.comparisonId);
           const c = toolCard(v, b.id, b.name, group);
           v.lastCard = c;
           c.setSummary(meta.summary || summarize(b.name, b.input));
