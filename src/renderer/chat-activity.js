@@ -102,7 +102,7 @@ function stepsGroup(parent) {
       const recovered = cards.filter((c) => c.classList.contains('recovered')).length;
       $('.steps-err', head).textContent = [failed && `${failed} failed`, blocked && `${blocked} blocked`, recovered && `${recovered} recovered`].filter(Boolean).join(' · ');
       // The quiet line: how many steps, and only what went wrong and stayed wrong.
-      const bn = S.settings?.uiLanguage === 'bn', total = cards.length;
+      const bn = S.settings?.uiLanguage === 'bn', total = body.querySelectorAll('.tool').length; // a sub-agent's steps count too
       el.classList.toggle('no-steps', !total && !hasNotes);
       $('.steps-count', head).textContent = !total ? (bn ? 'কাজের নোট' : 'Working notes') : bn ? `${total.toLocaleString('bn')}টি ধাপ` : plural(total, '1 step', 'steps');
       $('.steps-bad', head).textContent = [failed && (bn ? `${failed.toLocaleString('bn')}টি ব্যর্থ` : `${failed} failed`), blocked && (bn ? `${blocked.toLocaleString('bn')}টি আটকানো` : `${blocked} blocked`)].filter(Boolean).join(' · ');
@@ -172,6 +172,17 @@ function thinkingEl(text, live) {
   return d;
 }
 
+/**
+ * Where a tool card goes. A sub-agent's calls have ids like "<its own call>~<call>": they go inside its card, not
+ * beside it. Work outside a reply (DROPs runs the steps of a plan itself) gets a step group too, never the bare chat.
+ */
+function toolHost(v, id, parent) {
+  const cut = String(id).lastIndexOf('~');
+  const owner = cut > 0 ? v.tools.get(String(id).slice(0, cut)) : null;
+  if (owner) return owner.body;
+  if (!parent) parent = v.group = v.group?.isConnected ? v.group : makeAssistantGroup(v, true);
+  return stepsHost(parent);
+}
 function toolCard(v, id, name, parent) {
   const [verb, ic] = toolInfo(name);
   const el = h('div', 'tool');
@@ -190,7 +201,7 @@ function toolCard(v, id, name, parent) {
   };
   el.dataset.name = name;
   el.classList.add('collapsed');
-  (parent ? stepsHost(parent) : v.el).appendChild(el);
+  toolHost(v, id, parent).appendChild(el);
   let out = null, raw = '', steps = null, file = null, outputNode = null, outputScroll = 0, inputSize = 0;
   let outputFrame = 0, pendingOutput = '';
   const scrollOutput = () => {
@@ -508,7 +519,9 @@ function onEvent(ev) {
       let c = v.tools.get(ev.id);
       if (!c) c = toolCard(v, ev.id, ev.name, v.group);
       c.clearLive();
-      c.setSummary(ev.summary || summarize(ev.name, ev.input));
+      // "step_3d: Build the board" is a plan step: its id means nothing to the user.
+      const summary = ev.name === 'task' ? String(ev.summary || '').replace(/^[\w-]+: (?=\S)/, '') : ev.summary;
+      c.setSummary(summary || summarize(ev.name, ev.input));
       c.setStatus('running');
       if (isShellTool(ev.name) || ev.name === 'start_process') c.setCommand(ev.input.command);
       if (ev.mcp) c.setCommand(JSON.stringify(ev.input));
@@ -544,7 +557,7 @@ function onEvent(ev) {
         }
       }
       {
-        const what = String(ev.summary || '').replace(/\s+/g, ' ').slice(0, 60);
+        const what = String(summary || '').replace(/\s+/g, ' ').slice(0, 60);
         setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Calling MCP tool' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
       }
       break;
@@ -1165,7 +1178,6 @@ function renderTaskCard(v) {
   const blocked = todos.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
   const actionable = todos.some((t) => t.status === 'pending' || t.status === 'in_progress');
   const allDone = done === todos.length;
-  const pct = todos.length ? Math.round((done / todos.length) * 100) : 0;
   // The finished list has done its job: the answer says what was done.
   if (!v.busy && allDone) { v.taskCard?.remove(); v.taskCard = null; return; }
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
@@ -1176,8 +1188,8 @@ function renderTaskCard(v) {
   v.taskCard.classList.toggle('is-collapsed', collapsed);
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   const head = h('div', 'tci-head');
-  const titleText = allDone ? 'Plan completed' : blocked ? `Tasks (${blocked} blocked)` : 'Execution plan';
-  head.innerHTML = `<span class="tci-title">${esc(titleText)}</span><span class="tci-head-r"><span class="tci-count">${done}/${todos.length} · ${pct}%</span>${!v.busy && !allDone && actionable ? '<button type="button" class="btn sm primary tci-continue" title="Continue remaining tasks">Continue</button>' : ''}<button type="button" class="ui-icon-btn sm tci-toggle" title="${collapsed ? 'Expand plan' : 'Collapse plan'}" aria-expanded="${collapsed ? 'false' : 'true'}">${icon(collapsed ? 'chevronRight' : 'chevronDown', 'xs')}</button></span>`;
+  const titleText = allDone ? 'Plan completed' : blocked ? `Plan (${blocked} blocked)` : 'Plan';
+  head.innerHTML = `<span class="tci-title">${esc(titleText)}</span><span class="tci-head-r"><span class="tci-count">${done}/${todos.length}</span>${!v.busy && !allDone && actionable ? '<button type="button" class="btn sm primary tci-continue" title="Continue remaining tasks">Continue</button>' : ''}<button type="button" class="ui-icon-btn sm tci-toggle" title="${collapsed ? 'Expand plan' : 'Collapse plan'}" aria-expanded="${collapsed ? 'false' : 'true'}">${icon(collapsed ? 'chevronRight' : 'chevronDown', 'xs')}</button></span>`;
   const contBtn = $('.tci-continue', head);
   if (contBtn) {
     contBtn.onclick = () => {
@@ -1195,11 +1207,7 @@ function renderTaskCard(v) {
       renderTaskCard(v);
     };
   }
-  const bar = h('div', 'tci-bar');
-  const fill = document.createElement('i');
-  fill.style.width = `${pct}%`;
-  bar.appendChild(fill);
-  v.taskCard.append(head, bar);
+  v.taskCard.append(head);
   if (!collapsed) {
     const list = h('div', 'tci-list');
     for (const t of todos) {
@@ -1216,13 +1224,9 @@ function renderTaskCard(v) {
       const main = h('span', 'tci-t', rawText);
       if (rawText && String(rawText).length > 80) main.title = String(rawText);
       body.appendChild(main);
-      if (visualStatus === 'pending' && Array.isArray(t.dependsOn) && t.dependsOn.length) {
-        body.appendChild(h('span', 'tci-meta', `after ${t.dependsOn.join(', ')}`));
-      } else if (t.blocker) {
-        body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
-      } else if (visualStatus === 'completed' && t.evidence) {
-        body.appendChild(h('span', 'tci-meta', String(t.evidence).slice(0, 72)));
-      }
+      // Only a problem gets a second line; the order of the steps already says what waits for what.
+      if (t.blocker) body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
+      else if (visualStatus === 'completed' && t.evidence) main.title = String(t.evidence);
       r.appendChild(body);
       list.appendChild(r);
     }

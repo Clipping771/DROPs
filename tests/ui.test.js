@@ -636,6 +636,60 @@ test('after a restart the saved model, mode and effort stay, also when the model
   }
 });
 
+test('a plan run by sub-agents shows one list and one live line; their steps stay folded, and an approval still shows', async () => {
+  const project = fs.mkdtempSync(path.join(tmp, 'subagent-steps-'));
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    await newSession();
+    const v = currentView();
+    window.subEvent = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Build it' }); v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    v.busy = true;
+    subEvent('turn-start', { turnIndex: 0, title: 'Plan' }); subEvent('status', { busy: true });
+    v.data.todos = [{ id: 'step_a', content: 'First part', status: 'in_progress' }, { id: 'step_b', content: 'Second part', status: 'pending', dependsOn: ['step_a'] }];
+    subEvent('plan-updated', { plan: { goal: 'Build the whole thing', tasks: v.data.todos } });
+    renderTaskCard(v);
+    // DROPs runs the plan itself: no reply of the model is open yet.
+    subEvent('tool-start', { id: 'plan-a', name: 'task', input: {}, summary: 'step_a: First part' });
+    for (let i = 0; i < 5; i++) {
+      subEvent('sub-step', { id: 'plan-a', line: `read_file f${i}.js` });
+      subEvent('tool-start', { id: `plan-a~${i}`, name: 'read_file', input: { path: `f${i}.js` }, summary: `f${i}.js` });
+      subEvent('tool-end', { id: `plan-a~${i}`, ok: true, output: 'ok' });
+    }
+  }, project);
+  const thread = win.locator('.thread:not([hidden])');
+  await thread.locator('.working .wl-label').getByText('Read f4.js…').waitFor();
+  assert.equal(await thread.locator('.tool:visible').count(), 0, 'no card per file in the chat');
+  assert.equal(await thread.locator(':scope > .tool').count(), 0);
+  const list = thread.locator('.task-card-inline');
+  assert.match(await list.innerText(), /^Plan\s+0\/2\s+First part\s+Second part$/);
+  assert.equal(await thread.locator('.pa-goal-preview:visible, .pa-progress:visible').count(), 0, 'the plan is not shown twice');
+
+  await win.evaluate(() => {
+    subEvent('tool-start', { id: 'plan-a~sh', name: 'shell', input: { command: 'npm test' }, summary: 'npm test' });
+    subEvent('permission', { toolId: 'plan-a~sh', reqId: 'plan-a~sh', name: 'shell', kind: 'shell', input: { command: 'npm test' }, summary: 'npm test' });
+  });
+  await win.locator('#approvalDock .perm').waitFor({ state: 'visible' });
+  await win.evaluate(() => {
+    subEvent('tool-end', { id: 'plan-a~sh', ok: true, output: 'ok' });
+    subEvent('tool-end', { id: 'plan-a', ok: true, output: 'Done.' });
+    subEvent('iteration-start');
+    subEvent('block-start', { index: 0, blockType: 'text' }); subEvent('text-delta', { index: 0, text: 'It works.' }); subEvent('block-stop', { index: 0 });
+    subEvent('status', { busy: false }); subEvent('done', {});
+  });
+  const line = thread.locator('.steps-head:visible');
+  await line.filter({ hasText: '7 steps' }).waitFor(); // the sub-agent and its six calls
+  assert.equal(await line.count(), 1);
+  assert.equal(await thread.locator('.tool:visible').count(), 0);
+  await line.click();
+  const sub = thread.locator('.steps-body > .tool');
+  assert.equal(await sub.locator('> .tool-head .tool-sum').innerText(), 'First part', 'without the id of the plan step');
+  await sub.locator('> .tool-head').click();
+  assert.equal(await sub.locator('> .tool-body > .tool:visible').count(), 6);
+});
+
 test('skills added from the web are listed in Settings and can be removed', async () => {
   const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
   fs.mkdirSync(dir, { recursive: true });

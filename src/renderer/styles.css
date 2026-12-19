@@ -9048,3 +9048,44 @@ button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); ou
   box-shadow: none;
   max-width: none;
 }
+
+/* Calm chat: one plain line for what happens now, one list for the plan, and no box around either kind of text. */
+.thread > .working,
+.working {
+  padding: 4px 0 !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--dim) !important;
+  font-size: 14px;
+}
+.working .wl-meta::before { content: ''; }
+.tool-body > .tool { margin: 6px 8px; }
+.tool-body > .tool + .tool { margin-top: 2px; }
+.tool-body:has(> .tool) > .steps { display: none; }
+.task-card-inline .tci-title { font-weight: 600; }
+.task-card-inline .tci-list { gap: 10px; }
+.task-card-inline .tci-row.in_progress { background: none !important; padding: 0; margin: 0; }
+.task-card-inline .tci-row.pending { color: var(--dim); }
+.plan-artifact-card.is-running {
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+}
+.plan-artifact-card.is-running > :is(.pa-head, .pa-progress, .pa-goal-preview) { display: none; }
+.plan-artifact-card.is-running .pa-md-link {
+  width: auto;
+  padding: 0;
+  gap: 8px;
+  border: 0 !important;
+  background: none !important;
+  color: var(--dim);
+}
+.plan-artifact-card.is-running :is(.pa-md-name, .pa-md-open) { font: 400 13px var(--sans); color: var(--dim); }
+.plan-artifact-card.is-running .pa-md-meta { display: none; }
+.plan-artifact-card.is-running .pa-md-link:hover .pa-md-open { color: var(--text); text-decoration: underline; }
+.assistant .md :not(pre) > code,
+[data-theme="light"] .assistant .md :not(pre) > code {
+  color: var(--text);
+  background: var(--fill-2, var(--fill-1));
+  border-color: transparent;
+}
