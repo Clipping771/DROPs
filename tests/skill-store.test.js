@@ -104,7 +104,7 @@ function session(mode, w, answers = [], settings = {}) {
   const agent = new AgentSession(data, { save: () => {}, getSettings: () => settings, skillFetch: w.fetch, send: (id, type, p) => {
     if (type === 'permission') { asked.push(p); setImmediate(() => agent.respond(p.reqId, answers.shift() || 'deny')); }
   } });
-  const find = (input, model) => agent.runFindSkill({ id: `t${Math.random()}`, name: 'find_skill', input }, {}, { model }, new AbortController().signal);
+  const find = (input, model) => agent.runFindSkill({ id: `t${Math.random()}`, name: 'skill', input }, {}, { model }, new AbortController().signal);
   return { agent, asked, find };
 }
 
@@ -112,7 +112,7 @@ test('Ask mode: the user sees what a skill is before it is added, and No leaves 
   const w = web(repos, [{ source: 'maker/skills', skillId: 'three-scroll', installs: 5 }]);
   const { agent, asked, find } = session('ask', w, ['always', 'deny', 'allow', 'deny']);
   t.after(() => agent.dispose());
-  assert.match((await find({ query: 'three scroll' })).content, /maker\/skills\/three-scroll · 5 installs/);
+  assert.match((await find({ find: 'three scroll' })).content, /maker\/skills\/three-scroll · 5 installs/);
   const no = await find({ install: 'maker/skills/three-scroll' });
   assert.equal(no.is_error, true);
   assert.deepEqual(agent.skills(), []);
@@ -141,17 +141,16 @@ test('Full Auto adds only clean skills from known publishers, and the setting tu
   store.removeSkill('pdf', agent.skillsDir());
   const w = web(repos), off = session('yolo', w, [], { skillSearch: false });
   t.after(() => off.agent.dispose());
-  assert.equal(off.agent.toolDefs('claude-opus-5-5').some((d) => d.name === 'find_skill'), false);
-  assert.equal((await off.find({ query: 'pdf files' })).is_error, true);
+  assert.equal(off.agent.toolDefs('claude-opus-5-5').find((d) => d.name === 'skill').input_schema.properties.find, undefined);
+  assert.equal((await off.find({ find: 'pdf files' })).is_error, true);
   assert.deepEqual(w.calls, []);
 });
 
 test('small models get skills too, and a long skill comes in parts that fit', (t) => {
   const { agent } = session('ask', web({}));
   t.after(() => agent.dispose());
-  const names = agent.toolDefs('ollama:qwen3:4b').map((d) => d.name);
-  assert.ok(names.includes('skill') && names.includes('find_skill'));
-  assert.match(agent.skillsSection(), /call `find_skill` once before you start/);
+  assert.ok(agent.toolDefs('ollama:qwen3:4b').find((d) => d.name === 'skill').input_schema.properties.install);
+  assert.match(agent.skillsSection(), /call `skill` with \{find\} once before you start/);
   const dir = path.join(agent.skillsDir(), 'long');
   fs.mkdirSync(dir, { recursive: true });
   const body = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
