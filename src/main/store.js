@@ -73,6 +73,10 @@ const DEFAULTS = {
   sandbox: false,
   sandboxImage: 'node:22-bookworm',
   sandboxNetwork: true,
+  // OS sandbox for host commands (docs/os-sandbox.md): 'auto' = Full Auto only, 'always', or 'off'. Off until the
+  // user turns it on: it blocks installs, and on Windows tools such as a Node.js MSI install need a one-time grant.
+  osSandbox: 'off',
+  osSandboxNetwork: false,
   autonomousMode: false,
   specFirst: false,
   parallelPlanning: true,
@@ -728,6 +732,9 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     }
     if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
       rest.theme = 'dark';
+    }
+    if (rest.osSandbox !== undefined && !['auto', 'always', 'off'].includes(rest.osSandbox)) {
+      throw new Error('Setting "osSandbox" must be "auto", "always" or "off".');
     }
     if (rest.mode !== undefined && !['plan', 'sandbox', 'auto-review', 'yolo', 'spec', 'ask', 'auto-edit', 'review'].includes(rest.mode)) {
       throw new Error(`Invalid default mode: "${rest.mode}"`);

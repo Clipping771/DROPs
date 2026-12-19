@@ -23,6 +23,8 @@ Options:
       --allow-dangerous   Allow commands DROPs classifies as destructive (use only in throwaway environments)
       --sandbox [image]   Run shell commands inside a Docker container (default image node:22-bookworm)
       --sandbox-network   Allow network access inside the Docker sandbox
+      --os-sandbox <m>    OS sandbox for host commands: off (default), auto (Full Auto only), always
+      --os-sandbox-network  Allow network access inside the OS sandbox
       --max-cost <usd>    Stop after recorded cost reaches this amount (a request can exceed it)
       --fallback <m1,m2>  Models to switch to, in order, when the model is out of quota or credit
                           (or DROPS_FALLBACK_MODELS), e.g. openrouter:google/gemma-4-31b-it:free,ollama:gemma4:12b
@@ -91,6 +93,8 @@ function parseArgs(argv) {
     else if (a === '--never-again') o.neverAgain = path.resolve(next());
     else if (a === '--sandbox') { o.sandbox = true; if (argv[i + 1] && /^[\w.-]+(\/[\w.-]+)*(:[\w.-]+)?$/.test(argv[i + 1]) && /[:/]/.test(argv[i + 1])) o.sandboxImage = next(); }
     else if (a === '--sandbox-network') o.sandboxNetwork = true;
+    else if (a === '--os-sandbox') { const v = next(); if (!['auto', 'always', 'off'].includes(v)) { console.error('Invalid --os-sandbox (auto, always or off)'); process.exit(2); } o.osSandbox = v; }
+    else if (a === '--os-sandbox-network') o.osSandboxNetwork = true;
     else if (a === '--max-cost') { const v = Number(next()); if (!Number.isFinite(v) || v < 0) { console.error('Invalid --max-cost'); process.exit(2); } o.maxCost = v; }
     else if (a === '--fallback') o.fallback = next();
     else if (a === '--fusion') {
@@ -209,6 +213,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     ollamaEnabled: true,
     ollamaUrl: process.env.OLLAMA_HOST ? (/^https?:/.test(process.env.OLLAMA_HOST) ? process.env.OLLAMA_HOST : `http://${process.env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434',
     ollamaCtx: Number(brand.env('OLLAMA_CTX')) || 16384, sandbox: !!o.sandbox, sandboxImage: o.sandboxImage || 'node:22-bookworm', sandboxNetwork: o.sandboxNetwork === true,
+    osSandbox: o.osSandbox, osSandboxNetwork: o.osSandboxNetwork === true,
     responseLanguage: o.lang || 'en', explainMode: false, customInstructions: '',
     // Models to try, in order, when the chosen one is out of quota or credit (e.g. free models elsewhere).
     fallbackModels: (o.fallback || brand.env('FALLBACK_MODELS') || '').split(',').map((m) => m.trim()).filter(Boolean),

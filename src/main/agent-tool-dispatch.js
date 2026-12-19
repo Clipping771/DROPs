@@ -406,7 +406,7 @@ async function verifyBuild(session, call) {
       && settings.completionAudit === undefined && settings.crossModelGate !== true
       && stages.some((stage) => stage.name === 'test');
     const completionBefore = stampCompletion ? (before || sourceFingerprint(session.data.projectDir)) : null;
-    const res = await verifyMod.runBuildVerification(session.data.projectDir, { runs, plan: stages, sandbox: session.procs.sandbox, signal: ctx.signal });
+    const res = await verifyMod.runBuildVerification(session.data.projectDir, { runs, plan: stages, sandbox: session.procs.sandbox, hostSandbox: session.procs.hostSandbox, signal: ctx.signal });
     if (generation !== run.cross?.gen) return fail('Project files changed during verification. Re-run the checks on the combined edits.');
     const lines = [];
     for (const stage of res.stages || []) {

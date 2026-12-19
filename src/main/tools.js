@@ -795,7 +795,7 @@ function clearBrowserHost(key) { if (key) browserHosts.delete(key); }
 const MAX_EXITED_PROCS = 30;
 const EXITED_OUTPUT_MAX = 100_000;
 class ProcessManager {
-  constructor(root, onEvent) { this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; }
+  constructor(root, onEvent) { this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; }
   _pruneExited() {
     const exited = [];
     for (const [id, p] of this.procs) if (!p.running) exited.push(id);
@@ -804,7 +804,7 @@ class ProcessManager {
   async start(command, name, opts = {}) {
     this._pruneExited();
     const id = `p${++this.n}`;
-    const child = await shell.spawnShell(command, { cwd: this.root, sandbox: this.sandbox, env: { BROWSER: 'none' } });
+    const child = await shell.spawnShell(command, { cwd: this.root, sandbox: this.sandbox, hostSandbox: this.sandbox ? null : this.hostSandbox, env: { BROWSER: 'none' } });
     const p = { id, name: name || command.slice(0, 40), command, output: '', running: true, code: null, child, started: Date.now(), onExit: null, interactive: !!opts.interactive, redactor: null };
     const redactor = shell.createStreamRedactor((cleanChunk) => {
       const tailLen = Math.min(p.output.length, 512);
@@ -1465,7 +1465,7 @@ async function prepare(ctx, name, input) {
         run: async (onChunk) => {
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
-          const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           let out = stripAnsi(r.output).trim();
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n`;

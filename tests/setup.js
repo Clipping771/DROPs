@@ -13,3 +13,7 @@ if (!process.env.DROPS_TEST_REAL_DATA) {
   fs.mkdirSync(process.env.APPDATA, { recursive: true });
   fs.mkdirSync(process.env.DROPS_USER_DIR, { recursive: true });
 }
+
+// Tests that drive the agent in Full Auto check other features and pass no osSandbox setting: they run
+// commands on the host as before. tests/os-sandbox.test.js turns the OS sandbox on explicitly.
+if (!process.env.DROPS_OS_SANDBOX) process.env.DROPS_OS_SANDBOX = 'off';
