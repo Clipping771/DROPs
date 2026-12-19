@@ -3,6 +3,8 @@
 /** Detect short continuation prompts ("continue", "resume", "chalao", etc.) that should resume the latest user goal. */
 function isContinuationPrompt(text) {
   const s = String(text || '').trim().toLowerCase().replace(/[.!?]+$/g, '');
+  // What the Continue button of a plan sends. Taken as a new request, it replaced the user's real one.
+  if (s === 'continue and finish the remaining tasks in the execution plan') return true;
   if (!s || s.length > 40) return false;
   return /^(continue|resume|proceed|go on|keep going|carry on|next|chalao|chala|kor|koro|taratari|abar|baki|finish it|do it)$/i.test(s);
 }

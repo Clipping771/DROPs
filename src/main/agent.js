@@ -681,7 +681,10 @@ class AgentSession {
       this.emit('notice', { message: planOutcome.message, planBlocked: true });
       say(`[DROPs planner] ${planOutcome.message} Stop planning. In your final answer, briefly explain what could not finish and what you need from the user, if anything. Skip task IDs and scheduler details.`);
     } else if (planOutcome?.status === 'completed') {
-      say('[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.');
+      const unchecked = (this.data.plan?.tasks || []).filter((task) => task.unchecked);
+      say(unchecked.length
+        ? `[DROPs planner] All planned tasks are finished, but these had no runnable check, so nothing has proved them: ${unchecked.map((task) => `"${task.content}"`).join(', ').slice(0, 600)}. Check each one now with a real command or by using it. Then write a concise final summary that says what was checked and what was not.`
+        : '[DROPs planner] All planned tasks completed and passed their acceptance checks. Write a concise final summary of what was implemented and verified.');
     } else return false;
     this.save();
     return true;
@@ -725,6 +728,7 @@ class AgentSession {
       return { passed: false, output: 'Read-only / Spec-First mode blocks plan acceptance commands.' };
     }
     const acc = String(task.acceptance || '').trim();
+    delete task.unchecked;
     try {
       let name = 'shell';
       /** @type {Record<string, unknown>} */
@@ -753,6 +757,7 @@ class AgentSession {
           // A sentence such as "Dependencies installed successfully" describes the result. Running it as a command
           // can only fail, and used to stop the whole plan. The checks at the end of the turn still judge the work.
           task.evidence = `Step finished. Its check is a description, not a command, so DROPs did not run it: ${acc.slice(0, 200)}`;
+          task.unchecked = true;
           return { passed: true, output: task.evidence };
         }
         input = { command };
@@ -1884,7 +1889,8 @@ class AgentSession {
     const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
     step('mode: edit');
     const NO_WORKER = new Set([
-      'task', 'ask_user', 'todo_write', 'run_workflow', 'swarm', 'read_tool_output',
+      // The plan is the lead's: a worker that saved its own replaced the goal and steps of the plan it was working for.
+      'task', 'ask_user', 'todo_write', 'save_plan', 'run_workflow', 'swarm', 'read_tool_output',
       ...(u.input.parallel ? ['shell', 'start_process'] : []),
     ]);
     const system = `${this.systemPrompt(opts.model, prompt, planContext)}\n\n# You are an edit sub-agent\nA lead agent gave you the latest brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Any earlier DROPs plan records describe accepted work. Do exactly the latest part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
