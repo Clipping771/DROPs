@@ -453,6 +453,8 @@ async function snapshot(page, s, { full = false } = {}) {
     // A sticky header with the page scrolling under it, or an open drawer over the page, is meant to cover things.
     // Only a fixed bar that hides what is at the top before any scrolling is a mistake (the page needs room for it).
     const layerOf = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (/fixed|sticky/.test(getComputedStyle(n).position)) return n; return null; };
+    // A row made to be swiped sideways (category chips on a phone) holds items past the edge on purpose.
+    const inSideScroller = (el) => { for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowX) && n.scrollWidth > n.clientWidth + 1 && n.getBoundingClientRect().right <= window.innerWidth + 2) return true; return false; };
     const meantToCover = (a, b) => {
       if (a.layer === b.layer) return false;
       if (a.layer && b.layer) return true;
@@ -464,7 +466,7 @@ async function snapshot(page, s, { full = false } = {}) {
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4) continue;
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 32);
-      if (r.right > window.innerWidth + 2 && layoutIssues.length < 6) layoutIssues.push(`"${name}" extends past the right edge of the viewport`);
+      if (r.right > window.innerWidth + 2 && layoutIssues.length < 6 && !inSideScroller(el)) layoutIssues.push(`"${name}" extends past the right edge of the viewport`);
       boxes.push({ el, r, name, layer: layerOf(el) });
     }
     for (let i = 0; i < boxes.length && layoutIssues.length < 6; i++) {
