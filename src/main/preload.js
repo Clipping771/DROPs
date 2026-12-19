@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld('drops', {
   providerTest: invoke('provider:test'),
   providerList: invoke('provider:list'),
   mcpStatus: invoke('mcp:status'),
+  mcpSignIn: invoke('mcp:signIn'),
   mcpReconnect: invoke('mcp:reconnect'),
   mcpTrustProject: invoke('mcp:trustProject'),
   checkpointsRestore: invoke('checkpoints:restore'),

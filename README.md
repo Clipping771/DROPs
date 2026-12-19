@@ -50,8 +50,18 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 - **Orchestration:** Scoped `task` sub-agents, `swarm` shared message board, `run_workflow` staged pipelines, and `AsyncTaskQueue` background runner.
 - **MCP servers** (stdio and HTTP/SSE), using the same JSON format as Claude Desktop and VS Code. Optional project `.mcp.json`. Per-server trust.
   A trusted stdio server runs as local code. Set `"sandbox": true` to require isolation. Linux uses Bubblewrap with read-only access to system runtimes and the optional `cwd` workspace. Windows and macOS use the local Docker engine. Set `sandboxImage` to select a locally installed Docker image on any platform. Docker defaults to `node:22-bookworm`, uses `/workspace` for the optional read-only project mount, and runs the command from inside the image. Both isolated modes disable networking and refuse the launch if isolation is unavailable.
+  See [MCP sign-in, prompts and elicitation](#mcp-sign-in-prompts-and-elicitation) below.
 - **Git:** source control panel, AI-written commit messages, and **worktrees**: run several agents in parallel, each on its own branch, then merge with one click.
 - **Headless CLI & GitHub PR Agent:** `src/cli.js` with `--json`, `--jsonl` real-time event streaming, `--save` / `--resume <file>`, and exit codes for CI. See `.github/workflows/drops-agent.yml` for automated issue-to-PR workflows.
+
+### MCP sign-in, prompts and elicitation
+- **OAuth (HTTP/SSE servers).** Hosted servers that answer `401` are signed in with OAuth 2.1 (discovery, dynamic client registration, PKCE). The server shows a **Sign in** button in Settings → Tools & MCP with the address it wants to open; DROPs opens that page only after you press it, then catches the redirect on a one-time listener at `http://127.0.0.1:<port>/callback`. Tokens and the client registration are encrypted with the OS key store in `mcp-oauth.json` in the DROPs data folder, never in `settings.json`, and are refreshed automatically. Every discovery, registration and token request goes through the same SSRF guard as the server itself. If the server changes the address, DROPs shows the new one and asks again.
+  ```json
+  { "mcpServers": { "linear": { "url": "https://mcp.linear.app/mcp", "oauth": { "scope": "read write" } } } }
+  ```
+  `"oauth"` is optional (on by default for HTTP servers). Set `"oauth": false` to turn it off, or send your own `Authorization` header in `headers`, which also turns it off.
+- **Prompts.** Prompts from connected servers appear as slash commands named `/mcp__<server>__<prompt>`. Arguments go after the command as `name=value` pairs (quote values with spaces). A prompt with one argument takes the whole text, and words otherwise fill the arguments in order. The prompt text is fetched when you send it and marked as coming from an untrusted server. Use `allowPrompts` / `denyPrompts` (globs) to choose which prompts are offered.
+- **Elicitation.** When a server asks you for input during a tool call (`elicitation/create`, form mode), DROPs asks one question per field in the conversation. Skip to decline. Answers are checked against the server's schema before they are sent. Full auto (yolo) and scheduled runs decline without asking.
 
 ## Team and learning
 - Nested `AGENTS.md` hierarchy (`~/.drops/AGENTS.md` → root `DROPs.md` / `AGENTS.md` / `CLAUDE.md` / `.cursorrules` → subfolder `**/AGENTS.md`), plus team rules in `.drops/rules/*.md`.

@@ -477,6 +477,12 @@ window.SettingsUI = (() => {
         $('b', r).textContent = x.name;
         $('.muted', r).textContent = x.status === 'connected' ? `${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}${x.trusted ? ' · trusted' : ''}` : x.status === 'error' || x.status === 'approval required' ? x.error : x.status;
         r.title = x.untrusted ? x.command : (x.tools || []).join(', ');
+        if (x.signIn) {
+          $('.muted', r).textContent = `${x.error} Opens ${x.signIn} in your browser.`;
+          const b = h('button', 'btn sm', 'Sign in'); b.type = 'button';
+          b.onclick = async () => { b.disabled = true; paintMcp(await api.mcpSignIn(x.name, x.signIn)); };
+          r.appendChild(b);
+        }
         if (x.untrusted) {
           const b = h('button', 'btn sm'); b.type = 'button'; b.innerHTML = icon('shield', 'xs') + 'Review and trust';
           b.onclick = async () => {

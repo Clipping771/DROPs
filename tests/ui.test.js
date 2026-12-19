@@ -3849,3 +3849,32 @@ test('during a turn the chat shows the answer, not how DROPs checked it', async 
   assert.equal(shown.clean, true, 'a clean check is not news');
   assert.match(shown.problems, /Security check: 2 issues.*Contracts: 1 issue/, 'a problem is');
 });
+
+test('an MCP server that needs a sign-in shows its address and opens the browser only after Sign in is pressed', async () => {
+  const as = await require('./fixtures/oauth-server').oauthServer();
+  // Stands in for the user's browser: it follows the sign-in page back to DROPs.
+  await app.evaluate(({ shell }) => {
+    globalThis.openedPages = []; globalThis.realOpen = shell.openExternal;
+    shell.openExternal = async (url) => { globalThis.openedPages.push(url); fetch(url).catch(() => {}); };
+  });
+  const opened = () => app.evaluate(() => globalThis.openedPages);
+  try {
+    await win.evaluate((url) => window.drops.setSettings({ mcpServers: { secured: { url, allowLocal: true } } }), `${as.base}/mcp`);
+    await win.keyboard.press('Control+,');
+    await win.click('.settings-page [data-nav="tools"]');
+    const button = win.locator('#mcpStatus button', { hasText: 'Sign in' });
+    await button.waitFor({ timeout: 20000 });
+    assert.ok((await win.textContent('#mcpStatus')).includes(as.base), 'the address is shown before anything opens');
+    assert.deepEqual(await opened(), [], 'nothing opens by itself');
+    await button.click();
+    await win.waitForFunction(() => /1 tool/.test(document.querySelector('#mcpStatus')?.textContent || ''), null, { timeout: 20000 });
+    assert.equal((await opened()).length, 1);
+    assert.equal(await button.count(), 0);
+  } finally {
+    await win.keyboard.press('Escape');
+    await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await win.evaluate(() => window.drops.setSettings({ mcpServers: {} }));
+    await app.evaluate(({ shell }) => { shell.openExternal = globalThis.realOpen; });
+    await as.close();
+  }
+});
