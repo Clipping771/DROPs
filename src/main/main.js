@@ -135,6 +135,10 @@ const deps = {
   },
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
+  rememberContextWindow: (model, limit) => {
+    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: limit };
+    store.setSettings({ learnedContext }, {}, { internal: true });
+  },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
   getProviderKey: (id) => store.getProviderKey(id),
@@ -927,6 +931,12 @@ handle('settings:set', async (patch) => {
   if (patch.apiKey !== undefined) modelCatalogs.delete('anthropic');
   if (patch.ollamaUrl !== undefined || patch.ollamaEnabled !== undefined) { ollamaModels = null; ollamaSeq++; }
   if (patch.providerKeys) for (const pid of Object.keys(patch.providerKeys)) modelCatalogs.delete(pid);
+  if (patch.customProviders !== undefined) {
+    // The user may have changed the server or its context size: ask it afresh.
+    providers.forgetContextWindows((id) => id.startsWith('cp_'));
+    const kept = Object.entries(s.learnedContext || {}).filter(([id]) => !id.startsWith('cp_'));
+    store.setSettings({ learnedContext: Object.fromEntries(kept) }, {}, { internal: true });
+  }
   if (patch.customProviders !== undefined) for (const pid of modelCatalogs.keys()) { if (pid.startsWith('cp_')) modelCatalogs.delete(pid); }
   if (patch.customBaseUrl !== undefined) modelCatalogs.delete('custom');
   if (patch.lmstudioUrl !== undefined || patch.lmstudioEnabled !== undefined) modelCatalogs.delete('lmstudio');

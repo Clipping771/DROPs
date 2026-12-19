@@ -518,6 +518,38 @@ test('a web tool and its final answer can share a model response without hiding 
   await narration.waitFor({ state: 'hidden' }); // the turn is over: the remark is folded above the answer
 });
 
+test('a custom provider has a Context size that can be typed, rejected and left automatic', async () => {
+  await win.evaluate(async () => {
+    S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_ctx', label: 'My server', baseURL: 'http://127.0.0.1:9/v1', models: ['gemma4:26b'] }] });
+    Panels.openSettings('providers');
+  });
+  const row = win.locator('#provActiveList .prov-row').filter({ hasText: 'My server' });
+  const field = win.getByLabel('Context size', { exact: true });
+  const saved = () => win.evaluate(async () => (await window.drops.getSettings()).customProviders.find((p) => p.id === 'cp_ctx').context ?? null);
+  try {
+    await row.locator('.prov-edit').click();
+    await field.waitFor();
+    assert.equal(await field.getAttribute('placeholder'), 'Automatic');
+    await field.fill('a lot');
+    await win.click('#confirmAddCustom');
+    await win.locator('#addProvStatus').getByText(/in tokens, for example 32768/).waitFor();
+    assert.equal(await saved(), null);
+    await field.fill('32k');
+    await win.click('#confirmAddCustom');
+    await field.waitFor({ state: 'hidden' });
+    assert.equal(await saved(), 32768);
+    await row.locator('.prov-edit').click();
+    assert.equal(await field.inputValue(), '32768');
+    await field.fill('');
+    await win.click('#confirmAddCustom');
+    await field.waitFor({ state: 'hidden' });
+    assert.equal(await saved(), null, 'empty means automatic again');
+  } finally {
+    await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); });
+    await win.keyboard.press('Escape');
+  }
+});
+
 test('steps and remarks fold into one line when a turn ends, the same after a reload, and stay when there is no answer', async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'fold-'));
   await win.evaluate(async (project) => {
