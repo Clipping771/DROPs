@@ -189,6 +189,13 @@ function admitsUnfinished(text) {
     /\bI(?:'m|\s+am)\s+(?:now\s+)?(?:proceeding|moving\s+on|continuing|going)\s+(?:to|with)\s+(?:implement|build|add|the)\w*\b/i,
     /\bfurther\s+feature\s+(?:implementation|work|development)\b/i,
     /\b(?:further|additional|remaining)\s+(?:specific\s+)?(?:functional\s+)?(?:logic|development|functionality)\b[^.]{0,60}\b(?:can|will|should|needs?)\b/i,
+    // The same in Banglish and Bangla. "Kichu baki nai" (nothing is left) and "baki test pass" are not admissions.
+    /\bbaki\s+(?:ach?he|ase|roye|thaklo|ro(?:i|y)lo)\b/i,
+    /\b(?:ekhono|akhono)\b[^.!?\n]{0,50}\b(?:banano|bananoi|implement|toiri|shesh|sesh|add|jog)\s*(?:kora\s+)?ho(?:y|i)\s*(?:ni|nai|nei)\b/i,
+    /\b(?:pore|porer\s+dhap[ei]|erpor|er\s+por)\b[^.!?\n]{0,50}\b(?:banabo|banate\s+hobe|(?:add|implement|jog|toiri|shesh|sesh)\s+(?:kor(?:bo|a\s+hobe|te\s+hobe)|kore\s+di(?:bo|chchi)))\b/i,
+    /(?:কাজ|ফিচার|অংশ|পেজ)[^।.!?\n]{0,40}বাকি\s*(?:আছে|রয়েছে|রয়েছে|থাকল|রইল)/,
+    /এখনো[^।.!?\n]{0,50}(?:তৈরি|যোগ|শেষ|বানানো|সম্পন্ন)\s*(?:করা\s*)?(?:হয়নি|হয়নি|হয় নি|হয় নি|হয়নাই|বাকি)/,
+    /(?:পরে|পরের ধাপে|এরপর)[^।.!?\n]{0,50}(?:বানাব|যোগ করব|যোগ করা হবে|তৈরি করব|তৈরি করা হবে|শেষ করব)/,
   ];
   for (const p of pats) { const m = t.match(p); if (m) return m[0].trim(); }
   return null;
@@ -260,6 +267,7 @@ function pruneStaleChecks(data, root) {
 }
 
 const MAX_PLAN_TASKS = 40;
+const TASK_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
 const MAX_PLAN_DEPTH = 6;
 
 /** Turn a written implementation plan or a requirements list into an executable task graph. */
@@ -310,6 +318,29 @@ function decomposePlan({ steps = [], requirements = [], verification = '' }) {
   return tasks;
 }
 
+/**
+ * A plan step with no ID, or one with other characters ("Step 1: UI"), gets a valid ID here, the same one every
+ * time, and the steps that wait for it follow. Sending the plan back for this costs a slow model minutes.
+ * Two steps with one ID stay an error: which of them is meant is not for DROPs to guess.
+ */
+function repairTaskIds(todos) {
+  if (!todos.some((t) => t.id || t.dependsOn?.length || t.acceptance)) return; // a plain list needs none
+  const taken = new Set(todos.map((t) => String(t.id ?? '')).filter((id) => TASK_ID.test(id)));
+  const renamed = new Map();
+  todos.forEach((t, i) => {
+    const old = String(t.id ?? '').trim();
+    if (TASK_ID.test(old)) { t.id = old; return; }
+    if (renamed.has(old)) { t.id = renamed.get(old); return; }
+    const base = old.normalize('NFKD').replace(/[^a-z0-9_-]+/gi, '-').replace(/^[-_]+|-+$/g, '').slice(0, 34) || `step-${i + 1}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    if (old) renamed.set(old, id);
+    t.id = id;
+  });
+  for (const t of todos) if (t.dependsOn) t.dependsOn = t.dependsOn.map((id) => renamed.get(String(id).trim()) || id);
+}
+
 /** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */
 function plannedTodos(todos, opts = {}) {
   if (!Array.isArray(todos) || !todos.some((item) => item.id || item.dependsOn?.length || item.acceptance)) return null;
@@ -318,7 +349,7 @@ function plannedTodos(todos, opts = {}) {
   }
   const byId = new Map();
   for (const item of todos) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(item.id || '') || byId.has(item.id)) {
+    if (!TASK_ID.test(item.id || '') || byId.has(item.id)) {
       throw new Error('Each planned task needs a unique ID of 1–40 letters, digits, underscores or hyphens.');
     }
     byId.set(item.id, item);
@@ -453,6 +484,7 @@ module.exports = { pruneStaleChecks,
   executionLedgerSections,
   keepUserFollowUps,
   plannedTodos,
+  repairTaskIds,
   decomposePlan,
   MAX_PLAN_TASKS,
   recordVerification,

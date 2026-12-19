@@ -934,3 +934,24 @@ test('Parallel worker isolation: blocks undeclared file edits when running in pa
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a plan with missing or odd step IDs is repaired the same way every time, not sent back', () => {
+  const { plannedTodos, repairTaskIds } = require('../src/main/agent-evidence');
+  const make = () => [
+    { id: 'Step 1: page', content: 'Build the page', status: 'in_progress' },
+    { content: 'Style it', status: 'pending', dependsOn: ['Step 1: page'], acceptance: 'It fits a phone' },
+    { id: 'ধাপ', content: 'Check it', status: 'pending' },
+    { id: 'ship', content: 'Ship it', status: 'pending', dependsOn: ['ধাপ'] },
+  ];
+  const plan = make(), again = make();
+  repairTaskIds(plan); repairTaskIds(again);
+  assert.deepEqual(plan.map((x) => [x.id, x.dependsOn]), [['Step-1-page', undefined], ['step-2', ['Step-1-page']], ['step-3', undefined], ['ship', ['step-3']]]);
+  assert.deepEqual(again, plan);
+  assert.deepEqual(plannedTodos(plan), ['step-3']);
+  const twice = [{ id: 'a', content: 'x', status: 'pending' }, { id: 'a', content: 'y', status: 'pending' }];
+  repairTaskIds(twice);
+  assert.throws(() => plannedTodos(twice), /unique ID/);
+  const plain = [{ content: 'x', status: 'pending' }];
+  repairTaskIds(plain);
+  assert.equal(plain[0].id, undefined);
+});

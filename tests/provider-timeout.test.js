@@ -229,3 +229,42 @@ test('an output limit takes precedence over a parsed tool call', async () => {
   assert.equal(reply.stop_reason, 'max_tokens');
   assert.equal(reply.content[0].type, 'tool_use');
 });
+
+test('a server that answered may think in silence for minutes; one that never answers is given up on early', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const plan = timeoutPolicy({ provider: 'cp_own', model: 'cp_own:small:free', baseURL: 'https://models.example.com/v1', system: '', messages: [] });
+  const thinking = createStreamWatchdog(plan);
+  thinking.onHeaders();
+  t.mock.timers.tick(170_000);
+  assert.equal(thinking.stalled, false, '167 s of silence was a model thinking');
+  t.mock.timers.tick(131_000);
+  assert.equal(thinking.stalled, true, 'but not for ever');
+  assert.match(thinking.toError('m').message, /first-token after 300s/);
+  assert.equal(thinking.toError('m').noReply, false);
+  const dead = createStreamWatchdog(plan);
+  t.mock.timers.tick(45_000);
+  assert.equal(dead.stalled, true);
+  assert.equal(dead.toError('m').noReply, true);
+  const asked = timeoutPolicy({ provider: 'cp_own', model: 'x', settings: { providerTimeouts: { providers: { cp_own: { firstTokenTimeoutMs: 20_000 } } } }, messages: [] });
+  assert.equal(asked.quietThinkingMs, undefined, "the user's own limit is kept");
+  assert.equal(timeoutPolicy({ provider: 'gemini', model: 'gemini:x', messages: [] }).quietThinkingMs, undefined);
+});
+
+test('a server that never answered gets one more try; a silent thinker, a second failure or a ready fallback does not', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { callWithRetry } = require('../src/main/providers');
+  const run = async (failure, more = {}) => {
+    let calls = 0;
+    const result = callWithRetry({ model: 'cp_own:m', ...more, _callOne: async () => {
+      if (++calls > (more.failures ?? 1)) return { content: [], usage: {} };
+      t.mock.timers.setTime(Date.now() + 45_000);
+      throw Object.assign(new Error('Provider timed out (first-token after 45s).'), { status: 408, code: 'ESTREAMSTALL', ...failure });
+    } }).then(() => 'ok', () => 'failed');
+    for (let i = 0; i < 20; i++) { await new Promise((r) => setImmediate(r)); t.mock.timers.tick(1000); }
+    return [await result, calls];
+  };
+  assert.deepEqual(await run({ noReply: true }), ['ok', 2]);
+  assert.deepEqual(await run({ noReply: true }, { failures: 9 }), ['failed', 2]);
+  assert.deepEqual(await run({ noReply: false }), ['failed', 1]);
+  assert.deepEqual(await run({ noReply: true }, { hasFallback: true }), ['failed', 1]);
+});
