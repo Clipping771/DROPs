@@ -635,7 +635,8 @@ async function atomicWrite(abs, content, root) {
   try {
     await fsp.writeFile(tmp, content, typeof content === 'string' ? { encoding: 'utf8', flag: 'wx' } : { flag: 'wx' });
     let lastErr;
-    for (let i = 0; i < 4; i++) {
+    // Virus scanners, sync tools and editors hold a file for longer than a moment on a busy PC: up to about 2 seconds.
+    for (const wait of [15, 30, 60, 120, 250, 400, 500, 600, 0]) {
       if (root) resolveInRoot(root, abs);
       const cur = await fsp.lstat(abs).catch(() => null);
       if (cur?.isSymbolicLink()) {
@@ -647,7 +648,7 @@ async function atomicWrite(abs, content, root) {
       } catch (e) {
         lastErr = e;
         if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') break;
-        await new Promise((r) => setTimeout(r, 15 * (i + 1)));
+        await new Promise((r) => setTimeout(r, wait));
       }
     }
     throw lastErr;

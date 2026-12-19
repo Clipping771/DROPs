@@ -105,3 +105,21 @@ test('a reviewer that failed is not asked again; the next one is', async (t) => 
   }
   assert.equal(stopped, true, 'the silent one is stopped once another has answered');
 });
+
+test('a file another program holds for a second is still written, and a lasting lock is reported without leftovers', async (t) => {
+  const fsp = require('node:fs/promises');
+  const tools = require('../src/main/tools');
+  const dir = temp(t, { 'a.txt': 'old' });
+  const rename = fsp.rename;
+  let until = Date.now() + 700;
+  t.mock.method(fsp, 'rename', async (from, to) => {
+    if (Date.now() < until) throw Object.assign(new Error('EPERM: held'), { code: 'EPERM' });
+    return rename(from, to);
+  });
+  await tools.safeWriteFile(dir, 'a.txt', 'new');
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'new');
+  until = Infinity;
+  await assert.rejects(tools.safeWriteFile(dir, 'a.txt', 'never'), /EPERM/);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'new');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+});
