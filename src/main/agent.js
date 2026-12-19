@@ -933,7 +933,7 @@ class AgentSession {
         context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
       endTurn.steps = [...(this.data.activeRun?.completedTools || [])];
       const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
-        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed });
+        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed, todos: this.data.todos });
       if (result) endTurn.result = result;
     }
     this.data.activeRun = null;

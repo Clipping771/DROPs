@@ -563,6 +563,7 @@ test('the result card shows each state live and after reopening, with one place 
       ['build it', 'It should work now.', { state: 'failed', files: 3, checks: [{ text: 'npm run build', ok: false, why: "error TS6133: 'mode' is declared but never read" }, { text: 'npm run lint', ok: true, old: true }], open: [], findings: 2 }],
       ['plan it', 'Two steps are left.', { state: 'unfinished', files: 1, checks: [], open: ['these plan steps were not done: "Add the menu"'] }],
       ['stop it', '', { state: 'stopped', files: 1, checks: [], open: [] }],
+      ['light it', 'Fixing that.', { state: 'unfinished', files: 4, checks: [{ text: 'npx tsc --noEmit', ok: true, old: true }], open: [], looked: true, error: true, left: { done: 1, total: 5, next: 'Fix the lighting' } }],
       ['what is 2+2?', 'Four.', null],
     ];
     await newSession();
@@ -601,11 +602,13 @@ test('the result card shows each state live and after reopening, with one place 
   assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
   assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
   assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
-  assert.equal(shown.saved.length, 5, 'a plain answer gets no card');
+  assert.equal(shown.saved.length, 6, 'a plain answer gets no card');
   assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
   assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
   assert.match(shown.saved[3], /^Not finished/);
   assert.match(shown.saved[4], /^Stopped/);
+  assert.match(shown.saved[5], /^Not finished \| 4 files changed \| An error ended the work early\. Still to do: Fix the lighting, and 3 more steps \| npx tsc --noEmit.*before the last change.*browser$/);
+  if (process.env.DROPS_SHOT) { await win.locator('.result-card').last().scrollIntoViewIfNeeded(); await win.screenshot({ path: process.env.DROPS_SHOT }); }
   assert.equal(shown.savedNotes, 1, 'the note is said once');
   assert.equal(shown.wide, false);
 });

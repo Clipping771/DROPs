@@ -9003,37 +9003,33 @@ body:not(.is-home) #body.browser-wide .chat {
   body:not(.is-home) .thread-wrap { padding-bottom: 8px; }
 }
 
-/* The result card under a finished answer */
+/* The result under a finished answer: plain lines like the rest of the chat. Only a failure has a color. */
 .result-card {
-  margin: 14px 0 6px;
-  padding: 12px 16px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-card);
-  background: var(--fill-1);
+  margin: 12px 0 4px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  --rc: var(--text-2);
+  gap: 6px;
 }
-.result-card.is-verified { --rc: var(--ok); }
-.result-card.is-failed { --rc: var(--err); }
-.result-card.is-untested, .result-card.is-unfinished { --rc: var(--warn); }
-.rc-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-.rc-mark { display: inline-flex; color: var(--rc); }
+.rc-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.rc-mark { display: inline-flex; width: 16px; justify-content: center; color: var(--text-2); }
+.result-card.is-failed .rc-mark { color: var(--err); }
 .rc-state { font-size: 14px; font-weight: 600; color: var(--text); }
-.rc-head .done-changes { margin-left: auto; }
-.rc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
-.rc-line { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; padding-left: 22px; position: relative; overflow-wrap: anywhere; }
-.rc-line > svg { position: absolute; left: 1px; top: 4px; }
-.rc-line.is-ok > svg { color: var(--ok); }
-.rc-line.is-bad > svg { color: var(--err); }
-.rc-line.is-warn > svg { color: var(--warn); }
-.rc-line > span { min-width: 0; unicode-bidi: plaintext; }
-.rc-check { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; }
+.rc-head .done-changes { padding: 0 0 0 4px; border: 0; background: none; }
+.rc-head .done-changes:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
+.rc-list { list-style: none; margin: 0; padding: 0 0 0 24px; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.rc-line { overflow-wrap: anywhere; }
+/* Proof that is fine reads as one quiet line; a failure or an open point has a line to itself. */
+.rc-line.is-ok, .rc-line.is-old { display: inline; }
+:is(.rc-line.is-ok, .rc-line.is-old) + :is(.rc-line.is-ok, .rc-line.is-old)::before { content: '·'; margin: 0 8px; }
+.rc-line > span { unicode-bidi: plaintext; }
+.rc-line > * + * { margin-left: 6px; }
+.rc-check { padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; text-align: left; overflow-wrap: anywhere; }
+.rc-line.is-bad .rc-check { color: var(--text); }
+.rc-line.is-bad .rc-note { color: var(--err); }
 button.rc-check { cursor: pointer; }
 button.rc-check:hover { text-decoration: underline; text-underline-offset: 3px; }
 button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); outline-offset: 2px; border-radius: 3px; }
-.rc-todo { margin: 0; font-size: 13px; color: var(--text-2); }
+.rc-todo { margin: 0; padding-left: 24px; font-size: 14px; line-height: 1.5; color: var(--text); }
 .result-card > .wrapup, .result-card > .ghost-predict-card {
   margin: 2px 0 0;
   padding: 10px 0 0;

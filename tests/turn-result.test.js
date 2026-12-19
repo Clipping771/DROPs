@@ -32,6 +32,13 @@ test('a failure, missing work and a stop are each said plainly', () => {
   assert.equal(turnResult({ turn: { at: 1000, files: {} }, run: run({ edited: false }), checks: [fail] }).state, 'failed', 'also when no file changed');
 });
 
+test('unfinished work names the next open step and how many are left', () => {
+  const todos = [{ content: 'Rules', status: 'completed' }, { content: 'Lighting', status: 'pending' }, { content: 'Text sizes', status: 'in_progress' }];
+  const r = turnResult({ turn, run: run(), checks: [pass], error: true, todos });
+  assert.deepEqual([r.state, r.left, r.error], ['unfinished', { done: 1, total: 3, next: 'Text sizes' }, true]);
+  assert.equal(turnResult({ turn, run: run(), checks: [pass], todos }).left, undefined, 'a verified turn does not list old plan steps');
+});
+
 test('a plain answer, an error or a stop with nothing to show gets no card', () => {
   const empty = { turn: { at: 1000, files: {} }, run: run({ edited: false }) };
   assert.equal(turnResult(empty), null);

@@ -20,11 +20,11 @@ function notePoints(label) {
 }
 
 /**
- * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number }} facts
- * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, findings?: number }}
+ * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number, todos?: any[] }} facts
+ * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
  *   null when there is nothing to report, such as after a plain answer.
  */
-function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0 } = {}) {
+function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
   if (!turn) return null;
   const files = Object.keys(turn.files || {}).length;
   const ran = checks.filter((c) => (c.checkedAt || 0) >= turn.at);
@@ -43,12 +43,19 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   const state = stopped ? 'stopped' : failed ? 'failed'
     : error || run?.uiIssue || run?.noChangeLabeled || run?.planLabeled ? 'unfinished'
       : proven && !open.length && (!current.length || verified === requirements.length) ? 'verified' : 'untested';
+  // Work that is not done is named: the first open step of the plan, and how many there are.
+  const steps = todos.filter((x) => x.status !== 'completed');
+  const next = steps.find((x) => x.status === 'in_progress') || steps[0];
+  const left = next && !run?.planLabeled && (state === 'unfinished' || state === 'stopped')
+    ? { done: todos.length - steps.length, total: todos.length, next: short(next.content, 120) } : null;
   return {
     state, files, checks: list.slice(0, 6), open: [...new Set(open.map((x) => short(x, 220)))].slice(0, 5),
     ...(list.length > 6 ? { moreChecks: list.length - 6 } : {}),
     ...(current.length ? { requirements: { verified, total: requirements.length } } : {}),
     ...(files && run?.ranBehaviorCheck && run.lookedInBrowser ? { looked: true } : {}),
     ...(findings ? { findings } : {}),
+    ...(left ? { left } : {}),
+    ...(error && state === 'unfinished' ? { error: true } : {}),
   };
 }
 
