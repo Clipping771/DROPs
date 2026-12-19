@@ -7523,7 +7523,8 @@ body:not(.is-home) #body.browser-wide .chat {
   display: none;
 }
 [data-chat-activity="inspector"] .step-group.live:not(.open, .waiting) > .steps-head,
-[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes):not(.open, .waiting) > .steps-body > :not(.step-note),
+[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes, .has-talk):not(.open, .waiting) > .steps-body > :not(.step-note),
+[data-chat-activity="inspector"] .step-group.has-talk:not(.open, .waiting) > .steps-body > .step-note.routine,
 [data-chat-activity="inspector"] .agent-turn-orb,
 [data-chat-activity="inspector"] .msg-user .steer-history {
   display: none;
@@ -7539,7 +7540,8 @@ body:not(.is-home) #body.browser-wide .chat {
   display: none;
 }
 [data-chat-activity="inspector"] .step-group.open > .steps-body > .step-note { font-size: 13px; color: var(--text-2); }
-[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes):not(.open, .waiting):has(.step-note:not(:empty)) > .steps-body {
+[data-chat-activity="inspector"] .step-group.has-talk:not(.open, .waiting) > .steps-body > .step-note { color: var(--text-2); }
+[data-chat-activity="inspector"] .step-group:is(.live, .keep-notes, .has-talk):not(.open, .waiting):has(.step-note:not(:empty)) > .steps-body {
   display: block;
   margin: 0 !important;
   padding: 0 !important;

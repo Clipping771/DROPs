@@ -551,6 +551,10 @@ test('A small local model gets the same rules in fewer words, and only about too
       assert.match(sys, rule);
     }
     const bigSys = agent.stableSystemPrompt(big);
+    // Both talk to the user the same way: news while working, no routine, an honest and readable ending.
+    for (const prompt of [sys, bigSys]) {
+      for (const rule of [/like a capable colleague/, /only when there is news/, /Never announce routine steps/, /Lead with the answer or outcome/, /Always say what failed, was not done or was not checked/, /checks that actually ran/, /never suggest workarounds/]) assert.match(prompt, rule);
+    }
     assert.match(bigSys, /Tier 4: Use `computer`/, 'a large model keeps the full connector tiers');
     assert.ok(sys.length < bigSys.length - 2000, `small prompt ${sys.length} chars vs large ${bigSys.length}`);
   } finally { agent.dispose(); }

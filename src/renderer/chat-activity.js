@@ -49,14 +49,26 @@ function stepsPhrase(cards, thought) {
   return s ? s[0].toUpperCase() + s.slice(1) : '';
 }
 /**
- * Quiet chat: while a turn runs, the agent's remarks are shown as they come. When it ends, they fold with the steps
- * into one line above the answer ("8 steps ›"). Without an answer they stay: they are all the user got.
+ * Quiet chat: while a turn runs, the agent's remarks are shown as they come. When it ends, the steps and the routine
+ * remarks fold into one line ("8 steps ›"); remarks that said something stay, quieter than the answer. Without an answer they stay: they are all the user got.
  */
 function settleSteps(groups, hasAnswer) {
   for (const el of groups) {
     el.classList.remove('live');
     el.classList.toggle('keep-notes', !hasAnswer);
+    const notes = [...el.querySelectorAll(':scope > .steps-body > .step-note')];
+    const news = notes.filter((note) => !isRoutineRemark(responsePaints.get(note)?.buffer || note.textContent)).slice(-MAX_REMARKS);
+    for (const note of notes) note.classList.toggle('routine', !news.includes(note));
+    el.classList.toggle('has-talk', hasAnswer && news.length > 0);
   }
+}
+const MAX_REMARKS = 8;
+/** "Let me read the file." says nothing once the file is read; "The date was in the wrong timezone." does. */
+function isRoutineRemark(text) {
+  const t = String(text || '').replace(/\u2019/g, "'").trim();
+  if (!t) return true;
+  if (t.length > 160 || /[.!?]\s+\S/.test(t)) return false;
+  return /^(?:(?:ok(?:ay)?|now|next|first|then|great|good|perfect|alright|sure)\b[,.!]?\s+)*(?:(?:i(?:'ll| will| am going to|'m going to| need to| should)|let me|let's|we(?:'ll| will))\b|(?:reading|read|checking|looking|searching|opening|running|creating|writing|updating|editing|installing|starting|listing|exploring|examining|inspecting)\b)/i.test(t);
 }
 function stepsGroup(parent) {
   const el = h('div', 'step-group' + (parent.classList.contains('is-turn-live') ? ' live' : ''));
