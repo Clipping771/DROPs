@@ -142,13 +142,16 @@ async function init() {
   }
   S.info = S.info || {
     models: bootModels,
-    efforts: ['low', 'medium', 'high'],
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     theme: S.settings.theme || 'dark',
     platform: 'win32',
   };
   applyThemeAttr(S.settings.theme === 'light' ? 'light' : 'dark');
   fillModelSelect($('#modelSel'));
   if (S.settings.defaultModel) $('#modelSel').value = S.settings.defaultModel;
+  for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; $('#effortSel').appendChild(o); }
+  $('#effortSel').value = S.settings.effort || 'high';
+  setMode(S.settings.mode || 'ask');
   syncPills();
   applyAppearance(S.settings);
   applySendKey();
@@ -691,9 +694,6 @@ async function init() {
     }
   }
   const eff = $('#effortSel');
-  if (eff && !eff.options.length) {
-    for (const e of S.info.efforts) { const o = h('option', '', e); o.value = e; eff.appendChild(o); }
-  }
   if (eff) eff.value = currentView()?.data.effort || S.settings.effort || 'high';
   setMode(currentView()?.data.mode || S.settings.mode || 'ask');
   syncPills();
