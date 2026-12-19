@@ -350,7 +350,6 @@ function renderDocArtifact(v, info) {
   $('.doc-art-path', card).textContent = rel;
   const badge = $('.doc-art-badge', card);
   badge.textContent = isNew ? 'Created' : (added || removed ? `+${added} -${removed}` : 'Updated');
-  badge.classList.toggle('is-new', isNew);
 
   if (S.project && typeof api?.readFile === 'function') {
     api.readFile(S.project, rel).then((r) => {

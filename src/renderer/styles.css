@@ -8787,10 +8787,6 @@ body:not(.is-home) #body.browser-wide .chat {
   background: var(--fill-1);
   flex-shrink: 0;
 }
-.doc-art-badge.is-new {
-  color: var(--ok, #3fb950);
-  border-color: rgba(63, 185, 80, 0.35);
-}
 .doc-art-open {
   font-size: 12px;
   font-weight: 500;
@@ -9089,3 +9085,6 @@ button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); ou
   background: var(--fill-2, var(--fill-1));
   border-color: transparent;
 }
+/* A created document is normal news, not a status: no colour, no second pill next to Open. */
+.doc-art-badge { padding: 0; border: 0; background: none; color: var(--dim); }
+.doc-art-ic { color: var(--text-2); }

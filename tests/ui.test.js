@@ -1,7 +1,7 @@
 // UI tests: launch the real DROPs Electron app and drive its window.
 // The app runs with its own empty data folder and DROPs user folder, so the user's settings, keys,
 // sessions and lessons are never read or changed. Run with: npm run test:ui
-const { test, before, after } = require('node:test');
+const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -57,6 +57,8 @@ before(async () => {
   app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env, timeout: 60000 });
   win = await app.firstWindow();
   await win.bringToFront();
+  // On Windows the buttons themselves are off, so a click in the middle of a test changes nothing either.
+  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimizable(false); w.setMaximizable(false); });
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
@@ -79,6 +81,18 @@ before(async () => {
   await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 });
 });
 let firstRunSettings = false;
+// The test window is on the screen of whoever runs this. A window they minimised is not drawn, and one they
+// maximised ignores the sizes the tests set, so tests failed with no fault in DROPs (2026-12-19).
+beforeEach(async () => {
+  const touched = await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().includes('toast.html'));
+    if (!w || !(w.isMinimized() || w.isMaximized())) return false;
+    if (w.isMinimized()) w.restore();
+    if (w.isMaximized()) w.unmaximize();
+    return true;
+  });
+  if (touched) await fitDesktop();
+});
 
 test('a first run with no API key shows Connect a model instead of auto-opening Settings, and Escape closes Settings', () => {
   assert.ok(firstRunSettings);
