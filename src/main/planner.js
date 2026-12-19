@@ -14,7 +14,7 @@ const MAX_REPLANS = 2;
 function isPlanContinuation(text, approvedPlan = false) {
   const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
   if (approvedPlan && /^(?:go ahead|do it|start|yes|শুরু করো|করে দাও)$/i.test(request)) return true;
-  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
+  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
 }
 
 function blockedPlanOutcome(tasks, blockedTask) {
@@ -155,7 +155,7 @@ function acceptedPlanHistory(task, accepted) {
     const files = (step.files || []).slice(0, 8).map((file) => redact(String(file)).text).join(', ').slice(0, 400);
     return [
       { role: 'user', content: [{ type: 'text', text: `Plan step ${step.id}: ${description}` }] },
-      { role: 'assistant', content: [{ type: 'text', text: `[DROPs plan record] The acceptance check passed.${files ? ` Declared target files: ${files}` : ''}` }] },
+      { role: 'assistant', content: [{ type: 'text', text: `[DROPs plan record] ${step.unchecked ? 'The step is finished, but it had no runnable check: nothing has proved it. Look at its files before you build on it.' : 'The acceptance check passed.'}${files ? ` Declared target files: ${files}` : ''}` }] },
     ];
   });
 }

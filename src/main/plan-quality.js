@@ -1,0 +1,124 @@
+// @ts-check
+'use strict';
+
+// Judges a plan before it is carried out. Small models write plans that look fine and cannot be checked: a step with
+// "Chess logic compiles" as its check, four jobs in one step, no file names, a request left out. save_plan sends such
+// a plan back with the exact reasons, so the model repairs it instead of being told in advance to "plan well".
+
+const { acceptanceCommand } = require('./planner');
+
+const MAX_STEP_FILES = 8;
+const MAX_STEP_PARTS = 4;
+const MAX_ASKS = 30;
+const REQUIREMENT_CHECK = /^Run\s+check_requirement\s+for\s+[a-z0-9_-]+$/i;
+// Always succeed, whatever the step did.
+const EMPTY_CHECK = /^(?:echo\b[^&|;]*|true|exit(?:\s+0)?|ls|dir|pwd|cd(?:\s+\S+)?)$/i;
+// Steps that look or run, and change no file of the project themselves.
+const CHANGES_NO_FILES = /^(?:run|re-?run|verify|test|check|start|launch|inspect|review|read|confirm|validate|deploy|commit)\b/i;
+const DOC_FILE = /\.(?:md|mdx|txt|rst|adoc)$/i;
+
+/** Runnable proof for a step: a command that can fail, or a requirement check. */
+function checkable(acceptance) {
+  const text = String(acceptance || '').trim();
+  if (REQUIREMENT_CHECK.test(text)) return true;
+  const command = acceptanceCommand(text);
+  return !!command && !EMPTY_CHECK.test(command);
+}
+
+/** The separate jobs named in a step title: "UI, move history, AI player, and verify build" is four. */
+function stepParts(content) {
+  const plain = String(content || '').replace(/\([^)]*\)|`[^`]*`/g, ' ');
+  return plain.split(/\s*(?:[,;，]|\s(?:and|এবং)\s)\s*/i).map((part) => part.trim()).filter(Boolean).length;
+}
+
+/** The separate things a request lists ("- dark mode", "2. export to PDF"). A request without a list has none. */
+function requestAsks(text) {
+  const asks = [];
+  for (const line of String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n')) {
+    const item = line.match(/^\s*(?:[-*•]|(?:\d|[০-৯]){1,2}[.)।])\s+(.+)$/u)?.[1]?.replace(/[*_`]/g, '').trim();
+    // A prohibition ("Do not add a login") is a limit on every step, not a step.
+    if (item && item.length > 3 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
+  }
+  return asks.length > 1 ? [...new Set(asks)].slice(0, MAX_ASKS) : [];
+}
+
+const COMMON = new Set(('the and for with that this from into your you are was not but all any can should must have has use using make made add added create '
+  + 'implement build show support work works working page app please need want like also when where which each every').split(' '));
+const words = (text) => new Set((String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [])
+  .filter((word) => (word.length > 2 || /\d/.test(word)) && !COMMON.has(word)).map((word) => word.slice(0, 5)));
+
+/** Share of the words of `text` that also occur in `other`, 0–1. */
+function overlap(text, other) {
+  const own = [...words(text)];
+  if (!own.length) return 1;
+  const rest = other instanceof Set ? other : words(other);
+  return own.filter((word) => rest.has(word)).length / own.length;
+}
+
+/** Listed requests that no step covers, as "R2: export to PDF". The model may answer for one by its number in goalAlignment. */
+function uncoveredAsks(asks, plan, tasks) {
+  const planned = words([plan.architecture, ...tasks.filter((task) => task.id !== 'verify-plan')
+    .flatMap((task) => [task.content, task.acceptance, ...(task.files || [])])].join(' '));
+  return (asks || []).map((ask, index) => ({ id: `R${index + 1}`, ask }))
+    .filter(({ id, ask }) => overlap(ask, planned) < 0.5 && !new RegExp(`\\b${id}\\b`).test(plan.goalAlignment || ''))
+    .map(({ id, ask }) => `${id}: ${ask}`);
+}
+
+/**
+ * What must change before this plan can be carried out and checked; empty when it is good.
+ * Plain string steps are an outline the lead works through itself, so only their coverage is judged.
+ * @param {{ architecture?: string, goalAlignment?: string, structuredDag?: boolean }} plan
+ * @param {{ id: string, content: string, status?: string, acceptance?: string, files?: string[] }[]} tasks
+ * @param {string[]} [asks]
+ */
+function planProblems(plan, tasks, asks = []) {
+  const problems = [];
+  const open = tasks.filter((task) => task.status !== 'completed' && task.id !== 'verify-plan' && !/^FR-\d+$/.test(task.id));
+  if (plan.structuredDag) {
+    const name = (list) => list.slice(0, 8).map((task) => task.id).join(', ');
+    const onlyDocs = (task) => !!task.files?.length && task.files.every((file) => DOC_FILE.test(file));
+    const unchecked = open.filter((task) => !onlyDocs(task) && !checkable(task.acceptance));
+    if (unchecked.length) {
+      problems.push(`No runnable check: ${name(unchecked)}. Set acceptance to a command that fails when the step is wrong, such as \`npm run build\`, \`npx tsc --noEmit\`, \`node --test tests/x.test.js\` or \`node -e "require('assert')(…)"\`. A sentence about the result cannot be run.`);
+    }
+    const noFiles = open.filter((task) => !task.files?.length && !CHANGES_NO_FILES.test(task.content));
+    if (noFiles.length) problems.push(`No files named: ${name(noFiles)}. List in files the paths each step creates or changes.`);
+    const big = open.filter((task) => stepParts(task.content) >= MAX_STEP_PARTS || (task.files?.length || 0) > MAX_STEP_FILES);
+    if (big.length) problems.push(`Too much in one step: ${name(big)}. Split each into steps that do one thing and can be checked alone.`);
+  }
+  const missing = uncoveredAsks(asks, plan, tasks);
+  if (missing.length) {
+    problems.push(`The user asked for these and no step covers them:\n${missing.slice(0, 12).map((ask) => `- ${ask}`).join('\n')}\nAdd a step for each. If a step already covers one, or it needs none, say so in goalAlignment by its number.`);
+  }
+  return problems;
+}
+
+/**
+ * Takes over finished work when a plan for the same request is replaced, so a re-plan continues the job instead of
+ * restarting it. Work is recognised by what it does: another step that reuses the ID is not done.
+ * Changes `tasks` (statuses) and, while the old plan is still `underway`, returns the finished steps the new one left out.
+ */
+function carryFinished(tasks, { previous, underway }, maxTasks) {
+  const same = (a, b) => String(a || '').trim().toLowerCase().replace(/\s+/g, ' ') === String(b || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const byId = new Map(previous.map((task) => [task.id, task]));
+  for (const task of tasks) {
+    const prev = byId.get(task.id);
+    if (!prev) continue;
+    const reworded = !/^step-\d+$/.test(task.id) && overlap(task.content, prev.content) >= 0.6 && overlap(prev.content, task.content) >= 0.6;
+    if (prev.status === 'completed' && task.id !== 'verify-plan' && (same(task.content, prev.content) || reworded)) {
+      task.status = 'completed';
+      if (prev.evidence) task.evidence = prev.evidence;
+      if (prev.unchecked) task.unchecked = true;
+    } else if (['blocked', 'failed'].includes(prev.status) && prev.content === task.content && prev.acceptance === task.acceptance) {
+      task.status = prev.status;
+      if (prev.blocker) task.blocker = prev.blocker;
+    }
+  }
+  if (!underway) return [];
+  const ids = new Set(tasks.map((task) => task.id));
+  const left = previous.filter((task) => task.status === 'completed' && task.id && task.id !== 'verify-plan'
+    && !/^(?:FR-\d+|follow-up-.*)$/.test(task.id) && !ids.has(task.id) && !tasks.some((other) => same(other.content, task.content)));
+  return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
+}
+
+module.exports = { planProblems, requestAsks, carryFinished, checkable, stepParts };

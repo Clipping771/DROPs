@@ -9,7 +9,8 @@ const ctxEngine = require('./context');
 const guards = require('./guards');
 const shell = require('./shell');
 const decisionLedger = require('./decision-ledger');
-const { sourceFingerprint, recordVerification, decomposePlan, plannedTodos } = require('./agent-evidence');
+const { sourceFingerprint, recordVerification, decomposePlan, plannedTodos, MAX_PLAN_TASKS } = require('./agent-evidence');
+const { planProblems, carryFinished } = require('./plan-quality');
 const { isPlanMode, isReviewMode, requiresSandbox, sandboxCheck } = require('./agent-modes');
 const { runPreparedTool } = require('./agent-tool-exec');
 
@@ -190,21 +191,41 @@ async function lspQuery(session, { u, meta }) {
   return done(session, u, meta, out, { ok });
 }
 
-/** Turns save_plan's steps into a task DAG; repairs are retried twice, then it falls back to a linear plan. */
-function planTasks(session, { u, run, fail }, plan, rawSteps) {
+/**
+ * Turns save_plan's steps into a task DAG. A plan that cannot run, or whose steps cannot be checked, goes back with the
+ * reasons, twice. After that a broken graph becomes a linear plan and a weak plan is saved with a warning: a small
+ * model must never be stuck at planning.
+ */
+function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
   const requirements = (session.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
   const hasExplicitDeps = rawSteps.some((st) => st && typeof st === 'object' && Array.isArray(st.dependsOn));
   let tasks = decomposePlan({ steps: rawSteps, requirements, verification: plan.verification });
+  // Steps finished under the plan this one replaces stay finished and stay listed.
+  const takeOver = () => {
+    tasks = [...carryFinished(tasks, earlier, MAX_PLAN_TASKS), ...tasks];
+    const done = new Set(tasks.filter((task) => task.status === 'completed').map((task) => task.id));
+    for (const task of tasks) if (done.has(task.id)) task.dependsOn = (task.dependsOn || []).filter((id) => done.has(id));
+  };
+  const sendBack = (message, summary) => {
+    run.planRepairAttempts = (run.planRepairAttempts || 0) + 1;
+    if (run.planRepairAttempts > 2) return null;
+    session.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary });
+    return { failed: fail(`${message} Repair the plan and call save_plan again (attempt ${run.planRepairAttempts}/2).`) };
+  };
+  takeOver();
   try {
     plannedTodos(tasks, { allowDeepLinear: !hasExplicitDeps });
+    const problems = planProblems(plan, tasks, session.data.lastUserGoal?.asks);
+    if (problems.length) {
+      const back = sendBack(`The plan was not saved; it is too weak to carry out:\n${problems.map((problem, index) => `${index + 1}. ${problem}`).join('\n')}\n`, 'weak plan');
+      if (back) return back;
+      plan.warning = `The plan still has gaps: ${problems.map((problem) => problem.split('. ')[0].replace(/\s+/g, ' ')).join('; ')}`.slice(0, 400);
+    }
     run.planRepairAttempts = 0;
   } catch (err) {
     const reason = String(err?.message || err);
-    run.planRepairAttempts = (run.planRepairAttempts || 0) + 1;
-    if (run.planRepairAttempts <= 2) {
-      session.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary: 'invalid plan' });
-      return { failed: fail(`Invalid task plan: ${reason} Repair the plan and call save_plan again (attempt ${run.planRepairAttempts}/2).`) };
-    }
+    const back = sendBack(`Invalid task plan: ${reason}`, 'invalid plan');
+    if (back) return back;
     run.planRepairAttempts = 0;
     const verifyReserve = plan.verification ? 1 : 0;
     const linearSteps = plan.steps.slice(0, Math.max(1, 40 - verifyReserve));
@@ -213,6 +234,7 @@ function planTasks(session, { u, run, fail }, plan, rawSteps) {
       requirements: requirements.slice(0, Math.max(0, 40 - linearSteps.length - verifyReserve)),
       verification: plan.verification,
     });
+    takeOver();
     plannedTodos(tasks, { allowDeepLinear: true });
     plan.warning = `Plan fell back to sequential steps: ${reason}`;
   }
@@ -237,20 +259,21 @@ function savePlan(session, call) {
     fileName: 'implementation_plan.md',
     updated: Date.now(),
   };
-  const { tasks, failed } = planTasks(session, call, plan, rawSteps);
+  // A plan replaced while the user's request is the same continues that work; for another request it starts clean.
+  // Plans saved before requests were recorded on them keep their finished steps only where the new plan names them.
+  const before = session.data.plan;
+  plan.request = session.data.lastUserGoal?.text || '';
+  const previous = before?.tasks || session.data.todos || [];
+  const sameRequest = !!before && before.request === plan.request;
+  const underway = sameRequest && previous.some((task) => task.status === 'completed') && previous.some((task) => task.status !== 'completed');
+  // "Connect the board" is the next step, not the new goal of a chess game that is half built.
+  if (underway && before.goal) plan.goal = before.goal;
+  const earlier = { previous: sameRequest || before?.request === undefined ? previous : [], underway };
+  const { tasks, failed } = planTasks(session, call, plan, rawSteps, earlier);
   if (failed) return failed;
   if (tasks.length) {
-    const prevById = new Map((session.data.plan?.tasks || session.data.todos || []).map((t) => [t.id, t]));
-    for (const t of tasks) {
-      const prev = prevById.get(t.id);
-      if (prev?.status === 'completed') {
-        t.status = 'completed';
-        if (prev.evidence) t.evidence = prev.evidence;
-      } else if ((prev?.status === 'blocked' || prev?.status === 'failed') && prev.content === t.content && prev.acceptance === t.acceptance) {
-        t.status = prev.status;
-        if (prev.blocker) t.blocker = prev.blocker;
-      }
-    }
+    const carried = underway ? tasks.filter((task) => task.status === 'completed' && !plan.steps.includes(task.content)).map((task) => task.content) : [];
+    if (carried.length) plan.steps = [...carried, ...plan.steps];
     plan.tasks = tasks;
     session.updateTodos(tasks.map((t) => ({ ...t })));
   }

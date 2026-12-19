@@ -1227,6 +1227,7 @@ function renderTaskCard(v) {
       // Only a problem gets a second line; the order of the steps already says what waits for what.
       if (t.blocker) body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
       else if (visualStatus === 'completed' && t.evidence) main.title = String(t.evidence);
+      if (visualStatus === 'completed' && t.unchecked) body.appendChild(h('span', 'tci-meta', 'Not checked'));
       r.appendChild(body);
       list.appendChild(r);
     }

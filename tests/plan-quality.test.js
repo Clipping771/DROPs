@@ -1,0 +1,184 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const providers = require('../src/main/providers');
+const cli = require('../src/cli');
+const { AgentSession } = require('../src/main/agent');
+const { planProblems, requestAsks, stepParts, checkable } = require('../src/main/plan-quality');
+
+const OK = 'node -e "process.exit(0)"';
+const say = (text) => ({ content: [{ type: 'text', text }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} });
+const save = (id, input) => ({ content: [{ type: 'tool_use', id, name: 'save_plan', input }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} });
+
+/** Runs requests against a scripted lead and worker. `lead` and `worker` get the messages of each call. */
+async function session({ lead, worker = () => say('Done.'), mode = 'yolo', data: initial = {} }, run) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plan-quality-'));
+  const original = providers.callModel;
+  let turn = 0;
+  providers.callModel = async ({ system, messages, tools }) => (String(system).includes('You are an edit sub-agent')
+    ? worker(messages, tools) : lead(++turn, messages));
+  const data = Object.assign(cli.initSessionData({ project: dir, mode }), initial);
+  const agent = new AgentSession(data, {
+    send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false }),
+    getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
+  });
+  try {
+    await run({ data, ask: (text) => agent.send(text, { model: 'claude-haiku-5-5', effort: 'low', mode }) });
+  } finally {
+    await agent.dispose();
+    providers.callModel = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const toolResult = (data, id) => data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === id);
+const textOf = (messages) => JSON.stringify(messages);
+
+test('the chess plan a small model really wrote is judged weak, for reasons it can act on', () => {
+  const tasks = [
+    { id: 'step_setup', content: 'Setup project files and install dependencies', acceptance: 'Dependencies installed successfully' },
+    { id: 'step_logic', content: 'Implement chess types, rules integration, and WebAudio sound utility', acceptance: 'Chess logic and sound utility compile' },
+    { id: 'step_ui', content: 'Implement UI overlays, move history, AI player, and verify build', acceptance: 'Production build and browser verification pass' },
+    { id: 'verify-plan', content: 'Verify the combined result', acceptance: 'npm run build' },
+  ];
+  const problems = planProblems({ structuredDag: true }, tasks);
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /No runnable check: step_setup, step_logic, step_ui\./);
+  assert.match(problems[1], /No files named: step_setup, step_logic, step_ui\./);
+  assert.match(problems[2], /Too much in one step: step_ui\./);
+});
+
+test('a sound plan is accepted: checks, files, document steps, steps that only run something, and requirement checks', () => {
+  const tasks = [
+    { id: 'a', content: 'Create the rules engine and its types', acceptance: 'npx tsc --noEmit', files: ['src/rules.ts'] },
+    { id: 'b', content: 'Write the guide', acceptance: 'Guide explains setup', files: ['README.md'] },
+    { id: 'c', content: 'Run the whole test suite', acceptance: 'npm test' },
+    { id: 'd', content: 'Add export', acceptance: 'Run check_requirement for FR-2', files: ['src/export.ts'] },
+    { id: 'done', status: 'completed', content: 'Old step without details' },
+  ];
+  assert.deepEqual(planProblems({ structuredDag: true }, tasks), []);
+  assert.deepEqual(planProblems({ structuredDag: false }, [{ id: 'step-1', content: 'Map the code' }]), [], 'an outline of plain strings is left alone');
+});
+
+test('a check that cannot fail is no check, and the parts of a step are counted', () => {
+  for (const text of ['echo done', 'true', 'exit 0', 'ls', 'It works', '']) assert.equal(checkable(text), false, text);
+  for (const text of ['npm test', 'Run npm run build', 'echo building && npm test', 'test -f dist/index.html']) assert.equal(checkable(text), true, text);
+  assert.equal(stepParts('Implement UI overlays, move history, AI player, and verify build'), 4);
+  assert.equal(stepParts('Create the board and pieces'), 2);
+  assert.equal(stepParts('Add `a, b, c, d` support (one, two, three)'), 1);
+});
+
+test('what a request lists is read from any language; prose, code and prohibitions are not steps', () => {
+  assert.deepEqual(requestAsks('Build chess:\n- 3D board\n- **Move history**\n* Sound effects\n- Do not add a login\n```\n- not this\n```'), ['3D board', 'Move history', 'Sound effects']);
+  assert.deepEqual(requestAsks('১. বোর্ড বানাও\n২. শব্দ যোগ করো'), ['বোর্ড বানাও', 'শব্দ যোগ করো']);
+  assert.deepEqual(requestAsks('Fix the login, then add a test.'), []);
+});
+
+test('a listed request that no step covers is named, and can be answered for by its number', () => {
+  const asks = ['Move history panel', 'Sound effects on capture', 'খেলা সেভ করা'];
+  const tasks = [{ id: 'a', content: 'Show the move history', acceptance: 'npm test', files: ['src/History.tsx'] }];
+  const plan = { structuredDag: true, goalAlignment: 'Everything is covered.' };
+  const [problem, ...rest] = planProblems(plan, tasks, asks);
+  assert.deepEqual(rest, []);
+  assert.doesNotMatch(problem, /R1:/);
+  assert.match(problem, /R2: Sound effects on capture\n- R3: খেলা সেভ করা/);
+  assert.deepEqual(planProblems({ ...plan, goalAlignment: 'R2 is left out: no sound files. R3 is done by step a.' }, tasks, asks), []);
+});
+
+test('save_plan sends a weak plan back, and runs the repaired one', async () => {
+  const weak = { goal: 'Page', files: ['a.js'], verification: OK, steps: [{ id: 'page', content: 'Build page', dependsOn: [], acceptance: 'Page looks right' }] };
+  const good = { ...weak, steps: [{ ...weak.steps[0], files: ['a.js'], acceptance: OK }, { id: 'sound', content: 'Add sound effects', dependsOn: ['page'], files: ['b.js'], acceptance: OK }] };
+  let workers = 0;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', weak) : turn === 2 ? save('p2', good) : say('Finished.')), worker: () => { workers++; return say('Done.'); } }, async ({ data, ask }) => {
+    await ask('Make this:\n- a page\n- sound effects');
+    const first = toolResult(data, 'p1');
+    assert.equal(first.is_error, true);
+    assert.match(first.content, /No runnable check: page/);
+    assert.match(first.content, /R2: sound effects/);
+    assert.ok(!toolResult(data, 'p2').is_error);
+    assert.equal(data.plan.warning, undefined);
+    assert.equal(workers, 2, 'only the repaired plan was carried out');
+    assert.ok(data.todos.every((task) => task.status === 'completed'));
+  });
+});
+
+test('a model that cannot repair its plan still gets to work; unproved steps are reported as not checked everywhere', async () => {
+  const weak = { goal: 'Two parts', files: ['a.js'], verification: OK, steps: [
+    { id: 'one', content: 'Build one', dependsOn: [], acceptance: 'One compiles' }, { id: 'two', content: 'Build two', dependsOn: ['one'], acceptance: OK, files: ['b.js'] }] };
+  let history = '';
+  await session({ lead: (turn) => (turn <= 3 ? save(`p${turn}`, { ...weak, rationale: `try ${turn}` }) : say('Finished.')),
+    worker: (messages) => { if (textOf(messages).includes('# Planned Task: two')) history = textOf(messages); return say('Done.'); } }, async ({ data, ask }) => {
+    await ask('Build two parts');
+    assert.match(data.plan.warning, /The plan still has gaps: No runnable check: one/);
+    const task = Object.fromEntries(data.plan.tasks.map((t) => [t.id, t]));
+    assert.deepEqual([task.one.status, task.one.unchecked, task.two.status, task.two.unchecked], ['completed', true, 'completed', undefined]);
+    assert.match(history, /it had no runnable check: nothing has proved it/);
+    assert.doesNotMatch(history, /The acceptance check passed/);
+    assert.match(textOf(data.messages), /these had no runnable check, so nothing has proved them: \\"Build one\\"/);
+    assert.doesNotMatch(textOf(data.messages), /All planned tasks completed and passed/);
+  });
+});
+
+test('a sub-agent cannot replace the plan it works for', async () => {
+  const plan = { goal: 'The whole game', files: ['a.js'], verification: OK, steps: [{ id: 'board', content: 'Build board', dependsOn: [], files: ['a.js'], acceptance: OK }] };
+  let offered; let reply = ''; let call = 0;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', plan) : say('Finished.')), worker: (messages, tools) => {
+    offered = tools.map((tool) => tool.name);
+    if (++call === 1) return save('w1', { goal: 'Only connect the board', files: ['a.js'], steps: ['Fix board'], verification: OK });
+    reply = textOf(messages); return say('Done.');
+  } }, async ({ data, ask }) => {
+    await ask('Build the game');
+    assert.ok(!offered.includes('save_plan'));
+    assert.match(reply, /save_plan is not available to an edit sub-agent/);
+    assert.equal(data.plan.goal, 'The whole game');
+    assert.deepEqual(data.plan.steps, ['Build board']);
+  });
+});
+
+const halfDone = (request) => ({
+  lastUserGoal: { text: 'Build the whole chess game', at: 1 },
+  plan: { goal: 'The whole chess game', ...(request === undefined ? {} : { request }), steps: ['Set up project', 'Build board'], structuredDag: false, tasks: [
+    { id: 'setup', content: 'Set up project', status: 'completed', dependsOn: [], evidence: 'built' },
+    { id: 'board', content: 'Build board', status: 'blocked', dependsOn: ['setup'], blocker: 'failed' }] },
+});
+
+test('a re-plan continues the job: same goal, finished steps stay, and a reused ID is not taken for finished work', async () => {
+  const next = { goal: 'Connect the board', files: ['b.js'], verification: OK, steps: [
+    { id: 'squares', content: 'Draw squares', dependsOn: ['setup'], files: ['b.js'], acceptance: OK }] };
+  await session({ data: halfDone('Build the whole chess game'), mode: 'plan', lead: (turn) => (turn === 1 ? save('p1', next) : say('Saved.')) }, async ({ data, ask }) => {
+    await ask('continue');
+    assert.equal(data.plan.goal, 'The whole chess game');
+    assert.deepEqual(data.plan.steps, ['Set up project', 'Draw squares']);
+    assert.deepEqual(data.plan.tasks.map((t) => [t.id, t.status]), [['setup', 'completed'], ['squares', 'pending'], ['verify-plan', 'pending']]);
+  });
+  const reused = { ...next, steps: [{ id: 'setup', content: 'Draw squares on canvas', dependsOn: [], files: ['b.js'], acceptance: OK }] };
+  await session({ data: halfDone('Build the whole chess game'), mode: 'plan', lead: (turn) => (turn === 1 ? save('p1', reused) : say('Saved.')) }, async ({ data, ask }) => {
+    await ask('continue');
+    assert.equal(data.plan.tasks.find((t) => t.id === 'setup').status, 'pending');
+  });
+});
+
+test('a plan for another request starts clean', async () => {
+  const other = { goal: 'A notes page', files: ['n.js'], verification: OK, steps: [{ id: 'setup', content: 'Set up project', dependsOn: [], files: ['n.js'], acceptance: OK }] };
+  for (const request of ['Build the whole chess game', undefined]) {
+    await session({ data: halfDone(request), mode: 'plan', lead: (turn) => (turn === 1 ? save('p1', other) : say('Saved.')) }, async ({ data, ask }) => {
+      await ask('Now build a notes page');
+      assert.equal(data.plan.goal, 'A notes page');
+      assert.deepEqual(data.plan.steps, ['Set up project']);
+      assert.equal(data.plan.tasks.length, 2);
+      if (request) assert.equal(data.plan.tasks[0].status, 'pending');
+    });
+  }
+});
+
+test('the Continue button of a plan keeps the user\'s real request', async () => {
+  const { isPlanContinuation } = require('../src/main/planner');
+  const button = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'chat-activity.js'), 'utf8').match(/inp\.value = '(Continue and finish[^']+)'/)[1];
+  assert.equal(isPlanContinuation(button), true, 'it resumes the plan');
+  await session({ data: halfDone('Build the whole chess game'), mode: 'plan', lead: () => say('Going on.') }, async ({ data, ask }) => {
+    await ask(button);
+    assert.equal(data.lastUserGoal.text, 'Build the whole chess game');
+  });
+});

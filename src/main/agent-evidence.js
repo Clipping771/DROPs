@@ -454,5 +454,6 @@ module.exports = { pruneStaleChecks,
   keepUserFollowUps,
   plannedTodos,
   decomposePlan,
+  MAX_PLAN_TASKS,
   recordVerification,
 };

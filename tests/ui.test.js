@@ -680,6 +680,11 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   const list = thread.locator('.task-card-inline');
   assert.match(await list.innerText(), /^Plan\s+0\/2\s+First part\s+Second part$/);
   assert.equal(await thread.locator('.pa-goal-preview:visible, .pa-progress:visible').count(), 0, 'the plan is not shown twice');
+  // A finished step that no command proved says so.
+  const statuses = (first) => win.evaluate((task) => { const v = currentView(); Object.assign(v.data.todos[0], task); renderTaskCard(v); }, first);
+  await statuses({ status: 'completed', unchecked: true });
+  assert.match(await list.innerText(), /First part\s+Not checked\s+Second part$/);
+  await statuses({ status: 'in_progress', unchecked: undefined });
 
   await win.evaluate(() => {
     subEvent('tool-start', { id: 'plan-a~sh', name: 'shell', input: { command: 'npm test' }, summary: 'npm test' });
