@@ -280,7 +280,10 @@ function renderCrashRecoveryBanner(v) {
 function renderGhostPrediction(v, pred) {
   v?.el?.querySelectorAll('.ghost-predict-card')?.forEach((x) => x.remove());
   // One suggestion is enough: the agent's own next step wins.
-  if (!v || !pred?.task || v.pendingWrapUp || v.el.lastElementChild?.classList.contains('wrapup')) return;
+  const last = [...(v?.el?.querySelectorAll('.result-card') || [])].at(-1);
+  // It belongs to the last answer: never to the card of an earlier one.
+  const host = last && [...v.el.querySelectorAll('.msg-user')].every((u) => u.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) ? last : null;
+  if (!v || !pred?.task || v.pendingWrapUp || v.el.lastElementChild?.classList.contains('wrapup') || host?.querySelector('.wrapup')) return;
   const card = h('div', 'ghost-predict-card');
   card.tabIndex = 0;
   card.title = (pred.rationale || [])[0] || 'Predicted next step from session context';
@@ -308,7 +311,7 @@ function renderGhostPrediction(v, pred) {
   };
   $('.gp-dismiss', card).onclick = dismiss;
   card.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };
-  place(v, card);
+  if (host) { host.appendChild(card); autoScroll(v); } else place(v, card);
 }
 
 function renderDocArtifact(v, info) {

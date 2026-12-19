@@ -724,6 +724,7 @@ function onEvent(ev) {
       supersedeAnswers(v.group, [...v.blocks.values()].filter((b) => b.type === 'text' && b.el?.classList.contains('chat-answer')).map((b) => b.el));
       break;
     case 'verify-scorecard': {
+      if (v.busy && !ev.drawNow) { v.turnScore = ev; break; }
       // Only what needs a look: a clean result is not news. The full result is in Details.
       const card = h('div', 'verify-pill');
       const warn = (text) => {
@@ -763,11 +764,13 @@ function onEvent(ev) {
       }
       break;
     case 'notice': {
-      if (ev.planBlocked) break;
+      if (ev.planBlocked || ev.onCard) break;
       const msg = String(ev.message || '');
       // DROPs sending the agent back to work is its own business; a short wait shows on the working line.
       if (ev.internal) break;
       if (ev.transient) { if (v.busy) setWorking(v, true, msg.replace(/[.…]+$/, '')); break; }
+      // The result card says it when the turn ends; without a card it is drawn then.
+      if (ev.label && v.busy && !ev.drawNow) { (v.turnLabels ||= []).push(ev); break; }
       if (ev.label) {
         const note = h('div', 'md chat-answer');
         if (v.el.querySelector('.md.is-streaming:not(.inline-reply .md)')) note.classList.add('turn-tail-pending');
@@ -935,6 +938,10 @@ function onEvent(ev) {
       break;
     }
     case 'done': {
+      if (!ev.result) {
+        for (const held of [...(v.turnLabels || []), v.turnScore].filter(Boolean)) onEvent({ ...held, sessionId: v.id, drawNow: true });
+      }
+      v.turnLabels = []; v.turnScore = null;
       if (!ev.quiet && v.activityTurnIndex >= 0 && v.activity.length) {
         v.activityTurns.set(v.activityTurnIndex, v.activity.slice());
         if (cur) Panels.renderToolActivity();
@@ -974,10 +981,13 @@ function onEvent(ev) {
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         v.holdTail = !!v.el.querySelector('.md.is-streaming:not(.inline-reply .md)');
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
-        if (!ev.aborted) turnEvidenceChips(v, {
+        if (ev.result) {
+          if (v.data.turns[lastTurn]) v.data.turns[lastTurn].result = ev.result;
+          place(v, resultCard(v, ev.result, ev.aborted ? null : v.pendingWrapUp, true));
+        } else if (!ev.aborted) turnEvidenceChips(v, {
           changes: v.turnChangedPaths?.size || 0,
         });
-        if (ev.aborted && v.turnChangedPaths?.size) {
+        if (ev.aborted && !ev.result && v.turnChangedPaths?.size) {
           const review = h('button', 'btn-review-solid', 'Review changes');
           review.onclick = () => openSessionChanges(v);
           f.appendChild(review);
@@ -986,7 +996,7 @@ function onEvent(ev) {
         if (cur) announceChat(ev.aborted ? 'Task stopped.' : v.lastError ? 'The response ended with an error.' : 'DROPs responded.');
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
-        if (!ev.aborted && v.pendingWrapUp) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
+        if (!ev.aborted && v.pendingWrapUp && !ev.result) { place(v, wrapUpCard(v, v.pendingWrapUp, true)); }
         if (v.holdTail) {
           v.holdTail = false;
           clearTimeout(v.tailTimer);

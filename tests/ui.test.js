@@ -518,6 +518,68 @@ test('a web tool and its final answer can share a model response without hiding 
   await narration.waitFor({ state: 'hidden' }); // the turn is over: the remark is folded above the answer
 });
 
+test('the result card shows each state live and after reopening, with one place for notes, question and suggestion', async () => {
+  const project = path.join(tmp, 'proj-result-card');
+  fs.mkdirSync(project, { recursive: true });
+  const shown = await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir);
+    const out = {};
+    const read = (v) => [...v.el.querySelectorAll('.result-card')].map((c) => c.innerText.replace(/\s*\n\s*/g, ' | '));
+    const note = '\n\n> **DROPs:** not done or not checked:\n> - the changed pages were never opened in a browser\n>\n> Treat the claims above with care.';
+    const turns = [
+      ['fix it', 'Fixed the sum.', { state: 'verified', files: 2, checks: [{ text: 'npm run test', ok: true, tests: 12 }], open: [] }],
+      ['style it', 'Styled the page.', { state: 'untested', files: 1, checks: [], open: ['the changed pages were never opened in a browser'] }, note],
+      ['build it', 'It should work now.', { state: 'failed', files: 3, checks: [{ text: 'npm run build', ok: false, why: "error TS6133: 'mode' is declared but never read" }, { text: 'npm run lint', ok: true, old: true }], open: [], findings: 2 }],
+      ['plan it', 'Two steps are left.', { state: 'unfinished', files: 1, checks: [], open: ['these plan steps were not done: "Add the menu"'] }],
+      ['stop it', '', { state: 'stopped', files: 1, checks: [], open: [] }],
+      ['what is 2+2?', 'Four.', null],
+    ];
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    const [ask, answer, result] = turns[1];
+    v.data.messages.push({ role: 'user', content: ask }); v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    ev('turn-start', { turnIndex: 0, title: 'Card' }); ev('status', { busy: true });
+    ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: answer }); ev('block-stop', { index: 0 });
+    ev('notice', { label: note, message: 'The reply stands' });
+    ev('notice', { onCard: true, message: 'Evidence: 1 of 2' });
+    ev('verify-scorecard', { redTeamFindings: 1 });
+    ev('wrap-up', { recap: '', ask: 'Open the page now?', options: ['Yes', 'No'] });
+    ev('status', { busy: false }); ev('done', { result });
+    ev('predict-ready', { prediction: { id: 'p', task: 'Add a test' } });
+    await new Promise((r) => setTimeout(r, 900));
+    out.live = read(v);
+    out.liveText = v.el.innerText;
+    out.liveBoxes = v.el.querySelectorAll('.wrapup, .ghost-predict-card, .verify-pill, .done-chips-row').length;
+    const data = { ...v.data, id: 'card-history', messages: [], turns: [], archive: [], toolMeta: {} };
+    for (const [q, a, r, extra] of turns) {
+      data.turns.push({ msgIndex: data.messages.length, files: {}, ...(r ? { result: r } : {}) });
+      data.messages.push({ role: 'user', content: [{ type: 'text', text: q }] });
+      if (a) data.messages.push({ role: 'assistant', content: [{ type: 'text', text: a }, ...(extra ? [{ type: 'text', text: extra }] : [])] });
+      else data.messages.push({ role: 'assistant', content: [{ type: 'text', text: '[Request interrupted by user]' }] });
+    }
+    v.data = data; renderHistory(v);
+    await new Promise((r) => setTimeout(r, 200));
+    out.saved = read(v);
+    out.savedNotes = v.el.innerText.split('never opened in a browser').length - 1;
+    out.wide = [...v.el.querySelectorAll('.result-card')].some((c) => c.scrollWidth > c.clientWidth);
+    return out;
+  }, project);
+  assert.equal(shown.live.length, 1);
+  assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
+  assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
+  assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
+  assert.equal(shown.saved.length, 5, 'a plain answer gets no card');
+  assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
+  assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
+  assert.match(shown.saved[3], /^Not finished/);
+  assert.match(shown.saved[4], /^Stopped/);
+  assert.equal(shown.savedNotes, 1, 'the note is said once');
+  assert.equal(shown.wide, false);
+});
+
 test('skills added from the web are listed in Settings and can be removed', async () => {
   const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
   fs.mkdirSync(dir, { recursive: true });
@@ -797,11 +859,13 @@ test('session changes show file paths, additions and removals, and the selected 
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => document.querySelector('#threads').textContent.includes('Updated both config files.') && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 20000 });
     const fileBadge = win.locator('.thread:not([hidden])').getByRole('button', { name: '2 files changed', exact: true });
-    const proofBadge = win.getByRole('button', { name: 'Verification passed', exact: true });
-    const outcome = win.locator('.thread:not([hidden]) .done-chips-row');
+    const outcome = win.locator('.thread:not([hidden]) .result-card');
+    const proofBadge = outcome.locator('button.rc-check');
+    await outcome.getByText('Verified', { exact: true }).waitFor();
     await outcome.getByRole('button', { name: '2 files changed', exact: true }).waitFor();
-    await outcome.getByRole('button', { name: 'Verification passed', exact: true }).waitFor();
+    await proofBadge.waitFor();
     assert.equal(await outcome.count(), 1);
+    assert.equal(await outcome.locator('.rc-line.is-ok').count(), 1);
     await proofBadge.click();
     await win.getByText('PASS test (1/1 passed)', { exact: true }).waitFor({ state: 'visible' });
     await win.getByRole('tab', { name: 'Terminal', exact: true }).click();

@@ -249,7 +249,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
       if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, real: false };
       for (const k of keys) run.createdFiles.add(fileKey(k));
     } else if (run.scratchSnap) run.scratchSnap.real = true;
-    run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false;
+    run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false; run.lookedInBrowser = false;
     for (const k of keys) {
       run.editedFiles.add(k);
       // In a plain static site the page's behaviour lives in its .js files (a game's chess.js), so changing them
@@ -275,7 +275,7 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
   // Looking at the app in the browser after the last page change counts as the UI check.
   if (!isError && !/Could not open/.test(text)) {
     run.uiDirty = false;
-    if (u.input.action !== 'close') run.ranBehaviorCheck = true;
+    if (u.input.action !== 'close') { run.ranBehaviorCheck = true; run.lookedInBrowser = true; }
   }
   // What the browser showed is evidence: the latest problem stays open until a later step (or a
   // fix and a fresh look) shows the page working.
