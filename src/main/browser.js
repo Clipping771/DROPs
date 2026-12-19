@@ -149,6 +149,7 @@ const graphicsArgs = (platform = process.platform) => (platform === 'win32' ? ['
 
 async function launch() {
   const args = graphicsArgs();
+  /** @type {{ args?: string[], executablePath?: string, channel?: string }[]} */
   const tries = args.length ? [{ args }, {}] : [{}];
   if (process.platform === 'linux' && fs.existsSync('/usr/bin/chromium')) {
     tries.push({ executablePath: '/usr/bin/chromium' });
