@@ -126,6 +126,8 @@ class AgentSession {
     this._executedToolIds = new Set();
     this.state = { compat: false };
     this.steerQueue = [];
+    this.turnNotes = []; // what DROPs found undone or unchecked in this turn, for the result card
+    this.turnFailed = false;
     this.steeringInRequest = [];
     this.inlineRequests = new Map();
     for (const reply of data.inlineExchanges || []) {
@@ -287,6 +289,7 @@ class AgentSession {
   }
 
   emit(type, payload = {}) {
+    if (type === 'notice' && payload.label) (this.turnNotes ||= []).push(payload.label); // shown on the result card
     if (type === 'turn-start' || type === 'iteration-start' || type === 'done') {
       this.liveTools.clear();
       this.writing = false;
@@ -838,12 +841,14 @@ class AgentSession {
       }).catch(() => null);
     }
     const stoppedByUser = !!this.abort?.signal?.aborted;
+    let findings = 0;
     if (!stoppedByUser && this.data.projectDir && endTurn?.files && Object.keys(endTurn.files).length) {
       try {
         const changedFiles = Object.keys(endTurn.files).filter((f) => fs.existsSync(path.resolve(this.data.projectDir, f)));
         if (changedFiles.length) {
           const rt = require('./redteam').attackFiles(this.data.projectDir, changedFiles);
           const cRes = contracts.verifyFiles(this.data.projectDir, changedFiles);
+          findings = rt.findings.length + cRes.violations.length;
           const snap = require('./timeline').recordSnapshot(this.data.projectDir, {
             sessionId: this.data.id,
             label: this.data.title || 'Agent turn',
@@ -898,7 +903,7 @@ class AgentSession {
         });
       }
       const open = reqs.filter((r) => r.status !== 'verified').map((r) => r.id);
-      this.emit('notice', { message: `Evidence: ${ok} of ${reqs.length} requirements verified by QA${selfChecked ? ` · ${selfChecked} self-checked` : ''}${open.length ? ` (not verified: ${open.slice(0, 15).join(', ')}${open.length > 15 ? ', …' : ''})` : ''}.` });
+      this.emit('notice', { onCard: true, message: `Evidence: ${ok} of ${reqs.length} requirements verified by QA${selfChecked ? ` · ${selfChecked} self-checked` : ''}${open.length ? ` (not verified: ${open.slice(0, 15).join(', ')}${open.length > 15 ? ', …' : ''})` : ''}.` });
       const note = unprovenClaimNote(this.data.messages, ok, reqs.length, open);
       if (note) {
         const last = this.data.messages[this.data.messages.length - 1];
@@ -921,6 +926,9 @@ class AgentSession {
         cost: Math.max(0, (this.data.usage.cost || 0) - (endTurn.startCost || 0)),
         context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
       endTurn.steps = [...(this.data.activeRun?.completedTools || [])];
+      const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
+        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed });
+      if (result) endTurn.result = result;
     }
     this.data.activeRun = null;
     for (const [, r] of this.pending) r({ decision: 'deny', feedback: 'Stopped.' });
@@ -932,7 +940,7 @@ class AgentSession {
     const lastAnswer = this.data.messages.findLast((message) => message.role === 'assistant');
     const emptyResponse = !stoppedByUser && !endTurn?.error && Array.isArray(lastAnswer?.content) &&
       lastAnswer.content.length === 1 && lastAnswer.content[0].text === '(no response)';
-    this.emit('done', { aborted: stoppedByUser, emptyResponse, proof: endTurn?.proof || [] });
+    this.emit('done', { aborted: stoppedByUser, emptyResponse, proof: endTurn?.proof || [], result: endTurn?.result || null });
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
     const hadWrapUp = !!this._turnWrapUp;
     this._turnWrapUp = false;

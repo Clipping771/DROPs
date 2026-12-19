@@ -1025,6 +1025,57 @@ function turnEvidenceChips(v, { changes = 0 } = {}) {
   if (row.childElementCount) place(v, row);
 }
 
+const RESULT_TEXT = {
+  verified: ['Verified', 'যাচাই হয়েছে', '', ''],
+  untested: ['Not tested', 'পরীক্ষা হয়নি', 'Try it yourself before you rely on it.', 'ভরসা করার আগে নিজে একবার চালিয়ে দেখুন।'],
+  failed: ['Failed', 'ব্যর্থ হয়েছে', 'A check still fails, so do not use this yet.', 'একটি যাচাই এখনও ব্যর্থ, তাই এখনই ব্যবহার করবেন না।'],
+  unfinished: ['Not finished', 'শেষ হয়নি', 'Part of the work is missing.', 'কাজের কিছু অংশ বাকি আছে।'],
+  stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।'],
+};
+/** The card under a finished answer: the state, what proves it, what is open, and what the user is asked. */
+function resultCard(v, r, box = null, live = false) {
+  const bn = S.settings?.uiLanguage === 'bn';
+  const say = (en, bangla) => (bn ? bangla : en);
+  const text = RESULT_TEXT[r.state] || RESULT_TEXT.untested;
+  const card = h('section', `result-card is-${r.state}`);
+  card.setAttribute('aria-label', say('Result', 'ফলাফল'));
+  const head = h('div', 'rc-head');
+  const mark = h('span', 'rc-mark');
+  mark.innerHTML = icon(r.state === 'verified' ? 'check' : r.state === 'failed' ? 'x' : r.state === 'stopped' ? 'square' : 'alert', 'xs');
+  head.append(mark, h('strong', 'rc-state', say(text[0], text[1])));
+  if (r.files) head.appendChild(changedFilesButton(v, r.files));
+  card.appendChild(head);
+  const list = h('ul', 'rc-list');
+  const line = (kind, content) => {
+    const li = h('li', `rc-line is-${kind}`);
+    li.insertAdjacentHTML('beforeend', icon(kind === 'ok' ? 'check' : kind === 'bad' ? 'x' : 'alert', 'xs'));
+    li.append(...content);
+    list.appendChild(li);
+  };
+  for (const c of r.checks || []) {
+    const tool = v.tools.get(c.toolId);
+    const name = h(tool ? 'button' : 'span', 'rc-check', c.text);
+    if (tool) { name.type = 'button'; name.title = say('Show this step', 'এই ধাপটি দেখুন'); name.onclick = () => focusToolCard(v, tool); }
+    const note = !c.ok ? c.why || say('failed', 'ব্যর্থ')
+      : [c.tests ? say(`${c.tests} test${c.tests === 1 ? '' : 's'} passed`, `${c.tests}টি টেস্ট পাস`) : say('passed', 'পাস'), c.old && say('before the last change', 'শেষ পরিবর্তনের আগে')].filter(Boolean).join(', ');
+    line(c.ok ? (c.old ? 'warn' : 'ok') : 'bad', [name, h('span', 'rc-note', note)]);
+  }
+  if (r.moreChecks) line('ok', [h('span', 'rc-note', say(`${r.moreChecks} more checks in Activity`, `আরও ${r.moreChecks}টি যাচাই Activity-তে`))]);
+  if (r.requirements) line(r.requirements.verified === r.requirements.total ? 'ok' : 'warn', [h('span', '', say(`${r.requirements.verified} of ${r.requirements.total} requirements verified`, `${r.requirements.total}টির মধ্যে ${r.requirements.verified}টি শর্ত যাচাই হয়েছে`))]);
+  if (r.looked) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
+  for (const open of r.open || []) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
+  if (r.findings) {
+    const b = h('button', 'rc-check', say(`${r.findings} possible security or code problem${r.findings === 1 ? '' : 's'}`, `${r.findings}টি সম্ভাব্য নিরাপত্তা বা কোডের সমস্যা`));
+    b.type = 'button'; b.title = 'Open Problems'; b.onclick = () => Panels.switchTab?.('problems');
+    line('warn', [b]);
+  }
+  if (list.childElementCount) card.appendChild(list);
+  // The agent's own question says what is needed; otherwise the state does.
+  if (text[2] && !box?.ask) card.appendChild(h('p', 'rc-todo', say(text[2], text[3])));
+  if (box) card.appendChild(wrapUpCard(v, box, live));
+  return card;
+}
+
 function focusToolCard(v, card) {
   card.el.closest('.step-group')?._g?.open(true);
   card.collapse(false);
@@ -1216,10 +1267,13 @@ function renderHistory(v) {
       if (running) for (const el of steps) el.classList.add('live');
       else settleSteps(steps, responseParts.length > 0);
       turnGroups = [];
-      if (responseParts.length && !running) {
-        const turn = d.turns[turnIndex];
+      const turn = d.turns[turnIndex];
+      if ((responseParts.length || turn?.result) && !running) {
         const count = Object.keys(turn?.files || {}).length;
-        turnEvidenceChips(v, { changes: count });
+        if (turn?.result) {
+          place(v, resultCard(v, turn.result, v.histWrapUp, !v.busy && turnIndex === d.turns.length - 1));
+          v.histWrapUp = null;
+        } else turnEvidenceChips(v, { changes: count });
         place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
       }
       responseParts = [];
@@ -1282,6 +1336,8 @@ function renderHistory(v) {
         if (b.type === 'text') {
           if (b.text.trim() === '(no response)') { group.appendChild(emptyResponseEl(v, prompt)); continue; }
           if (!b.text.trim()) continue;
+          // DROPs' own note under the answer: the result card says it.
+          if (d.turns[turnIndex]?.result && /^(?:\n\n> \*\*DROPs:\*\* |\[DROPs\] Not proven)/.test(b.text)) continue;
           const activity = index < lastActivity || index < lastServerTool;
           const md = h('div', activity ? 'md step-note' : 'md chat-answer');
           renderMd(md, b.text, true, d.projectDir);

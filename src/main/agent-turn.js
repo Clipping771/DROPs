@@ -135,6 +135,8 @@ function startTurn(session, t, userBlocks) {
   session.pushUser(userBlocks);
   const turn = { msgIndex: session.data.messages.length - 1, text, files: {}, at: Date.now(), startCost: session.data.usage.cost || 0 };
   session.data.turns.push(turn);
+  session.turnNotes = [];
+  session.turnFailed = false;
   session.data.activeRun = {
     turnIndex: session.data.turns.length - 1,
     userText: String(text || '').slice(0, 400),
@@ -722,6 +724,7 @@ async function concludeTurn(session, t) {
     });
   }
   recordModelOutcome(session, t);
+  session.turnFailed = !!t.runError;
   session.finish(t.opts);
   const finalFingerprint = signal.aborted ? null : t.fingerprint?.();
   const strictMissing = t.strictVerification && (
