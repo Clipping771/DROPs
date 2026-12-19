@@ -48,10 +48,20 @@ function stepsPhrase(cards, thought) {
   const s = parts.join(', ');
   return s ? s[0].toUpperCase() + s.slice(1) : '';
 }
+/**
+ * Quiet chat: while a turn runs, the agent's remarks are shown as they come. When it ends, they fold with the steps
+ * into one line above the answer ("8 steps ›"). Without an answer they stay: they are all the user got.
+ */
+function settleSteps(groups, hasAnswer) {
+  for (const el of groups) {
+    el.classList.remove('live');
+    el.classList.toggle('keep-notes', !hasAnswer);
+  }
+}
 function stepsGroup(parent) {
-  const el = h('div', 'step-group');
+  const el = h('div', 'step-group' + (parent.classList.contains('is-turn-live') ? ' live' : ''));
   const head = h('button', 'steps-head');
-  head.innerHTML = `<span class="steps-st"></span><span class="steps-sum"></span><span class="steps-now"></span><span class="steps-diff"></span><span class="steps-err"></span>${icon('chevronRight', 'xs steps-chev')}`;
+  head.innerHTML = `<span class="steps-st"></span><span class="steps-count"></span><span class="steps-bad"></span><span class="steps-sum"></span><span class="steps-now"></span><span class="steps-diff"></span><span class="steps-err"></span>${icon('chevronRight', 'xs steps-chev')}`;
   const body = h('div', 'steps-body');
   el.append(head, body);
   parent.appendChild(el);
@@ -79,6 +89,11 @@ function stepsGroup(parent) {
       const blocked = cards.filter((c) => c.dataset.status === 'denied').length;
       const recovered = cards.filter((c) => c.classList.contains('recovered')).length;
       $('.steps-err', head).textContent = [failed && `${failed} failed`, blocked && `${blocked} blocked`, recovered && `${recovered} recovered`].filter(Boolean).join(' · ');
+      // The quiet line: how many steps, and only what went wrong and stayed wrong.
+      const bn = S.settings?.uiLanguage === 'bn', total = cards.length;
+      el.classList.toggle('no-steps', !total && !hasNotes);
+      $('.steps-count', head).textContent = !total ? (bn ? 'কাজের নোট' : 'Working notes') : bn ? `${total.toLocaleString('bn')}টি ধাপ` : plural(total, '1 step', 'steps');
+      $('.steps-bad', head).textContent = [failed && (bn ? `${failed.toLocaleString('bn')}টি ব্যর্থ` : `${failed} failed`), blocked && (bn ? `${blocked.toLocaleString('bn')}টি আটকানো` : `${blocked} blocked`)].filter(Boolean).join(' · ');
       $('.steps-st', head).className = 'steps-st' + (running ? ' running' : waiting ? ' waiting' : '');
       el.classList.toggle('waiting', waiting);
       if (waiting && !el.classList.contains('open')) { g.autoOpened = true; g.open(true); }
@@ -942,6 +957,9 @@ function onEvent(ev) {
         if (tw && !tw.streamEnded) paintResponse(v, el, tw.buffer || '', true);
       }
       for (const el of v.el.querySelectorAll('.thinking.is-live')) el.classList.remove('is-live');
+      settleSteps(v.el.querySelectorAll('.step-group.live'), (v.turnAnswerElements || []).some((el) => el.classList.contains('chat-answer')
+        && (responsePaints.get(el)?.buffer || el.textContent).trim()));
+      for (const el of v.el.querySelectorAll('.is-turn-live')) el.classList.remove('is-turn-live');
       renderTaskCard(v);
       // Finished while you were looking at another session: mark it unread in the sidebar.
       if (S.current !== v.id) (S.unread ||= new Set()).add(v.id);
