@@ -38,14 +38,13 @@ const weakToolsNotes = (projectName, hasBrowser) => `# Tools notes${hasBrowser ?
 - Search only inside the project (${projectName}) with \`grep\`/\`glob\`. No full-drive or AppData searches and no personal browser history unless truly necessary: they need the user's approval. If the user asks about an app that is not in it, say which project is open and name the matching recent or sibling folder to switch to.`;
 
 // A model gets the reduced toolset and the short procedure only when it really is small: a context window
-// of 32k or less, or a local model of at most 8B parameters. Names such as "haiku", "flash" or "mini" say
+// of 32k or less, or at most 8B parameters, wherever it runs (gemma's "e4b" counts as 4B). Names such as "haiku", "flash" or "mini" say
 // nothing about that (Claude Haiku 5.5 has a 1M window), so they no longer count.
 const isCompactOrWeakModel = (model, ctxWin = 200_000) => {
   if (!model) return false;
   if (ctxWin <= 32_768) return true;
-  const local = providers.providerOf(model) === 'ollama' || String(model).startsWith('lmstudio:');
-  const size = String(model).match(/(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
-  return local && Boolean(size) && Number(size[1]) <= 8;
+  const size = String(model).match(/(?:^|[^a-z0-9.])e?(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
+  return Boolean(size) && Number(size[1]) <= 8;
 };
 
 /** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */

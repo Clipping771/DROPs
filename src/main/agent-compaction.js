@@ -65,7 +65,7 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
     sessionId: data.id, turnIndex: data.turns.length - 1, workload: data.bitGuardrails ? 'bit' : 'chat',
     ...(providers.providerOf(opts.model) === 'ollama' ? {} : { effort: 'medium' }),
     deps: session.deps, signal,
-    prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head)}\n</transcript>`,
+    prompt: `Compress this coding session transcript into the handoff document.${stateNote}\n\n<transcript>\n${ctxEngine.transcriptText(head, Math.min(400_000, providers.contextWindow(opts.model, session.settings?.() || {}) * 2))}\n</transcript>`,
     onModel, onUsage: (usage, model) => session.accountSubUsage(usage, model),
   }), signal);
   signal.throwIfAborted();

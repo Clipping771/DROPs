@@ -391,6 +391,31 @@ function retryMalformedToolCall(session, t, err) {
   return true;
 }
 
+/**
+ * The server refused the request as too long. Its message usually names the real limit: remember it, shorten old tool
+ * results to fit, and try again. The next step also summarizes earlier work if it is still over the mark.
+ */
+function recoverContextOverflow(session, t, err) {
+  if (providers.failureKind(err) !== 'context-overflow' || err?.partialStream) return false;
+  const { run } = t, model = t.opts.model, data = session.data;
+  const limit = providers.contextLimitFrom(err.message);
+  if (limit) {
+    providers.learnContextWindow(model, limit);
+    try { session.deps.rememberContextWindow?.(model, limit); } catch { /* it is still known until DROPs closes */ }
+  }
+  const window = limit || providers.contextWindow(model, t.s);
+  if ((run.contextRetries = (run.contextRetries || 0) + 1) > 3) {
+    throw Object.assign(new Error(`This chat no longer fits in the model's context (${window.toLocaleString('en-US')} tokens). Start a new chat, or raise the context size on the model's server.`), { status: 400 });
+  }
+  t.compactAt = t.compactAtFor(model);
+  const asked = Number(String(err.message).match(/(?:request|resulted in|requested|prompt is too long:?)\D{0,12}(\d[\d,]{2,})/i)?.[1]?.replace(/,/g, '')) || Math.max(data.usage.context || 0, window);
+  const saved = ctxEngine.trimToolResults(data.messages, Math.max(0, asked - Math.floor(window * (0.75 - run.contextRetries * 0.1))));
+  data.usage.context = Math.max(0, asked - saved);
+  session.save();
+  session.emit('notice', { transient: true, message: 'This chat is longer than the model can read at once; shortening older results.' });
+  return true;
+}
+
 /** On 429/503/529 switch to another provider's model, or to the local model. */
 function providerFallback(session, t, err) {
   const { run, s } = t;
@@ -444,6 +469,7 @@ async function requestStep(session, t) {
   } catch (err) {
     if (signal.aborted) throw err;
     if (retryMalformedToolCall(session, t, err)) return CONTINUE;
+    if (recoverContextOverflow(session, t, err)) return CONTINUE;
     if (providerFallback(session, t, err)) return CONTINUE;
     throw err;
   }

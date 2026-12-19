@@ -200,6 +200,72 @@ test('a short outage is retried; a quota error is not', { timeout: 30_000 }, asy
   } finally { srv.close(); }
 });
 
+test('a chat too long for the server: DROPs learns the limit from the refusal, shortens old results and answers', { timeout: 60_000 }, async () => {
+  const LIMIT = 32768, model = 'cp_small:gemma4:31b';
+  const sizes = [], refused = [], remembered = [];
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const tokens = Math.ceil(body.length / 4);
+      if (tokens > LIMIT) {
+        refused.push(tokens);
+        res.writeHead(400, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code: 400, message: `request (${tokens} tokens) exceeds the available context size (${LIMIT} tokens), try increasing it`, type: 'exceed_context_size_error' } }));
+      }
+      sizes.push(tokens);
+      const chunk = (delta, finish) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'gemma4:31b', choices: [{ index: 0, delta, finish_reason: finish || null }], ...(finish ? { usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } } : {}) })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`${chunk({ role: 'assistant', content: 'It fits now.' })}${chunk({}, 'stop')}data: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const settings = { customProviders: [{ id: 'cp_small', label: 'Mine', baseURL: `http://127.0.0.1:${srv.address().port}/v1`, models: ['gemma4:31b'] }], lessons: false, evidenceCheck: false, predictEnabled: false, completionAudit: false };
+  const { agent, data } = session();
+  const before = agent.deps.getSettings;
+  agent.deps.getSettings = () => ({ ...before(), ...settings });
+  agent.deps.getProviderKey = () => 'test';
+  agent.deps.rememberContextWindow = (id, limit) => remembered.push([id, limit]);
+  const errors = [];
+  agent.deps.send = (id, type, payload) => { if (type === 'error') errors.push(payload.message); };
+  data.messages = [{ role: 'user', content: [{ type: 'text', text: 'Read the files' }] }];
+  for (let i = 0; i < 6; i++) {
+    data.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${i}`, name: 'read_file', input: { path: `f${i}.js` } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: `file ${i} ${'const value = 1;\n'.repeat(1800)} end ${i}` }] });
+  }
+  data.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'I read them.' }] });
+  data.turns = [{ msgIndex: 0, files: {} }];
+  try {
+    assert.equal(providers.contextWindow(model, settings), 65_536, 'the guess before the server said anything');
+    await agent.send('What did you read?', { ...opts, model });
+    assert.deepEqual(errors, [], 'the user sees no error');
+    assert.equal(refused.length, 1, 'one refusal is enough');
+    assert.ok(sizes.length >= 1 && sizes.every((n) => n <= LIMIT));
+    assert.match(textOf(data.messages.at(-1)), /It fits now\./);
+    assert.deepEqual(remembered, [[model, LIMIT]]);
+    assert.equal(providers.contextWindow(model, settings), LIMIT);
+    assert.equal(providers.contextWindow(model, { ...settings, customProviders: [{ id: 'cp_small', context: 16384 }] }), 16384, 'a smaller size the user set wins');
+    providers.forgetContextWindows((id) => id.startsWith('cp_'));
+    assert.equal(providers.contextWindow(model, { customProviders: [{ id: 'cp_small', context: 131072 }] }), 131072);
+    assert.equal(providers.contextWindow(model, { learnedContext: { [model]: LIMIT } }), LIMIT, 'still known after a restart');
+  } finally { agent.dispose(); srv.closeAllConnections(); srv.close(); providers.forgetContextWindows(() => true); }
+});
+
+test('context limits are read from what servers really say, and small models are small on any server', () => {
+  const limit = providers.contextLimitFrom;
+  assert.equal(limit('400 request (32916 tokens) exceeds the available context size (32768 tokens), try increasing it'), 32768);
+  assert.equal(limit("This model's maximum context length is 128,000 tokens. However, your messages resulted in 130512 tokens."), 128000);
+  assert.equal(limit('prompt is too long: 210000 tokens > 200000 maximum'), 200000);
+  assert.equal(limit('The context window was exceeded'), 0);
+  for (const message of ['400 request (9 tokens) exceeds the available context size (8 tokens)', 'prompt is too long: 210000 tokens > 200000 maximum']) {
+    assert.equal(providers.failureKind(Object.assign(new Error(message), { status: 400 })), 'context-overflow');
+  }
+  const { isCompactOrWeakModel: weak } = require('../src/main/agent-prompt');
+  for (const id of ['cp_x:gemma4:e4b', 'cp_x:qwen3:4b', 'ollama:qwen3:8b', 'groq:llama-3.1-8b-instant']) assert.equal(weak(id), true, id);
+  for (const id of ['cp_x:gemma4:31b', 'openrouter:mistral/mixtral-8x7b', 'claude-haiku-5-5', 'cp_x:glm-4.7-flash:latest']) assert.equal(weak(id), false, id);
+  assert.equal(weak('cp_x:gemma4:31b', 32768), true, 'any model with a small window');
+});
+
 test('steering that misses the final answer runs next, ahead of a queued message, and is never dropped', async () => {
   const { TaskManager } = require('../src/main/tasks');
   const { agent, data } = session();

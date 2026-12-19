@@ -359,7 +359,26 @@ const criticSelectionFor = (workerModel, settings = {}) => {
 
 /** Picks a cross-family critic/QA model for any worker (frontier or budget) when available. */
 const criticModelFor = (workerModel, settings = {}) => criticSelectionFor(workerModel, settings).model || workerModel;
+// The limit a server named when it refused a request as too long. It is the server's real setting (an own Ollama or
+// llama.cpp often runs with far less than the model supports), so it beats every guess below.
+const learnedContext = new Map(); // model id -> tokens
+function contextLimitFrom(message) {
+  const text = String(message || '');
+  const hit = text.match(/context (?:size|length|window|limit)\D{0,24}(\d[\d,]{2,})/i) || text.match(/>\s*(\d[\d,]{2,})\s*(?:tokens\s*)?maximum/i);
+  const limit = hit ? Number(hit[1].replace(/,/g, '')) : 0;
+  return limit >= 1024 && limit <= 10_000_000 ? limit : 0;
+}
+function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, limit); }
+function forgetContextWindows(match) { for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id); }
+/** Tokens the model can take: what the user set for its provider, or a default, but never more than its server allows. */
 const contextWindow = (model, settings = {}) => {
+  const id = String(model || '');
+  const own = (settings?.customProviders || []).find((p) => p?.id && id.startsWith(`${p.id}:`));
+  const window = Number(own?.context) > 0 ? Number(own.context) : defaultContextWindow(model, settings);
+  const learned = learnedContext.get(id) || Number(settings?.learnedContext?.[id]) || 0;
+  return learned ? Math.min(window, learned) : window;
+};
+const defaultContextWindow = (model, settings) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
   const prov = providerOf(model);
@@ -573,7 +592,7 @@ function failureKind(error) {
   if (error?.code === 'ESTREAMSTALL') return error.phase || 'timeout';
   if (transportFailureCode(error) === 'UND_ERR_CONNECT_TIMEOUT') return 'connection';
   if (error?.needsKey || [401, 403].includes(error?.status)) return 'authentication';
-  if (/context.{0,24}(length|limit|window|overflow)|too many tokens/i.test(message)) return 'context-overflow';
+  if (/context.{0,24}(length|limit|window|overflow|size)|too many tokens|prompt is too long/i.test(message)) return 'context-overflow';
   if (error?.status === 429) return 'rate-limit';
   if ([520, 521, 522, 523, 524, 525, 526, 530].includes(error?.status)) return 'gateway-or-tunnel';
   if ([500, 502, 503, 504, 529].includes(error?.status)) return 'overload-or-outage';
@@ -873,4 +892,4 @@ function friendlyError(err, model) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

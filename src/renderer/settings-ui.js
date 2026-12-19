@@ -104,6 +104,7 @@ window.SettingsUI = (() => {
                 <div class="add-prov-row"><label class="muted">Base URL</label><input class="input" id="addCustomUrl" placeholder="https://api.example.com/v1"></div>
                 <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addCustomKey" autocomplete="off" placeholder="Optional"></div>
                 <div class="add-prov-row"><label class="muted">Models</label><input class="input" id="addCustomModels" placeholder="Optional comma-separated IDs (leave blank to auto-fetch /models)"></div>
+                <div class="add-prov-row"><label class="muted" for="addCustomContext">Context size</label><input class="input" id="addCustomContext" inputmode="numeric" placeholder="Automatic"></div>
                 <div class="add-prov-acts"><span class="grow"></span><button type="button" class="btn sm" id="cancelAddCustom">Cancel</button><button type="button" class="btn sm primary" id="confirmAddCustom">Add &amp; Test</button></div>
               </div>
               <div class="prov-status" id="addProvStatus"></div>
@@ -679,6 +680,9 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).value = '';
       $('#addCustomKey', m).placeholder = 'sk-... (optional for local servers)';
       $('#addCustomModels', m).value = '';
+      $('#addCustomContext', m).value = '';
+      $('#addCustomContext', m).closest('.add-prov-row').hidden = false;
+      $('#addCustomContext', m).placeholder = 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Add Provider';
       $('#addProvStatus', m).textContent = '';
       const sel = $('#addProvPreset', m);
@@ -699,6 +703,10 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).value = '';
       $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
       $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
+      $('#addCustomContext', m).closest('.add-prov-row').hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
+      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => Number(n));
+      $('#addCustomContext', m).value = cp.context ? String(cp.context) : '';
+      $('#addCustomContext', m).placeholder = found.length ? `Automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Save Changes';
       $('#addProvStatus', m).textContent = '';
       addPanel.hidden = false;
@@ -743,6 +751,11 @@ window.SettingsUI = (() => {
       const models = $('#addCustomModels', m).value.split(',').map((x) => x.trim()).filter(Boolean);
       const st = $('#addProvStatus', m);
       if (!baseURL) { st.className = 'prov-status err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
+      // "32768", "32,768" and "32k" all work; empty means DROPs finds out by itself.
+      const typed = $('#addCustomContext', m).value.trim().replace(/[,\s]/g, '');
+      const size = typed.match(/^(\d+)(k?)$/i);
+      if (typed && !size) { st.className = 'prov-status err-text'; st.textContent = 'Enter the context size in tokens, for example 32768, or leave it empty.'; return; }
+      const context = size ? Number(size[1]) * (size[2] ? 1024 : 1) : undefined;
       const isEdit = Boolean(editingProvId);
       const id = editingProvId === '__legacy_custom__' ? 'custom' : (editingProvId || `cp_${Date.now().toString(36)}`);
       let patch;
@@ -750,11 +763,11 @@ window.SettingsUI = (() => {
         patch = { customLabel: label, customBaseUrl: baseURL };
         if (apiKey) patch.providerKeys = { custom: apiKey };
       } else if (editingProvId) {
-        const next = (S.settings.customProviders || []).map((x) => (x.id === editingProvId ? { ...x, label, baseURL, models } : x));
+        const next = (S.settings.customProviders || []).map((x) => (x.id === editingProvId ? { ...x, label, baseURL, models, context } : x));
         patch = { customProviders: next };
         if (apiKey) patch.providerKeys = { [editingProvId]: apiKey };
       } else {
-        const next = [...(S.settings.customProviders || []), { id, label, baseURL, models }];
+        const next = [...(S.settings.customProviders || []), { id, label, baseURL, models, ...(context ? { context } : {}) }];
         patch = { customProviders: next };
         if (apiKey) patch.providerKeys = { [id]: apiKey };
       }
