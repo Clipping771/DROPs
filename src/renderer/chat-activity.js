@@ -706,6 +706,9 @@ function onEvent(ev) {
       }
       break;
     }
+    case 'page-pictures':
+      for (const p of ev.pictures || []) rememberScreenshot(v, p.label, p.source, p.comparisonId);
+      break;
     case 'browser-frame': {
       v.browserFrame = ev;
       if (Array.isArray(ev.pages) && ev.pages.length) v.previewPages = ev.pages;

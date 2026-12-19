@@ -741,6 +741,9 @@ async function concludeTurn(session, t) {
     });
   }
   recordModelOutcome(session, t);
+  if (!signal.aborted && !t.runError) {
+    await require('./page-pictures').showPagePictures(session, t).catch(require('./logger').quiet('agent', 'page pictures'));
+  }
   session.turnFailed = !!t.runError;
   session.finish(t.opts);
   const finalFingerprint = signal.aborted ? null : t.fingerprint?.();

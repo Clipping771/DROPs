@@ -3877,3 +3877,36 @@ test('an MCP server that needs a sign-in shows its address and opens the browser
     await as.close();
   }
 });
+
+test('pictures DROPs took of a page change show under the answer, side by side, live and after a reload', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR; // real captures, to look at the result by eye
+  const png = (name) => (dir ? fs.readFileSync(path.join(dir, `${name}.png`)).toString('base64') : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+  const pictures = ['Before', 'After'].map((phase) => ({ label: `${phase} — Home`, comparisonId: 'drops-page', type: 'image', source: { type: 'base64', media_type: 'image/png', data: png(phase) } }));
+  const shown = await win.evaluate(async (pics) => {
+    if (!S.project) await openScratchProject(); // without one, a new session waits for a folder picker
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    const look = () => ({ pairs: v.el.querySelectorAll('.chat-screenshot-gallery.is-comparison').length,
+      captions: [...v.el.querySelectorAll('.chat-screenshot-gallery figcaption')].map((x) => x.textContent) });
+    v.data.messages.push({ role: 'user', content: 'make the Buy button green' });
+    v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    ev('turn-start', { turnIndex: 0, title: 'Pictures' });
+    ev('status', { busy: true });
+    ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'The Buy button is green now.' }); ev('block-stop', { index: 0 });
+    ev('page-pictures', { pictures: pics });
+    ev('done', { title: 'Pictures', usage: v.data.usage });
+    ev('status', { busy: false });
+    const live = look();
+    v.data.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'e1', name: 'edit_file', input: { path: 'style.css' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e1', content: 'ok' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'The Buy button is green now.' }] });
+    v.data.toolMeta = { e1: { status: 'done', pictures: pics } };
+    renderHistory(v);
+    return { live, reloaded: look() };
+  }, pictures);
+  const pair = { pairs: 1, captions: ['Before — Home', 'After — Home'] };
+  assert.deepEqual(shown, { live: pair, reloaded: pair });
+  if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
+});

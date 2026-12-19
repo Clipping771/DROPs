@@ -636,6 +636,7 @@ const SETTABLE_KEYS = new Set([
   'parallelPlanning',
   'uiCheck',
   'designReview',
+  'pagePictures',
   'crossFileGuard',
   'specPlan',
   'autoFallback',
@@ -702,7 +703,7 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       ...rest
     } = patch || {};
     if (!internal) for (const key of TRUST_MAP_KEYS) delete rest[key];
-    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'designReview', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
+    const EXTRA_BOOL_KEYS = new Set(['completionAudit', 'crossModelGate', 'parallelPlanning', 'uiCheck', 'designReview', 'pagePictures', 'crossFileGuard', 'specPlan', 'autoFallback', 'autoEscalation']);
     for (const [k, v] of Object.entries(rest)) {
       const allowed = SETTABLE_KEYS.has(k) || (internal && INTERNAL_ONLY_KEYS.has(k));
       if (!allowed) {
@@ -1038,8 +1039,8 @@ function packMeta(meta) {
   if (!meta || typeof meta !== 'object') return meta;
   const out = {};
   for (const [id, m] of Object.entries(meta)) {
-    out[id] = m && (m.screenshot || (typeof m.output === 'string' && m.output.length >= BIG)) ? {
-      ...m, output: blobRef(m.output), ...(m.screenshot ? { screenshot: packBlock(m.screenshot) } : {}),
+    out[id] = m && (m.screenshot || m.pictures || (typeof m.output === 'string' && m.output.length >= BIG)) ? {
+      ...m, output: blobRef(m.output), ...(m.screenshot ? { screenshot: packBlock(m.screenshot) } : {}), ...(m.pictures ? { pictures: m.pictures.map(packBlock) } : {}),
     } : m;
   }
   return out;
@@ -1049,6 +1050,7 @@ function unpackMeta(meta) {
     if (!m) continue;
     if (isRef(m.output)) m.output = fromRef(m.output);
     if (m.screenshot) unpackBlock(m.screenshot);
+    m.pictures?.forEach(unpackBlock);
   }
 }
 

@@ -24,6 +24,7 @@ function keepNamedScreenshot(input, meta, images, run) {
   run.namedScreenshots = (run.namedScreenshots || 0) + 1;
   const comparisonId = String(input?.comparison_id || '').trim().slice(0, 80);
   meta.screenshot = { ...image, label, comparisonId };
+  (run.screenshotLabels ||= []).push({ label, comparisonId });
   return label;
 }
 
@@ -254,7 +255,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
       run.editedFiles.add(k);
       // In a plain static site the page's behaviour lives in its .js files (a game's chess.js), so changing them
       // changes the UI too and the page must be looked at, not only syntax-checked.
-      if (guards.isUiFile(k) || (/\.m?js$/i.test(k) && session.isStaticSite?.())) run.uiDirty = true;
+      if (guards.isUiFile(k) || (/\.m?js$/i.test(k) && session.isStaticSite?.())) { run.uiDirty = true; run.pageLook = null; }
     }
   }
   if (run.cross) run.cross.gen++;

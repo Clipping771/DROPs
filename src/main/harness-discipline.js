@@ -149,8 +149,12 @@ const MIME = {
   '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
 };
 
-/** Serves `root` read-only on 127.0.0.1 (a random port). Never serves dotfiles or anything outside root. */
-function serveStatic(root) {
+/**
+ * Serves `root` read-only on 127.0.0.1 (a random port). Never serves dotfiles or anything outside root.
+ * @param {string} root
+ * @param {Map<string, string | null>} [overrides] lower-case project path -> other text to serve for it (null: the file is not there)
+ */
+function serveStatic(root, overrides = undefined) {
   const base = path.resolve(root);
   const server = http.createServer((req, res) => {
     let rel;
@@ -159,8 +163,11 @@ function serveStatic(root) {
     const abs = path.resolve(base, '.' + rel);
     const inside = abs === base || abs.startsWith(base + path.sep);
     if (!inside || rel.split('/').some((part) => part.startsWith('.') && part !== '.')) { res.writeHead(404).end(); return; }
-    fs.readFile(abs, (err, data) => {
-      if (err) { res.writeHead(404).end(); return; }
+    const instead = overrides?.get(path.relative(base, abs).replace(/\\/g, '/').toLowerCase());
+    if (instead === null) { res.writeHead(404).end(); return; }
+    fs.readFile(abs, (err, saved) => {
+      const data = instead ?? saved;
+      if (err && instead === undefined) { res.writeHead(404).end(); return; }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(data);
     });
@@ -516,4 +523,4 @@ function designReviewMessage(reviewer, defects) {
     + '\nFix each one that is real, worst first, then look at the page again. If one is wrong, say why in one line.';
 }
 
-module.exports = { noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
