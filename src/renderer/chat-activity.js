@@ -822,6 +822,8 @@ function onEvent(ev) {
         if (ev.activity === 'Response' || !v.lastModelRequest) v.lastModelRequest = ev;
       } else {
         v.activeModelRequests.set(ev.id, ev);
+        // The retry is under way: the line no longer says it will start in two seconds.
+        if (ev.phase === 'requesting' && v.busy && /Trying again in/.test(v.workLabel || '')) setWorking(v, true, 'Thinking');
       }
       if (cur) Panels.renderStatus();
       break;

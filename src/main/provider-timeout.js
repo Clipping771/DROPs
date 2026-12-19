@@ -2,6 +2,9 @@
 
 const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 60_000;
 const DEFAULT_STREAM_STALL_MS = 45_000;
+// A server that answered and is silent is usually a model thinking without showing it: a small free model was
+// measured at 167 s before its first word. Only a server that never answers is given up on early.
+const QUIET_THINKING_MS = 300_000;
 const TIMEOUT_FIELDS = ['connectionTimeoutMs', 'responseHeaderTimeoutMs', 'firstTokenTimeoutMs', 'streamStallMs', 'requestTimeoutMs'];
 const REASONING = /(?:muse-glimmer|deepseek-r1|gpt-oss|reasoning|thinking|(?:^|:)o[134](?:-|$))/i;
 
@@ -57,6 +60,12 @@ function timeoutPolicy({ provider, model, baseURL = '', settings = /** @type {an
     ...pickTimeouts(overrides),
   };
   if (remoteInference) timeouts.responseHeaderTimeoutMs ??= timeouts.firstTokenTimeoutMs;
+  // Gemini and Claude show their thinking as it happens. A limit the user set is kept as it is.
+  const userLimit = [settings, settings.providerTimeouts?.providers?.[provider], settings.providerTimeouts?.models?.[model], overrides]
+    .some((values) => pickTimeouts(values).firstTokenTimeoutMs);
+  if (!userLimit && provider !== 'gemini' && provider !== 'anthropic') {
+    return { ...timeouts, quietThinkingMs: Math.max(QUIET_THINKING_MS, timeouts.firstTokenTimeoutMs) };
+  }
   return timeouts;
 }
 
@@ -88,9 +97,10 @@ function validateTimeoutOverrides(value) {
 }
 
 /**
- * First-token time runs from dispatch. An optional header deadline runs alongside it.
+ * First-token time runs from dispatch. An optional header deadline runs alongside it. With quietThinkingMs, the
+ * server's answer (its headers) moves the first-token limit to that time, also counted from dispatch.
  * idle starts only with model output. Transport events never extend either budget.
- * @param {TimeoutValues & {signal?: AbortSignal, onHeaders?: () => void, observe?: (metrics: any) => void}} [opts]
+ * @param {TimeoutValues & {quietThinkingMs?: number, signal?: AbortSignal, onHeaders?: () => void, observe?: (metrics: any) => void}} [opts]
  */
 function createStreamWatchdog(opts = {}) {
   const first = Math.max(50, opts.firstTokenTimeoutMs || DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
@@ -110,11 +120,11 @@ function createStreamWatchdog(opts = {}) {
     opts.signal?.removeEventListener('abort', cancel);
   };
   const cancel = () => { cleanup(); ac.abort(opts.signal?.reason); };
-  const arm = (name, ms, deadline) => {
+  const arm = (name, ms, deadline, limit = ms) => {
     disarm(name);
     if (!ms || ac.signal.aborted) return;
     timers.set(name, setTimeout(() => {
-      failure = { phase: deadline, ms };
+      failure = { phase: deadline, ms: limit };
       cleanup();
       ac.abort();
     }, ms));
@@ -129,6 +139,10 @@ function createStreamWatchdog(opts = {}) {
     disarm('headers');
     if (headersMs !== undefined) return;
     headersMs = performance.now() - started;
+    if (phase === 'first-token' && opts.quietThinkingMs > first) {
+      budget = opts.quietThinkingMs;
+      arm('progress', Math.max(1, budget - headersMs), phase, budget);
+    }
     opts.onHeaders?.();
   };
   const onChunk = () => {
@@ -166,7 +180,7 @@ function createStreamWatchdog(opts = {}) {
       const { phase: stage, ms } = failure || { phase, ms: budget };
       const sec = Math.max(1, Math.round(ms / 1000));
       return Object.assign(new Error(`${model ? 'Provider ' + model : 'Provider'} timed out (${stage} after ${sec}s).`), {
-        status: 408, code: 'ESTREAMSTALL', stalled: true, phase: stage, partialStream: false,
+        status: 408, code: 'ESTREAMSTALL', stalled: true, phase: stage, partialStream: false, noReply: headersMs === undefined,
       });
     },
     cleanup,

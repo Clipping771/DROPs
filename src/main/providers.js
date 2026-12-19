@@ -715,7 +715,12 @@ async function callWithRetry(opts) {
       const ra = retryAfterMs(e);
       const jittered = explicitDelays ? baseWait : Math.round(baseWait * (0.75 + Math.random() * 0.5));
       const rawWait = ra != null ? Math.max(ra, explicitDelays ? baseWait : 0) : jittered;
-      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || remainingBudget <= 0 || rawWait > remainingBudget || !isTransientError(e)) {
+      // Waiting for a server that never answered uses up the whole retry budget by itself. It still gets one more try,
+      // unless another model is ready to take over or the caller set its own limits.
+      const tryOnceMore = attempt === 0 && e?.noReply && elapsed < 100_000 && !explicitDelays && !opts.hasFallback
+        && opts.maxRetryBudgetMs == null && st.retryBudgetMs == null;
+      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || !isTransientError(e)
+        || (!tryOnceMore && (remainingBudget <= 0 || rawWait > remainingBudget))) {
         throw e;
       }
       const wait = rawWait;
@@ -784,7 +789,7 @@ async function callWithFallback(opts) {
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i], last = i === chain.length - 1;
     try {
-      const res = await callWithRetry({ ...opts, model, retryStartedAt });
+      const res = await callWithRetry({ ...opts, model, retryStartedAt, hasFallback: true });
       if (!res.model) res.model = model;
       return res;
     } catch (e) {

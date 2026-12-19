@@ -1036,7 +1036,10 @@ async function prepare(ctx, name, input) {
 
     case 'todo_write': {
       // Chat follow-ups are tracked alongside either plain todos or a dependency graph.
-      const ready = require('./agent-evidence').plannedTodos(input.todos.filter((task) => !String(task.id || '').startsWith('follow-up-')));
+      const evidence = require('./agent-evidence');
+      const planned = input.todos.filter((task) => !String(task.id || '').startsWith('follow-up-'));
+      evidence.repairTaskIds(planned);
+      const ready = evidence.plannedTodos(planned);
       return {
         kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
           const assigned = ctx.onTodos(input.todos, ready);
