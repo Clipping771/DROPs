@@ -688,6 +688,18 @@ test('steps and remarks fold into one line when a turn ends, the same after a re
   await win.evaluate(() => renderHistory(currentView()));
   await win.waitForFunction(() => document.querySelector('.thread:not([hidden]) .keep-notes .steps-bad')?.textContent === '1 failed');
   await check();
+  // A remark that says something stays in the chat after the turn; its steps still fold.
+  await win.evaluate(() => { window.foldTurn('One more', 'The date was read in the wrong timezone. Fixing that now.', 'The date is right now.', false); window.foldEnd(); });
+  const news = remark('The date was read in the wrong timezone. Fixing that now.');
+  for (const reopened of [false, true]) {
+    if (reopened) await win.evaluate(() => renderHistory(currentView()));
+    await thread.locator('.step-group.has-talk').waitFor();
+    await news.waitFor({ state: 'visible' });
+    assert.equal(await thread.locator('.has-talk .tool:visible').count(), 0);
+    assert.equal(await remark('I will look first.').isVisible(), false);
+  }
+  assert.deepEqual(await win.evaluate(() => ['Let me check the config.', 'Now I\u2019ll update the tests.', 'Reading app.js', 'Tests pass.', 'I will not touch the logo. It is fine as it is.', 'Ekta bhul pelam, ekhon thik korchi.'].map(isRoutineRemark)),
+    [true, true, true, false, false, false]);
   const line = thread.locator('.steps-head:visible').first();
   await line.click();
   await remark('I will look first.').waitFor({ state: 'visible' });
