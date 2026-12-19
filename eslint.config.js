@@ -23,7 +23,7 @@ const rendererGlobals = (() => {
 })();
 
 module.exports = [
-  { ignores: ['node_modules/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/renderer.bundle.js'] },
+  { ignores: ['node_modules/**', '.claude/worktrees/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/renderer.bundle.js'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],
