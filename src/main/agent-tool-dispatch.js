@@ -433,7 +433,7 @@ const TOOL_HANDLERS = Object.assign(Object.create(null), {
   find_breaking_change: (s, { u, meta, ctx }) => s.runFindBreak(u, meta, ctx),
   app: (s, { u, meta, ctx, run }) => s.runApp(u, meta, ctx, run),
   computer: (s, { u, meta, ctx, run }) => s.runComputer(u, meta, ctx, run),
-  skill: (s, { u, meta }) => s.runSkill(u, meta),
+  skill: (s, { u, meta, opts, ctx }) => (u.input.find || u.input.install ? s.runFindSkill(u, meta, opts, ctx.signal) : s.runSkill(u, meta, opts?.model)),
   schedule: (s, { u, meta, opts }) => s.runSchedule(u, meta, opts),
   audit,
   ship_check: shipCheck,

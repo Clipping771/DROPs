@@ -103,8 +103,17 @@ const COMPUTER_DEF = {
 
 const SKILL_DEF = {
   name: 'skill',
-  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}.',
-  input_schema: { type: 'object', properties: { name: { type: 'string' }, file: { type: 'string', description: 'A file inside the skill folder, e.g. "template.md"' } }, required: ['name'] },
+  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}. A long one comes in parts: ask for the next with {name, part: 2}.',
+  input_schema: { type: 'object', properties: { name: { type: 'string' }, file: { type: 'string', description: 'A file inside the skill folder, e.g. "template.md"' }, part: { type: 'integer', description: 'Next part of a long skill or file' } }, required: ['name'] },
+};
+
+/** `skill` where skills may also come from the web (session.skillSearchOn). One tool, so the default set stays small. */
+const SKILL_WEB_DEF = {
+  ...SKILL_DEF,
+  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id from that list"} adds one after the user agrees and returns its instructions. Never put project names, code or private data in find.`,
+  input_schema: { type: 'object', properties: { ...SKILL_DEF.input_schema.properties,
+    find: { type: 'string', description: 'General words, e.g. "three.js animation"' },
+    install: { type: 'string', description: 'An id from the results, "owner/repo/skill", or a GitHub link' } } },
 };
 
 const SCHEDULE_DEF = {
@@ -342,7 +351,7 @@ const RECORD_DECISION_DEF = {
   },
 };
 
-const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
+const ALL = [TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
+module.exports = { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };

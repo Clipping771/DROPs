@@ -641,7 +641,7 @@ function showPermission(v, ev) {
   const btns = h('div', 'btns');
   const allow = h('button', 'btn primary sm', copy.allow || 'Allow');
   const alwaysPrefix = (!ev.dangerous && ev.kind === 'shell' && ev.commandPrefix) ? h('button', 'btn sm', 'Allow this command next time') : null;
-  const always = h('button', 'btn sm', ev.kind === 'edit' ? 'Allow all edits' : ev.kind === 'mcp' ? 'Always allow this server' : ev.kind === 'fetch' ? 'Always allow this site' : ev.kind === 'search' ? 'Always allow web search' : 'Allow all commands');
+  const always = h('button', 'btn sm', ev.kind === 'edit' ? 'Allow all edits' : ev.kind === 'mcp' ? 'Always allow this server' : ev.kind === 'fetch' ? 'Always allow this site' : ev.kind === 'search' ? 'Always allow web search' : ev.kind === 'skill' ? 'Always allow this publisher' : 'Allow all commands');
   const fb = h('input'); fb.placeholder = 'Or tell DROPs what to do instead…';
   const deny = h('button', 'btn sm', copy.deny || 'Deny');
   const instruct = h('button', 'btn sm', 'Tell DROPs instead');

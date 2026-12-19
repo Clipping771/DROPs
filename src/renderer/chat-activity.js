@@ -38,7 +38,7 @@ function stepsPhrase(cards, thought) {
   if (by.computer) parts.push(by.computer.length === 1 ? 'used the desktop' : `used the desktop ${by.computer.length} times`);
   if (by.verify) parts.push('verified requirements');
   if (by.audit) parts.push('audited the code');
-  if (by.skill) parts.push('loaded a skill');
+  if (by.skill) parts.push(by.skill.length === 1 ? 'used a skill' : 'used skills');
   if (by.schedule) parts.push('updated a schedule');
   if (by.mcp) parts.push(plural(by.mcp.length, 'called an MCP tool', 'MCP tools').replace(/^(\d+)/, 'called $1'));
   if (by.ask) parts.push('asked you a question');

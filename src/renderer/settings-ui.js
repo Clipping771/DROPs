@@ -177,6 +177,10 @@ window.SettingsUI = (() => {
             ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
             ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
           </div>
+          <div class="set-card"><div class="set-sub">Skills</div>
+            ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
+            ${setItem('Added from the web', 'Available in every project.', '<div id="skillList" class="mcp-list"></div>', 'stack')}
+          </div>
           <div class="set-card"><div class="set-sub">Custom slash commands</div>
             ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
           </div>
@@ -347,6 +351,21 @@ window.SettingsUI = (() => {
       } finally { pollHeal.disabled = !S.project; }
     };
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
+    const paintSkills = async () => {
+      const box = $('#skillList', m); if (!box) return;
+      const list = await api.skillsInstalled().catch(() => []);
+      box.replaceChildren(...(list.length ? list.map((k) => {
+        const row = h('div', 'mcp-row');
+        const remove = h('button', 'btn ghost sm', 'Remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `Remove the skill ${k.name}`);
+        remove.onclick = async () => { remove.disabled = true; await api.skillsRemove(k.name); paintSkills(); };
+        row.title = k.description;
+        row.append(h('b', '', k.name), h('span', 'muted', k.source), remove);
+        return row;
+      }) : [h('span', 'muted', 'None yet.')]));
+    };
+    paintSkills();
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
@@ -413,7 +432,7 @@ window.SettingsUI = (() => {
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
       verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
-      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
+      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
     const toggleAutonomous = T.autonomous.onclick;
@@ -933,7 +952,7 @@ window.SettingsUI = (() => {
         healOtelUrl: $('#setHealOtel', m).value.trim(),
         milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
-        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'),
+        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,

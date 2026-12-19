@@ -47,6 +47,9 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
   } else if (kind === 'mcp') {
     title = say('Use a connected service?', 'সংযুক্ত সেবাটি ব্যবহার করতে দেবেন?');
     description = say('DROPs wants to use the connected service and action listed below.', 'DROPs নিচে দেখানো সংযুক্ত সেবা দিয়ে একটি কাজ করতে চায়।');
+  } else if (kind === 'skill') {
+    title = say('Add this skill from the web?', 'ওয়েব থেকে এই দক্ষতাটি যোগ করবেন?');
+    description = say('A skill is written advice by someone else. DROPs will follow it in this and later chats. Commands still need your approval.', 'এটি অন্য কারও লেখা নির্দেশনা। DROPs এই চ্যাটে ও পরেও এটি মেনে চলবে। কমান্ড চালাতে আগের মতোই আপনার অনুমতি লাগবে।');
   } else if (kind === 'schedule') {
     title = action === 'delete' ? say('Remove this scheduled task?', 'নির্ধারিত কাজটি সরাতে দেবেন?') : say('Schedule this task?', 'কাজটির সময় নির্ধারণ করতে দেবেন?');
     description = action === 'delete' ? say('This task will stop running on its schedule.', 'কাজটি আর নির্ধারিত সময়ে চলবে না।') : say('DROPs wants to set up this task to run automatically later.', 'DROPs কাজটি পরে নিজে থেকে চালানোর জন্য সময় নির্ধারণ করতে চায়।');
@@ -56,7 +59,8 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
   }
 
   let caution = '';
-  if (dangerous) {
+  if (dangerous && kind === 'skill') caution = say('Something in this skill looks unsafe. Read the warning below.', 'এই দক্ষতায় অনিরাপদ কিছু আছে বলে মনে হচ্ছে। নিচের সতর্কতাটি পড়ুন।');
+  else if (dangerous) {
     caution = /outside the project folder/i.test(reason || '')
       ? say('This can change files outside the open project.', 'এতে খোলা প্রজেক্টের বাইরের ফাইলও বদলে যেতে পারে।')
       : say('This action can make changes that are hard to undo.', 'এই কাজটি করলে এমন পরিবর্তন হতে পারে যা ফেরানো কঠিন।');

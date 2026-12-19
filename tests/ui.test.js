@@ -518,6 +518,23 @@ test('a web tool and its final answer can share a model response without hiding 
   await narration.waitFor({ state: 'hidden' }); // the turn is over: the remark is folded above the answer
 });
 
+test('skills added from the web are listed in Settings and can be removed', async () => {
+  const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: three-scroll\ndescription: Scroll driven 3D pages\n---\nUse one timeline.');
+  fs.writeFileSync(path.join(dir, '.source.json'), '{"source":"maker/skills"}');
+  try {
+    await win.evaluate(() => Panels.openSettings('tools'));
+    assert.equal(await win.locator('#setSkillSearch').getAttribute('aria-checked'), 'true');
+    const row = win.locator('#skillList .mcp-row');
+    await row.getByText('maker/skills').waitFor();
+    await row.scrollIntoViewIfNeeded();
+    await win.getByRole('button', { name: 'Remove the skill three-scroll' }).click();
+    await win.locator('#skillList').getByText('None yet.').waitFor();
+    assert.equal(fs.existsSync(dir), false);
+  } finally { await win.keyboard.press('Escape'); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a custom provider has a Context size that can be typed, rejected and left automatic', async () => {
   await win.evaluate(async () => {
     S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_ctx', label: 'My server', baseURL: 'http://127.0.0.1:9/v1', models: ['gemma4:26b'] }] });
