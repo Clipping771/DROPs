@@ -1144,7 +1144,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       assert.ok(layout.gap >= 0 && layout.gap <= 8, JSON.stringify(layout));
     }
     assert.ok(Math.abs(composerAlignment[0].inset - composerAlignment[1].inset) < 1);
-    const signatureDrop = win.locator('.thread:not([hidden]) .working .ring-flow');
+    const signatureDrop = win.locator('.thread:not([hidden]) .working .water-drop');
     await signatureDrop.waitFor();
     await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor({ state: 'hidden' });
     assert.deepEqual(await signatureDrop.evaluate((el) => {
@@ -1153,13 +1153,14 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       try {
         return ['dark', 'light'].map((theme) => {
           root.dataset.theme = theme;
-          const styles = ['.rf-neck', '.rf-a', '.rf-ring > i'].map((q) => getComputedStyle(el.querySelector(q)));
-          return [styles[0].backgroundColor, ...styles.map((s) => s.animationName)];
+          const body = getComputedStyle(el.querySelector('.drop-body'));
+          const ripple = getComputedStyle(el.querySelector('.drop-ripple'));
+          return [body.fill, ripple.stroke, body.animationName, ripple.animationName];
         });
       } finally { root.dataset.theme = original; }
     }), [
-      ['rgb(245, 245, 247)', 'rf-neck', 'rf-a', 'rf-fill'],
-      ['rgb(29, 29, 31)', 'rf-neck', 'rf-a', 'rf-fill'],
+      ['rgb(245, 245, 247)', 'rgb(245, 245, 247)', 'dropFall', 'dropRipple'],
+      ['rgb(29, 29, 31)', 'rgb(29, 29, 31)', 'dropFall', 'dropRipple'],
     ]);
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
@@ -1292,7 +1293,7 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     assert.equal(await taskCard.locator('.tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
     const activeRow = taskCard.locator('.tci-row.in_progress');
     assert.equal(await activeRow.textContent(), 'Explain it');
-    assert.equal(await activeRow.locator('.tri-orbit .spin-group').evaluate((el) => getComputedStyle(el).animationName), 'tri-spin');
+    assert.equal(await activeRow.locator('.ring-flow .rf-neck').first().evaluate((el) => getComputedStyle(el).animationName), 'rf-neck');
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -1944,7 +1945,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
-    await followUp.locator('.tri-orbit').waitFor();
+    await followUp.locator('.ring-flow').waitFor();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
@@ -3909,4 +3910,29 @@ test('pictures DROPs took of a page change show under the answer, side by side, 
   const pair = { pairs: 1, captions: ['Before — Home', 'After — Home'] };
   assert.deepEqual(shown, { live: pair, reloaded: pair });
   if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
+});
+
+test('while a plan runs, its current step shows the rings and the working line keeps the drop', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
+  const shown = await win.evaluate(async () => {
+    if (!S.project) await openScratchProject(); // without one, a new session waits for a folder picker
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    v.data.messages.push({ role: 'user', content: 'build the shop page' });
+    v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    ev('turn-start', { turnIndex: 0, title: 'Plan' });
+    ev('status', { busy: true });
+    ev('todos', { todos: [{ id: 'a', content: 'Read the current page', status: 'completed' }, { id: 'b', content: 'Build the product list', status: 'in_progress' }, { id: 'c', content: 'Check it on a phone', status: 'pending' }] });
+    const row = v.el.querySelector('.tci-row.in_progress');
+    const left = (el) => Math.round(el.getBoundingClientRect().left);
+    const ring = row.querySelector('.ring-flow').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
+    return { rings: v.el.querySelectorAll('.ring-flow').length, drop: !!v.working.querySelector('.water-drop'), ringOnLine: !!v.working.querySelector('.ring-flow'),
+      offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
+      textLefts: new Set([...v.el.querySelectorAll('.tci-t')].map(left)).size };
+  });
+  if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') }); }
+  await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
+  assert.deepEqual(shown, { rings: 1, drop: true, ringOnLine: false, offCentre: [0, 0], textLefts: 1 });
 });
