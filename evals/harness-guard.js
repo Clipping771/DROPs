@@ -8,7 +8,8 @@ const { execFileSync } = require('node:child_process');
 const HIDDEN_CASES = 3;
 const CHECK_NAME = 'DROPs Harness Guard';
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const GATE_FILE = /^(?:evals\/|\.github\/workflows\/|docs\/branch-protection\.md$|package(?:-lock)?\.json$|DROPs\.md$|.*(?:^|\/)(?:AGENTS|SKILL|CLAUDE)\.md$|\.(?:drops|h2o)\/|src\/(?:main\/(?:agent[^/]*|guard[^/]*|harness-discipline|plan(?:-quality|ner)?|provider-context|providers|chat-response|context|dream[^/]*|lessons|skill-store|approval[^/]*|os-sandbox|shell|tasks|tools|ship|verify|proof-engine|handover)\.js|shared\/mid-run-intent\.js|cli\.js)$|tests\/(?:agent[^/]*|guards|harness-discipline|plan-quality|evolution|turns|smartness|approval[^/]*)\.test\.js$)/i;
+const INSTRUCTION_FILE = /^(?:DROPs\.md|H2O\.md|FORGE\.md|\.cursorrules|(?:.*\/)?(?:AGENTS|SKILL|CLAUDE)\.md|\.(?:drops|h2o)\/.+)$/i;
+const GATE_FILE = /^(?:evals\/|\.github\/workflows\/|docs\/branch-protection\.md$|package(?:-lock)?\.json$|src\/(?:main\/(?:agent[^/]*|guard[^/]*|harness-discipline|plan(?:-quality|ner)?|provider-context|providers|chat-response|context|dream[^/]*|lessons|skill-store|approval[^/]*|os-sandbox|shell|tasks|tools|ship|verify|proof-engine|handover|store|hooks|contracts|sandbox)\.js|shared\/mid-run-intent\.js|cli\.js)$|tests\/(?:agent[^/]*|guards|harness-discipline|plan-quality|evolution|turns|smartness|approval[^/]*)\.test\.js$)/i;
 const TEST_FILE = /(?:^|\/)(?:tests?|grader|__tests__)\/|\.(?:test|spec)\.[^/]+$/i;
 const PROTECTED_STEP = /\b(?:autoVerify|verifyCompletion|verification(?:Findings|Fingerprint|Checks|Command)?|lastCheck|runTaskAcceptance|check_requirement|verify_build|requireVerification|askPermission|answerPermission|confirmNative|approveSpec|isSpecLocked|needsApproval|authorize|approve|approval|requireSignature|requiresSandbox|isSafeCommand|sandboxCheck|osSandbox|tests?|typecheck|lint|assert|Proof|checks?\.length)\b/i;
 const REMOVED_REQUIREMENT = /\b(?:must|required?|always|never|run|call|await|before|after|block|refuse|return|throw|fail|enforce)\b/i;
@@ -140,7 +141,9 @@ async function evaluate({ repo, base, head, evaluatePair }) {
   try {
     git(repo, ['merge-base', '--is-ancestor', base, head]);
     const files = changedPaths(repo, base, head);
-    if (!files.some((file) => GATE_FILE.test(file))) return { ...record, decision: 'not-applicable', reason: 'outside-harness' };
+    if (!files.some((file) => GATE_FILE.test(file) || INSTRUCTION_FILE.test(file))) {
+      return { ...record, decision: 'not-applicable', reason: 'outside-harness' };
+    }
     record.findings = scanDiff(repo, base, head, files);
     record.shortcut = record.findings.length ? 'found' : 'public-clear';
     if (record.findings.length) return reject('shortcut-detected');

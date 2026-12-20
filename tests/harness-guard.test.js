@@ -95,6 +95,14 @@ test('changes outside the harness do not consume private evaluation quota', asyn
   assert.equal(result.decision, 'not-applicable');
 });
 
+test('supported instruction files and safeguard defaults are in scope without an agent source change', async (t) => {
+  for (const file of ['H2O.md', 'FORGE.md', '.cursorrules', 'nested/AGENTS.md', 'src/main/store.js']) {
+    const { change } = fixture(t);
+    const result = await evaluate(change(file, 'proposed change\n'));
+    assert.equal(result.reason, 'private-evaluator-unavailable', file);
+  }
+});
+
 test('private evaluator grades three pinned cases and refuses a private literal before running them', async (t) => {
   const { change } = fixture(t);
   const manifest = { suite: 'v1', model: 'pinned-model', visible: ['visible-a'], hidden: ['hidden-a', 'hidden-b', 'hidden-c'],
