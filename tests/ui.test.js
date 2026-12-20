@@ -600,6 +600,8 @@ test('the result card shows each state live and after reopening, with one place 
       ['stop it', '', { state: 'stopped', files: 1, checks: [], open: [] }],
       ['light it', 'Fixing that.', { state: 'unfinished', files: 4, checks: [{ text: 'npx tsc --noEmit', ok: true, old: true }], open: [], looked: true, error: true, left: { done: 1, total: 5, next: 'Fix the lighting' } }],
       ['what is 2+2?', 'Four.', null],
+      ['pipe it', 'Looking into it.', { state: 'unfinished', files: 9, error: true, left: { done: 3, total: 6, next: 'Fix sim scripts' }, open: [], moreChecks: 2,
+        checks: ['sim-ai.mjs', 'exp-pipe.mjs', 'Tests', 'Quick script', 'Lint', 'Build'].map((name) => ({ text: `$e0=$error.Count; node ${name} 2>&1`, name, ok: true, old: true, ...(name === 'Tests' ? { tests: 12 } : {}) })) }],
     ];
     await newSession();
     const v = currentView();
@@ -629,6 +631,9 @@ test('the result card shows each state live and after reopening, with one place 
     v.data = data; renderHistory(v);
     await new Promise((r) => setTimeout(r, 200));
     out.saved = read(v);
+    const folded = [...v.el.querySelectorAll('.result-card')].at(-1);
+    folded.querySelector('.rc-reqs-toggle').click();
+    out.opened = folded.querySelector('.rc-reqs').innerText.replace(/\s*\n\s*/g, ' | ');
     out.savedNotes = v.el.innerText.split('never opened in a browser').length - 1;
     out.wide = [...v.el.querySelectorAll('.result-card')].some((c) => c.scrollWidth > c.clientWidth);
     return out;
@@ -637,7 +642,9 @@ test('the result card shows each state live and after reopening, with one place 
   assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
   assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
   assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
-  assert.equal(shown.saved.length, 6, 'a plain answer gets no card');
+  assert.equal(shown.saved.length, 7, 'a plain answer gets no card');
+  assert.match(shown.saved[6], /^Not finished \| 9 files changed \| An error ended the work early\. Still to do: Fix sim scripts, and 2 more steps \| 8 checks passed, but not run again after the last change$/, 'one line, no commands');
+  assert.match(shown.opened, /^sim-ai\.mjs \| passed \| exp-pipe\.mjs \| passed \| Tests \| 12 passed \| .*and 2 more in Activity$/);
   assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
   assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
   assert.match(shown.saved[3], /^Not finished/);

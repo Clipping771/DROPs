@@ -8999,6 +8999,8 @@ button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); ou
 .rc-reqs { list-style: none; margin: 0; padding: 0 0 0 24px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .rc-reqs[hidden] { display: none; }
 .rc-req { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.rc-req .rc-check { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-req .rc-note { flex: none; color: var(--dim); }
 .rc-req > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .rc-req.is-failed > svg { color: var(--err); }
 .rc-action { align-self: flex-start; margin: 4px 0 0 24px; }

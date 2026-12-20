@@ -1,7 +1,7 @@
 // The result card's facts: the state comes from what ran and what changed, never from the model's words.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { turnResult, passedTests, notePoints } = require('../src/main/turn-result');
+const { turnResult, checkName, passedTests, notePoints } = require('../src/main/turn-result');
 
 const turn = { at: 1000, files: { 'a.js': {} } };
 const run = (o = {}) => ({ edited: true, verifiedAfterEdit: true, diagErrors: new Map(), ...o });
@@ -10,7 +10,7 @@ const fail = { display: 'npm run build', failure: 'error TS1', checkedAt: 2000, 
 const state = (o) => turnResult({ turn, run: run(), checks: [], ...o })?.state;
 
 test('verified needs a check that passed in this turn, after the last change, with nothing left open', () => {
-  assert.deepEqual(turnResult({ turn, run: run(), checks: [pass] }), { state: 'verified', files: 1, checks: [{ text: 'npm run test', ok: true, toolId: 't1', tests: 12 }], open: [] });
+  assert.deepEqual(turnResult({ turn, run: run(), checks: [pass] }), { state: 'verified', files: 1, checks: [{ text: 'npm run test', name: 'Tests', ok: true, toolId: 't1', tests: 12 }], open: [] });
   assert.equal(state({}), 'untested');
   assert.equal(state({ checks: [{ ...pass, checkedAt: 500 }] }), 'untested', 'a check from an earlier turn proves nothing');
   const old = turnResult({ turn, run: run({ verifiedAfterEdit: false }), checks: [pass] });
@@ -52,6 +52,15 @@ test('a plain answer, an error or a stop with nothing to show gets no card', () 
   assert.equal(turnResult({ ...empty, error: true, notes: ['x'] }), null);
   assert.equal(turnResult({ ...empty, run: run({ edited: false, noChangeLabeled: true }), notes: ['\n\n> **DROPs:** no file was changed in this reply.'] }).state, 'unfinished');
   assert.equal(turnResult(), null);
+});
+
+test('a check is named by what it checked, not by the shell around it', () => {
+  const names = { '$e0=$error.Count; node scripts/sim-ai.mjs 2>&1 | Select-Object -First 20; Write-Output $?': 'sim-ai.mjs',
+    'Remove-Item -Force -ErrorAction SilentlyContinue exp-log.txt; $t0=Get-Date; node exp-pipe.mjs': 'exp-pipe.mjs',
+    "foreach($f in @('a.mjs','b.mjs')){ foreach($n in @(3,5)){ node $f $n } }": 'Quick script', 'npm test': 'Tests', 'cd web && npm run test:unit -- --run': 'Tests',
+    'node --test tests/a.test.js': 'Tests', 'python -m pytest -q': 'Tests', 'npx tsc --noEmit': 'Type check', 'npm run lint': 'Lint', 'npm run build 2>&1': 'Build', 'npm run sim': 'sim',
+    'node build.mjs': 'build.mjs', 'node -e "1"': 'Quick script', 'Remove-Item build': 'Command', 'Get-Content node.txt': 'Command', '': 'Command' };
+  for (const [command, name] of Object.entries(names)) assert.equal(checkName(command), name, command);
 });
 
 test('text is short and redacted, and test counts come from real runner output', () => {
