@@ -33,7 +33,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'write_file',
-    description: 'Create or overwrite a file; a docx, xlsx or pdf path makes a document from Markdown. Parent folders are created. Prefer edit_file/multi_edit for changes to existing files. Documents take headings, lists, tables, pictures of the project (![text](chart.png)) and <!-- pagebreak -->. In .xlsx each Markdown table is a sheet, named by the # heading above it; its heading row is row 1, and a cell may be a formula such as =SUM(B2:B9).',
+    description: 'Create or overwrite a file; a docx, xlsx, pptx or pdf path makes a document from Markdown. Parent folders are created. Prefer edit_file/multi_edit for changes to existing files. Documents take headings, lists, tables, pictures of the project (![text](chart.png)) and <!-- pagebreak -->. In .xlsx each Markdown table is a sheet, named by the # heading above it; its heading row is row 1, and a cell may be a formula such as =SUM(B2:B9).',
     input_schema: {
       type: 'object',
       properties: { path: { type: 'string', description: 'File path relative to the project root, e.g. src/app.js (required)' }, content: { type: 'string', description: 'The complete new file content' } },
@@ -1090,7 +1090,7 @@ async function prepare(ctx, name, input) {
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
       if (documents.isDocument(rel)) return prepareDocument(abs, rel, input.content, ctx);
-      if (documents.NOT_WRITABLE.test(rel)) throw new Error(`${path.extname(rel)} files cannot be made here: text under that name does not open. Write a .docx, .xlsx or .pdf instead.`);
+      if (documents.NOT_WRITABLE.test(rel)) throw new Error(`${path.extname(rel)} files cannot be made here: text under that name does not open. Write a .docx, .xlsx, .pptx or .pdf instead.`);
       const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
       const protectedContent = isCredentialFile(rel);
       if (orig !== null && !protectedContent) checkFresh(ctx, abs, rel, true);
