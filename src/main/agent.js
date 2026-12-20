@@ -1975,20 +1975,33 @@ class AgentSession {
 
   // ---------- sub-agents ----------
   async runTask(u, meta, opts) {
-    const { description, prompt } = u.input;
-    meta.summary = description;
+    const { description, prompt, agent: agentName } = u.input;
+    const custom = agentName ? require('./custom-agents').getCustomAgent(this.data.projectDir, agentName) : null;
+    if (agentName && !custom) {
+      const avail = require('./custom-agents').loadCustomAgents(this.data.projectDir).map((a) => a.name);
+      throw new Error(`Custom agent "${agentName}" not found.${avail.length ? ` Available: ${avail.join(', ')}` : ' Add .drops/agents/<name>.md first.'}`);
+    }
+    meta.summary = custom ? `${custom.name}: ${description}` : description;
     meta.steps = [];
-    this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: description });
+    this.emit('tool-start', { id: u.id, name: 'task', input: u.input, summary: meta.summary });
     const signal = this.abort?.signal || new AbortController().signal;
     const step = (line, extra) => { meta.steps.push(line); this.emit('sub-step', { id: u.id, line, ...(extra || {}) }); };
-    // Research is cheap work: run sub-agents on the cheapest model of the same provider (setting).
-    const subModel = this.settings().cheapSubagents !== false ? providers.cheapModelFor(opts.model, this.settings()) : opts.model;
+    // Research is cheap work: run sub-agents on the cheapest model of the same provider (setting), unless a custom agent specifies its own model.
+    const subModel = custom?.model || (this.settings().cheapSubagents !== false ? providers.cheapModelFor(opts.model, this.settings()) : opts.model);
     if (subModel !== opts.model) step(`model: ${subModel}`);
     /** @type {any[]} */
-    const defs = tools.definitions(tools.EXPLORE_TOOLS);
-    defs.push(WEB_SEARCH_DEF);
+    let defs;
+    if (custom?.tools?.length) {
+      const allow = new Set(custom.tools);
+      defs = tools.definitions(allow);
+      if (allow.has('web_search')) defs.push(WEB_SEARCH_DEF);
+    } else {
+      defs = tools.definitions(tools.EXPLORE_TOOLS);
+      defs.push(WEB_SEARCH_DEF);
+    }
     const ctx = { root: this.data.projectDir, signal, readFiles: new Map(), procs: this.procs, onTodos: () => {}, snapshot: async () => {}, onChange: () => {} };
-    const system = `You are a focused research sub-agent working for a lead coding agent in the project at ${this.data.projectDir}. Use your read-only tools efficiently — batch independent calls in parallel — to answer the brief. Then reply with a concise, information-dense report: findings with exact file paths and line numbers, relevant code snippets (short), and direct answers to the questions asked. No preamble.\n\n# Repository map\n${ctxEngine.repoMap(this.data.projectDir, providers.providerOf(subModel) === 'ollama' ? 3000 : 8000, prompt)}`;
+    const customNote = custom?.instructions ? `\n\n# Agent instructions (${custom.name})\n${custom.instructions}` : '';
+    const system = `You are a focused ${custom ? custom.name : 'research'} sub-agent working for a lead coding agent in the project at ${this.data.projectDir}. Use your tools efficiently — batch independent calls in parallel — to answer the brief. Then reply with a concise, information-dense report: findings with exact file paths and line numbers, relevant code snippets (short), and direct answers to the questions asked. No preamble.${customNote}\n\n# Repository map\n${ctxEngine.repoMap(this.data.projectDir, providers.providerOf(subModel) === 'ollama' ? 3000 : 8000, prompt)}`;
     const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
     const subState = { compat: this.state.compat };
     const subEffort = opts.effort === 'max' || opts.effort === 'xhigh' ? 'high' : opts.effort;
