@@ -3,13 +3,14 @@ const tools = require('./tools');
 
 const TASK_DEF = {
   name: 'task',
-  description: 'Delegate a self-contained task to a sub-agent with its own fresh context; it returns a concise report and its file dumps never enter your context. mode "research" (default): read-only tools, for exploring large codebases, tracing how something works, or investigating several areas in parallel (call task several times in one turn). mode "edit": the sub-agent can also edit files and run commands, under the same permissions, checkpoints and checks as you; use it to split a large change into independent parts that run in parallel, and give each edit sub-agent its own files so they never edit the same file. Always give a complete brief: goal, files, constraints, how to verify, what to report. Check edit sub-agents\' work yourself before finishing.',
+  description: 'Delegate a self-contained task to a sub-agent with fresh context; returns a concise report and its file dumps stay out of your context. mode "research" (default): read-only tools for exploring or investigating in parallel. mode "edit": can edit files and run commands under your permissions and checkpoints; give each edit sub-agent its own files. Give a complete brief: goal, files, constraints, how to verify, what to report. Check edit sub-agents\' work yourself before finishing.',
   input_schema: {
     type: 'object',
     properties: {
       description: { type: 'string', description: '3-6 word label' },
       prompt: { type: 'string', description: 'Full brief for the sub-agent' },
       mode: { type: 'string', enum: ['research', 'edit'], description: 'research (default, read-only) or edit (can change files and run commands)' },
+      agent: { type: 'string', description: 'Named custom agent' },
     },
     required: ['description', 'prompt'],
   },
