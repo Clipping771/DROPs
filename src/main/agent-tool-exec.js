@@ -91,7 +91,7 @@ function canAskInteractiveUser(session, call) {
 }
 
 /** Shared one-time approval prompt for browser upload and download transfers. */
-async function askInteractiveTransferApproval(session, call, prep, { summary, reason, permKey, dangerous = false, denyNoun = 'transfer', isNew }) {
+async function askInteractiveTransferApproval(session, call, prep, { summary, reason, permKey, dangerous = false, denyNoun = 'transfer', isNew = undefined }) {
   const { u, meta } = call;
   if (!canAskInteractiveUser(session, call)) {
     throw new Error(`Browser ${denyNoun} requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.`);
@@ -161,6 +161,10 @@ async function authorize(session, call, prep) {
       return fail('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
     }
     if (!prep.needsHostApproval) return null;
+    // Host check for download {url} uses the same approval rule and permKey as "open" (never askEveryTime here).
+    const askHost = needsApproval(session, u, { ...prep, askEveryTime: false }, { mode, cmd, dangerous: false, autoCheck: false, allowHit: false, isFetch });
+    if (!askHost) return null;
+    return requestApproval(session, call, { ...prep, noAlways: false }, { dangerous: false, risk: { dangerous: false, reason: '' }, cmd, exactKey: '' });
   }
   if (isReviewMode(mode) && !isFetch) {
     if (prep.kind === 'edit') return fail('[review mode] Blocked ' + u.name + ' — review mode is read-only.');
@@ -393,7 +397,7 @@ async function execute(session, call, prep) {
     return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
   }
   const toolStartedAt = Date.now();
-  const actionCheckpointId = prep.kind === 'edit' && u.name !== 'remember' ? recordActionCheckpoint(session, u, prep) : '';
+  let actionCheckpointId = prep.kind === 'edit' && u.name !== 'remember' ? recordActionCheckpoint(session, u, prep) : '';
   const generation = run.cross?.gen;
   const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
@@ -418,9 +422,14 @@ async function execute(session, call, prep) {
           });
         }
       : undefined;
+  const onBeforeSave = prep.isDownload
+    ? async (destRel) => {
+        actionCheckpointId = recordActionCheckpoint(session, u, { ...prep, files: [destRel] }) || actionCheckpointId;
+      }
+    : undefined;
   const res = await prep.run(
     (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
-    onNeedApproval ? { onNeedApproval } : undefined,
+    onNeedApproval || onBeforeSave ? { onNeedApproval, onBeforeSave } : undefined,
   );
   const toolElapsedMs = Date.now() - toolStartedAt;
   const red = shell.redact(typeof res === 'string' ? res : res.text);
@@ -434,13 +443,15 @@ async function execute(session, call, prep) {
   session.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!session.procs.sandbox), u.name);
   if (isError) text = onToolError(session, call, text);
   else run.errStreak = 0;
-  const editedPaths = editedPathsOf(u, prep);
-  if (prep.kind === 'edit' && !isError && ctx.turn && editedPaths.length) {
+  const savedDownload = prep.isDownload && !isError && typeof res === 'object' && res?.savedRel ? res.savedRel : null;
+  if (savedDownload && res.savedDiff) meta.diff = res.savedDiff;
+  const editedPaths = savedDownload ? [savedDownload] : editedPathsOf(u, prep);
+  if ((prep.kind === 'edit' || savedDownload) && !isError && ctx.turn && editedPaths.length) {
     for (const ep of editedPaths) {
       try { const abs = tools.resolveInRoot(session.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? require('./checkpoint').keepBytes(fs.readFileSync(abs)) : null; } catch { /* outside the project */ }
     }
   }
-  if (prep.kind === 'edit' && u.name !== 'remember') trackEdit(session, call, prep, editedPaths, isError, text);
+  if ((prep.kind === 'edit' || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
   if (isVerification) text = await recordShellVerification(session, call, { generation, beforeVerification, isError }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the

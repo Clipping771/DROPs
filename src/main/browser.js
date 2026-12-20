@@ -1192,6 +1192,9 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         if (typeof onDownload !== 'function') throw new Error('download requires a save handler.');
         let el = null;
         let dlUrl = '';
+        const MAX_DL_BYTES = 25 * 1024 * 1024;
+        const DL_TIMEOUT_MS = 30000;
+        let dlPage = null;
         if (input.target) {
           el = await locate(page, input.target, 'click');
           await aimLocator(el, 'Download');
@@ -1203,45 +1206,113 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
           if (!/^https?:$/.test(u.protocol)) throw new Error('Only http:// and https:// URLs are allowed.');
           if (!(await hostAllowed(u.hostname))) throw new Error(`${u.hostname} is on a private network.`);
           dlUrl = mapUrl(u.href);
+          dlPage = await s.context.newPage();
+          if (s.browser) redirects.rememberOpened(s.browser, dlUrl);
+          const dlSt = s.pageState(dlPage);
+          if (dlSt) dlSt.explicitLoopbackNav = isLoopbackHost(u.hostname);
         }
+        const activeDlPage = dlPage || page;
         s.inflight.clear();
-        const dlPromise = page.waitForEvent('download', { timeout: 15000 });
-        let download;
-        try {
-          if (el) {
-            await el.click();
-          } else {
-            await page.evaluate((u) => {
-              const a = document.createElement('a');
-              a.href = u;
-              a.download = '';
-              a.style.display = 'none';
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-            }, dlUrl);
+        let cdp = null;
+        let activeDownload = null;
+        let receivedBytes = 0;
+        let abortReason = '';
+        let dlSettled = false;
+        let timer = null;
+        let rejectAbort = null;
+        const abortPromise = new Promise((_, rej) => { rejectAbort = rej; });
+        const triggerAbort = (msg) => {
+          if (abortReason || dlSettled) return;
+          abortReason = msg;
+          if (activeDownload) {
+            activeDownload.cancel().catch(() => {});
+            activeDownload.delete().catch(() => {});
           }
-          download = await dlPromise;
-        } catch (e) {
-          dlPromise.catch(() => {});
-          throw new Error(`No download started (${String(e?.message || e).split('\n')[0]}).`);
-        }
+          if (dlPage && !dlPage.isClosed()) dlPage.close().catch(() => {});
+          rejectAbort?.(new Error(msg));
+        };
+        const onSignalAbort = () => triggerAbort('Stopped.');
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
+        timer = setTimeout(() => triggerAbort('Download timed out.'), DL_TIMEOUT_MS);
         try {
-          const failure = await download.failure().catch(() => null);
+          cdp = await activeDlPage.context().newCDPSession(activeDlPage).catch(() => null);
+          if (cdp) {
+            cdp.on('Network.responseReceived', (ev) => {
+              const len = Number(ev?.response?.headers?.['content-length'] || ev?.response?.headers?.['Content-Length'] || 0);
+              if (len > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            cdp.on('Network.dataReceived', (ev) => {
+              receivedBytes += Number(ev?.dataLength || 0);
+              if (receivedBytes > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            await cdp.send('Network.enable').catch(() => {});
+          }
+          const dlPromise = activeDlPage.waitForEvent('download', { timeout: 15000 }).then((d) => {
+            activeDownload = d;
+            if (abortReason) {
+              d.cancel().catch(() => {});
+              d.delete().catch(() => {});
+            }
+            return d;
+          });
+          if (el) {
+            await Promise.race([el.click(), abortPromise]);
+            activeDownload = await Promise.race([dlPromise, abortPromise]);
+          } else {
+            const gotoResult = await Promise.race([
+              dlPage.goto(dlUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }).then((res) => ({ kind: 'nav', res })).catch((err) => ({ kind: 'err', err })),
+              dlPromise.then((d) => ({ kind: 'dl', d })),
+              abortPromise,
+            ]);
+            if (gotoResult.kind === 'nav') {
+              const hdrs = gotoResult.res ? await gotoResult.res.allHeaders().catch(() => ({})) : {};
+              const disp = String(hdrs['content-disposition'] || '');
+              const ctype = String(hdrs['content-type'] || '');
+              if (!/attachment/i.test(disp)) {
+                dlPromise.catch(() => {});
+                if (/html|xhtml/i.test(ctype) || !ctype) {
+                  throw new Error(`${dlUrl} is a web page, not a downloadable file.`);
+                }
+                throw new Error(`${dlUrl} opened in the browser instead of downloading as a file.`);
+              }
+              activeDownload = await Promise.race([dlPromise, abortPromise]);
+            } else if (gotoResult.kind === 'err') {
+              // Chromium throws net::ERR_ABORTED on dlPage.goto() when a download starts.
+              activeDownload = await Promise.race([dlPromise, abortPromise]).catch((dlErr) => {
+                if (abortReason) throw new Error(abortReason);
+                throw new Error(`No download started (${String(gotoResult.err?.message || dlErr?.message || dlErr).split('\n')[0]}).`);
+              });
+            } else {
+              activeDownload = gotoResult.d;
+            }
+          }
+          const dlPathPromise = activeDownload.path();
+          const tempPath = await Promise.race([dlPathPromise, abortPromise]);
+          dlSettled = true;
+          if (abortReason) throw new Error(abortReason);
+          const failure = await activeDownload.failure().catch(() => null);
           if (failure) throw new Error(`Download failed: ${failure}`);
-          const tempPath = await download.path();
           if (!tempPath) throw new Error('Download did not produce a local file.');
           const stat = await fs.promises.stat(tempPath);
           const saved = await onDownload({
             tempPath,
-            suggestedFilename: download.suggestedFilename() || 'download',
-            url: download.url(),
+            suggestedFilename: activeDownload.suggestedFilename() || 'download',
+            url: activeDownload.url(),
             size: stat.size,
           });
           const view = await snapshot(page, s, { full: !!input.full });
-          return { ...view, text: `Saved ${saved.destRel} (${saved.sizeText}) from ${saved.url}.\n\n${view.text}` };
+          return { ...view, text: `Saved ${saved.destRel} (${saved.sizeText}) from ${saved.url}.\n\n${view.text}`, savedRel: saved.destRel, savedAbs: saved.destAbs, savedDiff: saved.diff };
+        } catch (e) {
+          if (abortReason) throw new Error(abortReason);
+          if (/^No download started|is a web page|opened in the browser|exceeds the 25 MB|Download timed out|Stopped|Download failed|not approved|changed while waiting|protected|reserved|short|invalid/i.test(String(e?.message || ''))) throw e;
+          throw new Error(`No download started (${String(e?.message || e).split('\n')[0]}).`);
         } finally {
-          await download.delete().catch(() => {});
+          dlSettled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onSignalAbort);
+          if (activeDownload) await activeDownload.delete().catch(() => {});
+          if (cdp) await cdp.detach().catch(() => {});
+          if (dlPage && !dlPage.isClosed()) await dlPage.close().catch(() => {});
         }
       }
       case 'upload': {

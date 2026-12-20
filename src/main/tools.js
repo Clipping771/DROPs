@@ -1470,26 +1470,54 @@ async function prepare(ctx, name, input) {
       if (input.action === 'download') {
         if (!input.target && !input.url) throw new Error('download needs target or url.');
         const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+        const EXECUTABLE_EXT = /\.(?:exe|msi|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|scr|pif|com|lnk|jar|app|dmg|pkg|deb|rpm|appimage|run|sh|bash|zsh|csh|ksh|pl|py|rb)$/i;
         const formatSize = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
         const resolveDownloadDest = (rawRel) => {
           const clean = String(rawRel || '').replace(/[<>:"|?*\x00-\x1f]/g, '_').trim();
           if (!clean || clean === '.' || clean === '..') throw new Error('Invalid download filename.');
-          const abs = resolveInRoot(root, clean);
+          resolveInRoot(root, clean);
+          const segments = clean.replace(/\\/g, '/').split('/').filter(Boolean);
+          if (!segments.length) throw new Error('Invalid download filename.');
+          const normSegs = [];
+          for (const seg of segments) {
+            const norm = seg.replace(/[. ]+$/g, '');
+            if (!norm || norm === '.' || norm === '..') throw new Error(`Invalid download path segment: ${seg}`);
+            if (/~\d+(?:\.|$)/.test(norm)) throw new Error(`Refused short filename in download path: ${clean}`);
+            const base = norm.split('.')[0].toUpperCase();
+            if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+              throw new Error(`Refused reserved Windows filename in download path: ${clean}`);
+            }
+            normSegs.push(norm);
+          }
+          const normalizedRel = normSegs.join('/');
+          const abs = resolveInRoot(root, normalizedRel);
           const rel = relOf(root, abs);
-          if (/(^|[\\/])\.git([\\/]|$)/i.test(rel) || isSensitiveFile(rel)) {
+          if (/(^|\/)\.git(\/|$)/i.test(normalizedRel) || isSensitiveFile(normalizedRel) || isCredentialFile(normalizedRel)) {
             throw new Error(`Refused to save download to protected path: ${rel}`);
           }
           return { abs, rel };
         };
         if (input.path) resolveDownloadDest(input.path);
-        const host = browserHosts.get(root) || 'page';
+        let host = browserHosts.get(root) || 'page';
+        let needsHostApproval = false;
+        if (input.url) {
+          try {
+            const u = new URL(input.url);
+            if (!/^https?:$/.test(u.protocol)) throw new Error();
+            host = u.host.toLowerCase();
+            needsHostApproval = true;
+          } catch {
+            throw new Error('download needs a valid http(s) url.');
+          }
+        }
         return {
           kind: 'fetch',
           isDownload: true,
+          needsHostApproval,
           askEveryTime: true,
-          noAlways: true,
-          summary: `Download from ${input.url || input.target || host}`.slice(0, 120),
-          permKey: 'browser-download:' + host,
+          noAlways: !needsHostApproval,
+          summary: `${needsHostApproval ? 'download ' + input.url : 'Download from ' + (input.target || host)}`.slice(0, 120),
+          permKey: (needsHostApproval ? 'browser:' : 'browser-download:') + host,
           run: async (_onChunk, extraOpts) => {
             const sandbox = ctx.procs?.sandbox;
             const r = await browser.act(root, input, {
@@ -1504,25 +1532,55 @@ async function prepare(ctx, name, input) {
                 const sizeText = formatSize(size);
                 let origin = host;
                 try { origin = new URL(url).origin; } catch { /* keep host */ }
+                let beforeStat = null;
+                try { beforeStat = await fsp.stat(dest.abs); } catch { /* new file */ }
+                const exists = Boolean(beforeStat);
+                const isExe = EXECUTABLE_EXT.test(dest.rel);
                 if (typeof extraOpts?.onNeedApproval !== 'function') {
                   throw new Error(`Saving downloaded file ${path.basename(dest.rel)} (${sizeText}) requires user approval.`);
                 }
+                const fileName = path.basename(dest.rel);
+                const summary = `${exists ? `Replaces ${dest.rel} with` : 'Save'} ${fileName} (${sizeText}) from ${origin}${exists ? '' : ` to ${dest.rel}`}${isExe ? ' — Warning: this file can run on your computer' : ''}`;
+                const reason = [
+                  exists ? `Replaces existing file ${dest.rel}.` : `Saves new file ${dest.rel}.`,
+                  isExe ? 'Warning: this file can run on your computer.' : '',
+                  `${fileName} (${sizeText}) from ${origin}.`,
+                ].filter(Boolean).join(' ');
                 const approved = await extraOpts.onNeedApproval({
-                  fileName: path.basename(dest.rel),
+                  fileName,
                   destRel: dest.rel,
                   size,
                   sizeText,
                   url,
                   origin,
+                  summary,
+                  reason,
+                  dangerous: isExe,
+                  isNew: !exists,
                 });
                 if (!approved) throw new Error('Download was not approved.');
+                let afterStat = null;
+                try { afterStat = await fsp.stat(dest.abs); } catch { /* missing */ }
+                if (Boolean(afterStat) !== exists || (exists && (afterStat.mtimeMs !== beforeStat.mtimeMs || afterStat.size !== beforeStat.size))) {
+                  throw new Error('The destination file changed while waiting for approval. Try the download again.');
+                }
                 const finalDest = resolveDownloadDest(dest.rel);
+                await ctx.snapshot?.(finalDest.abs);
+                await extraOpts.onBeforeSave?.(finalDest.rel);
+                let beforeBuf = null;
+                if (exists) { try { beforeBuf = await fsp.readFile(finalDest.abs); } catch { /* ignore */ } }
                 await fsp.mkdir(path.dirname(finalDest.abs), { recursive: true });
                 await fsp.copyFile(tempPath, finalDest.abs);
-                return { destRel: finalDest.rel, size, sizeText, url };
+                const afterBuf = await fsp.readFile(finalDest.abs);
+                const looksText = (b) => b && b.length <= 262144 && !b.includes(0);
+                const diff = (!beforeBuf || looksText(beforeBuf)) && looksText(afterBuf)
+                  ? makeDiff(finalDest.rel, beforeBuf ? beforeBuf.toString('utf8') : '', afterBuf.toString('utf8'))
+                  : { path: finalDest.rel, added: 1, removed: exists ? 1 : 0, isNew: !exists, binary: true };
+                ctx.onChange?.(finalDest.rel, diff);
+                return { destRel: finalDest.rel, destAbs: finalDest.abs, size, sizeText, url, diff };
               },
             });
-            return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url };
+            return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url, savedRel: r.savedRel, savedAbs: r.savedAbs, savedDiff: r.savedDiff };
           },
         };
       }
