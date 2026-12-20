@@ -1681,6 +1681,16 @@ test('writing a markdown file renders a Document Card and opens side-by-side Mar
   await win.click('#edActions button[title*="Preview rendered Markdown"]');
   await win.waitForFunction(() => document.querySelector('#edHost .ed-md-preview')?.style.display !== 'none', null, { timeout: 5000 });
   await win.click('#edClose');
+
+  // A Word file has a card too; it opens in its own program, never as text in the editor.
+  await win.evaluate(() => {
+    const diff = { path: 'out/Report.docx', isNew: true, added: 9, removed: 0, hunks: [] };
+    onEvent({ sessionId: S.current, type: 'tool-start', id: 'doc-t2', name: 'write_file', input: { path: diff.path }, diff });
+    onEvent({ sessionId: S.current, type: 'tool-end', id: 'doc-t2', ok: true, output: 'Created', diff });
+  });
+  await win.waitForFunction(() => [...document.querySelectorAll('.doc-artifact-card')].at(-1).textContent.includes('Report.docx'), null, { timeout: 5000 });
+  assert.match(await win.locator('.doc-artifact-card').last().innerText(), /Open in Word/);
+  if (process.env.DROPS_PICTURE_DIR) await win.screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, 'word-card.png') });
 });
 
 test('predict-ready renders a non-blocking Ghost Prediction Card and Esc/Dismiss closes it', async () => {

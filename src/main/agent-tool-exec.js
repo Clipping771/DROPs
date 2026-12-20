@@ -239,6 +239,11 @@ const fileKey = (k) => String(k).replace(/\\/g, '/').replace(/^\.\//, '').toLowe
 function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
   const keys = editedPaths.length ? editedPaths : [brand.memoryFile(session.data.projectDir)];
   run.createdFiles ||= new Set();
+  // A Word, Excel or PDF file is finished work, not code: it leaves no test to run and no page to open.
+  if (keys.every(require('./documents').isDocument)) {
+    if (!isError) { run.edited = true; for (const k of keys) run.editedFiles.add(k); }
+    return;
+  }
   if (u.name === 'delete_file' && !isError && keys.every((k) => run.createdFiles.has(fileKey(k)))) {
     // Deleting a scratch file this same run created (a temp QA harness) puts the project back as
     // it was: it must not demand a fresh verification, or "verify → clean up → verify again" loops.
@@ -355,7 +360,7 @@ async function execute(session, call, prep) {
   const editedPaths = editedPathsOf(u, prep);
   if (prep.kind === 'edit' && !isError && ctx.turn && editedPaths.length) {
     for (const ep of editedPaths) {
-      try { const abs = tools.resolveInRoot(session.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null; } catch { /* outside the project */ }
+      try { const abs = tools.resolveInRoot(session.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? require('./checkpoint').keepBytes(fs.readFileSync(abs)) : null; } catch { /* outside the project */ }
     }
   }
   if (prep.kind === 'edit' && u.name !== 'remember') trackEdit(session, call, prep, editedPaths, isError, text);

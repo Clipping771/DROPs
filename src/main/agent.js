@@ -35,6 +35,7 @@ const { isCompactOrWeakModel, prefetchMentionedFiles } = agentPrompt;
 const { SUMMARY_PREFIX, compactSession } = require('./agent-compaction');
 const { STOPPED_BY_ERROR, modelSeesImages, planHash } = require('./agent-shared');
 const { isPlanMode, isReviewMode, requiresSandbox, isCodeAutoMode } = require('./agent-modes');
+const { keepBytes, bytesOf } = require('./checkpoint');
 const { auditCompletion } = require('./agent-completion');
 const { runTurn } = require('./agent-turn');
 const { MCP_RESOURCE_TOOLS, HOSTED_REVIEW_TOOLS, BIT_REPAIR_TOOLS, loadMcpSchema, toolFailure, dispatchTool } = require('./agent-tool-dispatch');
@@ -1045,7 +1046,7 @@ class AgentSession {
         isReviewMode(this.data.mode) || signal?.aborted ? undefined : readyIds),
       snapshot: async (abs) => {
         if (abs in turn.files) return;
-        turn.files[abs] = await fsp.readFile(abs, 'utf8').catch(() => null);
+        turn.files[abs] = await fsp.readFile(abs).then(keepBytes, () => null);
       },
       onChange: (rel, diff) => {
         const c = this.data.changes[rel] || { added: 0, removed: 0, edits: 0 };
@@ -2424,12 +2425,12 @@ class AgentSession {
             // A file the user changed after DROPs last wrote it is theirs now: keep it, say so.
             const after = turns[i].after?.[abs];
             if (after !== undefined) {
-              const now = await fsp.readFile(abs, 'utf8').catch(() => null);
+              const now = await fsp.readFile(abs).then(keepBytes, () => null);
               if (now !== after && now !== orig) { kept.add(abs); continue; }
             }
             await capture(abs);
             if (orig === null) await fsp.rm(abs, { force: true });
-            else await fsp.writeFile(abs, orig, 'utf8');
+            else await fsp.writeFile(abs, bytesOf(orig));
             restored.add(abs);
           } catch (error) { throw new Error('Rewind stopped after a file restore failed. The conversation is intact. ' + error.message); }
         }
@@ -2473,7 +2474,7 @@ class AgentSession {
     const b = this.baseline(rel);
     if (!b.found) throw new Error('No checkpoint for this file.');
     if (b.content === null) await fsp.rm(abs, { force: true });
-    else await fsp.writeFile(abs, b.content, 'utf8');
+    else await fsp.writeFile(abs, bytesOf(b.content));
     delete this.data.changes[rel.replace(/\\/g, '/')];
     this.readFiles.delete(abs);
     this.save(true);

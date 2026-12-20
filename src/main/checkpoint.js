@@ -7,6 +7,17 @@ const path = require('path');
 
 const MAX_CHECKPOINTS = 120;
 
+// Undo keeps files as strings. Bytes that are not text (a Word file, a picture) would come back broken, so they are
+// kept as base64 behind a mark that begins with a NUL: no text file starts like that, and the window shows "binary".
+const BYTES = '\u0000base64:';
+/** @param {Buffer} buf */
+function keepBytes(buf) {
+  const text = buf.toString('utf8');
+  return !text.startsWith(BYTES) && Buffer.from(text, 'utf8').equals(buf) ? text : BYTES + buf.toString('base64');
+}
+/** @param {string} kept */
+const bytesOf = (kept) => (kept.startsWith(BYTES) ? Buffer.from(kept.slice(BYTES.length), 'base64') : Buffer.from(kept, 'utf8'));
+
 function safeSessionId(sessionId) {
   return String(sessionId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
 }
@@ -51,7 +62,7 @@ function recordCheckpoint(sessionId, info) {
   if (prevContent === undefined || (prevContent === null && existed)) {
     try {
       const st = fs.statSync(abs);
-      if (st.size <= 2 * 1024 * 1024) prevContent = fs.readFileSync(abs, 'utf8');
+      if (st.size <= 2 * 1024 * 1024) prevContent = keepBytes(fs.readFileSync(abs));
       else return null; // skip huge files >2MB
     } catch {
       existed = false;
@@ -98,7 +109,7 @@ function restoreCheckpoint(sessionId, projectDir, checkpointId) {
   const abs = resolveInRoot(projectDir, entry.rel);
   if (entry.existed && typeof entry.prevContent === 'string') {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, entry.prevContent, 'utf8');
+    fs.writeFileSync(abs, bytesOf(entry.prevContent));
     return { ok: true, id: entry.id, rel: entry.rel, action: 'restored' };
   }
   if (!entry.existed && fs.existsSync(abs)) {
@@ -108,4 +119,6 @@ function restoreCheckpoint(sessionId, projectDir, checkpointId) {
   return { ok: true, id: entry.id, rel: entry.rel, action: 'unchanged' };
 }
 
-module.exports = { recordCheckpoint, listCheckpoints, restoreCheckpoint };
+module.exports = {
+  keepBytes,
+  bytesOf, recordCheckpoint, listCheckpoints, restoreCheckpoint };

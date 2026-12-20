@@ -9,6 +9,7 @@ const Diff = require('diff');
 const { spawn } = require('child_process');
 const shell = require('./shell');
 const media = require('./media');
+const documents = require('./documents');
 const { isPrivateAddress, assertPublicUrl, guardedLookup, pinnedGet, stripRedirectHeaders, safeFetch } = require('./tools-net');
 
 const MAX_OUT = 40000;
@@ -32,7 +33,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'write_file',
-    description: 'Create a new file or completely overwrite an existing one. Parent folders are created. Prefer edit_file/multi_edit for changes to existing files.',
+    description: 'Create or overwrite a file; a docx, xlsx or pdf path makes a document from Markdown. Parent folders are created. Prefer edit_file/multi_edit for changes to existing files. Documents take headings, lists, tables, pictures of the project (![text](chart.png)) and <!-- pagebreak -->. In .xlsx each Markdown table is a sheet, named by the # heading above it; its heading row is row 1, and a cell may be a formula such as =SUM(B2:B9).',
     input_schema: {
       type: 'object',
       properties: { path: { type: 'string', description: 'File path relative to the project root, e.g. src/app.js (required)' }, content: { type: 'string', description: 'The complete new file content' } },
@@ -616,6 +617,36 @@ function checkFresh(ctx, abs, rel, mustHaveRead) {
   try { now = fs.statSync(abs).mtimeMs; } catch { return; }
   if (Math.abs(now - seen) > 1) throw new Error(`${rel} was modified outside the agent since you last read it. Read it again before editing.`);
 }
+/** write_file for Word, Excel and PDF: the content is Markdown, the file is the real format. */
+async function prepareDocument(abs, rel, content, ctx) {
+  const orig = await fsp.readFile(abs).catch(() => null);
+  if (orig) {
+    // A document from elsewhere holds more than its text (styles, comments, charts): it is never replaced by a plain one.
+    if (!documents.madeHere(orig, rel)) throw new Error(`${rel} was made or changed in another program, and writing it here would lose its formatting. Save under a new name, such as ${rel.replace(/(\.\w+)$/, '-new$1')}.`);
+    checkFresh(ctx, abs, rel, true);
+  }
+  const preview = makeDiff(rel, orig ? '' : null, content);
+  return {
+    kind: 'edit', summary: rel, preview, abs,
+    run: async () => {
+      const made = await documents.build(rel, content, { resolve: (file) => {
+        const picture = resolveInRoot(ctx.root, file);
+        return fs.existsSync(picture) ? picture : resolveInRoot(ctx.root, path.join(path.dirname(rel), file));
+      } });
+      const now = await fsp.readFile(abs).catch(() => null);
+      if (orig ? !now?.equals(orig) : now) throw new Error(`${rel} changed on disk in the meantime. Read it and try again.`);
+      await ctx.snapshot(abs);
+      await fsp.mkdir(path.dirname(abs), { recursive: true });
+      try { await atomicWrite(abs, made.data, ctx.root); } catch (error) {
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw new Error(`${rel} could not be replaced: it is probably open in Word, Excel or a PDF reader. Ask the user to close it, or save under a new name.`);
+        throw error;
+      }
+      await markWritten(ctx, abs);
+      ctx.onChange(rel, preview);
+      return `${orig ? 'Overwrote' : 'Created'} ${rel}, a real ${path.extname(rel).slice(1).toLowerCase()} file (${Math.ceil(made.data.length / 1024)} KB; ${made.summary}). It is written and opens in its own program: no test, build or further look is needed.${made.notes.map((n) => `\nNote: ${n}.`).join('')}`;
+    },
+  };
+}
 async function markWritten(ctx, abs) {
   try { ctx.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
   try { require('./codegraph').invalidateGraph(ctx.root); } catch { /* ignore */ }
@@ -1053,6 +1084,8 @@ async function prepare(ctx, name, input) {
     case 'write_file': {
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
+      if (documents.isDocument(rel)) return prepareDocument(abs, rel, input.content, ctx);
+      if (documents.NOT_WRITABLE.test(rel)) throw new Error(`${path.extname(rel)} files cannot be made here: text under that name does not open. Write a .docx, .xlsx or .pdf instead.`);
       const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
       const protectedContent = isCredentialFile(rel);
       if (orig !== null && !protectedContent) checkFresh(ctx, abs, rel, true);
@@ -1080,6 +1113,7 @@ async function prepare(ctx, name, input) {
     case 'multi_edit': {
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
+      if (documents.isDocument(rel)) throw new Error(`${rel} is a document, not text. Read it, then write the whole of it as Markdown with write_file.`);
       const edits = name === 'edit_file' ? [input] : input.edits;
       if (!edits.length) throw new Error('edits is empty.');
       checkFresh(ctx, abs, rel, false);
@@ -1106,6 +1140,7 @@ async function prepare(ctx, name, input) {
       for (const op of ops) {
         const abs = resolveInRoot(root, op.path);
         const rel = relOf(root, abs);
+        if (op.kind !== 'delete' && documents.isDocument(rel)) throw new Error(`${rel} is a document, not text. Write it as Markdown with write_file.`);
         checkFresh(ctx, abs, rel, op.kind !== 'add' && fs.existsSync(abs));
         if (op.kind === 'add') {
           if (fs.existsSync(abs)) throw new Error(`File already exists: ${rel}`);
