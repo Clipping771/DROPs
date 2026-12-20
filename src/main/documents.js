@@ -387,6 +387,164 @@ function docx(text, file, ctx) {
 
 // ---------- Excel ----------
 const colName = (i) => { let s = ''; for (let n = i + 1; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+const colIndex = (name) => [...name.toUpperCase()].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0) - 1;
+
+/** Safe recursive-descent evaluator for common Excel formulas so previews show calculated values. */
+function evalExcelFormula(formula, getVal) {
+  const s = String(formula || '').trim();
+  let pos = 0;
+  const skip = () => { while (pos < s.length && /\s/.test(s[pos])) pos++; };
+  const peek = () => { skip(); return s[pos] || ''; };
+  const numOf = (v) => (typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : (v === '' || v == null ? 0 : Number(v)));
+
+  const parseRef = (tok) => {
+    const m = tok.match(/^\$?([A-Z]{1,3})\$?(\d+)$/i);
+    return m ? { c: colIndex(m[1]), r: Number(m[2]) - 1 } : null;
+  };
+  const rangeVals = (a, b) => {
+    const out = [];
+    for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) {
+      for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++) out.push(getVal(r, c));
+    }
+    return out;
+  };
+  const numsIn = (args) => args.flat().filter((v) => typeof v === 'number' && Number.isFinite(v));
+
+  const callFn = (name, rawArgs) => {
+    const fn = name.toUpperCase();
+    const nums = numsIn(rawArgs);
+    switch (fn) {
+      case 'SUM': return nums.reduce((a, b) => a + b, 0);
+      case 'PRODUCT': return nums.length ? nums.reduce((a, b) => a * b, 1) : 0;
+      case 'AVERAGE': case 'AVG': return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : undefined;
+      case 'MIN': return nums.length ? Math.min(...nums) : 0;
+      case 'MAX': return nums.length ? Math.max(...nums) : 0;
+      case 'COUNT': return nums.length;
+      case 'COUNTA': return rawArgs.flat().filter((v) => v !== '' && v !== undefined && v !== null).length;
+      case 'MEDIAN': {
+        if (!nums.length) return undefined;
+        const sorted = [...nums].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      }
+      case 'ROUND': { const n = numOf(rawArgs[0]), d = Math.trunc(numOf(rawArgs[1] ?? 0)); const f = 10 ** d; return Math.round(n * f) / f; }
+      case 'ABS': return Math.abs(numOf(rawArgs[0]));
+      case 'INT': return Math.floor(numOf(rawArgs[0]));
+      case 'FLOOR': { const n = numOf(rawArgs[0]), sig = numOf(rawArgs[1] ?? 1); return sig ? Math.floor(n / sig) * sig : 0; }
+      case 'CEILING': { const n = numOf(rawArgs[0]), sig = numOf(rawArgs[1] ?? 1); return sig ? Math.ceil(n / sig) * sig : 0; }
+      case 'SQRT': { const n = numOf(rawArgs[0]); return n >= 0 ? Math.sqrt(n) : undefined; }
+      case 'POWER': return numOf(rawArgs[0]) ** numOf(rawArgs[1]);
+      case 'IF': return rawArgs[0] ? (rawArgs[1] ?? true) : (rawArgs[2] ?? false);
+      case 'AND': return rawArgs.flat().every(Boolean);
+      case 'OR': return rawArgs.flat().some(Boolean);
+      case 'NOT': return !rawArgs[0];
+      case 'LEN': return String(rawArgs[0] ?? '').length;
+      case 'TRIM': return String(rawArgs[0] ?? '').trim().replace(/\s+/g, ' ');
+      case 'UPPER': return String(rawArgs[0] ?? '').toUpperCase();
+      case 'LOWER': return String(rawArgs[0] ?? '').toLowerCase();
+      case 'CONCAT': case 'CONCATENATE': return rawArgs.flat().map((v) => (v == null ? '' : String(v))).join('');
+      default: throw new Error('unsupported');
+    }
+  };
+
+  let expr;
+  const primary = () => {
+    skip();
+    if (s[pos] === '(') { pos++; const v = expr(); skip(); if (s[pos] !== ')') throw new Error(')'); pos++; return v; }
+    if (s[pos] === '"') {
+      pos++;
+      let str = '';
+      while (pos < s.length) {
+        if (s[pos] === '"' && s[pos + 1] === '"') { str += '"'; pos += 2; }
+        else if (s[pos] === '"') { pos++; return str; }
+        else str += s[pos++];
+      }
+      throw new Error('"');
+    }
+    const numM = s.slice(pos).match(/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?/i);
+    if (numM) {
+      pos += numM[0].length;
+      return numM[0].endsWith('%') ? Number(numM[0].slice(0, -1)) / 100 : Number(numM[0]);
+    }
+    const idM = s.slice(pos).match(/^\$?[A-Z_][A-Z0-9_.$]*/i);
+    if (!idM) throw new Error('token');
+    const id = idM[0];
+    pos += id.length;
+    if (peek() === '(') {
+      pos++;
+      const args = [];
+      if (peek() !== ')') {
+        while (true) {
+          skip();
+          const rangeM = s.slice(pos).match(/^(\$?[A-Z]{1,3}\$?\d+)\s*:\s*(\$?[A-Z]{1,3}\$?\d+)/i);
+          if (rangeM) {
+            const ahead = s.slice(pos + rangeM[0].length).trimStart()[0];
+            if (!ahead || ahead === ',' || ahead === ')') {
+              pos += rangeM[0].length;
+              args.push(rangeVals(parseRef(rangeM[1]), parseRef(rangeM[2])));
+            } else args.push(expr());
+          } else args.push(expr());
+          if (peek() === ',') { pos++; continue; }
+          break;
+        }
+      }
+      if (peek() !== ')') throw new Error(')');
+      pos++;
+      return callFn(id, args);
+    }
+    if (/^true$/i.test(id)) return true;
+    if (/^false$/i.test(id)) return false;
+    const ref = parseRef(id);
+    if (ref) return getVal(ref.r, ref.c);
+    throw new Error('id');
+  };
+  const unary = () => { const c = peek(); if (c === '+') { pos++; return numOf(unary()); } if (c === '-') { pos++; return -numOf(unary()); } return primary(); };
+  const power = () => { let v = unary(); while (peek() === '^') { pos++; v = numOf(v) ** numOf(unary()); } return v; };
+  const mult = () => {
+    let v = power();
+    while (peek() === '*' || peek() === '/') {
+      const op = s[pos++];
+      const r = numOf(power());
+      if (op === '*') v = numOf(v) * r;
+      else { if (r === 0) return undefined; v = numOf(v) / r; }
+    }
+    return v;
+  };
+  const add = () => {
+    let v = mult();
+    while (peek() === '+' || peek() === '-') {
+      const op = s[pos++];
+      const r = numOf(mult());
+      v = op === '+' ? numOf(v) + r : numOf(v) - r;
+    }
+    return v;
+  };
+  const concat = () => { let v = add(); while (peek() === '&') { pos++; v = String(v ?? '') + String(add() ?? ''); } return v; };
+  expr = () => {
+    let v = concat();
+    skip();
+    const cmpM = s.slice(pos).match(/^(<=|>=|<>|=|<|>)/);
+    if (cmpM) {
+      pos += cmpM[1].length;
+      const r = concat();
+      const op = cmpM[1];
+      if (op === '=') v = v === r;
+      else if (op === '<>') v = v !== r;
+      else if (op === '<') v = numOf(v) < numOf(r);
+      else if (op === '>') v = numOf(v) > numOf(r);
+      else if (op === '<=') v = numOf(v) <= numOf(r);
+      else if (op === '>=') v = numOf(v) >= numOf(r);
+    }
+    return v;
+  };
+  try {
+    const res = expr();
+    skip();
+    if (pos !== s.length) return undefined;
+    if (typeof res === 'number' && !Number.isFinite(res)) return undefined;
+    return res;
+  } catch { return undefined; }
+}
 // Formulas that reach out of the sheet (the web, other files, programs) stay text: the content may come from a web page.
 const REACHES_OUT = /\b(?:WEBSERVICE|FILTERXML|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|IMPORT\w*|HYPERLINK|INDIRECT)\s*\(|[|[\]]|https?:|\\\\/i;
 
@@ -473,9 +631,32 @@ function xlsx(text, file, ctx) {
     for (let k = 2, base = name; used.has(name.toLowerCase()); k++) name = `${base.slice(0, 26)} (${k})`;
     used.add(name.toLowerCase());
     const cols = Math.max(...sheet.rows.map((r) => r.length)), width = Array(cols).fill(8), lastFormat = [];
-    const rows = sheet.rows.map((r, y) => `<row r="${y + 1}">${r.map((c, x) => {
+    const parsed = sheet.rows.map((r, y) => r.map((c) => {
       const said = c.text.trim();
-      const v = y ? cellOf(c.text) : said ? { kind: 'text', value: said } : { kind: 'empty' }; // the first row is the heading
+      const v = y ? cellOf(c.text) : said ? { kind: 'text', value: said } : { kind: 'empty' };
+      return { c, said, v };
+    }));
+    const calc = new Map();
+    for (let r = 0; r < parsed.length; r++) {
+      for (let c = 0; c < parsed[r].length; c++) {
+        const { v } = parsed[r][c];
+        if (v.kind === 'number') calc.set(`${r},${c}`, v.value);
+        else if (v.kind === 'text') calc.set(`${r},${c}`, v.value);
+      }
+    }
+    for (let pass = 0; pass < 12; pass++) {
+      let changed = false;
+      for (let r = 0; r < parsed.length; r++) {
+        for (let c = 0; c < parsed[r].length; c++) {
+          const { v } = parsed[r][c];
+          if (v.kind !== 'formula') continue;
+          const next = evalExcelFormula(v.value, (rr, cc) => calc.get(`${rr},${cc}`));
+          if (next !== undefined && calc.get(`${r},${c}`) !== next) { calc.set(`${r},${c}`, next); changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+    const rows = parsed.map((r, y) => `<row r="${y + 1}">${r.map(({ c, said, v }, x) => {
       if (v.blocked) ctx.notes.add(`"${said.slice(0, 60)}" was kept as text: formulas may not reach outside the file`);
       const shown = Math.max(...c.text.split('\n').map((l) => [...l].length));
       width[x] = Math.max(width[x], v.kind === 'formula' ? 13 : Math.min(60, shown + 3));
@@ -487,7 +668,14 @@ function xlsx(text, file, ctx) {
       const ref = `${colName(x)}${y + 1}`, s = look((v.kind === 'formula' ? lastFormat[x] : v.format) || '', y ? c.bold && 'b' : 'head', sheet.align[x] || (v.format === 'yyyy-mm-dd' ? 'left' : ''));
       if (v.kind === 'empty') return `<c r="${ref}" s="${s}"/>`;
       if (v.kind === 'number') return `<c r="${ref}" s="${s}"><v>${v.value}</v></c>`;
-      if (v.kind === 'formula') { formulas++; return `<c r="${ref}" s="${s}"><f>${xml(v.value)}</f></c>`; }
+      if (v.kind === 'formula') {
+        formulas++;
+        const cached = calc.get(`${y},${x}`);
+        if (typeof cached === 'number' && Number.isFinite(cached)) return `<c r="${ref}" s="${s}"><f>${xml(v.value)}</f><v>${cached}</v></c>`;
+        if (typeof cached === 'boolean') return `<c r="${ref}" s="${s}" t="b"><f>${xml(v.value)}</f><v>${cached ? 1 : 0}</v></c>`;
+        if (typeof cached === 'string') return `<c r="${ref}" s="${s}" t="str"><f>${xml(v.value)}</f><v>${xml(cached)}</v></c>`;
+        return `<c r="${ref}" s="${s}"><f>${xml(v.value)}</f></c>`;
+      }
       return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xml(v.value)}</t></is></c>`;
     }).join('')}</row>`).join('');
     let drawingXml = '';
@@ -1040,7 +1228,7 @@ async function build(file, text, { resolve }) {
   const ext = path.extname(file).toLowerCase();
   const { data, made, pictures } = /** @type {any} */ (ext === '.docx' ? docx(text, file, ctx) : ext === '.xlsx' ? xlsx(text, file, ctx) : ext === '.pptx' ? pptx(text, file, ctx) : await pdf(text, file, ctx));
   const many = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
-  const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}${made.charts ? `; ${many(made.charts, 'chart')}` : ''}`
+  const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')} with calculated results` : ''}${made.charts ? `; ${many(made.charts, 'chart')}` : ''}`
     : made.slides ? ([many(made.slides, 'slide'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || '1 slide')
     : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(made.charts, 'chart'), many(pictures, 'picture'), made.template ? `template: ${made.template}` : ''].filter(Boolean).join(', ') || 'text only';
   return { data, summary, notes: [...ctx.notes] };

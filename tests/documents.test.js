@@ -44,7 +44,7 @@ test('a .xlsx has a sheet per table, real numbers, days and formulas, and leaves
   assert.match(one, /<v>46357<\/v>/, 'a day is a day Excel can count with');
   assert.match(one, /t="inlineStr"><is><t xml:space="preserve">01711000000/);
   assert.match(one, /<v>1200\.5<\/v>/);
-  assert.match(one, /<f>C2\*D2<\/f>/);
+  assert.match(one, /<f>C2\*D2<\/f><v>3601\.5<\/v>/);
   assert.match(two, /<v>0\.125<\/v>/);
   assert.doesNotMatch(part(buf, 'xl/workbook.xml').match(/<sheet [^>]*sheetId="2"[^>]*>/)[0].match(/name="([^"]*)"/)[1], /[\\/?*[\]:]/);
   await p.write('list.xlsx', 'name,note\n"Rahim, A","said ""hi"""');
@@ -314,4 +314,21 @@ test('PDF tools: merge, split, and fill AcroForm fields without external librari
   assert.match(filledStr, /\/T \(Customer\).*\/V \(Rahim \\\(VIP\\\)\)/s);
   assert.match(filledStr, /\/T \(Agree\).*\/V \/Yes/s);
   assert.match(filledStr, /\/NeedAppearances true/);
+});
+
+test('Excel formulas store calculated <v> results inside the file for previews', async () => {
+  const p = project();
+  const said = await p.write('calc.xlsx', '# Summary\n| Item | Price | Qty | Total | Status |\n|---|--:|--:|--:|---|\n| Pen | 10 | 3 | =B2*C2 | =IF(D2>=25,"Bulk","Small") |\n| Book | 25 | 2 | =B3*C3 | =IF(D3>=25,"Bulk","Small") |\n| All | =AVERAGE(B2:B3) | =SUM(C2:C3) | =SUM(D2:D3) | =CONCAT("Items:",COUNT(D2:D3)) |');
+  assert.match(said, /8 formulas with calculated results/);
+  const buf = p.bytes('calc.xlsx');
+  const sh = part(buf, 'xl/worksheets/sheet1.xml');
+  assert.match(sh, /<f>B2\*C2<\/f><v>30<\/v>/);
+  assert.match(sh, /<f>B3\*C3<\/f><v>50<\/v>/);
+  assert.match(sh, /<f>SUM\(D2:D3\)<\/f><v>80<\/v>/);
+  assert.match(sh, /<f>AVERAGE\(B2:B3\)<\/f><v>17\.5<\/v>/);
+  assert.match(sh, /t="str"><f>IF\(D2&gt;=25,&quot;Bulk&quot;,&quot;Small&quot;\)<\/f><v>Bulk<\/v>/);
+  assert.match(sh, /t="str"><f>CONCAT\(&quot;Items:&quot;,COUNT\(D2:D3\)\)<\/f><v>Items:2<\/v>/);
+  const text = await media.readAnyFileData(buf, 'calc.xlsx');
+  assert.match(text, /80/);
+  assert.match(text, /Bulk/);
 });
