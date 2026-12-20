@@ -612,6 +612,66 @@ test('browser: device="phone" enables touch, phone user agent, mobile viewport, 
   }
 });
 
+test('browser: phone view uses Android Chrome UA/client hints/platform, reports sessionStorage reset and reopen errors, and preserves tabs', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const seenUAs = [];
+  const srvA = http.createServer((req, res) => {
+    seenUAs.push(req.headers['user-agent'] || '');
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Site A</title><body>
+      <p id="info"></p>
+      <p id="sess"></p>
+      <script>
+        if (!sessionStorage.getItem('skey')) sessionStorage.setItem('skey', 'kept');
+        const uad = navigator.userAgentData;
+        document.getElementById('info').textContent = [
+          'plat=' + navigator.platform,
+          'uadMobile=' + (uad ? uad.mobile : 'none'),
+          'uadPlat=' + (uad ? uad.platform : 'none'),
+          'uadBrands=' + (uad ? uad.brands.map(b => b.brand + '/' + b.version).join(',') : 'none'),
+        ].join('|');
+        document.getElementById('sess').textContent = 'SESS=' + sessionStorage.getItem('skey');
+      </script>
+    </body>`);
+  });
+  const srvB = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>Site B</title><body><h1>Tab B</h1></body>`);
+  });
+  await new Promise((r) => srvA.listen(0, '127.0.0.1', r));
+  await new Promise((r) => srvB.listen(0, '127.0.0.1', r));
+  const urlA = `http://127.0.0.1:${srvA.address().port}/`;
+  const urlB = `http://127.0.0.1:${srvB.address().port}/`;
+  const k = 'test-c7-android-tabs';
+  try {
+    try { await browser.act(k, { action: 'open', url: urlA }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    await browser.act(k, { action: 'new_tab', url: urlB });
+    await browser.act(k, { action: 'switch_tab', tab: 1 });
+
+    // Switch to phone: must use Android Chrome UA, matching client hints & platform, report sessionStorage reset, and keep both tabs
+    const phone = await browser.act(k, { action: 'read', device: 'phone' });
+    assert.ok(seenUAs.some((ua) => /Android.*Chrome\/\d+/i.test(ua) && !/iPhone/i.test(ua)), `expected Android Chrome UA, got: ${JSON.stringify(seenUAs)}`);
+    assert.match(phone.text, /uadMobile=true\|uadPlat=Android/);
+    assert.doesNotMatch(phone.text, /plat=Win32/i);
+    assert.match(phone.text, /sessionStorage/i, `switch result must mention sessionStorage reset, got:\n${phone.text}`);
+
+    const tabsAfter = await browser.act(k, { action: 'tabs' });
+    assert.match(tabsAfter.text, /Site A/);
+    assert.match(tabsAfter.text, /Site B/, `tabs must be preserved across device switch, got:\n${tabsAfter.text}`);
+
+    // Close srvB, switch back to desktop -> must report that Site B could not be opened again
+    srvB.close();
+    const desk = await browser.act(k, { action: 'read', device: 'desktop' });
+    assert.match(desk.text, /could not|reopen/i, `expected reopen failure notice when server closed, got:\n${desk.text}`);
+  } finally {
+    await browser.closeKey(k);
+    try { srvA.close(); } catch {}
+    try { srvB.close(); } catch {}
+  }
+});
+
 test('browser: elements inside an iframe are listed in snapshot and can be filled and clicked', async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const srv = http.createServer((req, res) => {
