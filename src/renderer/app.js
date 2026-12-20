@@ -769,12 +769,12 @@ function waveGridSVG(size = 16) {
   const s = Math.max(9, Math.round(size * 0.68));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
-// Seven rings mark the plan step that is running. Neighbours fill up, flow together like water and part again, pair by pair, while
+// Four rings in a square mark the plan step that is running. Two fill up, flow together like water and part again, then the other two, while
 // the whole group turns slowly. Plain elements moved with transforms, so the page itself does no work per frame.
 function ringFlow() {
   const ring = (cls) => `<i class="rf-ring ${cls}"><i></i></i>`;
   const pair = (n) => `<i class="rf-pair rf-pair${n}"><i class="rf-span"><i class="rf-neck"></i></i>${ring('rf-a')}${ring('rf-b')}</i>`;
-  return `<span class="ring-flow" aria-hidden="true">${pair(1)}${pair(2)}${pair(3)}${ring('rf-one')}</span>`;
+  return `<span class="ring-flow" aria-hidden="true">${pair(1)}${pair(2)}</span>`;
 }
 function setWorking(v, on, label = 'Working') {
   if (on) {
