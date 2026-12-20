@@ -570,3 +570,44 @@ test('browser: target="_blank" rel="noreferrer" works on localhost and is blocke
     srv.close();
   }
 });
+
+test('browser: device="phone" enables touch, phone user agent, mobile viewport, and tap', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const seenUAs = [];
+  const srv = http.createServer((req, res) => {
+    seenUAs.push(req.headers['user-agent'] || '');
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Phone Test</title><body>
+      <p id="env"></p>
+      <button id="tapBtn" ontouchstart="document.getElementById('touched').textContent='TouchYes'" onclick="document.getElementById('clicked').textContent='ClickYes'">Tap Me</button>
+      <p id="touched">No</p>
+      <p id="clicked">No</p>
+      <script>
+        document.getElementById('env').textContent = 'W=' + window.innerWidth + ',touch=' + ('ontouchstart' in window) + ',maxTouch=' + navigator.maxTouchPoints;
+      </script>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'test-c7-phone';
+  try {
+    try {
+      const phone = await browser.act(k, { action: 'open', url: baseUrl + '/', device: 'phone' });
+      assert.match(phone.text, /W=390,touch=true,maxTouch=[1-9]/);
+      assert.ok(seenUAs.some((ua) => /iPhone|Mobile/i.test(ua)), `expected mobile UA, got: ${JSON.stringify(seenUAs)}`);
+    } catch (e) {
+      if (/No browser could be started/.test(e.message)) return t.skip(e.message);
+      throw e;
+    }
+
+    const tapped = await browser.act(k, { action: 'click', target: 'Tap Me' });
+    assert.match(tapped.text, /TouchYes/);
+    assert.match(tapped.text, /ClickYes/);
+
+    const desk = await browser.act(k, { action: 'read', device: 'desktop' });
+    assert.match(desk.text, /W=1280,touch=false/);
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});

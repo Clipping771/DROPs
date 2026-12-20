@@ -237,6 +237,7 @@ async function start(graphics) {
 }
 
 const MAX_POPUPS = 8;
+const PHONE_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
 class BrowserSession {
   constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
@@ -284,7 +285,7 @@ class BrowserSession {
     return run;
   }
 
-  async ensure(viewport) {
+  async ensure(viewport, { device = null, skipRestoreUrl = false } = {}) {
     this.touch();
     if (this.app) {
       if (this.page && !this.page.isClosed()) {
@@ -298,6 +299,19 @@ class BrowserSession {
       if (viewport) await this.page.setViewportSize(viewport).catch(() => {});
       return this.page;
     }
+    const wantMobile = device === 'phone' ? true : device === 'desktop' ? false : !!this.isMobile;
+    let carriedState = null;
+    let restoreUrl = '';
+    if (this.context && device && !!this.isMobile !== wantMobile) {
+      restoreUrl = (!skipRestoreUrl && this.page && !this.page.isClosed()) ? this.page.url() : '';
+      carriedState = await this.context.storageState().catch(() => null);
+      await this.stopStream().catch(() => {});
+      await this.context.close().catch(() => {});
+      this.context = null;
+      this.page = null;
+      this.pages = [];
+    }
+    this.isMobile = wantMobile;
     this.reconcileActivePage();
     if (this.page && !this.page.isClosed()) {
       if (viewport) await this.page.setViewportSize(viewport);
@@ -308,8 +322,10 @@ class BrowserSession {
       this.context = null;
     }
     if (!this.context) {
-      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
-      const saved = await logins.read(this.key);
+      const options = wantMobile
+        ? { viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: PHONE_USER_AGENT, colorScheme }
+        : { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
+      const saved = carriedState ? { state: carriedState, sites: this.loginSites || [] } : await logins.read(this.key);
       this.loginSites = saved.sites;
       // Saved sign-ins that the browser refuses must not stop it from opening.
       this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
@@ -319,6 +335,9 @@ class BrowserSession {
     this.page = await this.context.newPage();
     this.pages = [this.page];
     this.attach(this.page);
+    if (restoreUrl && /^https?:\/\//i.test(restoreUrl)) {
+      await this.gotoExplicit(this.page, restoreUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    }
     return this.page;
   }
 
@@ -938,7 +957,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
-  let page = await s.ensure(viewport);
+  const device = input.device === 'phone' || input.device === 'desktop' ? input.device : null;
+  let page = await s.ensure(viewport, { device, skipRestoreUrl: action === 'open' });
   const settle = async (target = page) => {
     if (!target || target.isClosed()) return;
     await target.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
@@ -1002,7 +1022,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         await settle();
         break;
       }
-      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); if (s.isMobile) await el.tap(); else await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
       case 'fill': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Type into ' + input.target); await el.fill(String(input.value ?? '')); break; }
       case 'select': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Select ' + input.target); await el.selectOption({ label: String(input.value ?? '') }).catch(() => el.selectOption(String(input.value ?? ''))); await settle(); break; }
       case 'check': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Check ' + input.target); await el.check(); break; }
