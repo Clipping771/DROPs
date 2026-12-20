@@ -1118,9 +1118,27 @@ async function prepare(ctx, name, input) {
     case 'multi_edit': {
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
-      if (documents.isDocument(rel)) throw new Error(`${rel} is a document, not text. Read it, then write the whole of it as Markdown with write_file.`);
       const edits = name === 'edit_file' ? [input] : input.edits;
       if (!edits.length) throw new Error('edits is empty.');
+      if (documents.isDocument(rel)) {
+        if (!documents.isEditable(rel)) throw new Error(`${rel} is a document, not text. Read it, then write the whole of it as Markdown with write_file.`);
+        checkFresh(ctx, abs, rel, false);
+        const origBuf = await fsp.readFile(abs);
+        const { data: nextBuf } = documents.edit(origBuf, rel, edits);
+        const preview = makeDiff(rel, edits.map((e) => String(e.old_string || '')).join('\n'), edits.map((e) => String(e.new_string || '')).join('\n'));
+        return {
+          kind: 'edit', summary: rel, preview, abs,
+          run: async () => {
+            const nowBuf = await fsp.readFile(abs);
+            if (!nowBuf.equals(origBuf)) throw new Error(`${rel} changed on disk while waiting for approval. Re-read it and try again.`);
+            await ctx.snapshot(abs);
+            await atomicWrite(abs, nextBuf, ctx.root);
+            await markWritten(ctx, abs);
+            ctx.onChange(rel, preview);
+            return `Edited ${rel}, preserving existing formatting, comments and charts.`;
+          },
+        };
+      }
       checkFresh(ctx, abs, rel, false);
       const { orig, content, notes } = await applyEdits(abs, rel, edits);
       const preview = makeDiff(rel, orig, content);

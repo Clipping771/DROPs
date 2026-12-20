@@ -12,6 +12,8 @@ const AUTHOR = 'DROPs';
 const PDF_MARK = '\n%DROPs document\n';
 
 const isDocument = (file) => DOCUMENT.test(String(file || ''));
+const isEditable = (file) => /\.(docx|xlsx)$/i.test(String(file || ''));
+const unxml = (s) => plain(String(s ?? '').replace(/&apos;/g, "'"));
 
 const xml = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('utf8').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -618,6 +620,201 @@ function pptx(text, file, ctx) {
   };
 }
 
+function editDocxZip(fileMap, edits, rel) {
+  const partNames = Object.keys(fileMap).filter((n) => /^word\/(document|header\d*|footer\d*)\.xml$/i.test(n));
+  if (!partNames.length) throw new Error(`${rel} has no readable Word document body.`);
+  for (const ed of edits) {
+    const oldStr = String(ed.old_string ?? '');
+    const newStr = String(ed.new_string ?? '');
+    if (!oldStr) throw new Error('old_string must not be empty.');
+    let totalMatches = 0;
+    for (const name of partNames) {
+      const src = fileMap[name].toString('utf8');
+      const next = src.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (para) => {
+        const segs = [];
+        const re = /<w:t(\b[^>]*)>([\s\S]*?)<\/w:t>/g;
+        let m;
+        while ((m = re.exec(para))) {
+          segs.push({ fullStart: m.index, fullEnd: m.index + m[0].length, attrs: m[1], inner: m[2], text: unxml(m[2]) });
+        }
+        if (!segs.length) return para;
+        const fullText = segs.map((s) => s.text).join('');
+        if (!fullText.includes(oldStr)) return para;
+
+        // Find all occurrences in this paragraph
+        const hits = [];
+        let from = 0;
+        while (true) {
+          const idx = fullText.indexOf(oldStr, from);
+          if (idx === -1) break;
+          hits.push(idx);
+          from = idx + oldStr.length;
+          if (!ed.replace_all) break;
+        }
+        totalMatches += hits.length;
+        if (!ed.replace_all && totalMatches > 1) return para;
+
+        // Apply replacements from right to left so character offsets stay valid
+        const texts = segs.map((s) => s.text);
+        const segStarts = [];
+        let acc = 0;
+        for (const t of texts) { segStarts.push(acc); acc += t.length; }
+        for (let hi = hits.length - 1; hi >= 0; hi--) {
+          const mStart = hits[hi], mEnd = mStart + oldStr.length;
+          let placed = false;
+          for (let si = 0; si < texts.length; si++) {
+            const sStart = segStarts[si], sEnd = sStart + texts[si].length;
+            if (sEnd <= mStart || sStart >= mEnd) continue;
+            const localStart = Math.max(0, mStart - sStart);
+            const localEnd = Math.min(texts[si].length, mEnd - sStart);
+            const before = texts[si].slice(0, localStart);
+            const after = texts[si].slice(localEnd);
+            if (!placed) {
+              texts[si] = before + newStr + after;
+              placed = true;
+            } else {
+              texts[si] = before + after;
+            }
+          }
+        }
+        let out = '', cursor = 0;
+        for (let si = 0; si < segs.length; si++) {
+          out += para.slice(cursor, segs[si].fullStart);
+          const attrs = /xml:space=/.test(segs[si].attrs) ? segs[si].attrs : `${segs[si].attrs} xml:space="preserve"`;
+          out += `<w:t${attrs}>${xml(texts[si])}</w:t>`;
+          cursor = segs[si].fullEnd;
+        }
+        return out + para.slice(cursor);
+      });
+      fileMap[name] = Buffer.from(next, 'utf8');
+    }
+    if (!totalMatches) throw new Error(`"${oldStr.slice(0, 80)}" not found in ${rel}.`);
+    if (totalMatches > 1 && !ed.replace_all) {
+      throw new Error(`"${oldStr.slice(0, 80)}" matched ${totalMatches} times in ${rel}. Provide more context or set replace_all: true.`);
+    }
+  }
+  return zip(fileMap);
+}
+
+function editXlsxZip(fileMap, edits, rel) {
+  const sstXml = fileMap['xl/sharedStrings.xml']?.toString('utf8') || '';
+  const sst = [];
+  if (sstXml) {
+    const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    let m;
+    while ((m = siRe.exec(sstXml))) {
+      const parts = [];
+      const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+      let tm;
+      while ((tm = tRe.exec(m[1]))) parts.push(unxml(tm[1]));
+      sst.push(parts.join(''));
+    }
+  }
+  const sheetList = [];
+  const wbXml = fileMap['xl/workbook.xml']?.toString('utf8') || '';
+  const relsXml = fileMap['xl/_rels/workbook.xml.rels']?.toString('utf8') || '';
+  const relMap = new Map();
+  let rm;
+  const relRe = /<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g;
+  while ((rm = relRe.exec(relsXml))) relMap.set(rm[1], rm[2].replace(/^\/?xl\//, 'xl/').replace(/^(?!xl\/)/, 'xl/'));
+  const shRe = /<sheet\b[^>]*\bname="([^"]+)"[^>]*\br:id="([^"]+)"/g;
+  while ((rm = shRe.exec(wbXml))) {
+    const target = relMap.get(rm[2]);
+    if (target && fileMap[target]) sheetList.push({ name: unxml(rm[1]), path: target });
+  }
+  if (!sheetList.length) {
+    for (const p of Object.keys(fileMap).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n)).sort()) {
+      sheetList.push({ name: path.basename(p, '.xml'), path: p });
+    }
+  }
+  if (!sheetList.length) throw new Error(`${rel} has no worksheets.`);
+
+  const formatCell = (ref, styleAttr, newStr) => {
+    const c = cellOf(newStr);
+    if (c.blocked) throw new Error(`Formula not allowed in ${rel}: ${newStr}`);
+    if (c.kind === 'formula') return `<c r="${ref}"${styleAttr}><f>${xml(c.value)}</f></c>`;
+    if (c.kind === 'number') return `<c r="${ref}"${styleAttr}><v>${c.value}</v></c>`;
+    return `<c r="${ref}"${styleAttr} t="inlineStr"><is><t xml:space="preserve">${xml(c.value)}</t></is></c>`;
+  };
+  const cellText = (attrs, body) => {
+    const tMatch = attrs.match(/\bt="([^"]+)"/);
+    const t = tMatch ? tMatch[1] : '';
+    if (t === 's') {
+      const v = body.match(/<v>([^<]*)<\/v>/);
+      return v ? (sst[Number(v[1])] ?? '') : '';
+    }
+    if (t === 'inlineStr') {
+      const parts = [];
+      const re = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+      let m;
+      while ((m = re.exec(body))) parts.push(unxml(m[1]));
+      return parts.join('');
+    }
+    const f = body.match(/<f\b[^>]*>([\s\S]*?)<\/f>/);
+    if (f) return '=' + unxml(f[1]);
+    const v = body.match(/<v>([\s\S]*?)<\/v>/);
+    return v ? unxml(v[1]) : '';
+  };
+
+  for (const ed of edits) {
+    const oldStr = String(ed.old_string ?? '');
+    const newStr = String(ed.new_string ?? '');
+    if (!oldStr) throw new Error('old_string must not be empty.');
+    const refMatch = oldStr.match(/^(?:([^!]+)!)?([A-Z]{1,3}\d+)$/i);
+    if (refMatch) {
+      const wantSheet = refMatch[1]?.trim().toLowerCase();
+      const wantRef = refMatch[2].toUpperCase();
+      const targetSheet = wantSheet ? sheetList.find((s) => s.name.toLowerCase() === wantSheet) : sheetList[0];
+      if (!targetSheet) throw new Error(`Sheet "${refMatch[1]}" not found in ${rel}.`);
+      const src = fileMap[targetSheet.path].toString('utf8');
+      let found = false;
+      const next = src.replace(new RegExp(`<c\\b([^>]*\\br="${wantRef}"[^>]*)>([\\s\\S]*?)<\\/c>|<c\\b([^>]*\\br="${wantRef}"[^>]*)\\/>`), (all, a1, b1, a2) => {
+        found = true;
+        const attrs = a1 ?? a2 ?? '';
+        const sMatch = attrs.match(/\bs="(\d+)"/);
+        const styleAttr = sMatch ? ` s="${sMatch[1]}"` : '';
+        return formatCell(wantRef, styleAttr, newStr);
+      });
+      if (!found) throw new Error(`Cell ${oldStr} not found in ${rel}.`);
+      fileMap[targetSheet.path] = Buffer.from(next, 'utf8');
+      continue;
+    }
+
+    let totalMatches = 0;
+    for (const sh of sheetList) {
+      const src = fileMap[sh.path].toString('utf8');
+      const next = src.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (all, attrs, body) => {
+        if (cellText(attrs, body) !== oldStr) return all;
+        totalMatches++;
+        if (!ed.replace_all && totalMatches > 1) return all;
+        const rMatch = attrs.match(/\br="([^"]+)"/);
+        if (!rMatch) return all;
+        const sMatch = attrs.match(/\bs="(\d+)"/);
+        return formatCell(rMatch[1], sMatch ? ` s="${sMatch[1]}"` : '', newStr);
+      });
+      fileMap[sh.path] = Buffer.from(next, 'utf8');
+    }
+    if (!totalMatches) throw new Error(`"${oldStr.slice(0, 80)}" not found in ${rel}.`);
+    if (totalMatches > 1 && !ed.replace_all) {
+      throw new Error(`"${oldStr.slice(0, 80)}" matched ${totalMatches} cells in ${rel}. Use Sheet!A1 or set replace_all: true.`);
+    }
+  }
+  return zip(fileMap);
+}
+
+/**
+ * Edits text or cells inside an existing .docx or .xlsx file while keeping styles, comments, charts and other parts intact.
+ * @param {Buffer} buf @param {string} file @param {Array<{old_string: string, new_string: string, replace_all?: boolean}>} edits
+ */
+function edit(buf, file, edits) {
+  const { entries, readEntry } = require('./media').parseZipEntries(buf);
+  const fileMap = {};
+  for (const e of entries) fileMap[e.name] = readEntry(e);
+  const ext = path.extname(file).toLowerCase();
+  const data = ext === '.docx' ? editDocxZip(fileMap, edits, file) : editXlsxZip(fileMap, edits, file);
+  return { data };
+}
+
 /**
  * Makes the file. Returns its bytes and, in words, what is in it and what was left out.
  * @param {string} file @param {string} text @param {{ resolve: (rel: string) => string }} project
@@ -634,4 +831,4 @@ async function build(file, text, { resolve }) {
   return { data, summary, notes: [...ctx.notes] };
 }
 
-module.exports = { isDocument, NOT_WRITABLE, build, madeHere, cellOf };
+module.exports = { isDocument, isEditable, NOT_WRITABLE, build, edit, madeHere, cellOf };
