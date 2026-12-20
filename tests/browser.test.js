@@ -570,3 +570,58 @@ test('browser: target="_blank" rel="noreferrer" works on localhost and is blocke
     srv.close();
   }
 });
+
+test('browser: hover opens menus, drag moves cards on a board, and drag dx moves a slider', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>Hover & Drag</title><body>
+      <button id="menuBtn" onmouseenter="document.getElementById('menu').hidden=false">Menu</button>
+      <div id="menu" hidden><button onclick="document.getElementById('status').textContent='Menu clicked'">Sub Item</button></div>
+
+      <div id="todo" style="width:120px;height:80px;border:1px solid #000;">
+        <div id="card" draggable="true" ondragstart="event.dataTransfer.setData('text/plain','card')" style="padding:8px;background:#eee;">Task A</div>
+      </div>
+      <div id="done" ondragover="event.preventDefault()" ondrop="event.preventDefault();this.appendChild(document.getElementById('card'));document.getElementById('status').textContent='Dropped in Done'" style="width:120px;height:80px;border:1px solid #000;margin-top:12px;">Done Zone</div>
+
+      <div id="track" style="position:relative;width:200px;height:20px;background:#ddd;margin-top:12px;">
+        <div id="thumb" style="position:absolute;left:0;top:0;width:20px;height:20px;background:#333;"></div>
+      </div>
+      <script>
+        let dragging = false, startX = 0;
+        const thumb = document.getElementById('thumb');
+        thumb.addEventListener('mousedown', (e) => { dragging = true; startX = e.clientX; });
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          const x = Math.max(0, Math.min(180, e.clientX - startX));
+          thumb.style.left = x + 'px';
+          document.getElementById('sliderVal').textContent = 'Slider:' + Math.round(x);
+        });
+        window.addEventListener('mouseup', () => { dragging = false; });
+      </script>
+      <p id="status"></p>
+      <p id="sliderVal">Slider:0</p>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'test-c5-hover-drag';
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const h = await browser.act(k, { action: 'hover', target: 'Menu' });
+    assert.match(h.text, /Sub Item/);
+    const c = await browser.act(k, { action: 'click', target: 'Sub Item' });
+    assert.match(c.text, /Menu clicked/);
+
+    const d = await browser.act(k, { action: 'drag', target: 'Task A', to: '#done' });
+    assert.match(d.text, /Dropped in Done/);
+
+    const s = await browser.act(k, { action: 'drag', target: '#thumb', dx: 100, dy: 0 });
+    assert.match(s.text, /Slider:100/);
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});

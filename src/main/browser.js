@@ -1003,6 +1003,44 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         break;
       }
       case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'hover': {
+        if (!input.target) throw new Error('hover needs a target.');
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        const el = await locate(page, input.target, 'click');
+        await aimLocator(el, 'Hover ' + input.target);
+        await el.hover();
+        s.unchanged = await afterInteract(before);
+        break;
+      }
+      case 'drag': {
+        if (!input.target) throw new Error('drag needs a target.');
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        const src = await locate(page, input.target, 'click');
+        await aimLocator(src, 'Drag ' + input.target);
+        if (input.to) {
+          const dst = await locate(page, input.to, 'click');
+          await src.dragTo(dst);
+        } else if (Number.isFinite(input.dx) || Number.isFinite(input.dy)) {
+          await src.scrollIntoViewIfNeeded();
+          const box = await src.boundingBox();
+          if (!box) throw new Error(`"${input.target}" has no visible bounding box to drag.`);
+          const sx = box.x + box.width / 2;
+          const sy = box.y + box.height / 2;
+          const dx = Number(input.dx) || 0;
+          const dy = Number(input.dy) || 0;
+          await page.mouse.move(sx, sy);
+          await page.mouse.down();
+          await page.mouse.move(sx + dx, sy + dy, { steps: 10 });
+          await page.mouse.up();
+        } else {
+          throw new Error('drag needs "to" (drop target) or "dx"/"dy" (pixel offset).');
+        }
+        s.lastStatus = null;
+        s.unchanged = await afterInteract(before);
+        break;
+      }
       case 'fill': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Type into ' + input.target); await el.fill(String(input.value ?? '')); break; }
       case 'select': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Select ' + input.target); await el.selectOption({ label: String(input.value ?? '') }).catch(() => el.selectOption(String(input.value ?? ''))); await settle(); break; }
       case 'check': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Check ' + input.target); await el.check(); break; }
