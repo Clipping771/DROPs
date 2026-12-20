@@ -218,3 +218,24 @@ test('edit_file edits text and cells in Word/Excel files made elsewhere while ke
   assert.match(part(editedXlsx, 'xl/worksheets/sheet1.xml'), /<v>750<\/v>/);
   assert.match(part(editedXlsx, 'xl/worksheets/sheet1.xml'), /Lease/);
 });
+
+test('real OOXML charts in Excel (.xlsx) and Word (.docx) from Markdown tables', async () => {
+  const p = project();
+  const xlsxSaid = await p.write('charts.xlsx', '# Revenue\n| Quarter | Sales | Target |\n|---|--:|--:|\n| Q1 | 120 | 100 |\n| Q2 | 150 | 130 |\n<!-- chart: column title="Quarterly Sales" -->');
+  assert.match(xlsxSaid, /1 chart/);
+  const xBuf = p.bytes('charts.xlsx');
+  assert.match(part(xBuf, 'xl/charts/chart1.xml'), /<c:barChart><c:barDir val="col"\/>/);
+  assert.match(part(xBuf, 'xl/charts/chart1.xml'), /Quarterly Sales/);
+  assert.match(part(xBuf, 'xl/charts/chart1.xml'), /'Revenue'!\$B\$2:\$B\$3/);
+  assert.match(part(xBuf, 'xl/drawings/drawing1.xml'), /<xdr:wsDr/);
+  assert.match(part(xBuf, 'xl/worksheets/sheet1.xml'), /<drawing r:id="rId1"\/>/);
+  assert.match(part(xBuf, '[Content_Types].xml'), /drawingml\.chart\+xml/);
+
+  const docxSaid = await p.write('charts.docx', '# Report\n\n| Month | Users |\n|---|--:|\n| Jan | 50 |\n| Feb | 85 |\n<!-- chart: line title="User Growth" -->');
+  assert.match(docxSaid, /1 chart/);
+  const dBuf = p.bytes('charts.docx');
+  assert.match(part(dBuf, 'word/charts/chart1.xml'), /<c:lineChart>/);
+  assert.match(part(dBuf, 'word/charts/chart1.xml'), /User Growth/);
+  assert.match(part(dBuf, 'word/document.xml'), /<c:chart[^>]*r:id="chart1"\/>/);
+  assert.match(part(dBuf, '[Content_Types].xml'), /drawingml\.chart\+xml/);
+});
