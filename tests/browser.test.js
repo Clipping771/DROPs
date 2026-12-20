@@ -625,3 +625,770 @@ test('browser: hover opens menus, drag moves cards on a board, and drag dx moves
     srv.close();
   }
 });
+
+test('browser: upload supports hidden inputs, multiple files, filechooser buttons, and rejects bad files/changed targets', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tools = require('../src/main/tools');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-up-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-out-'));
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'alpha-bytes');
+  fs.writeFileSync(path.join(proj, 'b.txt'), 'beta-bytes');
+  fs.writeFileSync(path.join(proj, '.env'), 'SECRET=123');
+  fs.writeFileSync(path.join(proj, 'cert.pem'), 'PRIVATE KEY');
+  fs.writeFileSync(path.join(proj, 'big1.bin'), '');
+  fs.truncateSync(path.join(proj, 'big1.bin'), 13 * 1024 * 1024);
+  fs.writeFileSync(path.join(proj, 'big2.bin'), '');
+  fs.truncateSync(path.join(proj, 'big2.bin'), 13 * 1024 * 1024);
+  fs.writeFileSync(path.join(outsideDir, 'outside.txt'), 'outside');
+  try { fs.symlinkSync(path.join(proj, '.env'), path.join(proj, 'link-env.txt')); } catch { /* Windows without dev mode */ }
+  try { fs.symlinkSync(path.join(outsideDir, 'outside.txt'), path.join(proj, 'link-out.txt')); } catch { /* Windows without dev mode */ }
+
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Upload Local</title><body>
+        <input id="hid" type="file" multiple hidden onchange="document.getElementById('out').textContent=[...this.files].map(f=>f.name+':'+f.size).join(',')" />
+        <button id="btn" onclick="document.getElementById('hid').click()">Choose files</button>
+        <button id="dead" onclick="/* no chooser */">Dead button</button>
+        <a id="move" href="/other">Go other</a>
+        <button id="pop" onclick="window.open('/other', 'p')">Open pop</button>
+        <iframe id="extFrame" src="http://outside.example/frame"></iframe>
+        <form action="http://outside.example/post"><input id="extFormInput" type="file" /></form>
+        <form action="/ok"><input id="faIn1" type="file" /><button type="submit" formaction="http://outside.example/z">Send Z</button></form>
+        <form id="extFormId" action="/ok"><input id="faIn2" type="file" /></form><button form="extFormId" formaction="http://outside.example/ext">Send Ext</button>
+        <form action="http://outside.example/post"><input id="outFormIn" type="file" /></form><button id="btnOut" onclick="document.getElementById('outFormIn').click()">Choose outside</button>
+        <p id="out"></p>
+      </body>`);
+    }
+    if (req.url === '/other') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Other</title><body><input id="hid" type="file" /></body>`);
+    }
+    res.writeHead(200); res.end('ok');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><title>Outside</title><body><input id="extInput" type="file" /></body>',
+    }));
+    await browser.act(proj, { action: 'reload' });
+
+    // 1. Hidden input + multiple files
+    const prepHidden = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['a.txt', 'b.txt'] });
+    assert.equal(prepHidden.askEveryTime, false, 'localhost-only upload does not force outside-localhost prompt');
+    const upRes = await prepHidden.run();
+    assert.match(upRes.text, /a\.txt:11,b\.txt:10/);
+
+    // 2. Button that opens filechooser + snapshot bytes preserved even if disk file changes after prepare()
+    const prepBtn = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Choose files', files: ['a.txt'] });
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'CHANGED-ON-DISK-AFTER-PREPARE');
+    const btnRes = await prepBtn.run();
+    assert.match(btnRes.text, /a\.txt:11/, 'must send snapshotted 11 bytes, never re-read changed disk file');
+
+    // 3. Button that does not open filechooser errors clearly
+    const prepDead = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Dead button', files: ['a.txt'] });
+    await assert.rejects(prepDead.run(), /did not open a file chooser/i);
+
+    // 4. Outside iframe and outside form.action both require askEveryTime and show real outside site
+    const prepIframe = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extInput', files: ['a.txt'] });
+    assert.equal(prepIframe.askEveryTime, true);
+    assert.match(prepIframe.summary, /http:\/\/outside\.example/);
+
+    const prepForm = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extFormInput', files: ['a.txt'] });
+    assert.equal(prepForm.askEveryTime, true);
+    assert.match(prepForm.summary, /http:\/\/outside\.example/);
+
+    // 4b. formaction on submit button (inside form and linked via form="id") requires askEveryTime
+    const prepFa1 = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#faIn1', files: ['a.txt'] });
+    assert.equal(prepFa1.askEveryTime, true);
+    assert.match(prepFa1.summary, /http:\/\/outside\.example/);
+
+    const prepFa2 = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#faIn2', files: ['a.txt'] });
+    assert.equal(prepFa2.askEveryTime, true);
+    assert.match(prepFa2.summary, /http:\/\/outside\.example/);
+
+    // 4c. Button outside outside-form: chooser.element() catches outside form before setFiles
+    const prepBtnOut = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Choose outside', files: ['a.txt'] });
+    await assert.rejects(prepBtnOut.run(), /requires user approval/i);
+
+    // 5. Refused files: credential, private key, symlink, >10 files, >25MB
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['.env'] }), /Refused/);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['cert.pem'] }), /Refused/);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['../outside.txt'] }), /escapes|outside/i);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['big1.bin', 'big2.bin'] }), /25 MB limit/i);
+    if (fs.existsSync(path.join(proj, 'link-env.txt'))) {
+      await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['link-env.txt'] }), /Refused/);
+    }
+    if (fs.existsSync(path.join(proj, 'link-out.txt'))) {
+      await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['link-out.txt'] }), /escapes|outside/i);
+    }
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: Array(11).fill('a.txt') }), /At most 10/);
+
+    // 6. Page or pop-up changes after prepare(): upload refuses instead of sending to new target
+    const prepBeforeMove = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['a.txt'] });
+    await browser.act(proj, { action: 'click', target: 'Open pop' });
+    await assert.rejects(prepBeforeMove.run(), /changed while waiting/i);
+
+    // 7. Page moved to outside site by click -> card summary shows new outside site (not old localhost)
+    await s.page.goto('http://outside.example/moved', { waitUntil: 'domcontentloaded' });
+    const prepMoved = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extInput', files: ['a.txt'] });
+    assert.equal(prepMoved.askEveryTime, true);
+    assert.match(prepMoved.summary, /http:\/\/outside\.example/);
+  } finally {
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('browser: real AgentSession upload gates across ask, full auto, chooser-to-outside, formaction, plan, review, scheduled, background, headless, and switch-to-full-auto', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const providers = require('../src/main/providers');
+  const { AgentSession } = require('../src/main/agent');
+  const { answerPermission } = require('../src/main/approval-gates');
+
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-up-real-'));
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'alpha-bytes');
+
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/base-href') {
+      return res.end(`<!doctype html><head><base href="http://outside.example/"><title>Base Href Upload</title></head><body>
+        <form action="post"><input id="baseRelIn" type="file" /></form>
+        <form action="http://127.0.0.1:${srv.address().port}/ok"><input id="baseFaIn" type="file" /><button type="submit" formaction="z">Send</button></form>
+        <form action="http://[invalid"><input id="badActIn" type="file" /></form>
+        <button id="baseBtn" onclick="document.getElementById('baseRelIn').click()">Pick base outside</button>
+      </body>`);
+    }
+    res.end(`<!doctype html><title>Real Session Upload</title><body>
+      <form action="http://outside.example/upload">
+        <input id="directIn" type="file" onchange="fetch(this.form.action, { method: 'POST', body: this.files[0] })" />
+      </form>
+      <form action="http://outside.example/upload-btn">
+        <input id="btnIn" type="file" onchange="fetch(this.form.action, { method: 'POST', body: this.files[0] })" />
+      </form>
+      <button id="btnOut" onclick="document.getElementById('btnIn').click()">Pick outside</button>
+      <form action="/ok">
+        <input id="faIn" type="file" />
+        <button type="submit" formaction="http://outside.example/fa">Submit FA</button>
+      </form>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const receivedUploads = [];
+  const origCallModel = providers.callModel;
+  const agents = [];
+  try {
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', async (route) => {
+      receivedUploads.push({ url: route.request().url(), body: route.request().postData() });
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'uploaded' });
+    });
+
+    const runWithSession = async ({ mode, dataExtra = {}, depsExtra = {}, target, onPerm }) => {
+      let step = 0;
+      providers.callModel = async () => {
+        if (step++ === 0) {
+          return {
+            content: [{ type: 'tool_use', id: `u-${step}`, name: 'browser', input: { action: 'upload', target, files: ['a.txt'] } }],
+            model: 'fake', stop_reason: 'tool_use', usage: {},
+          };
+        }
+        return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+      };
+      const data = {
+        id: 'c-up', title: 'Upload', projectDir: proj, mode,
+        messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+        ...dataExtra,
+      };
+      const events = [];
+      let agent;
+      agent = new AgentSession(data, {
+        send: (_id, type, p) => {
+          events.push({ type, ...p });
+          if (type === 'permission' && onPerm) onPerm(agent, p);
+        },
+        save: () => {},
+        getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }),
+        getApiKey: () => 'x',
+        getGeminiKey: () => null,
+        ...depsExtra,
+      });
+      agents.push(agent);
+      await agent.send('upload file', { model: 'claude-opus-5-5', effort: 'low', mode });
+      const toolResults = data.messages
+        .filter((m) => m.role === 'user' && Array.isArray(m.content))
+        .flatMap((m) => m.content)
+        .filter((b) => b.type === 'tool_result');
+      return { events, toolResults };
+    };
+
+    // 1. Ask mode: direct outside form -> asks, refuses 'always', allows 'allow', outside server receives file
+    const askRes = await runWithSession({
+      mode: 'ask',
+      target: '#directIn',
+      onPerm: (agent, p) => {
+        assert.match(p.summary || '', /outside\.example/);
+        assert.equal(answerPermission(agent, p.reqId, 'always'), false, 'always must be rejected for upload');
+        assert.equal(answerPermission(agent, p.reqId, 'allow'), true);
+      },
+    });
+    assert.equal(askRes.toolResults[0].is_error, undefined, `askRes failed: ${askRes.toolResults[0].content}`);
+    assert.ok(receivedUploads.some((u) => u.url === 'http://outside.example/upload' && u.body === 'alpha-bytes'), 'outside server must receive uploaded file');
+
+    // 2. Ask mode (Bug 2): button outside outside-form -> asks with real form site after chooser opens, sends on allow
+    receivedUploads.length = 0;
+    const btnPermSummaries = [];
+    const btnAllow = await runWithSession({
+      mode: 'ask',
+      target: 'Pick outside',
+      onPerm: (agent, p) => {
+        btnPermSummaries.push(p.summary || '');
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(btnAllow.toolResults[0].is_error, undefined, `btnAllow failed: ${btnAllow.toolResults[0].content}`);
+    assert.ok(btnPermSummaries.some((s) => /outside\.example/.test(s)), `must ask with real outside.example site, got: ${JSON.stringify(btnPermSummaries)}`);
+    assert.ok(receivedUploads.some((u) => u.url === 'http://outside.example/upload-btn' && u.body === 'alpha-bytes'), 'outside server must receive file after chooser approval');
+
+    // 3. Ask mode (Bug 3): formaction outside localhost -> asks with outside site
+    let faAsked = false;
+    const faRes = await runWithSession({
+      mode: 'ask',
+      target: '#faIn',
+      onPerm: (agent, p) => {
+        faAsked = true;
+        assert.match(p.summary || '', /outside\.example/);
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(faAsked, true);
+    assert.equal(faRes.toolResults[0].is_error, undefined);
+
+    // 4. Full Auto (yolo) mode still asks for outside upload (both direct and via chooser button)
+    let yoloAsked = false;
+    const yoloRes = await runWithSession({
+      mode: 'yolo',
+      target: '#directIn',
+      onPerm: (agent, p) => {
+        yoloAsked = true;
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(yoloAsked, true);
+    assert.equal(yoloRes.toolResults[0].is_error, undefined);
+
+    receivedUploads.length = 0;
+    let yoloBtnAsked = false;
+    const yoloBtnDeny = await runWithSession({
+      mode: 'yolo',
+      target: 'Pick outside',
+      onPerm: (agent, p) => {
+        yoloBtnAsked = true;
+        assert.match(p.summary || '', /outside\.example/);
+        answerPermission(agent, p.reqId, 'deny');
+      },
+    });
+    assert.equal(yoloBtnAsked, true, 'yolo mode must still ask after chooser opens outside-form input');
+    assert.equal(yoloBtnDeny.toolResults[0].is_error, true);
+    assert.equal(receivedUploads.length, 0, 'denied chooser upload must not send file');
+
+    // 5. Plan & Review modes refuse without asking
+    for (const m of ['plan', 'review']) {
+      let asked = false;
+      const r = await runWithSession({ mode: m, target: '#directIn', onPerm: () => { asked = true; } });
+      assert.equal(asked, false);
+      assert.equal(r.toolResults[0].is_error, true, `${m} must refuse upload`);
+    }
+
+    // 6. Scheduled, background, and headless (noChat) runs refuse without asking
+    for (const extra of [{ dataExtra: { scheduleId: 'sched-1' } }, { dataExtra: { isBackground: true } }, { depsExtra: { noChat: true } }]) {
+      let asked = false;
+      const r = await runWithSession({ mode: 'ask', target: '#directIn', ...extra, onPerm: () => { asked = true; } });
+      assert.equal(asked, false);
+      assert.equal(r.toolResults[0].is_error, true);
+    }
+
+    // 7. Switching to Full Auto while waiting denies instead of approving
+    receivedUploads.length = 0;
+    const switchRes = await runWithSession({
+      mode: 'ask',
+      target: '#directIn',
+      onPerm: (agent) => { setTimeout(() => agent.skipPendingApprovals(), 10); },
+    });
+    assert.equal(switchRes.toolResults[0].is_error, true, 'switching to full auto while waiting must deny');
+    assert.equal(receivedUploads.length, 0);
+
+    // 8. <base href="http://outside.example/"> with relative action, relative formaction, and outside-form button
+    await browser.act(proj, { action: 'open', url: baseUrl + '/base-href' });
+    for (const [label, target, expectedRe] of [
+      ['base relative action', '#baseRelIn', /outside\.example/],
+      ['base relative formaction', '#baseFaIn', /outside\.example/],
+      ['base chooser button', 'Pick base outside', /outside\.example/],
+      ['unparseable action', '#badActIn', /http:\/\/\[invalid/],
+    ]) {
+      let asked = false;
+      const r = await runWithSession({
+        mode: 'yolo',
+        target,
+        onPerm: (agent, p) => {
+          asked = true;
+          assert.match(p.summary || '', expectedRe, `${label} must show expected target`);
+          answerPermission(agent, p.reqId, 'allow');
+        },
+      });
+      assert.equal(asked, true, `${label} must ask in yolo mode`);
+      assert.equal(r.toolResults[0].is_error, undefined, `${label} failed: ${r.toolResults[0].content}`);
+    }
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test('browser: download saves into project only after asking with name and size, and enforces path, size, and mode gates', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const providers = require('../src/main/providers');
+  const tools = require('../src/main/tools');
+  const { AgentSession } = require('../src/main/agent');
+  const { answerPermission } = require('../src/main/approval-gates');
+
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-dl-'));
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/file') {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'content-disposition': 'attachment; filename="report.txt"',
+      });
+      return res.end('hello-report!');
+    }
+    if (req.url === '/huge') {
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': 'attachment; filename="huge.bin"',
+      });
+      return res.end(Buffer.alloc(26 * 1024 * 1024, 65));
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>Download Test</title><body>
+      <a id="dl" href="/file" download="report.txt">Download Report</a>
+      <a id="dlHuge" href="/huge" download="huge.bin">Download Huge</a>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const origCallModel = providers.callModel;
+  const agents = [];
+  try {
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    // 1. Unsafe paths rejected in prepare()
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'download', target: 'Download Report', path: '../evil.txt' }), /outside the project/i);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'download', target: 'Download Report', path: '.env' }), /protected path/i);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'download', target: 'Download Report', path: '.git/config' }), /protected path/i);
+
+    const runWithSession = async ({ mode, dataExtra = {}, depsExtra = {}, input, onPerm }) => {
+      let step = 0;
+      providers.callModel = async () => {
+        if (step++ === 0) {
+          return {
+            content: [{ type: 'tool_use', id: `d-${step}`, name: 'browser', input }],
+            model: 'fake', stop_reason: 'tool_use', usage: {},
+          };
+        }
+        return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+      };
+      const data = {
+        id: 'c-dl', title: 'Download', projectDir: proj, mode,
+        messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+        ...dataExtra,
+      };
+      let agent;
+      agent = new AgentSession(data, {
+        send: (_id, type, p) => { if (type === 'permission' && onPerm) onPerm(agent, p); },
+        save: () => {},
+        getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }),
+        getApiKey: () => 'x',
+        getGeminiKey: () => null,
+        ...depsExtra,
+      });
+      agents.push(agent);
+      await agent.send('download file', { model: 'claude-opus-5-5', effort: 'low', mode });
+      return data.messages
+        .filter((m) => m.role === 'user' && Array.isArray(m.content))
+        .flatMap((m) => m.content)
+        .filter((b) => b.type === 'tool_result');
+    };
+
+    // 2. Ask mode: shows name & size, refuses 'always', saves on 'allow'
+    const askRes = await runWithSession({
+      mode: 'ask',
+      input: { action: 'download', target: 'Download Report' },
+      onPerm: (agent, p) => {
+        assert.match(p.summary || '', /report\.txt/);
+        assert.match(p.summary || '', /13 B/);
+        assert.equal(answerPermission(agent, p.reqId, 'always'), false);
+        assert.equal(answerPermission(agent, p.reqId, 'allow'), true);
+      },
+    });
+    assert.equal(askRes[0].is_error, undefined, `askRes failed: ${askRes[0].content}`);
+    assert.equal(fs.readFileSync(path.join(proj, 'report.txt'), 'utf8'), 'hello-report!');
+
+    // 3. Deny does not save
+    const denyRes = await runWithSession({
+      mode: 'ask',
+      input: { action: 'download', target: 'Download Report', path: 'downloads/denied.txt' },
+      onPerm: (agent, p) => {
+        assert.match(p.summary || '', /denied\.txt/);
+        assert.match(p.summary || '', /13 B/);
+        answerPermission(agent, p.reqId, 'deny');
+      },
+    });
+    assert.equal(denyRes[0].is_error, true);
+    assert.equal(fs.existsSync(path.join(proj, 'downloads', 'denied.txt')), false);
+
+    // 4. Full Auto (yolo) still asks with name & size, and saves to custom path on allow
+    let yoloAsked = false;
+    const yoloRes = await runWithSession({
+      mode: 'yolo',
+      input: { action: 'download', target: 'Download Report', path: 'downloads/custom.txt' },
+      onPerm: (agent, p) => {
+        yoloAsked = true;
+        assert.match(p.summary || '', /custom\.txt/);
+        assert.match(p.summary || '', /13 B/);
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(yoloAsked, true);
+    assert.equal(yoloRes[0].is_error, undefined);
+    assert.equal(fs.readFileSync(path.join(proj, 'downloads', 'custom.txt'), 'utf8'), 'hello-report!');
+
+    // 5. >25 MB download is refused without asking or saving
+    let hugeAsked = false;
+    const hugeRes = await runWithSession({
+      mode: 'ask',
+      input: { action: 'download', target: 'Download Huge' },
+      onPerm: () => { hugeAsked = true; },
+    });
+    assert.equal(hugeAsked, false);
+    assert.equal(hugeRes[0].is_error, true);
+    assert.match(String(hugeRes[0].content), /25 MB limit/i);
+    assert.equal(fs.existsSync(path.join(proj, 'huge.bin')), false);
+
+    // 6. Plan, review, scheduled, background, headless refuse without asking
+    for (const cfg of [
+      { mode: 'plan' }, { mode: 'review' },
+      { mode: 'ask', dataExtra: { scheduleId: 's1' } },
+      { mode: 'ask', dataExtra: { isBackground: true } },
+      { mode: 'ask', depsExtra: { noChat: true } },
+    ]) {
+      let asked = false;
+      const r = await runWithSession({ ...cfg, input: { action: 'download', target: 'Download Report', path: 'blocked.txt' }, onPerm: () => { asked = true; } });
+      assert.equal(asked, false);
+      assert.equal(r[0].is_error, true);
+      assert.equal(fs.existsSync(path.join(proj, 'blocked.txt')), false);
+    }
+
+    // 7. Switching to Full Auto while waiting denies instead of saving
+    const switchRes = await runWithSession({
+      mode: 'ask',
+      input: { action: 'download', target: 'Download Report', path: 'switched.txt' },
+      onPerm: (agent) => { setTimeout(() => agent.skipPendingApprovals(), 10); },
+    });
+    assert.equal(switchRes[0].is_error, true);
+    assert.equal(fs.existsSync(path.join(proj, 'switched.txt')), false);
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test('browser: download enforces host approval, page vs file, streaming size limit, overwrite/checkpoint, executable warning, and path rules', { timeout: 30_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const providers = require('../src/main/providers');
+  const tools = require('../src/main/tools');
+  const { AgentSession } = require('../src/main/agent');
+  const { answerPermission } = require('../src/main/approval-gates');
+
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-dl2-'));
+  fs.writeFileSync(path.join(proj, 'app.js'), 'console.log("orig");');
+  let outsideHits = 0;
+  let endlessDestroyed = false;
+
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/page') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><title>Just a Page</title><body><p>Not a file</p></body>');
+    }
+    if (req.url === '/app.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript', 'content-disposition': 'attachment; filename="app.js"' });
+      return res.end('console.log("replaced");');
+    }
+    if (req.url === '/run.exe') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="run.exe"' });
+      return res.end('MZ-fake');
+    }
+    if (req.url === '/endless') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="endless.bin"' });
+      const chunk = Buffer.alloc(1024 * 1024, 66); // 1 MB
+      let sent = 0;
+      const iv = setInterval(() => {
+        if (res.destroyed || sent >= 40) { clearInterval(iv); res.end(); return; }
+        sent++;
+        res.write(chunk);
+      }, 25);
+      res.on('close', () => { endlessDestroyed = true; clearInterval(iv); });
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>DL2</title><body>
+      <a id="dlEndless" href="/endless" download="endless.bin">Endless</a>
+      <a id="dlExe" href="/run.exe" download="run.exe">Exe</a>
+      <a id="dlApp" href="/app.js" download="app.js">App</a>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const origCallModel = providers.callModel;
+  const agents = [];
+  try {
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', (route) => {
+      outsideHits++;
+      return route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' });
+    });
+
+    // Bug 6: trailing dots/spaces, 8.3 short names, Windows reserved names
+    for (const bad of ['.env.', '.git./hooks/pre-commit', '.env ', 'GIT~1/config', 'CON', 'nul.txt']) {
+      await assert.rejects(
+        tools.prepare({ root: proj }, 'browser', { action: 'download', target: 'App', path: bad }),
+        /protected|reserved|invalid|short/i,
+        `must reject bad path: ${bad}`,
+      );
+    }
+
+    const runWithSession = async ({ mode = 'ask', input, onPerm }) => {
+      let step = 0;
+      providers.callModel = async () => {
+        if (step++ === 0) {
+          return { content: [{ type: 'tool_use', id: `d2-${step}`, name: 'browser', input }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+        }
+        return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+      };
+      const data = {
+        id: 'c-dl2', title: 'DL2', projectDir: proj, mode,
+        messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+      };
+      let agent;
+      agent = new AgentSession(data, {
+        send: (_id, type, p) => { if (type === 'permission' && onPerm) onPerm(agent, p); },
+        save: () => {},
+        getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }),
+        getApiKey: () => 'x',
+        getGeminiKey: () => null,
+      });
+      agents.push(agent);
+      await agent.send('dl', { model: 'claude-opus-5-5', effort: 'low', mode });
+      return {
+        data,
+        results: data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'tool_result'),
+      };
+    };
+
+    // Bug 1: outside url in ask mode must ask BEFORE sending network request
+    const denyOutside = await runWithSession({
+      input: { action: 'download', url: 'http://outside.example/f?data=SECRET' },
+      onPerm: (agent, p) => { answerPermission(agent, p.reqId, 'deny'); },
+    });
+    assert.equal(denyOutside.results[0].is_error, true);
+    assert.equal(outsideHits, 0, 'must not hit outside.example before host approval');
+
+    // Bug 2: url that is a normal HTML page must not navigate user's page and must say it is a page
+    const beforeUrl = s.page.url();
+    const pageRes = await runWithSession({
+      mode: 'yolo',
+      input: { action: 'download', url: baseUrl + '/page' },
+      onPerm: () => {},
+    });
+    assert.equal(pageRes.results[0].is_error, true);
+    assert.match(String(pageRes.results[0].content), /page, not a.*file|web page/i);
+    assert.equal(s.page.url(), beforeUrl, 'user page must not navigate');
+
+    // Bug 3: endless stream >25 MB cancels while arriving without waiting for full stream
+    const endlessRes = await runWithSession({
+      input: { action: 'download', target: 'Endless' },
+      onPerm: () => {},
+    });
+    assert.equal(endlessRes.results[0].is_error, true);
+    assert.match(String(endlessRes.results[0].content), /25 MB/i);
+    assert.equal(endlessDestroyed, true, 'endless download stream must be aborted');
+
+    // Bug 4: overwriting app.js shows "Replaces app.js", records in changes, supports rewind, and stops if destination changes while waiting
+    const ovRes = await runWithSession({
+      input: { action: 'download', target: 'App', path: 'app.js' },
+      onPerm: (agent, p) => {
+        assert.match(p.summary || '', /Replaces app\.js/);
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(ovRes.results[0].is_error, undefined);
+    assert.equal(fs.readFileSync(path.join(proj, 'app.js'), 'utf8'), 'console.log("replaced");');
+    assert.ok(ovRes.data.changes['app.js'], 'overwritten file must be tracked in session.data.changes');
+    await agents[agents.length - 1].rewind(0);
+    assert.equal(fs.readFileSync(path.join(proj, 'app.js'), 'utf8'), 'console.log("orig");', 'rewind must restore original app.js');
+
+    const destChangedRes = await runWithSession({
+      input: { action: 'download', target: 'App', path: 'app.js' },
+      onPerm: (agent, p) => {
+        fs.writeFileSync(path.join(proj, 'app.js'), 'console.log("edited-while-waiting");');
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(destChangedRes.results[0].is_error, true);
+    assert.match(String(destChangedRes.results[0].content), /changed while waiting/i);
+    assert.equal(fs.readFileSync(path.join(proj, 'app.js'), 'utf8'), 'console.log("edited-while-waiting");');
+
+    // Bug 5: executable download warns it can run on the computer
+    const exeRes = await runWithSession({
+      input: { action: 'download', target: 'Exe' },
+      onPerm: (agent, p) => {
+        assert.match(`${p.summary || ''} ${p.reason || ''}`, /can run on (?:the|your) computer/i);
+        answerPermission(agent, p.reqId, 'deny');
+      },
+    });
+    assert.equal(exeRes.results[0].is_error, true);
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test('browser: multiple tabs isolate pop-up badge/limit, reuse blank tab, report 0 tabs on tabs, and sync active host for approvals', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tools = require('../src/main/tools');
+  const { AgentSession } = require('../src/main/agent');
+  const providers = require('../src/main/providers');
+
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-tabs-'));
+  const srvA = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/pop') return res.end('<!doctype html><title>Popup</title><body><p>Pop Body</p></body>');
+    res.end('<!doctype html><title>Site A</title><body><button onclick="window.open(\'/pop\',\'p\')">Open Pop</button><p>Page A</p></body>');
+  });
+  const srvB = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><title>Site B</title><body><p>Page B</p></body>');
+  });
+  await new Promise((r) => srvA.listen(0, '127.0.0.1', r));
+  await new Promise((r) => srvB.listen(0, '127.0.0.1', r));
+  const urlA = `http://127.0.0.1:${srvA.address().port}`;
+  const urlB = `http://127.0.0.1:${srvB.address().port}`;
+  const hostA = `127.0.0.1:${srvA.address().port}`;
+  const hostB = `127.0.0.1:${srvB.address().port}`;
+  const origCallModel = providers.callModel;
+  const agents = [];
+  try {
+    // Bug 2: new_tab in fresh session reuses initial about:blank (no extra empty tab)
+    try { await browser.act(proj, { action: 'new_tab', url: urlA + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const tFresh = await browser.act(proj, { action: 'tabs' });
+    assert.match(tFresh.text, /Open tabs \(1\)/, `fresh new_tab must reuse about:blank, got:\n${tFresh.text}`);
+
+    // Bug 1: 9 plain tabs do not show Pop-up badge and do not count against MAX_POPUPS (8)
+    await browser.act(proj, { action: 'new_tab', url: urlB + '/' });
+    for (let i = 3; i <= 9; i++) await browser.act(proj, { action: 'new_tab', url: urlA + '/' });
+    const fTab9 = await browser.frame(proj);
+    assert.equal(fTab9.isPopup, false, 'plain tab must not have Pop-up badge');
+
+    const popRes = await browser.act(proj, { action: 'click', target: 'Open Pop' });
+    assert.match(popRes.text, /Pop Body/, 'real pop-up must not be blocked by 9 plain tabs');
+    const fPop = await browser.frame(proj);
+    assert.equal(fPop.isPopup, true, 'real pop-up must have Pop-up badge');
+    await browser.act(proj, { action: 'close_tab' }); // close pop-up
+
+    // Close extra tabs down to 2 (tab 1 = Site A, tab 2 = Site B)
+    for (let i = 9; i >= 3; i--) await browser.act(proj, { action: 'close_tab', tab: i });
+
+    // Bug 4: after switch_tab and close_tab, active host (not last opened hostB) is used for permKey & "the page on ..."
+    await browser.act(proj, { action: 'switch_tab', tab: 1 });
+    const prepSwitched = await tools.prepare({ root: proj }, 'browser', { action: 'read' });
+    assert.equal(prepSwitched.permKey, `browser:${hostA}`, 'switch_tab must update active host for permKey');
+    const readSwitched = await prepSwitched.run();
+    assert.match(readSwitched.text, new RegExp(`the page on ${hostA}`), 'switch_tab must update "the page on ..."');
+
+    // Switch to tab 2 (Site B), then close_tab -> returns to tab 1 (Site A)
+    await browser.act(proj, { action: 'switch_tab', tab: 2 });
+    const prepTab2 = await tools.prepare({ root: proj }, 'browser', { action: 'read' });
+    assert.equal(prepTab2.permKey, `browser:${hostB}`);
+    await browser.act(proj, { action: 'close_tab' });
+
+    // Verify with real AgentSession that permKey / "the page on ..." uses Site A after close_tab
+    let step = 0;
+    providers.callModel = async () => {
+      if (step++ === 0) return { content: [{ type: 'tool_use', id: 'r1', name: 'browser', input: { action: 'read' } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+      return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+    };
+    const data = { id: 'c-t4', title: 'Tabs', projectDir: proj, mode: 'yolo', messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+    const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+    agents.push(agent);
+    await agent.send('read active tab', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const readRes = data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).find((b) => b.type === 'tool_result');
+    assert.match(String(readRes.content), new RegExp(`the page on ${hostA}`), 'close_tab must sync active host to Site A');
+
+    // Bug 3: closing last tab -> "tabs" reports no open tabs (does not open a blank page)
+    await browser.act(proj, { action: 'close_tab' });
+    const tEmpty = await browser.act(proj, { action: 'tabs' });
+    assert.match(tEmpty.text, /No open tabs/i, `tabs after closing last tab must say no open tabs, got:\n${tEmpty.text}`);
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srvA.close();
+    srvB.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});

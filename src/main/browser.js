@@ -237,9 +237,10 @@ async function start(graphics) {
 }
 
 const MAX_POPUPS = 8;
+const MAX_TABS = 12;
 
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupPages = new WeakSet(); this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
 
   pageState(page) {
     if (!page) return null;
@@ -252,11 +253,11 @@ class BrowserSession {
   }
 
   isPopupActive() {
-    return !this.app && this.pages.length > 1 && !!this.page && this.pages[0] !== this.page;
+    return !this.app && !!this.page && this.popupPages.has(this.page);
   }
 
   openPopupCount() {
-    return this.app ? 0 : Math.max(0, this.pages.filter((p) => p && !p.isClosed()).length - 1);
+    return this.app ? 0 : this.pages.filter((p) => p && !p.isClosed() && this.popupPages.has(p)).length;
   }
 
   reconcileActivePage() {
@@ -308,7 +309,7 @@ class BrowserSession {
       this.context = null;
     }
     if (!this.context) {
-      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
+      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme, acceptDownloads: true };
       const saved = await logins.read(this.key);
       this.loginSites = saved.sites;
       // Saved sign-ins that the browser refuses must not stop it from opening.
@@ -429,11 +430,12 @@ class BrowserSession {
       });
       page.on('popup', (popup) => {
         this.pages = this.pages.filter((p) => p && !p.isClosed());
-        if (this.pages.length - 1 >= MAX_POPUPS) {
+        if (this.openPopupCount() >= MAX_POPUPS) {
           this.popupNotes.push(`Pop-up blocked (limit of ${MAX_POPUPS} open pop-ups reached).`);
           popup.close().catch(() => {});
           return;
         }
+        this.popupPages.add(popup);
         this.attach(popup);
         const pUrl = (() => { try { return popup.url(); } catch { return ''; } })();
         this.popupNotes.push(`Pop-up opened (${pUrl && pUrl !== 'about:blank' ? pUrl : 'new window'}); switched to pop-up.`);
@@ -444,14 +446,18 @@ class BrowserSession {
         const wasMain = this.pages[0] === page;
         const closedUrl = (() => { try { return page.url(); } catch { return ''; } })();
         this.pages = this.pages.filter((p) => p && p !== page && !p.isClosed());
+        const explicit = this._closingExplicit === page;
+        if (explicit) this._closingExplicit = null;
         if (wasActive) {
           const next = this.pages[this.pages.length - 1] || null;
           this.page = next;
           if (next) {
-            const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
-            this.popupNotes.push(wasMain
-              ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
-              : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            if (!explicit) {
+              const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
+              this.popupNotes.push(wasMain
+                ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
+                : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            }
             this._switchStreamTo(next).catch(() => {});
           } else {
             this.stopStream().catch(() => {});
@@ -927,16 +933,159 @@ async function watch(s, page, { target, seconds, signal }) {
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
-async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function locateUploadElement(page, target) {
+  const t = String(target || '').trim() || 'input[type="file"]';
+  const tryCss = /^[a-z0-9_.\-#\[\]="'*:()\s>+~]+$/i.test(t) && (/[#.\[\]>+~:]|^input\b/i.test(t));
+  if (tryCss) {
+    try {
+      const mainLoc = page.locator(t).first();
+      if (await mainLoc.count().catch(() => 0)) return mainLoc;
+    } catch { /* not a CSS selector */ }
+    for (const fr of page.frames()) {
+      if (fr === page.mainFrame()) continue;
+      try {
+        const subLoc = fr.locator(t).first();
+        if (await subLoc.count().catch(() => 0)) return subLoc;
+      } catch { /* ignore */ }
+    }
+  }
+  return locate(page, t, 'click');
+}
+
+async function inspectElementHandleMeta(page, handle) {
+  const ownerFrame = await handle.ownerFrame().catch(() => null);
+  const topUrl = page.url();
+  const frameUrl = ownerFrame?.url() || topUrl;
+  const info = await handle.evaluate((node) => {
+    const tag = (node.tagName || '').toLowerCase();
+    const type = String(node.getAttribute?.('type') || node.type || '').toLowerCase();
+    const f = node.form || node.closest?.('form');
+    const rawAction = f ? (f.getAttribute('action') || '') : '';
+    const formActions = [];
+    if (f) {
+      for (const ctrl of Array.from(f.elements || [])) {
+        const ctag = (ctrl.tagName || '').toLowerCase();
+        const ctype = String(ctrl.getAttribute?.('type') || ctrl.type || '').toLowerCase();
+        const isSubmit = (ctag === 'button' && (!ctype || ctype === 'submit'))
+          || (ctag === 'input' && (ctype === 'submit' || ctype === 'image'));
+        if (isSubmit && ctrl.hasAttribute('formaction')) {
+          formActions.push(ctrl.getAttribute('formaction') || '');
+        }
+      }
+    } else if ((tag === 'button' || tag === 'input') && node.hasAttribute?.('formaction')) {
+      formActions.push(node.getAttribute('formaction') || '');
+    }
+    return { isFileInput: tag === 'input' && type === 'file', rawAction, formActions, baseURI: node.baseURI || '' };
+  });
+  const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+  const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+  const topOrigin = originOf(topUrl);
+  const frameOrigin = originOf(frameUrl);
+  const baseHref = info.baseURI || frameUrl;
+  const outsideOrigins = [];
+  const addOutside = (host, label) => {
+    if (!host || !isLoopbackHost(host)) {
+      if (label && !outsideOrigins.includes(label)) outsideOrigins.push(label);
+    }
+  };
+  let formUrl = '';
+  let formBad = false;
+  if (info.rawAction) {
+    try { formUrl = new URL(info.rawAction, baseHref).href; } catch { formBad = true; addOutside('', info.rawAction); }
+  }
+  const formOrigin = formBad ? info.rawAction : (formUrl ? originOf(formUrl) : frameOrigin);
+  const formActionOriginList = [];
+  for (const rawFa of info.formActions || []) {
+    if (!rawFa) continue;
+    try {
+      const faUrl = new URL(rawFa, baseHref).href;
+      formActionOriginList.push({ url: faUrl, origin: originOf(faUrl) || faUrl, host: hostOf(faUrl) });
+    } catch {
+      formActionOriginList.push({ url: rawFa, origin: rawFa, host: '' });
+    }
+  }
+  const topHost = hostOf(topUrl);
+  const frameHost = hostOf(frameUrl);
+  const formHost = formUrl ? hostOf(formUrl) : frameHost;
+  addOutside(topHost, topOrigin || topUrl);
+  addOutside(frameHost, frameOrigin || frameUrl);
+  if (formUrl) addOutside(formHost, formOrigin || formUrl);
+  for (const fa of formActionOriginList) addOutside(fa.host, fa.origin);
+  const isLocalOnly = outsideOrigins.length === 0 && !!topHost && isLoopbackHost(topHost)
+    && !!frameHost && isLoopbackHost(frameHost);
+  const formActionOrigins = [...new Set(formActionOriginList.map((f) => f.origin))].sort().join(',');
+  const siteLabel = outsideOrigins.length ? outsideOrigins.join(', ') : (topOrigin || topUrl || 'unknown site');
+  return {
+    pageRef: page,
+    frameRef: ownerFrame,
+    isFileInput: info.isFileInput,
+    topOrigin,
+    frameOrigin,
+    formOrigin,
+    formActionOrigins,
+    outsideOrigins,
+    isLocalOnly,
+    siteLabel,
+  };
+}
+
+async function readUploadTargetMeta(page, target) {
+  const el = await locateUploadElement(page, target);
+  const handle = await el.elementHandle({ timeout: 5000 }).catch(() => null);
+  if (!handle) throw new Error(`Could not find upload target "${target || 'input[type="file"]'}".`);
+  try {
+    const meta = await inspectElementHandleMeta(page, handle);
+    return { el, ...meta };
+  } finally {
+    await handle.dispose().catch(() => {});
+  }
+}
+
+/** Inspects the current browser page/frame/form origin for an upload before asking approval. */
+async function inspectUploadTarget(key, target) {
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is missing).');
+  const s = sessions.get(key);
+  if (!s) throw new Error('No browser session is open. Open a page first.');
+  return s.withLock(async () => {
+    const page = s.reconcileActivePage();
+    if (!page || page.isClosed()) throw new Error('No open browser page for upload.');
+    const meta = await readUploadTargetMeta(page, target);
+    return {
+      pageRef: meta.pageRef,
+      frameRef: meta.frameRef,
+      topOrigin: meta.topOrigin,
+      frameOrigin: meta.frameOrigin,
+      formOrigin: meta.formOrigin,
+      formActionOrigins: meta.formActionOrigins,
+      outsideOrigins: meta.outsideOrigins,
+      isLocalOnly: meta.isLocalOnly,
+      siteLabel: meta.siteLabel,
+    };
+  });
+}
+
+async function act(key, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null, onDownload = null } = {}) {
   if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
-  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal }); } finally { s.saveLoginsSoon(); } });
+  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, _uploadSnapshot, onNeedApproval, onDownload }); } finally { s.saveLoginsSoon(); } });
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null, onDownload = null } = {}) {
   signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
+  if (action === 'tabs') {
+    if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+    s.reconcileActivePage();
+    const items = await Promise.all(s.pages.map(async (p, i) => ({
+      index: i + 1,
+      url: (() => { try { return p.url(); } catch { return ''; } })(),
+      title: await p.title().catch(() => ''),
+      active: p === s.page,
+    })));
+    const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+    return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+  }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
   let page = await s.ensure(viewport);
   const settle = async (target = page) => {
@@ -1092,6 +1241,285 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'tabs': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        const items = await Promise.all(s.pages.map(async (p, i) => ({
+          index: i + 1,
+          url: (() => { try { return p.url(); } catch { return ''; } })(),
+          title: await p.title().catch(() => ''),
+          active: p === s.page,
+        })));
+        const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+        return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+      }
+      case 'new_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetUrl = '';
+        if (input.url) {
+          targetUrl = mapUrl(String(input.url));
+          if (!/^https?:\/\//i.test(targetUrl)) throw new Error('Only http(s) addresses can be opened.');
+          if (!(await hostAllowed(new URL(targetUrl).hostname))) throw new Error(`${new URL(targetUrl).hostname} is on a private network.`);
+        }
+        const canReuseBlank = s.pages.length === 1 && !s.popupPages.has(s.pages[0]) && !s.pages[0].isClosed()
+          && (s.pages[0].url() || 'about:blank') === 'about:blank';
+        if (!canReuseBlank && s.pages.length >= MAX_TABS) throw new Error(`Tab limit (${MAX_TABS}) reached. Close a tab first.`);
+        const nextPage = canReuseBlank ? s.pages[0] : await s.context.newPage();
+        if (viewport) await nextPage.setViewportSize(viewport);
+        if (!canReuseBlank) s.attach(nextPage);
+        else s.page = nextPage;
+        page = nextPage;
+        await s._switchStreamTo(nextPage);
+        if (targetUrl) {
+          emitCursor(true, 'Opening tab ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 34), 0.52, 0.44);
+          const r = await s.gotoExplicit(nextPage, targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => {
+            throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}.`);
+          });
+          s.lastStatus = r?.status() ?? null;
+          s._lastTitle = await nextPage.title().catch(() => '');
+          await settle(nextPage);
+        }
+        break;
+      }
+      case 'switch_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = null;
+        if (Number.isInteger(input.tab) && input.tab >= 1 && input.tab <= s.pages.length) {
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+        }
+        if (!targetPage || targetPage.isClosed()) {
+          throw new Error(`Tab not found. Use action "tabs" to see open tabs (1..${s.pages.length}).`);
+        }
+        s.page = targetPage;
+        page = targetPage;
+        await s._switchStreamTo(targetPage);
+        await targetPage.bringToFront().catch(() => {});
+        if (viewport) await targetPage.setViewportSize(viewport).catch(() => {});
+        break;
+      }
+      case 'close_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = s.page;
+        if (Number.isInteger(input.tab)) {
+          if (input.tab < 1 || input.tab > s.pages.length) throw new Error(`Tab ${input.tab} not found (1..${s.pages.length}).`);
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          targetPage = null;
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+          if (!targetPage) throw new Error(`Tab "${input.target}" not found.`);
+        }
+        if (!targetPage || targetPage.isClosed()) throw new Error('No open tab to close.');
+        const closedUrl = (() => { try { return targetPage.url(); } catch { return ''; } })();
+        s._closingExplicit = targetPage;
+        await targetPage.close();
+        s.reconcileActivePage();
+        if (!s.page || s.page.isClosed()) {
+          return { url: '', text: `Closed tab (${closedUrl || 'about:blank'}). No open tabs remain.` };
+        }
+        const view = await snapshot(s.page, s, { full: !!input.full });
+        return { ...view, text: `Closed tab (${closedUrl || 'about:blank'}). Switched to ${view.url}.\n\n${view.text}` };
+      }
+      case 'download': {
+        if (s.app) throw new Error('download works on web pages only.');
+        if (!input.target && !input.url) throw new Error('download needs target or url.');
+        if (typeof onDownload !== 'function') throw new Error('download requires a save handler.');
+        let el = null;
+        let dlUrl = '';
+        const MAX_DL_BYTES = 25 * 1024 * 1024;
+        const DL_TIMEOUT_MS = 30000;
+        let dlPage = null;
+        if (input.target) {
+          el = await locate(page, input.target, 'click');
+          await aimLocator(el, 'Download');
+        } else {
+          const raw = String(input.url || '').trim();
+          const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+          let u;
+          try { u = new URL(url); } catch { throw new Error(`Invalid URL: ${raw}`); }
+          if (!/^https?:$/.test(u.protocol)) throw new Error('Only http:// and https:// URLs are allowed.');
+          if (!(await hostAllowed(u.hostname))) throw new Error(`${u.hostname} is on a private network.`);
+          dlUrl = mapUrl(u.href);
+          dlPage = await s.context.newPage();
+          if (s.browser) redirects.rememberOpened(s.browser, dlUrl);
+          const dlSt = s.pageState(dlPage);
+          if (dlSt) dlSt.explicitLoopbackNav = isLoopbackHost(u.hostname);
+        }
+        const activeDlPage = dlPage || page;
+        s.inflight.clear();
+        let cdp = null;
+        let activeDownload = null;
+        let receivedBytes = 0;
+        let abortReason = '';
+        let dlSettled = false;
+        let timer = null;
+        let rejectAbort = null;
+        const abortPromise = new Promise((_, rej) => { rejectAbort = rej; });
+        const triggerAbort = (msg) => {
+          if (abortReason || dlSettled) return;
+          abortReason = msg;
+          if (activeDownload) {
+            activeDownload.cancel().catch(() => {});
+            activeDownload.delete().catch(() => {});
+          }
+          if (dlPage && !dlPage.isClosed()) dlPage.close().catch(() => {});
+          rejectAbort?.(new Error(msg));
+        };
+        const onSignalAbort = () => triggerAbort('Stopped.');
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
+        timer = setTimeout(() => triggerAbort('Download timed out.'), DL_TIMEOUT_MS);
+        try {
+          cdp = await activeDlPage.context().newCDPSession(activeDlPage).catch(() => null);
+          if (cdp) {
+            cdp.on('Network.responseReceived', (ev) => {
+              const len = Number(ev?.response?.headers?.['content-length'] || ev?.response?.headers?.['Content-Length'] || 0);
+              if (len > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            cdp.on('Network.dataReceived', (ev) => {
+              receivedBytes += Number(ev?.dataLength || 0);
+              if (receivedBytes > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            await cdp.send('Network.enable').catch(() => {});
+          }
+          const dlPromise = activeDlPage.waitForEvent('download', { timeout: 15000 }).then((d) => {
+            activeDownload = d;
+            if (abortReason) {
+              d.cancel().catch(() => {});
+              d.delete().catch(() => {});
+            }
+            return d;
+          });
+          if (el) {
+            await Promise.race([el.click(), abortPromise]);
+            activeDownload = await Promise.race([dlPromise, abortPromise]);
+          } else {
+            const gotoResult = await Promise.race([
+              dlPage.goto(dlUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }).then((res) => ({ kind: 'nav', res })).catch((err) => ({ kind: 'err', err })),
+              dlPromise.then((d) => ({ kind: 'dl', d })),
+              abortPromise,
+            ]);
+            if (gotoResult.kind === 'nav') {
+              const hdrs = gotoResult.res ? await gotoResult.res.allHeaders().catch(() => ({})) : {};
+              const disp = String(hdrs['content-disposition'] || '');
+              const ctype = String(hdrs['content-type'] || '');
+              if (!/attachment/i.test(disp)) {
+                dlPromise.catch(() => {});
+                if (/html|xhtml/i.test(ctype) || !ctype) {
+                  throw new Error(`${dlUrl} is a web page, not a downloadable file.`);
+                }
+                throw new Error(`${dlUrl} opened in the browser instead of downloading as a file.`);
+              }
+              activeDownload = await Promise.race([dlPromise, abortPromise]);
+            } else if (gotoResult.kind === 'err') {
+              // Chromium throws net::ERR_ABORTED on dlPage.goto() when a download starts.
+              activeDownload = await Promise.race([dlPromise, abortPromise]).catch((dlErr) => {
+                if (abortReason) throw new Error(abortReason);
+                throw new Error(`No download started (${String(gotoResult.err?.message || dlErr?.message || dlErr).split('\n')[0]}).`);
+              });
+            } else {
+              activeDownload = gotoResult.d;
+            }
+          }
+          const dlPathPromise = activeDownload.path();
+          const tempPath = await Promise.race([dlPathPromise, abortPromise]);
+          dlSettled = true;
+          if (abortReason) throw new Error(abortReason);
+          const failure = await activeDownload.failure().catch(() => null);
+          if (failure) throw new Error(`Download failed: ${failure}`);
+          if (!tempPath) throw new Error('Download did not produce a local file.');
+          const stat = await fs.promises.stat(tempPath);
+          const saved = await onDownload({
+            tempPath,
+            suggestedFilename: activeDownload.suggestedFilename() || 'download',
+            url: activeDownload.url(),
+            size: stat.size,
+          });
+          const view = await snapshot(page, s, { full: !!input.full });
+          return { ...view, text: `Saved ${saved.destRel} (${saved.sizeText}) from ${saved.url}.\n\n${view.text}`, savedRel: saved.destRel, savedAbs: saved.destAbs, savedDiff: saved.diff };
+        } catch (e) {
+          if (abortReason) throw new Error(abortReason);
+          if (/^No download started|is a web page|opened in the browser|exceeds the 25 MB|Download timed out|Stopped|Download failed|not approved|changed while waiting|protected|reserved|short|invalid/i.test(String(e?.message || ''))) throw e;
+          throw new Error(`No download started (${String(e?.message || e).split('\n')[0]}).`);
+        } finally {
+          dlSettled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onSignalAbort);
+          if (activeDownload) await activeDownload.delete().catch(() => {});
+          if (cdp) await cdp.detach().catch(() => {});
+          if (dlPage && !dlPage.isClosed()) await dlPage.close().catch(() => {});
+        }
+      }
+      case 'upload': {
+        if (s.app) throw new Error('upload works on web pages only.');
+        const snap = _uploadSnapshot;
+        if (!snap?.files?.length || !snap?.expect) throw new Error('upload requires validated file bytes and target snapshot.');
+        const curMeta = await readUploadTargetMeta(page, input.target);
+        const exp = snap.expect;
+        if (curMeta.pageRef !== exp.pageRef || curMeta.frameRef !== exp.frameRef
+            || curMeta.topOrigin !== exp.topOrigin || curMeta.frameOrigin !== exp.frameOrigin
+            || curMeta.formOrigin !== exp.formOrigin
+            || curMeta.formActionOrigins !== exp.formActionOrigins) {
+          throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+        }
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        await aimLocator(curMeta.el, 'Upload ' + snap.files.map((f) => f.name).join(', '));
+        const payload = snap.files.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer }));
+        if (curMeta.isFileInput) {
+          await curMeta.el.setInputFiles(payload);
+        } else {
+          let chooser;
+          const chooserPromise = page.waitForEvent('filechooser', { timeout: 5000 });
+          try {
+            await curMeta.el.click();
+            chooser = await chooserPromise;
+          } catch (e) {
+            chooserPromise.catch(() => {});
+            throw new Error(`Clicking "${input.target || 'upload button'}" did not open a file chooser (${String(e?.message || e).split('\n')[0]}).`);
+          }
+          let chosenEl = null;
+          try { chosenEl = await Promise.resolve(chooser.element()); } catch { chosenEl = null; }
+          if (!chosenEl) throw new Error('Could not inspect the file input opened by the file chooser.');
+          try {
+            const realMeta = await inspectElementHandleMeta(page, chosenEl);
+            const approvedOutside = new Set(exp.outsideOrigins || []);
+            const unapprovedOutside = realMeta.outsideOrigins.filter((o) => !approvedOutside.has(o));
+            if (unapprovedOutside.length > 0) {
+              if (typeof onNeedApproval !== 'function') {
+                throw new Error(`Upload to ${realMeta.siteLabel} requires user approval.`);
+              }
+              const ok = await onNeedApproval(realMeta);
+              if (!ok) throw new Error(`Upload to ${realMeta.siteLabel} was not approved.`);
+              const afterMeta = await inspectElementHandleMeta(page, chosenEl);
+              if (afterMeta.pageRef !== realMeta.pageRef || afterMeta.frameRef !== realMeta.frameRef
+                  || afterMeta.topOrigin !== realMeta.topOrigin || afterMeta.frameOrigin !== realMeta.frameOrigin
+                  || afterMeta.formOrigin !== realMeta.formOrigin
+                  || afterMeta.formActionOrigins !== realMeta.formActionOrigins) {
+                throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+              }
+            }
+            await chooser.setFiles(payload);
+          } finally {
+            await chosenEl.dispose().catch(() => {});
+          }
+        }
+        await afterInteract(before);
+        break;
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
@@ -1306,4 +1734,15 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+function activeHost(key) {
+  const s = sessions.get(key);
+  if (!s || s.app) return '';
+  const p = s.reconcileActivePage();
+  if (!p || p.isClosed()) return '';
+  try {
+    const u = new URL(p.url());
+    return /^https?:$/.test(u.protocol) ? u.host.toLowerCase() : '';
+  } catch { return ''; }
+}
+
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
