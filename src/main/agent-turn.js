@@ -66,6 +66,9 @@ function noteUserRequest(session, t) {
 }
 
 /** The user message's blocks: the text, mentions, continuation and bug-report notes, spec checklist. */
+/** A question about how something on a web page moves. Small models fetch the page's code for it and never look. */
+const asksAboutMotion = (text) => /https?:\/\//i.test(text) && /\b(?:animat\w*|motion|moves?|moving|movement|nore|norche|norachora|ghore|ghurche)\b|অ্যানিমেশন|এনিমেশন|নড়ে|নড়ে|ঘোরে/i.test(text);
+
 async function buildUserBlocks(session, t, images) {
   const { text, s, signal } = t;
   const mentioned = s.hostedReview ? null : await session.expandMentions(text, signal);
@@ -81,6 +84,7 @@ async function buildUserBlocks(session, t, images) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
+  if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
   if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
     try {
@@ -788,4 +792,4 @@ async function runTurn(session, t, text, images, extra) {
   return concludeTurn(session, t);
 }
 
-module.exports = { runTurn, CONTINUE, BREAK };
+module.exports = { asksAboutMotion, runTurn, CONTINUE, BREAK };
