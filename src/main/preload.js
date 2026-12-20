@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('drops', {
   procStop: invoke('proc:stop'),
   procOutput: invoke('proc:output'),
   browserInteract: invoke('browser:interact'),
+  browserLogins: invoke('browser:logins'),
+  browserRememberLogin: invoke('browser:remember-login'),
   browserStream: invoke('browser:stream'),
   onBrowserStream: on('browser:stream'),
   editorInlineAi: invoke('editor:inlineAi'),

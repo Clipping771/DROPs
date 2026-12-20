@@ -603,6 +603,27 @@ async function setMcpOAuth(key, value) {
   });
 }
 
+// ---- Browser sign-ins ---------------------------------------------------------------------------
+// One encrypted blob per project folder, in its own private file. The folder is kept beside it so that the
+// sign-ins of a deleted project go too.
+const browserLoginsFile = () => path.join(dir(), 'browser-logins.json');
+const loginKey = (projectDir) => crypto.createHash('sha256').update(path.resolve(String(projectDir)).toLowerCase()).digest('hex');
+async function getBrowserLogins(projectDir) {
+  const text = await decryptAsync(readJson(browserLoginsFile(), {})?.[loginKey(projectDir)]?.enc);
+  try { return text ? JSON.parse(text) : null; } catch { return null; }
+}
+async function setBrowserLogins(projectDir, value) {
+  const enc = value == null ? null : await encryptAsync(JSON.stringify(value));
+  const file = browserLoginsFile(), key = loginKey(projectDir);
+  withFileLockSync(file, () => {
+    const all = readJson(file, {}) || {};
+    uncacheDecrypted(all[key]?.enc);
+    if (enc) all[key] = { dir: path.resolve(String(projectDir)), enc }; else delete all[key];
+    for (const [k, r] of Object.entries(all)) if (k !== key && !fs.existsSync(String(r?.dir || ''))) { uncacheDecrypted(r?.enc); delete all[k]; }
+    writeJson(file, all, { privateFile: true });
+  });
+}
+
 function isValidProviderUrl(u) {
   if (!u) return true;
   try {
@@ -1321,4 +1342,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, getMcpOAuth, setMcpOAuth, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
