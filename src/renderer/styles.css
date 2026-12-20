@@ -968,7 +968,11 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 
 .diff { font: 12px/1.6 var(--mono); }
 .diff .hh { color: var(--muted); background: var(--panel-2); padding: 4px 14px; font-size: 12px; border-bottom: 1px solid var(--line); }
-.diff .ln { display: grid; grid-template-columns: 44px 44px 18px 1fr; white-space: pre-wrap; word-break: break-all; }
+.diff .ln { display: grid; grid-template-columns: 44px 44px 18px 1fr; white-space: pre-wrap; word-break: break-all; cursor: pointer; }
+.diff .ln:hover { background: var(--hover, rgba(128, 128, 128, 0.08)); }
+.diff-comment-box { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--bg2, var(--bg)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.diff-comment-loc { font-size: 11px; color: var(--accent); white-space: nowrap; }
+.diff-comment-input { flex: 1; min-width: 120px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 12px; }
 .diff .ln span.no { color: var(--dim); text-align: right; padding-right: 10px; user-select: none; font-size: 12px; }
 .diff .ln.a { background: var(--add-bg); } .diff .ln.a .sg { color: var(--ok); }
 .diff .ln.d { background: var(--del-bg); } .diff .ln.d .sg { color: var(--err); }
