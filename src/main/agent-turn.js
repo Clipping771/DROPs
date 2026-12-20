@@ -584,6 +584,13 @@ async function finalAnswerStep(session, t, message) {
       return CONTINUE;
     }
   }
+  if (run.unsureMessages?.length) {
+    const said = run.unsureMessages.splice(0);
+    session.emit('answer-superseded', {});
+    session.data.messages.push({ role: 'user', content: [{ type: 'text',
+      text: `[DROPs] While you worked the user also wrote: ${said.map((m) => `"${m}"`).join('; ')}. If that is already answered or done, give your final answer again, complete. If not, do it now.` }] });
+    return CONTINUE;
+  }
   // Verification guard: only a real check after the last edit counts, and it must pass.
   if (s.evidenceCheck !== false && run.edited && (session.data.requirements || []).length && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode)) {
     await session.reverifyStale(t.ctx, run).catch(() => 0);

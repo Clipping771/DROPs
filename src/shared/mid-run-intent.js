@@ -6,12 +6,14 @@
 })(function () {
 // Recognize local status replies and questions promoted from the queue.
 const actionStart = /^(?:(?:and|then|also)\s+|(?:please|actually)[\s,]+|(?:can|could|would)\s+(?:you|we)\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+)*(?:fix|solve|repair|debug|patch|edit|modify|change|update|add|create|build|rebuild|implement|write|remove|delete|refactor|rename|install|run|rerun|re-run|test|deploy|commit|push|revert|undo|stop|cancel|make|restyle|redesign|polish|replace|check|review|inspect|use|keep|skip|switch to|don['’]t|do not|avoid)\b/i;
-const banglaAction = /\b(?:koro|kore\s*(?:dao|den)|banao|baniye\s*dao|dekho\s*to|chalao|dao)\b|(?:করো|করুন|করে\s*(?:দাও|দিন)|বানাও|চালাও|দেখো)/i;
+const banglaAction = /\b(?:koro|kore\s*(?:dao|den)|banao|baniye\s*dao|dekho\s*to|chalao|dekhao|boshao|shorao|bodlao|lagao|dao)\b|(?:করো|করুন|করে\s*(?:দাও|দিন)|বানাও|চালাও|দেখো)/i;
 const question = /^(?:why|what|how|when|where|which|who|is|are|does|do|did|have|has|was|were|should|could|can|would|kon|কোন)\s|^(?:tumi|apni|তুমি|আপনি)\s+(?:ki|কি|কী)\s+|^(?:please\s+)?(?:explain|tell me|can you explain)\b|^i\s+(?:need|want)\s+to\s+(?:know|understand)\b|\b(?:keno|kivabe|kibhabe|kokhon|kothay|konta|koyta|koto\s*dur|ki mone hoy|ki obostha|parbe ki)\b|\b(?:ki|kee)\s+(?:pass|fail|hobe|hoise|hoyeche|bujhso|dekhso)\b|\b(?:hoise|hoyeche|korso|korcho|dekhecho|ach[e]?|ase)\s+ki\b|(?:কেন|কীভাবে|কিভাবে|কখন|কোথায়|কোথায়|কোনটা|কয়টা|কত\s*দূর|কী মনে হয়|কি মনে হয়)|(?:কি|কী)\s+(?:হবে|হয়েছে|হয়েছে|দেখেছ|পাস|ফেল)|[?？]$/i;
 const resultQuestion = /^(?:tests?|build|deploy|run)\s+(?:(?:ki\s+)?(?:pass|fail)\s+(?:hoise|hoyeche|korse|korche)|(?:hoise|hoyeche)(?:\s+ki)?|(?:status|results?)\s*(?:please)?)\s*[?!.]*$/i;
 
 // "ki" or "koto" anywhere makes a sentence a question in Banglish, and people rarely type the question mark.
-const banglaQuestion = /\b(?:ki|kee|ken|keno|koto|kobe|kemne|kemon|kothay|kon)\b|(?:^|\s)(?:কি|কী|কেন|কত|কবে|কেমন|কোথায়|কোথায়)(?=\s|$)/i;
+const banglaQuestion = /\b(?:ki|kee|ken|kan|keno|koto[a-z]*|koyta|koyti|koita|kobe|kokhon|kemne|kemon|kivabe|kibhabe|kothay|kothae|kon|kondike|konta|naki|kichu (?:pele|pela|paiso|paile))\b|\bache to$|(?:^|\s)(?:কি|কী|কেন|কত\S*|কয়টা|কয়টা|কবে|কখন|কেমন|কীভাবে|কিভাবে|কোথায়|কোথায়|কোন|কোনটা|নাকি)(?=\s|$)|^(?:eta|time left|how (?:long|much|many))$/i;
+// "bro when will it be done": the name in front does not change what it is.
+const calling = /^(?:(?:vai|bhai|bro|hey|hi|ok|okay|accha|acha|ar|and|so|but|ভাই|আচ্ছা|আর)[\s,]+)+/i;
 // Said to DROPs, not asked of it: there is nothing to do.
 const smallTalk = /^(?:(?:ok(?:ay)?|thanks?|thank you|thx|ty|great|nice|cool|good(?: job| work)?|perfect|awesome|well done|hi|hello|hey|salam|wait|hmm+|yes|yeah|yep|no|nah?|never ?mind|lol|wow|continue|resume|go on|keep going|ha+|hae|hya|ji|accha|acha|thik ?ache|dhonnobad|(?:onek |khub )?(?:valo|bhalo|shundor|sundor)(?: (?:hoyeche|hoise|hocche|hocce|lagche|lagse))?|vai|bhai|bro|so much|a lot|ধন্যবাদ|আচ্ছা|ঠিক আছে|হ্যাঁ|না|(?:খুব |অনেক )?(?:ভালো|সুন্দর)(?: (?:হয়েছে|হয়েছে|হচ্ছে|লাগছে))?|ভাই)(?:[\s,!.]+|$))+$/i;
 const yes = /^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|allow|approve|go ahead|do it|run it|ha+|hae|hya|ji|thik ?ache|koro|kore dao|dao|হ্যাঁ|ঠিক আছে|করো|করুন|করে দাও)(?:[\s,!.]+|$))+$/i;
@@ -53,14 +55,29 @@ function testResultQuestionLanguage(prompt) {
 
 function isStandaloneQuestion(prompt) {
   const text = prompt.trim();
-  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || ((question.test(text) || banglaQuestion.test(text)) && !isWorkRequest(text));
+  return !!statusQuestionLanguage(text) || resultQuestion.test(text) || ((question.test(text.replace(calling, '')) || banglaQuestion.test(normalizeQuestion(text))) && !isWorkRequest(text));
+}
+
+/** A time question, whoever it is for: "kotokkhon lagbe", "how long". */
+function isTimeQuestion(prompt) {
+  const text = normalizeQuestion(prompt).replace(calling, '');
+  return text.length < 80 && !hasActionRequest(text) && /\bkoto ?(?:kkhon|khon|kkhn|(?:time|somoy|shomoy|deri|min(?:ute)?|ghonta)\b)|\bkobe (?:shesh|hobe)|\bkokhon (?:shesh|hobe)|কতক্ষণ|কত (?:সময়|সময়|দেরি)|\bhow (?:long|much (?:longer|time|more time))\b|\btime left\b|^eta$|\bwhen will (?:it|this|you) (?:be )?(?:done|finish|ready)/.test(text);
+}
+
+// A wish or a fault, told without saying what to do: "dark mode chai", "font choto", "login kaj kore na".
+const wishOrFault = /\b(?:chai|lagbe|lagbo|dorkar|hobe|hoite hobe|uchit|thakbe|thakuk|hok|need(?:s|ed)?|want|should|must|instead|too|broken|missing|wrong|ugly|slow|choto|boro|beshi|kom|faltu|baje|kharap|bhul|vul|bodlano|dekha(?:y|cche|cce)|dekha jay)\b|\b(?:kore|lage|lagche|lagse|ashe|ase|hoy|hocche|hocce|jay|jacche|thake|khule|dekhay|chole|pare) ?(?:na|nah|nai|ni)\b|\b(?:doesn['’]?t|does not|isn['’]?t|is not|not working|can['’]?t|won['’]?t)\b|(?:চাই|লাগবে|দরকার|হবে|উচিত|থাকবে|ছোট|বড়|ভুল|খারাপ|দেখা যায়)(?=\s|$)|(?:করে|আসে|হয়|যায়|লাগে|লাগছে) না(?=\s|$)/i;
+
+/** Asks for something in so many words, or says what is wrong or wanted: it belongs in the plan as it stands. */
+function isClearRequest(prompt) {
+  const text = normalizeQuestion(prompt);
+  return isWorkRequest(prompt) && (hasActionRequest(text) || wishOrFault.test(text));
 }
 
 function isWorkRequest(prompt) {
   const text = normalizeQuestion(prompt);
   if (!text || statusQuestionLanguage(text) || resultQuestion.test(text) || stop.test(text)) return false;
   if (hasActionRequest(text)) return true;
-  if (question.test(prompt.trim()) || banglaQuestion.test(text) || smallTalk.test(text)) return false;
+  if (question.test(prompt.trim().replace(calling, '')) || banglaQuestion.test(text) || smallTalk.test(text)) return false;
   // What is neither a question nor small talk is about the work: "dark mode chai", "font choto", "not that one, the
   // left one". Reading these as questions got a polite answer and no change.
   return true;
@@ -75,5 +92,5 @@ function midRunAction(prompt) {
   return isWorkRequest(prompt) ? 'steer' : 'inline';
 }
 
-return { isStandaloneQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+return { isStandaloneQuestion, isClearRequest, isTimeQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
 });
