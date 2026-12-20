@@ -237,10 +237,11 @@ async function start(graphics) {
 }
 
 const MAX_POPUPS = 8;
+const MAX_TABS = 12;
 const PHONE_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupPages = new WeakSet(); this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
 
   pageState(page) {
     if (!page) return null;
@@ -253,11 +254,11 @@ class BrowserSession {
   }
 
   isPopupActive() {
-    return !this.app && this.pages.length > 1 && !!this.page && this.pages[0] !== this.page;
+    return !this.app && !!this.page && this.popupPages.has(this.page);
   }
 
   openPopupCount() {
-    return this.app ? 0 : Math.max(0, this.pages.filter((p) => p && !p.isClosed()).length - 1);
+    return this.app ? 0 : this.pages.filter((p) => p && !p.isClosed() && this.popupPages.has(p)).length;
   }
 
   reconcileActivePage() {
@@ -323,8 +324,8 @@ class BrowserSession {
     }
     if (!this.context) {
       const options = wantMobile
-        ? { viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: PHONE_USER_AGENT, colorScheme }
-        : { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
+        ? { viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: PHONE_USER_AGENT, colorScheme, acceptDownloads: true }
+        : { viewport: viewport || { width: 1280, height: 840 }, colorScheme, acceptDownloads: true };
       const saved = carriedState ? { state: carriedState, sites: this.loginSites || [] } : await logins.read(this.key);
       this.loginSites = saved.sites;
       // Saved sign-ins that the browser refuses must not stop it from opening.
@@ -448,11 +449,12 @@ class BrowserSession {
       });
       page.on('popup', (popup) => {
         this.pages = this.pages.filter((p) => p && !p.isClosed());
-        if (this.pages.length - 1 >= MAX_POPUPS) {
+        if (this.openPopupCount() >= MAX_POPUPS) {
           this.popupNotes.push(`Pop-up blocked (limit of ${MAX_POPUPS} open pop-ups reached).`);
           popup.close().catch(() => {});
           return;
         }
+        this.popupPages.add(popup);
         this.attach(popup);
         const pUrl = (() => { try { return popup.url(); } catch { return ''; } })();
         this.popupNotes.push(`Pop-up opened (${pUrl && pUrl !== 'about:blank' ? pUrl : 'new window'}); switched to pop-up.`);
@@ -463,14 +465,18 @@ class BrowserSession {
         const wasMain = this.pages[0] === page;
         const closedUrl = (() => { try { return page.url(); } catch { return ''; } })();
         this.pages = this.pages.filter((p) => p && p !== page && !p.isClosed());
+        const explicit = this._closingExplicit === page;
+        if (explicit) this._closingExplicit = null;
         if (wasActive) {
           const next = this.pages[this.pages.length - 1] || null;
           this.page = next;
           if (next) {
-            const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
-            this.popupNotes.push(wasMain
-              ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
-              : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            if (!explicit) {
+              const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
+              this.popupNotes.push(wasMain
+                ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
+                : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            }
             this._switchStreamTo(next).catch(() => {});
           } else {
             this.stopStream().catch(() => {});
@@ -617,41 +623,155 @@ function sessionFor(key) {
  * An element named the way DROPs lists it: `button "Home"`, `input[search] label="Find"`, `a "Shop" → /shop`,
  * `button testid=save "Save"`. Small models copy the line, and each copy used to cost 20 seconds of waiting.
  */
-async function fromList(page, t, purpose) {
-  const m = t.match(/^(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
+async function fromList(scope, t, purpose) {
+  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+(?:\s+\([^)]+\))?\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
   if (!m || !(m[2] || m[3] || m[4])) return null;
   const [, tag, type, testid, name] = m;
-  if (testid) return page.locator(`[data-testid="${testid}"]`).first();
+  if (testid) {
+    const loc = scope.locator(`[data-testid="${testid}"]`);
+    return (await loc.count().catch(() => 0)) ? loc.first() : null;
+  }
   if (type && tag.toLowerCase() !== 'input') return null; // a[href] is CSS
   const typed = type ? (type.toLowerCase() === 'text' ? 'input:is([type="text"], :not([type]))' : `input[type="${type}"]`) : tag;
-  const same = page.locator(`${typed}:visible`);
+  const same = scope.locator(`${typed}:visible`);
   const field = /^(?:input|select|textarea)$/i.test(tag);
   const options = !name ? [same]
-    : field ? [same.and(page.getByLabel(name)), same.and(page.getByPlaceholder(name)), same.and(page.locator(`[name=${JSON.stringify(name)}]`))]
+    : field ? [same.and(scope.getByLabel(name)), same.and(scope.getByPlaceholder(name)), same.and(scope.locator(`[name=${JSON.stringify(name)}]`))]
       : [same.filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}\\s*$`) }), same.filter({ hasText: name })];
   for (const option of options) if (await option.count().catch(() => 0)) return option.first();
-  return name ? locate(page, name, purpose) : null;
+  return name ? locateInScope(scope, name, purpose, false) : null;
 }
 
-/** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text. */
-async function locate(page, target, purpose) {
-  const t = String(target || '').trim();
-  if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
-  if (/^testid=/i.test(t)) return page.locator(`[data-testid="${t.slice(7).trim()}"]`).first();
-  const listed = await fromList(page, t, purpose);
+async function locateInScope(scope, t, purpose, allowFallback = true) {
+  if (/^testid=/i.test(t)) {
+    const loc = scope.locator(`[data-testid="${t.slice(7).trim()}"]`);
+    if (allowFallback || await loc.count().catch(() => 0)) return loc.first();
+    return null;
+  }
+  const listed = await fromList(scope, t, purpose);
   if (listed) return listed;
   // Selector syntax only when the text has selector characters; plain words ("Log in") are visible text.
   const plainWords = /^[\p{L}\p{N}\s'’&,!?()-]+$/u.test(t);
-  if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) return page.locator(t).first();
-  // Plain words: the element a user would recognise by that text, in order of what they most likely
-  // mean (a button before a link before any text; a labelled field before a placeholder). Exact
-  // matches win over partial ones.
+  if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) {
+    const loc = scope.locator(t);
+    if (allowFallback || await loc.count().catch(() => 0)) return loc.first();
+    return null;
+  }
   const candidates = purpose === 'fill'
-    ? [page.getByLabel(t, { exact: true }), page.getByPlaceholder(t, { exact: true }), page.getByLabel(t), page.getByPlaceholder(t)]
-    : [page.getByRole('button', { name: t, exact: true }), page.getByRole('link', { name: t, exact: true }), page.getByRole('button', { name: t }), page.getByRole('link', { name: t }),
-      page.getByRole('checkbox', { name: t }), page.getByRole('tab', { name: t }), page.getByText(t, { exact: true }), page.getByText(t)];
+    ? [scope.getByLabel(t, { exact: true }), scope.getByPlaceholder(t, { exact: true }), scope.getByLabel(t), scope.getByPlaceholder(t)]
+    : [scope.getByRole('button', { name: t, exact: true }), scope.getByRole('link', { name: t, exact: true }), scope.getByRole('button', { name: t }), scope.getByRole('link', { name: t }),
+      scope.getByRole('checkbox', { name: t }), scope.getByRole('tab', { name: t }), scope.getByText(t, { exact: true }), scope.getByText(t)];
   for (const c of candidates) if (await c.count().catch(() => 0)) return c.first();
-  return candidates[candidates.length - 1].first(); // waits, then reports a clear "not found"
+  return allowFallback ? candidates[candidates.length - 1].first() : null;
+}
+
+const withTimeout = (p, ms, fallback = null) => Promise.race([
+  Promise.resolve(p).catch(() => fallback),
+  new Promise((r) => setTimeout(() => r(fallback), ms)),
+]);
+
+const _frameRegs = new WeakMap();
+function getFrameReg(page) {
+  let reg = _frameRegs.get(page);
+  if (!reg) {
+    reg = { nextId: 1, byFrame: new WeakMap(), byId: new Map(), lastUrlById: new Map() };
+    _frameRegs.set(page, reg);
+  }
+  return reg;
+}
+function frameIdFor(page, fr) {
+  const reg = getFrameReg(page);
+  let id = reg.byFrame.get(fr);
+  if (!id) {
+    id = reg.nextId++;
+    reg.byFrame.set(fr, id);
+    reg.byId.set(id, fr);
+  }
+  return id;
+}
+function activeFramesList(page) {
+  const live = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  return live.map((fr) => ({ id: frameIdFor(page, fr), fr }));
+}
+async function isFrameVisible(page, fr, visCache = new Map()) {
+  if (!fr || fr === page.mainFrame()) return true;
+  if (fr.isDetached()) return false;
+  if (visCache.has(fr)) return visCache.get(fr);
+  const parent = typeof fr.parentFrame === 'function' ? fr.parentFrame() : null;
+  if (parent && parent !== page.mainFrame()) {
+    const parentOk = await isFrameVisible(page, parent, visCache);
+    if (!parentOk) { visCache.set(fr, false); return false; }
+  }
+  const check = async () => {
+    const fe = await fr.frameElement();
+    if (!fe) return false;
+    try {
+      return await (parent || page.mainFrame()).evaluate((el) => {
+        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+          const st = getComputedStyle(n);
+          if (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || parseFloat(st.opacity) === 0) return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width >= 4 && r.height >= 4 && el.clientWidth > 2 && el.clientHeight > 2;
+      }, fe);
+    } finally {
+      await fe.dispose().catch(() => {});
+    }
+  };
+  const ok = await withTimeout(check(), 450, false);
+  visCache.set(fr, !!ok);
+  return !!ok;
+}
+async function visibleFramesList(page) {
+  const entries = activeFramesList(page);
+  const visCache = new Map();
+  const visFlags = await Promise.all(entries.map((e) => isFrameVisible(page, e.fr, visCache)));
+  return entries.filter((_, i) => visFlags[i]);
+}
+async function availableFramesSummary(page) {
+  const vis = await visibleFramesList(page);
+  if (!vis.length) return 'No visible child frames on this page.';
+  return 'Available frames: ' + vis.map(({ id, fr }) => `[frame ${id}] ${fr.url() || 'about:blank'}`).join(', ');
+}
+
+/** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text (including inside iframes). */
+async function locate(page, target, purpose) {
+  let t = String(target || '').trim();
+  if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
+  const framePrefix = t.match(/^(?:\[frame\s+(\d+)(?:\s+\([^)]+\))?\]|frame\s+(\d+)\s*:)\s*(.+)$/i);
+  activeFramesList(page);
+  if (framePrefix) {
+    const num = Number(framePrefix[1] || framePrefix[2]);
+    t = framePrefix[3].trim();
+    const fr = getFrameReg(page).byId.get(num);
+    if (!fr) {
+      throw new Error(`Frame ${num} does not exist. ${await availableFramesSummary(page)}`);
+    }
+    if (fr.isDetached()) {
+      throw new Error(`Frame ${num} was removed or replaced. ${await availableFramesSummary(page)}`);
+    }
+    if (!(await isFrameVisible(page, fr))) {
+      throw new Error(`Frame ${num} is hidden. ${await availableFramesSummary(page)}`);
+    }
+    return locateInScope(fr, t, purpose, true);
+  }
+  const probeAll = async () => {
+    const mainHit = await withTimeout(locateInScope(page, t, purpose, false), 800, null);
+    if (mainHit) return mainHit;
+    const visFrames = await visibleFramesList(page);
+    if (!visFrames.length) return null;
+    const hits = await Promise.all(visFrames.map(({ fr }) => withTimeout(locateInScope(fr, t, purpose, false), 800, null)));
+    return hits.find(Boolean) || null;
+  };
+  const immediate = await probeAll();
+  if (immediate) return immediate;
+  const deadline = Date.now() + 5500;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    const hit = await probeAll();
+    if (hit) return hit;
+  }
+  return locateInScope(page, t, purpose, true); // waits, then reports a clear "not found"
 }
 
 /** What the page looks like now, in text a model can act on. */
@@ -722,6 +842,71 @@ async function snapshot(page, s, { full = false } = {}) {
     }
     return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
   }, full ? 20000 : 3000);
+  const visFrames = (await visibleFramesList(page)).slice(0, 8);
+  const reg = getFrameReg(page);
+  let pageHost = '';
+  try { pageHost = new URL(page.url()).host.toLowerCase(); } catch {}
+  const frameTexts = [];
+  if (visFrames.length) {
+    const readOneFrame = ({ id, fr }) => withTimeout(
+      fr.evaluate((maxText) => {
+        const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+        const label = (el) => {
+          const id = el.getAttribute('id');
+          const l = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || el.closest('label');
+          return (el.getAttribute('aria-label') || (l && l.textContent) || el.getAttribute('placeholder') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        };
+        const secret = (el) => el.tagName === 'INPUT' && (el.type === 'password' || /password|one-time-code|cc-/.test(el.autocomplete || ''));
+        const items = [];
+        for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')])) {
+          if (!visible(el) || items.length >= 25) continue;
+          const tag = el.tagName.toLowerCase();
+          const tid = el.getAttribute('data-testid');
+          const text = (el.innerText || (secret(el) ? '' : el.value) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+          let d = tag === 'input' ? `input[${el.type}]` : tag;
+          if (tid) d += ` testid=${tid}`;
+          if (['input', 'select', 'textarea'].includes(tag)) d += ` label="${label(el)}"${secret(el) ? (el.value ? ' (filled in, hidden)' : '') : el.value ? ` value="${String(el.value).slice(0, 40)}"` : ''}`;
+          else if (text) d += ` "${text}"`;
+          if (tag === 'a') d += ` → ${el.getAttribute('href')}`;
+          if (el.disabled) d += ' (disabled)';
+          if (tag === 'select') d += ` options=[${[...el.options].slice(0, 8).map((o) => o.textContent.trim()).join(' | ')}]`;
+          items.push(d);
+        }
+        const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxText);
+        return { items, text };
+      }, full ? 4000 : 1000),
+      1000,
+      '__TIMEOUT__',
+    ).then((res) => ({ id, fr, res }));
+
+    const settled = new Map();
+    const tasks = visFrames.map((entry) => readOneFrame(entry).then((r) => settled.set(entry.id, r)));
+    await withTimeout(Promise.all(tasks), 2500, null);
+
+    for (const { id, fr } of visFrames) {
+      const entryRes = settled.get(id);
+      const frUrl = fr.url() || 'about:blank';
+      let frHost = '';
+      try { frHost = new URL(frUrl).host.toLowerCase(); } catch {}
+      const siteSuffix = frHost && pageHost && frHost !== pageHost ? ` (${frHost})` : '';
+      if (!entryRes || entryRes.res === '__TIMEOUT__') {
+        frameTexts.push(`[Frame ${id}${siteSuffix}: ${frUrl} — did not respond in time, skipped]`);
+        continue;
+      }
+      const frInfo = entryRes.res;
+      if (!frInfo) continue;
+      const prevUrl = reg.lastUrlById.get(id);
+      if (prevUrl && prevUrl !== frUrl) {
+        frameTexts.push(`[Frame ${id}${siteSuffix} was replaced/navigated: ${prevUrl} -> ${frUrl}]`);
+      }
+      reg.lastUrlById.set(id, frUrl);
+      for (const item of frInfo.items) {
+        if (info.items.length < 90) info.items.push(`[frame ${id}${siteSuffix}] ${item}`);
+      }
+      if (frInfo.text) frameTexts.push(`[Frame ${id}${siteSuffix}: ${frUrl}]\n${frInfo.text}`);
+    }
+  }
+  const combinedVisibleText = [info.text, ...frameTexts].filter(Boolean).join('\n\n');
   const events = s.takeEvents();
   s.lastEvents = events;
   const api = s.takeApi();
@@ -736,9 +921,9 @@ async function snapshot(page, s, { full = false } = {}) {
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
-    `Visible text:\n${info.text || '(empty page)'}`,
+    `Visible text:\n${combinedVisibleText || '(empty page)'}`,
   ].filter(Boolean).join('\n');
-  return { text, url, visibleText: info.text };
+  return { text, url, visibleText: combinedVisibleText };
 }
 
 /**
@@ -946,16 +1131,159 @@ async function watch(s, page, { target, seconds, signal }) {
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
-async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function locateUploadElement(page, target) {
+  const t = String(target || '').trim() || 'input[type="file"]';
+  const tryCss = /^[a-z0-9_.\-#\[\]="'*:()\s>+~]+$/i.test(t) && (/[#.\[\]>+~:]|^input\b/i.test(t));
+  if (tryCss) {
+    try {
+      const mainLoc = page.locator(t).first();
+      if (await mainLoc.count().catch(() => 0)) return mainLoc;
+    } catch { /* not a CSS selector */ }
+    for (const fr of page.frames()) {
+      if (fr === page.mainFrame()) continue;
+      try {
+        const subLoc = fr.locator(t).first();
+        if (await subLoc.count().catch(() => 0)) return subLoc;
+      } catch { /* ignore */ }
+    }
+  }
+  return locate(page, t, 'click');
+}
+
+async function inspectElementHandleMeta(page, handle) {
+  const ownerFrame = await handle.ownerFrame().catch(() => null);
+  const topUrl = page.url();
+  const frameUrl = ownerFrame?.url() || topUrl;
+  const info = await handle.evaluate((node) => {
+    const tag = (node.tagName || '').toLowerCase();
+    const type = String(node.getAttribute?.('type') || node.type || '').toLowerCase();
+    const f = node.form || node.closest?.('form');
+    const rawAction = f ? (f.getAttribute('action') || '') : '';
+    const formActions = [];
+    if (f) {
+      for (const ctrl of Array.from(f.elements || [])) {
+        const ctag = (ctrl.tagName || '').toLowerCase();
+        const ctype = String(ctrl.getAttribute?.('type') || ctrl.type || '').toLowerCase();
+        const isSubmit = (ctag === 'button' && (!ctype || ctype === 'submit'))
+          || (ctag === 'input' && (ctype === 'submit' || ctype === 'image'));
+        if (isSubmit && ctrl.hasAttribute('formaction')) {
+          formActions.push(ctrl.getAttribute('formaction') || '');
+        }
+      }
+    } else if ((tag === 'button' || tag === 'input') && node.hasAttribute?.('formaction')) {
+      formActions.push(node.getAttribute('formaction') || '');
+    }
+    return { isFileInput: tag === 'input' && type === 'file', rawAction, formActions, baseURI: node.baseURI || '' };
+  });
+  const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+  const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+  const topOrigin = originOf(topUrl);
+  const frameOrigin = originOf(frameUrl);
+  const baseHref = info.baseURI || frameUrl;
+  const outsideOrigins = [];
+  const addOutside = (host, label) => {
+    if (!host || !isLoopbackHost(host)) {
+      if (label && !outsideOrigins.includes(label)) outsideOrigins.push(label);
+    }
+  };
+  let formUrl = '';
+  let formBad = false;
+  if (info.rawAction) {
+    try { formUrl = new URL(info.rawAction, baseHref).href; } catch { formBad = true; addOutside('', info.rawAction); }
+  }
+  const formOrigin = formBad ? info.rawAction : (formUrl ? originOf(formUrl) : frameOrigin);
+  const formActionOriginList = [];
+  for (const rawFa of info.formActions || []) {
+    if (!rawFa) continue;
+    try {
+      const faUrl = new URL(rawFa, baseHref).href;
+      formActionOriginList.push({ url: faUrl, origin: originOf(faUrl) || faUrl, host: hostOf(faUrl) });
+    } catch {
+      formActionOriginList.push({ url: rawFa, origin: rawFa, host: '' });
+    }
+  }
+  const topHost = hostOf(topUrl);
+  const frameHost = hostOf(frameUrl);
+  const formHost = formUrl ? hostOf(formUrl) : frameHost;
+  addOutside(topHost, topOrigin || topUrl);
+  addOutside(frameHost, frameOrigin || frameUrl);
+  if (formUrl) addOutside(formHost, formOrigin || formUrl);
+  for (const fa of formActionOriginList) addOutside(fa.host, fa.origin);
+  const isLocalOnly = outsideOrigins.length === 0 && !!topHost && isLoopbackHost(topHost)
+    && !!frameHost && isLoopbackHost(frameHost);
+  const formActionOrigins = [...new Set(formActionOriginList.map((f) => f.origin))].sort().join(',');
+  const siteLabel = outsideOrigins.length ? outsideOrigins.join(', ') : (topOrigin || topUrl || 'unknown site');
+  return {
+    pageRef: page,
+    frameRef: ownerFrame,
+    isFileInput: info.isFileInput,
+    topOrigin,
+    frameOrigin,
+    formOrigin,
+    formActionOrigins,
+    outsideOrigins,
+    isLocalOnly,
+    siteLabel,
+  };
+}
+
+async function readUploadTargetMeta(page, target) {
+  const el = await locateUploadElement(page, target);
+  const handle = await el.elementHandle({ timeout: 5000 }).catch(() => null);
+  if (!handle) throw new Error(`Could not find upload target "${target || 'input[type="file"]'}".`);
+  try {
+    const meta = await inspectElementHandleMeta(page, handle);
+    return { el, ...meta };
+  } finally {
+    await handle.dispose().catch(() => {});
+  }
+}
+
+/** Inspects the current browser page/frame/form origin for an upload before asking approval. */
+async function inspectUploadTarget(key, target) {
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is missing).');
+  const s = sessions.get(key);
+  if (!s) throw new Error('No browser session is open. Open a page first.');
+  return s.withLock(async () => {
+    const page = s.reconcileActivePage();
+    if (!page || page.isClosed()) throw new Error('No open browser page for upload.');
+    const meta = await readUploadTargetMeta(page, target);
+    return {
+      pageRef: meta.pageRef,
+      frameRef: meta.frameRef,
+      topOrigin: meta.topOrigin,
+      frameOrigin: meta.frameOrigin,
+      formOrigin: meta.formOrigin,
+      formActionOrigins: meta.formActionOrigins,
+      outsideOrigins: meta.outsideOrigins,
+      isLocalOnly: meta.isLocalOnly,
+      siteLabel: meta.siteLabel,
+    };
+  });
+}
+
+async function act(key, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null, onDownload = null } = {}) {
   if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
-  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal }); } finally { s.saveLoginsSoon(); } });
+  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, _uploadSnapshot, onNeedApproval, onDownload }); } finally { s.saveLoginsSoon(); } });
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null, onDownload = null } = {}) {
   signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
+  if (action === 'tabs') {
+    if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+    s.reconcileActivePage();
+    const items = await Promise.all(s.pages.map(async (p, i) => ({
+      index: i + 1,
+      url: (() => { try { return p.url(); } catch { return ''; } })(),
+      title: await p.title().catch(() => ''),
+      active: p === s.page,
+    })));
+    const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+    return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+  }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
   const device = input.device === 'phone' || input.device === 'desktop' ? input.device : null;
   let page = await s.ensure(viewport, { device, skipRestoreUrl: action === 'open' });
@@ -1023,6 +1351,71 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         break;
       }
       case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); if (s.isMobile) await el.tap(); else await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'hover': {
+        if (!input.target) throw new Error('hover needs a target.');
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        const el = await locate(page, input.target, 'click');
+        await aimLocator(el, 'Hover ' + input.target);
+        await el.hover();
+        s.unchanged = await afterInteract(before);
+        break;
+      }
+      case 'drag': {
+        if (!input.target) throw new Error('drag needs a target.');
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        const src = await locate(page, input.target, 'click');
+        await aimLocator(src, 'Drag ' + input.target);
+        if (input.to) {
+          const dst = await locate(page, input.to, 'click');
+          await src.dragTo(dst);
+        } else if (Number.isFinite(input.dx) || Number.isFinite(input.dy)) {
+          await src.scrollIntoViewIfNeeded();
+          const measurePoint = async () => {
+            const box = await src.boundingBox();
+            if (!box) throw new Error(`"${input.target}" has no visible bounding box to drag.`);
+            const rangeInfo = await src.evaluate((el) => {
+              if (!el || el.tagName !== 'INPUT' || el.type !== 'range') return null;
+              const min = el.min !== '' ? Number(el.min) : 0;
+              const max = el.max !== '' ? Number(el.max) : 100;
+              const val = Number(el.value);
+              const ratio = Number.isFinite(min) && Number.isFinite(max) && max > min && Number.isFinite(val)
+                ? Math.max(0, Math.min(1, (val - min) / (max - min)))
+                : 0.5;
+              return { ratio, rtl: getComputedStyle(el).direction === 'rtl' };
+            }).catch(() => null);
+            if (rangeInfo) {
+              if (box.width >= box.height) {
+                const pad = Math.min(box.height / 2, box.width / 4, 8);
+                const t = rangeInfo.rtl ? 1 - rangeInfo.ratio : rangeInfo.ratio;
+                return [box.x + pad + t * (box.width - 2 * pad), box.y + box.height / 2];
+              }
+              const pad = Math.min(box.width / 2, box.height / 4, 8);
+              return [box.x + box.width / 2, box.y + pad + (1 - rangeInfo.ratio) * (box.height - 2 * pad)];
+            }
+            return [box.x + box.width / 2, box.y + box.height / 2];
+          };
+          const [x0, y0] = await measurePoint();
+          await page.mouse.move(x0, y0);
+          await page.waitForTimeout(80);
+          const [sx, sy] = await measurePoint();
+          if (sx !== x0 || sy !== y0) await page.mouse.move(sx, sy);
+          const dx = Number(input.dx) || 0;
+          const dy = Number(input.dy) || 0;
+          await page.mouse.down();
+          try {
+            await page.mouse.move(sx + dx, sy + dy, { steps: 10 });
+          } finally {
+            await page.mouse.up().catch(() => {});
+          }
+        } else {
+          throw new Error('drag needs "to" (drop target) or "dx"/"dy" (pixel offset).');
+        }
+        s.lastStatus = null;
+        s.unchanged = await afterInteract(before);
+        break;
+      }
       case 'fill': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Type into ' + input.target); await el.fill(String(input.value ?? '')); break; }
       case 'select': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Select ' + input.target); await el.selectOption({ label: String(input.value ?? '') }).catch(() => el.selectOption(String(input.value ?? ''))); await settle(); break; }
       case 'check': { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Check ' + input.target); await el.check(); break; }
@@ -1074,6 +1467,285 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'tabs': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        const items = await Promise.all(s.pages.map(async (p, i) => ({
+          index: i + 1,
+          url: (() => { try { return p.url(); } catch { return ''; } })(),
+          title: await p.title().catch(() => ''),
+          active: p === s.page,
+        })));
+        const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+        return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+      }
+      case 'new_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetUrl = '';
+        if (input.url) {
+          targetUrl = mapUrl(String(input.url));
+          if (!/^https?:\/\//i.test(targetUrl)) throw new Error('Only http(s) addresses can be opened.');
+          if (!(await hostAllowed(new URL(targetUrl).hostname))) throw new Error(`${new URL(targetUrl).hostname} is on a private network.`);
+        }
+        const canReuseBlank = s.pages.length === 1 && !s.popupPages.has(s.pages[0]) && !s.pages[0].isClosed()
+          && (s.pages[0].url() || 'about:blank') === 'about:blank';
+        if (!canReuseBlank && s.pages.length >= MAX_TABS) throw new Error(`Tab limit (${MAX_TABS}) reached. Close a tab first.`);
+        const nextPage = canReuseBlank ? s.pages[0] : await s.context.newPage();
+        if (viewport) await nextPage.setViewportSize(viewport);
+        if (!canReuseBlank) s.attach(nextPage);
+        else s.page = nextPage;
+        page = nextPage;
+        await s._switchStreamTo(nextPage);
+        if (targetUrl) {
+          emitCursor(true, 'Opening tab ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 34), 0.52, 0.44);
+          const r = await s.gotoExplicit(nextPage, targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => {
+            throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}.`);
+          });
+          s.lastStatus = r?.status() ?? null;
+          s._lastTitle = await nextPage.title().catch(() => '');
+          await settle(nextPage);
+        }
+        break;
+      }
+      case 'switch_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = null;
+        if (Number.isInteger(input.tab) && input.tab >= 1 && input.tab <= s.pages.length) {
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+        }
+        if (!targetPage || targetPage.isClosed()) {
+          throw new Error(`Tab not found. Use action "tabs" to see open tabs (1..${s.pages.length}).`);
+        }
+        s.page = targetPage;
+        page = targetPage;
+        await s._switchStreamTo(targetPage);
+        await targetPage.bringToFront().catch(() => {});
+        if (viewport) await targetPage.setViewportSize(viewport).catch(() => {});
+        break;
+      }
+      case 'close_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = s.page;
+        if (Number.isInteger(input.tab)) {
+          if (input.tab < 1 || input.tab > s.pages.length) throw new Error(`Tab ${input.tab} not found (1..${s.pages.length}).`);
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          targetPage = null;
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+          if (!targetPage) throw new Error(`Tab "${input.target}" not found.`);
+        }
+        if (!targetPage || targetPage.isClosed()) throw new Error('No open tab to close.');
+        const closedUrl = (() => { try { return targetPage.url(); } catch { return ''; } })();
+        s._closingExplicit = targetPage;
+        await targetPage.close();
+        s.reconcileActivePage();
+        if (!s.page || s.page.isClosed()) {
+          return { url: '', text: `Closed tab (${closedUrl || 'about:blank'}). No open tabs remain.` };
+        }
+        const view = await snapshot(s.page, s, { full: !!input.full });
+        return { ...view, text: `Closed tab (${closedUrl || 'about:blank'}). Switched to ${view.url}.\n\n${view.text}` };
+      }
+      case 'download': {
+        if (s.app) throw new Error('download works on web pages only.');
+        if (!input.target && !input.url) throw new Error('download needs target or url.');
+        if (typeof onDownload !== 'function') throw new Error('download requires a save handler.');
+        let el = null;
+        let dlUrl = '';
+        const MAX_DL_BYTES = 25 * 1024 * 1024;
+        const DL_TIMEOUT_MS = 30000;
+        let dlPage = null;
+        if (input.target) {
+          el = await locate(page, input.target, 'click');
+          await aimLocator(el, 'Download');
+        } else {
+          const raw = String(input.url || '').trim();
+          const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+          let u;
+          try { u = new URL(url); } catch { throw new Error(`Invalid URL: ${raw}`); }
+          if (!/^https?:$/.test(u.protocol)) throw new Error('Only http:// and https:// URLs are allowed.');
+          if (!(await hostAllowed(u.hostname))) throw new Error(`${u.hostname} is on a private network.`);
+          dlUrl = mapUrl(u.href);
+          dlPage = await s.context.newPage();
+          if (s.browser) redirects.rememberOpened(s.browser, dlUrl);
+          const dlSt = s.pageState(dlPage);
+          if (dlSt) dlSt.explicitLoopbackNav = isLoopbackHost(u.hostname);
+        }
+        const activeDlPage = dlPage || page;
+        s.inflight.clear();
+        let cdp = null;
+        let activeDownload = null;
+        let receivedBytes = 0;
+        let abortReason = '';
+        let dlSettled = false;
+        let timer = null;
+        let rejectAbort = null;
+        const abortPromise = new Promise((_, rej) => { rejectAbort = rej; });
+        const triggerAbort = (msg) => {
+          if (abortReason || dlSettled) return;
+          abortReason = msg;
+          if (activeDownload) {
+            activeDownload.cancel().catch(() => {});
+            activeDownload.delete().catch(() => {});
+          }
+          if (dlPage && !dlPage.isClosed()) dlPage.close().catch(() => {});
+          rejectAbort?.(new Error(msg));
+        };
+        const onSignalAbort = () => triggerAbort('Stopped.');
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
+        timer = setTimeout(() => triggerAbort('Download timed out.'), DL_TIMEOUT_MS);
+        try {
+          cdp = await activeDlPage.context().newCDPSession(activeDlPage).catch(() => null);
+          if (cdp) {
+            cdp.on('Network.responseReceived', (ev) => {
+              const len = Number(ev?.response?.headers?.['content-length'] || ev?.response?.headers?.['Content-Length'] || 0);
+              if (len > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            cdp.on('Network.dataReceived', (ev) => {
+              receivedBytes += Number(ev?.dataLength || 0);
+              if (receivedBytes > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            await cdp.send('Network.enable').catch(() => {});
+          }
+          const dlPromise = activeDlPage.waitForEvent('download', { timeout: 15000 }).then((d) => {
+            activeDownload = d;
+            if (abortReason) {
+              d.cancel().catch(() => {});
+              d.delete().catch(() => {});
+            }
+            return d;
+          });
+          if (el) {
+            await Promise.race([el.click(), abortPromise]);
+            activeDownload = await Promise.race([dlPromise, abortPromise]);
+          } else {
+            const gotoResult = await Promise.race([
+              dlPage.goto(dlUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }).then((res) => ({ kind: 'nav', res })).catch((err) => ({ kind: 'err', err })),
+              dlPromise.then((d) => ({ kind: 'dl', d })),
+              abortPromise,
+            ]);
+            if (gotoResult.kind === 'nav') {
+              const hdrs = gotoResult.res ? await gotoResult.res.allHeaders().catch(() => ({})) : {};
+              const disp = String(hdrs['content-disposition'] || '');
+              const ctype = String(hdrs['content-type'] || '');
+              if (!/attachment/i.test(disp)) {
+                dlPromise.catch(() => {});
+                if (/html|xhtml/i.test(ctype) || !ctype) {
+                  throw new Error(`${dlUrl} is a web page, not a downloadable file.`);
+                }
+                throw new Error(`${dlUrl} opened in the browser instead of downloading as a file.`);
+              }
+              activeDownload = await Promise.race([dlPromise, abortPromise]);
+            } else if (gotoResult.kind === 'err') {
+              // Chromium throws net::ERR_ABORTED on dlPage.goto() when a download starts.
+              activeDownload = await Promise.race([dlPromise, abortPromise]).catch((dlErr) => {
+                if (abortReason) throw new Error(abortReason);
+                throw new Error(`No download started (${String(gotoResult.err?.message || dlErr?.message || dlErr).split('\n')[0]}).`);
+              });
+            } else {
+              activeDownload = gotoResult.d;
+            }
+          }
+          const dlPathPromise = activeDownload.path();
+          const tempPath = await Promise.race([dlPathPromise, abortPromise]);
+          dlSettled = true;
+          if (abortReason) throw new Error(abortReason);
+          const failure = await activeDownload.failure().catch(() => null);
+          if (failure) throw new Error(`Download failed: ${failure}`);
+          if (!tempPath) throw new Error('Download did not produce a local file.');
+          const stat = await fs.promises.stat(tempPath);
+          const saved = await onDownload({
+            tempPath,
+            suggestedFilename: activeDownload.suggestedFilename() || 'download',
+            url: activeDownload.url(),
+            size: stat.size,
+          });
+          const view = await snapshot(page, s, { full: !!input.full });
+          return { ...view, text: `Saved ${saved.destRel} (${saved.sizeText}) from ${saved.url}.\n\n${view.text}`, savedRel: saved.destRel, savedAbs: saved.destAbs, savedDiff: saved.diff };
+        } catch (e) {
+          if (abortReason) throw new Error(abortReason);
+          if (/^No download started|is a web page|opened in the browser|exceeds the 25 MB|Download timed out|Stopped|Download failed|not approved|changed while waiting|protected|reserved|short|invalid/i.test(String(e?.message || ''))) throw e;
+          throw new Error(`No download started (${String(e?.message || e).split('\n')[0]}).`);
+        } finally {
+          dlSettled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onSignalAbort);
+          if (activeDownload) await activeDownload.delete().catch(() => {});
+          if (cdp) await cdp.detach().catch(() => {});
+          if (dlPage && !dlPage.isClosed()) await dlPage.close().catch(() => {});
+        }
+      }
+      case 'upload': {
+        if (s.app) throw new Error('upload works on web pages only.');
+        const snap = _uploadSnapshot;
+        if (!snap?.files?.length || !snap?.expect) throw new Error('upload requires validated file bytes and target snapshot.');
+        const curMeta = await readUploadTargetMeta(page, input.target);
+        const exp = snap.expect;
+        if (curMeta.pageRef !== exp.pageRef || curMeta.frameRef !== exp.frameRef
+            || curMeta.topOrigin !== exp.topOrigin || curMeta.frameOrigin !== exp.frameOrigin
+            || curMeta.formOrigin !== exp.formOrigin
+            || curMeta.formActionOrigins !== exp.formActionOrigins) {
+          throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+        }
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        await aimLocator(curMeta.el, 'Upload ' + snap.files.map((f) => f.name).join(', '));
+        const payload = snap.files.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer }));
+        if (curMeta.isFileInput) {
+          await curMeta.el.setInputFiles(payload);
+        } else {
+          let chooser;
+          const chooserPromise = page.waitForEvent('filechooser', { timeout: 5000 });
+          try {
+            await curMeta.el.click();
+            chooser = await chooserPromise;
+          } catch (e) {
+            chooserPromise.catch(() => {});
+            throw new Error(`Clicking "${input.target || 'upload button'}" did not open a file chooser (${String(e?.message || e).split('\n')[0]}).`);
+          }
+          let chosenEl = null;
+          try { chosenEl = await Promise.resolve(chooser.element()); } catch { chosenEl = null; }
+          if (!chosenEl) throw new Error('Could not inspect the file input opened by the file chooser.');
+          try {
+            const realMeta = await inspectElementHandleMeta(page, chosenEl);
+            const approvedOutside = new Set(exp.outsideOrigins || []);
+            const unapprovedOutside = realMeta.outsideOrigins.filter((o) => !approvedOutside.has(o));
+            if (unapprovedOutside.length > 0) {
+              if (typeof onNeedApproval !== 'function') {
+                throw new Error(`Upload to ${realMeta.siteLabel} requires user approval.`);
+              }
+              const ok = await onNeedApproval(realMeta);
+              if (!ok) throw new Error(`Upload to ${realMeta.siteLabel} was not approved.`);
+              const afterMeta = await inspectElementHandleMeta(page, chosenEl);
+              if (afterMeta.pageRef !== realMeta.pageRef || afterMeta.frameRef !== realMeta.frameRef
+                  || afterMeta.topOrigin !== realMeta.topOrigin || afterMeta.frameOrigin !== realMeta.frameOrigin
+                  || afterMeta.formOrigin !== realMeta.formOrigin
+                  || afterMeta.formActionOrigins !== realMeta.formActionOrigins) {
+                throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+              }
+            }
+            await chooser.setFiles(payload);
+          } finally {
+            await chosenEl.dispose().catch(() => {});
+          }
+        }
+        await afterInteract(before);
+        break;
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
@@ -1219,8 +1891,11 @@ async function interact(key, action, payload = {}) {
       const [x2, y2] = toPx(payload.x2, payload.y2);
       await page.mouse.move(x1, y1);
       await page.mouse.down();
-      await page.mouse.move(x2, y2, { steps: 6 });
-      await page.mouse.up();
+      try {
+        await page.mouse.move(x2, y2, { steps: 6 });
+      } finally {
+        await page.mouse.up().catch(() => {});
+      }
       await page.waitForTimeout(100).catch(() => {});
     } else if (action === 'clickAt') {
       const [x, y] = toPx(payload.xRatio, payload.yRatio);
@@ -1288,4 +1963,37 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+function activeHost(key) {
+  const s = sessions.get(key);
+  if (!s || s.app) return '';
+  const p = s.reconcileActivePage();
+  if (!p || p.isClosed()) return '';
+  try {
+    const u = new URL(p.url());
+    return /^https?:$/.test(u.protocol) ? u.host.toLowerCase() : '';
+  } catch { return ''; }
+}
+
+async function inspectActionTarget(key, target) {
+  if (!target) return null;
+  const s = sessions.get(key);
+  if (!s || s.app) return null;
+  const page = s.reconcileActivePage();
+  if (!page || page.isClosed()) return null;
+  const loc = await withTimeout(locate(page, target, 'click'), 1200, null);
+  if (!loc) return null;
+  const eh = await loc.elementHandle({ timeout: 500 }).catch(() => null);
+  if (!eh) return null;
+  try {
+    const fr = await eh.ownerFrame().catch(() => null);
+    if (!fr || fr === page.mainFrame()) return null;
+    try {
+      const u = new URL(fr.url());
+      return /^https?:$/.test(u.protocol) ? { frameHost: u.host.toLowerCase(), frameUrl: u.href } : null;
+    } catch { return null; }
+  } finally {
+    await eh.dispose().catch(() => {});
+  }
+}
+
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectActionTarget, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };

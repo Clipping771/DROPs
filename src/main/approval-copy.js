@@ -39,8 +39,16 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
     title = say('Allow this desktop action?', 'ডেস্কটপে এই কাজটি করতে দেবেন?');
     description = say('DROPs wants to interact with a desktop app. Check the app and the requested action.', 'DROPs একটি ডেস্কটপ অ্যাপে কাজ করতে চায়। অ্যাপের নাম আর কী করতে চায় দেখে নিন।');
   } else if (kind === 'fetch') {
-    title = say('Open this page?', 'এই পেজটি খুলতে দেবেন?');
-    description = say('DROPs wants to open this address to read or check the page.', 'DROPs এই ঠিকানার পেজটি খুলে পড়তে বা পরীক্ষা করতে চায়।');
+    if (name === 'browser' && action === 'download') {
+      title = say('Save this downloaded file?', 'ডাউনলোড করা ফাইলটি সংরক্ষণ করবেন?');
+      description = say('DROPs wants to save the downloaded file (name and size shown below) into the project.', 'DROPs ডাউনলোড করা ফাইলটি (নাম ও আকার নিচে দেখানো হয়েছে) প্রজেক্টে সংরক্ষণ করতে চায়।');
+    } else if (name === 'browser' && action === 'upload') {
+      title = say('Upload files to this site?', 'এই সাইটে ফাইল আপলোড করতে দেবেন?');
+      description = say('DROPs wants to upload the project files shown below. Check each file and the destination site.', 'DROPs নিচের প্রজেক্ট ফাইলগুলো আপলোড করতে চায়। প্রতিটি ফাইল ও সাইট দেখে নিন।');
+    } else {
+      title = say('Open this page?', 'এই পেজটি খুলতে দেবেন?');
+      description = say('DROPs wants to open this address to read or check the page.', 'DROPs এই ঠিকানার পেজটি খুলে পড়তে বা পরীক্ষা করতে চায়।');
+    }
   } else if (kind === 'search') {
     title = say('Search the web?', 'ওয়েবে খুঁজতে দেবেন?');
     description = say('DROPs will send the search terms below to a search provider.', 'DROPs নিচের শব্দগুলো দিয়ে ওয়েবে খুঁজবে।');
