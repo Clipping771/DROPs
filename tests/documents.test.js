@@ -239,3 +239,41 @@ test('real OOXML charts in Excel (.xlsx) and Word (.docx) from Markdown tables',
   assert.match(part(dBuf, 'word/document.xml'), /<c:chart[^>]*r:id="chart1"\/>/);
   assert.match(part(dBuf, '[Content_Types].xml'), /drawingml\.chart\+xml/);
 });
+
+test('a .docx can use an owner template .docx to keep its styles, headers, theme and page setup', async () => {
+  const p = project();
+  const base = (await documents.build('brand.docx', '# Brand', { resolve: (x) => x })).data;
+  const entries = media.parseZipEntries(base);
+  const files = {};
+  for (const e of entries.entries) files[e.name] = entries.readEntry(e);
+  files['word/styles.xml'] = Buffer.from(files['word/styles.xml'].toString('utf8').replace(/1F2937/g, '8B1E3F'));
+  files['word/header1.xml'] = Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>ACME CORP CONFIDENTIAL</w:t></w:r></w:p></w:hdr>');
+  files['word/_rels/document.xml.rels'] = Buffer.from(files['word/_rels/document.xml.rels'].toString('utf8').replace('</Relationships>', '<Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>'));
+  files['word/document.xml'] = Buffer.from(files['word/document.xml'].toString('utf8').replace('<w:sectPr>', '<w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/>'));
+  files['[Content_Types].xml'] = Buffer.from(files['[Content_Types].xml'].toString('utf8').replace('</Types>', '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>'));
+
+  const zlib = require('node:zlib');
+  const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+  const crc = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+  const parts = [], idx = []; let at = 0;
+  for (const [n, c] of Object.entries(files)) {
+    const raw = Buffer.isBuffer(c) ? c : Buffer.from(c, 'utf8'), d = zlib.deflateRawSync(raw), id = Buffer.from(n, 'utf8');
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(8, 8);
+    h.writeUInt32LE(crc(raw), 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(id.length, 26);
+    const e = Buffer.alloc(46); e.writeUInt32LE(0x02014b50, 0); e.writeUInt16LE(20, 4); h.copy(e, 6, 4, 30); e.writeUInt32LE(at, 42);
+    parts.push(h, id, d); idx.push(e, id); at += 30 + id.length + d.length;
+  }
+  const dir = Buffer.concat(idx), end = Buffer.alloc(22), n = Object.keys(files).length;
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16);
+  fs.writeFileSync(path.join(p.root, 'brand-template.docx'), Buffer.concat([...parts, dir, end]));
+
+  const said = await p.write('proposal.docx', '<!-- template: brand-template.docx -->\n# Q4 Proposal\n\nNew content here.');
+  assert.match(said, /template: brand-template\.docx/);
+  const outBuf = p.bytes('proposal.docx');
+  assert.match(part(outBuf, 'word/styles.xml'), /8B1E3F/);
+  assert.match(part(outBuf, 'word/header1.xml'), /ACME CORP CONFIDENTIAL/);
+  assert.match(part(outBuf, 'word/document.xml'), /<w:headerReference w:type="default" r:id="rIdHdr"\/>/);
+  assert.match(await media.readAnyFileData(outBuf, 'proposal.docx'), /Q4 Proposal/);
+
+  await assert.rejects(p.write('bad.docx', '<!-- template: missing.docx -->\n# Hi'), /Template not found/);
+});
