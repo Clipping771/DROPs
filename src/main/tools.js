@@ -1521,21 +1521,29 @@ async function prepare(ctx, name, input) {
             topOrigin: targetInfo.topOrigin,
             frameOrigin: targetInfo.frameOrigin,
             formOrigin: targetInfo.formOrigin,
+            formActionOrigins: targetInfo.formActionOrigins,
+            outsideOrigins: targetInfo.outsideOrigins,
           },
         };
         const askOutsideLocalhost = !targetInfo.isLocalOnly;
         return {
           kind: 'fetch',
           isUpload: true,
+          fileSummary,
           askEveryTime: askOutsideLocalhost,
           noAlways: true,
           dangerous: askOutsideLocalhost,
           reason: askOutsideLocalhost ? `Uploads ${fileSummary} to ${targetInfo.siteLabel}.` : '',
           summary: `Upload ${fileSummary} to ${targetInfo.siteLabel}`,
           permKey: 'browser-upload:' + targetInfo.siteLabel,
-          run: async () => {
+          run: async (_onChunk, extraOpts) => {
             const sandbox = ctx.procs?.sandbox;
-            const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal, _uploadSnapshot: uploadSnapshot });
+            const r = await browser.act(root, input, {
+              mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u),
+              signal: ctx.signal,
+              _uploadSnapshot: uploadSnapshot,
+              onNeedApproval: extraOpts?.onNeedApproval,
+            });
             return { text: untrustedWeb(r.text, `the page on ${targetInfo.siteLabel}`), uiIssue: r.issue || null, url: r.url };
           },
         };

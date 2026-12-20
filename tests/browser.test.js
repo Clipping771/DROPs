@@ -583,6 +583,10 @@ test('browser: upload supports hidden inputs, multiple files, filechooser button
   fs.writeFileSync(path.join(proj, 'b.txt'), 'beta-bytes');
   fs.writeFileSync(path.join(proj, '.env'), 'SECRET=123');
   fs.writeFileSync(path.join(proj, 'cert.pem'), 'PRIVATE KEY');
+  fs.writeFileSync(path.join(proj, 'big1.bin'), '');
+  fs.truncateSync(path.join(proj, 'big1.bin'), 13 * 1024 * 1024);
+  fs.writeFileSync(path.join(proj, 'big2.bin'), '');
+  fs.truncateSync(path.join(proj, 'big2.bin'), 13 * 1024 * 1024);
   fs.writeFileSync(path.join(outsideDir, 'outside.txt'), 'outside');
   try { fs.symlinkSync(path.join(proj, '.env'), path.join(proj, 'link-env.txt')); } catch { /* Windows without dev mode */ }
   try { fs.symlinkSync(path.join(outsideDir, 'outside.txt'), path.join(proj, 'link-out.txt')); } catch { /* Windows without dev mode */ }
@@ -598,6 +602,9 @@ test('browser: upload supports hidden inputs, multiple files, filechooser button
         <button id="pop" onclick="window.open('/other', 'p')">Open pop</button>
         <iframe id="extFrame" src="http://outside.example/frame"></iframe>
         <form action="http://outside.example/post"><input id="extFormInput" type="file" /></form>
+        <form action="/ok"><input id="faIn1" type="file" /><button type="submit" formaction="http://outside.example/z">Send Z</button></form>
+        <form id="extFormId" action="/ok"><input id="faIn2" type="file" /></form><button form="extFormId" formaction="http://outside.example/ext">Send Ext</button>
+        <form action="http://outside.example/post"><input id="outFormIn" type="file" /></form><button id="btnOut" onclick="document.getElementById('outFormIn').click()">Choose outside</button>
         <p id="out"></p>
       </body>`);
     }
@@ -646,10 +653,24 @@ test('browser: upload supports hidden inputs, multiple files, filechooser button
     assert.equal(prepForm.askEveryTime, true);
     assert.match(prepForm.summary, /http:\/\/outside\.example/);
 
+    // 4b. formaction on submit button (inside form and linked via form="id") requires askEveryTime
+    const prepFa1 = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#faIn1', files: ['a.txt'] });
+    assert.equal(prepFa1.askEveryTime, true);
+    assert.match(prepFa1.summary, /http:\/\/outside\.example/);
+
+    const prepFa2 = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#faIn2', files: ['a.txt'] });
+    assert.equal(prepFa2.askEveryTime, true);
+    assert.match(prepFa2.summary, /http:\/\/outside\.example/);
+
+    // 4c. Button outside outside-form: chooser.element() catches outside form before setFiles
+    const prepBtnOut = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Choose outside', files: ['a.txt'] });
+    await assert.rejects(prepBtnOut.run(), /requires user approval/i);
+
     // 5. Refused files: credential, private key, symlink, >10 files, >25MB
     await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['.env'] }), /Refused/);
     await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['cert.pem'] }), /Refused/);
     await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['../outside.txt'] }), /escapes|outside/i);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['big1.bin', 'big2.bin'] }), /25 MB limit/i);
     if (fs.existsSync(path.join(proj, 'link-env.txt'))) {
       await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['link-env.txt'] }), /Refused/);
     }
@@ -676,108 +697,188 @@ test('browser: upload supports hidden inputs, multiple files, filechooser button
   }
 });
 
-test('browser: upload approval gates refuse plan/review/no-user, ask in full auto, and deny on switch to full auto', async () => {
-  const { runPreparedTool } = require('../src/main/agent-tool-exec');
+test('browser: real AgentSession upload gates across ask, full auto, chooser-to-outside, formaction, plan, review, scheduled, background, headless, and switch-to-full-auto', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const providers = require('../src/main/providers');
+  const { AgentSession } = require('../src/main/agent');
   const { answerPermission } = require('../src/main/approval-gates');
-  const { EventEmitter } = require('node:events');
-  const tools = require('../src/main/tools');
 
-  const makeSession = (mode, opts = {}) => {
-    const em = new EventEmitter();
-    return Object.assign(em, {
-      data: { projectDir: process.cwd(), mode, ...opts },
-      procs: { sandbox: null },
-      alwaysAllow: new Set(),
-      approvedCommands: new Set(),
-      sessionAllowPrefixes: [],
-      pending: new Map(),
-      permissionDetails: new Map(),
-      settings: () => ({ uiLanguage: 'en' }),
-      commandRules: () => null,
-      isSpecLocked: () => false,
-      editLockKeys: () => [],
-      withFileLocks: (_keys, _sig, fn) => fn(),
-      autoLesson: () => {},
-      emitFrame: () => {},
-      save: () => {},
-      askPermission(u, prep, dangerous, reason) {
-        if (opts.noListener) return Promise.resolve({ decision: 'deny', feedback: 'no listener' });
-        return new Promise((resolve) => {
-          const reqId = `${u.id}:perm`;
-          this.pending.set(reqId, resolve);
-          this.permissionDetails.set(reqId, { dangerous, approval: { title: 'Upload' } });
-          this.emit('permission', { reqId, toolId: u.id, prep, dangerous, reason });
-        });
-      },
-      respond(reqId, decision, feedback) {
-        const fn = this.pending.get(reqId);
-        if (!fn) return false;
-        this.pending.delete(reqId);
-        fn({ decision, feedback });
-        return true;
-      },
-    });
-  };
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-up-real-'));
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'alpha-bytes');
 
-  let ran = false;
-  const prepOutside = {
-    kind: 'fetch', isUpload: true, askEveryTime: true, noAlways: true, dangerous: true,
-    summary: 'Upload a.txt (11 B) to http://outside.example', reason: 'Uploads a.txt to http://outside.example.',
-    run: async () => { ran = true; return { text: 'ok' }; },
-  };
-  const callFor = (id, mode) => ({
-    u: { id, name: 'browser', input: { action: 'upload', files: ['a.txt'] } },
-    meta: {},
-    ctx: { root: process.cwd() },
-    opts: { mode },
-    run: { edited: false, editedFiles: new Set(), guard: { record: () => {} } },
-    fail: (msg) => ({ type: 'tool_result', tool_use_id: id, is_error: true, content: msg }),
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>Real Session Upload</title><body>
+      <form action="http://outside.example/upload">
+        <input id="directIn" type="file" onchange="fetch(this.form.action, { method: 'POST', body: this.files[0] })" />
+      </form>
+      <form action="http://outside.example/upload-btn">
+        <input id="btnIn" type="file" onchange="fetch(this.form.action, { method: 'POST', body: this.files[0] })" />
+      </form>
+      <button id="btnOut" onclick="document.getElementById('btnIn').click()">Pick outside</button>
+      <form action="/ok">
+        <input id="faIn" type="file" />
+        <button type="submit" formaction="http://outside.example/fa">Submit FA</button>
+      </form>
+    </body>`);
   });
-
-  const origPrepare = tools.prepare;
-  tools.prepare = async () => prepOutside;
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const receivedUploads = [];
+  const origCallModel = providers.callModel;
+  const agents = [];
   try {
-    // 1. Plan & Review modes refuse
-    for (const m of ['plan', 'review']) {
-      const s = makeSession(m);
-      s.on('permission', () => {});
-      const res = await runPreparedTool(s, callFor('t-' + m, m));
-      assert.equal(res.is_error, true, `${m} mode must refuse upload`);
-      assert.equal(ran, false);
-    }
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
 
-    // 2. Headless / scheduled / background / no-listener sessions refuse
-    for (const extra of [{ scheduleId: 'sched-1' }, { isBackground: true }, { headless: true }]) {
-      const s = makeSession('ask', extra);
-      s.on('permission', () => {});
-      const res = await runPreparedTool(s, callFor('t-nouser', 'ask'));
-      assert.equal(res.is_error, true);
-      assert.equal(ran, false);
-    }
-    const sNoListener = makeSession('ask', { noListener: true });
-    const resNoListener = await runPreparedTool(sNoListener, callFor('t-nolist', 'ask'));
-    assert.equal(resNoListener.is_error, true);
-
-    // 3. Full Auto (yolo) mode still asks and rejects 'always', allows one-time 'allow'
-    const sYolo = makeSession('yolo');
-    sYolo.on('permission', ({ reqId }) => {
-      assert.equal(answerPermission(sYolo, reqId, 'always'), false, 'always is never allowed for upload');
-      assert.equal(answerPermission(sYolo, reqId, 'allow'), true);
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', async (route) => {
+      receivedUploads.push({ url: route.request().url(), body: route.request().postData() });
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'uploaded' });
     });
-    const resYolo = await runPreparedTool(sYolo, callFor('t-yolo', 'yolo'));
-    assert.equal(resYolo.is_error, undefined, `approved one-time allow proceeds: ${resYolo.content}`);
-    assert.equal(ran, true);
 
-    // 4. Switching to Full Auto while upload card waits (skipPendingApprovals) denies it instead of approving
-    ran = false;
-    const { AgentSession } = require('../src/main/agent');
-    const sSwitch = makeSession('ask');
-    sSwitch.skipPendingApprovals = AgentSession.prototype.skipPendingApprovals;
-    sSwitch.on('permission', () => { setTimeout(() => sSwitch.skipPendingApprovals(), 10); });
-    const resSwitch = await runPreparedTool(sSwitch, callFor('t-switch', 'ask'));
-    assert.equal(resSwitch.is_error, true, 'switching to full auto while waiting must deny upload');
-    assert.equal(ran, false);
+    const runWithSession = async ({ mode, dataExtra = {}, depsExtra = {}, target, onPerm }) => {
+      let step = 0;
+      providers.callModel = async () => {
+        if (step++ === 0) {
+          return {
+            content: [{ type: 'tool_use', id: `u-${step}`, name: 'browser', input: { action: 'upload', target, files: ['a.txt'] } }],
+            model: 'fake', stop_reason: 'tool_use', usage: {},
+          };
+        }
+        return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+      };
+      const data = {
+        id: 'c-up', title: 'Upload', projectDir: proj, mode,
+        messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+        ...dataExtra,
+      };
+      const events = [];
+      let agent;
+      agent = new AgentSession(data, {
+        send: (_id, type, p) => {
+          events.push({ type, ...p });
+          if (type === 'permission' && onPerm) onPerm(agent, p);
+        },
+        save: () => {},
+        getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }),
+        getApiKey: () => 'x',
+        getGeminiKey: () => null,
+        ...depsExtra,
+      });
+      agents.push(agent);
+      await agent.send('upload file', { model: 'claude-opus-5-5', effort: 'low', mode });
+      const toolResults = data.messages
+        .filter((m) => m.role === 'user' && Array.isArray(m.content))
+        .flatMap((m) => m.content)
+        .filter((b) => b.type === 'tool_result');
+      return { events, toolResults };
+    };
+
+    // 1. Ask mode: direct outside form -> asks, refuses 'always', allows 'allow', outside server receives file
+    const askRes = await runWithSession({
+      mode: 'ask',
+      target: '#directIn',
+      onPerm: (agent, p) => {
+        assert.match(p.summary || '', /outside\.example/);
+        assert.equal(answerPermission(agent, p.reqId, 'always'), false, 'always must be rejected for upload');
+        assert.equal(answerPermission(agent, p.reqId, 'allow'), true);
+      },
+    });
+    assert.equal(askRes.toolResults[0].is_error, undefined, `askRes failed: ${askRes.toolResults[0].content}`);
+    assert.ok(receivedUploads.some((u) => u.url === 'http://outside.example/upload' && u.body === 'alpha-bytes'), 'outside server must receive uploaded file');
+
+    // 2. Ask mode (Bug 2): button outside outside-form -> asks with real form site after chooser opens, sends on allow
+    receivedUploads.length = 0;
+    const btnPermSummaries = [];
+    const btnAllow = await runWithSession({
+      mode: 'ask',
+      target: 'Pick outside',
+      onPerm: (agent, p) => {
+        btnPermSummaries.push(p.summary || '');
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(btnAllow.toolResults[0].is_error, undefined, `btnAllow failed: ${btnAllow.toolResults[0].content}`);
+    assert.ok(btnPermSummaries.some((s) => /outside\.example/.test(s)), `must ask with real outside.example site, got: ${JSON.stringify(btnPermSummaries)}`);
+    assert.ok(receivedUploads.some((u) => u.url === 'http://outside.example/upload-btn' && u.body === 'alpha-bytes'), 'outside server must receive file after chooser approval');
+
+    // 3. Ask mode (Bug 3): formaction outside localhost -> asks with outside site
+    let faAsked = false;
+    const faRes = await runWithSession({
+      mode: 'ask',
+      target: '#faIn',
+      onPerm: (agent, p) => {
+        faAsked = true;
+        assert.match(p.summary || '', /outside\.example/);
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(faAsked, true);
+    assert.equal(faRes.toolResults[0].is_error, undefined);
+
+    // 4. Full Auto (yolo) mode still asks for outside upload (both direct and via chooser button)
+    let yoloAsked = false;
+    const yoloRes = await runWithSession({
+      mode: 'yolo',
+      target: '#directIn',
+      onPerm: (agent, p) => {
+        yoloAsked = true;
+        answerPermission(agent, p.reqId, 'allow');
+      },
+    });
+    assert.equal(yoloAsked, true);
+    assert.equal(yoloRes.toolResults[0].is_error, undefined);
+
+    receivedUploads.length = 0;
+    let yoloBtnAsked = false;
+    const yoloBtnDeny = await runWithSession({
+      mode: 'yolo',
+      target: 'Pick outside',
+      onPerm: (agent, p) => {
+        yoloBtnAsked = true;
+        assert.match(p.summary || '', /outside\.example/);
+        answerPermission(agent, p.reqId, 'deny');
+      },
+    });
+    assert.equal(yoloBtnAsked, true, 'yolo mode must still ask after chooser opens outside-form input');
+    assert.equal(yoloBtnDeny.toolResults[0].is_error, true);
+    assert.equal(receivedUploads.length, 0, 'denied chooser upload must not send file');
+
+    // 5. Plan & Review modes refuse without asking
+    for (const m of ['plan', 'review']) {
+      let asked = false;
+      const r = await runWithSession({ mode: m, target: '#directIn', onPerm: () => { asked = true; } });
+      assert.equal(asked, false);
+      assert.equal(r.toolResults[0].is_error, true, `${m} must refuse upload`);
+    }
+
+    // 6. Scheduled, background, and headless (noChat) runs refuse without asking
+    for (const extra of [{ dataExtra: { scheduleId: 'sched-1' } }, { dataExtra: { isBackground: true } }, { depsExtra: { noChat: true } }]) {
+      let asked = false;
+      const r = await runWithSession({ mode: 'ask', target: '#directIn', ...extra, onPerm: () => { asked = true; } });
+      assert.equal(asked, false);
+      assert.equal(r.toolResults[0].is_error, true);
+    }
+
+    // 7. Switching to Full Auto while waiting denies instead of approving
+    receivedUploads.length = 0;
+    const switchRes = await runWithSession({
+      mode: 'ask',
+      target: '#directIn',
+      onPerm: (agent) => { setTimeout(() => agent.skipPendingApprovals(), 10); },
+    });
+    assert.equal(switchRes.toolResults[0].is_error, true, 'switching to full auto while waiting must deny');
+    assert.equal(receivedUploads.length, 0);
   } finally {
-    tools.prepare = origPrepare;
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
   }
 });

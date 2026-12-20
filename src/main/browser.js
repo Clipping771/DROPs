@@ -946,50 +946,86 @@ async function locateUploadElement(page, target) {
   return locate(page, t, 'click');
 }
 
+async function inspectElementHandleMeta(page, handle) {
+  const ownerFrame = await handle.ownerFrame().catch(() => null);
+  const topUrl = page.url();
+  const frameUrl = ownerFrame?.url() || topUrl;
+  const info = await handle.evaluate((node) => {
+    const tag = (node.tagName || '').toLowerCase();
+    const type = String(node.getAttribute?.('type') || node.type || '').toLowerCase();
+    const f = node.form || node.closest?.('form');
+    const rawAction = f ? (f.getAttribute('action') || '') : '';
+    const formActions = [];
+    if (f) {
+      for (const ctrl of Array.from(f.elements || [])) {
+        const ctag = (ctrl.tagName || '').toLowerCase();
+        const ctype = String(ctrl.getAttribute?.('type') || ctrl.type || '').toLowerCase();
+        const isSubmit = (ctag === 'button' && (!ctype || ctype === 'submit'))
+          || (ctag === 'input' && (ctype === 'submit' || ctype === 'image'));
+        if (isSubmit && ctrl.hasAttribute('formaction')) {
+          formActions.push(ctrl.getAttribute('formaction') || '');
+        }
+      }
+    } else if ((tag === 'button' || tag === 'input') && node.hasAttribute?.('formaction')) {
+      formActions.push(node.getAttribute('formaction') || '');
+    }
+    return { isFileInput: tag === 'input' && type === 'file', rawAction, formActions };
+  });
+  const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+  const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+  const topOrigin = originOf(topUrl);
+  const frameOrigin = originOf(frameUrl);
+  let formUrl = '';
+  if (info.rawAction) {
+    try { formUrl = new URL(info.rawAction, frameUrl).href; } catch { formUrl = ''; }
+  }
+  const formOrigin = formUrl ? originOf(formUrl) : frameOrigin;
+  const formActionOriginList = [];
+  for (const rawFa of info.formActions || []) {
+    if (!rawFa) continue;
+    try {
+      const faUrl = new URL(rawFa, frameUrl).href;
+      formActionOriginList.push({ url: faUrl, origin: originOf(faUrl) || faUrl, host: hostOf(faUrl) });
+    } catch { /* ignore invalid formaction */ }
+  }
+  const outsideOrigins = [];
+  const addOutside = (host, label) => {
+    if (!host || !isLoopbackHost(host)) {
+      if (label && !outsideOrigins.includes(label)) outsideOrigins.push(label);
+    }
+  };
+  const topHost = hostOf(topUrl);
+  const frameHost = hostOf(frameUrl);
+  const formHost = formUrl ? hostOf(formUrl) : frameHost;
+  addOutside(topHost, topOrigin || topUrl);
+  addOutside(frameHost, frameOrigin || frameUrl);
+  if (formUrl) addOutside(formHost, formOrigin || formUrl);
+  for (const fa of formActionOriginList) addOutside(fa.host, fa.origin);
+  const isLocalOnly = outsideOrigins.length === 0 && !!topHost && isLoopbackHost(topHost)
+    && !!frameHost && isLoopbackHost(frameHost);
+  const formActionOrigins = [...new Set(formActionOriginList.map((f) => f.origin))].sort().join(',');
+  const siteLabel = outsideOrigins.length ? outsideOrigins.join(', ') : (topOrigin || topUrl || 'unknown site');
+  return {
+    pageRef: page,
+    frameRef: ownerFrame,
+    isFileInput: info.isFileInput,
+    topOrigin,
+    frameOrigin,
+    formOrigin,
+    formActionOrigins,
+    outsideOrigins,
+    isLocalOnly,
+    siteLabel,
+  };
+}
+
 async function readUploadTargetMeta(page, target) {
   const el = await locateUploadElement(page, target);
   const handle = await el.elementHandle({ timeout: 5000 }).catch(() => null);
   if (!handle) throw new Error(`Could not find upload target "${target || 'input[type="file"]'}".`);
   try {
-    const ownerFrame = await handle.ownerFrame().catch(() => null);
-    const topUrl = page.url();
-    const frameUrl = ownerFrame?.url() || topUrl;
-    const info = await handle.evaluate((node) => {
-      const tag = (node.tagName || '').toLowerCase();
-      const type = (node.getAttribute?.('type') || '').toLowerCase();
-      const f = node.form || node.closest?.('form');
-      const rawAction = f ? (f.getAttribute('action') || '') : '';
-      return { isFileInput: tag === 'input' && type === 'file', rawAction };
-    });
-    const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
-    const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
-    const topOrigin = originOf(topUrl);
-    const frameOrigin = originOf(frameUrl);
-    let formUrl = '';
-    if (info.rawAction) {
-      try { formUrl = new URL(info.rawAction, frameUrl).href; } catch { formUrl = ''; }
-    }
-    const formOrigin = formUrl ? originOf(formUrl) : frameOrigin;
-    const topHost = hostOf(topUrl);
-    const frameHost = hostOf(frameUrl);
-    const formHost = formUrl ? hostOf(formUrl) : frameHost;
-    const isLocalOnly = !!topHost && isLoopbackHost(topHost)
-      && !!frameHost && isLoopbackHost(frameHost)
-      && (!formUrl || (!!formHost && isLoopbackHost(formHost)));
-    const siteLabel = (formUrl && !isLoopbackHost(formHost)) ? (formOrigin || formUrl)
-      : !isLoopbackHost(frameHost) ? (frameOrigin || frameUrl)
-      : (topOrigin || topUrl || 'unknown site');
-    return {
-      el,
-      pageRef: page,
-      frameRef: ownerFrame,
-      isFileInput: info.isFileInput,
-      topOrigin,
-      frameOrigin,
-      formOrigin,
-      isLocalOnly,
-      siteLabel,
-    };
+    const meta = await inspectElementHandleMeta(page, handle);
+    return { el, ...meta };
   } finally {
     await handle.dispose().catch(() => {});
   }
@@ -1010,18 +1046,20 @@ async function inspectUploadTarget(key, target) {
       topOrigin: meta.topOrigin,
       frameOrigin: meta.frameOrigin,
       formOrigin: meta.formOrigin,
+      formActionOrigins: meta.formActionOrigins,
+      outsideOrigins: meta.outsideOrigins,
       isLocalOnly: meta.isLocalOnly,
       siteLabel: meta.siteLabel,
     };
   });
 }
 
-async function act(key, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null } = {}) {
+async function act(key, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null } = {}) {
   if (!pwLoad()) throw new Error('The browser is not available (playwright-core is missing).');
   const s = sessionFor(key);
-  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, _uploadSnapshot }); } finally { s.saveLoginsSoon(); } });
+  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, _uploadSnapshot, onNeedApproval }); } finally { s.saveLoginsSoon(); } });
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null } = {}) {
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null, onNeedApproval = null } = {}) {
   signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
@@ -1152,7 +1190,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         const exp = snap.expect;
         if (curMeta.pageRef !== exp.pageRef || curMeta.frameRef !== exp.frameRef
             || curMeta.topOrigin !== exp.topOrigin || curMeta.frameOrigin !== exp.frameOrigin
-            || curMeta.formOrigin !== exp.formOrigin) {
+            || curMeta.formOrigin !== exp.formOrigin
+            || curMeta.formActionOrigins !== exp.formActionOrigins) {
           throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
         }
         const before = await fingerprint(page);
@@ -1171,7 +1210,31 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
             chooserPromise.catch(() => {});
             throw new Error(`Clicking "${input.target || 'upload button'}" did not open a file chooser (${String(e?.message || e).split('\n')[0]}).`);
           }
-          await chooser.setFiles(payload);
+          let chosenEl = null;
+          try { chosenEl = await Promise.resolve(chooser.element()); } catch { chosenEl = null; }
+          if (!chosenEl) throw new Error('Could not inspect the file input opened by the file chooser.');
+          try {
+            const realMeta = await inspectElementHandleMeta(page, chosenEl);
+            const approvedOutside = new Set(exp.outsideOrigins || []);
+            const unapprovedOutside = realMeta.outsideOrigins.filter((o) => !approvedOutside.has(o));
+            if (unapprovedOutside.length > 0) {
+              if (typeof onNeedApproval !== 'function') {
+                throw new Error(`Upload to ${realMeta.siteLabel} requires user approval.`);
+              }
+              const ok = await onNeedApproval(realMeta);
+              if (!ok) throw new Error(`Upload to ${realMeta.siteLabel} was not approved.`);
+              const afterMeta = await inspectElementHandleMeta(page, chosenEl);
+              if (afterMeta.pageRef !== realMeta.pageRef || afterMeta.frameRef !== realMeta.frameRef
+                  || afterMeta.topOrigin !== realMeta.topOrigin || afterMeta.frameOrigin !== realMeta.frameOrigin
+                  || afterMeta.formOrigin !== realMeta.formOrigin
+                  || afterMeta.formActionOrigins !== realMeta.formActionOrigins) {
+                throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+              }
+            }
+            await chooser.setFiles(payload);
+          } finally {
+            await chosenEl.dispose().catch(() => {});
+          }
         }
         await afterInteract(before);
         break;

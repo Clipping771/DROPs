@@ -82,6 +82,14 @@ function rememberAllowPrefix(session, cmd) {
   } catch { /* best effort */ }
 }
 
+function canAskUploadUser(session, call) {
+  if (!session || session.data?.scheduleId || session.data?.isBackground) return false;
+  if (session.deps?.noChat) return false;
+  if (typeof session.deps?.send !== 'function') return false;
+  if (call?.run?.isSubagent || String(call?.u?.id || '').includes('~')) return false;
+  return true;
+}
+
 /** Asks the user; returns a denial result, or null when approved. */
 async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cmd, exactKey }) {
   meta.status = 'waiting';
@@ -133,14 +141,8 @@ async function authorize(session, call, prep) {
   if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
     return fail('The selected permission profile requires Docker. Command blocked.');
   }
-  if (prep.askEveryTime) {
-    const noUser = Boolean(
-      session.data.scheduleId || session.data.isBackground || session.data.headless
-      || process.env.DROPS_HEADLESS === '1' || !session.listenerCount?.('permission')
-    );
-    if (noUser) {
-      return fail('File upload outside localhost requires interactive user approval and is refused in headless, background, or scheduled runs.', true, true);
-    }
+  if (prep.askEveryTime && !canAskUploadUser(session, call)) {
+    return fail('File upload outside localhost requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
   }
   if (dangerous && !prep.askEveryTime && (mode === 'auto-review' || mode === 'yolo')) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
@@ -356,7 +358,41 @@ async function execute(session, call, prep) {
   const generation = run.cross?.gen;
   const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
-  const res = await prep.run((chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }));
+  const onNeedApproval = prep.isUpload
+    ? async (realMeta) => {
+        if (!canAskUploadUser(session, call)) {
+          throw new Error('File upload outside localhost requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.');
+        }
+        const mode = session.data?.mode;
+        if (isPlanMode(mode) || isReviewMode(mode)) {
+          throw new Error(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] File upload is not allowed in read-only mode.`);
+        }
+        const fileSummary = prep.fileSummary || 'file';
+        const realPrep = {
+          ...prep,
+          askEveryTime: true,
+          noAlways: true,
+          dangerous: true,
+          summary: `Upload ${fileSummary} to ${realMeta.siteLabel}`,
+          reason: `Uploads ${fileSummary} to ${realMeta.siteLabel}.`,
+          permKey: 'browser-upload:' + realMeta.siteLabel,
+        };
+        meta.status = 'waiting';
+        const r = await session.askPermission(u, realPrep, true, realPrep.reason);
+        if (r.decision === 'deny') {
+          meta.status = 'denied';
+          const msg = `The user denied this file upload.${r.feedback ? ` Their instructions: ${r.feedback}` : ' Do not retry it; adjust your approach or ask.'}`;
+          throw Object.assign(new Error(msg), { denied: true });
+        }
+        meta.status = 'running';
+        session.emit('tool-running', { id: u.id });
+        return true;
+      }
+    : undefined;
+  const res = await prep.run(
+    (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
+    onNeedApproval ? { onNeedApproval } : undefined,
+  );
   const toolElapsedMs = Date.now() - toolStartedAt;
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
@@ -432,7 +468,15 @@ function runPreparedTool(session, call) {
       const refused = await authorize(session, call, prep);
       if (refused) return refused;
     }
-    try { return await execute(session, call, prep); } catch (e) { return fail(e?.message || String(e)); }
+    try { return await execute(session, call, prep); } catch (e) {
+      if (e?.denied) {
+        meta.status = 'denied';
+        meta.output = e.message;
+        session.emit('tool-end', { id: u.id, ok: false, denied: true, output: e.message });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: e.message };
+      }
+      return fail(e?.message || String(e));
+    }
   });
 }
 
