@@ -166,7 +166,8 @@ test('Stop hands undelivered steering back to the user instead of losing or rese
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
-test('a short outage is retried; a quota error is not', { timeout: 30_000 }, async () => {
+test('a short outage is retried; a quota error is not', { timeout: 30_000 }, async (t) => {
+  t.mock.method(Math, 'random', () => 0.5); // the wait varies by a quarter: at the very edge 2.5 s was shown as 3 s
   let chats = 0, mode = 'outage';
   const srv = http.createServer((req, res) => {
     req.resume(); // the mock answers without reading the request
