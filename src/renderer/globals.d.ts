@@ -35,4 +35,11 @@ interface Window {
   webkitSpeechRecognition?: new () => Dictation;
   _edMenuDocClick?: (event: MouseEvent) => void;
   __dropsFocusTreeWired?: boolean;
+  __recordingShortcut?: boolean;
+  DROPS_SHORTCUTS?: {
+    DEFAULT_SHORTCUTS: { id: string; label: string; combo: string }[];
+    formatShortcutEvent(e: KeyboardEvent): string;
+    getShortcutCombo(id: string): string;
+    matchesShortcut(e: KeyboardEvent, combo: string): boolean;
+  };
 }

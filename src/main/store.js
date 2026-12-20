@@ -53,6 +53,7 @@ const DEFAULTS = {
   chatActivity: 'inspector',
   density: 'comfortable',
   accent: 'mono',
+  shortcuts: {},
   // safety & hooks
   hooks: '',
   afterEditCommand: '',
@@ -738,6 +739,9 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
       }
     }
     if (rest.providerTimeouts !== undefined) require('./provider-timeout').validateTimeoutOverrides(rest.providerTimeouts);
+    if (rest.shortcuts !== undefined && (typeof rest.shortcuts !== 'object' || rest.shortcuts === null || Array.isArray(rest.shortcuts) || Object.values(rest.shortcuts).some((v) => typeof v !== 'string'))) {
+      throw new Error('Setting "shortcuts" must be an object of shortcut strings.');
+    }
     if (rest.toolTimeoutSeconds > 600) throw new Error('Tool timeout cannot exceed 600 seconds.');
     if (rest.mcpServers !== undefined) validateMcpServers(rest.mcpServers);
     if (rest.maxSteps !== undefined && rest.maxSteps > 2000) {

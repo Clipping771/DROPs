@@ -4127,3 +4127,38 @@ test('diff line comment: clicking a line in a change diff opens a note box and s
   assert.match(sent.captured, /use const a = 3 instead/);
   assert.equal(sent.closedAfter, true);
 });
+
+test('editable keyboard shortcuts: recording a new shortcut in Settings saves it and triggers the action', async () => {
+  const res = await win.evaluate(async () => {
+    Panels.openSettings();
+    const editBtn = document.querySelector('#setKbdList .kbd-edit[data-sc="toggleTheme"]');
+    if (!editBtn) return { error: 'missing edit button' };
+    editBtn.click();
+    const recording = editBtn.classList.contains('recording');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    const updatedLabel = document.querySelector('#setKbdList .kbd-edit[data-sc="toggleTheme"]')?.textContent || '';
+    document.querySelector('#saveSettings').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const saved = S.settings?.shortcuts?.toggleTheme || '';
+    const themeBefore = S.theme;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    for (let i = 0; i < 20 && S.theme === themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
+    const themeAfter = S.theme;
+    // Restore original theme and shortcut
+    if (themeAfter !== themeBefore) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      for (let i = 0; i < 20 && S.theme !== themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
+    }
+    Panels.openSettings();
+    document.querySelector('#setKbdList .kbd-reset[data-sc-reset="toggleTheme"]')?.click();
+    document.querySelector('#saveSettings')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('#closeSettings')?.click();
+    return { recording, updatedLabel, saved, themeBefore, themeAfter };
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.recording, true);
+  assert.equal(res.updatedLabel, 'Ctrl Shift U');
+  assert.equal(res.saved, 'Ctrl+Shift+U');
+  assert.notEqual(res.themeAfter, res.themeBefore);
+});

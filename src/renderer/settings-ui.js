@@ -211,8 +211,8 @@ window.SettingsUI = (() => {
             ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['mono', 'Monochrome (White / Black)'], ['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
           </div>
         </section>
-        <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Available everywhere in DROPs.</p>
-          <div class="set-card"><div class="kbd-list">${SHORTCUTS.map(([d, k]) => `<div>${esc(d)}</div><div>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</div>`).join('')}</div></div>
+        <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Click any shortcut to record a new key combination, then Save changes.</p>
+          <div class="set-card"><div class="kbd-list" id="setKbdList"></div></div>
         </section>
         <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2>
           <div class="set-card">
@@ -316,6 +316,54 @@ window.SettingsUI = (() => {
     navTo(activeTab);
 
     // Appearance previews live
+    const draftShortcuts = { ...(s.shortcuts || {}) };
+    const kbdMgr = window.DROPS_SHORTCUTS;
+    const renderKbdList = () => {
+      const listEl = $('#setKbdList', m);
+      if (!listEl) return;
+      const customDefs = kbdMgr?.DEFAULT_SHORTCUTS || [];
+      const renderKeys = (combo) => combo.split('+').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ');
+      const rows = customDefs.map((sc) => {
+        const cur = draftShortcuts[sc.id] || sc.combo;
+        const isCustom = !!draftShortcuts[sc.id] && draftShortcuts[sc.id] !== sc.combo;
+        return `<div>${esc(sc.label)}</div><div class="kbd-ctrl"><button type="button" class="kbd-edit" data-sc="${esc(sc.id)}" title="Click and press a new shortcut">${renderKeys(cur)}</button>${isCustom ? `<button type="button" class="btn sm ghost kbd-reset" data-sc-reset="${esc(sc.id)}" title="Reset to ${esc(sc.combo)}">Reset</button>` : ''}</div>`;
+      });
+      const ro = SHORTCUTS.slice(12).map(([d, k]) => `<div>${esc(d)}</div><div>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</div>`);
+      listEl.innerHTML = [...rows, ...ro].join('');
+      for (const btn of $$('.kbd-edit', listEl)) {
+        btn.onclick = () => {
+          const id = btn.dataset.sc;
+          window.__recordingShortcut = true;
+          btn.classList.add('recording');
+          btn.textContent = 'Press keys…';
+          const onKey = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (ev.key === 'Escape') {
+              document.removeEventListener('keydown', onKey, true);
+              window.__recordingShortcut = false;
+              renderKbdList();
+              return;
+            }
+            const combo = kbdMgr?.formatShortcutEvent(ev);
+            if (!combo) return;
+            document.removeEventListener('keydown', onKey, true);
+            window.__recordingShortcut = false;
+            const def = customDefs.find((x) => x.id === id)?.combo;
+            if (combo === def) delete draftShortcuts[id];
+            else draftShortcuts[id] = combo;
+            markDirty();
+            renderKbdList();
+          };
+          document.addEventListener('keydown', onKey, true);
+        };
+      }
+      for (const rbtn of $$('.kbd-reset', listEl)) {
+        rbtn.onclick = () => { delete draftShortcuts[rbtn.dataset.scReset]; markDirty(); renderKbdList(); };
+      }
+    };
+    renderKbdList();
+
     const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, chatActivity: $('#setChatActivity', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value });
     ['#setChatSize', '#setChatWidth', '#setChatActivity', '#setDensity', '#setAccent'].forEach((id) => $(id, m).addEventListener('change', appear));
 
@@ -967,6 +1015,7 @@ window.SettingsUI = (() => {
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
+        shortcuts: draftShortcuts,
         chatActivity: $('#setChatActivity', m).value,
         designReview: T.designReview.classList.contains('on'), pagePictures: T.pagePictures.classList.contains('on'),
         sandbox: T.sandbox.classList.contains('on'), sandboxImage: $('#setSandboxImg', m).value.trim() || 'node:22-bookworm', sandboxNetwork: T.net.classList.contains('on'),
