@@ -104,7 +104,63 @@ function htmlText(raw, notes) {
 }
 const inlineHtml = (raw) => raw.replace(/<!--[\s\S]*?-->/g, '').replace(TAG, '');
 const PAGE_BREAK = /^<!--\s*page ?break\s*-->$/i;
+const CHART_TAG = /^<!--\s*chart(?:\s*:\s*(bar|column|line|pie))?(?:\s+title="([^"]*)")?\s*-->$/i;
 const LINE_BREAK = /^<br\s*\/?>$/i;
+const CHART_COLORS = ['1D4ED8', '0F766E', 'B45309', '6D28D9', 'BE123C', '0369A1'];
+
+function chartDataFromRows(rows, sheetName) {
+  if (!rows || rows.length < 2 || rows[0].length < 2) return null;
+  const cols = rows[0].length;
+  const categories = rows.slice(1).map((r) => plain(r[0]?.text ?? ''));
+  const series = [];
+  for (let c = 1; c < cols; c++) {
+    const vals = rows.slice(1).map((r) => {
+      const cell = cellOf(r[c]?.text ?? '');
+      return cell.kind === 'number' ? cell.value : 0;
+    });
+    const hasNumeric = rows.slice(1).some((r) => {
+      const cell = cellOf(r[c]?.text ?? '');
+      return cell.kind === 'number' || cell.kind === 'formula';
+    });
+    if (hasNumeric) {
+      series.push({ colIndex: c, name: plain(rows[0][c]?.text ?? `Series ${c}`), values: vals });
+    }
+  }
+  if (!series.length) return null;
+  return { sheetName, rowCount: rows.length, categories, series };
+}
+
+function buildChartXml({ kind = 'column', title = '', sheetName = '', rowCount = 0, categories = [], series = [] }) {
+  const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const qSheet = sheetName ? `'${sheetName.replace(/'/g, "''")}'` : '';
+  const ptsStr = (list) => `<c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${xml(v)}</c:v></c:pt>`).join('')}`;
+  const ptsNum = (list) => `<c:formatCode>General</c:formatCode><c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${Number.isFinite(v) ? v : 0}</c:v></c:pt>`).join('')}`;
+  const serXml = series.map((s, i) => {
+    const color = CHART_COLORS[i % CHART_COLORS.length];
+    const col = colName(s.colIndex);
+    const tx = qSheet
+      ? `<c:tx><c:strRef><c:f>${xml(qSheet)}!$${col}$1</c:f><c:strCache>${ptsStr([s.name])}</c:strCache></c:strRef></c:tx>`
+      : `<c:tx><c:v>${xml(s.name)}</c:v></c:tx>`;
+    const cat = qSheet
+      ? `<c:cat><c:strRef><c:f>${xml(qSheet)}!$A$2:$A$${rowCount}</c:f><c:strCache>${ptsStr(categories)}</c:strCache></c:strRef></c:cat>`
+      : `<c:cat><c:strLit>${ptsStr(categories)}</c:strLit></c:cat>`;
+    const val = qSheet
+      ? `<c:val><c:numRef><c:f>${xml(qSheet)}!$${col}$2:$${col}$${rowCount}</c:f><c:numCache>${ptsNum(s.values)}</c:numCache></c:numRef></c:val>`
+      : `<c:val><c:numLit>${ptsNum(s.values)}</c:numLit></c:val>`;
+    return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>${cat}${val}</c:ser>`;
+  }).join('');
+  const titleXml = title
+    ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1400" b="1"/><a:t>${xml(title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
+    : '';
+  const axes = `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${kind === 'bar' ? 'l' : 'b'}"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${kind === 'bar' ? 'b' : 'l'}"/><c:crossAx val="1"/></c:valAx>`;
+  const plot = kind === 'pie'
+    ? `<c:pieChart><c:varyColors val="1"/>${serXml}<c:firstSliceAng val="0"/></c:pieChart>`
+    : kind === 'line'
+      ? `<c:lineChart><c:grouping val="standard"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:lineChart>${axes}`
+      : `<c:barChart><c:barDir val="${kind === 'bar' ? 'bar' : 'col'}"/><c:grouping val="clustered"/>${serXml}<c:axId val="1"/><c:axId val="2"/></c:barChart>${axes}`;
+  return `${XML}<c:chartSpace xmlns:c="${C_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart>${titleXml}<c:plotArea><c:layout/>${plot}</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/></c:chart></c:chartSpace>`;
+}
 const nameOnly = (file) => path.basename(file).replace(DOCUMENT, '');
 const firstTitle = (tokens, file) => plain(tokens.find((t) => t.type === 'heading')?.text || nameOnly(file)).replace(/[*_`]/g, '');
 const countOf = (tokens) => ({ headings: tokens.filter((t) => t.type === 'heading').length, tables: tokens.filter((t) => t.type === 'table').length });
@@ -132,8 +188,24 @@ const GAP = '<w:spacing w:after="60" w:line="120" w:lineRule="exact"/>';
 
 function docx(text, file, ctx) {
   const tokens = lexer(text);
-  const links = [], media = {}, starts = []; // starts: one numbering per ordered list, so that each begins at its own number
-  let drawing = 0;
+  const links = [], media = {}, starts = [], extraOverrides = []; // starts: one numbering per ordered list, so that each begins at its own number
+  let drawing = 0, charts = 0, lastTable = null;
+  const wordChart = (t, directive) => {
+    const m = directive.match(CHART_TAG);
+    const kind = (m?.[1] || 'column').toLowerCase();
+    const title = m?.[2] || '';
+    const rows = [t.header.map((c) => ({ text: plain(c.text) })), ...t.rows.map((r) => r.map((c) => ({ text: plain(c.text) })))];
+    const cd = chartDataFromRows(rows, '');
+    if (!cd) { ctx.notes.add('chart skipped: table needs at least one numeric column'); return ''; }
+    charts++;
+    const rId = `chart${charts}`;
+    const cPath = `word/charts/chart${charts}.xml`;
+    media[cPath] = buildChartXml({ kind, title, ...cd });
+    links.push([rId, `${REL}/chart`, `charts/chart${charts}.xml`]);
+    extraOverrides.push(`<Override PartName="/${cPath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+    const cx = 5400000, cy = 3200000;
+    return p('', `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${100 + charts}" name="Chart ${charts}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rId}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`, GAP);
+  };
   const run = (s, f = {}) => {
     const rpr = `${f.link ? '<w:rStyle w:val="Hyperlink"/>' : ''}${f.code ? fonts('Consolas') : ''}${f.b ? BOLD : ''}${f.i ? '<w:i/><w:iCs/>' : ''}${f.s ? '<w:strike/>' : ''}${f.code ? GREY : ''}`;
     return `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}<w:t xml:space="preserve">${xml(s)}</w:t></w:r>`;
@@ -204,11 +276,16 @@ function docx(text, file, ctx) {
       case 'heading': return p(t.depth === 1 && t === tokens[titleAt] ? 'Title' : `Heading${Math.min(4, t.depth)}`, inline(t.tokens));
       case 'paragraph': case 'text': return p(style, inline(t.tokens || [t]));
       case 'list': return list(t, 0) + p('', '', GAP);
-      case 'table': return table(t);
+      case 'table': lastTable = t; return table(t);
       case 'blockquote': return blocks(t.tokens, 'Quote');
       case 'code': return p('', '', GAP) + t.text.split('\n').map((l) => p('Code', run(l))).join('') + p('', '', GAP);
       case 'hr': return p('', '', '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="D1D5DB"/></w:pBdr>');
-      case 'html': return PAGE_BREAK.test(t.raw.trim()) ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : htmlText(t.raw, ctx.notes) && p(style, run(htmlText(t.raw, ctx.notes)));
+      case 'html': {
+        const rawTrim = t.raw.trim();
+        if (PAGE_BREAK.test(rawTrim)) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        if (CHART_TAG.test(rawTrim) && lastTable) return wordChart(lastTable, rawTrim);
+        return htmlText(t.raw, ctx.notes) && p(style, run(htmlText(t.raw, ctx.notes)));
+      }
       default: return t.tokens ? blocks(t.tokens, style) : '';
     }
   }).join('');
@@ -218,7 +295,7 @@ function docx(text, file, ctx) {
   const fld = (type) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
   return {
     data: zip({
-      '[Content_Types].xml': contentTypes('wordprocessingml', [['word/document.xml', 'document.main'], ['word/styles.xml', 'styles'], ['word/numbering.xml', 'numbering'], ['word/footer1.xml', 'footer']], '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>'),
+      '[Content_Types].xml': contentTypes('wordprocessingml', [['word/document.xml', 'document.main'], ['word/styles.xml', 'styles'], ['word/numbering.xml', 'numbering'], ['word/footer1.xml', 'footer']], '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>' + extraOverrides.join('')),
       '_rels/.rels': rootRels('word/document.xml'),
       'docProps/core.xml': core(firstTitle(tokens, file)),
       'word/document.xml': `${XML}<w:document ${W_NS}><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="foot"/><w:pgSz w:w="${PAGE.w}" w:h="${PAGE.h}"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="640" w:footer="640" w:gutter="0"/></w:sectPr></w:body></w:document>`,
@@ -228,7 +305,7 @@ function docx(text, file, ctx) {
       'word/footer1.xml': `${XML}<w:ftr ${W_NS}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${fld('begin')}<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>${fld('separate')}<w:r><w:t>1</w:t></w:r>${fld('end')}</w:p></w:ftr>`,
       ...media,
     }),
-    made: countOf(tokens), pictures: drawing,
+    made: { ...countOf(tokens), charts }, pictures: drawing,
   };
 }
 
@@ -283,10 +360,18 @@ function sheetsOf(text, file) {
     return { bold: BOLD_CELL.test(raw), text: plain(raw.replace(BOLD_CELL, '$2').replace(/^`([\s\S]*)`$/, '$1').replace(/<br\s*\/?>/gi, '\n').replace(/\\([|*_`\\])/g, '$1')) };
   });
   const sheets = [];
-  let name = '', dropped = false;
+  let name = '', pendingChart = null, dropped = false;
   for (const t of lexer(text)) {
     if (t.type === 'heading') name = plain(t.text).replace(/[*_`]/g, '');
-    else if (t.type === 'table') { sheets.push({ name, align: t.align, rows: [cells(t.header), ...t.rows.map(cells)] }); name = ''; } else if (t.type !== 'space') dropped = true;
+    else if (t.type === 'html' && CHART_TAG.test(t.raw.trim())) {
+      const m = t.raw.trim().match(CHART_TAG);
+      const spec = { kind: (m?.[1] || 'column').toLowerCase(), title: m?.[2] || '' };
+      if (sheets.length && !sheets[sheets.length - 1].chart) sheets[sheets.length - 1].chart = spec;
+      else pendingChart = spec;
+    } else if (t.type === 'table') {
+      sheets.push({ name, align: t.align, rows: [cells(t.header), ...t.rows.map(cells)], chart: pendingChart });
+      name = ''; pendingChart = null;
+    } else if (t.type !== 'space') dropped = true;
   }
   if (sheets.length) return { sheets, dropped };
   const rows = csvRows(text);
@@ -305,7 +390,8 @@ function xlsx(text, file, ctx) {
     return looks.indexOf(key);
   };
   const used = new Set();
-  let formulas = 0;
+  let formulas = 0, charts = 0;
+  const chartFiles = {}, chartOverrides = [];
   const parts = sheets.map((sheet, n) => {
     let name = sheet.name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || `Sheet${n + 1}`;
     for (let k = 2, base = name; used.has(name.toLowerCase()); k++) name = `${base.slice(0, 26)} (${k})`;
@@ -328,8 +414,23 @@ function xlsx(text, file, ctx) {
       if (v.kind === 'formula') { formulas++; return `<c r="${ref}" s="${s}"><f>${xml(v.value)}</f></c>`; }
       return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xml(v.value)}</t></is></c>`;
     }).join('')}</row>`).join('');
+    let drawingXml = '';
+    if (sheet.chart) {
+      const cd = chartDataFromRows(sheet.rows, name);
+      if (!cd) ctx.notes.add('chart skipped: table needs at least one numeric column');
+      else {
+        charts++;
+        const cPath = `xl/charts/chart${charts}.xml`, dPath = `xl/drawings/drawing${charts}.xml`;
+        chartFiles[cPath] = buildChartXml({ ...sheet.chart, ...cd });
+        chartFiles[dPath] = `${XML}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>${cols + 1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${cols + 9}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>16</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${charts + 1}" name="Chart ${charts}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+        chartFiles[`xl/drawings/_rels/drawing${charts}.xml.rels`] = rels([['rId1', 'chart', `../charts/chart${charts}.xml`]]);
+        chartFiles[`xl/worksheets/_rels/sheet${n + 1}.xml.rels`] = rels([['rId1', 'drawing', `../drawings/drawing${charts}.xml`]]);
+        chartOverrides.push(`<Override PartName="/${dPath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`, `<Override PartName="/${cPath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+        drawingXml = '<drawing r:id="rId1"/>';
+      }
+    }
     const wide = width.reduce((a, b) => a + b, 0) > 95;
-    return { name, body: `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colName(cols - 1)}${sheet.rows.length}"/><sheetViews><sheetView${n ? '' : ' tabSelected="1"'} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${width.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData><pageSetup paperSize="9" orientation="${wide ? 'landscape' : 'portrait'}" fitToHeight="0"/></worksheet>` };
+    return { name, body: `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colName(cols - 1)}${sheet.rows.length}"/><sheetViews><sheetView${n ? '' : ' tabSelected="1"'} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${width.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData><pageSetup paperSize="9" orientation="${wide ? 'landscape' : 'portrait'}" fitToHeight="0"/>${drawingXml}</worksheet>` };
   });
   const xfs = looks.map((key) => {
     const [format, kind, align] = key.split('|');
@@ -338,15 +439,16 @@ function xlsx(text, file, ctx) {
   const font = (b) => `<font>${b}<sz val="11"/><name val="Calibri"/></font>`;
   return {
     data: zip({
-      '[Content_Types].xml': contentTypes('spreadsheetml', [['xl/workbook.xml', 'sheet.main'], ['xl/styles.xml', 'styles'], ...parts.map((_, i) => [`xl/worksheets/sheet${i + 1}.xml`, 'worksheet'])]),
+      '[Content_Types].xml': contentTypes('spreadsheetml', [['xl/workbook.xml', 'sheet.main'], ['xl/styles.xml', 'styles'], ...parts.map((_, i) => [`xl/worksheets/sheet${i + 1}.xml`, 'worksheet'])], chartOverrides.join('')),
       '_rels/.rels': rootRels('xl/workbook.xml'),
       'docProps/core.xml': core(nameOnly(file)),
       'xl/workbook.xml': `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><bookViews><workbookView/></bookViews><sheets>${parts.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>`,
       'xl/_rels/workbook.xml.rels': rels([...parts.map((_, i) => [`rId${i + 1}`, 'worksheet', `worksheets/sheet${i + 1}.xml`]), ['styles', 'styles', 'styles.xml']]),
       'xl/styles.xml': `${XML}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${formats.length ? `<numFmts count="${formats.length}">${formats.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(f)}"/>`).join('')}</numFmts>` : ''}<fonts count="2">${font('')}${font('<b/>')}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F4F6"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((side) => `<${side} style="thin"><color rgb="FFD1D5DB"/></${side}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs></styleSheet>`,
       ...Object.fromEntries(parts.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.body])),
+      ...chartFiles,
     }),
-    made: { sheets: parts.map((s, i) => `${s.name} (${sheets[i].rows.length - 1} rows)`), formulas }, pictures: 0,
+    made: { sheets: parts.map((s, i) => `${s.name} (${sheets[i].rows.length - 1} rows)`), formulas, charts }, pictures: 0,
   };
 }
 
@@ -825,9 +927,9 @@ async function build(file, text, { resolve }) {
   const ext = path.extname(file).toLowerCase();
   const { data, made, pictures } = /** @type {any} */ (ext === '.docx' ? docx(text, file, ctx) : ext === '.xlsx' ? xlsx(text, file, ctx) : ext === '.pptx' ? pptx(text, file, ctx) : await pdf(text, file, ctx));
   const many = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
-  const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}`
+  const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}${made.charts ? `; ${many(made.charts, 'chart')}` : ''}`
     : made.slides ? ([many(made.slides, 'slide'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || '1 slide')
-    : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || 'text only';
+    : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(made.charts, 'chart'), many(pictures, 'picture')].filter(Boolean).join(', ') || 'text only';
   return { data, summary, notes: [...ctx.notes] };
 }
 
