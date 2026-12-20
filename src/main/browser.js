@@ -176,6 +176,7 @@ async function guardRequest(route, session = null) {
   return route.abort('addressunreachable');
 }
 const logins = require('./browser-logins');
+const redirects = require('./browser-redirects');
 const sessions = new Map();
 let streamHandler = null;
 let colorScheme = 'dark';
@@ -201,7 +202,17 @@ async function draws3d(browser) {
   try { return await page.evaluate(() => !!document.createElement('canvas').getContext('webgl')); } finally { await page.close(); }
 }
 
+/** Every browser starts with the redirect guard; without it, it does not start. */
 async function launch(graphics = graphicsWork ? graphicsArgs() : []) {
+  const browser = await start(graphics);
+  try { await redirects.guardRedirects(browser, { isLoopback: isLoopbackHost, hostAllowed }); } catch (e) {
+    await browser.close().catch(() => {});
+    throw e;
+  }
+  return browser;
+}
+
+async function start(graphics) {
   /** @type {{ executablePath?: string, channel?: string }[]} */
   const tries = [{}];
   if (process.platform === 'linux' && fs.existsSync('/usr/bin/chromium')) {
@@ -312,6 +323,7 @@ class BrowserSession {
 
   async gotoExplicit(page, url, opts = { waitUntil: 'domcontentloaded', timeout: 30000 }) {
     let targetIsLoopback = false;
+    if (this.browser) redirects.rememberOpened(this.browser, url);
     try { targetIsLoopback = isLoopbackHost(new URL(url).hostname); } catch { targetIsLoopback = false; }
     const st = this.pageState(page);
     if (st) st.explicitLoopbackNav = targetIsLoopback;
