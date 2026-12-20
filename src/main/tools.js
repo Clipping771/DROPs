@@ -252,12 +252,13 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'close'] },
+        action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
         url: { type: 'string' }, target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
+        tab: { type: 'integer', description: 'For switch_tab/close_tab: 1-based tab number.' },
         seconds: { type: 'number' }, full: { type: 'boolean' }, width: { type: 'integer' }, height: { type: 'integer' },
         label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
         comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
@@ -1467,15 +1468,15 @@ async function prepare(ctx, name, input) {
       if (!browser.available()) throw new Error('The browser tool is not available on this machine (playwright-core is missing).');
       // Approval per site, like fetch_url (the yolo/headless mode skips it).
       let host = browserHosts.get(root) || 'page';
-      if (input.action === 'open') {
-        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error('open needs a valid http(s) url.'); }
+      if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
+        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
       }
       return {
-        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : ''}`.slice(0, 120), permKey: 'browser:' + host,
+        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : input.tab ? ' #' + input.tab : ''}`.slice(0, 120), permKey: 'browser:' + host,
         run: async () => {
           const sandbox = ctx.procs?.sandbox;
           const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal });
-          if (input.action === 'open') setBrowserHost(root, host);
+          if (input.action === 'open' || (input.action === 'new_tab' && input.url)) setBrowserHost(root, host);
           else if (input.action === 'close') clearBrowserHost(root);
           return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },

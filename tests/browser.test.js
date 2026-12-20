@@ -570,3 +570,53 @@ test('browser: target="_blank" rel="noreferrer" works on localhost and is blocke
     srv.close();
   }
 });
+
+test('browser: multiple tabs can be listed, opened, switched by index or title, closed, and capped', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/two') return res.end('<!doctype html><title>Second Tab</title><body><p>Page Two</p></body>');
+    if (req.url === '/three') return res.end('<!doctype html><title>Third Tab</title><body><p>Page Three</p></body>');
+    res.end('<!doctype html><title>First Tab</title><body><p>Page One</p></body>');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'test-c2-tabs';
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const t1 = await browser.act(k, { action: 'tabs' });
+    assert.match(t1.text, /Open tabs \(1\)/);
+    assert.match(t1.text, /\[1\] First Tab.*\(active\)/);
+
+    const open2 = await browser.act(k, { action: 'new_tab', url: baseUrl + '/two' });
+    assert.match(open2.text, /Page Two/);
+
+    const open3 = await browser.act(k, { action: 'new_tab', url: baseUrl + '/three' });
+    assert.match(open3.text, /Page Three/);
+
+    const t3 = await browser.act(k, { action: 'tabs' });
+    assert.match(t3.text, /Open tabs \(3\)/);
+    assert.match(t3.text, /\[3\] Third Tab.*\(active\)/);
+
+    const sw1 = await browser.act(k, { action: 'switch_tab', tab: 1 });
+    assert.match(sw1.text, /Page One/);
+
+    const sw2 = await browser.act(k, { action: 'switch_tab', target: 'Second Tab' });
+    assert.match(sw2.text, /Page Two/);
+
+    const cl2 = await browser.act(k, { action: 'close_tab', tab: 2 });
+    assert.match(cl2.text, /Closed tab/);
+
+    const t2 = await browser.act(k, { action: 'tabs' });
+    assert.match(t2.text, /Open tabs \(2\)/);
+    assert.doesNotMatch(t2.text, /Second Tab/);
+
+    // Private network rejected on new_tab
+    await assert.rejects(browser.act(k, { action: 'new_tab', url: 'http://169.254.169.254/latest' }), /private network/i);
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});

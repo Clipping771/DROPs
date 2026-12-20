@@ -237,6 +237,7 @@ async function start(graphics) {
 }
 
 const MAX_POPUPS = 8;
+const MAX_TABS = 12;
 
 class BrowserSession {
   constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
@@ -444,14 +445,18 @@ class BrowserSession {
         const wasMain = this.pages[0] === page;
         const closedUrl = (() => { try { return page.url(); } catch { return ''; } })();
         this.pages = this.pages.filter((p) => p && p !== page && !p.isClosed());
+        const explicit = this._closingExplicit === page;
+        if (explicit) this._closingExplicit = null;
         if (wasActive) {
           const next = this.pages[this.pages.length - 1] || null;
           this.page = next;
           if (next) {
-            const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
-            this.popupNotes.push(wasMain
-              ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
-              : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            if (!explicit) {
+              const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
+              this.popupNotes.push(wasMain
+                ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
+                : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            }
             this._switchStreamTo(next).catch(() => {});
           } else {
             this.stopStream().catch(() => {});
@@ -1054,6 +1059,96 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'tabs': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        const items = await Promise.all(s.pages.map(async (p, i) => ({
+          index: i + 1,
+          url: (() => { try { return p.url(); } catch { return ''; } })(),
+          title: await p.title().catch(() => ''),
+          active: p === s.page,
+        })));
+        const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+        return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+      }
+      case 'new_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        if (s.pages.length >= MAX_TABS) throw new Error(`Tab limit (${MAX_TABS}) reached. Close a tab first.`);
+        let targetUrl = '';
+        if (input.url) {
+          targetUrl = mapUrl(String(input.url));
+          if (!/^https?:\/\//i.test(targetUrl)) throw new Error('Only http(s) addresses can be opened.');
+          if (!(await hostAllowed(new URL(targetUrl).hostname))) throw new Error(`${new URL(targetUrl).hostname} is on a private network.`);
+        }
+        const nextPage = await s.context.newPage();
+        if (viewport) await nextPage.setViewportSize(viewport);
+        s.attach(nextPage);
+        page = nextPage;
+        await s._switchStreamTo(nextPage);
+        if (targetUrl) {
+          emitCursor(true, 'Opening tab ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 34), 0.52, 0.44);
+          const r = await s.gotoExplicit(nextPage, targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => {
+            throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}.`);
+          });
+          s.lastStatus = r?.status() ?? null;
+          s._lastTitle = await nextPage.title().catch(() => '');
+          await settle(nextPage);
+        }
+        break;
+      }
+      case 'switch_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = null;
+        if (Number.isInteger(input.tab) && input.tab >= 1 && input.tab <= s.pages.length) {
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+        }
+        if (!targetPage || targetPage.isClosed()) {
+          throw new Error(`Tab not found. Use action "tabs" to see open tabs (1..${s.pages.length}).`);
+        }
+        s.page = targetPage;
+        page = targetPage;
+        await s._switchStreamTo(targetPage);
+        await targetPage.bringToFront().catch(() => {});
+        if (viewport) await targetPage.setViewportSize(viewport).catch(() => {});
+        break;
+      }
+      case 'close_tab': {
+        if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+        s.reconcileActivePage();
+        let targetPage = s.page;
+        if (Number.isInteger(input.tab)) {
+          if (input.tab < 1 || input.tab > s.pages.length) throw new Error(`Tab ${input.tab} not found (1..${s.pages.length}).`);
+          targetPage = s.pages[input.tab - 1];
+        } else if (input.target) {
+          const needle = String(input.target).toLowerCase();
+          targetPage = null;
+          for (const p of s.pages) {
+            const u = (() => { try { return p.url().toLowerCase(); } catch { return ''; } })();
+            const t = (await p.title().catch(() => '')).toLowerCase();
+            if (u.includes(needle) || t.includes(needle)) { targetPage = p; break; }
+          }
+          if (!targetPage) throw new Error(`Tab "${input.target}" not found.`);
+        }
+        if (!targetPage || targetPage.isClosed()) throw new Error('No open tab to close.');
+        const closedUrl = (() => { try { return targetPage.url(); } catch { return ''; } })();
+        s._closingExplicit = targetPage;
+        await targetPage.close();
+        s.reconcileActivePage();
+        if (!s.page || s.page.isClosed()) {
+          return { url: '', text: `Closed tab (${closedUrl || 'about:blank'}). No open tabs remain.` };
+        }
+        const view = await snapshot(s.page, s, { full: !!input.full });
+        return { ...view, text: `Closed tab (${closedUrl || 'about:blank'}). Switched to ${view.url}.\n\n${view.text}` };
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
