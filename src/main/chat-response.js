@@ -56,6 +56,16 @@ function liveStatusReply(agent, language, asksNextStep) {
   return say('Still working and deciding the next step.', 'কাজ চলছে। পরের ধাপ ঠিক করছি।');
 }
 
+/** How far the work is, in facts a quick reply can reason from: nobody can guess the time left without them. */
+function progressFacts(data, now = Date.now()) {
+  const from = data.activeRun?.startedAt || data.turns?.at(-1)?.at;
+  if (!from) return '';
+  const minutes = Math.max(1, Math.round((now - from) / 60_000));
+  const todos = data.todos || [], done = todos.filter((t) => t.status === 'completed').length;
+  const steps = todos.length ? ` ${done} of ${todos.length} plan steps are done.` : ' There is no step list.';
+  return `The task has been running for ${minutes} minute${minutes === 1 ? '' : 's'}.${steps} If asked how long it will take: say how far it is, then give a rough range for the rest, judged from this pace and how big the open steps are, and say it is an estimate. Never promise a time.`;
+}
+
 function recordedTestReply(checks, language) {
   const bn = language === 'bn';
   const say = (en, bangla) => bn ? bangla : en;
@@ -86,4 +96,4 @@ function inlineConversationContext(exchanges) {
     : '';
 }
 
-module.exports = { responseStyle, liveStatusReply, recordedTestReply, inlineConversationContext };
+module.exports = { progressFacts, responseStyle, liveStatusReply, recordedTestReply, inlineConversationContext };
