@@ -226,6 +226,74 @@ function updateBrowserFrameUi(f, v) {
   renderPreviewStatus(v);
 }
 
+// ---------- stay signed in: the user picks the sites, one by one ----------
+function closeLogins(shell) {
+  const card = $('.bp-logins', shell);
+  if (!card || card.hidden) return;
+  card.hidden = true;
+  $('.bp-login-btn', shell).setAttribute('aria-expanded', 'false');
+  document.removeEventListener('mousedown', card._away, true);
+  document.removeEventListener('keydown', card._esc, true);
+}
+
+async function toggleLogins(shell, box) {
+  const card = $('.bp-logins', shell), btn = $('.bp-login-btn', shell);
+  if (!card.hidden) return closeLogins(shell);
+  const key = box._bp.key;
+  let info;
+  try { info = await api.browserLogins(key); } catch (e) { toast(e.message || 'Could not read the saved sign-ins.'); return; }
+  if (key !== box._bp.key) return;
+  fillLogins(card, key, info);
+  card.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  card._away = (e) => { if (!card.contains(e.target) && !btn.contains(e.target)) closeLogins(shell); };
+  document.addEventListener('mousedown', card._away, true);
+  // On the document: after a change the focused button may be gone, and Escape must still close the card.
+  card._esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeLogins(shell); btn.focus(); } };
+  document.addEventListener('keydown', card._esc, true);
+  card.querySelector('button')?.focus();
+}
+
+function fillLogins(card, key, info) {
+  const change = async (site, on, button) => {
+    button.disabled = true;
+    try {
+      const next = await api.browserRememberLogin(key, site, on);
+      fillLogins(card, key, { ...next, site: next.site || info.site });
+      card.querySelector('button')?.focus();
+    } catch (e) { button.disabled = false; toast(e.message || 'Could not change this sign-in.'); }
+  };
+  const rows = [h('div', 'bp-logins-t', 'Stay signed in')];
+  if (info.site) {
+    const on = info.sites.includes(info.site);
+    const row = h('div', 'bp-login-row');
+    const name = h('span', 'bp-login-site', info.site);
+    const sw = h('button', on ? 'toggle on' : 'toggle');
+    sw.type = 'button';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', String(on));
+    sw.setAttribute('aria-label', `Stay signed in to ${info.site}`);
+    sw.onclick = () => change(info.site, !on, sw);
+    row.append(name, sw);
+    rows.push(row);
+  } else rows.push(h('p', 'bp-logins-note', 'Open a website and sign in. Then switch it on here.'));
+  const others = info.sites.filter((s) => s !== info.site);
+  if (others.length) {
+    rows.push(h('div', 'bp-logins-sub', 'Also remembered'));
+    for (const site of others) {
+      const row = h('div', 'bp-login-row');
+      const forget = h('button', 'btn sm', 'Forget');
+      forget.type = 'button';
+      forget.setAttribute('aria-label', `Forget ${site}`);
+      forget.onclick = () => change(site, false, forget);
+      row.append(h('span', 'bp-login-site', site), forget);
+      rows.push(row);
+    }
+  }
+  rows.push(h('p', 'bp-logins-note', 'Kept encrypted on this computer, for this project only. DROPs can use these sites as you while it works here.'));
+  card.replaceChildren(...rows);
+}
+
 function renderBrowserPane(v, fresh) {
   const box = $('#browserBody');
   if (!box) return;
@@ -251,9 +319,11 @@ function renderBrowserPane(v, fresh) {
             <button class="ui-icon-btn bp-open-btn" type="submit" title="Open URL" aria-label="Open URL">${icon('arrowRight', 'xs')}</button>
           </div>
           <button type="button" class="ui-icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" aria-label="Stop loading" hidden>${icon('square', 'xs')}</button>
+          <button type="button" class="ui-icon-btn bp-login-btn" title="Stay signed in" aria-label="Stay signed in" aria-haspopup="dialog" aria-expanded="false">${icon('key', 'xs')}</button>
           <button type="button" class="ui-icon-btn bp-ext-btn" title="Open in system browser" aria-label="Open in system browser">${icon('external', 'xs')}</button>
         </form>
         <div class="bp-pages" role="group" aria-label="Project pages" hidden></div>
+        <div class="bp-logins" role="dialog" aria-label="Stay signed in" hidden></div>
       </div>
       <div class="bp-stage">
         <div class="bp-empty">
@@ -330,6 +400,8 @@ function renderBrowserPane(v, fresh) {
       if (/^https?:\/\//i.test(url || '')) window.open(url, '_blank');
     };
 
+    $('.bp-login-btn', shell).onclick = () => toggleLogins(shell, box);
+
     let downPt = null, moveAt = 0;
     img.onmousedown = (e) => {
       img.focus();
@@ -388,7 +460,7 @@ function renderBrowserPane(v, fresh) {
       }).observe(stage);
     }
   }
-  if (box._bp.key !== key) box._bp = { key };
+  if (box._bp.key !== key) { box._bp = { key }; closeLogins(shell); }
   const state = box._bp;
   if (!box.hidden && key === S.project && !state.readingPackage) {
     state.readingPackage = true;

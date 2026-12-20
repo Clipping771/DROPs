@@ -1804,6 +1804,9 @@ browser.setStreamHandler((ev) => {
 browser.setErrorSink((key, msg) => {
   feedBitRuntimeError(key, msg, 'browser');
 });
+require('./browser-logins').setVault({ get: store.getBrowserLogins, set: store.setBrowserLogins });
+handle('browser:logins', async (key) => browser.loginInfo(key || currentProject || 'default'));
+handle('browser:remember-login', async (key, site, on) => browser.rememberLogin(key || currentProject || 'default', site, on));
 handle('browser:interact', async (key, action, payload) => browser.interact(key || currentProject || 'default', action, payload));
 handle('browser:stream', async (key, cmd, opts) => browser.streamControl(key || currentProject || 'default', cmd, opts));
 

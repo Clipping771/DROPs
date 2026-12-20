@@ -2812,6 +2812,26 @@ test('the preview address bar opens a local app without a chat session', async (
   assert.equal(await address.inputValue(), url);
   assert.equal(await win.locator('#browserBody .bp-empty').isVisible(), false);
   assert.equal(await win.locator('#stagePreviewStatus').textContent(), 'Preview ready');
+
+  // Stay signed in: this computer's own pages are not offered; a remembered site is listed, kept locked, and can be forgotten.
+  const key = win.getByRole('button', { name: 'Stay signed in', exact: true });
+  const card = win.getByRole('dialog', { name: 'Stay signed in' });
+  await win.evaluate((dir) => window.drops.browserRememberLogin(dir, 'example.com', true), project);
+  await key.click();
+  await card.getByText('Open a website and sign in.').waitFor();
+  const file = fs.readdirSync(tmp, { recursive: true }).map(String).find((f) => path.basename(f) === 'browser-logins.json');
+  assert.ok(file, 'saved in its own file');
+  assert.ok(!fs.readFileSync(path.join(tmp, file), 'utf8').includes('example.com'), 'nothing readable in it');
+  await card.getByRole('button', { name: 'Forget example.com' }).click();
+  await card.getByText('Also remembered').waitFor({ state: 'detached' });
+  assert.deepEqual((await win.evaluate((dir) => window.drops.browserLogins(dir), project)).sites, []);
+  await win.evaluate((dir) => fillLogins(document.querySelector('.bp-logins'), dir, { site: 'github.com', sites: ['github.com', 'daraz.com.bd'] }), project);
+  assert.equal(await card.getByRole('switch', { name: 'Stay signed in to github.com' }).getAttribute('aria-checked'), 'true');
+  const [cardBox, stageBox] = [await card.boundingBox(), await win.locator('#browserBody').boundingBox()];
+  assert.ok(cardBox.x >= stageBox.x && cardBox.x + cardBox.width <= stageBox.x + stageBox.width + 1, 'the card fits the pane');
+  if (process.env.DROPS_PICTURE_DIR) await win.screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, 'logins.png') });
+  await win.keyboard.press('Escape');
+  assert.equal(await card.isVisible(), false);
 });
 
 test('Preview offers the project start command and keeps the split when opening a reported local URL', async (t) => {
