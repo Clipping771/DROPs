@@ -452,6 +452,7 @@ const Editor = (() => {
         </div>
         <div class="grow"></div>
         <div class="ehb-acts">
+          <button type="button" class="btn sm ghost ehb-comment" title="Write a note on the selected diff line for DROPs to fix">Comment</button>
           <button type="button" class="btn sm ghost ehb-reject" title="Revert this hunk to baseline">Reject Hunk</button>
           <button type="button" class="btn sm primary ehb-accept" title="Accept this hunk into baseline">Accept Hunk</button>
           <button type="button" class="btn sm ghost ehb-reject-all" title="Revert all remaining hunks in file">Reject All</button>
@@ -471,6 +472,12 @@ const Editor = (() => {
         t.hunkIdx = (t.hunkIdx + 1) % hunks.length;
         renderHunkBar(t);
         revealHunkInDiff(hunks[t.hunkIdx]);
+      };
+      $('.ehb-comment', bar).onclick = () => {
+        const modEd = diffEditor?.getModifiedEditor?.();
+        const lineNo = modEd?.getPosition?.()?.lineNumber || cur?.modStart || 1;
+        const lineText = modEd?.getModel?.()?.getLineContent?.(lineNo) || '';
+        if (typeof openDiffCommentBox === 'function') openDiffCommentBox($('#editorPane'), bar, t.rel, lineNo, lineText);
       };
       $('.ehb-accept', bar).onclick = () => applyHunk('accept', t.hunkIdx);
       $('.ehb-reject', bar).onclick = () => applyHunk('reject', t.hunkIdx);

@@ -332,6 +332,37 @@ function toolCard(v, id, name, parent) {
   return c;
 }
 
+function openDiffCommentBox(container, afterEl, filePath, lineNo, lineText) {
+  container.querySelectorAll('.diff-comment-box').forEach((n) => n.remove());
+  const box = h('div', 'diff-comment-box');
+  const loc = h('span', 'diff-comment-loc mono', `${filePath ? `@${filePath}` : 'line'}:${lineNo}`);
+  const inp = h('input', 'diff-comment-input');
+  inp.type = 'text';
+  inp.placeholder = 'Write a note for DROPs to fix this spot…';
+  const sendBtn = h('button', 'btn sm primary', 'Fix');
+  sendBtn.type = 'button';
+  const cancelBtn = h('button', 'btn sm ghost', 'Cancel');
+  cancelBtn.type = 'button';
+  const submit = () => {
+    const note = inp.value.trim();
+    if (!note) return;
+    box.remove();
+    const locRef = filePath ? `@${filePath}:${lineNo}` : `line ${lineNo}`;
+    const snippet = String(lineText || '').trim();
+    const msg = `Fix ${locRef}${snippet ? `\nLine: \`${snippet}\`` : ''}\nNote: ${note}`;
+    if (typeof sendText === 'function') sendText(msg);
+  };
+  sendBtn.onclick = submit;
+  cancelBtn.onclick = () => box.remove();
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); box.remove(); }
+  };
+  box.append(loc, inp, sendBtn, cancelBtn);
+  afterEl.after(box);
+  inp.focus();
+}
+
 function renderDiff(diff) {
   const d = h('div', 'diff');
   for (const hk of diff.hunks) {
@@ -339,6 +370,14 @@ function renderDiff(diff) {
     for (const l of hk.lines) {
       const row = h('div', 'ln' + (l.t === '+' ? ' a' : l.t === '-' ? ' d' : ''));
       row.innerHTML = `<span class="no">${esc(l.o ?? '')}</span><span class="no">${esc(l.n ?? '')}</span><span class="sg">${l.t === ' ' ? '' : l.t === '-' ? '−' : '+'}</span><span>${esc(l.s)}</span>`;
+      const lineNo = l.n ?? l.o ?? '';
+      if (lineNo !== '') {
+        row.title = 'Click to write a note on this line for DROPs to fix';
+        row.onclick = () => {
+          if (window.getSelection()?.toString()) return;
+          openDiffCommentBox(d, row, diff.path || '', lineNo, l.s);
+        };
+      }
       d.appendChild(row);
     }
   }

@@ -4098,3 +4098,32 @@ test('while a plan runs, dew hangs under its current step and the working line k
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
   assert.deepEqual(shown, { dew: 1, inRow: true, pastText: false, evenSteps: true, drop: true, dewOnLine: false, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
+
+test('diff line comment: clicking a line in a change diff opens a note box and sends the fix request to chat', async () => {
+  const sent = await win.evaluate(() => {
+    const v = currentView();
+    const origSend = window.sendText;
+    let captured = '';
+    window.sendText = (txt) => { captured = txt; };
+    const card = renderDiff({
+      path: 'src/app.js',
+      hunks: [{ header: '@@ -10,2 +10,2 @@', lines: [{ t: '-', o: 10, s: 'const a = 1;' }, { t: '+', n: 10, s: 'const a = 2;' }] }],
+    });
+    document.body.appendChild(card);
+    const addedLine = card.querySelector('.ln.a');
+    addedLine.click();
+    const inp = card.querySelector('.diff-comment-input');
+    const loc = card.querySelector('.diff-comment-loc')?.textContent || '';
+    inp.value = 'use const a = 3 instead';
+    card.querySelector('.diff-comment-box .btn.primary').click();
+    const closedAfter = !card.querySelector('.diff-comment-box');
+    card.remove();
+    window.sendText = origSend;
+    return { loc, captured, closedAfter, hasView: !!v };
+  });
+  assert.equal(sent.loc, '@src/app.js:10');
+  assert.match(sent.captured, /Fix @src\/app\.js:10/);
+  assert.match(sent.captured, /const a = 2;/);
+  assert.match(sent.captured, /use const a = 3 instead/);
+  assert.equal(sent.closedAfter, true);
+});
