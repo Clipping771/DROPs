@@ -240,7 +240,7 @@ const MAX_POPUPS = 8;
 const MAX_TABS = 12;
 
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupPages = new WeakSet(); this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
 
   pageState(page) {
     if (!page) return null;
@@ -253,11 +253,11 @@ class BrowserSession {
   }
 
   isPopupActive() {
-    return !this.app && this.pages.length > 1 && !!this.page && this.pages[0] !== this.page;
+    return !this.app && !!this.page && this.popupPages.has(this.page);
   }
 
   openPopupCount() {
-    return this.app ? 0 : Math.max(0, this.pages.filter((p) => p && !p.isClosed()).length - 1);
+    return this.app ? 0 : this.pages.filter((p) => p && !p.isClosed() && this.popupPages.has(p)).length;
   }
 
   reconcileActivePage() {
@@ -430,11 +430,12 @@ class BrowserSession {
       });
       page.on('popup', (popup) => {
         this.pages = this.pages.filter((p) => p && !p.isClosed());
-        if (this.pages.length - 1 >= MAX_POPUPS) {
+        if (this.openPopupCount() >= MAX_POPUPS) {
           this.popupNotes.push(`Pop-up blocked (limit of ${MAX_POPUPS} open pop-ups reached).`);
           popup.close().catch(() => {});
           return;
         }
+        this.popupPages.add(popup);
         this.attach(popup);
         const pUrl = (() => { try { return popup.url(); } catch { return ''; } })();
         this.popupNotes.push(`Pop-up opened (${pUrl && pUrl !== 'about:blank' ? pUrl : 'new window'}); switched to pop-up.`);
@@ -1073,6 +1074,18 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
+  if (action === 'tabs') {
+    if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
+    s.reconcileActivePage();
+    const items = await Promise.all(s.pages.map(async (p, i) => ({
+      index: i + 1,
+      url: (() => { try { return p.url(); } catch { return ''; } })(),
+      title: await p.title().catch(() => ''),
+      active: p === s.page,
+    })));
+    const lines = items.map((t) => `[${t.index}] ${t.title || '(untitled)'} — ${t.url || 'about:blank'}${t.active ? ' (active)' : ''}`);
+    return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
+  }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
   let page = await s.ensure(viewport);
   const settle = async (target = page) => {
@@ -1206,16 +1219,19 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       case 'new_tab': {
         if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
         s.reconcileActivePage();
-        if (s.pages.length >= MAX_TABS) throw new Error(`Tab limit (${MAX_TABS}) reached. Close a tab first.`);
         let targetUrl = '';
         if (input.url) {
           targetUrl = mapUrl(String(input.url));
           if (!/^https?:\/\//i.test(targetUrl)) throw new Error('Only http(s) addresses can be opened.');
           if (!(await hostAllowed(new URL(targetUrl).hostname))) throw new Error(`${new URL(targetUrl).hostname} is on a private network.`);
         }
-        const nextPage = await s.context.newPage();
+        const canReuseBlank = s.pages.length === 1 && !s.popupPages.has(s.pages[0]) && !s.pages[0].isClosed()
+          && (s.pages[0].url() || 'about:blank') === 'about:blank';
+        if (!canReuseBlank && s.pages.length >= MAX_TABS) throw new Error(`Tab limit (${MAX_TABS}) reached. Close a tab first.`);
+        const nextPage = canReuseBlank ? s.pages[0] : await s.context.newPage();
         if (viewport) await nextPage.setViewportSize(viewport);
-        s.attach(nextPage);
+        if (!canReuseBlank) s.attach(nextPage);
+        else s.page = nextPage;
         page = nextPage;
         await s._switchStreamTo(nextPage);
         if (targetUrl) {
@@ -1680,4 +1696,15 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+function activeHost(key) {
+  const s = sessions.get(key);
+  if (!s || s.app) return '';
+  const p = s.reconcileActivePage();
+  if (!p || p.isClosed()) return '';
+  try {
+    const u = new URL(p.url());
+    return /^https?:$/.test(u.protocol) ? u.host.toLowerCase() : '';
+  } catch { return ''; }
+}
+
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };

@@ -1668,7 +1668,7 @@ async function prepare(ctx, name, input) {
         };
       }
       // Approval per site, like fetch_url (the yolo/headless mode skips it).
-      let host = browserHosts.get(root) || 'page';
+      let host = browser.activeHost(root) || browserHosts.get(root) || 'page';
       if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
         try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
       }
@@ -1677,9 +1677,18 @@ async function prepare(ctx, name, input) {
         run: async () => {
           const sandbox = ctx.procs?.sandbox;
           const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal });
-          if (input.action === 'open' || (input.action === 'new_tab' && input.url)) setBrowserHost(root, host);
-          else if (input.action === 'close') clearBrowserHost(root);
-          return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
+          if (input.action === 'close' || (input.action === 'close_tab' && !r.url)) {
+            clearBrowserHost(root);
+          } else {
+            let liveHost = browser.activeHost(root);
+            if (!liveHost && r.url) {
+              try { const u = new URL(r.url); if (/^https?:$/.test(u.protocol)) liveHost = u.host.toLowerCase(); } catch { /* ignore */ }
+            }
+            if (liveHost) setBrowserHost(root, liveHost);
+            else if (input.action === 'open' || (input.action === 'new_tab' && input.url)) setBrowserHost(root, host);
+          }
+          const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
+          return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
       };
     }
