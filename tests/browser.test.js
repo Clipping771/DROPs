@@ -1247,3 +1247,93 @@ test('browser: download enforces host approval, page vs file, streaming size lim
     fs.rmSync(proj, { recursive: true, force: true });
   }
 });
+
+test('browser: multiple tabs isolate pop-up badge/limit, reuse blank tab, report 0 tabs on tabs, and sync active host for approvals', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tools = require('../src/main/tools');
+  const { AgentSession } = require('../src/main/agent');
+  const providers = require('../src/main/providers');
+
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-tabs-'));
+  const srvA = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/pop') return res.end('<!doctype html><title>Popup</title><body><p>Pop Body</p></body>');
+    res.end('<!doctype html><title>Site A</title><body><button onclick="window.open(\'/pop\',\'p\')">Open Pop</button><p>Page A</p></body>');
+  });
+  const srvB = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><title>Site B</title><body><p>Page B</p></body>');
+  });
+  await new Promise((r) => srvA.listen(0, '127.0.0.1', r));
+  await new Promise((r) => srvB.listen(0, '127.0.0.1', r));
+  const urlA = `http://127.0.0.1:${srvA.address().port}`;
+  const urlB = `http://127.0.0.1:${srvB.address().port}`;
+  const hostA = `127.0.0.1:${srvA.address().port}`;
+  const hostB = `127.0.0.1:${srvB.address().port}`;
+  const origCallModel = providers.callModel;
+  const agents = [];
+  try {
+    // Bug 2: new_tab in fresh session reuses initial about:blank (no extra empty tab)
+    try { await browser.act(proj, { action: 'new_tab', url: urlA + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const tFresh = await browser.act(proj, { action: 'tabs' });
+    assert.match(tFresh.text, /Open tabs \(1\)/, `fresh new_tab must reuse about:blank, got:\n${tFresh.text}`);
+
+    // Bug 1: 9 plain tabs do not show Pop-up badge and do not count against MAX_POPUPS (8)
+    await browser.act(proj, { action: 'new_tab', url: urlB + '/' });
+    for (let i = 3; i <= 9; i++) await browser.act(proj, { action: 'new_tab', url: urlA + '/' });
+    const fTab9 = await browser.frame(proj);
+    assert.equal(fTab9.isPopup, false, 'plain tab must not have Pop-up badge');
+
+    const popRes = await browser.act(proj, { action: 'click', target: 'Open Pop' });
+    assert.match(popRes.text, /Pop Body/, 'real pop-up must not be blocked by 9 plain tabs');
+    const fPop = await browser.frame(proj);
+    assert.equal(fPop.isPopup, true, 'real pop-up must have Pop-up badge');
+    await browser.act(proj, { action: 'close_tab' }); // close pop-up
+
+    // Close extra tabs down to 2 (tab 1 = Site A, tab 2 = Site B)
+    for (let i = 9; i >= 3; i--) await browser.act(proj, { action: 'close_tab', tab: i });
+
+    // Bug 4: after switch_tab and close_tab, active host (not last opened hostB) is used for permKey & "the page on ..."
+    await browser.act(proj, { action: 'switch_tab', tab: 1 });
+    const prepSwitched = await tools.prepare({ root: proj }, 'browser', { action: 'read' });
+    assert.equal(prepSwitched.permKey, `browser:${hostA}`, 'switch_tab must update active host for permKey');
+    const readSwitched = await prepSwitched.run();
+    assert.match(readSwitched.text, new RegExp(`the page on ${hostA}`), 'switch_tab must update "the page on ..."');
+
+    // Switch to tab 2 (Site B), then close_tab -> returns to tab 1 (Site A)
+    await browser.act(proj, { action: 'switch_tab', tab: 2 });
+    const prepTab2 = await tools.prepare({ root: proj }, 'browser', { action: 'read' });
+    assert.equal(prepTab2.permKey, `browser:${hostB}`);
+    await browser.act(proj, { action: 'close_tab' });
+
+    // Verify with real AgentSession that permKey / "the page on ..." uses Site A after close_tab
+    let step = 0;
+    providers.callModel = async () => {
+      if (step++ === 0) return { content: [{ type: 'tool_use', id: 'r1', name: 'browser', input: { action: 'read' } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+      return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+    };
+    const data = { id: 'c-t4', title: 'Tabs', projectDir: proj, mode: 'yolo', messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+    const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+    agents.push(agent);
+    await agent.send('read active tab', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const readRes = data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).find((b) => b.type === 'tool_result');
+    assert.match(String(readRes.content), new RegExp(`the page on ${hostA}`), 'close_tab must sync active host to Site A');
+
+    // Bug 3: closing last tab -> "tabs" reports no open tabs (does not open a blank page)
+    await browser.act(proj, { action: 'close_tab' });
+    const tEmpty = await browser.act(proj, { action: 'tabs' });
+    assert.match(tEmpty.text, /No open tabs/i, `tabs after closing last tab must say no open tabs, got:\n${tEmpty.text}`);
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    await browser.closeKey(proj);
+    srvA.close();
+    srvB.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
