@@ -64,8 +64,14 @@ function isTimeQuestion(prompt) {
   return text.length < 80 && !hasActionRequest(text) && /\bkoto ?(?:kkhon|khon|kkhn|(?:time|somoy|shomoy|deri|min(?:ute)?|ghonta)\b)|\bkobe (?:shesh|hobe)|\bkokhon (?:shesh|hobe)|কতক্ষণ|কত (?:সময়|সময়|দেরি)|\bhow (?:long|much (?:longer|time|more time))\b|\btime left\b|^eta$|\bwhen will (?:it|this|you) (?:be )?(?:done|finish|ready)/.test(text);
 }
 
-/** Says in so many words what to do ("boro koro", "add a README"), so it belongs in the plan as it stands. */
-const isClearRequest = (prompt) => isWorkRequest(prompt) && hasActionRequest(normalizeQuestion(prompt));
+// A wish or a fault, told without saying what to do: "dark mode chai", "font choto", "login kaj kore na".
+const wishOrFault = /\b(?:chai|lagbe|lagbo|dorkar|hobe|hoite hobe|uchit|thakbe|thakuk|hok|need(?:s|ed)?|want|should|must|instead|too|broken|missing|wrong|ugly|slow|choto|boro|beshi|kom|faltu|baje|kharap|bhul|vul|bodlano|dekha(?:y|cche|cce)|dekha jay)\b|\b(?:kore|lage|lagche|lagse|ashe|ase|hoy|hocche|hocce|jay|jacche|thake|khule|dekhay|chole|pare) ?(?:na|nah|nai|ni)\b|\b(?:doesn['’]?t|does not|isn['’]?t|is not|not working|can['’]?t|won['’]?t)\b|(?:চাই|লাগবে|দরকার|হবে|উচিত|থাকবে|ছোট|বড়|ভুল|খারাপ|দেখা যায়)(?=\s|$)|(?:করে|আসে|হয়|যায়|লাগে|লাগছে) না(?=\s|$)/i;
+
+/** Asks for something in so many words, or says what is wrong or wanted: it belongs in the plan as it stands. */
+function isClearRequest(prompt) {
+  const text = normalizeQuestion(prompt);
+  return isWorkRequest(prompt) && (hasActionRequest(text) || wishOrFault.test(text));
+}
 
 function isWorkRequest(prompt) {
   const text = normalizeQuestion(prompt);

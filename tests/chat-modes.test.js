@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { AgentSession } = require('../src/main/agent');
 const { liveStatusReply, progressFacts, recordedTestReply, inlineConversationContext } = require('../src/main/chat-response');
-const { isTimeQuestion, midRunAction } = require('../src/shared/mid-run-intent');
+const { isClearRequest, isTimeQuestion, midRunAction } = require('../src/shared/mid-run-intent');
 const { keepUserFollowUps } = require('../src/main/agent-evidence');
 const { followUpTitle, followUpRequestKey } = require('../src/main/follow-up-title');
 const schedule = require('../src/main/schedule');
@@ -37,6 +37,12 @@ test('a message sent during a run is work unless it is a question or small talk'
   assert.equal(midRunAction('stop the music'), 'steer');
   assert.equal(followUpTitle('make ui better', 'en'), 'Make ui better', 'the plan shows the user\'s words, not "Apply the latest feedback"');
   assert.ok(followUpTitle(`board ${'boro '.repeat(30)}`, 'en').length <= 61);
+});
+
+test('wishes and faults are plan steps, a sentence DROPs cannot place is not', () => {
+  for (const text of ['Dark mode chai', 'sound lagbe', 'font choto', 'login kaj kore na', 'eta valo lagche na', 'hover e shada dekhay', 'button ta boro koro', 'the header is broken',
+    'bg te mouse pointer rakhle shob sada dekha jay mouse pointer o', 'ডার্ক মোড চাই']) assert.ok(isClearRequest(text), text);
+  for (const text of ['ei jinish ta bujhlam nah', 'vai time kotokkhon lagbe', 'hoise naki', 'ami ektu bahire jacchi', 'thanks']) assert.ok(!isClearRequest(text), text);
 });
 
 test('a quick reply about time gets the facts to judge it from', () => {
