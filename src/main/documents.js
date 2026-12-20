@@ -105,6 +105,7 @@ function htmlText(raw, notes) {
 const inlineHtml = (raw) => raw.replace(/<!--[\s\S]*?-->/g, '').replace(TAG, '');
 const PAGE_BREAK = /^<!--\s*page ?break\s*-->$/i;
 const CHART_TAG = /^<!--\s*chart(?:\s*:\s*(bar|column|line|pie))?(?:\s+title="([^"]*)")?\s*-->$/i;
+const TEMPLATE_TAG = /^<!--\s*template\s*:\s*(.+?)\s*-->$/i;
 const LINE_BREAK = /^<br\s*\/?>$/i;
 const CHART_COLORS = ['1D4ED8', '0F766E', 'B45309', '6D28D9', 'BE123C', '0369A1'];
 
@@ -283,6 +284,7 @@ function docx(text, file, ctx) {
       case 'html': {
         const rawTrim = t.raw.trim();
         if (PAGE_BREAK.test(rawTrim)) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        if (TEMPLATE_TAG.test(rawTrim)) return '';
         if (CHART_TAG.test(rawTrim) && lastTable) return wordChart(lastTable, rawTrim);
         return htmlText(t.raw, ctx.notes) && p(style, run(htmlText(t.raw, ctx.notes)));
       }
@@ -293,6 +295,80 @@ function docx(text, file, ctx) {
   const levels = (ordered, start) => Array.from({ length: 9 }, (_, l) => `<w:lvl w:ilvl="${l}"><w:start w:val="${l ? 1 : start}"/><w:numFmt w:val="${ordered ? ['decimal', 'lowerLetter', 'lowerRoman'][l % 3] : 'bullet'}"/><w:lvlText w:val="${ordered ? `%${l + 1}.` : ['•', '–', '▪'][l % 3]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${360 * (l + 1)}" w:hanging="300"/></w:pPr></w:lvl>`).join('');
   const numbering = `${XML}<w:numbering ${W_NS}>${[0, ...starts].map((start, i) => `<w:abstractNum w:abstractNumId="${i}"><w:multiLevelType w:val="multilevel"/>${levels(i > 0, start)}</w:abstractNum>`).join('')}${[0, ...starts].map((_, i) => `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${i}"/></w:num>`).join('')}</w:numbering>`;
   const fld = (type) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+
+  const tplToken = tokens.find((t) => t.type === 'html' && TEMPLATE_TAG.test(t.raw.trim()));
+  const tplRelPath = tplToken ? tplToken.raw.trim().match(TEMPLATE_TAG)[1] : '';
+  if (tplRelPath) {
+    let tplBuf;
+    try { tplBuf = fs.readFileSync(ctx.resolve(tplRelPath)); } catch { throw new Error(`Template not found in project: ${tplRelPath}`); }
+    const { entries, readEntry } = require('./media').parseZipEntries(tplBuf);
+    const tplMap = {};
+    for (const e of entries) tplMap[e.name] = readEntry(e);
+    if (!tplMap['word/document.xml']) throw new Error(`Invalid .docx template: ${tplRelPath}`);
+
+    const tplDoc = tplMap['word/document.xml'].toString('utf8');
+    const sectMatch = tplDoc.match(/<w:sectPr\b[\s\S]*<\/w:sectPr>/);
+    const sectPr = sectMatch ? sectMatch[0] : `<w:sectPr><w:pgSz w:w="${PAGE.w}" w:h="${PAGE.h}"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}"/></w:sectPr>`;
+    const tplDocOpen = tplDoc.match(/<w:document\b[^>]*>/)?.[0] || `<w:document ${W_NS}>`;
+
+    // Keep template design parts (styles, theme, headers, footers, settings, fonts, media)
+    const out = {};
+    for (const [k, v] of Object.entries(tplMap)) {
+      if (k === 'word/document.xml' || k === 'docProps/core.xml' || k === '[Content_Types].xml' || k === 'word/_rels/document.xml.rels') continue;
+      out[k] = v;
+    }
+    // Remap our generated rIds to avoid colliding with template rIds
+    let docBody = body;
+    const ourRels = [['drops_nums', 'numbering', 'numbering.xml']];
+    if (!out['word/styles.xml']) { out['word/styles.xml'] = STYLES; ourRels.push(['drops_styles', 'styles', 'styles.xml']); }
+    out['word/numbering.xml'] = numbering;
+    for (const [id, type, target, outside] of links) {
+      const newId = `drops_${id}`;
+      docBody = docBody.split(`r:id="${id}"`).join(`r:id="${newId}"`);
+      ourRels.push([newId, type, target, outside]);
+    }
+    for (const [mPath, mBuf] of Object.entries(media)) {
+      if (!out[mPath]) { out[mPath] = mBuf; continue; }
+      const alt = mPath.replace(/^word\/media\//, 'word/media/drops_');
+      out[alt] = mBuf;
+      const base = path.basename(mPath), altBase = path.basename(alt);
+      for (const r of ourRels) if (r[2] === `media/${base}`) r[2] = `media/${altBase}`;
+    }
+
+    const tplRelsStr = tplMap['word/_rels/document.xml.rels']?.toString('utf8') || '';
+    const tplRelItems = [];
+    const rRe = /<Relationship\b[^>]*\/>/g;
+    let rm;
+    while ((rm = rRe.exec(tplRelsStr))) {
+      if (/Type="[^"]*\/numbering"/i.test(rm[0])) continue;
+      tplRelItems.push(rm[0]);
+    }
+    const ourRelItems = ourRels.map(([id, type, target, outside]) => `<Relationship Id="${id}" Type="${type.startsWith('http') ? type : `${REL}/${type}`}" Target="${xml(target)}"${outside ? ' TargetMode="External"' : ''}/>`);
+    out['word/_rels/document.xml.rels'] = `${XML}<Relationships xmlns="${PKG}/relationships">${[...tplRelItems, ...ourRelItems].join('')}</Relationships>`;
+
+    const tplCt = tplMap['[Content_Types].xml']?.toString('utf8') || '';
+    const ctEntries = [...(tplCt.match(/<(?:Default|Override)\b[^>]*\/>/g) || [])];
+    const ensureCt = (tag, keyAttr, keyVal) => {
+      if (!ctEntries.some((x) => x.includes(`${keyAttr}="${keyVal}"`))) ctEntries.push(tag);
+    };
+    ensureCt('<Default Extension="png" ContentType="image/png"/>', 'Extension', 'png');
+    ensureCt('<Default Extension="jpeg" ContentType="image/jpeg"/>', 'Extension', 'jpeg');
+    ensureCt('<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>', 'PartName', '/word/numbering.xml');
+    for (const ov of extraOverrides) {
+      const pn = ov.match(/PartName="([^"]+)"/)?.[1];
+      if (pn) ensureCt(ov, 'PartName', pn);
+    }
+    out['[Content_Types].xml'] = `${XML}<Types xmlns="${PKG}/content-types">${ctEntries.join('')}</Types>`;
+    out['_rels/.rels'] = tplMap['_rels/.rels'] || rootRels('word/document.xml');
+    out['docProps/core.xml'] = core(firstTitle(tokens, file));
+    out['word/document.xml'] = `${XML}${tplDocOpen}<w:body>${docBody}${sectPr}</w:body></w:document>`;
+    return {
+      data: zip(out),
+      made: { ...countOf(tokens), charts, template: path.basename(tplRelPath) },
+      pictures: drawing,
+    };
+  }
+
   return {
     data: zip({
       '[Content_Types].xml': contentTypes('wordprocessingml', [['word/document.xml', 'document.main'], ['word/styles.xml', 'styles'], ['word/numbering.xml', 'numbering'], ['word/footer1.xml', 'footer']], '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>' + extraOverrides.join('')),
@@ -929,7 +1005,7 @@ async function build(file, text, { resolve }) {
   const many = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
   const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}${made.charts ? `; ${many(made.charts, 'chart')}` : ''}`
     : made.slides ? ([many(made.slides, 'slide'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || '1 slide')
-    : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(made.charts, 'chart'), many(pictures, 'picture')].filter(Boolean).join(', ') || 'text only';
+    : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(made.charts, 'chart'), many(pictures, 'picture'), made.template ? `template: ${made.template}` : ''].filter(Boolean).join(', ') || 'text only';
   return { data, summary, notes: [...ctx.notes] };
 }
 
