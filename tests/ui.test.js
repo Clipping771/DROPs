@@ -3982,11 +3982,13 @@ test('while a plan runs, its current step shows the rings and the working line k
     const row = v.el.querySelector('.tci-row.in_progress');
     const left = (el) => Math.round(el.getBoundingClientRect().left);
     const ring = row.querySelector('.ring-flow').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
-    return { rings: v.el.querySelectorAll('.ring-flow').length, drop: !!v.working.querySelector('.water-drop'), ringOnLine: !!v.working.querySelector('.ring-flow'),
+    return { rings: v.el.querySelectorAll('.ring-flow').length, dots: row.querySelectorAll('.rf-ring').length, drop: !!v.working.querySelector('.water-drop'), ringOnLine: !!v.working.querySelector('.ring-flow'),
       offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
       textLefts: new Set([...v.el.querySelectorAll('.tci-t')].map(left)).size };
   });
-  if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') }); }
+  if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') });
+    const at = await win.evaluate(() => { const b = document.querySelector('.ring-flow').getBoundingClientRect(); return { x: b.x - 20, y: b.y - 14, width: 260, height: b.height + 28 }; });
+    for (const ms of [0, 700, 1400, 2100]) { await win.evaluate((ms) => document.querySelector('.ring-flow').getAnimations({ subtree: true }).forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `dots-${ms}.png`), clip: at }); } }
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
-  assert.deepEqual(shown, { rings: 1, drop: true, ringOnLine: false, offCentre: [0, 0], textLefts: 1 });
+  assert.deepEqual(shown, { rings: 1, dots: 4, drop: true, ringOnLine: false, offCentre: [0, 0], textLefts: 1 });
 });
