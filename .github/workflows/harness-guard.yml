@@ -1,0 +1,73 @@
+name: DROPs Harness Guard
+
+# Execute the reviewed base revision only. PR code is fetched as Git objects for a diff.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: harness-guard
+    env:
+      GUARD_BASE: ${{ github.event.pull_request.base.sha }}
+      GUARD_HEAD: ${{ github.event.pull_request.head.sha }}
+      GUARD_PR: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Set audit destination
+        run: echo "GUARD_LOG=$RUNNER_TEMP/drops-harness-guard.jsonl" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Fetch candidate objects
+        run: git fetch --no-tags origin "+refs/pull/$GUARD_PR/head:refs/drops/candidate"
+      - name: Evaluate harness change
+        env:
+          DROPS_GUARD_URL: ${{ vars.DROPS_GUARD_URL }}
+          DROPS_GUARD_TOKEN: ${{ secrets.DROPS_GUARD_TOKEN }}
+        run: node evals/harness-guard.js "$GUARD_BASE" "$GUARD_HEAD" "$GUARD_LOG"
+      - name: Authenticate the required check
+        if: always()
+        id: check-app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.DROPS_GUARD_APP_ID }}
+          private-key: ${{ secrets.DROPS_GUARD_APP_KEY }}
+          permission-checks: write
+      - name: Publish result to the PR commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.check-app.outputs.token }}
+          GUARD_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s "$GUARD_LOG" ]; then
+            jq -cn --arg base "$GUARD_BASE" --arg head "$GUARD_HEAD" \
+              '{version:1,at:(now|todate),$base,$head,decision:"reject",reason:"guard-run-failed",visible:null,hidden:null,shortcut:"not-run",findings:[]}' > "$GUARD_LOG"
+          fi
+          evidence="$(tail -n 1 "$GUARD_LOG")"
+          conclusion=failure
+          if [ "$GUARD_JOB_STATUS" = success ] && jq -e '.decision == "accept" or .decision == "not-applicable"' <<< "$evidence" >/dev/null; then
+            conclusion=success
+          fi
+          jq -n --arg head "$GUARD_HEAD" --arg conclusion "$conclusion" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --argjson evidence "$evidence" \
+            '{name:"DROPs Harness Guard",head_sha:$head,status:"completed",$conclusion,details_url:$url,output:{title:$evidence.reason,summary:($evidence|tojson)}}' \
+            | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: harness-guard-audit
+          path: ${{ runner.temp }}/drops-harness-guard.jsonl
