@@ -42,6 +42,9 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
     if (name === 'browser' && action === 'download') {
       title = say('Save this downloaded file?', 'ডাউনলোড করা ফাইলটি সংরক্ষণ করবেন?');
       description = say('DROPs wants to save the downloaded file (name and size shown below) into the project.', 'DROPs ডাউনলোড করা ফাইলটি (নাম ও আকার নিচে দেখানো হয়েছে) প্রজেক্টে সংরক্ষণ করতে চায়।');
+    } else if (name === 'browser' && action === 'upload') {
+      title = say('Upload files to this site?', 'এই সাইটে ফাইল আপলোড করতে দেবেন?');
+      description = say('DROPs wants to upload the project files shown below. Check each file and the destination site.', 'DROPs নিচের প্রজেক্ট ফাইলগুলো আপলোড করতে চায়। প্রতিটি ফাইল ও সাইট দেখে নিন।');
     } else {
       title = say('Open this page?', 'এই পেজটি খুলতে দেবেন?');
       description = say('DROPs wants to open this address to read or check the page.', 'DROPs এই ঠিকানার পেজটি খুলে পড়তে বা পরীক্ষা করতে চায়।');

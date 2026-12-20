@@ -90,6 +90,38 @@ function canAskInteractiveUser(session, call) {
   return true;
 }
 
+/** Shared one-time approval prompt for browser upload and download transfers. */
+async function askInteractiveTransferApproval(session, call, prep, { summary, reason, permKey, dangerous = false, denyNoun = 'transfer', isNew }) {
+  const { u, meta } = call;
+  if (!canAskInteractiveUser(session, call)) {
+    throw new Error(`Browser ${denyNoun} requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.`);
+  }
+  const mode = session.data?.mode;
+  if (isPlanMode(mode) || isReviewMode(mode)) {
+    throw new Error(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] Browser ${denyNoun} is not allowed in read-only mode.`);
+  }
+  const transferPrep = {
+    ...prep,
+    askEveryTime: true,
+    noAlways: true,
+    dangerous: !!dangerous,
+    summary,
+    reason,
+    permKey,
+    ...(isNew !== undefined ? { preview: { ...(prep.preview || {}), isNew } } : {}),
+  };
+  meta.status = 'waiting';
+  const r = await session.askPermission(u, transferPrep, !!dangerous, reason);
+  if (r.decision === 'deny') {
+    meta.status = 'denied';
+    const msg = `The user denied this ${denyNoun}.${r.feedback ? ` Their instructions: ${r.feedback}` : ' Do not retry it; adjust your approach or ask.'}`;
+    throw Object.assign(new Error(msg), { denied: true });
+  }
+  meta.status = 'running';
+  session.emit('tool-running', { id: u.id });
+  return true;
+}
+
 /** Asks the user; returns a denial result, or null when approved. */
 async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cmd, exactKey }) {
   meta.status = 'waiting';
@@ -102,7 +134,7 @@ async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cm
     return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
   }
   if (exactKey) session.approvedCommands.add(exactKey);
-  if (r.decision === 'always') session.alwaysAllow.add(prep.permKey || prep.kind);
+  if (r.decision === 'always' && !prep.noAlways && !dangerous) session.alwaysAllow.add(prep.permKey || prep.kind);
   else if (r.decision === 'always-prefix' && prep.kind === 'shell' && !dangerous) rememberAllowPrefix(session, cmd);
   meta.status = 'running';
   session.emit('tool-running', { id: u.id });
@@ -120,14 +152,15 @@ async function authorize(session, call, prep) {
   }
   const cmd = u.input.command || '';
   const risk = assessRisk(session, u, prep, cmd);
+  if ((prep.isUpload || prep.isDownload) && (isPlanMode(mode) || isReviewMode(mode))) {
+    const noun = prep.isDownload ? 'Saving downloaded files' : 'File upload';
+    return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] ${noun} is not allowed in read-only mode.`);
+  }
   if (prep.isDownload) {
-    if (isPlanMode(mode) || isReviewMode(mode)) {
-      return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] Saving downloaded files is not allowed in read-only mode.`);
-    }
     if (!canAskInteractiveUser(session, call)) {
       return fail('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
     }
-    return null;
+    if (!prep.needsHostApproval) return null;
   }
   if (isReviewMode(mode) && !isFetch) {
     if (prep.kind === 'edit') return fail('[review mode] Blocked ' + u.name + ' — review mode is read-only.');
@@ -140,14 +173,17 @@ async function authorize(session, call, prep) {
   const denyHit = rules && shell.matchRule(rules.deny, cmd, { anySegment: true });
   if (denyHit) return fail(`Blocked by your deny rule "${denyHit}" (Settings → Safety). Do not run it; find another way or ask the user.`, true);
   const allowHit = rules && !risk.dangerous && shell.matchRule(rules.allow, cmd);
-  const dangerous = risk.dangerous;
+  const dangerous = risk.dangerous || !!prep.dangerous;
   const sandbox = session.procs.sandbox;
   const autoCheck = mode === 'auto-review' && u.name === 'shell' && prep.kind === 'shell'
     && sandbox instanceof shell.Sandbox && !sandbox.network && sandboxCheck.test(cmd.trim()) && !dangerous;
   if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
     return fail('The selected permission profile requires Docker. Command blocked.');
   }
-  if (dangerous && (mode === 'auto-review' || mode === 'yolo')) {
+  if (prep.askEveryTime && !canAskInteractiveUser(session, call)) {
+    return fail('File upload outside localhost requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
+  }
+  if (dangerous && !prep.askEveryTime && (mode === 'auto-review' || mode === 'yolo')) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
@@ -157,11 +193,11 @@ async function authorize(session, call, prep) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
     session.emit('notice', { internal: true, message: 'Auto review approved a verification command inside Docker.' });
   }
-  let ask = needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
+  let ask = prep.askEveryTime || needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
   const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';
-  if (ask && !dangerous && exactKey && session.approvedCommands.has(exactKey)) ask = false;
+  if (ask && !dangerous && !prep.askEveryTime && exactKey && session.approvedCommands.has(exactKey)) ask = false;
   if (!ask) return null;
-  return requestApproval(session, call, prep, { dangerous, risk, cmd, exactKey });
+  return requestApproval(session, call, prep, { dangerous, risk: risk.reason ? risk : { dangerous, reason: prep.reason || '' }, cmd, exactKey });
 }
 
 const editedPathsOf = (u, prep) => (Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean));
@@ -362,30 +398,26 @@ async function execute(session, call, prep) {
   const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
   const onNeedApproval = prep.isDownload
-    ? async ({ fileName, destRel, sizeText, origin }) => {
-        if (!canAskInteractiveUser(session, call)) {
-          throw new Error('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.');
+    ? (info) => askInteractiveTransferApproval(session, call, prep, {
+        summary: info.summary || `Save ${info.fileName} (${info.sizeText}) from ${info.origin} to ${info.destRel}`,
+        reason: info.reason || `Saves ${info.fileName} (${info.sizeText}) into the project at ${info.destRel}.`,
+        permKey: `browser-download:${info.origin}`,
+        dangerous: !!info.dangerous,
+        denyNoun: 'file download',
+        isNew: info.isNew,
+      })
+    : prep.isUpload
+      ? (realMeta) => {
+          const fileSummary = prep.fileSummary || 'file';
+          return askInteractiveTransferApproval(session, call, prep, {
+            summary: `Upload ${fileSummary} to ${realMeta.siteLabel}`,
+            reason: `Uploads ${fileSummary} to ${realMeta.siteLabel}.`,
+            permKey: 'browser-upload:' + realMeta.siteLabel,
+            dangerous: true,
+            denyNoun: 'file upload',
+          });
         }
-        const dlPrep = {
-          ...prep,
-          askEveryTime: true,
-          noAlways: true,
-          summary: `Save ${fileName} (${sizeText}) from ${origin} to ${destRel}`,
-          reason: `Saves ${fileName} (${sizeText}) into the project at ${destRel}.`,
-          permKey: `browser-download:${origin}`,
-        };
-        meta.status = 'waiting';
-        const r = await session.askPermission(u, dlPrep, false, dlPrep.reason);
-        if (r.decision === 'deny') {
-          meta.status = 'denied';
-          const msg = `The user denied saving this download.${r.feedback ? ` Their instructions: ${r.feedback}` : ' Do not retry it; adjust your approach or ask.'}`;
-          throw Object.assign(new Error(msg), { denied: true });
-        }
-        meta.status = 'running';
-        session.emit('tool-running', { id: u.id });
-        return true;
-      }
-    : undefined;
+      : undefined;
   const res = await prep.run(
     (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
     onNeedApproval ? { onNeedApproval } : undefined,

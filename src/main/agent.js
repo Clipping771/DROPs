@@ -2078,7 +2078,7 @@ class AgentSession {
         const errs = [];
         const sub = new AgentSession(
           { id: `${this.data.id}-bon-${i + 1}`, title: `Best-of-${count} #${i + 1}`, projectDir: wt.dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 }, mode, effort },
-          { ...this.deps, save: () => {}, send: (_id, t, p) => { if (t === 'error') errs.push(p?.message || String(p)); } },
+          { ...this.deps, noChat: true, save: () => {}, send: (_id, t, p) => { if (t === 'error') errs.push(p?.message || String(p)); } },
         );
         try {
           await sub.send(`${task}\n\n[Candidate #${i + 1} strategy: ${hints[i % hints.length]}]`, { model: useModel, effort, mode });
