@@ -570,3 +570,214 @@ test('browser: target="_blank" rel="noreferrer" works on localhost and is blocke
     srv.close();
   }
 });
+
+test('browser: upload supports hidden inputs, multiple files, filechooser buttons, and rejects bad files/changed targets', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tools = require('../src/main/tools');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-up-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-out-'));
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'alpha-bytes');
+  fs.writeFileSync(path.join(proj, 'b.txt'), 'beta-bytes');
+  fs.writeFileSync(path.join(proj, '.env'), 'SECRET=123');
+  fs.writeFileSync(path.join(proj, 'cert.pem'), 'PRIVATE KEY');
+  fs.writeFileSync(path.join(outsideDir, 'outside.txt'), 'outside');
+  try { fs.symlinkSync(path.join(proj, '.env'), path.join(proj, 'link-env.txt')); } catch { /* Windows without dev mode */ }
+  try { fs.symlinkSync(path.join(outsideDir, 'outside.txt'), path.join(proj, 'link-out.txt')); } catch { /* Windows without dev mode */ }
+
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Upload Local</title><body>
+        <input id="hid" type="file" multiple hidden onchange="document.getElementById('out').textContent=[...this.files].map(f=>f.name+':'+f.size).join(',')" />
+        <button id="btn" onclick="document.getElementById('hid').click()">Choose files</button>
+        <button id="dead" onclick="/* no chooser */">Dead button</button>
+        <a id="move" href="/other">Go other</a>
+        <button id="pop" onclick="window.open('/other', 'p')">Open pop</button>
+        <iframe id="extFrame" src="http://outside.example/frame"></iframe>
+        <form action="http://outside.example/post"><input id="extFormInput" type="file" /></form>
+        <p id="out"></p>
+      </body>`);
+    }
+    if (req.url === '/other') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Other</title><body><input id="hid" type="file" /></body>`);
+    }
+    res.writeHead(200); res.end('ok');
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    try { await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><title>Outside</title><body><input id="extInput" type="file" /></body>',
+    }));
+    await browser.act(proj, { action: 'reload' });
+
+    // 1. Hidden input + multiple files
+    const prepHidden = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['a.txt', 'b.txt'] });
+    assert.equal(prepHidden.askEveryTime, false, 'localhost-only upload does not force outside-localhost prompt');
+    const upRes = await prepHidden.run();
+    assert.match(upRes.text, /a\.txt:11,b\.txt:10/);
+
+    // 2. Button that opens filechooser + snapshot bytes preserved even if disk file changes after prepare()
+    const prepBtn = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Choose files', files: ['a.txt'] });
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'CHANGED-ON-DISK-AFTER-PREPARE');
+    const btnRes = await prepBtn.run();
+    assert.match(btnRes.text, /a\.txt:11/, 'must send snapshotted 11 bytes, never re-read changed disk file');
+
+    // 3. Button that does not open filechooser errors clearly
+    const prepDead = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: 'Dead button', files: ['a.txt'] });
+    await assert.rejects(prepDead.run(), /did not open a file chooser/i);
+
+    // 4. Outside iframe and outside form.action both require askEveryTime and show real outside site
+    const prepIframe = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extInput', files: ['a.txt'] });
+    assert.equal(prepIframe.askEveryTime, true);
+    assert.match(prepIframe.summary, /http:\/\/outside\.example/);
+
+    const prepForm = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extFormInput', files: ['a.txt'] });
+    assert.equal(prepForm.askEveryTime, true);
+    assert.match(prepForm.summary, /http:\/\/outside\.example/);
+
+    // 5. Refused files: credential, private key, symlink, >10 files, >25MB
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['.env'] }), /Refused/);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['cert.pem'] }), /Refused/);
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['../outside.txt'] }), /escapes|outside/i);
+    if (fs.existsSync(path.join(proj, 'link-env.txt'))) {
+      await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['link-env.txt'] }), /Refused/);
+    }
+    if (fs.existsSync(path.join(proj, 'link-out.txt'))) {
+      await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['link-out.txt'] }), /escapes|outside/i);
+    }
+    await assert.rejects(tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: Array(11).fill('a.txt') }), /At most 10/);
+
+    // 6. Page or pop-up changes after prepare(): upload refuses instead of sending to new target
+    const prepBeforeMove = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#hid', files: ['a.txt'] });
+    await browser.act(proj, { action: 'click', target: 'Open pop' });
+    await assert.rejects(prepBeforeMove.run(), /changed while waiting/i);
+
+    // 7. Page moved to outside site by click -> card summary shows new outside site (not old localhost)
+    await s.page.goto('http://outside.example/moved', { waitUntil: 'domcontentloaded' });
+    const prepMoved = await tools.prepare({ root: proj }, 'browser', { action: 'upload', target: '#extInput', files: ['a.txt'] });
+    assert.equal(prepMoved.askEveryTime, true);
+    assert.match(prepMoved.summary, /http:\/\/outside\.example/);
+  } finally {
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('browser: upload approval gates refuse plan/review/no-user, ask in full auto, and deny on switch to full auto', async () => {
+  const { runPreparedTool } = require('../src/main/agent-tool-exec');
+  const { answerPermission } = require('../src/main/approval-gates');
+  const { EventEmitter } = require('node:events');
+  const tools = require('../src/main/tools');
+
+  const makeSession = (mode, opts = {}) => {
+    const em = new EventEmitter();
+    return Object.assign(em, {
+      data: { projectDir: process.cwd(), mode, ...opts },
+      procs: { sandbox: null },
+      alwaysAllow: new Set(),
+      approvedCommands: new Set(),
+      sessionAllowPrefixes: [],
+      pending: new Map(),
+      permissionDetails: new Map(),
+      settings: () => ({ uiLanguage: 'en' }),
+      commandRules: () => null,
+      isSpecLocked: () => false,
+      editLockKeys: () => [],
+      withFileLocks: (_keys, _sig, fn) => fn(),
+      autoLesson: () => {},
+      emitFrame: () => {},
+      save: () => {},
+      askPermission(u, prep, dangerous, reason) {
+        if (opts.noListener) return Promise.resolve({ decision: 'deny', feedback: 'no listener' });
+        return new Promise((resolve) => {
+          const reqId = `${u.id}:perm`;
+          this.pending.set(reqId, resolve);
+          this.permissionDetails.set(reqId, { dangerous, approval: { title: 'Upload' } });
+          this.emit('permission', { reqId, toolId: u.id, prep, dangerous, reason });
+        });
+      },
+      respond(reqId, decision, feedback) {
+        const fn = this.pending.get(reqId);
+        if (!fn) return false;
+        this.pending.delete(reqId);
+        fn({ decision, feedback });
+        return true;
+      },
+    });
+  };
+
+  let ran = false;
+  const prepOutside = {
+    kind: 'fetch', isUpload: true, askEveryTime: true, noAlways: true, dangerous: true,
+    summary: 'Upload a.txt (11 B) to http://outside.example', reason: 'Uploads a.txt to http://outside.example.',
+    run: async () => { ran = true; return { text: 'ok' }; },
+  };
+  const callFor = (id, mode) => ({
+    u: { id, name: 'browser', input: { action: 'upload', files: ['a.txt'] } },
+    meta: {},
+    ctx: { root: process.cwd() },
+    opts: { mode },
+    run: { edited: false, editedFiles: new Set(), guard: { record: () => {} } },
+    fail: (msg) => ({ type: 'tool_result', tool_use_id: id, is_error: true, content: msg }),
+  });
+
+  const origPrepare = tools.prepare;
+  tools.prepare = async () => prepOutside;
+  try {
+    // 1. Plan & Review modes refuse
+    for (const m of ['plan', 'review']) {
+      const s = makeSession(m);
+      s.on('permission', () => {});
+      const res = await runPreparedTool(s, callFor('t-' + m, m));
+      assert.equal(res.is_error, true, `${m} mode must refuse upload`);
+      assert.equal(ran, false);
+    }
+
+    // 2. Headless / scheduled / background / no-listener sessions refuse
+    for (const extra of [{ scheduleId: 'sched-1' }, { isBackground: true }, { headless: true }]) {
+      const s = makeSession('ask', extra);
+      s.on('permission', () => {});
+      const res = await runPreparedTool(s, callFor('t-nouser', 'ask'));
+      assert.equal(res.is_error, true);
+      assert.equal(ran, false);
+    }
+    const sNoListener = makeSession('ask', { noListener: true });
+    const resNoListener = await runPreparedTool(sNoListener, callFor('t-nolist', 'ask'));
+    assert.equal(resNoListener.is_error, true);
+
+    // 3. Full Auto (yolo) mode still asks and rejects 'always', allows one-time 'allow'
+    const sYolo = makeSession('yolo');
+    sYolo.on('permission', ({ reqId }) => {
+      assert.equal(answerPermission(sYolo, reqId, 'always'), false, 'always is never allowed for upload');
+      assert.equal(answerPermission(sYolo, reqId, 'allow'), true);
+    });
+    const resYolo = await runPreparedTool(sYolo, callFor('t-yolo', 'yolo'));
+    assert.equal(resYolo.is_error, undefined, `approved one-time allow proceeds: ${resYolo.content}`);
+    assert.equal(ran, true);
+
+    // 4. Switching to Full Auto while upload card waits (skipPendingApprovals) denies it instead of approving
+    ran = false;
+    const { AgentSession } = require('../src/main/agent');
+    const sSwitch = makeSession('ask');
+    sSwitch.skipPendingApprovals = AgentSession.prototype.skipPendingApprovals;
+    sSwitch.on('permission', () => { setTimeout(() => sSwitch.skipPendingApprovals(), 10); });
+    const resSwitch = await runPreparedTool(sSwitch, callFor('t-switch', 'ask'));
+    assert.equal(resSwitch.is_error, true, 'switching to full auto while waiting must deny upload');
+    assert.equal(ran, false);
+  } finally {
+    tools.prepare = origPrepare;
+  }
+});

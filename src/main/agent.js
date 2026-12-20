@@ -2112,7 +2112,7 @@ class AgentSession {
   askPermission(u, prep, dangerous, reason) {
     const signal = this.abort?.signal;
     if (signal?.aborted) return Promise.resolve({ decision: 'deny', feedback: 'Cancelled.' });
-    if (this.data.mode === 'yolo') return Promise.resolve({ decision: 'deny', feedback: FULL_AUTO_SKIP });
+    if (this.data.mode === 'yolo' && !prep?.askEveryTime) return Promise.resolve({ decision: 'deny', feedback: FULL_AUTO_SKIP });
     return new Promise((resolve) => {
       const reqId = `${u.id}:perm`;
       // A scheduled run often happens with nobody at the computer: a question nobody answers is declined

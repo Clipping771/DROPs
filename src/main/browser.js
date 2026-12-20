@@ -927,12 +927,101 @@ async function watch(s, page, { target, seconds, signal }) {
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
-async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
-  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
-  const s = sessionFor(key);
-  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal }); } finally { s.saveLoginsSoon(); } });
+async function locateUploadElement(page, target) {
+  const t = String(target || '').trim() || 'input[type="file"]';
+  const tryCss = /^[a-z0-9_.\-#\[\]="'*:()\s>+~]+$/i.test(t) && (/[#.\[\]>+~:]|^input\b/i.test(t));
+  if (tryCss) {
+    try {
+      const mainLoc = page.locator(t).first();
+      if (await mainLoc.count().catch(() => 0)) return mainLoc;
+    } catch { /* not a CSS selector */ }
+    for (const fr of page.frames()) {
+      if (fr === page.mainFrame()) continue;
+      try {
+        const subLoc = fr.locator(t).first();
+        if (await subLoc.count().catch(() => 0)) return subLoc;
+      } catch { /* ignore */ }
+    }
+  }
+  return locate(page, t, 'click');
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+
+async function readUploadTargetMeta(page, target) {
+  const el = await locateUploadElement(page, target);
+  const handle = await el.elementHandle({ timeout: 5000 }).catch(() => null);
+  if (!handle) throw new Error(`Could not find upload target "${target || 'input[type="file"]'}".`);
+  try {
+    const ownerFrame = await handle.ownerFrame().catch(() => null);
+    const topUrl = page.url();
+    const frameUrl = ownerFrame?.url() || topUrl;
+    const info = await handle.evaluate((node) => {
+      const tag = (node.tagName || '').toLowerCase();
+      const type = (node.getAttribute?.('type') || '').toLowerCase();
+      const f = node.form || node.closest?.('form');
+      const rawAction = f ? (f.getAttribute('action') || '') : '';
+      return { isFileInput: tag === 'input' && type === 'file', rawAction };
+    });
+    const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+    const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+    const topOrigin = originOf(topUrl);
+    const frameOrigin = originOf(frameUrl);
+    let formUrl = '';
+    if (info.rawAction) {
+      try { formUrl = new URL(info.rawAction, frameUrl).href; } catch { formUrl = ''; }
+    }
+    const formOrigin = formUrl ? originOf(formUrl) : frameOrigin;
+    const topHost = hostOf(topUrl);
+    const frameHost = hostOf(frameUrl);
+    const formHost = formUrl ? hostOf(formUrl) : frameHost;
+    const isLocalOnly = !!topHost && isLoopbackHost(topHost)
+      && !!frameHost && isLoopbackHost(frameHost)
+      && (!formUrl || (!!formHost && isLoopbackHost(formHost)));
+    const siteLabel = (formUrl && !isLoopbackHost(formHost)) ? (formOrigin || formUrl)
+      : !isLoopbackHost(frameHost) ? (frameOrigin || frameUrl)
+      : (topOrigin || topUrl || 'unknown site');
+    return {
+      el,
+      pageRef: page,
+      frameRef: ownerFrame,
+      isFileInput: info.isFileInput,
+      topOrigin,
+      frameOrigin,
+      formOrigin,
+      isLocalOnly,
+      siteLabel,
+    };
+  } finally {
+    await handle.dispose().catch(() => {});
+  }
+}
+
+/** Inspects the current browser page/frame/form origin for an upload before asking approval. */
+async function inspectUploadTarget(key, target) {
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is missing).');
+  const s = sessions.get(key);
+  if (!s) throw new Error('No browser session is open. Open a page first.');
+  return s.withLock(async () => {
+    const page = s.reconcileActivePage();
+    if (!page || page.isClosed()) throw new Error('No open browser page for upload.');
+    const meta = await readUploadTargetMeta(page, target);
+    return {
+      pageRef: meta.pageRef,
+      frameRef: meta.frameRef,
+      topOrigin: meta.topOrigin,
+      frameOrigin: meta.frameOrigin,
+      formOrigin: meta.formOrigin,
+      isLocalOnly: meta.isLocalOnly,
+      siteLabel: meta.siteLabel,
+    };
+  });
+}
+
+async function act(key, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null } = {}) {
+  if (!pwLoad()) throw new Error('The browser is not available (playwright-core is missing).');
+  const s = sessionFor(key);
+  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, _uploadSnapshot }); } finally { s.saveLoginsSoon(); } });
+}
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uploadSnapshot = null } = {}) {
   signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
@@ -1054,6 +1143,38 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'upload': {
+        if (s.app) throw new Error('upload works on web pages only.');
+        const snap = _uploadSnapshot;
+        if (!snap?.files?.length || !snap?.expect) throw new Error('upload requires validated file bytes and target snapshot.');
+        const curMeta = await readUploadTargetMeta(page, input.target);
+        const exp = snap.expect;
+        if (curMeta.pageRef !== exp.pageRef || curMeta.frameRef !== exp.frameRef
+            || curMeta.topOrigin !== exp.topOrigin || curMeta.frameOrigin !== exp.frameOrigin
+            || curMeta.formOrigin !== exp.formOrigin) {
+          throw new Error('The page, frame, or form target changed while waiting for approval. Try the upload again.');
+        }
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        await aimLocator(curMeta.el, 'Upload ' + snap.files.map((f) => f.name).join(', '));
+        const payload = snap.files.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer }));
+        if (curMeta.isFileInput) {
+          await curMeta.el.setInputFiles(payload);
+        } else {
+          let chooser;
+          const chooserPromise = page.waitForEvent('filechooser', { timeout: 5000 });
+          try {
+            await curMeta.el.click();
+            chooser = await chooserPromise;
+          } catch (e) {
+            chooserPromise.catch(() => {});
+            throw new Error(`Clicking "${input.target || 'upload button'}" did not open a file chooser (${String(e?.message || e).split('\n')[0]}).`);
+          }
+          await chooser.setFiles(payload);
+        }
+        await afterInteract(before);
+        break;
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
@@ -1268,4 +1389,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };

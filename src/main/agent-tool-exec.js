@@ -94,7 +94,7 @@ async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cm
     return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
   }
   if (exactKey) session.approvedCommands.add(exactKey);
-  if (r.decision === 'always') session.alwaysAllow.add(prep.permKey || prep.kind);
+  if (r.decision === 'always' && !prep.noAlways && !dangerous) session.alwaysAllow.add(prep.permKey || prep.kind);
   else if (r.decision === 'always-prefix' && prep.kind === 'shell' && !dangerous) rememberAllowPrefix(session, cmd);
   meta.status = 'running';
   session.emit('tool-running', { id: u.id });
@@ -112,6 +112,9 @@ async function authorize(session, call, prep) {
   }
   const cmd = u.input.command || '';
   const risk = assessRisk(session, u, prep, cmd);
+  if (prep.isUpload && (isPlanMode(mode) || isReviewMode(mode))) {
+    return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] File upload is not allowed in read-only mode.`);
+  }
   if (isReviewMode(mode) && !isFetch) {
     if (prep.kind === 'edit') return fail('[review mode] Blocked ' + u.name + ' — review mode is read-only.');
     if (prep.kind !== 'shell' || risk.dangerous || !tools.isSafeCommand(cmd) || /^\s*git\s+(?:diff|show|log)\b/i.test(cmd)) {
@@ -123,14 +126,23 @@ async function authorize(session, call, prep) {
   const denyHit = rules && shell.matchRule(rules.deny, cmd, { anySegment: true });
   if (denyHit) return fail(`Blocked by your deny rule "${denyHit}" (Settings → Safety). Do not run it; find another way or ask the user.`, true);
   const allowHit = rules && !risk.dangerous && shell.matchRule(rules.allow, cmd);
-  const dangerous = risk.dangerous;
+  const dangerous = risk.dangerous || !!prep.dangerous;
   const sandbox = session.procs.sandbox;
   const autoCheck = mode === 'auto-review' && u.name === 'shell' && prep.kind === 'shell'
     && sandbox instanceof shell.Sandbox && !sandbox.network && sandboxCheck.test(cmd.trim()) && !dangerous;
   if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
     return fail('The selected permission profile requires Docker. Command blocked.');
   }
-  if (dangerous && (mode === 'auto-review' || mode === 'yolo')) {
+  if (prep.askEveryTime) {
+    const noUser = Boolean(
+      session.data.scheduleId || session.data.isBackground || session.data.headless
+      || process.env.DROPS_HEADLESS === '1' || !session.listenerCount?.('permission')
+    );
+    if (noUser) {
+      return fail('File upload outside localhost requires interactive user approval and is refused in headless, background, or scheduled runs.', true, true);
+    }
+  }
+  if (dangerous && !prep.askEveryTime && (mode === 'auto-review' || mode === 'yolo')) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
@@ -140,11 +152,11 @@ async function authorize(session, call, prep) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
     session.emit('notice', { internal: true, message: 'Auto review approved a verification command inside Docker.' });
   }
-  let ask = needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
+  let ask = prep.askEveryTime || needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
   const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';
-  if (ask && !dangerous && exactKey && session.approvedCommands.has(exactKey)) ask = false;
+  if (ask && !dangerous && !prep.askEveryTime && exactKey && session.approvedCommands.has(exactKey)) ask = false;
   if (!ask) return null;
-  return requestApproval(session, call, prep, { dangerous, risk, cmd, exactKey });
+  return requestApproval(session, call, prep, { dangerous, risk: risk.reason ? risk : { dangerous, reason: prep.reason || '' }, cmd, exactKey });
 }
 
 const editedPathsOf = (u, prep) => (Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean));
