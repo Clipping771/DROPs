@@ -598,41 +598,69 @@ function sessionFor(key) {
  * An element named the way DROPs lists it: `button "Home"`, `input[search] label="Find"`, `a "Shop" → /shop`,
  * `button testid=save "Save"`. Small models copy the line, and each copy used to cost 20 seconds of waiting.
  */
-async function fromList(page, t, purpose) {
-  const m = t.match(/^(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
+async function fromList(scope, t, purpose) {
+  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
   if (!m || !(m[2] || m[3] || m[4])) return null;
   const [, tag, type, testid, name] = m;
-  if (testid) return page.locator(`[data-testid="${testid}"]`).first();
+  if (testid) {
+    const loc = scope.locator(`[data-testid="${testid}"]`);
+    return (await loc.count().catch(() => 0)) ? loc.first() : null;
+  }
   if (type && tag.toLowerCase() !== 'input') return null; // a[href] is CSS
   const typed = type ? (type.toLowerCase() === 'text' ? 'input:is([type="text"], :not([type]))' : `input[type="${type}"]`) : tag;
-  const same = page.locator(`${typed}:visible`);
+  const same = scope.locator(`${typed}:visible`);
   const field = /^(?:input|select|textarea)$/i.test(tag);
   const options = !name ? [same]
-    : field ? [same.and(page.getByLabel(name)), same.and(page.getByPlaceholder(name)), same.and(page.locator(`[name=${JSON.stringify(name)}]`))]
+    : field ? [same.and(scope.getByLabel(name)), same.and(scope.getByPlaceholder(name)), same.and(scope.locator(`[name=${JSON.stringify(name)}]`))]
       : [same.filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}\\s*$`) }), same.filter({ hasText: name })];
   for (const option of options) if (await option.count().catch(() => 0)) return option.first();
-  return name ? locate(page, name, purpose) : null;
+  return name ? locateInScope(scope, name, purpose, false) : null;
 }
 
-/** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text. */
-async function locate(page, target, purpose) {
-  const t = String(target || '').trim();
-  if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
-  if (/^testid=/i.test(t)) return page.locator(`[data-testid="${t.slice(7).trim()}"]`).first();
-  const listed = await fromList(page, t, purpose);
+async function locateInScope(scope, t, purpose, allowFallback = true) {
+  if (/^testid=/i.test(t)) {
+    const loc = scope.locator(`[data-testid="${t.slice(7).trim()}"]`);
+    if (allowFallback || await loc.count().catch(() => 0)) return loc.first();
+    return null;
+  }
+  const listed = await fromList(scope, t, purpose);
   if (listed) return listed;
   // Selector syntax only when the text has selector characters; plain words ("Log in") are visible text.
   const plainWords = /^[\p{L}\p{N}\s'’&,!?()-]+$/u.test(t);
-  if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) return page.locator(t).first();
-  // Plain words: the element a user would recognise by that text, in order of what they most likely
-  // mean (a button before a link before any text; a labelled field before a placeholder). Exact
-  // matches win over partial ones.
+  if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) {
+    const loc = scope.locator(t);
+    if (allowFallback || await loc.count().catch(() => 0)) return loc.first();
+    return null;
+  }
   const candidates = purpose === 'fill'
-    ? [page.getByLabel(t, { exact: true }), page.getByPlaceholder(t, { exact: true }), page.getByLabel(t), page.getByPlaceholder(t)]
-    : [page.getByRole('button', { name: t, exact: true }), page.getByRole('link', { name: t, exact: true }), page.getByRole('button', { name: t }), page.getByRole('link', { name: t }),
-      page.getByRole('checkbox', { name: t }), page.getByRole('tab', { name: t }), page.getByText(t, { exact: true }), page.getByText(t)];
+    ? [scope.getByLabel(t, { exact: true }), scope.getByPlaceholder(t, { exact: true }), scope.getByLabel(t), scope.getByPlaceholder(t)]
+    : [scope.getByRole('button', { name: t, exact: true }), scope.getByRole('link', { name: t, exact: true }), scope.getByRole('button', { name: t }), scope.getByRole('link', { name: t }),
+      scope.getByRole('checkbox', { name: t }), scope.getByRole('tab', { name: t }), scope.getByText(t, { exact: true }), scope.getByText(t)];
   for (const c of candidates) if (await c.count().catch(() => 0)) return c.first();
-  return candidates[candidates.length - 1].first(); // waits, then reports a clear "not found"
+  return allowFallback ? candidates[candidates.length - 1].first() : null;
+}
+
+/** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text (including inside iframes). */
+async function locate(page, target, purpose) {
+  let t = String(target || '').trim();
+  if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
+  const framePrefix = t.match(/^(?:\[frame\s+(\d+)\]|frame\s+(\d+)\s*:)\s*(.+)$/i);
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  if (framePrefix) {
+    const idx = Number(framePrefix[1] || framePrefix[2]) - 1;
+    t = framePrefix[3].trim();
+    if (idx >= 0 && idx < childFrames.length) {
+      const inFrame = await locateInScope(childFrames[idx], t, purpose, true);
+      if (inFrame) return inFrame;
+    }
+  }
+  const mainHit = await locateInScope(page, t, purpose, false);
+  if (mainHit) return mainHit;
+  for (const fr of childFrames) {
+    const hit = await locateInScope(fr, t, purpose, false).catch(() => null);
+    if (hit) return hit;
+  }
+  return locateInScope(page, t, purpose, true); // waits, then reports a clear "not found"
 }
 
 /** What the page looks like now, in text a model can act on. */
@@ -703,6 +731,42 @@ async function snapshot(page, s, { full = false } = {}) {
     }
     return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
   }, full ? 20000 : 3000);
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached()).slice(0, 8);
+  const frameTexts = [];
+  for (let i = 0; i < childFrames.length; i++) {
+    const fr = childFrames[i];
+    const frInfo = await fr.evaluate((maxText) => {
+      const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      const label = (el) => {
+        const id = el.getAttribute('id');
+        const l = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || el.closest('label');
+        return (el.getAttribute('aria-label') || (l && l.textContent) || el.getAttribute('placeholder') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      };
+      const secret = (el) => el.tagName === 'INPUT' && (el.type === 'password' || /password|one-time-code|cc-/.test(el.autocomplete || ''));
+      const items = [];
+      for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')])) {
+        if (!visible(el) || items.length >= 25) continue;
+        const tag = el.tagName.toLowerCase();
+        const tid = el.getAttribute('data-testid');
+        const text = (el.innerText || (secret(el) ? '' : el.value) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        let d = tag === 'input' ? `input[${el.type}]` : tag;
+        if (tid) d += ` testid=${tid}`;
+        if (['input', 'select', 'textarea'].includes(tag)) d += ` label="${label(el)}"${secret(el) ? (el.value ? ' (filled in, hidden)' : '') : el.value ? ` value="${String(el.value).slice(0, 40)}"` : ''}`;
+        else if (text) d += ` "${text}"`;
+        if (tag === 'a') d += ` → ${el.getAttribute('href')}`;
+        if (el.disabled) d += ' (disabled)';
+        items.push(d);
+      }
+      const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxText);
+      return { items, text };
+    }, full ? 4000 : 1000).catch(() => null);
+    if (!frInfo) continue;
+    for (const item of frInfo.items) {
+      if (info.items.length < 90) info.items.push(`[frame ${i + 1}] ${item}`);
+    }
+    if (frInfo.text) frameTexts.push(`[Frame ${i + 1}: ${fr.url() || 'about:blank'}]\n${frInfo.text}`);
+  }
+  const combinedVisibleText = [info.text, ...frameTexts].filter(Boolean).join('\n\n');
   const events = s.takeEvents();
   s.lastEvents = events;
   const api = s.takeApi();
@@ -717,9 +781,9 @@ async function snapshot(page, s, { full = false } = {}) {
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
-    `Visible text:\n${info.text || '(empty page)'}`,
+    `Visible text:\n${combinedVisibleText || '(empty page)'}`,
   ].filter(Boolean).join('\n');
-  return { text, url, visibleText: info.text };
+  return { text, url, visibleText: combinedVisibleText };
 }
 
 /**

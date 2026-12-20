@@ -570,3 +570,42 @@ test('browser: target="_blank" rel="noreferrer" works on localhost and is blocke
     srv.close();
   }
 });
+
+test('browser: elements inside an iframe are listed in snapshot and can be filled and clicked', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/child') {
+      return res.end(`<!doctype html><body>
+        <label for="cardInput">Card Note</label><input id="cardInput" type="text" />
+        <button onclick="document.getElementById('msg').textContent='Paid:'+document.getElementById('cardInput').value">Pay inside</button>
+        <p id="msg">Waiting</p>
+      </body>`);
+    }
+    res.end(`<!doctype html><title>Host Page</title><body>
+      <h1>Outer</h1>
+      <iframe src="/child" width="400" height="200"></iframe>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'test-c6-iframes';
+  try {
+    try {
+      const opened = await browser.act(k, { action: 'open', url: baseUrl + '/' });
+      assert.match(opened.text, /\[frame 1\] input\[text\] label="Card Note"/);
+      assert.match(opened.text, /\[frame 1\] button "Pay inside"/);
+      assert.match(opened.text, /Waiting/);
+    } catch (e) {
+      if (/No browser could be started/.test(e.message)) return t.skip(e.message);
+      throw e;
+    }
+
+    await browser.act(k, { action: 'fill', target: 'Card Note', value: 'OK-42' });
+    const clicked = await browser.act(k, { action: 'click', target: '[frame 1] button "Pay inside"' });
+    assert.match(clicked.text, /Paid:OK-42/);
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});
