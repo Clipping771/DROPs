@@ -4,6 +4,25 @@ const { redact } = require('./shell');
 
 const short = (text, max) => { const s = redact(String(text || '')).text.replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
+const RUNS = /(?:^|[;&|{(\n])\s*((?:npm|npx|pnpm|yarn|bunx?|node|deno|tsx|python3?|py|pytest|uv|poetry|cargo|go|dotnet|mvn|gradle|make|tsc|eslint|vitest|jest)\b[^;&|}\n]*)/g;
+/** @type {[string, RegExp][]} */
+const KINDS = [
+  ['Tests', /\b(?:vitest|jest|mocha|pytest|unittest|playwright test)\b|--test\b|^(?:npm|pnpm|yarn|bun|cargo|go|dotnet|mvn|gradle|make|deno)(?: run)? test/],
+  ['Type check', /\btsc\b|type-?check|\b(?:mypy|pyright)\b/],
+  ['Lint', /\b(?:eslint|lint|ruff)\b/],
+  ['Build', /^(?!node|python|py\b).*\bbuild\b/],
+];
+/** What a command checked, in a word or two: its kind, or the script it ran. The shell around it says nothing to a reader. */
+function checkName(command) {
+  const runs = [...String(command || '').matchAll(RUNS)].map((m) => m[1].trim());
+  for (const [name, is] of KINDS) if (runs.some((r) => is.test(r))) return name;
+  for (const r of runs) {
+    const script = r.match(/^(?:node|deno|bun|tsx|python3?|py)\b.*?([\w.-]+\.(?:[cm]?[jt]sx?|py))\b/) || r.match(/^(?:npm|pnpm|yarn|bun) run ([\w:.-]+)/);
+    if (script) return short(script[1], 40);
+  }
+  return runs.length ? 'Quick script' : 'Command';
+}
+
 /** How many tests passed, from the output of the common test runners; 0 when it does not say. */
 function passedTests(output) {
   const text = String(output || '').replace(/\u001b\[[0-9;]*m/g, '');
@@ -31,7 +50,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   // An error or a stop with nothing to show for it already has its own line in the chat.
   if (!files && !ran.length && (stopped || error || !notes.length)) return null;
   const fresh = !run?.edited || !!run.verifiedAfterEdit;
-  const list = ran.map((c) => ({ text: short(c.display, 80), ok: !c.failure, toolId: c.toolId,
+  const list = ran.map((c) => ({ text: short(c.display, 80), name: checkName(c.display), ok: !c.failure, toolId: c.toolId,
     ...(c.failure ? { why: short(c.failure, 160) } : {}), ...(c.tests ? { tests: c.tests } : {}), ...(!c.failure && !fresh ? { old: true } : {}) }))
     .sort((a, b) => Number(a.ok) - Number(b.ok));
   const open = notes.flatMap(notePoints);
@@ -62,4 +81,4 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   };
 }
 
-module.exports = { turnResult, passedTests, notePoints };
+module.exports = { turnResult, checkName, passedTests, notePoints };

@@ -1069,37 +1069,58 @@ function resultCard(v, r, box = null, live = false) {
     li.append(...content);
     list.appendChild(li);
   };
-  for (const c of r.checks || []) {
+  // What failed is said in full. What passed is one line; the list behind it is there for who wants it.
+  const checks = r.checks || [], passed = checks.filter((c) => c.ok), unlisted = r.moreChecks || 0;
+  const KIND = { Tests: 'টেস্ট', 'Type check': 'টাইপ যাচাই', Lint: 'লিন্ট', Build: 'বিল্ড', 'Quick script': 'ছোট স্ক্রিপ্ট', Command: 'কমান্ড' };
+  const checkEl = (c) => {
     const tool = v.tools.get(c.toolId);
-    const name = h(tool ? 'button' : 'span', 'rc-check', c.text);
-    if (tool) { name.type = 'button'; name.title = say('Show this step', 'এই ধাপটি দেখুন'); name.onclick = () => focusToolCard(v, tool); }
-    const note = !c.ok ? c.why || say('failed', 'ব্যর্থ')
-      : [c.tests ? say(`${c.tests} test${c.tests === 1 ? '' : 's'} passed`, `${c.tests}টি টেস্ট পাস`) : say('passed', 'পাস'), c.old && say('before the last change', 'শেষ পরিবর্তনের আগে')].filter(Boolean).join(', ');
-    line(c.ok ? (c.old ? 'old' : 'ok') : 'bad', [name, h('span', 'rc-note', note)]);
-  }
-  if (r.moreChecks) line('ok', [h('span', 'rc-note', say(`${r.moreChecks} more checks in Activity`, `আরও ${r.moreChecks}টি যাচাই Activity-তে`))]);
-  let reqList = null;
+    const name = h(tool ? 'button' : 'span', 'rc-check', c.name ? say(c.name, KIND[c.name] || c.name) : c.text);
+    name.title = c.text;
+    if (tool) { name.type = 'button'; name.onclick = () => focusToolCard(v, tool); }
+    return name;
+  };
+  const passNote = (c) => (!c.tests ? say('passed', 'পাস') : c.name === 'Tests' ? say(`${c.tests} passed`, `${c.tests}টি পাস`) : say(`${c.tests} test${c.tests === 1 ? '' : 's'} passed`, `${c.tests}টি টেস্ট পাস`));
+  const old = passed.some((c) => c.old);
+  for (const c of checks) if (!c.ok) line('bad', [checkEl(c), h('span', 'rc-note', c.why || say('failed', 'ব্যর্থ'))]);
+  const folded = []; // the lists behind a line, opened by a click
+  const fold = (kind, label, items) => {
+    const toggle = h('button', 'rc-check rc-reqs-toggle', label);
+    toggle.type = 'button';
+    toggle.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
+    toggle.setAttribute('aria-expanded', 'false');
+    const box = h('ul', 'rc-reqs');
+    box.hidden = true;
+    box.append(...items);
+    toggle.onclick = () => { box.hidden = !box.hidden; toggle.setAttribute('aria-expanded', String(!box.hidden)); };
+    line(kind, [toggle]);
+    folded.push(box);
+  };
+  if (passed.length === 1 && !unlisted) line('ok', [checkEl(passed[0]), h('span', 'rc-note', passNote(passed[0]) + (old ? say(', before the last change', ', শেষ পরিবর্তনের আগে') : ''))]);
+  else if (passed.length) {
+    const n = passed.length + unlisted;
+    const rows = passed.map((c) => {
+      const li = h('li', 'rc-req is-verified');
+      li.innerHTML = taskMark('completed');
+      li.append(checkEl(c), h('span', 'rc-note', passNote(c)));
+      return li;
+    });
+    if (unlisted) rows.push(h('li', 'rc-req', say(`and ${unlisted} more in Activity`, `আরও ${unlisted}টি Activity-তে`)));
+    fold('ok', old ? say(`${n} checks passed, but not run again after the last change`, `${n}টি যাচাই পাস, তবে শেষ পরিবর্তনের পর আর চালানো হয়নি`) : say(`${n} checks passed`, `${n}টি যাচাই পাস`), rows);
+  } else if (unlisted) line('ok', [h('span', 'rc-note', say(`${unlisted} more checks in Activity`, `আরও ${unlisted}টি যাচাই Activity-তে`))]);
   if (r.requirements) {
     const { verified, total, items } = r.requirements;
-    const label = say(`${verified} of ${total} requirements verified`, `${total}টির মধ্যে ${verified}টি শর্ত যাচাই হয়েছে`);
+    const label = say(`${verified} of ${total} requirements verified`, `${total}টির মধ্যে ${verified}টি শর্ত যাচাই হয়েছে`), kind = verified === total ? 'ok' : 'warn';
     if (items?.length) {
-      const toggle = h('button', 'rc-check rc-reqs-toggle', label);
-      toggle.type = 'button';
-      toggle.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
-      toggle.setAttribute('aria-expanded', 'false');
-      reqList = h('ul', 'rc-reqs');
-      reqList.hidden = true;
-      for (const x of items) {
+      const rows = items.map((x) => {
         const li = h('li', `rc-req is-${x.status}`);
         li.innerHTML = x.status === 'failed' ? icon('x', 'sm') : taskMark(x.status === 'verified' ? 'completed' : 'pending');
         const state = h('span', 'sr-only', x.status === 'verified' ? say('Verified: ', 'যাচাই হয়েছে: ') : x.status === 'failed' ? say('Failed: ', 'ব্যর্থ: ') : say('Not verified: ', 'যাচাই হয়নি: '));
         li.append(state, h('span', '', x.text));
-        reqList.appendChild(li);
-      }
-      if (total > items.length) reqList.appendChild(h('li', 'rc-req', say(`and ${total - items.length} more`, `আরও ${total - items.length}টি`)));
-      toggle.onclick = () => { reqList.hidden = !reqList.hidden; toggle.setAttribute('aria-expanded', String(!reqList.hidden)); };
-      line(verified === total ? 'ok' : 'warn', [toggle]);
-    } else line(verified === total ? 'ok' : 'warn', [h('span', '', label)]);
+        return li;
+      });
+      if (total > items.length) rows.push(h('li', 'rc-req', say(`and ${total - items.length} more`, `আরও ${total - items.length}টি`)));
+      fold(kind, label, rows);
+    } else line(kind, [h('span', '', label)]);
   }
   if (r.looked) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
   for (const open of r.open || []) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
@@ -1109,7 +1130,7 @@ function resultCard(v, r, box = null, live = false) {
     line('warn', [b]);
   }
   if (list.childElementCount) card.appendChild(list);
-  if (reqList) card.appendChild(reqList);
+  card.append(...folded);
   // What is missing comes first, then the proof. The agent's own question says what is needed; otherwise the state does.
   const more = r.left ? r.left.total - r.left.done - 1 : 0;
   const todo = r.left
