@@ -79,7 +79,7 @@ test('a document from another program is never replaced, one made here can be, a
   await assert.rejects(p.write('theirs.docx', '# Two'), /made or changed in another program.*theirs-new\.docx/);
   assert.equal(p.bytes('theirs.docx').toString(), 'made in another program');
   await assert.rejects(p.write('slides.ppt', '# Hi'), /\.ppt files cannot be made here/);
-  await assert.rejects(tools.prepare(p.ctx, 'edit_file', { path: 'mine.docx', old_string: 'One', new_string: 'Two' }), /is a document, not text/);
+  await assert.rejects(tools.prepare(p.ctx, 'edit_file', { path: 'a.pdf', old_string: 'One', new_string: 'Two' }), /is a document, not text/);
   await assert.rejects(p.write('../out.docx', '# Hi'), /outside/i);
   await assert.rejects(p.write('empty.docx', '  '), /no content/);
 });
@@ -147,4 +147,74 @@ test('a .pptx is a real PowerPoint file: one slide per heading, bullets, tables,
   assert.ok(part(buf, 'ppt/slides/slide2.xml').includes('<a:tbl>'));
   assert.ok(part(buf, 'ppt/slides/slide2.xml').includes('<p:pic>'));
   assert.ok(media.parseZipEntries(buf).entries.some((e) => e.name === 'ppt/media/image1.png'));
+});
+
+test('edit_file edits text and cells in Word/Excel files made elsewhere while keeping design, comments and charts', async () => {
+  const p = project();
+  // Build a third-party .docx (no DROPs creator) with split runs, a comment reference, and a chart/drawing part
+  const extDocx = documents.edit(await (async () => {
+    const { data } = await documents.build('tmp.docx', '# Header\n\nKeep me.', { resolve: (x) => x });
+    return data;
+  })(), 'tmp.docx', [{ old_string: 'Keep me.', new_string: 'Keep me.' }]).data;
+  const entriesD = media.parseZipEntries(extDocx);
+  const filesD = {};
+  for (const e of entriesD.entries) filesD[e.name] = entriesD.readEntry(e);
+  filesD['docProps/core.xml'] = Buffer.from('<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Microsoft Word</dc:creator></cp:coreProperties>');
+  filesD['word/comments.xml'] = Buffer.from('<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>Reviewer note</w:t></w:r></w:p></w:comment></w:comments>');
+  filesD['word/document.xml'] = Buffer.from(
+    filesD['word/document.xml'].toString('utf8').replace(
+      /<w:p>[\s\S]*?<\/w:p>(?=<w:sectPr)/,
+      '<w:p><w:commentRangeStart w:id="1"/><w:r><w:rPr><w:b/></w:rPr><w:t>Total </w:t></w:r><w:r><w:t>Revenue</w:t></w:r><w:commentRangeEnd w:id="1"/><w:drawing>CHART_KEEP</w:drawing></w:p>',
+    ),
+  );
+  // Zip using a quick helper via documents.edit-compatible zip
+  const writeZip = (map) => {
+    const zlib = require('node:zlib');
+    const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+    const crc = (b) => { let c = ~0; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+    const parts = [], idx = []; let at = 0;
+    for (const [n, c] of Object.entries(map)) {
+      const raw = Buffer.isBuffer(c) ? c : Buffer.from(c, 'utf8'), d = zlib.deflateRawSync(raw), id = Buffer.from(n, 'utf8');
+      const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(8, 8);
+      h.writeUInt32LE(crc(raw), 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(id.length, 26);
+      const e = Buffer.alloc(46); e.writeUInt32LE(0x02014b50, 0); e.writeUInt16LE(20, 4); h.copy(e, 6, 4, 30); e.writeUInt32LE(at, 42);
+      parts.push(h, id, d); idx.push(e, id); at += 30 + id.length + d.length;
+    }
+    const dir = Buffer.concat(idx), end = Buffer.alloc(22), n = Object.keys(map).length;
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16);
+    return Buffer.concat([...parts, dir, end]);
+  };
+
+  fs.writeFileSync(path.join(p.root, 'ext.docx'), writeZip(filesD));
+  // write_file still refuses third-party doc, but edit_file succeeds and preserves comments & drawing!
+  await assert.rejects(p.write('ext.docx', '# Overwrite'), /made or changed in another program/);
+  const editWordRes = await (await tools.prepare(p.ctx, 'edit_file', { path: 'ext.docx', old_string: 'Total Revenue', new_string: 'Net Income' })).run();
+  assert.match(editWordRes, /preserving existing formatting, comments and charts/);
+  const editedDocx = p.bytes('ext.docx');
+  assert.equal(part(editedDocx, 'word/comments.xml').includes('Reviewer note'), true);
+  assert.equal(part(editedDocx, 'word/document.xml').includes('<w:drawing>CHART_KEEP</w:drawing>'), true);
+  assert.equal(part(editedDocx, 'word/document.xml').includes('<w:b/>'), true);
+  const wordText = await media.readAnyFileData(editedDocx, 'ext.docx');
+  assert.match(wordText, /Net Income/);
+
+  // Third-party .xlsx with sharedStrings and chart part
+  const baseXlsx = (await documents.build('tmp.xlsx', '# Budget\n| Item | Cost |\n|---|--:|\n| Rent | 500 |', { resolve: (x) => x })).data;
+  const entriesX = media.parseZipEntries(baseXlsx);
+  const filesX = {};
+  for (const e of entriesX.entries) filesX[e.name] = entriesX.readEntry(e);
+  filesX['docProps/core.xml'] = Buffer.from('<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Microsoft Excel</dc:creator></cp:coreProperties>');
+  filesX['xl/charts/chart1.xml'] = Buffer.from('<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>');
+  fs.writeFileSync(path.join(p.root, 'ext.xlsx'), writeZip(filesX));
+  await assert.rejects(p.write('ext.xlsx', '| A |\n|---|\n| 1 |'), /made or changed in another program/);
+  await (await tools.prepare(p.ctx, 'multi_edit', {
+    path: 'ext.xlsx',
+    edits: [
+      { old_string: 'Budget!B2', new_string: '750' },
+      { old_string: 'Rent', new_string: 'Lease' },
+    ],
+  })).run();
+  const editedXlsx = p.bytes('ext.xlsx');
+  assert.equal(part(editedXlsx, 'xl/charts/chart1.xml').includes('chartSpace'), true);
+  assert.match(part(editedXlsx, 'xl/worksheets/sheet1.xml'), /<v>750<\/v>/);
+  assert.match(part(editedXlsx, 'xl/worksheets/sheet1.xml'), /Lease/);
 });
