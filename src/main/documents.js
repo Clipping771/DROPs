@@ -1,13 +1,13 @@
 // @ts-check
-// Word, Excel and PDF files from Markdown. write_file calls this for .docx, .xlsx and .pdf, so a model needs no new
-// tool and no library: it writes the Markdown it already knows and the user gets a file that opens in Word or Excel.
+// Word, Excel, PowerPoint and PDF files from Markdown. write_file calls this for .docx, .xlsx, .pptx and .pdf, so a model needs no new
+// tool and no library: it writes the Markdown it already knows and the user gets a file that opens in Word, Excel or PowerPoint.
 const zlib = require('node:zlib');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const DOCUMENT = /\.(docx|xlsx|pdf)$/i;
+const DOCUMENT = /\.(docx|xlsx|pdf|pptx)$/i;
 // Names that promise a format nobody here can write: plain text under them is a file that does not open.
-const NOT_WRITABLE = /\.(doc|xls|ppt|pptx|odt|ods|odp)$/i;
+const NOT_WRITABLE = /\.(doc|xls|ppt|odt|ods|odp)$/i;
 const AUTHOR = 'DROPs';
 const PDF_MARK = '\n%DROPs document\n';
 
@@ -381,6 +381,243 @@ async function pdf(text, file, ctx) {
   } finally { await browser.close().catch(() => {}); }
 }
 
+// ---------- PowerPoint ----------
+const P_NS = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${REL}" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
+const PPT_THEME = `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="DROPs Theme"><a:themeElements><a:clrScheme name="DROPs"><a:dk1><a:srgbClr val="111827"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F2937"/></a:dk2><a:lt2><a:srgbClr val="F3F4F6"/></a:lt2><a:accent1><a:srgbClr val="1D4ED8"/></a:accent1><a:accent2><a:srgbClr val="0F766E"/></a:accent2><a:accent3><a:srgbClr val="B45309"/></a:accent3><a:accent4><a:srgbClr val="6D28D9"/></a:accent4><a:accent5><a:srgbClr val="BE123C"/></a:accent5><a:accent6><a:srgbClr val="0369A1"/></a:accent6><a:hlink><a:srgbClr val="1D4ED8"/></a:hlink><a:folHlink><a:srgbClr val="4338CA"/></a:folHlink></a:clrScheme><a:fontScheme name="DROPs"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface="Calibri"/><a:cs typeface="Nirmala UI"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="Calibri"/><a:cs typeface="Nirmala UI"/></a:minorFont></a:fontScheme><a:fmtScheme name="DROPs"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="28575"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+const PPT_LAYOUT = `${XML}<p:sldLayout ${P_NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+const PPT_MASTER = `${XML}<p:sldMaster ${P_NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="2800" b="1"><a:solidFill><a:srgbClr val="111827"/></a:solidFill><a:latin typeface="Calibri"/><a:cs typeface="Nirmala UI"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr marL="342900" indent="-228600"><a:defRPr sz="1600"><a:solidFill><a:srgbClr val="1F2937"/></a:solidFill><a:latin typeface="Calibri"/><a:cs typeface="Nirmala UI"/></a:defRPr></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:defPPr><a:defRPr sz="1400"><a:solidFill><a:srgbClr val="1F2937"/></a:solidFill></a:defRPr></a:defPPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+
+function pptRuns(tokens, { sz = 1600, bold = false, italic = false, color = '1F2937', mono = false } = {}) {
+  const out = [];
+  const add = (text, s) => {
+    const clean = plain(text);
+    if (!clean) return;
+    const parts = clean.split('\n');
+    parts.forEach((p, idx) => {
+      if (idx) out.push('<a:br/>');
+      if (!p) return;
+      const font = s.mono ? 'Consolas' : 'Calibri';
+      out.push(`<a:r><a:rPr lang="en-US" sz="${s.sz}"${s.bold ? ' b="1"' : ''}${s.italic ? ' i="1"' : ''}${s.underline ? ' u="sng"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${s.color}"/></a:solidFill><a:latin typeface="${font}"/><a:ea typeface="${font}"/><a:cs typeface="${s.mono ? 'Consolas' : 'Nirmala UI'}"/></a:rPr><a:t>${xml(p)}</a:t></a:r>`);
+    });
+  };
+  const walk = (list, s) => {
+    for (const t of list || []) {
+      if (t.type === 'strong') walk(t.tokens, { ...s, bold: true });
+      else if (t.type === 'em') walk(t.tokens, { ...s, italic: true });
+      else if (t.type === 'codespan') add(t.text, { ...s, mono: true, color: '111827' });
+      else if (t.type === 'link') walk(t.tokens, { ...s, color: '1D4ED8', underline: true });
+      else if (t.type === 'del') walk(t.tokens, s);
+      else if (t.type === 'br') out.push('<a:br/>');
+      else if (t.type === 'html') add(inlineHtml(t.raw), s);
+      else if (t.type === 'text' && t.tokens) walk(t.tokens, s);
+      else add(t.text ?? t.raw ?? '', s);
+    }
+  };
+  walk(tokens, { sz, bold, italic, color, mono, underline: false });
+  return out.join('') || `<a:endParaRPr lang="en-US" sz="${sz}"/>`;
+}
+
+function pptTextBox(id, name, x, y, cx, cy, paragraphsXml, { fill = '' } = {}) {
+  const fillXml = fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '<a:noFill/>';
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml}<a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" rtlCol="0" lIns="91440" tIns="45720" rIns="91440" bIns="45720"/><a:lstStyle/>${paragraphsXml}</p:txBody></p:sp>`;
+}
+
+function pptTable(id, x, y, cx, cy, tbl) {
+  const cols = tbl.header.length || 1;
+  const colW = Math.max(457200, Math.floor(cx / cols));
+  const grid = Array.from({ length: cols }, () => `<a:gridCol w="${colW}"/>`).join('');
+  const allRows = [tbl.header, ...tbl.rows];
+  const rowH = Math.max(320000, Math.min(540000, Math.floor(cy / allRows.length)));
+  const bdr = (side) => `<a:ln${side} w="12700" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="D1D5DB"/></a:solidFill></a:ln${side}>`;
+  const cellBorders = `${bdr('L')}${bdr('R')}${bdr('T')}${bdr('B')}`;
+  const trXml = allRows.map((row, ri) => {
+    const isHead = ri === 0;
+    const cells = Array.from({ length: cols }, (_, ci) => {
+      const c = row[ci] || { tokens: [] };
+      const align = tbl.align?.[ci] === 'right' ? 'r' : tbl.align?.[ci] === 'center' ? 'ctr' : 'l';
+      const runs = pptRuns(c.tokens, { sz: 1300, bold: isHead, color: isHead ? '111827' : '1F2937' });
+      const bg = isHead ? 'F3F4F6' : (ri % 2 === 0 ? 'F9FAFB' : 'FFFFFF');
+      return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="${align}"/>${runs}</a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720" anchor="ctr">${cellBorders}<a:solidFill><a:srgbClr val="${bg}"/></a:solidFill></a:tcPr></a:tc>`;
+    }).join('');
+    return `<a:tr h="${rowH}">${cells}</a:tr>`;
+  }).join('');
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${rowH * allRows.length}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${grid}</a:tblGrid>${trXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function pptPicture(id, rId, img, box) {
+  const scale = Math.min(box.cx / img.w, box.cy / img.h);
+  const cx = Math.max(1, Math.round(img.w * scale));
+  const cy = Math.max(1, Math.round(img.h * scale));
+  const x = Math.round(box.x + (box.cx - cx) / 2);
+  const y = Math.round(box.y + (box.cy - cy) / 2);
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+}
+
+function pptx(text, file, ctx) {
+  const tokens = lexer(text);
+  const slides = [];
+  let cur = null;
+  const ensureSlide = (title = '') => {
+    if (!cur) { cur = { title, blocks: [], images: [] }; slides.push(cur); }
+    return cur;
+  };
+  const pushList = (list, level, out) => {
+    for (const item of list.items || []) {
+      const inline = [];
+      for (const sub of item.tokens || []) {
+        if (sub.type === 'text' && sub.tokens) inline.push(...sub.tokens);
+        else if (sub.type === 'paragraph' && sub.tokens) inline.push(...sub.tokens);
+        else if (sub.type !== 'list' && sub.type !== 'space') inline.push(sub);
+      }
+      const prefix = item.task ? `${item.checked ? '☑' : '☐'} ` : '';
+      if (prefix) inline.unshift({ type: 'text', text: prefix });
+      if (inline.length) out.push({ kind: 'bullet', level, ordered: !!list.ordered, tokens: inline });
+      for (const sub of item.tokens || []) if (sub.type === 'list') pushList(sub, Math.min(level + 1, 4), out);
+    }
+  };
+  const fallbackTitle = firstTitle(tokens, file);
+  let tableCount = 0;
+  for (const t of tokens) {
+    if (t.type === 'space') continue;
+    if (t.type === 'heading') {
+      cur = { title: plain(t.text).replace(/[*_`]/g, ''), blocks: [], images: [] };
+      slides.push(cur);
+      continue;
+    }
+    if (t.type === 'hr' || (t.type === 'html' && PAGE_BREAK.test(t.raw.trim()))) {
+      cur = null;
+      continue;
+    }
+    const s = ensureSlide(slides.length ? '' : fallbackTitle);
+    if (t.type === 'paragraph') {
+      const kept = [];
+      for (const sub of t.tokens || []) {
+        if (sub.type === 'image') {
+          const img = loadImage(sub.href, ctx);
+          if (img) s.images.push(img);
+          else kept.push({ type: 'em', tokens: [{ type: 'text', text: `[${plain(sub.text) || 'picture'}]` }] });
+        } else kept.push(sub);
+      }
+      if (kept.length) s.blocks.push({ kind: 'p', tokens: kept });
+    } else if (t.type === 'list') {
+      pushList(t, 0, s.blocks);
+    } else if (t.type === 'table') {
+      tableCount++;
+      s.blocks.push({ kind: 'table', table: t });
+    } else if (t.type === 'code') {
+      s.blocks.push({ kind: 'code', text: t.text });
+    } else if (t.type === 'blockquote') {
+      s.blocks.push({ kind: 'quote', text: plain(t.text) });
+    } else if (t.type === 'html' && !LINE_BREAK.test(t.raw.trim())) {
+      const txt = htmlText(t.raw, ctx.notes);
+      if (txt) s.blocks.push({ kind: 'p', tokens: [{ type: 'text', text: txt }] });
+    }
+  }
+  if (!slides.length) slides.push({ title: fallbackTitle, blocks: [], images: [] });
+
+  const mediaFiles = {};
+  const usedExts = new Set();
+  let imgCounter = 0;
+  const slideFiles = {};
+  const slideRelFiles = {};
+  const contentParts = [
+    ['ppt/presentation.xml', 'presentationml.presentation.main'],
+    ['ppt/slideMasters/slideMaster1.xml', 'presentationml.slideMaster'],
+    ['ppt/slideLayouts/slideLayout1.xml', 'presentationml.slideLayout'],
+    ['ppt/theme/theme1', 'theme'], // handled below via override
+  ];
+  // Build each slide
+  const MX = 685800, SW = 12192000;
+  slides.forEach((s, idx) => {
+    const shapes = [];
+    let shapeId = 2;
+    if (s.title) {
+      shapes.push(pptTextBox(shapeId++, 'Title', MX, 457200, SW - 2 * MX, 780000, `<a:p>${pptRuns([{ type: 'text', text: s.title }], { sz: 2800, bold: true, color: '111827' })}</a:p>`));
+    }
+    const contentTop = s.title ? 1371600 : 548640;
+    const contentH = 6400800 - contentTop;
+    const hasImgs = s.images.length > 0;
+    const hasBlocks = s.blocks.length > 0;
+    const textW = hasImgs ? 6400000 : SW - 2 * MX;
+    const textBlocks = s.blocks.filter((b) => b.kind !== 'table');
+    const tables = s.blocks.filter((b) => b.kind === 'table');
+
+    let curY = contentTop;
+    if (textBlocks.length) {
+      const boxH = tables.length ? Math.floor(contentH * 0.48) : contentH;
+      const pXml = textBlocks.map((b) => {
+        if (b.kind === 'bullet') {
+          const marL = 342900 + b.level * 274320;
+          const bu = b.ordered ? '<a:buAutoNum type="arabicPeriod"/>' : '<a:buChar char="•"/>';
+          return `<a:p><a:pPr lvl="${b.level}" marL="${marL}" indent="-228600" spcAft="800">${bu}</a:pPr>${pptRuns(b.tokens, { sz: 1600 })}</a:p>`;
+        }
+        if (b.kind === 'code') {
+          return `<a:p><a:pPr spcAft="1000"/><a:r><a:rPr lang="en-US" sz="1200" dirty="0"><a:solidFill><a:srgbClr val="111827"/></a:solidFill><a:latin typeface="Consolas"/><a:cs typeface="Consolas"/></a:rPr><a:t>${xml(b.text)}</a:t></a:r></a:p>`;
+        }
+        if (b.kind === 'quote') {
+          return `<a:p><a:pPr marL="228600" spcAft="1000"/><a:r><a:rPr lang="en-US" sz="1500" i="1" dirty="0"><a:solidFill><a:srgbClr val="4B5563"/></a:solidFill><a:latin typeface="Calibri"/><a:cs typeface="Nirmala UI"/></a:rPr><a:t>${xml(b.text)}</a:t></a:r></a:p>`;
+        }
+        return `<a:p><a:pPr spcAft="1000"/>${pptRuns(b.tokens, { sz: 1600 })}</a:p>`;
+      }).join('');
+      shapes.push(pptTextBox(shapeId++, 'Body', MX, curY, textW, boxH, pXml));
+      curY += boxH + 150000;
+    }
+    if (tables.length) {
+      const eachH = Math.max(900000, Math.floor((contentTop + contentH - curY) / tables.length));
+      for (const tb of tables) {
+        shapes.push(pptTable(shapeId++, MX, curY, textW, eachH - 120000, tb.table));
+        curY += eachH;
+      }
+    }
+    const slideRels = [['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']];
+    if (hasImgs) {
+      const imgX = hasBlocks ? MX + textW + 250000 : MX;
+      const imgW = hasBlocks ? (SW - MX - imgX) : (SW - 2 * MX);
+      const perH = Math.floor(contentH / s.images.length);
+      s.images.forEach((img, ii) => {
+        imgCounter++;
+        const ext = img.type === 'jpeg' ? 'jpg' : img.type;
+        usedExts.add(ext);
+        const mediaName = `ppt/media/image${imgCounter}.${ext}`;
+        mediaFiles[mediaName] = img.data;
+        const rId = `rId${slideRels.length + 1}`;
+        slideRels.push([rId, 'image', `../media/image${imgCounter}.${ext}`]);
+        shapes.push(pptPicture(shapeId++, rId, img, { x: imgX, y: contentTop + ii * perH, cx: imgW, cy: perH - 80000 }));
+      });
+    }
+    const n = idx + 1;
+    slideFiles[`ppt/slides/slide${n}.xml`] = `${XML}<p:sld ${P_NS}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes.join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+    slideRelFiles[`ppt/slides/_rels/slide${n}.xml.rels`] = rels(slideRels);
+  });
+
+  const extraExt = [...usedExts].map((e) => `<Default Extension="${e}" ContentType="image/${e === 'jpg' ? 'jpeg' : e}"/>`).join('');
+  const overrides = [
+    ...contentParts.slice(0, 3).map(([n, t]) => `<Override PartName="/${n}" ContentType="application/vnd.openxmlformats-officedocument.${t}+xml"/>`),
+    '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>',
+    ...slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`),
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>',
+  ].join('');
+  return {
+    data: zip({
+      '[Content_Types].xml': `${XML}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${extraExt}${overrides}</Types>`,
+      '_rels/.rels': rootRels('ppt/presentation.xml'),
+      'docProps/core.xml': core(nameOnly(file)),
+      'ppt/presentation.xml': `${XML}<p:presentation ${P_NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`).join('')}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
+      'ppt/_rels/presentation.xml.rels': rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ...slides.map((_, i) => [`rId${i + 2}`, 'slide', `slides/slide${i + 1}.xml`])]),
+      'ppt/slideMasters/slideMaster1.xml': PPT_MASTER,
+      'ppt/slideMasters/_rels/slideMaster1.xml.rels': rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']]),
+      'ppt/slideLayouts/slideLayout1.xml': PPT_LAYOUT,
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+      'ppt/theme/theme1.xml': PPT_THEME,
+      ...slideFiles,
+      ...slideRelFiles,
+      ...mediaFiles,
+    }),
+    made: { slides: slides.length, headings: slides.length, tables: tableCount },
+    pictures: imgCounter,
+  };
+}
+
 /**
  * Makes the file. Returns its bytes and, in words, what is in it and what was left out.
  * @param {string} file @param {string} text @param {{ resolve: (rel: string) => string }} project
@@ -389,9 +626,10 @@ async function build(file, text, { resolve }) {
   if (!String(text ?? '').trim()) throw new Error('The document has no content.');
   const ctx = { resolve, notes: new Set() };
   const ext = path.extname(file).toLowerCase();
-  const { data, made, pictures } = /** @type {any} */ (ext === '.docx' ? docx(text, file, ctx) : ext === '.xlsx' ? xlsx(text, file, ctx) : await pdf(text, file, ctx));
+  const { data, made, pictures } = /** @type {any} */ (ext === '.docx' ? docx(text, file, ctx) : ext === '.xlsx' ? xlsx(text, file, ctx) : ext === '.pptx' ? pptx(text, file, ctx) : await pdf(text, file, ctx));
   const many = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
   const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}`
+    : made.slides ? ([many(made.slides, 'slide'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || '1 slide')
     : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || 'text only';
   return { data, summary, notes: [...ctx.notes] };
 }

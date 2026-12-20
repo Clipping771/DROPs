@@ -78,7 +78,7 @@ test('a document from another program is never replaced, one made here can be, a
   fs.writeFileSync(path.join(p.root, 'theirs.docx'), 'made in another program');
   await assert.rejects(p.write('theirs.docx', '# Two'), /made or changed in another program.*theirs-new\.docx/);
   assert.equal(p.bytes('theirs.docx').toString(), 'made in another program');
-  await assert.rejects(p.write('slides.pptx', '# Hi'), /\.pptx files cannot be made here/);
+  await assert.rejects(p.write('slides.ppt', '# Hi'), /\.ppt files cannot be made here/);
   await assert.rejects(tools.prepare(p.ctx, 'edit_file', { path: 'mine.docx', old_string: 'One', new_string: 'Two' }), /is a document, not text/);
   await assert.rejects(p.write('../out.docx', '# Hi'), /outside/i);
   await assert.rejects(p.write('empty.docx', '  '), /no content/);
@@ -97,4 +97,54 @@ test('undo brings a Word file back byte for byte, and text files stay text', asy
   await agent.rewind(0);
   assert.ok(fs.readFileSync(file).equals(first));
   await agent.dispose();
+});
+
+test('a .pptx is a real PowerPoint file: one slide per heading, bullets, tables, project pictures, and valid OOXML parts', async () => {
+  const p = project();
+  fs.mkdirSync(path.join(p.root, 'slides'));
+  fs.writeFileSync(path.join(p.root, 'slides', 'chart.png'), PNG);
+  const md = [
+    '# Intro Deck',
+    '',
+    'Overview **bold** text [link](https://example.com)',
+    '',
+    '- Point one',
+    '  - Nested point',
+    '',
+    '## Metrics & Visuals',
+    '',
+    '| Metric | Value |',
+    '|---|--:|',
+    '| Users | 42 |',
+    '',
+    '![chart](chart.png) ![remote](https://example.com/nope.png)',
+    '',
+    '### Bangla Slide',
+    '',
+    '1. প্রথম ধাপ',
+  ].join('\n');
+  const said = await p.write('slides/deck.pptx', md);
+  assert.match(said, /Created slides\/deck\.pptx, a real pptx file .*3 slides, 1 table, 1 picture/);
+  assert.match(said, /https:\/\/example\.com\/nope\.png" left out/);
+
+  const buf = p.bytes('slides/deck.pptx');
+  assert.equal(documents.madeHere(buf, 'deck.pptx'), true);
+  assert.match(await p.write('slides/deck.pptx', '# Updated'), /Overwrote slides\/deck\.pptx/);
+
+  const text = await media.readAnyFileData(buf, 'deck.pptx');
+  assert.match(text, /\[Presentation deck\.pptx: 3 slides\]/);
+  for (const w of ['Intro Deck', 'Point one', 'Nested point', 'Metrics & Visuals', 'Users', '42', 'Bangla Slide', 'প্রথম ধাপ']) {
+    assert.ok(text.includes(w), `missing "${w}" in:\n${text}`);
+  }
+
+  const ct = part(buf, '[Content_Types].xml');
+  assert.match(ct, /presentationml\.presentation\.main\+xml/);
+  assert.match(ct, /presentationml\.slideMaster\+xml/);
+  assert.match(ct, /presentationml\.slideLayout\+xml/);
+  assert.match(ct, /presentationml\.slide\+xml/);
+  assert.match(ct, /Extension="png" ContentType="image\/png"/);
+  assert.ok(part(buf, 'ppt/presentation.xml').includes('sldId id="256"'));
+  assert.ok(part(buf, 'ppt/slides/slide2.xml').includes('<a:tbl>'));
+  assert.ok(part(buf, 'ppt/slides/slide2.xml').includes('<p:pic>'));
+  assert.ok(media.parseZipEntries(buf).entries.some((e) => e.name === 'ppt/media/image1.png'));
 });
