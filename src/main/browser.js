@@ -612,6 +612,115 @@ async function designAudit(page) {
   });
 }
 
+const WATCH_FRAMES = 12; // close together: with a third of a second between them, equal shapes could not be told apart
+/** Runs in a blank page: finds the part of the pictures that changes and lays them out side by side, numbered and timed. */
+async function frameSheet({ frames, times, whole }) {
+  const pics = await Promise.all(frames.map((src) => new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = fail; i.src = src; })));
+  const W = pics[0].width, H = pics[0].height, sw = Math.min(400, W), k = sw / W, sh = Math.max(1, Math.round(H * k));
+  const small = pics.map((p) => { const c = new OffscreenCanvas(sw, sh), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(p, 0, 0, sw, sh); return g.getImageData(0, 0, sw, sh).data; });
+  let x0 = sw, y0 = sh, x1 = -1, y1 = -1;
+  for (let f = 1; f < small.length; f++) {
+    for (let y = 0, i = 0; y < sh; y++) for (let x = 0; x < sw; x++, i += 4) {
+      if (Math.abs(small[f][i] - small[f - 1][i]) + Math.abs(small[f][i + 1] - small[f - 1][i + 1]) + Math.abs(small[f][i + 2] - small[f - 1][i + 2]) < 48) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  const moved = x1 >= 0;
+  let box = { x: 0, y: 0, w: W, h: H };
+  if (moved && !whole) { // a little air around it, and never so tight that a small part loses its place
+    const side = (a, b, max) => { const size = Math.min(max, Math.max((b - a + 1) / k * 1.3, 120)), mid = (a + b + 1) / 2 / k; return [Math.max(0, Math.min(max - size, mid - size / 2)), size]; };
+    const [x, w] = side(x0, x1, W), [y, h] = side(y0, y1, H);
+    box = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  }
+  // The way each thing went: its separate shapes are followed from picture to picture, nearest first. Only for a few
+  // clear shapes on a plain ground; a busy picture gets none, and the pictures speak for themselves.
+  const trackShapes = () => {
+    const c = new OffscreenCanvas(box.w, box.h), g = c.getContext('2d', { willReadFrequently: true });
+    const perFrame = pics.map((p) => {
+      g.drawImage(p, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+      const d = g.getImageData(0, 0, box.w, box.h).data, w = box.w, h = box.h, seen = new Uint8Array(w * h), out = [];
+      const on = (q) => Math.abs(d[q * 4] - d[0]) + Math.abs(d[q * 4 + 1] - d[1]) + Math.abs(d[q * 4 + 2] - d[2]) > 90;
+      for (let q = 0; q < w * h; q++) {
+        if (seen[q] || !on(q)) continue;
+        const stack = [q]; let n = 0, sx = 0, sy = 0; seen[q] = 1;
+        while (stack.length) {
+          const a = stack.pop(), ax = a % w, ay = (a - ax) / w; n++; sx += ax; sy += ay;
+          for (const [b, ok] of [[a - 1, ax > 0], [a + 1, ax < w - 1], [a - w, ay > 0], [a + w, ay < h - 1]]) if (ok && !seen[b] && on(b)) { seen[b] = 1; stack.push(b); }
+        }
+        if (n >= 9) out.push({ x: sx / n, y: sy / n, size: 2 * Math.sqrt(n / Math.PI) });
+      }
+      return out;
+    });
+    const count = perFrame[0].length;
+    if (!count || count > 6 || perFrame.some((f) => f.length !== count)) return [];
+    const paths = perFrame[0].map((b) => [b]);
+    for (const f of perFrame.slice(1)) {
+      const free = new Set(f), pairs = [];
+      paths.forEach((p, i) => f.forEach((b) => { const a = p[p.length - 1], o = p[p.length - 2] || a; pairs.push({ i, b, far: Math.hypot(2 * a.x - o.x - b.x, 2 * a.y - o.y - b.y) }); }));
+      const done = new Set();
+      for (const { i, b } of pairs.sort((m, n) => m.far - n.far)) if (!done.has(i) && free.has(b)) { done.add(i); free.delete(b); paths[i].push(b); }
+    }
+    return paths;
+  };
+  const paths = moved && !whole ? trackShapes().map((p) => p.map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), size: Math.round(b.size) }))) : [];
+  const shown = moved ? pics : pics.slice(0, 1), cols = Math.min(4, shown.length), zoom = Math.min(360 / box.w, 360 / box.h, 3);
+  const cw = Math.round(box.w * zoom), ch = Math.round(box.h * zoom), gap = 6, bar = 20;
+  const sheet = document.createElement('canvas');
+  sheet.width = cols * (cw + gap) + gap; sheet.height = Math.ceil(shown.length / cols) * (ch + bar + gap) + gap;
+  const g = sheet.getContext('2d');
+  g.fillStyle = '#7a7a80'; g.fillRect(0, 0, sheet.width, sheet.height);
+  g.font = '600 13px sans-serif'; g.textBaseline = 'middle';
+  shown.forEach((p, i) => {
+    const x = gap + (i % cols) * (cw + gap), y = gap + Math.floor(i / cols) * (ch + bar + gap);
+    g.fillStyle = '#fff'; g.fillText(`${i + 1}   ${times[i].toFixed(1)}s`, x + 2, y + bar / 2);
+    g.drawImage(p, box.x, box.y, box.w, box.h, x, y + bar, cw, ch);
+    paths.forEach((path, n) => { // the same letter stays with the same shape
+      const at = path[i], tx = Math.min(x + cw - 14, Math.max(x + 2, x + (at.x + at.size / 2) * zoom + 3)), ty = Math.min(y + bar + ch - 8, Math.max(y + bar + 8, y + bar + at.y * zoom));
+      g.lineWidth = 3; g.strokeStyle = '#fff'; g.strokeText('ABCDEF'[n], tx, ty); g.fillStyle = '#111'; g.fillText('ABCDEF'[n], tx, ty);
+    });
+  });
+  return { moved, box, paths, data: sheet.toDataURL('image/png').split(',')[1] };
+}
+
+/** What a followed shape did, as far as the numbers show it: turned around a point, or moved along; grew or shrank. */
+function pathInWords(path) {
+  const n = path.length, sizes = path.map((b) => b.size), min = Math.min(...sizes), max = Math.max(...sizes);
+  const span = (k) => Math.max(...path.map((b) => b[k])) - Math.min(...path.map((b) => b[k]));
+  const size = max - min > Math.max(3, min * 0.25) ? `size changes between ${min} and ${max}` : 'size stays the same';
+  if (Math.hypot(span('x'), span('y')) < 4) return ` (stays in place, ${size})`;
+  let turn = 0;
+  for (let i = 2; i < n; i++) {
+    const [ax, ay] = [path[i - 1].x - path[i - 2].x, path[i - 1].y - path[i - 2].y], [bx, by] = [path[i].x - path[i - 1].x, path[i].y - path[i - 1].y];
+    if (Math.hypot(ax, ay) > 1 && Math.hypot(bx, by) > 1) turn += Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  }
+  const way = Math.abs(turn) > 2.6 ? `goes round, ${turn > 0 ? 'clockwise' : 'counterclockwise'}` : `goes from ${path[0].x},${path[0].y} to ${path[n - 1].x},${path[n - 1].y}`;
+  return ` (${way}, ${size})`;
+}
+
+/** Pictures of a page (or one element) taken one after another, on one sheet, so a model can see how something moves. */
+async function watch(s, page, { target, seconds, signal }) {
+  const wait = require('node:timers/promises').setTimeout;
+  let clip;
+  if (target) {
+    const el = await locate(page, target, 'click');
+    await el.scrollIntoViewIfNeeded();
+    const b = await el.boundingBox(), vp = page.viewportSize() || { width: 1280, height: 840 };
+    const x = Math.max(0, b?.x ?? 0), y = Math.max(0, b?.y ?? 0);
+    if (b) clip = { x, y, width: Math.min(b.x + b.width, vp.width) - x, height: Math.min(b.y + b.height, vp.height) - y };
+    if (!clip || clip.width < 1 || clip.height < 1) throw new Error(`"${target}" is not visible on the page, so there is nothing to watch.`);
+  }
+  const length = Math.max(0.5, Math.min(Number(seconds) || 1.6, 10)) * 1000, frames = [], times = [], from = Date.now();
+  for (let i = 0; i < WATCH_FRAMES; i++) {
+    const due = from + (length * i) / (WATCH_FRAMES - 1);
+    if (due > Date.now()) await wait(due - Date.now(), undefined, { signal });
+    signal?.throwIfAborted();
+    times.push((Date.now() - from) / 1000);
+    frames.push(`data:image/jpeg;base64,${(await page.screenshot({ type: 'jpeg', quality: 90, timeout: 30_000, ...(clip ? { clip } : {}) })).toString('base64')}`);
+  }
+  const desk = await s.browser.newContext(); // apart from the page: it sees neither its cookies nor its scripts
+  try { return { ...(await (await desk.newPage()).evaluate(frameSheet, { frames, times, whole: !!clip })), times }; } finally { await desk.close().catch(() => {}); }
+}
+
 /**
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
@@ -725,13 +834,25 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const view = await snapshot(page, s);
         return { ...view, text: `${view.text}\n\n[screenshot of ${view.url}: shown below]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }] };
       }
+      case 'watch': {
+        if (s.app) throw new Error('watch works on web pages only. Use screenshot for an app.');
+        emitCursor(true, 'Watching what moves', 0.5, 0.5);
+        const seen = await watch(s, page, { target: input.target, seconds: input.seconds, signal });
+        const view = await snapshot(page, s);
+        const span = seen.times[seen.times.length - 1].toFixed(1);
+        const note = !seen.moved ? `Nothing moved ${input.target ? `in "${input.target}" ` : 'on the visible part of the page '}during ${span} seconds. One picture is shown below. If something should move, scroll to it, name it as target, or watch for more seconds.`
+          : `${WATCH_FRAMES} pictures taken over ${span} seconds are shown below as one sheet: read them left to right, then the next row. Each has its number and time. ${input.target ? `They show "${input.target}".` : `They show only the part of the page that moves (${seen.box.w}x${seen.box.h} pixels at ${seen.box.x},${seen.box.y}).`} Compare one with the next to say what moves where, what grows or fades, and when it repeats. A movement faster than the gap between two pictures can look wrong: watch again with fewer seconds. This is what a user sees, so answer from it: the page's code or frames of your own are not needed.`;
+        const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
+        const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
+        return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
         const d = await designAudit(page);
         const view = await snapshot(page, s);
         return { ...view, design: d };
       }
-      default: throw new Error(`Unknown browser action "${action}". Use open, click, fill, select, check, press, wait, back, reload, read, screenshot or close.`);
+      default: throw new Error(`Unknown browser action "${action}". Use open, click, fill, select, check, press, wait, back, reload, read, screenshot, watch or close.`);
     }
   } finally {
     emitCursor(false);

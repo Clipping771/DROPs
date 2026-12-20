@@ -1589,7 +1589,7 @@ class AgentSession {
     try {
       const res = await this.requestModel('Screenshot description', {
         model: 'gemini-3.6-flash', system: 'You describe screenshots for a developer who cannot see them. Be concrete and short.',
-        messages: [{ role: 'user', content: [...images, { type: 'text', text: 'Describe each screenshot: the layout from top to bottom, all visible text, and anything that looks broken: overlapping or cut-off text, elements outside the window, empty areas where content should be, unreadable contrast, things that do not line up.' }] }],
+        messages: [{ role: 'user', content: [...images, { type: 'text', text: 'Describe each screenshot (numbered pictures with times on one sheet are one thing over time: say how it moves from one to the next): the layout from top to bottom, all visible text, and anything that looks broken: overlapping or cut-off text, elements outside the window, empty areas where content should be, unreadable contrast, things that do not line up.' }] }],
         tools: [], effort: 'low', signal: signal || new AbortController().signal, emit: () => {}, deps: this.deps, state: {},
       });
       return `[Screenshot described by a vision model, because the model in use cannot see images]\n${res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()}`;

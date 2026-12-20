@@ -34,7 +34,7 @@ const WEAK_CONVERSATION = `# Conversation
 - If the user says something is still broken, earlier passes do not count: check every related code path (other modes and controllers too) and verify the exact behaviour. Never say you are tired, never tell the user to rest, and never repeat an old "all verified".
 - Answer direct questions first, explain after. Ask the user only when a missing answer really blocks you.`;
 const weakToolsNotes = (projectName, hasBrowser) => `# Tools notes${hasBrowser ? `
-- Browser: to prove a web app works, start it with \`start_process\`, open http://localhost:<port> with \`browser\` and use it like a user (fill, click, read the result); each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.` : ''}
+- Browser: to prove a web app works, start it with \`start_process\`, open http://localhost:<port> with \`browser\` and use it like a user (fill, click, read the result); action \`watch\` shows how an animation moves; each step reports console errors and failed requests. Use it also for sites that need JavaScript or clicks.` : ''}
 - GitHub: for pull requests and CI use the \`gh\` CLI (\`gh pr create\`, \`gh pr checks\`, \`gh run view <id> --log-failed\`) if it is installed and signed in. If it is missing, tell the user how to install it and sign in. Never ask for, read or type a token.
 - Search only inside the project (${projectName}) with \`grep\`/\`glob\`. No full-drive or AppData searches and no personal browser history unless truly necessary: they need the user's approval. If the user asks about an app that is not in it, say which project is open and name the matching recent or sibling folder to switch to.`;
 

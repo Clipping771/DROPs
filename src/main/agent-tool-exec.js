@@ -15,6 +15,15 @@ const preview = require('./preview');
 const { recordVerification } = require('./agent-evidence');
 const { isPlanMode, isReviewMode, requiresSandbox, isCodeAutoMode, sandboxCheck } = require('./agent-modes');
 
+/** The problem a page showed, if it is this work's to fix: an error on someone else's site that was only looked at is not. */
+function pageProblem(res, run) {
+  if (!res || typeof res !== 'object' || !res.uiIssue) return null;
+  let host = '';
+  try { host = new URL(res.url).hostname; } catch { /* unknown: keep the problem */ }
+  const ours = !host || /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|\[::1\])$/.test(host);
+  return ours || run.edited ? res.uiIssue : null;
+}
+
 // Keep explicitly captioned screenshots available to the UI even after the model's image context is trimmed.
 function keepNamedScreenshot(input, meta, images, run) {
   const label = String(input?.label || '').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -286,7 +295,7 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
     session._devServerUrl = u.input.url;
   }
   if (u.input.action !== 'close') await session.emitFrame(session.data.projectDir, u.input.action);
-  const issue = typeof res === 'object' ? res.uiIssue : null;
+  const issue = pageProblem(res, run);
   if (issue) run.uiIssue = issue;
   // Only a click or Enter that worked clears it; re-opening a page proves nothing.
   else if (!isError && ['click', 'press'].includes(u.input.action)) run.uiIssue = null;
@@ -410,4 +419,4 @@ function runPreparedTool(session, call) {
   });
 }
 
-module.exports = { trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
+module.exports = { pageProblem, trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };

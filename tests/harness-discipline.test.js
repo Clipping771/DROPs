@@ -461,3 +461,12 @@ button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1d
     await browser.closeAll();
   }
 });
+
+test('an error on a site that was only looked at is not our unfinished work', () => {
+  const { pageProblem } = require('../src/main/agent-tool-exec');
+  const seen = (url, edited = false) => pageProblem({ uiIssue: 'console error on /', url }, { edited });
+  assert.equal(seen('https://example.com/page'), null);
+  for (const url of ['http://localhost:3000/', 'http://127.0.0.1:8080/x', 'http://shop.localhost/', 'http://[::1]:5173/', undefined]) assert.equal(seen(url), 'console error on /', String(url));
+  assert.equal(seen('https://my-shop.example.com/', true), 'console error on /', 'after a change it may be the deployed result');
+  assert.equal(pageProblem('text', {}), null);
+});
