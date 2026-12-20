@@ -320,12 +320,50 @@ async function shipReport(root, opts = {}) {
   return lines.join('\n');
 }
 
+/** Inspects a specific PR's CI checks, merge conflicts, and review comments for PR watching (A7). */
+async function inspectPrWatchState(root, prNumber, opts = {}) {
+  const runner = opts.execGh || ((args) => runCmd('gh', args, root));
+  const prArg = prNumber ? [String(prNumber)] : [];
+  const prView = await runner(['pr', 'view', ...prArg, '--json', 'number,url,state,mergeStateStatus,reviewDecision,comments,reviews']);
+  if (!prView.ok) return { hasPr: false, pr: null, failingChecks: [], pendingChecks: [], passedChecks: [], hasConflict: false, comments: [] };
+  let pr = null;
+  try { pr = JSON.parse(prView.stdout); } catch { pr = null; }
+  if (!pr) return { hasPr: false, pr: null, failingChecks: [], pendingChecks: [], passedChecks: [], hasConflict: false, comments: [] };
+
+  const checksRes = await runner(['pr', 'checks', ...prArg, '--json', 'name,state,bucket,link']);
+  let checks = [];
+  if (checksRes.ok) {
+    try { checks = JSON.parse(checksRes.stdout) || []; } catch { checks = []; }
+  }
+  const failingChecks = [], pendingChecks = [], passedChecks = [];
+  for (const c of checks) {
+    const bucket = String(c.bucket || c.state || '').toLowerCase();
+    if (bucket === 'fail' || bucket === 'cancel' || /fail|error|timed_out|action_required/.test(bucket)) failingChecks.push(c);
+    else if (bucket === 'pending' || /pending|queued|in_progress/.test(bucket)) pendingChecks.push(c);
+    else passedChecks.push(c);
+  }
+
+  const comments = [];
+  const authorOf = (x) => (typeof x?.author === 'string' ? x.author : (x?.author?.login || ''));
+  for (const c of pr.comments || []) {
+    if (c?.body) comments.push({ id: c.id || `c:${comments.length}`, author: authorOf(c), body: c.body });
+  }
+  for (const r of pr.reviews || []) {
+    if (r?.body && /CHANGES_REQUESTED|COMMENTED/i.test(String(r.state || ''))) {
+      comments.push({ id: r.id || `r:${comments.length}`, author: authorOf(r), body: r.body });
+    }
+  }
+  const hasConflict = pr.mergeStateStatus === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY';
+  return { hasPr: true, pr, failingChecks, pendingChecks, passedChecks, hasConflict, comments };
+}
+
 module.exports = {
   DEFAULT_POLICY,
   loadPolicy,
   hasConflictMarkers,
   inspectGitState,
   inspectPrAndCi,
+  inspectPrWatchState,
   evaluateShipReadiness,
   shipReport,
 };

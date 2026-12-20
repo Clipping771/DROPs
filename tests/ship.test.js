@@ -150,3 +150,65 @@ test('git one-click PR helpers slugify branches, detect default branch, redact d
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('pr-watch (A7): off by default, wakes on failing checks, review comments, and conflicts up to maxTries, then stops on close', async () => {
+  const prWatch = require('../src/main/pr-watch');
+  const root = 'C:\\fake\\proj';
+  assert.deepEqual(prWatch.listWatches(root), [], 'watching must be off by default');
+
+  let state = {
+    state: 'OPEN',
+    mergeStateStatus: 'CLEAN',
+    checks: [{ name: 'test (ubuntu)', state: 'SUCCESS', bucket: 'pass' }],
+    comments: [],
+  };
+  const woken = [];
+  const execGh = async (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') {
+      return { ok: true, code: 0, stdout: JSON.stringify({ number: 77, url: 'https://github.com/o/r/pull/77', state: state.state, mergeStateStatus: state.mergeStateStatus, comments: state.comments, reviews: [] }), stderr: '' };
+    }
+    if (args[0] === 'pr' && args[1] === 'checks') {
+      return { ok: true, code: 0, stdout: JSON.stringify(state.checks), stderr: '' };
+    }
+    return { ok: false, code: 1, stdout: '', stderr: '' };
+  };
+
+  prWatch.startWatch({ root, prNumber: 77, maxTries: 2, intervalMs: 0, execGh, onWake: (w) => woken.push(w) });
+  assert.equal(prWatch.listWatches(root).length, 1);
+
+  // Clean -> no wake
+  assert.equal((await prWatch.pollOnce(root, 77)).status, 'clean');
+  assert.equal(woken.length, 0);
+
+  // Try 1: failing check wakes up
+  state.checks = [{ name: 'test (ubuntu)', state: 'FAILURE', bucket: 'fail' }];
+  const r1 = await prWatch.pollOnce(root, 77);
+  assert.equal(r1.status, 'woke');
+  assert.equal(r1.tries, 1);
+  assert.match(woken[0].prompt, /Failing CI checks: test \(ubuntu\)/);
+
+  // Same unchanged failure does not burn another try
+  assert.equal((await prWatch.pollOnce(root, 77)).status, 'unchanged');
+  assert.equal(woken.length, 1);
+
+  // Try 2: new review comment + conflict wakes up
+  state.comments = [{ id: 'c1', author: 'alice', body: 'Fix null check' }];
+  state.mergeStateStatus = 'CONFLICTING';
+  const r2 = await prWatch.pollOnce(root, 77);
+  assert.equal(r2.status, 'woke');
+  assert.equal(r2.tries, 2);
+  assert.match(woken[1].prompt, /Merge conflict detected/);
+  assert.match(woken[1].prompt, /alice: Fix null check/);
+
+  // Try 3 exceeds maxTries (2) -> stops automatically
+  state.comments.push({ id: 'c2', author: 'bob', body: 'Another note' });
+  const r3 = await prWatch.pollOnce(root, 77);
+  assert.equal(r3.status, 'limit_reached');
+  assert.deepEqual(prWatch.listWatches(root), []);
+
+  // Stops cleanly when PR is merged/closed
+  prWatch.startWatch({ root, prNumber: 77, maxTries: 3, intervalMs: 0, execGh });
+  state.state = 'MERGED';
+  assert.equal((await prWatch.pollOnce(root, 77)).status, 'closed');
+  assert.deepEqual(prWatch.listWatches(root), []);
+});
