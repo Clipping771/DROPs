@@ -2160,14 +2160,29 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.ok(boxes.every((box) => box && box.x === boxes[0].x && box.width === boxes[0].width));
   assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
   assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
-  assert.equal(await win.locator('.perm-summary').count(), 1);
+  assert.deepEqual(await win.locator('.opts-panel .perm-option:not(.on) .perm-summary').allTextContents(),
+    ['Runs in Docker, asks you first', 'Runs safe Docker checks, blocks risky', 'Edits and runs, asks only for desktop'], 'every mode says what it does, not only the chosen one');
   assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run routine commands automatically. Desktop access asks first.');
 
   // The description stays available on the effort option without taking up a second heading.
   await win.click('.opts-panel [data-effort="medium"]');
-  assert.equal(await win.getByRole('radio', { name: 'Medium', exact: true }).getAttribute('title'), 'Balanced speed and depth');
+  assert.equal(await win.getByRole('radio', { name: 'Medium', exact: true }).getAttribute('title'), 'Medium: Balanced speed and depth');
   assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
   assert.equal(await win.locator('.effort-current').textContent(), 'Medium');
+  // The line joins the first and the last dot, with no gap at either end.
+  const gaps = await win.evaluate(() => {
+    const steps = document.querySelector('.opts-panel .effort-steps');
+    const line = getComputedStyle(steps, '::before');
+    const at = steps.getBoundingClientRect();
+    const dots = [...steps.querySelectorAll('.effort-dot')].map((d) => { const r = d.getBoundingClientRect(); return r.x + r.width / 2; });
+    return [at.x + parseFloat(line.left) - dots[0], at.right - parseFloat(line.right) - dots.at(-1)];
+  });
+  assert.ok(gaps.every((g) => Math.abs(g) < 1), `the effort line reaches both end dots: ${gaps}`);
+  for (const theme of process.env.DROPS_PICTURE_DIR ? ['dark', 'light'] : []) {
+    const was = await win.evaluate((t) => { const old = document.documentElement.dataset.theme; document.documentElement.dataset.theme = t; return old; }, theme);
+    await win.locator('.opts-panel').screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, `permission-menu-${theme}.png`) });
+    await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, was);
+  }
 
   assert.equal(await win.getAttribute('.opts-panel [data-mode="plan"]', 'aria-checked'), 'true');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
@@ -2178,7 +2193,7 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.equal(await win.evaluate(() => currentOpts().mode), 'plan');
   await win.locator(trigger).press('Enter');
   assert.equal(await win.locator('.opts-panel [data-mode="plan"]').evaluate((el) => el === document.activeElement), true);
-  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'Inspect files and plan.');
+  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'Looks and plans, changes nothing');
   await win.keyboard.press('Escape');
   assert.equal(await win.locator(trigger).evaluate((el) => el === document.activeElement), true);
   await win.evaluate(() => { setMode('ask'); persistOpts(); });
