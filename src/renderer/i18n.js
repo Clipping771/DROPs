@@ -29,6 +29,22 @@ const UI_STRINGS = {
     modeAsk: 'Ask',
     modeAutoEdit: 'Auto-edit',
     modeYolo: 'Full auto',
+    settingsTitle: 'Settings',
+    searchSettings: 'Search settings…',
+    saveChanges: 'Save changes',
+    cancel: 'Cancel',
+    noSettingsMatch: 'No settings match your search.',
+    openProject: 'Open project folder',
+    setNav_general: 'General',
+    setNav_providers: 'API keys & providers',
+    setNav_models: 'Models & cost',
+    setNav_agent: 'Agent',
+    setNav_tools: 'Tools & MCP',
+    setNav_safety: 'Safety & sandbox',
+    setNav_appearance: 'Appearance',
+    setNav_shortcuts: 'Keyboard shortcuts',
+    setNav_privacy: 'Privacy & data',
+    setNav_about: 'About',
   },
   bn: {
     sessions: 'সেশনসমূহ',
@@ -57,6 +73,22 @@ const UI_STRINGS = {
     modeAsk: 'জিজ্ঞাসা',
     modeAutoEdit: 'অটো-এডিট',
     modeYolo: 'ফুল অটো',
+    settingsTitle: 'সেটিংস',
+    searchSettings: 'সেটিংস খুঁজুন…',
+    saveChanges: 'পরিবর্তন সংরক্ষণ করুন',
+    cancel: 'বাতিল',
+    noSettingsMatch: 'কোনো সেটিংস পাওয়া যায়নি।',
+    openProject: 'প্রজেক্ট ফোল্ডার খুলুন',
+    setNav_general: 'সাধারণ',
+    setNav_providers: 'API কী ও প্রোভাইডার',
+    setNav_models: 'মডেল ও খরচ',
+    setNav_agent: 'এজেন্ট',
+    setNav_tools: 'টুলস ও MCP',
+    setNav_safety: 'নিরাপত্তা ও স্যান্ডবক্স',
+    setNav_appearance: 'চেহারা ও থিম',
+    setNav_shortcuts: 'কীবোর্ড শর্টকাট',
+    setNav_privacy: 'গোপনীয়তা ও ডেটা',
+    setNav_about: 'সম্পর্কে',
   },
 };
 
@@ -137,6 +169,35 @@ function applyI18n(lang) {
   setText('#modeSeg button[data-mode="ask"]', dict.modeAsk);
   setText('#modeSeg button[data-mode="auto-edit"]', dict.modeAutoEdit);
   setText('#modeSeg button[data-mode="yolo"]', dict.modeYolo);
+  setText('#menuSettingsBtn span:last-child', dict.settingsTitle);
+  setAttr('#sideOpenProjBtn', 'title', dict.openProject);
+  setAttr('#sideOpenProjBtn', 'aria-label', dict.openProject);
+  const setModal = document.querySelector('.settings-page');
+  if (setModal) {
+    const h1 = setModal.querySelector('.set-nav h1');
+    if (h1 && dict.settingsTitle) {
+      const ico = h1.querySelector('svg');
+      h1.textContent = dict.settingsTitle;
+      if (ico) h1.prepend(ico);
+    }
+    setAttr('.settings-page #setSearch', 'placeholder', dict.searchSettings);
+    setText('.settings-page #setEmpty', dict.noSettingsMatch);
+    setText('.settings-page .set-foot [data-close]', dict.cancel);
+    setText('.settings-page #saveSettings', dict.saveChanges);
+    setModal.querySelectorAll('.set-nav .nav[data-nav]').forEach((btn) => {
+      const k = btn.getAttribute('data-nav');
+      const label = k && dict[`setNav_${k}`];
+      if (!label) return;
+      const ico = btn.querySelector('svg');
+      btn.textContent = label;
+      if (ico) btn.prepend(ico);
+    });
+    setModal.querySelectorAll('.set-sec[data-sp] h2').forEach((h2) => {
+      const k = h2.closest('.set-sec')?.getAttribute('data-sp');
+      const label = k && dict[`setNav_${k}`];
+      if (label) h2.textContent = label;
+    });
+  }
 }
 
 window.UI_STRINGS = UI_STRINGS;

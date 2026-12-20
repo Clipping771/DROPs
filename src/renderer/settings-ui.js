@@ -234,6 +234,7 @@ window.SettingsUI = (() => {
       </div>
       </div>`;
     document.body.appendChild(o);
+    window.applyI18n?.(s.uiLanguage || 'en');
     const release = trapFocus(o);
     labelControls(o);
     const scroller = $('.set-scroll', m);
@@ -379,7 +380,8 @@ window.SettingsUI = (() => {
       profiles.prepend(saved);
     }
     val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
-    val('#setUiLang', s.uiLanguage || 'en'); val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
+    val('#setUiLang', s.uiLanguage || 'en');
+    $('#setUiLang', m).onchange = () => { markDirty(); window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
     const timeoutField = $('#setProviderTimeouts', m);
     timeoutField.placeholder = '{"models":{"custom:muse-glimmer":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
