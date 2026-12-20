@@ -82,6 +82,14 @@ function rememberAllowPrefix(session, cmd) {
   } catch { /* best effort */ }
 }
 
+function canAskInteractiveUser(session, call) {
+  if (!session || session.data?.scheduleId || session.data?.isBackground) return false;
+  if (session.deps?.noChat) return false;
+  if (typeof session.deps?.send !== 'function') return false;
+  if (call?.run?.isSubagent || String(call?.u?.id || '').includes('~')) return false;
+  return true;
+}
+
 /** Asks the user; returns a denial result, or null when approved. */
 async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cmd, exactKey }) {
   meta.status = 'waiting';
@@ -112,6 +120,15 @@ async function authorize(session, call, prep) {
   }
   const cmd = u.input.command || '';
   const risk = assessRisk(session, u, prep, cmd);
+  if (prep.isDownload) {
+    if (isPlanMode(mode) || isReviewMode(mode)) {
+      return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] Saving downloaded files is not allowed in read-only mode.`);
+    }
+    if (!canAskInteractiveUser(session, call)) {
+      return fail('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
+    }
+    return null;
+  }
   if (isReviewMode(mode) && !isFetch) {
     if (prep.kind === 'edit') return fail('[review mode] Blocked ' + u.name + ' — review mode is read-only.');
     if (prep.kind !== 'shell' || risk.dangerous || !tools.isSafeCommand(cmd) || /^\s*git\s+(?:diff|show|log)\b/i.test(cmd)) {
@@ -344,7 +361,35 @@ async function execute(session, call, prep) {
   const generation = run.cross?.gen;
   const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
-  const res = await prep.run((chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }));
+  const onNeedApproval = prep.isDownload
+    ? async ({ fileName, destRel, sizeText, origin }) => {
+        if (!canAskInteractiveUser(session, call)) {
+          throw new Error('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.');
+        }
+        const dlPrep = {
+          ...prep,
+          askEveryTime: true,
+          noAlways: true,
+          summary: `Save ${fileName} (${sizeText}) from ${origin} to ${destRel}`,
+          reason: `Saves ${fileName} (${sizeText}) into the project at ${destRel}.`,
+          permKey: `browser-download:${origin}`,
+        };
+        meta.status = 'waiting';
+        const r = await session.askPermission(u, dlPrep, false, dlPrep.reason);
+        if (r.decision === 'deny') {
+          meta.status = 'denied';
+          const msg = `The user denied saving this download.${r.feedback ? ` Their instructions: ${r.feedback}` : ' Do not retry it; adjust your approach or ask.'}`;
+          throw Object.assign(new Error(msg), { denied: true });
+        }
+        meta.status = 'running';
+        session.emit('tool-running', { id: u.id });
+        return true;
+      }
+    : undefined;
+  const res = await prep.run(
+    (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
+    onNeedApproval ? { onNeedApproval } : undefined,
+  );
   const toolElapsedMs = Date.now() - toolStartedAt;
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
@@ -420,7 +465,15 @@ function runPreparedTool(session, call) {
       const refused = await authorize(session, call, prep);
       if (refused) return refused;
     }
-    try { return await execute(session, call, prep); } catch (e) { return fail(e?.message || String(e)); }
+    try { return await execute(session, call, prep); } catch (e) {
+      if (e?.denied) {
+        meta.status = 'denied';
+        meta.output = e.message;
+        session.emit('tool-end', { id: u.id, ok: false, denied: true, output: e.message });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: e.message };
+      }
+      return fail(e?.message || String(e));
+    }
   });
 }
 

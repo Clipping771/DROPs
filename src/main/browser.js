@@ -308,7 +308,7 @@ class BrowserSession {
       this.context = null;
     }
     if (!this.context) {
-      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
+      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme, acceptDownloads: true };
       const saved = await logins.read(this.key);
       this.loginSites = saved.sites;
       // Saved sign-ins that the browser refuses must not stop it from opening.
@@ -927,12 +927,12 @@ async function watch(s, page, { target, seconds, signal }) {
  * Runs one browser action. `mapUrl` rewrites addresses (e.g. localhost:3000 inside the Docker sandbox
  * to the port published on this machine). Returns text, plus an image for screenshots.
  */
-async function act(key, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function act(key, input, { mapUrl = (u) => u, signal = undefined, onDownload = null } = {}) {
   if (!pwLoad()) throw new Error('The browser is not available (playwright-core is not installed).');
   const s = sessionFor(key);
-  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal }); } finally { s.saveLoginsSoon(); } });
+  return s.withLock(async () => { try { return await actInner(s, input, { mapUrl, signal, onDownload }); } finally { s.saveLoginsSoon(); } });
 }
-async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}) {
+async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, onDownload = null } = {}) {
   signal?.throwIfAborted();
   const action = input.action;
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
@@ -1054,6 +1054,64 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'download': {
+        if (s.app) throw new Error('download works on web pages only.');
+        if (!input.target && !input.url) throw new Error('download needs target or url.');
+        if (typeof onDownload !== 'function') throw new Error('download requires a save handler.');
+        let el = null;
+        let dlUrl = '';
+        if (input.target) {
+          el = await locate(page, input.target, 'click');
+          await aimLocator(el, 'Download');
+        } else {
+          const raw = String(input.url || '').trim();
+          const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+          let u;
+          try { u = new URL(url); } catch { throw new Error(`Invalid URL: ${raw}`); }
+          if (!/^https?:$/.test(u.protocol)) throw new Error('Only http:// and https:// URLs are allowed.');
+          if (!(await hostAllowed(u.hostname))) throw new Error(`${u.hostname} is on a private network.`);
+          dlUrl = mapUrl(u.href);
+        }
+        s.inflight.clear();
+        const dlPromise = page.waitForEvent('download', { timeout: 15000 });
+        let download;
+        try {
+          if (el) {
+            await el.click();
+          } else {
+            await page.evaluate((u) => {
+              const a = document.createElement('a');
+              a.href = u;
+              a.download = '';
+              a.style.display = 'none';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            }, dlUrl);
+          }
+          download = await dlPromise;
+        } catch (e) {
+          dlPromise.catch(() => {});
+          throw new Error(`No download started (${String(e?.message || e).split('\n')[0]}).`);
+        }
+        try {
+          const failure = await download.failure().catch(() => null);
+          if (failure) throw new Error(`Download failed: ${failure}`);
+          const tempPath = await download.path();
+          if (!tempPath) throw new Error('Download did not produce a local file.');
+          const stat = await fs.promises.stat(tempPath);
+          const saved = await onDownload({
+            tempPath,
+            suggestedFilename: download.suggestedFilename() || 'download',
+            url: download.url(),
+            size: stat.size,
+          });
+          const view = await snapshot(page, s, { full: !!input.full });
+          return { ...view, text: `Saved ${saved.destRel} (${saved.sizeText}) from ${saved.url}.\n\n${view.text}` };
+        } finally {
+          await download.delete().catch(() => {});
+        }
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.

@@ -1919,6 +1919,7 @@ class AgentSession {
       }))
       : null;
     const run = {
+      isSubagent: true,
       edited: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0, allowedFiles,
       editedFiles: leadRun.editedFiles, diagErrors: leadRun.diagErrors, cross: leadRun.cross, guard: new guards.LoopGuard(3), verify: leadRun.verify, escalate: null,
     };
@@ -2112,7 +2113,7 @@ class AgentSession {
   askPermission(u, prep, dangerous, reason) {
     const signal = this.abort?.signal;
     if (signal?.aborted) return Promise.resolve({ decision: 'deny', feedback: 'Cancelled.' });
-    if (this.data.mode === 'yolo') return Promise.resolve({ decision: 'deny', feedback: FULL_AUTO_SKIP });
+    if (this.data.mode === 'yolo' && !prep?.askEveryTime) return Promise.resolve({ decision: 'deny', feedback: FULL_AUTO_SKIP });
     return new Promise((resolve) => {
       const reqId = `${u.id}:perm`;
       // A scheduled run often happens with nobody at the computer: a question nobody answers is declined

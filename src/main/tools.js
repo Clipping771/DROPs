@@ -252,12 +252,13 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); download {target | url, path?}; close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'close'] },
+        action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'download', 'close'] },
         url: { type: 'string' }, target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
+        path: { type: 'string', description: 'For download: relative save path inside the project.' },
         seconds: { type: 'number' }, full: { type: 'boolean' }, width: { type: 'integer' }, height: { type: 'integer' },
         label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
         comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
@@ -1465,6 +1466,65 @@ async function prepare(ctx, name, input) {
     case 'browser': {
       const browser = require('./browser');
       if (!browser.available()) throw new Error('The browser tool is not available on this machine (playwright-core is missing).');
+      if (input.action === 'download') {
+        if (!input.target && !input.url) throw new Error('download needs target or url.');
+        const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+        const formatSize = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+        const resolveDownloadDest = (rawRel) => {
+          const clean = String(rawRel || '').replace(/[<>:"|?*\x00-\x1f]/g, '_').trim();
+          if (!clean || clean === '.' || clean === '..') throw new Error('Invalid download filename.');
+          const abs = resolveInRoot(root, clean);
+          const rel = relOf(root, abs);
+          if (/(^|[\\/])\.git([\\/]|$)/i.test(rel) || isSensitiveFile(rel)) {
+            throw new Error(`Refused to save download to protected path: ${rel}`);
+          }
+          return { abs, rel };
+        };
+        if (input.path) resolveDownloadDest(input.path);
+        const host = browserHosts.get(root) || 'page';
+        return {
+          kind: 'fetch',
+          isDownload: true,
+          askEveryTime: true,
+          noAlways: true,
+          summary: `Download from ${input.url || input.target || host}`.slice(0, 120),
+          permKey: 'browser-download:' + host,
+          run: async (_onChunk, extraOpts) => {
+            const sandbox = ctx.procs?.sandbox;
+            const r = await browser.act(root, input, {
+              mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u),
+              signal: ctx.signal,
+              onDownload: async ({ tempPath, suggestedFilename, url, size }) => {
+                if (size > MAX_DOWNLOAD_BYTES) {
+                  throw new Error(`Download exceeds the 25 MB limit (${formatSize(size)}).`);
+                }
+                const safeSuggested = path.basename(String(suggestedFilename || 'download')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'download';
+                const dest = resolveDownloadDest(input.path || safeSuggested);
+                const sizeText = formatSize(size);
+                let origin = host;
+                try { origin = new URL(url).origin; } catch { /* keep host */ }
+                if (typeof extraOpts?.onNeedApproval !== 'function') {
+                  throw new Error(`Saving downloaded file ${path.basename(dest.rel)} (${sizeText}) requires user approval.`);
+                }
+                const approved = await extraOpts.onNeedApproval({
+                  fileName: path.basename(dest.rel),
+                  destRel: dest.rel,
+                  size,
+                  sizeText,
+                  url,
+                  origin,
+                });
+                if (!approved) throw new Error('Download was not approved.');
+                const finalDest = resolveDownloadDest(dest.rel);
+                await fsp.mkdir(path.dirname(finalDest.abs), { recursive: true });
+                await fsp.copyFile(tempPath, finalDest.abs);
+                return { destRel: finalDest.rel, size, sizeText, url };
+              },
+            });
+            return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url };
+          },
+        };
+      }
       // Approval per site, like fetch_url (the yolo/headless mode skips it).
       let host = browserHosts.get(root) || 'page';
       if (input.action === 'open') {
