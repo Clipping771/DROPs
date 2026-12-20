@@ -238,9 +238,20 @@ async function start(graphics) {
 
 const MAX_POPUPS = 8;
 const MAX_TABS = 12;
+function androidPhoneProfile(browser) {
+  const rawVer = (typeof browser?.version === 'function' ? browser.version() : '') || '131.0.0.0';
+  const fullVersion = String(rawVer).match(/\d+(?:\.\d+){0,3}/)?.[0] || '131.0.0.0';
+  const major = fullVersion.split('.')[0] || '131';
+  return {
+    userAgent: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${fullVersion} Mobile Safari/537.36`,
+    platform: 'Linux armv8l',
+    major,
+    fullVersion,
+  };
+}
 
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupPages = new WeakSet(); this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupPages = new WeakSet(); this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.deviceNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
 
   pageState(page) {
     if (!page) return null;
@@ -278,6 +289,13 @@ class BrowserSession {
     return notes;
   }
 
+  takeDeviceNotes() {
+    if (!this.deviceNotes.length) return [];
+    const notes = this.deviceNotes;
+    this.deviceNotes = [];
+    return notes;
+  }
+
   /** Serializes AI `act()` and user `interact()` on the same Playwright page so they never race. */
   withLock(fn) {
     const run = this._lock.then(fn, fn);
@@ -285,7 +303,7 @@ class BrowserSession {
     return run;
   }
 
-  async ensure(viewport) {
+  async ensure(viewport, { device = null, skipRestoreUrl = false } = {}) {
     this.touch();
     if (this.app) {
       if (this.page && !this.page.isClosed()) {
@@ -299,6 +317,22 @@ class BrowserSession {
       if (viewport) await this.page.setViewportSize(viewport).catch(() => {});
       return this.page;
     }
+    const wantMobile = device === 'phone' ? true : device === 'desktop' ? false : !!this.isMobile;
+    let carriedState = null;
+    let savedTabs = [];
+    if (this.context && device && !!this.isMobile !== wantMobile) {
+      savedTabs = this.pages
+        .filter((p) => !p.isClosed())
+        .map((p) => ({ url: p.url(), isActive: p === this.page, isPopup: this.popupPages.has(p) }));
+      carriedState = await this.context.storageState().catch(() => null);
+      this.deviceNotes.push(`Switched to ${wantMobile ? 'phone' : 'desktop'} view (reloaded page; sessionStorage was reset).`);
+      await this.stopStream().catch(() => {});
+      await this.context.close().catch(() => {});
+      this.context = null;
+      this.page = null;
+      this.pages = [];
+    }
+    this.isMobile = wantMobile;
     this.reconcileActivePage();
     if (this.page && !this.page.isClosed()) {
       if (viewport) await this.page.setViewportSize(viewport);
@@ -309,13 +343,75 @@ class BrowserSession {
       this.context = null;
     }
     if (!this.context) {
-      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme, acceptDownloads: true };
-      const saved = await logins.read(this.key);
+      const phone = wantMobile ? androidPhoneProfile(this.browser) : null;
+      const options = wantMobile
+        ? { viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: phone.userAgent, colorScheme, acceptDownloads: true }
+        : { viewport: viewport || { width: 1280, height: 840 }, colorScheme, acceptDownloads: true };
+      const saved = carriedState ? { state: carriedState, sites: this.loginSites || [] } : await logins.read(this.key);
       this.loginSites = saved.sites;
       // Saved sign-ins that the browser refuses must not stop it from opening.
       this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
         .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
+      if (phone) {
+        await this.context.addInitScript(({ platform, major, fullVersion }) => {
+          try {
+            Object.defineProperty(Navigator.prototype, 'platform', { get: () => platform, configurable: true });
+            const brands = [
+              { brand: 'Chromium', version: major },
+              { brand: 'Google Chrome', version: major },
+              { brand: 'Not;A=Brand', version: '99' },
+            ];
+            const fullVersionList = [
+              { brand: 'Chromium', version: fullVersion },
+              { brand: 'Google Chrome', version: fullVersion },
+              { brand: 'Not;A=Brand', version: '99.0.0.0' },
+            ];
+            const uad = {
+              brands,
+              mobile: true,
+              platform: 'Android',
+              getHighEntropyValues: async () => ({
+                architecture: '',
+                bitness: '',
+                brands,
+                fullVersionList,
+                mobile: true,
+                model: 'Pixel 8',
+                platform: 'Android',
+                platformVersion: '14.0.0',
+                uaFullVersion: fullVersion,
+                wow64: false,
+              }),
+              toJSON: () => ({ brands, mobile: true, platform: 'Android' }),
+            };
+            Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => uad, configurable: true });
+          } catch {}
+        }, phone);
+      }
       await this.context.route('**/*', (route) => guardRequest(route, this));
+    }
+    if (savedTabs.length) {
+      let activeReopened = null;
+      for (const tab of savedTabs) {
+        const np = await this.context.newPage();
+        this.pages.push(np);
+        if (tab.isPopup) this.popupPages.add(np);
+        this.attach(np);
+        const shouldSkip = skipRestoreUrl && tab.isActive;
+        if (!shouldSkip && /^https?:\/\//i.test(tab.url)) {
+          try {
+            await this.gotoExplicit(np, tab.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+          } catch {
+            this.deviceNotes.push(`Could not reopen ${tab.url} after switching to ${wantMobile ? 'phone' : 'desktop'} view.`);
+          }
+        } else if (!shouldSkip && tab.url && tab.url !== 'about:blank') {
+          this.deviceNotes.push(`Closed tab ${tab.url} when switching to ${wantMobile ? 'phone' : 'desktop'} view.`);
+        }
+        if (tab.isActive) activeReopened = np;
+      }
+      this.page = activeReopened || this.pages[0] || null;
+      if (this.page && !this.page.isClosed()) await this.page.bringToFront().catch(() => {});
+      return this.page;
     }
     this.page = await this.context.newPage();
     this.pages = [this.page];
@@ -577,7 +673,7 @@ class BrowserSession {
       this._frameListener = null;
     }
     const b = this.browser, app = this.app, tmp = this.appTmp;
-    this.browser = null; this.context = null; this.page = null; this.pages = []; this.hadPublicPage = false; this.popupNotes = []; this.app = null; this.appTmp = null;
+    this.browser = null; this.context = null; this.page = null; this.pages = []; this.hadPublicPage = false; this.popupNotes = []; this.deviceNotes = []; this.app = null; this.appTmp = null;
     sessions.delete(this.key);
     try { require('./tools').clearBrowserHost?.(this.key); } catch { /* ignore */ }
     await b?.close().catch(() => {});
@@ -1266,7 +1362,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     return { url: s.page?.url() || '', text: items.length ? `Open tabs (${items.length}):\n${lines.join('\n')}` : 'No open tabs.' };
   }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
-  let page = await s.ensure(viewport);
+  const device = input.device === 'phone' || input.device === 'desktop' ? input.device : null;
+  let page = await s.ensure(viewport, { device, skipRestoreUrl: action === 'open' });
   const settle = async (target = page) => {
     if (!target || target.isClosed()) return;
     await target.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
@@ -1330,7 +1427,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         await settle();
         break;
       }
-      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); if (s.isMobile) await el.tap(); else await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
       case 'hover': {
         if (!input.target) throw new Error('hover needs a target.');
         const before = await fingerprint(page);
@@ -1749,6 +1846,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   const view = await snapshot(activePage, s, { full: !!input.full });
   const popupNotes = s.takePopupNotes();
   const popupLine = popupNotes.length ? `${popupNotes.join(' ')} Current page: ${view.url}${s.isPopupActive() ? ' (pop-up)' : ''}.` : '';
+  const deviceNotes = s.takeDeviceNotes();
+  const deviceLine = deviceNotes.length ? deviceNotes.join(' ') : '';
   const { text } = view;
   // Problems a user would hit, for the agent's UI check: errors since this step, or a click/Enter that
   // changed nothing at all (a submit that did not submit, a link that did not go anywhere).
@@ -1760,6 +1859,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     : errors.length ? `${errors[0].split(':')[0]} on ${new URL(activePage.url()).pathname}: ${errors[0].slice(0, 160)}`
     : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(activePage.url()).pathname}` : null;
   const extra = [
+    deviceLine,
     popupLine,
     unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.' : '',
   ].filter(Boolean).join('\n');
