@@ -29,22 +29,6 @@ const UI_STRINGS = {
     modeAsk: 'Ask',
     modeAutoEdit: 'Auto-edit',
     modeYolo: 'Full auto',
-    settingsTitle: 'Settings',
-    searchSettings: 'Search settings…',
-    saveChanges: 'Save changes',
-    cancel: 'Cancel',
-    noSettingsMatch: 'No settings match your search.',
-    openProject: 'Open project folder',
-    setNav_general: 'General',
-    setNav_providers: 'API keys & providers',
-    setNav_models: 'Models & cost',
-    setNav_agent: 'Agent',
-    setNav_tools: 'Tools & MCP',
-    setNav_safety: 'Safety & sandbox',
-    setNav_appearance: 'Appearance',
-    setNav_shortcuts: 'Keyboard shortcuts',
-    setNav_privacy: 'Privacy & data',
-    setNav_about: 'About',
   },
   bn: {
     sessions: 'সেশনসমূহ',
@@ -73,6 +57,29 @@ const UI_STRINGS = {
     modeAsk: 'জিজ্ঞাসা',
     modeAutoEdit: 'অটো-এডিট',
     modeYolo: 'ফুল অটো',
+  },
+};
+
+const SETTINGS_I18N = {
+  en: {
+    settingsTitle: 'Settings',
+    searchSettings: 'Search settings…',
+    saveChanges: 'Save changes',
+    cancel: 'Cancel',
+    noSettingsMatch: 'No settings match your search.',
+    openProject: 'Open project folder',
+    setNav_general: 'General',
+    setNav_providers: 'API keys & providers',
+    setNav_models: 'Models & cost',
+    setNav_agent: 'Agent',
+    setNav_tools: 'Tools & MCP',
+    setNav_safety: 'Safety & sandbox',
+    setNav_appearance: 'Appearance',
+    setNav_shortcuts: 'Keyboard shortcuts',
+    setNav_privacy: 'Privacy & data',
+    setNav_about: 'About',
+  },
+  bn: {
     settingsTitle: 'সেটিংস',
     searchSettings: 'সেটিংস খুঁজুন…',
     saveChanges: 'পরিবর্তন সংরক্ষণ করুন',
@@ -169,24 +176,25 @@ function applyI18n(lang) {
   setText('#modeSeg button[data-mode="ask"]', dict.modeAsk);
   setText('#modeSeg button[data-mode="auto-edit"]', dict.modeAutoEdit);
   setText('#modeSeg button[data-mode="yolo"]', dict.modeYolo);
-  setText('#menuSettingsBtn span:last-child', dict.settingsTitle);
-  setAttr('#sideOpenProjBtn', 'title', dict.openProject);
-  setAttr('#sideOpenProjBtn', 'aria-label', dict.openProject);
+  const sDict = SETTINGS_I18N[lang] || SETTINGS_I18N.en;
+  setText('#menuSettingsBtn span:last-child', sDict.settingsTitle);
+  setAttr('#sideOpenProjBtn', 'title', sDict.openProject);
+  setAttr('#sideOpenProjBtn', 'aria-label', sDict.openProject);
   const setModal = document.querySelector('.settings-page');
   if (setModal) {
     const h1 = setModal.querySelector('.set-nav h1');
-    if (h1 && dict.settingsTitle) {
+    if (h1 && sDict.settingsTitle) {
       const ico = h1.querySelector('svg');
-      h1.textContent = dict.settingsTitle;
+      h1.textContent = sDict.settingsTitle;
       if (ico) h1.prepend(ico);
     }
-    setAttr('.settings-page #setSearch', 'placeholder', dict.searchSettings);
-    setText('.settings-page #setEmpty', dict.noSettingsMatch);
-    setText('.settings-page .set-foot [data-close]', dict.cancel);
-    setText('.settings-page #saveSettings', dict.saveChanges);
+    setAttr('.settings-page #setSearch', 'placeholder', sDict.searchSettings);
+    setText('.settings-page #setEmpty', sDict.noSettingsMatch);
+    setText('.settings-page .set-foot [data-close]', sDict.cancel);
+    setText('.settings-page #saveSettings', sDict.saveChanges);
     setModal.querySelectorAll('.set-nav .nav[data-nav]').forEach((btn) => {
       const k = btn.getAttribute('data-nav');
-      const label = k && dict[`setNav_${k}`];
+      const label = k && sDict[`setNav_${k}`];
       if (!label) return;
       const ico = btn.querySelector('svg');
       btn.textContent = label;
@@ -194,7 +202,7 @@ function applyI18n(lang) {
     });
     setModal.querySelectorAll('.set-sec[data-sp] h2').forEach((h2) => {
       const k = h2.closest('.set-sec')?.getAttribute('data-sp');
-      const label = k && dict[`setNav_${k}`];
+      const label = k && sDict[`setNav_${k}`];
       if (label) h2.textContent = label;
     });
   }
