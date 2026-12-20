@@ -969,31 +969,35 @@ async function inspectElementHandleMeta(page, handle) {
     } else if ((tag === 'button' || tag === 'input') && node.hasAttribute?.('formaction')) {
       formActions.push(node.getAttribute('formaction') || '');
     }
-    return { isFileInput: tag === 'input' && type === 'file', rawAction, formActions };
+    return { isFileInput: tag === 'input' && type === 'file', rawAction, formActions, baseURI: node.baseURI || '' };
   });
   const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
   const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
   const topOrigin = originOf(topUrl);
   const frameOrigin = originOf(frameUrl);
-  let formUrl = '';
-  if (info.rawAction) {
-    try { formUrl = new URL(info.rawAction, frameUrl).href; } catch { formUrl = ''; }
-  }
-  const formOrigin = formUrl ? originOf(formUrl) : frameOrigin;
-  const formActionOriginList = [];
-  for (const rawFa of info.formActions || []) {
-    if (!rawFa) continue;
-    try {
-      const faUrl = new URL(rawFa, frameUrl).href;
-      formActionOriginList.push({ url: faUrl, origin: originOf(faUrl) || faUrl, host: hostOf(faUrl) });
-    } catch { /* ignore invalid formaction */ }
-  }
+  const baseHref = info.baseURI || frameUrl;
   const outsideOrigins = [];
   const addOutside = (host, label) => {
     if (!host || !isLoopbackHost(host)) {
       if (label && !outsideOrigins.includes(label)) outsideOrigins.push(label);
     }
   };
+  let formUrl = '';
+  let formBad = false;
+  if (info.rawAction) {
+    try { formUrl = new URL(info.rawAction, baseHref).href; } catch { formBad = true; addOutside('', info.rawAction); }
+  }
+  const formOrigin = formBad ? info.rawAction : (formUrl ? originOf(formUrl) : frameOrigin);
+  const formActionOriginList = [];
+  for (const rawFa of info.formActions || []) {
+    if (!rawFa) continue;
+    try {
+      const faUrl = new URL(rawFa, baseHref).href;
+      formActionOriginList.push({ url: faUrl, origin: originOf(faUrl) || faUrl, host: hostOf(faUrl) });
+    } catch {
+      formActionOriginList.push({ url: rawFa, origin: rawFa, host: '' });
+    }
+  }
   const topHost = hostOf(topUrl);
   const frameHost = hostOf(frameUrl);
   const formHost = formUrl ? hostOf(formUrl) : frameHost;
