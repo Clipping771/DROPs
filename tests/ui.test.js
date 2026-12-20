@@ -4162,3 +4162,36 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
   assert.equal(res.saved, 'Ctrl+Shift+U');
   assert.notEqual(res.themeAfter, res.themeBefore);
 });
+
+test('Bangla interface: switching uiLanguage to bn translates menus and Settings labels', async () => {
+  const res = await win.evaluate(async () => {
+    Panels.openSettings();
+    const sel = document.querySelector('#setUiLang');
+    if (!sel) return { error: 'missing #setUiLang' };
+    sel.value = 'bn';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    const bnLang = document.documentElement.lang;
+    const bnMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
+    const bnMode = document.querySelector('#modeSeg button[data-mode="plan"]')?.textContent || '';
+    const bnNav = document.querySelector('.settings-page .set-nav .nav[data-nav="general"]')?.textContent || '';
+    const bnSave = document.querySelector('.settings-page #saveSettings')?.textContent || '';
+    document.querySelector('#saveSettings').click();
+    for (let i = 0; i < 20 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    // Reopen Settings and restore English
+    Panels.openSettings();
+    const sel2 = document.querySelector('#setUiLang');
+    sel2.value = 'en';
+    sel2.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#saveSettings').click();
+    for (let i = 0; i < 20 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    const enMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
+    return { bnLang, bnMenu, bnMode, bnNav, bnSave, enMenu };
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.bnLang, 'bn');
+  assert.equal(res.bnMenu, 'সেটিংস');
+  assert.equal(res.bnMode, 'প্ল্যান');
+  assert.equal(res.bnNav, 'সাধারণ');
+  assert.equal(res.bnSave, 'পরিবর্তন সংরক্ষণ করুন');
+  assert.equal(res.enMenu, 'Settings');
+});

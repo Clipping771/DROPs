@@ -60,6 +60,45 @@ const UI_STRINGS = {
   },
 };
 
+const SETTINGS_I18N = {
+  en: {
+    settingsTitle: 'Settings',
+    searchSettings: 'Search settings…',
+    saveChanges: 'Save changes',
+    cancel: 'Cancel',
+    noSettingsMatch: 'No settings match your search.',
+    openProject: 'Open project folder',
+    setNav_general: 'General',
+    setNav_providers: 'API keys & providers',
+    setNav_models: 'Models & cost',
+    setNav_agent: 'Agent',
+    setNav_tools: 'Tools & MCP',
+    setNav_safety: 'Safety & sandbox',
+    setNav_appearance: 'Appearance',
+    setNav_shortcuts: 'Keyboard shortcuts',
+    setNav_privacy: 'Privacy & data',
+    setNav_about: 'About',
+  },
+  bn: {
+    settingsTitle: 'সেটিংস',
+    searchSettings: 'সেটিংস খুঁজুন…',
+    saveChanges: 'পরিবর্তন সংরক্ষণ করুন',
+    cancel: 'বাতিল',
+    noSettingsMatch: 'কোনো সেটিংস পাওয়া যায়নি।',
+    openProject: 'প্রজেক্ট ফোল্ডার খুলুন',
+    setNav_general: 'সাধারণ',
+    setNav_providers: 'API কী ও প্রোভাইডার',
+    setNav_models: 'মডেল ও খরচ',
+    setNav_agent: 'এজেন্ট',
+    setNav_tools: 'টুলস ও MCP',
+    setNav_safety: 'নিরাপত্তা ও স্যান্ডবক্স',
+    setNav_appearance: 'চেহারা ও থিম',
+    setNav_shortcuts: 'কীবোর্ড শর্টকাট',
+    setNav_privacy: 'গোপনীয়তা ও ডেটা',
+    setNav_about: 'সম্পর্কে',
+  },
+};
+
 // Column order is shared by the workspace chrome labels below.
 const UI_LOCALES = ["hi", "ur", "ar", "es", "fr", "de", "pt", "zh", "ja", "id"];
 const UI_LABELS = {
@@ -137,6 +176,36 @@ function applyI18n(lang) {
   setText('#modeSeg button[data-mode="ask"]', dict.modeAsk);
   setText('#modeSeg button[data-mode="auto-edit"]', dict.modeAutoEdit);
   setText('#modeSeg button[data-mode="yolo"]', dict.modeYolo);
+  const sDict = SETTINGS_I18N[lang] || SETTINGS_I18N.en;
+  setText('#menuSettingsBtn span:last-child', sDict.settingsTitle);
+  setAttr('#sideOpenProjBtn', 'title', sDict.openProject);
+  setAttr('#sideOpenProjBtn', 'aria-label', sDict.openProject);
+  const setModal = document.querySelector('.settings-page');
+  if (setModal) {
+    const h1 = setModal.querySelector('.set-nav h1');
+    if (h1 && sDict.settingsTitle) {
+      const ico = h1.querySelector('svg');
+      h1.textContent = sDict.settingsTitle;
+      if (ico) h1.prepend(ico);
+    }
+    setAttr('.settings-page #setSearch', 'placeholder', sDict.searchSettings);
+    setText('.settings-page #setEmpty', sDict.noSettingsMatch);
+    setText('.settings-page .set-foot [data-close]', sDict.cancel);
+    setText('.settings-page #saveSettings', sDict.saveChanges);
+    setModal.querySelectorAll('.set-nav .nav[data-nav]').forEach((btn) => {
+      const k = btn.getAttribute('data-nav');
+      const label = k && sDict[`setNav_${k}`];
+      if (!label) return;
+      const ico = btn.querySelector('svg');
+      btn.textContent = label;
+      if (ico) btn.prepend(ico);
+    });
+    setModal.querySelectorAll('.set-sec[data-sp] h2').forEach((h2) => {
+      const k = h2.closest('.set-sec')?.getAttribute('data-sp');
+      const label = k && sDict[`setNav_${k}`];
+      if (label) h2.textContent = label;
+    });
+  }
 }
 
 window.UI_STRINGS = UI_STRINGS;
