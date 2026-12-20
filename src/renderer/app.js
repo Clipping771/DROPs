@@ -1907,10 +1907,10 @@ function syncPills() {
   }
 }
 const MODES = {
-  plan: { label: 'Read only', icon: 'eye', desc: 'Inspect files and plan.' },
-  sandbox: { label: 'Sandbox', icon: 'box', desc: 'Run commands in Docker with approval prompts.' },
-  'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Approve routine Docker checks. Block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edit and run routine commands automatically. Desktop access asks first.' },
+  plan: { label: 'Read only', icon: 'eye', desc: 'Looks and plans, changes nothing', detail: 'Inspect files and plan.' },
+  sandbox: { label: 'Sandbox', icon: 'box', desc: 'Runs in Docker, asks you first', detail: 'Run commands in Docker with approval prompts.' },
+  'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Runs safe Docker checks, blocks risky', detail: 'Approve routine Docker checks. Block risky commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edits and runs, asks only for desktop', detail: 'Edit and run routine commands automatically. Desktop access asks first.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
@@ -2122,7 +2122,7 @@ function openOptsMenu(anchor) {
   menu.setAttribute('role', 'menu');
   const o = currentOpts();
   const efforts = [...$('#effortSel').options].map((x) => x.value);
-  const effortLabel = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+  const effortLabel = (value) => value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1);
   const effortProgress = (value) => `${Math.max(0, efforts.indexOf(value)) / Math.max(1, efforts.length - 1) * 100}%`;
 
   const selectedMode = ['review', 'spec'].includes(o.mode) ? 'plan' : o.mode;
@@ -2131,11 +2131,11 @@ function openOptsMenu(anchor) {
   const modesHtml = Object.entries(MODES).map(([k, m]) => {
     const selected = k === selectedMode;
     return `
-      <button type="button" class="perm-option${selected ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${selected}" aria-labelledby="permission-label-${k}" ${selected ? 'aria-describedby="permission-summary"' : ''} title="${esc(m.desc)}">
+      <button type="button" class="perm-option${selected ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${selected}" aria-labelledby="permission-label-${k}" aria-describedby="permission-summary-${k}" title="${esc(m.detail)}">
         <span class="perm-option-icon" aria-hidden="true">${icon(m.icon, 'sm')}</span>
         <span class="perm-option-copy">
           <span id="permission-label-${k}">${m.label}</span>
-          ${selected ? `<span class="perm-summary" id="permission-summary">${esc(modeSummary)}</span>` : ''}
+          <span class="perm-summary" id="permission-summary-${k}">${esc(selected ? modeSummary : m.desc)}</span>
         </span>
         ${selected ? `<span class="perm-check" aria-hidden="true">${icon('check', 'sm')}</span>` : ''}
       </button>`;
@@ -2152,13 +2152,14 @@ function openOptsMenu(anchor) {
         <div class="effort-title" id="permission-effort-title">Reasoning effort</div>
         <span class="effort-current" aria-hidden="true">${esc(effortLabel(o.effort))}</span>
       </div>
-      <div class="effort-steps" role="radiogroup" aria-labelledby="permission-effort-title" style="--effort-count:${efforts.length || 1};--effort-progress:${effortProgress(o.effort)}">
+      <div class="effort-steps" role="radiogroup" aria-labelledby="permission-effort-title" style="--effort-progress:${effortProgress(o.effort)}">
         ${efforts.map((ev) => {
-          return `<button type="button" class="effort-step" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}" title="${esc(EFFORT_DESCS[ev] || '')}">
-            <span class="effort-dot" aria-hidden="true"></span><span>${effortLabel(ev)}</span>
+          return `<button type="button" class="effort-step" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}" aria-label="${effortLabel(ev)}" title="${esc(`${effortLabel(ev)}: ${EFFORT_DESCS[ev] || ''}`)}">
+            <span class="effort-dot" aria-hidden="true"></span>
           </button>`;
         }).join('')}
       </div>
+      <div class="effort-ends" aria-hidden="true"><span>Faster</span><span>Smarter</span></div>
     </div>`;
 
   $$('[data-mode]', menu).forEach((b) => (b.onclick = () => {

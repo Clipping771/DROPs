@@ -252,12 +252,16 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height on any action (e.g. width 375 for a phone).\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'close'] },
-        url: { type: 'string' }, target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
+        action: { type: 'string', enum: ['open', 'click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'upload', 'download', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
+        url: { type: 'string' }, target: { type: 'string' }, to: { type: 'string', description: 'For drag: drop target.' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
+        dx: { type: 'number', description: 'For drag: horizontal pixels.' }, dy: { type: 'number', description: 'For drag: vertical pixels.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'For upload: project-relative file paths.' },
+        path: { type: 'string', description: 'For download: relative save path inside the project.' },
+        tab: { type: 'integer', description: 'For switch_tab/close_tab: 1-based tab number.' },
         seconds: { type: 'number' }, full: { type: 'boolean' }, width: { type: 'integer' }, height: { type: 'integer' },
         label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
         comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
@@ -1465,19 +1469,227 @@ async function prepare(ctx, name, input) {
     case 'browser': {
       const browser = require('./browser');
       if (!browser.available()) throw new Error('The browser tool is not available on this machine (playwright-core is missing).');
+      if (input.action === 'download') {
+        if (!input.target && !input.url) throw new Error('download needs target or url.');
+        const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+        const EXECUTABLE_EXT = /\.(?:exe|msi|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|scr|pif|com|lnk|jar|app|dmg|pkg|deb|rpm|appimage|run|sh|bash|zsh|csh|ksh|pl|py|rb)$/i;
+        const formatSize = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+        const resolveDownloadDest = (rawRel) => {
+          const clean = String(rawRel || '').replace(/[<>:"|?*\x00-\x1f]/g, '_').trim();
+          if (!clean || clean === '.' || clean === '..') throw new Error('Invalid download filename.');
+          resolveInRoot(root, clean);
+          const segments = clean.replace(/\\/g, '/').split('/').filter(Boolean);
+          if (!segments.length) throw new Error('Invalid download filename.');
+          const normSegs = [];
+          for (const seg of segments) {
+            const norm = seg.replace(/[. ]+$/g, '');
+            if (!norm || norm === '.' || norm === '..') throw new Error(`Invalid download path segment: ${seg}`);
+            if (/~\d+(?:\.|$)/.test(norm)) throw new Error(`Refused short filename in download path: ${clean}`);
+            const base = norm.split('.')[0].toUpperCase();
+            if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) {
+              throw new Error(`Refused reserved Windows filename in download path: ${clean}`);
+            }
+            normSegs.push(norm);
+          }
+          const normalizedRel = normSegs.join('/');
+          const abs = resolveInRoot(root, normalizedRel);
+          const rel = relOf(root, abs);
+          if (/(^|\/)\.git(\/|$)/i.test(normalizedRel) || isSensitiveFile(normalizedRel) || isCredentialFile(normalizedRel)) {
+            throw new Error(`Refused to save download to protected path: ${rel}`);
+          }
+          return { abs, rel };
+        };
+        if (input.path) resolveDownloadDest(input.path);
+        let host = browserHosts.get(root) || 'page';
+        let needsHostApproval = false;
+        if (input.url) {
+          try {
+            const u = new URL(input.url);
+            if (!/^https?:$/.test(u.protocol)) throw new Error();
+            host = u.host.toLowerCase();
+            needsHostApproval = true;
+          } catch {
+            throw new Error('download needs a valid http(s) url.');
+          }
+        }
+        return {
+          kind: 'fetch',
+          isDownload: true,
+          needsHostApproval,
+          askEveryTime: true,
+          noAlways: !needsHostApproval,
+          summary: `${needsHostApproval ? 'download ' + input.url : 'Download from ' + (input.target || host)}`.slice(0, 120),
+          permKey: (needsHostApproval ? 'browser:' : 'browser-download:') + host,
+          run: async (_onChunk, extraOpts) => {
+            const sandbox = ctx.procs?.sandbox;
+            const r = await browser.act(root, input, {
+              mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u),
+              signal: ctx.signal,
+              onDownload: async ({ tempPath, suggestedFilename, url, size }) => {
+                if (size > MAX_DOWNLOAD_BYTES) {
+                  throw new Error(`Download exceeds the 25 MB limit (${formatSize(size)}).`);
+                }
+                const safeSuggested = path.basename(String(suggestedFilename || 'download')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'download';
+                const dest = resolveDownloadDest(input.path || safeSuggested);
+                const sizeText = formatSize(size);
+                let origin = host;
+                try { origin = new URL(url).origin; } catch { /* keep host */ }
+                let beforeStat = null;
+                try { beforeStat = await fsp.stat(dest.abs); } catch { /* new file */ }
+                const exists = Boolean(beforeStat);
+                const isExe = EXECUTABLE_EXT.test(dest.rel);
+                if (typeof extraOpts?.onNeedApproval !== 'function') {
+                  throw new Error(`Saving downloaded file ${path.basename(dest.rel)} (${sizeText}) requires user approval.`);
+                }
+                const fileName = path.basename(dest.rel);
+                const summary = `${exists ? `Replaces ${dest.rel} with` : 'Save'} ${fileName} (${sizeText}) from ${origin}${exists ? '' : ` to ${dest.rel}`}${isExe ? ' — Warning: this file can run on your computer' : ''}`;
+                const reason = [
+                  exists ? `Replaces existing file ${dest.rel}.` : `Saves new file ${dest.rel}.`,
+                  isExe ? 'Warning: this file can run on your computer.' : '',
+                  `${fileName} (${sizeText}) from ${origin}.`,
+                ].filter(Boolean).join(' ');
+                const approved = await extraOpts.onNeedApproval({
+                  fileName,
+                  destRel: dest.rel,
+                  size,
+                  sizeText,
+                  url,
+                  origin,
+                  summary,
+                  reason,
+                  dangerous: isExe,
+                  isNew: !exists,
+                });
+                if (!approved) throw new Error('Download was not approved.');
+                let afterStat = null;
+                try { afterStat = await fsp.stat(dest.abs); } catch { /* missing */ }
+                if (Boolean(afterStat) !== exists || (exists && (afterStat.mtimeMs !== beforeStat.mtimeMs || afterStat.size !== beforeStat.size))) {
+                  throw new Error('The destination file changed while waiting for approval. Try the download again.');
+                }
+                const finalDest = resolveDownloadDest(dest.rel);
+                await ctx.snapshot?.(finalDest.abs);
+                await extraOpts.onBeforeSave?.(finalDest.rel);
+                let beforeBuf = null;
+                if (exists) { try { beforeBuf = await fsp.readFile(finalDest.abs); } catch { /* ignore */ } }
+                await fsp.mkdir(path.dirname(finalDest.abs), { recursive: true });
+                await fsp.copyFile(tempPath, finalDest.abs);
+                const afterBuf = await fsp.readFile(finalDest.abs);
+                const looksText = (b) => b && b.length <= 262144 && !b.includes(0);
+                const diff = (!beforeBuf || looksText(beforeBuf)) && looksText(afterBuf)
+                  ? makeDiff(finalDest.rel, beforeBuf ? beforeBuf.toString('utf8') : '', afterBuf.toString('utf8'))
+                  : { path: finalDest.rel, added: 1, removed: exists ? 1 : 0, isNew: !exists, binary: true };
+                ctx.onChange?.(finalDest.rel, diff);
+                return { destRel: finalDest.rel, destAbs: finalDest.abs, size, sizeText, url, diff };
+              },
+            });
+            return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url, savedRel: r.savedRel, savedAbs: r.savedAbs, savedDiff: r.savedDiff };
+          },
+        };
+      }
+      if (input.action === 'upload') {
+        if (!root) throw new Error('Open a project first before uploading project files.');
+        const rawFiles = Array.isArray(input.files) ? input.files
+          : input.file ? [input.file]
+          : input.path ? [input.path]
+          : [];
+        if (!rawFiles.length) throw new Error('upload needs at least one file in `files`.');
+        const MAX_UPLOAD_FILES = 10;
+        const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+        if (rawFiles.length > MAX_UPLOAD_FILES) throw new Error(`At most ${MAX_UPLOAD_FILES} files can be uploaded at once.`);
+        const isPrivateKeyOrCert = (p) => /(?:^|\/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519)(?:\.[^/]*)?$|\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(String(p || '').replace(/\\/g, '/'));
+        const isBlockedUpload = (p) => isCredentialFile(p) || isPrivateKeyOrCert(p);
+        const mimeForUpload = (p) => ({
+          '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+          '.pdf': 'application/pdf', '.json': 'application/json', '.txt': 'text/plain', '.csv': 'text/csv', '.md': 'text/markdown',
+          '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.zip': 'application/zip',
+          '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }[path.extname(p).toLowerCase()] || 'application/octet-stream');
+        const formatBytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+        const realRoot = await fsp.realpath(root);
+        const preparedFiles = [];
+        let totalBytes = 0;
+        for (const f of rawFiles) {
+          const abs = resolveInRoot(root, String(f || ''));
+          const rel = relOf(root, abs);
+          if (isBlockedUpload(rel) || isBlockedUpload(abs)) {
+            throw new Error(`Refused to upload credential or private key file: ${rel}`);
+          }
+          const realFile = await fsp.realpath(abs);
+          resolveInRoot(realRoot, realFile);
+          if (isBlockedUpload(realFile)) {
+            throw new Error(`Refused to upload credential or private key file: ${rel}`);
+          }
+          const st = await fsp.stat(realFile);
+          if (!st.isFile()) throw new Error(`Upload path is not a file: ${rel}`);
+          totalBytes += st.size;
+          if (totalBytes > MAX_UPLOAD_BYTES) {
+            throw new Error(`Total upload size exceeds the 25 MB limit (${formatBytes(totalBytes)}).`);
+          }
+          const buffer = await fsp.readFile(realFile);
+          preparedFiles.push({ rel, name: path.basename(abs), size: st.size, mimeType: mimeForUpload(abs), buffer });
+        }
+
+        const targetInfo = await browser.inspectUploadTarget(root, input.target);
+        const fileSummary = preparedFiles.map((f) => `${f.rel} (${formatBytes(f.size)})`).join(', ');
+        const uploadSnapshot = {
+          files: preparedFiles.map(({ name, mimeType, buffer }) => ({ name, mimeType, buffer })),
+          expect: {
+            pageRef: targetInfo.pageRef,
+            frameRef: targetInfo.frameRef,
+            topOrigin: targetInfo.topOrigin,
+            frameOrigin: targetInfo.frameOrigin,
+            formOrigin: targetInfo.formOrigin,
+            formActionOrigins: targetInfo.formActionOrigins,
+            outsideOrigins: targetInfo.outsideOrigins,
+          },
+        };
+        const askOutsideLocalhost = !targetInfo.isLocalOnly;
+        return {
+          kind: 'fetch',
+          isUpload: true,
+          fileSummary,
+          askEveryTime: askOutsideLocalhost,
+          noAlways: true,
+          dangerous: askOutsideLocalhost,
+          reason: askOutsideLocalhost ? `Uploads ${fileSummary} to ${targetInfo.siteLabel}.` : '',
+          summary: `Upload ${fileSummary} to ${targetInfo.siteLabel}`,
+          permKey: 'browser-upload:' + targetInfo.siteLabel,
+          run: async (_onChunk, extraOpts) => {
+            const sandbox = ctx.procs?.sandbox;
+            const r = await browser.act(root, input, {
+              mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u),
+              signal: ctx.signal,
+              _uploadSnapshot: uploadSnapshot,
+              onNeedApproval: extraOpts?.onNeedApproval,
+            });
+            return { text: untrustedWeb(r.text, `the page on ${targetInfo.siteLabel}`), uiIssue: r.issue || null, url: r.url };
+          },
+        };
+      }
       // Approval per site, like fetch_url (the yolo/headless mode skips it).
-      let host = browserHosts.get(root) || 'page';
-      if (input.action === 'open') {
-        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error('open needs a valid http(s) url.'); }
+      let host = browser.activeHost(root) || browserHosts.get(root) || 'page';
+      if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
+        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
       }
       return {
-        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : ''}`.slice(0, 120), permKey: 'browser:' + host,
+        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : input.tab ? ' #' + input.tab : ''}`.slice(0, 120), permKey: 'browser:' + host,
         run: async () => {
           const sandbox = ctx.procs?.sandbox;
           const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal });
-          if (input.action === 'open') setBrowserHost(root, host);
-          else if (input.action === 'close') clearBrowserHost(root);
-          return { text: untrustedWeb(r.text, `the page on ${browserHosts.get(root) || host}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
+          if (input.action === 'close' || (input.action === 'close_tab' && !r.url)) {
+            clearBrowserHost(root);
+          } else {
+            let liveHost = browser.activeHost(root);
+            if (!liveHost && r.url) {
+              try { const u = new URL(r.url); if (/^https?:$/.test(u.protocol)) liveHost = u.host.toLowerCase(); } catch { /* ignore */ }
+            }
+            if (liveHost) setBrowserHost(root, liveHost);
+            else if (input.action === 'open' || (input.action === 'new_tab' && input.url)) setBrowserHost(root, host);
+          }
+          const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
+          return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
       };
     }
