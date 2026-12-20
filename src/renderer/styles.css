@@ -4248,34 +4248,22 @@ button.ov-metric:hover { background: var(--hover); }
   transform-origin: center;
   animation: dropRipple 1.6s ease-out infinite;
 }
-/* Four rings on the plan step that is running (ringFlow in app.js). A pair lies along its own x axis, so both pairs share one
-   motion at different times. The neck's width follows the same times as the rings, so its ends stay inside them. */
-.ring-flow { position: relative; display: block; flex: none; width: 26px; height: 26px; animation: rf-turn 24s linear infinite; }
-.ring-flow i { position: absolute; display: block; }
-/* Wider than its 16px column: it overflows evenly, so the step texts stay in line. */
-.tci-ic .ring-flow { zoom: .85; margin: -3.6px; }
-.ring-flow .rf-pair { width: 0; height: 0; }
-.ring-flow .rf-pair1 { left: 7px; top: 7px; --rf-at: 0s; }
-.ring-flow .rf-pair2 { left: 19px; top: 19px; transform: rotate(180deg); --rf-at: -1.5s; }
-.ring-flow .rf-ring { left: -4.2px; top: -4.2px; box-sizing: border-box; width: 8.4px; height: 8.4px; border: 1.7px solid var(--text); border-radius: 50%; }
-.ring-flow .rf-b { left: 7.8px; }
-.ring-flow .rf-ring > i { inset: -.6px; border-radius: 50%; background: var(--text); opacity: 0; }
-.ring-flow .rf-span { left: 0; top: -3.4px; width: 12px; height: 6.8px; }
-.ring-flow .rf-neck { inset: 0; background: var(--text); clip-path: path('M0 0Q6 2.6 12 0V6.8Q6 4.2 0 6.8Z'); transform: scaleY(0); }
-.ring-flow .rf-a, .ring-flow .rf-b, .ring-flow .rf-span, .ring-flow .rf-neck, .ring-flow .rf-ring > i {
-  animation: 3s cubic-bezier(.45, 0, .4, 1) var(--rf-at, 0s) infinite;
+/* Dew under the plan step that is running (planDew in app.js). It hangs in the gap below the text, so no step moves. */
+.tm-now { width: 6px; height: 6px; margin: 5px; border-radius: 50%; background: var(--text); }
+.tci-now { position: relative; align-self: flex-start; max-width: 100%; }
+.plan-dew { position: absolute; left: 0; top: 100%; width: min(100%, 190px); height: 0; pointer-events: none; }
+.plan-dew i {
+  position: absolute; top: -1px; aspect-ratio: 1 / 1.2; border-radius: 45% 45% 50% 50% / 35% 35% 65% 65%; opacity: 0; transform-origin: 50% 0;
+  background: radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--text) 25%, transparent), color-mix(in srgb, var(--text) 55%, transparent) 55%, var(--text));
+  animation: plan-dew 5s cubic-bezier(.45, 0, .75, .6) infinite;
 }
-.ring-flow .rf-a { animation-name: rf-a; }
-.ring-flow .rf-b { animation-name: rf-b; }
-.ring-flow .rf-span { animation-name: rf-span; }
-.ring-flow .rf-neck { animation-name: rf-neck; }
-.ring-flow .rf-ring > i { animation-name: rf-fill; }
-@keyframes rf-turn { to { transform: rotate(360deg); } }
-@keyframes rf-a { 0%, 8%, 48%, 100% { transform: none; } 24%, 30% { transform: translateX(2px); } }
-@keyframes rf-b { 0%, 8%, 48%, 100% { transform: none; } 24%, 30% { transform: translateX(-2px); } }
-@keyframes rf-span { 0%, 8%, 48%, 100% { transform: none; } 24%, 30% { transform: scaleX(.6667); } }
-@keyframes rf-neck { 0%, 12%, 45%, 100% { transform: scaleY(0); } 20%, 32% { transform: scaleY(1); } 40% { transform: scaleY(.45); } }
-@keyframes rf-fill { 0%, 4%, 52%, 100% { opacity: 0; } 14%, 40% { opacity: 1; } }
+@keyframes plan-dew {
+  0% { transform: scale(.15); opacity: 0; }
+  18% { opacity: .75; }
+  62% { transform: scale(1); opacity: 1; }
+  70% { transform: translateY(.6px) scale(.98, 1.06); opacity: 1; }
+  90%, 100% { transform: translateY(13px) scale(.7, 1.25); opacity: 0; }
+}
 @keyframes windWave {
   0%, 100% { transform: translateY(0) scale(0.84); opacity: 0.38; }
   45% { transform: translateY(-1.5px) scale(1.06); opacity: 1; }
@@ -4312,7 +4300,7 @@ button.ov-metric:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) {
   .water-drop .drop-body, .water-drop .drop-ripple { animation: none; }
   .wave-grid i { animation: none; opacity: 0.8; }
-  .ring-flow, .ring-flow i { animation: none !important; }
+  .plan-dew i { animation: none; opacity: .7; }
 }
 
 /* A person who asks for less motion gets it everywhere: stop every looping animation that the

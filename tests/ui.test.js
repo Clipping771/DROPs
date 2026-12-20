@@ -1328,7 +1328,7 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     assert.equal(await taskCard.locator('.tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
     const activeRow = taskCard.locator('.tci-row.in_progress');
     assert.equal(await activeRow.textContent(), 'Explain it');
-    assert.equal(await activeRow.locator('.ring-flow .rf-neck').first().evaluate((el) => getComputedStyle(el).animationName), 'rf-neck');
+    assert.equal(await activeRow.locator('.plan-dew i').first().evaluate((el) => getComputedStyle(el).animationName), 'plan-dew');
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -1978,7 +1978,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
-    await followUp.locator('.ring-flow').waitFor();
+    await followUp.locator('.plan-dew').waitFor({ state: 'attached' });
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
@@ -3966,7 +3966,7 @@ test('pictures DROPs took of a page change show under the answer, side by side, 
   if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
 });
 
-test('while a plan runs, its current step shows the rings and the working line keeps the drop', async () => {
+test('while a plan runs, dew hangs under its current step and the working line keeps the drop', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const shown = await win.evaluate(async () => {
     if (!S.project) await openScratchProject(); // without one, a new session waits for a folder picker
@@ -3981,14 +3981,15 @@ test('while a plan runs, its current step shows the rings and the working line k
     ev('todos', { todos: [{ id: 'a', content: 'Read the current page', status: 'completed' }, { id: 'b', content: 'Build the product list', status: 'in_progress' }, { id: 'c', content: 'Check it on a phone', status: 'pending' }] });
     const row = v.el.querySelector('.tci-row.in_progress');
     const left = (el) => Math.round(el.getBoundingClientRect().left);
-    const ring = row.querySelector('.ring-flow').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
-    return { rings: v.el.querySelectorAll('.ring-flow').length, dots: row.querySelectorAll('.rf-ring').length, drop: !!v.working.querySelector('.water-drop'), ringOnLine: !!v.working.querySelector('.ring-flow'),
+    const ring = row.querySelector('.tm-now').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
+    const tops = [...v.el.querySelectorAll('.tci-t')].map((el) => el.getBoundingClientRect().top);
+    return { dew: v.el.querySelectorAll('.plan-dew').length, inRow: !!row.querySelector('.plan-dew'), pastText: row.querySelector('.plan-dew').getBoundingClientRect().right > row.querySelector('.tci-t').getBoundingClientRect().right + 1, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, drop: !!v.working.querySelector('.water-drop'), dewOnLine: !!v.working.querySelector('.plan-dew'),
       offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
       textLefts: new Set([...v.el.querySelectorAll('.tci-t')].map(left)).size };
   });
   if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') });
-    const at = await win.evaluate(() => { const b = document.querySelector('.ring-flow').getBoundingClientRect(); return { x: b.x - 20, y: b.y - 14, width: 260, height: b.height + 28 }; });
-    for (const ms of [0, 700, 1400, 2100]) { await win.evaluate((ms) => document.querySelector('.ring-flow').getAnimations({ subtree: true }).forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `dots-${ms}.png`), clip: at }); } }
+    const at = await win.evaluate(() => { const b = document.querySelector('.tci-row.in_progress').getBoundingClientRect(); return { x: b.x - 8, y: b.y - 14, width: 260, height: b.height + 28 }; });
+    for (const ms of [1800, 2250, 2700, 3150]) { await win.evaluate((ms) => document.querySelector('.plan-dew').getAnimations({ subtree: true }).forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `dots-${ms}.png`), clip: at }); } }
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
-  assert.deepEqual(shown, { rings: 1, dots: 4, drop: true, ringOnLine: false, offCentre: [0, 0], textLefts: 1 });
+  assert.deepEqual(shown, { dew: 1, inRow: true, pastText: false, evenSteps: true, drop: true, dewOnLine: false, offCentre: [0, 0], textLefts: 1 });
 });
