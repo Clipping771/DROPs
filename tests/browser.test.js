@@ -507,3 +507,66 @@ test('browser: per-page guardRequest isolates public pop-up from localhost opene
   // 4. Unknown page cannot reach localhost/private addresses
   assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/secret', page: null }), 'abort:addressunreachable');
 });
+
+test('browser: target="_blank" rel="noreferrer" works on localhost and is blocked after any public page', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  let secretHits = 0;
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Local Home</title><body>
+        <a target="_blank" rel="noreferrer" href="/target">Open Noreferrer</a>
+      </body>`);
+    }
+    if (req.url === '/target') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Noreferrer Target</title><body><h1>Reached safely</h1></body>`);
+    }
+    if (req.url === '/secret') {
+      secretHits++;
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Secret</title><body><h1>Leaked</h1></body>`);
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'noreferrer-' + process.pid;
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    // 1. In a purely localhost session, rel="noreferrer" target="_blank" opens /target (not chrome-error://)
+    const r1 = await browser.act(k, { action: 'click', target: 'Open Noreferrer' });
+    assert.match(r1.text, /Noreferrer Target|Reached safely/);
+    const f1 = await browser.frame(k);
+    assert.equal(f1.isPopup, true);
+    assert.match(f1.url, /\/target$/);
+    await browser.interact(k, 'closePopup');
+
+    // 2. Once a public page has been visited (even if it closes itself), rel="noreferrer" to localhost is blocked
+    const s = browser.sessionFor(k);
+    const ctx = s.page.context();
+    await ctx.route('http://public.example/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><title>Public</title><body>
+        <a id="leak" target="_blank" rel="noreferrer" href="${baseUrl}/secret" onclick="setTimeout(()=>window.close(), 30)">Leak</a>
+      </body>`,
+    }));
+    const pubPage = await ctx.newPage();
+    s.attach(pubPage);
+    await pubPage.goto('http://public.example/', { waitUntil: 'domcontentloaded' });
+    assert.equal(s.hadPublicPage, true, 'session records public page');
+
+    // Click noreferrer link to localhost from public page, which also closes itself
+    await pubPage.click('#leak');
+    await pubPage.waitForEvent('close', { timeout: 5000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+
+    assert.equal(secretHits, 0, 'public page opening localhost with noreferrer and closing itself must be blocked');
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});
