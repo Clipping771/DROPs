@@ -1177,10 +1177,10 @@ function wrapUpCard(v, box, live) {
 }
 
 /** The task list under the latest message, updated live while the agent works. */
-/** The task state mark: a dashed circle (to do), rings that flow together (now), a filled circle with a tick (done). */
+/** The task state mark: a dashed circle (to do), four dots with a passing light (now), a filled circle with a tick (done). */
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  if (status === 'in_progress') return ringFlow();
+  if (status === 'in_progress') return planDots();
   return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" class="tm-todo" stroke-width="1.3" stroke-dasharray="2.6 2.4"/></svg>';
 }
 window.taskMark = taskMark;
