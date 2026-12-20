@@ -769,8 +769,9 @@ function waveGridSVG(size = 16) {
   const s = Math.max(9, Math.round(size * 0.68));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
-// Four quiet dots mark the plan step that is running: the light passes from one to the next, nothing moves.
-const planDots = () => `<span class="plan-dots" aria-hidden="true">${'<i></i>'.repeat(4)}</span>`;
+// Dew under the text of the plan step that is running: each drop gathers slowly, then lets go. [from the left, size, seconds, already gone]
+const DEW = [[2, 3, 4.6, 0], [7, 1.8, 6.3, 3.7], [13, 3.8, 5.1, 2.8], [21, 2.2, 6.8, 1.9], [26, 3.2, 5.7, 1], [33, 1.6, 4.6, .2], [39, 4, 6.3, 3.9], [47, 2.4, 5.1, 3], [53, 3.4, 6.8, 2.1], [61, 1.8, 5.7, 1.2], [67, 3, 4.6, .3], [75, 3.8, 6.3, 4], [83, 2, 5.1, 3.1], [91, 2.8, 6.8, 2.2]];
+const planDew = () => `<span class="plan-dew" aria-hidden="true">${DEW.map(([x, size, time, gone]) => `<i style="left:${x}%;width:${size}px;animation-duration:${time}s;animation-delay:-${gone}s"></i>`).join('')}</span>`;
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
