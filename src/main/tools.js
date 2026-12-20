@@ -1670,11 +1670,18 @@ async function prepare(ctx, name, input) {
       }
       // Approval per site, like fetch_url (the yolo/headless mode skips it).
       let host = browser.activeHost(root) || browserHosts.get(root) || 'page';
+      let frameHostUsed = '';
       if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
         try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
+      } else if (input.target && ['click', 'hover', 'drag', 'fill', 'select', 'check', 'press'].includes(input.action)) {
+        const frameTarget = await browser.inspectActionTarget(root, input.target).catch(() => null);
+        if (frameTarget?.frameHost && frameTarget.frameHost !== host) {
+          host = frameTarget.frameHost;
+          frameHostUsed = host;
+        }
       }
       return {
-        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : input.tab ? ' #' + input.tab : ''}`.slice(0, 120), permKey: 'browser:' + host,
+        kind: 'fetch', summary: `${input.action}${input.url ? ' ' + input.url : input.target ? ' ' + input.target : input.tab ? ' #' + input.tab : ''}${frameHostUsed ? ` (${frameHostUsed})` : ''}`.slice(0, 120), permKey: 'browser:' + host,
         run: async () => {
           const sandbox = ctx.procs?.sandbox;
           const r = await browser.act(root, input, { mapUrl: (u) => (sandbox ? sandbox.mapUrl(u) : u), signal: ctx.signal });

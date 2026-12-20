@@ -610,6 +610,177 @@ test('browser: elements inside an iframe are listed in snapshot and can be fille
   }
 });
 
+test('browser: iframes handle hangs, hidden/nested frames, missing frame errors, late elements, stable numbering, select/site labels, and outside frame approval', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const providers = require('../src/main/providers');
+  const { AgentSession } = require('../src/main/agent');
+  const { answerPermission } = require('../src/main/approval-gates');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-iframe-'));
+  const origCallModel = providers.callModel;
+  const agents = [];
+  const hungSockets = [];
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/hang') {
+      // Never respond, simulating a hung iframe server
+      hungSockets.push(res);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/vis1') {
+      return res.end(`<!doctype html><body>
+        <button onclick="document.getElementById('v1').textContent='V1Clicked'">Vis1Btn</button>
+        <select aria-label="Color"><option>Red</option><option>Blue</option></select>
+        <p id="v1">V1Ready</p>
+      </body>`);
+    }
+    if (req.url === '/vis2') {
+      return res.end(`<!doctype html><body>
+        <div id="lateHost"></div>
+        <button onclick="setTimeout(() => { const b = document.createElement('button'); b.textContent = 'LateFrameBtn'; b.onclick = () => { document.getElementById('v2').textContent = 'LateClicked'; }; document.getElementById('lateHost').appendChild(b); }, 2500)">SpawnLate</button>
+        <button onclick="document.getElementById('v2').textContent='V2Clicked'">Vis2Btn</button>
+        <p id="v2">V2Ready</p>
+      </body>`);
+    }
+    if (req.url === '/hid-inner') {
+      return res.end(`<!doctype html><body><button>SecretHiddenInner</button></body>`);
+    }
+    if (req.url === '/hid-parent') {
+      return res.end(`<!doctype html><body><iframe src="/hid-inner" width="200" height="100"></iframe></body>`);
+    }
+    if (req.url === '/hid-tiny') {
+      return res.end(`<!doctype html><body><button>TinyHidden</button></body>`);
+    }
+    if (req.url === '/hid-op') {
+      return res.end(`<!doctype html><body><button>OpacityHidden</button></body>`);
+    }
+    if (req.url === '/hid-vis') {
+      return res.end(`<!doctype html><body><button>VisHidden</button></body>`);
+    }
+    if (req.url === '/outside-host') {
+      return res.end(`<!doctype html><body>
+        <iframe id="ext" src="http://outside-frame.example/inner" width="300" height="120"></iframe>
+      </body>`);
+    }
+    res.end(`<!doctype html><title>Iframe Edge Cases</title><body>
+      <button onclick="document.getElementById('mainOut').textContent='MainDeleted'">Delete</button>
+      <p id="mainOut">MainSafe</p>
+      <iframe id="f1" src="/vis1" width="300" height="120"></iframe>
+      <iframe id="f2" src="/vis2" width="300" height="120"></iframe>
+      <iframe id="fHang" src="/hang" width="200" height="80"></iframe>
+      <iframe style="display:none" src="/hid-parent" width="200" height="100"></iframe>
+      <iframe style="visibility:hidden" src="/hid-vis" width="200" height="100"></iframe>
+      <iframe style="opacity:0" src="/hid-op" width="200" height="100"></iframe>
+      <iframe src="/hid-tiny" width="1" height="1"></iframe>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    // 1. Hung iframe must not hang open (should finish well under 8s) & hidden frames must be excluded
+    const t0 = Date.now();
+    let opened;
+    try { opened = await browser.act(proj, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 10000, `open with hung iframe took too long: ${elapsed}ms`);
+
+    // 2. Hidden / 1x1 / opacity:0 / nested-in-hidden frames must not appear
+    assert.doesNotMatch(opened.text, /SecretHiddenInner/);
+    assert.doesNotMatch(opened.text, /TinyHidden/);
+    assert.doesNotMatch(opened.text, /OpacityHidden/);
+    assert.doesNotMatch(opened.text, /VisHidden/);
+
+    // 6. Select options inside frame must be listed
+    assert.match(opened.text, /\[frame \d+\] select label="Color"[^\n]*options=\[Red \| Blue\]/);
+
+    // 1b. Clicking main page button must not be blocked by hung iframe
+    const mainClick = await browser.act(proj, { action: 'read' });
+    assert.match(mainClick.text, /MainSafe/);
+
+    // 3. Non-existent [frame 9] must error listing frames and NEVER click main page's "Delete"
+    await assert.rejects(
+      () => browser.act(proj, { action: 'click', target: '[frame 9] button "Delete"' }),
+      /frame 9/i,
+    );
+    const afterMissing = await browser.act(proj, { action: 'read' });
+    assert.match(afterMissing.text, /MainSafe/, 'missing [frame 9] must not fall back to main page Delete');
+
+    // 4. Late element in visible frame (appears 2.5s after trigger) must be found and clicked
+    await browser.act(proj, { action: 'click', target: 'SpawnLate' });
+    const lateClick = await browser.act(proj, { action: 'click', target: 'LateFrameBtn' });
+    assert.match(lateClick.text, /LateClicked/);
+
+    // 5. Stable frame numbering: remove #f1, #f2 must keep its frame number
+    const s = browser.sessionFor(proj);
+    const f2Match = opened.text.match(/\[frame (\d+)\] button "Vis2Btn"/);
+    assert.ok(f2Match, 'Vis2Btn should have a frame number');
+    const f2Num = Number(f2Match[1]);
+    await s.page.evaluate(() => globalThis.document.getElementById('f1')?.remove());
+    const afterRem = await browser.act(proj, { action: 'read' });
+    assert.match(afterRem.text, new RegExp(`\\[frame ${f2Num}\\] button "Vis2Btn"`), 'frame 2 must keep its number after frame 1 is removed');
+    await assert.rejects(
+      () => browser.act(proj, { action: 'click', target: '[frame 1] button "Vis1Btn"' }),
+      /frame 1/i,
+    );
+
+    // 6b & 7. Cross-origin frame shows site next to number and uses frame's site for approval in AgentSession
+    await s.page.context().route('http://outside-frame.example/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<!doctype html><body><button onclick="document.body.dataset.ok=1;this.textContent=\'ExtDone\'">ExtBtn</button></body>',
+      });
+    });
+    const extOpen = await browser.act(proj, { action: 'open', url: baseUrl + '/outside-host' });
+    assert.match(extOpen.text, /\[frame \d+ \(outside-frame\.example\)\] button "ExtBtn"/);
+
+    const tools = require('../src/main/tools');
+    const prepExt = await tools.prepare({ root: proj }, 'browser', { action: 'click', target: 'ExtBtn' });
+    assert.equal(prepExt.permKey, 'browser:outside-frame.example', 'click inside outside frame must use frame site for permKey');
+
+    // Real AgentSession in ask mode clicking ExtBtn must ask for outside-frame.example, not 127.0.0.1
+    const perms = [];
+    let step = 0;
+    providers.callModel = async () => {
+      if (step++ === 0) {
+        return { content: [{ type: 'tool_use', id: 'tc1', name: 'browser', input: { action: 'click', target: 'ExtBtn' } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+      }
+      return { content: [{ type: 'text', text: 'done' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+    };
+    const data = {
+      id: 'c-iframe', title: 'Iframe', projectDir: proj, mode: 'ask',
+      messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 },
+      createdAt: Date.now(),
+    };
+    const agent = new AgentSession(data, {
+      send: (_id, type, p) => {
+        if (type === 'permission') {
+          perms.push(p);
+          answerPermission(agent, p.reqId, 'deny');
+        }
+      },
+      save: () => {},
+      getSettings: () => ({ autoVerify: false, completionAudit: false, evidenceCheck: false, uiCheck: false }),
+      getApiKey: () => 'x',
+      getGeminiKey: () => null,
+    });
+    agents.push(agent);
+    await agent.send('click ExtBtn', { model: 'claude-opus-5-5', effort: 'low', mode: 'ask' });
+    assert.ok(perms.some((p) => String(p.summary || '').includes('outside-frame.example')), `approval must show frame site outside-frame.example, got: ${JSON.stringify(perms.map((p) => p.summary))}`);
+  } finally {
+    providers.callModel = origCallModel;
+    for (const a of agents) a.dispose();
+    for (const r of hungSockets) { try { r.destroy(); } catch {} }
+    await browser.closeKey(proj);
+    srv.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
+
 test('browser: hover opens menus, drag moves cards on a board, and drag dx moves a slider', async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const srv = http.createServer((req, res) => {

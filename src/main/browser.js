@@ -605,7 +605,7 @@ function sessionFor(key) {
  * `button testid=save "Save"`. Small models copy the line, and each copy used to cost 20 seconds of waiting.
  */
 async function fromList(scope, t, purpose) {
-  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
+  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+(?:\s+\([^)]+\))?\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
   if (!m || !(m[2] || m[3] || m[4])) return null;
   const [, tag, type, testid, name] = m;
   if (testid) {
@@ -646,24 +646,110 @@ async function locateInScope(scope, t, purpose, allowFallback = true) {
   return allowFallback ? candidates[candidates.length - 1].first() : null;
 }
 
+const withTimeout = (p, ms, fallback = null) => Promise.race([
+  Promise.resolve(p).catch(() => fallback),
+  new Promise((r) => setTimeout(() => r(fallback), ms)),
+]);
+
+const _frameRegs = new WeakMap();
+function getFrameReg(page) {
+  let reg = _frameRegs.get(page);
+  if (!reg) {
+    reg = { nextId: 1, byFrame: new WeakMap(), byId: new Map(), lastUrlById: new Map() };
+    _frameRegs.set(page, reg);
+  }
+  return reg;
+}
+function frameIdFor(page, fr) {
+  const reg = getFrameReg(page);
+  let id = reg.byFrame.get(fr);
+  if (!id) {
+    id = reg.nextId++;
+    reg.byFrame.set(fr, id);
+    reg.byId.set(id, fr);
+  }
+  return id;
+}
+function activeFramesList(page) {
+  const live = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  return live.map((fr) => ({ id: frameIdFor(page, fr), fr }));
+}
+async function isFrameVisible(page, fr, visCache = new Map()) {
+  if (!fr || fr === page.mainFrame()) return true;
+  if (fr.isDetached()) return false;
+  if (visCache.has(fr)) return visCache.get(fr);
+  const parent = typeof fr.parentFrame === 'function' ? fr.parentFrame() : null;
+  if (parent && parent !== page.mainFrame()) {
+    const parentOk = await isFrameVisible(page, parent, visCache);
+    if (!parentOk) { visCache.set(fr, false); return false; }
+  }
+  const check = async () => {
+    const fe = await fr.frameElement();
+    if (!fe) return false;
+    try {
+      return await (parent || page.mainFrame()).evaluate((el) => {
+        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+          const st = getComputedStyle(n);
+          if (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || parseFloat(st.opacity) === 0) return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width >= 4 && r.height >= 4 && el.clientWidth > 2 && el.clientHeight > 2;
+      }, fe);
+    } finally {
+      await fe.dispose().catch(() => {});
+    }
+  };
+  const ok = await withTimeout(check(), 450, false);
+  visCache.set(fr, !!ok);
+  return !!ok;
+}
+async function visibleFramesList(page) {
+  const entries = activeFramesList(page);
+  const visCache = new Map();
+  const visFlags = await Promise.all(entries.map((e) => isFrameVisible(page, e.fr, visCache)));
+  return entries.filter((_, i) => visFlags[i]);
+}
+async function availableFramesSummary(page) {
+  const vis = await visibleFramesList(page);
+  if (!vis.length) return 'No visible child frames on this page.';
+  return 'Available frames: ' + vis.map(({ id, fr }) => `[frame ${id}] ${fr.url() || 'about:blank'}`).join(', ');
+}
+
 /** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text (including inside iframes). */
 async function locate(page, target, purpose) {
   let t = String(target || '').trim();
   if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
-  const framePrefix = t.match(/^(?:\[frame\s+(\d+)\]|frame\s+(\d+)\s*:)\s*(.+)$/i);
-  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  const framePrefix = t.match(/^(?:\[frame\s+(\d+)(?:\s+\([^)]+\))?\]|frame\s+(\d+)\s*:)\s*(.+)$/i);
+  activeFramesList(page);
   if (framePrefix) {
-    const idx = Number(framePrefix[1] || framePrefix[2]) - 1;
+    const num = Number(framePrefix[1] || framePrefix[2]);
     t = framePrefix[3].trim();
-    if (idx >= 0 && idx < childFrames.length) {
-      const inFrame = await locateInScope(childFrames[idx], t, purpose, true);
-      if (inFrame) return inFrame;
+    const fr = getFrameReg(page).byId.get(num);
+    if (!fr) {
+      throw new Error(`Frame ${num} does not exist. ${await availableFramesSummary(page)}`);
     }
+    if (fr.isDetached()) {
+      throw new Error(`Frame ${num} was removed or replaced. ${await availableFramesSummary(page)}`);
+    }
+    if (!(await isFrameVisible(page, fr))) {
+      throw new Error(`Frame ${num} is hidden. ${await availableFramesSummary(page)}`);
+    }
+    return locateInScope(fr, t, purpose, true);
   }
-  const mainHit = await locateInScope(page, t, purpose, false);
-  if (mainHit) return mainHit;
-  for (const fr of childFrames) {
-    const hit = await locateInScope(fr, t, purpose, false).catch(() => null);
+  const probeAll = async () => {
+    const mainHit = await withTimeout(locateInScope(page, t, purpose, false), 800, null);
+    if (mainHit) return mainHit;
+    const visFrames = await visibleFramesList(page);
+    if (!visFrames.length) return null;
+    const hits = await Promise.all(visFrames.map(({ fr }) => withTimeout(locateInScope(fr, t, purpose, false), 800, null)));
+    return hits.find(Boolean) || null;
+  };
+  const immediate = await probeAll();
+  if (immediate) return immediate;
+  const deadline = Date.now() + 5500;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    const hit = await probeAll();
     if (hit) return hit;
   }
   return locateInScope(page, t, purpose, true); // waits, then reports a clear "not found"
@@ -737,40 +823,69 @@ async function snapshot(page, s, { full = false } = {}) {
     }
     return { title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
   }, full ? 20000 : 3000);
-  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached()).slice(0, 8);
+  const visFrames = (await visibleFramesList(page)).slice(0, 8);
+  const reg = getFrameReg(page);
+  let pageHost = '';
+  try { pageHost = new URL(page.url()).host.toLowerCase(); } catch {}
   const frameTexts = [];
-  for (let i = 0; i < childFrames.length; i++) {
-    const fr = childFrames[i];
-    const frInfo = await fr.evaluate((maxText) => {
-      const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
-      const label = (el) => {
-        const id = el.getAttribute('id');
-        const l = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || el.closest('label');
-        return (el.getAttribute('aria-label') || (l && l.textContent) || el.getAttribute('placeholder') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-      };
-      const secret = (el) => el.tagName === 'INPUT' && (el.type === 'password' || /password|one-time-code|cc-/.test(el.autocomplete || ''));
-      const items = [];
-      for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')])) {
-        if (!visible(el) || items.length >= 25) continue;
-        const tag = el.tagName.toLowerCase();
-        const tid = el.getAttribute('data-testid');
-        const text = (el.innerText || (secret(el) ? '' : el.value) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-        let d = tag === 'input' ? `input[${el.type}]` : tag;
-        if (tid) d += ` testid=${tid}`;
-        if (['input', 'select', 'textarea'].includes(tag)) d += ` label="${label(el)}"${secret(el) ? (el.value ? ' (filled in, hidden)' : '') : el.value ? ` value="${String(el.value).slice(0, 40)}"` : ''}`;
-        else if (text) d += ` "${text}"`;
-        if (tag === 'a') d += ` → ${el.getAttribute('href')}`;
-        if (el.disabled) d += ' (disabled)';
-        items.push(d);
+  if (visFrames.length) {
+    const readOneFrame = ({ id, fr }) => withTimeout(
+      fr.evaluate((maxText) => {
+        const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+        const label = (el) => {
+          const id = el.getAttribute('id');
+          const l = (id && document.querySelector(`label[for="${CSS.escape(id)}"]`)) || el.closest('label');
+          return (el.getAttribute('aria-label') || (l && l.textContent) || el.getAttribute('placeholder') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        };
+        const secret = (el) => el.tagName === 'INPUT' && (el.type === 'password' || /password|one-time-code|cc-/.test(el.autocomplete || ''));
+        const items = [];
+        for (const el of /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [data-testid]')])) {
+          if (!visible(el) || items.length >= 25) continue;
+          const tag = el.tagName.toLowerCase();
+          const tid = el.getAttribute('data-testid');
+          const text = (el.innerText || (secret(el) ? '' : el.value) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+          let d = tag === 'input' ? `input[${el.type}]` : tag;
+          if (tid) d += ` testid=${tid}`;
+          if (['input', 'select', 'textarea'].includes(tag)) d += ` label="${label(el)}"${secret(el) ? (el.value ? ' (filled in, hidden)' : '') : el.value ? ` value="${String(el.value).slice(0, 40)}"` : ''}`;
+          else if (text) d += ` "${text}"`;
+          if (tag === 'a') d += ` → ${el.getAttribute('href')}`;
+          if (el.disabled) d += ' (disabled)';
+          if (tag === 'select') d += ` options=[${[...el.options].slice(0, 8).map((o) => o.textContent.trim()).join(' | ')}]`;
+          items.push(d);
+        }
+        const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxText);
+        return { items, text };
+      }, full ? 4000 : 1000),
+      1000,
+      '__TIMEOUT__',
+    ).then((res) => ({ id, fr, res }));
+
+    const settled = new Map();
+    const tasks = visFrames.map((entry) => readOneFrame(entry).then((r) => settled.set(entry.id, r)));
+    await withTimeout(Promise.all(tasks), 2500, null);
+
+    for (const { id, fr } of visFrames) {
+      const entryRes = settled.get(id);
+      const frUrl = fr.url() || 'about:blank';
+      let frHost = '';
+      try { frHost = new URL(frUrl).host.toLowerCase(); } catch {}
+      const siteSuffix = frHost && pageHost && frHost !== pageHost ? ` (${frHost})` : '';
+      if (!entryRes || entryRes.res === '__TIMEOUT__') {
+        frameTexts.push(`[Frame ${id}${siteSuffix}: ${frUrl} — did not respond in time, skipped]`);
+        continue;
       }
-      const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxText);
-      return { items, text };
-    }, full ? 4000 : 1000).catch(() => null);
-    if (!frInfo) continue;
-    for (const item of frInfo.items) {
-      if (info.items.length < 90) info.items.push(`[frame ${i + 1}] ${item}`);
+      const frInfo = entryRes.res;
+      if (!frInfo) continue;
+      const prevUrl = reg.lastUrlById.get(id);
+      if (prevUrl && prevUrl !== frUrl) {
+        frameTexts.push(`[Frame ${id}${siteSuffix} was replaced/navigated: ${prevUrl} -> ${frUrl}]`);
+      }
+      reg.lastUrlById.set(id, frUrl);
+      for (const item of frInfo.items) {
+        if (info.items.length < 90) info.items.push(`[frame ${id}${siteSuffix}] ${item}`);
+      }
+      if (frInfo.text) frameTexts.push(`[Frame ${id}${siteSuffix}: ${frUrl}]\n${frInfo.text}`);
     }
-    if (frInfo.text) frameTexts.push(`[Frame ${i + 1}: ${fr.url() || 'about:blank'}]\n${frInfo.text}`);
   }
   const combinedVisibleText = [info.text, ...frameTexts].filter(Boolean).join('\n\n');
   const events = s.takeEvents();
@@ -1839,4 +1954,26 @@ function activeHost(key) {
   } catch { return ''; }
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+async function inspectActionTarget(key, target) {
+  if (!target) return null;
+  const s = sessions.get(key);
+  if (!s || s.app) return null;
+  const page = s.reconcileActivePage();
+  if (!page || page.isClosed()) return null;
+  const loc = await withTimeout(locate(page, target, 'click'), 1200, null);
+  if (!loc) return null;
+  const eh = await loc.elementHandle({ timeout: 500 }).catch(() => null);
+  if (!eh) return null;
+  try {
+    const fr = await eh.ownerFrame().catch(() => null);
+    if (!fr || fr === page.mainFrame()) return null;
+    try {
+      const u = new URL(fr.url());
+      return /^https?:$/.test(u.protocol) ? { frameHost: u.host.toLowerCase(), frameUrl: u.href } : null;
+    } catch { return null; }
+  } finally {
+    await eh.dispose().catch(() => {});
+  }
+}
+
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectActionTarget, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
