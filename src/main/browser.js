@@ -96,7 +96,8 @@ async function guardRequest(route, session = null) {
   if (!/^(https?|wss?):$/.test(u.protocol)) return route.continue(); // data:, blob: and the like
   const req = route.request();
   const isNav = typeof req.isNavigationRequest === 'function' ? req.isNavigationRequest() : req.resourceType() === 'document';
-  const frame = typeof req.frame === 'function' ? req.frame() : null;
+  let frame = null;
+  try { frame = typeof req.frame === 'function' ? req.frame() : null; } catch { frame = null; }
   const isMainFrame = !frame || (typeof frame.parentFrame === 'function' ? frame.parentFrame() === null : true);
   const isMainNav = isNav && isMainFrame;
 
@@ -113,19 +114,64 @@ async function guardRequest(route, session = null) {
     }
   }
 
-  // If a main-frame navigation targets a non-loopback host, revoke explicit loopback navigation permission
-  // immediately so a subsequent redirect cannot bounce back into localhost.
-  if (isMainNav && session && !isLoopbackHost(u.hostname)) {
-    session._explicitLoopbackNav = false;
+  let reqPage = null;
+  try {
+    if (frame) reqPage = typeof frame.page === 'function' ? frame.page() : (session && !session.pages ? session.page : null);
+  } catch { reqPage = null; }
+  const frameUrl = !isMainFrame && frame && typeof frame.url === 'function' ? frame.url() : '';
+
+  // If the originating page cannot be determined (e.g. window.open or target="_blank" rel="noreferrer" before frame exists),
+  // fail closed for private/loopback addresses unless it is a direct loopback navigation from a purely loopback session
+  // that has never had any public page (even a closed one).
+  if (!reqPage) {
+    if (isLoopbackHost(u.hostname)) {
+      let allowLoopbackPopup = false;
+      if (isNav && !redirectedFromPublic && session && !session.hadPublicPage && session.pages?.length) {
+        try {
+          const ref = typeof req.headers === 'function' ? (req.headers()?.referer || '') : '';
+          const refOk = !ref || isLoopbackHost(new URL(ref).hostname);
+          const allPagesLoopback = session.pages.every((p) => {
+            if (!p || p.isClosed()) return true;
+            const pUrl = session.pageState?.(p)?.activeMainFrameUrl || p.url();
+            return pUrl && isLoopbackHost(new URL(pUrl).hostname);
+          });
+          allowLoopbackPopup = refOk && allPagesLoopback;
+        } catch { allowLoopbackPopup = false; }
+      }
+      return allowLoopbackPopup ? route.continue() : route.abort('addressunreachable');
+    }
+    if (await hostAllowed(u.hostname)) return route.continue();
+    return route.abort('addressunreachable');
   }
 
-  const committedPageUrl = session?.page && !session.page.isClosed() ? session.page.url() : '';
-  const pageUrl = session?._activeMainFrameUrl || committedPageUrl;
-  const frameUrl = !isMainFrame && frame && typeof frame.url === 'function' ? frame.url() : '';
-  const explicitLoopback = !!(isMainNav && session?._explicitLoopbackNav && isLoopbackHost(u.hostname) && !redirectedFromPublic);
+  const st = session?.pageState?.(reqPage) || null;
+  // If a main-frame navigation targets a non-loopback host, revoke explicit loopback navigation permission
+  // on this page immediately and mark the session as having had a public page.
+  if (isMainNav && !isLoopbackHost(u.hostname)) {
+    if (st) { st.explicitLoopbackNav = false; st.hadPublicNav = true; }
+    if (session) session.hadPublicPage = true;
+  }
+
+  const committedPageUrl = !reqPage.isClosed() ? reqPage.url() : '';
+  const pageUrl = st?.activeMainFrameUrl || committedPageUrl;
+  let explicitLoopback = !!(isMainNav && st?.explicitLoopbackNav && isLoopbackHost(u.hostname) && !redirectedFromPublic);
+
+  // A pop-up's first navigation may arrive before the 'popup' event; allow loopback only if its opener is loopback
+  // and this pop-up has not navigated to any public origin yet.
+  if (isMainNav && isLoopbackHost(u.hostname) && !explicitLoopback && !redirectedFromPublic && !st?.hadPublicNav
+      && (!pageUrl || /^about:blank$/i.test(pageUrl))) {
+    const opener = typeof reqPage.opener === 'function' ? await reqPage.opener().catch(() => null) : null;
+    if (opener) {
+      const opSt = session?.pageState?.(opener) || null;
+      const opUrl = opSt?.activeMainFrameUrl || (!opener.isClosed() ? opener.url() : '');
+      try {
+        if (opUrl && isLoopbackHost(new URL(opUrl).hostname)) explicitLoopback = true;
+      } catch { /* ignore */ }
+    }
+  }
 
   if (await isRequestAllowed(u.hostname, pageUrl, { isExplicitNavigation: explicitLoopback, frameUrl, redirectedFromPublic })) {
-    if (isMainNav && session) session._activeMainFrameUrl = u.href;
+    if (isMainNav && st) st.activeMainFrameUrl = u.href;
     return route.continue();
   }
   return route.abort('addressunreachable');
@@ -179,8 +225,46 @@ async function launch(graphics = graphicsWork ? graphicsArgs() : []) {
   throw new Error(`No browser could be started (${String(last?.message || last).split('\n')[0]}). Install Chrome or Edge, or run \`npx playwright install chromium\`.`);
 }
 
+const MAX_POPUPS = 8;
+
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.page = null; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+
+  pageState(page) {
+    if (!page) return null;
+    let st = this._pageState.get(page);
+    if (!st) {
+      st = { activeMainFrameUrl: '', explicitLoopbackNav: false, hadPublicNav: false, attached: false };
+      this._pageState.set(page, st);
+    }
+    return st;
+  }
+
+  isPopupActive() {
+    return !this.app && this.pages.length > 1 && !!this.page && this.pages[0] !== this.page;
+  }
+
+  openPopupCount() {
+    return this.app ? 0 : Math.max(0, this.pages.filter((p) => p && !p.isClosed()).length - 1);
+  }
+
+  reconcileActivePage() {
+    if (this.app) return this.page;
+    this.pages = this.pages.filter((p) => p && !p.isClosed());
+    if (this.page && !this.page.isClosed()) {
+      if (!this.pages.includes(this.page)) this.pages.push(this.page);
+      return this.page;
+    }
+    this.page = this.pages[this.pages.length - 1] || null;
+    return this.page;
+  }
+
+  takePopupNotes() {
+    if (!this.popupNotes.length) return [];
+    const notes = this.popupNotes;
+    this.popupNotes = [];
+    return notes;
+  }
 
   /** Serializes AI `act()` and user `interact()` on the same Playwright page so they never race. */
   withLock(fn) {
@@ -191,11 +275,11 @@ class BrowserSession {
 
   async ensure(viewport) {
     this.touch();
-    if (this.page && !this.page.isClosed()) {
-      if (viewport) await this.page.setViewportSize(viewport);
-      return this.page;
-    }
     if (this.app) {
+      if (this.page && !this.page.isClosed()) {
+        if (viewport) await this.page.setViewportSize(viewport);
+        return this.page;
+      }
       // An Electron app: its first window is the page (a closed window means the app has quit).
       const w = this.app.windows().find((p) => !p.isClosed());
       if (!w) throw new Error('The app has no open window (it may have quit). Launch it again.');
@@ -203,15 +287,26 @@ class BrowserSession {
       if (viewport) await this.page.setViewportSize(viewport).catch(() => {});
       return this.page;
     }
-    if (!this.browser || !this.browser.isConnected()) this.browser = await launch();
-    const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
-    const saved = await logins.read(this.key);
-    this.loginSites = saved.sites;
-    // Saved sign-ins that the browser refuses must not stop it from opening.
-    const context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
-      .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
-    await context.route('**/*', (route) => guardRequest(route, this));
-    this.page = await context.newPage();
+    this.reconcileActivePage();
+    if (this.page && !this.page.isClosed()) {
+      if (viewport) await this.page.setViewportSize(viewport);
+      return this.page;
+    }
+    if (!this.browser || !this.browser.isConnected()) {
+      this.browser = await launch();
+      this.context = null;
+    }
+    if (!this.context) {
+      const options = { viewport: viewport || { width: 1280, height: 840 }, colorScheme };
+      const saved = await logins.read(this.key);
+      this.loginSites = saved.sites;
+      // Saved sign-ins that the browser refuses must not stop it from opening.
+      this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
+        .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
+      await this.context.route('**/*', (route) => guardRequest(route, this));
+    }
+    this.page = await this.context.newPage();
+    this.pages = [this.page];
     this.attach(this.page);
     return this.page;
   }
@@ -219,11 +314,12 @@ class BrowserSession {
   async gotoExplicit(page, url, opts = { waitUntil: 'domcontentloaded', timeout: 30000 }) {
     let targetIsLoopback = false;
     try { targetIsLoopback = isLoopbackHost(new URL(url).hostname); } catch { targetIsLoopback = false; }
-    this._explicitLoopbackNav = targetIsLoopback;
+    const st = this.pageState(page);
+    if (st) st.explicitLoopbackNav = targetIsLoopback;
     try {
       return await page.goto(url, opts);
     } finally {
-      this._explicitLoopbackNav = false;
+      if (st) st.explicitLoopbackNav = false;
     }
   }
 
@@ -274,15 +370,19 @@ class BrowserSession {
     }
   }
 
-  /** Listens to a page's console, errors, requests and dialogs (browser pages and app windows alike). */
+  /** Listens to a page's console, errors, requests and dialogs (browser pages and app windows alike). Attached once per page. */
   attach(page) {
+    const st = this.pageState(page);
+    if (st?.attached) return page;
+    if (st) st.attached = true;
     this.page = page;
-    this.page.setDefaultTimeout(ACTION_TIMEOUT);
-    this.page.on('console', (m) => { if (m.type() === 'error') this.pushEvent(`console error: ${m.text().slice(0, 300)}`); });
-    this.page.on('pageerror', (e) => this.pushEvent(`page error: ${String(e.message || e).slice(0, 300)}`));
-    this.page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) this.inflight.add(q); });
-    this.page.on('requestfinished', (q) => this.inflight.delete(q));
-    this.page.on('response', (r) => {
+    if (!this.app && !this.pages.includes(page)) this.pages.push(page);
+    page.setDefaultTimeout(ACTION_TIMEOUT);
+    page.on('console', (m) => { if (m.type() === 'error') this.pushEvent(`console error: ${m.text().slice(0, 300)}`); });
+    page.on('pageerror', (e) => this.pushEvent(`page error: ${String(e.message || e).slice(0, 300)}`));
+    page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) this.inflight.add(q); });
+    page.on('requestfinished', (q) => this.inflight.delete(q));
+    page.on('response', (r) => {
       const t = r.request().resourceType();
       // The app's own API calls (what a click really did on the server), not page loads or prefetches.
       if (['fetch', 'xhr'].includes(t) && !/[?&]_rsc=/.test(r.url())) {
@@ -294,20 +394,74 @@ class BrowserSession {
       // was rebuilt while the old server kept running.
       else if (r.status() >= 400 && ['script', 'stylesheet'].includes(t)) this.pushEvent(`HTTP ${r.status()} for the page's ${t === 'script' ? 'JavaScript' : 'CSS'} ${r.url().slice(0, 160)}: the page's code did not load, so its buttons and forms will not work. If you rebuilt the app, stop the running server and start it again.`);
     });
-    this.page.on('requestfailed', (q) => {
+    page.on('requestfailed', (q) => {
       this.inflight.delete(q);
       // A request the browser itself cancelled (a navigation replacing a prefetch, as Next.js does
       // with its ?_rsc= requests) is normal, not a broken app.
       if (/ERR_ABORTED|NS_BINDING_ABORTED|cancelled/i.test(q.failure()?.errorText || '')) return;
       if (['document', 'fetch', 'xhr', 'script'].includes(q.resourceType())) this.pushEvent(`request failed: ${q.method()} ${q.url().slice(0, 160)} (${q.failure()?.errorText || 'error'})`);
     });
-    this.page.on('dialog', (d) => {
+    page.on('dialog', (d) => {
       const dismiss = d.type() === 'confirm' || d.type() === 'prompt' || d.type() === 'beforeunload';
       this.pushEvent(`dialog (${d.type()}): ${d.message().slice(0, 200)} → ${dismiss ? 'dismissed' : 'accepted'}`);
       (dismiss ? d.dismiss() : d.accept()).catch(() => {});
     });
-    this.page.on('load', () => { this.page?.title().then((t) => { this._lastTitle = t || ''; }).catch(() => {}); });
-    return this.page;
+    page.on('load', () => { page.title().then((t) => { if (this.page === page) this._lastTitle = t || ''; }).catch(() => {}); });
+    if (!this.app) {
+      page.on('framenavigated', (fr) => {
+        try {
+          if (fr !== page.mainFrame()) return;
+          const u = new URL(fr.url());
+          if (/^https?:$/.test(u.protocol) && !isLoopbackHost(u.hostname)) this.hadPublicPage = true;
+        } catch { /* ignore */ }
+      });
+      page.on('popup', (popup) => {
+        this.pages = this.pages.filter((p) => p && !p.isClosed());
+        if (this.pages.length - 1 >= MAX_POPUPS) {
+          this.popupNotes.push(`Pop-up blocked (limit of ${MAX_POPUPS} open pop-ups reached).`);
+          popup.close().catch(() => {});
+          return;
+        }
+        this.attach(popup);
+        const pUrl = (() => { try { return popup.url(); } catch { return ''; } })();
+        this.popupNotes.push(`Pop-up opened (${pUrl && pUrl !== 'about:blank' ? pUrl : 'new window'}); switched to pop-up.`);
+        this._switchStreamTo(popup).catch(() => {});
+      });
+      page.on('close', () => {
+        const wasActive = this.page === page;
+        const wasMain = this.pages[0] === page;
+        const closedUrl = (() => { try { return page.url(); } catch { return ''; } })();
+        this.pages = this.pages.filter((p) => p && p !== page && !p.isClosed());
+        if (wasActive) {
+          const next = this.pages[this.pages.length - 1] || null;
+          this.page = next;
+          if (next) {
+            const nUrl = (() => { try { return next.url(); } catch { return ''; } })();
+            this.popupNotes.push(wasMain
+              ? `Opener closed (${closedUrl || 'about:blank'}); switched to ${nUrl || 'pop-up'}.`
+              : `Pop-up closed (${closedUrl || 'about:blank'}); returned to ${nUrl || 'previous page'}.`);
+            this._switchStreamTo(next).catch(() => {});
+          } else {
+            this.stopStream().catch(() => {});
+          }
+        }
+      });
+    }
+    return page;
+  }
+
+  async _switchStreamTo(targetPage) {
+    const hadStream = this.streaming || !!this.cdp;
+    await this.stopStream();
+    if (!targetPage || targetPage.isClosed() || this.page !== targetPage) return;
+    this._lastTitle = await targetPage.title().catch(() => '');
+    if (hadStream || streamHandler) {
+      await this.startStream().catch(() => {});
+      if (streamHandler && this.page === targetPage && !targetPage.isClosed()) {
+        const f = await frame(this.key).catch(() => null);
+        if (f) streamHandler({ type: 'frame', key: this.key, ...f });
+      }
+    }
   }
 
   async startStream(opts = {}) {
@@ -340,6 +494,8 @@ class BrowserSession {
             title: this._lastTitle || '',
             width: metadata?.deviceWidth || 1280,
             height: metadata?.deviceHeight || 840,
+            isPopup: this.isPopupActive(),
+            popupCount: this.openPopupCount(),
           });
         };
         this.cdp.on('Page.screencastFrame', this._frameListener);
@@ -357,6 +513,12 @@ class BrowserSession {
     this.streaming = false;
     if (this.cdp) {
       try { await this.cdp.send('Page.stopScreencast'); } catch { /* ignore */ }
+      try {
+        if (this._frameListener) this.cdp.off('Page.screencastFrame', this._frameListener);
+        await this.cdp.detach();
+      } catch { /* ignore */ }
+      this.cdp = null;
+      this._frameListener = null;
     }
   }
 
@@ -397,7 +559,7 @@ class BrowserSession {
       this._frameListener = null;
     }
     const b = this.browser, app = this.app, tmp = this.appTmp;
-    this.browser = null; this.page = null; this.app = null; this.appTmp = null;
+    this.browser = null; this.context = null; this.page = null; this.pages = []; this.hadPublicPage = false; this.popupNotes = []; this.app = null; this.appTmp = null;
     sessions.delete(this.key);
     try { require('./tools').clearBrowserHost?.(this.key); } catch { /* ignore */ }
     await b?.close().catch(() => {});
@@ -764,8 +926,12 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
   if (action === 'close') { const wasApp = !!s.app; await s.close(); return { text: wasApp ? 'App closed.' : 'Browser closed.' }; }
   if (action === 'launch') { await s.launchApp(input.path); }
   const viewport = input.width ? { width: Math.max(320, Math.min(input.width, 2560)), height: Math.max(480, Math.min(input.height || 900, 2000)) } : null;
-  const page = await s.ensure(viewport);
-  const settle = async () => { await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {}); };
+  let page = await s.ensure(viewport);
+  const settle = async (target = page) => {
+    if (!target || target.isClosed()) return;
+    await target.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+    await target.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+  };
   // Playwright's networkidle latch resolves in 0 ms once the initial page load has settled, so a
   // click/Enter that triggers an async fetch() + router.push() needs to wait for any requests it
   // started (plus the post-fetch navigation/DOM update) before we snapshot or judge s.unchanged.
@@ -774,6 +940,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
     const deadline = Date.now() + 4000;
     const idleLimit = Date.now() + 900;
     while (Date.now() < deadline) {
+      if (page.isClosed() || s.page !== page) break;
       if (s.inflight.size > 0) {
         await page.waitForTimeout(80).catch(() => {});
         if (s.inflight.size === 0) await page.waitForTimeout(80).catch(() => {});
@@ -783,8 +950,10 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
       if (Date.now() >= idleLimit) break;
       await page.waitForTimeout(80).catch(() => {});
     }
-    await settle();
-    return (await fingerprint(page)) === before;
+    const active = s.reconcileActivePage() || page;
+    await settle(active);
+    if (active !== page) return false;
+    return (await fingerprint(active)) === before;
   };
   if (signal?.aborted) throw new Error('Stopped.');
   if (streamHandler && !s.app && !s.streaming) await s.startStream().catch(() => {});
@@ -882,22 +1051,35 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined } = {}
       }
       default: throw new Error(`Unknown browser action "${action}". Use open, click, fill, select, check, press, wait, back, reload, read, screenshot, watch or close.`);
     }
+  } catch (err) {
+    const recovered = s.reconcileActivePage();
+    if (!page.isClosed() || !recovered || recovered.isClosed()) throw err;
+    await settle(recovered);
   } finally {
     emitCursor(false);
   }
-  const view = await snapshot(page, s, { full: !!input.full });
+  const activePage = s.reconcileActivePage() || page;
+  if (activePage !== page && !activePage.isClosed()) {
+    await settle(activePage);
+  }
+  const view = await snapshot(activePage, s, { full: !!input.full });
+  const popupNotes = s.takePopupNotes();
+  const popupLine = popupNotes.length ? `${popupNotes.join(' ')} Current page: ${view.url}${s.isPopupActive() ? ' (pop-up)' : ''}.` : '';
   const { text } = view;
   // Problems a user would hit, for the agent's UI check: errors since this step, or a click/Enter that
   // changed nothing at all (a submit that did not submit, a link that did not go anywhere).
-  const unchanged = s.unchanged && ['click', 'press'].includes(action);
+  const unchanged = s.unchanged && ['click', 'press'].includes(action) && activePage === page;
   s.unchanged = false;
   const errors = (s.lastEvents || []).filter((e) => !/^dialog/.test(e));
   const layoutLine = text.split('\n').find((l) => l.startsWith('Layout issues:'));
-  const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(page.url()).pathname}`
-    : errors.length ? `${errors[0].split(':')[0]} on ${new URL(page.url()).pathname}: ${errors[0].slice(0, 160)}`
-    : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(page.url()).pathname}` : null;
-  return { ...view, text: unchanged ? `${text}
-Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.` : text, issue };
+  const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(activePage.url()).pathname}`
+    : errors.length ? `${errors[0].split(':')[0]} on ${new URL(activePage.url()).pathname}: ${errors[0].slice(0, 160)}`
+    : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(activePage.url()).pathname}` : null;
+  const extra = [
+    popupLine,
+    unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.' : '',
+  ].filter(Boolean).join('\n');
+  return { ...view, text: extra ? `${text}\n${extra}` : text, issue };
 }
 
 /** A cheap signature of what the user sees: address plus visible text and form/dialog state. */
@@ -919,12 +1101,14 @@ const isOpen = (key) => !!sessions.get(key)?.page;
 /** A small picture of what a browser session shows now, for the live pane (never sent to the model). */
 async function frame(key) {
   const s = sessions.get(key);
-  if (!s?.page || s.page.isClosed()) return null;
+  if (!s) return null;
+  s.reconcileActivePage();
+  if (!s.page || s.page.isClosed()) return null;
   try {
     const url = s.page.url();
-    if (isErrorUrl(url)) return { url, title: '', data: null, errorPage: true };
+    if (isErrorUrl(url)) return { url, title: '', data: null, errorPage: true, isPopup: s.isPopupActive(), popupCount: s.openPopupCount() };
     const png = await s.page.screenshot({ type: 'jpeg', quality: 82, timeout: 15000 });
-    return { url, title: await s.page.title().catch(() => ''), data: png.toString('base64') };
+    return { url, title: await s.page.title().catch(() => ''), data: png.toString('base64'), isPopup: s.isPopupActive(), popupCount: s.openPopupCount() };
   } catch { return null; }
 }
 
@@ -959,6 +1143,16 @@ async function interact(key, action, payload = {}) {
   if (action === 'stop') {
     if (s.page && !s.page.isClosed()) await s.page.evaluate(() => window.stop()).catch(() => {});
     return frame(key);
+  }
+  if (action === 'closePopup') {
+    return s.withLock(async () => {
+      if (s.isPopupActive() && s.page && !s.page.isClosed()) {
+        await s.page.close().catch(() => {});
+      }
+      s.reconcileActivePage();
+      if (streamHandler && !s.app && s.page && !s.page.isClosed()) await s._switchStreamTo(s.page).catch(() => {});
+      return frame(key);
+    });
   }
   return s.withLock(async () => {
     const page = await s.ensure();
@@ -1007,6 +1201,10 @@ async function interact(key, action, payload = {}) {
       if (payload.key) await page.keyboard.press(String(payload.key));
       else if (payload.text) await page.keyboard.type(String(payload.text));
       await page.waitForTimeout(120).catch(() => {});
+    }
+    const active = s.reconcileActivePage();
+    if (active && active !== page && streamHandler && !s.app) {
+      await s._switchStreamTo(active).catch(() => {});
     }
     s.saveLoginsSoon();
     return frame(key);
@@ -1058,4 +1256,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };

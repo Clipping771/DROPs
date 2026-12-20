@@ -342,3 +342,231 @@ test('interactive browser: user interact() and AI act() share the exact same tab
     s.close();
   }
 });
+
+test('browser: sign-in pop-up sets cookie, closes itself, and opener keeps form state', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srvPopup = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Opener</title><body>
+        <label for="draft">Draft</label><input id="draft" />
+        <button id="signin" onclick="window.open('/auth', 'auth', 'width=420,height=500')">Sign in with Test</button>
+        <button id="check" onclick="fetch('/me').then(r=>r.text()).then(t=>{document.getElementById('status').textContent=t;})">Check session</button>
+        <p id="status">signed-out</p>
+      </body>`);
+    }
+    if (req.url === '/auth') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Auth Pop-up</title><body>
+        <h1>Authorize</h1>
+        <button id="approve" onclick="fetch('/approve').then(()=>window.close())">Approve</button>
+      </body>`);
+    }
+    if (req.url === '/approve') {
+      res.writeHead(200, { 'set-cookie': 'sid=ok; Path=/', 'content-type': 'text/plain' });
+      return res.end('ok');
+    }
+    if (req.url === '/me') {
+      const ok = /sid=ok/.test(req.headers.cookie || '');
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      return res.end(ok ? 'signed-in' : 'signed-out');
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => srvPopup.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srvPopup.address().port}`;
+  const k = 'popup-flow-' + process.pid;
+  const streamedUrls = [];
+  browser.setStreamHandler((ev) => { if (ev.key === k && ev.type === 'frame') streamedUrls.push(ev.url); });
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    await browser.act(k, { action: 'fill', target: 'Draft', value: 'keep-this-note' });
+    const openPopupRes = await browser.act(k, { action: 'click', target: 'Sign in with Test' });
+    assert.match(openPopupRes.text, /Pop-up opened/i);
+    assert.match(openPopupRes.text, /Auth Pop-up|Authorize/);
+    const fPopup = await browser.frame(k);
+    assert.equal(fPopup.isPopup, true, 'frame reports active pop-up');
+
+    // Approve inside pop-up sets cookie and closes itself mid-action
+    const approveRes = await browser.act(k, { action: 'click', target: 'Approve' });
+    assert.match(approveRes.text, /Pop-up closed/i);
+    assert.match(approveRes.text, /Opener/);
+    const fMain = await browser.frame(k);
+    assert.equal(fMain.isPopup, false, 'returned to opener');
+    assert.ok(streamedUrls.some((u) => /\/auth/.test(u)), 'CDP stream switched to pop-up');
+    assert.ok(streamedUrls.some((u) => /\/$/.test(u)), 'CDP stream switched back to opener');
+
+    // Opener kept its form state AND has the session cookie from the pop-up
+    const checkRes = await browser.act(k, { action: 'click', target: 'Check session' });
+    assert.match(checkRes.text, /signed-in/);
+    assert.match(checkRes.text, /keep-this-note/);
+  } finally {
+    browser.setStreamHandler(null);
+    await browser.closeKey(k);
+    srvPopup.close();
+  }
+});
+
+test('browser: nested pop-ups, opener closing first, and pop-up limit', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srvNested = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/') {
+      return res.end(`<!doctype html><title>Main</title><body>
+        <button onclick="window.open('/p1', 'p1')">Open P1</button>
+        <button onclick="for(let i=0;i<10;i++) window.open('/p1?i='+i, 'm'+i)">Spam popups</button>
+        <button onclick="setTimeout(()=>window.close(), 20)">Close self</button>
+      </body>`);
+    }
+    if (req.url.startsWith('/p1')) {
+      return res.end(`<!doctype html><title>P1</title><body>
+        <button onclick="window.open('/p2', 'p2')">Open P2</button>
+        <button onclick="window.close()">Close P1</button>
+      </body>`);
+    }
+    return res.end(`<!doctype html><title>P2</title><body><button onclick="window.close()">Close P2</button></body>`);
+  });
+  await new Promise((r) => srvNested.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srvNested.address().port}`;
+  const k = 'popup-nest-' + process.pid;
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    // Nested pop-ups: Main -> P1 -> P2, then close P2 -> P1, close P1 -> Main
+    await browser.act(k, { action: 'click', target: 'Open P1' });
+    const rP2 = await browser.act(k, { action: 'click', target: 'Open P2' });
+    assert.match(rP2.text, /P2/);
+    await browser.interact(k, 'closePopup');
+    assert.match((await browser.frame(k)).title, /P1/);
+    await browser.interact(k, 'closePopup');
+    assert.match((await browser.frame(k)).title, /Main/);
+    assert.equal((await browser.frame(k)).isPopup, false);
+
+    // Pop-up limit (MAX_POPUPS = 8)
+    const spamRes = await browser.act(k, { action: 'click', target: 'Spam popups' });
+    assert.match(spamRes.text, /Pop-up blocked/i);
+    assert.ok((await browser.frame(k)).popupCount <= 8);
+  } finally {
+    await browser.closeKey(k);
+    srvNested.close();
+  }
+});
+
+test('browser: per-page guardRequest isolates public pop-up from localhost opener and vice versa', async () => {
+  const pageStates = new WeakMap();
+  const getState = (p) => {
+    let st = pageStates.get(p);
+    if (!st) { st = { activeMainFrameUrl: '', explicitLoopbackNav: false, hadPublicNav: false }; pageStates.set(p, st); }
+    return st;
+  };
+  const session = { pageState: getState };
+
+  const localhostOpener = { isClosed: () => false, url: () => 'http://127.0.0.1:3000/' };
+  getState(localhostOpener).activeMainFrameUrl = 'http://127.0.0.1:3000/';
+
+  const publicPopup = { isClosed: () => false, url: () => 'about:blank', opener: async () => localhostOpener };
+  const publicOpener = { isClosed: () => false, url: () => 'https://example.com/' };
+  getState(publicOpener).activeMainFrameUrl = 'https://example.com/';
+  const localhostPopup = { isClosed: () => false, url: () => 'http://127.0.0.1:3000/auth', opener: async () => publicOpener };
+  getState(localhostPopup).activeMainFrameUrl = 'http://127.0.0.1:3000/auth';
+  getState(localhostPopup).explicitLoopbackNav = true;
+
+  const runRoute = async ({ url, page, resourceType = 'document', isNav = true, isMainFrame = true, redirectedFromUrl = null }) => {
+    let verdict = null;
+    const req = {
+      url: () => url,
+      resourceType: () => resourceType,
+      isNavigationRequest: () => isNav,
+      frame: () => (page ? { parentFrame: () => (isMainFrame ? null : {}), url: () => (page.url?.() || ''), page: () => page } : null),
+      redirectedFrom: () => (redirectedFromUrl ? { url: () => redirectedFromUrl, redirectedFrom: () => null } : null),
+    };
+    const route = {
+      request: () => req,
+      continue: () => { verdict = 'continue'; },
+      abort: (reason) => { verdict = `abort:${reason}`; },
+    };
+    await browser.guardRequest(route, session);
+    return verdict;
+  };
+
+  // 1. Public pop-up opened by localhost opener navigates to public origin, then tries to hit localhost directly & via redirect -> BLOCKED
+  assert.equal(await runRoute({ url: 'https://example.com/login', page: publicPopup }), 'continue');
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/steal', page: publicPopup }), 'abort:addressunreachable');
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/steal', page: publicPopup, redirectedFromUrl: 'https://example.com/redir' }), 'abort:addressunreachable');
+
+  // 2. Meanwhile localhost opener itself can still reach localhost
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/api', page: localhostOpener, resourceType: 'fetch', isNav: false }), 'continue');
+
+  // 3. Public opener cannot reach localhost even while a localhost pop-up is open
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/api', page: publicOpener, resourceType: 'fetch', isNav: false }), 'abort:addressunreachable');
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/steal', page: publicOpener }), 'abort:addressunreachable');
+
+  // 4. Unknown page cannot reach localhost/private addresses
+  assert.equal(await runRoute({ url: 'http://127.0.0.1:3000/secret', page: null }), 'abort:addressunreachable');
+});
+
+test('browser: target="_blank" rel="noreferrer" works on localhost and is blocked after any public page', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  let secretHits = 0;
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Local Home</title><body>
+        <a target="_blank" rel="noreferrer" href="/target">Open Noreferrer</a>
+      </body>`);
+    }
+    if (req.url === '/target') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Noreferrer Target</title><body><h1>Reached safely</h1></body>`);
+    }
+    if (req.url === '/secret') {
+      secretHits++;
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><title>Secret</title><body><h1>Leaked</h1></body>`);
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'noreferrer-' + process.pid;
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    // 1. In a purely localhost session, rel="noreferrer" target="_blank" opens /target (not chrome-error://)
+    const r1 = await browser.act(k, { action: 'click', target: 'Open Noreferrer' });
+    assert.match(r1.text, /Noreferrer Target|Reached safely/);
+    const f1 = await browser.frame(k);
+    assert.equal(f1.isPopup, true);
+    assert.match(f1.url, /\/target$/);
+    await browser.interact(k, 'closePopup');
+
+    // 2. Once a public page has been visited (even if it closes itself), rel="noreferrer" to localhost is blocked
+    const s = browser.sessionFor(k);
+    const ctx = s.page.context();
+    await ctx.route('http://public.example/**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><title>Public</title><body>
+        <a id="leak" target="_blank" rel="noreferrer" href="${baseUrl}/secret" onclick="setTimeout(()=>window.close(), 30)">Leak</a>
+      </body>`,
+    }));
+    const pubPage = await ctx.newPage();
+    s.attach(pubPage);
+    await pubPage.goto('http://public.example/', { waitUntil: 'domcontentloaded' });
+    assert.equal(s.hadPublicPage, true, 'session records public page');
+
+    // Click noreferrer link to localhost from public page, which also closes itself
+    await pubPage.click('#leak');
+    await pubPage.waitForEvent('close', { timeout: 5000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+
+    assert.equal(secretHits, 0, 'public page opening localhost with noreferrer and closing itself must be blocked');
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});

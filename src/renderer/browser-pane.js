@@ -220,6 +220,11 @@ function updateBrowserFrameUi(f, v) {
     }
   }
   if (document.activeElement !== addr) addr.value = currentUrl;
+  const isPopup = !!f?.isPopup;
+  const popupBadge = $('.bp-popup-badge', shell);
+  const popupClose = $('.bp-popup-close', shell);
+  if (popupBadge) popupBadge.hidden = !isPopup;
+  if (popupClose) popupClose.hidden = !isPopup;
   $('.bp-ext-btn', shell).disabled = !/^https?:\/\//i.test(currentUrl);
   addr.dataset.currentUrl = currentUrl;
   if (!empty.hidden) updatePreviewLaunchAction(v);
@@ -318,6 +323,8 @@ function renderBrowserPane(v, fresh) {
             <input class="bp-addr mono" type="text" aria-label="Preview URL" placeholder="Enter a preview URL" spellcheck="false" />
             <button class="ui-icon-btn bp-open-btn" type="submit" title="Open URL" aria-label="Open URL">${icon('arrowRight', 'xs')}</button>
           </div>
+          <span class="bp-popup-badge" hidden>Pop-up</span>
+          <button type="button" class="ui-icon-btn bp-popup-close" title="Close pop-up" aria-label="Close pop-up" hidden>${icon('x', 'xs')}</button>
           <button type="button" class="ui-icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" aria-label="Stop loading" hidden>${icon('square', 'xs')}</button>
           <button type="button" class="ui-icon-btn bp-login-btn" title="Stay signed in" aria-label="Stay signed in" aria-haspopup="dialog" aria-expanded="false">${icon('key', 'xs')}</button>
           <button type="button" class="ui-icon-btn bp-ext-btn" title="Open in system browser" aria-label="Open in system browser">${icon('external', 'xs')}</button>
@@ -384,6 +391,7 @@ function renderBrowserPane(v, fresh) {
       else addr.focus();
     };
     nav.querySelectorAll('.bp-btn').forEach((b) => (b.onclick = () => runNav(b.dataset.act)));
+    $('.bp-popup-close', shell).onclick = () => runNav('closePopup');
     $('.bp-launch-btn', shell).onclick = () => {
       const { openUrl, startCommand, key } = box._bp;
       if (openUrl) runNav('open', { url: openUrl });
