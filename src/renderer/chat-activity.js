@@ -130,7 +130,7 @@ function stepsHost(parent) {
 }
 
 function isActivityBlock(type, name) {
-  return type === 'tool_use' && name !== 'wrap_up' && name !== 'mark_chapter';
+  return type === 'tool_use' && name !== 'wrap_up' && name !== 'mark_chapter' && name !== 'show_visual';
 }
 
 function putNarrationInActivity(v, group) {
@@ -706,6 +706,13 @@ function onEvent(ev) {
       }
       break;
     }
+    case 'visual': {
+      v.el.querySelector(`[data-visual="${CSS.escape(ev.id)}"]`)?.remove();
+      place(v, visualEl(ev.id, ev.title, ev.html, true));
+      v.group = null;
+      break;
+    }
+    case 'visual-gone': v.el.querySelector(`[data-visual="${CSS.escape(ev.id)}"]`)?.remove(); break;
     case 'page-pictures':
       for (const p of ev.pictures || []) rememberScreenshot(v, p.label, p.source, p.comparisonId);
       break;

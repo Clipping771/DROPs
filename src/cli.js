@@ -248,7 +248,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
   let agent;
   const approvalSignal = new AbortController();
   let approvals = Promise.resolve();
-  const deps = {
+  const deps = { noChat: true,
     getSettings: () => settings, getApiKey: () => anthropicKey, getGeminiKey: () => geminiKey, mcp,
     // In the headless CLI a key set in the environment wins over one saved in the app's Settings.
     getProviderKey,

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('drops', {
   info: invoke('app:info'),
   getSettings: invoke('settings:get'),
   showNotification: invoke('notification:show'),
+  visualReport: invoke('visual:report'),
   onNotificationSession: on('notification:open-session'),
   notificationReady: invoke('notification:ready'),
   setSettings: invoke('settings:set'),

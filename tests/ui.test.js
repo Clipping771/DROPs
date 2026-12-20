@@ -3966,6 +3966,58 @@ test('pictures DROPs took of a page change show under the answer, side by side, 
   if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
 });
 
+test('a drawing in the chat is shown in a closed box: it can offer a choice, and cannot reach the network, DROPs or another page', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
+  const hits = [];
+  const srv = require('node:http').createServer((req, res) => { hits.push(req.url); res.end('x'); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const out = `http://127.0.0.1:${srv.address().port}`;
+  const draw = (id, title, html) => win.evaluate(({ id, title, html }) => { const v = currentView(); onEvent({ sessionId: v.id, type: 'visual', id, title, html }); }, { id, title, html });
+  const frameOf = (id) => win.locator(`.thread:not([hidden]) [data-visual="${id}"] iframe`);
+  try {
+    await win.evaluate(async () => { if (!S.project) await openScratchProject(); await newSession(); const v = currentView(); v.data.messages.push({ role: 'user', content: 'show me' }); v.data.turns.push({ msgIndex: 0 }); showCurrent(); document.querySelector('#input').value = ''; });
+    await draw('v1', 'Two looks', `<button class="pick" data-choose="Option 1: calm">1. Calm <span class="muted">slow and quiet</span></button><button class="pick" data-choose="Option 2: lively">2. Lively</button>
+      <div class="card"><div class="row"><span class="big">42</span><span class="muted">steps done</span></div><svg viewBox="0 0 640 90"><rect x="0" y="20" width="420" height="18" rx="4" fill="var(--c1)"/><rect x="0" y="54" width="260" height="18" rx="4" fill="var(--c2)"/><text x="430" y="34">this week</text><text x="270" y="68">last week</text></svg></div><button id="faint" style="background:#f4f4f5;color:white">Read me</button><p id="out"></p>
+      <script>const said = []; const say = (x) => { said.push(x); document.getElementById('out').textContent = said.join(' '); };
+      fetch('${out}/fetch').catch(() => say('nofetch')); const i = new Image(); i.onerror = () => say('noimg'); i.src = '${out}/img';
+      try { parent.document.title; say('PARENT'); } catch { say('noparent'); } say(typeof window.drops === 'undefined' ? 'nodrops' : 'DROPS'); try { localStorage.x = 1; say('STORE'); } catch { say('nostore'); }</script>`);
+    const box = frameOf('v1').contentFrame();
+    await box.locator('#out').filter({ hasText: 'nofetch' }).filter({ hasText: 'noimg' }).waitFor({ timeout: 10000 });
+    assert.deepEqual((await box.locator('#out').textContent()).split(' ').sort(), ['nodrops', 'nofetch', 'noimg', 'noparent', 'nostore']);
+    const size = await frameOf('v1').evaluate((f) => f.getBoundingClientRect().height);
+    assert.ok(size > 200 && size < 600, `as tall as its content: ${size}`);
+    assert.equal(await box.locator('body').evaluate((b) => getComputedStyle(b).color), await win.evaluate(() => getComputedStyle(document.body).color), 'the text has the colour of the chat');
+    assert.equal(await box.locator('#faint').evaluate((b) => getComputedStyle(b).color), 'rgb(17, 17, 19)', 'white text on white is made readable');
+    if (dir) await win.screenshot({ path: path.join(dir, 'visual-dark.png') });
+    const sent = await win.evaluate(() => currentView().data.messages.length);
+    await box.getByText('2. Lively').click();
+    await win.waitForFunction(() => document.querySelector('#input').value === 'Option 2: lively');
+    await box.getByText('1. Calm').click();
+    await win.waitForFunction(() => document.querySelector('#input').value === 'Option 1: calm');
+    assert.equal(await win.evaluate(() => currentView().data.messages.length), sent, 'a choice is never sent by itself');
+
+    await draw('v2', 'Runaway', `<p>a</p><script>location.href = '${out}/leave'; setTimeout(() => { for (;;); }, 300);</script>`);
+    await win.waitForTimeout(1200);
+    const started = Date.now();
+    await win.evaluate(() => document.title);
+    assert.ok(Date.now() - started < 1500, 'an endless loop in a drawing does not freeze DROPs');
+    assert.deepEqual(hits, [], 'nothing reached the network');
+    await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'visual-gone', id: 'v2' }); });
+    assert.equal(await frameOf('v2').count(), 0);
+
+    const again = await win.evaluate(async () => {
+      const v = currentView();
+      v.data.messages.push({ role: 'user', content: 'show me' }, { role: 'assistant', content: [{ type: 'tool_use', id: 'h1', name: 'show_visual', input: { title: 'Old one', html: '<p id="old">still here</p>' } }, { type: 'tool_use', id: 'h2', name: 'show_visual', input: { title: 'Broken', html: '<p>x</p>' } }] });
+      v.data.turns.push({ msgIndex: v.data.messages.length - 2 });
+      v.data.toolMeta.h1 = { status: 'done' }; v.data.toolMeta.h2 = { status: 'error' };
+      renderHistory(v); showCurrent();
+      return [...v.el.querySelectorAll('[data-visual]')].map((el) => el.dataset.visual);
+    });
+    assert.deepEqual(again, ['h1'], 'it is there again after a reload, without the one that failed');
+    await frameOf('h1').contentFrame().locator('#old').waitFor({ timeout: 10000 });
+  } finally { srv.close(); await win.evaluate(() => { document.querySelector('#input').value = ''; }); }
+});
+
 test('while a plan runs, dew hangs under its current step and the working line keeps the drop', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const shown = await win.evaluate(async () => {
