@@ -464,6 +464,37 @@ function providerFallback(session, t, err) {
   return false;
 }
 
+const TRANSIENT_CUTOFF_RE = /ECONNRESET|ETIMEDOUT|EPIPE|UND_ERR_|socket hang up|premature close|terminated|timed out|timeout|overloaded|stream ended|fetch failed|connection.*closed/i;
+
+/** Auto-resumes from where the run stopped when a free or slow server drops mid-response or hits a transient error. */
+async function retryTransientServerCutoff(session, t, err) {
+  const { run, signal } = t;
+  if (signal?.aborted) return false;
+  const status = err?.status;
+  const isTransient = Boolean(
+    err?.partialStream
+    || status === 408 || status === 429 || status === 502 || status === 503 || status === 504 || status === 529
+    || TRANSIENT_CUTOFF_RE.test(String(err?.code || '') + ' ' + String(err?.message || ''))
+  );
+  if (!isTransient) return false;
+  run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
+  if (run.serverCutoffRetries > 3) return false;
+  session.emit('notice', { transient: true, message: `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…` });
+  if (typeof err?.partialText === 'string' && err.partialText.trim()) {
+    const msgs = session.data.messages;
+    if (msgs[msgs.length - 1]?.role === 'user') {
+      msgs.push({ role: 'assistant', content: [{ type: 'text', text: err.partialText }] });
+    }
+    msgs.push({ role: 'user', content: [{ type: 'text', text: '[DROPs resume] The model server cut off mid-response. Continue from where you stopped without repeating completed work.' }] });
+  }
+  const waitMs = Math.min(1500, 250 * (2 ** (run.serverCutoffRetries - 1)));
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), waitMs);
+    signal?.addEventListener?.('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
+  });
+  return !signal?.aborted;
+}
+
 /** One model request with the system prompt and session-state handoff. Returns the message or CONTINUE. */
 async function requestStep(session, t) {
   const { s, run, signal, text } = t;
@@ -494,6 +525,7 @@ async function requestStep(session, t) {
     if (retryMalformedToolCall(session, t, err)) return CONTINUE;
     if (recoverContextOverflow(session, t, err)) return CONTINUE;
     if (providerFallback(session, t, err)) return CONTINUE;
+    if (await retryTransientServerCutoff(session, t, err)) return CONTINUE;
     throw err;
   }
 }
