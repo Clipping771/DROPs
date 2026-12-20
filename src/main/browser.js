@@ -120,21 +120,22 @@ async function guardRequest(route, session = null) {
   } catch { reqPage = null; }
   const frameUrl = !isMainFrame && frame && typeof frame.url === 'function' ? frame.url() : '';
 
-  // If the originating page cannot be determined (e.g. window.open before the frame exists),
-  // fail closed for private/loopback addresses unless it is a direct loopback pop-up from a purely loopback session.
+  // If the originating page cannot be determined (e.g. window.open or target="_blank" rel="noreferrer" before frame exists),
+  // fail closed for private/loopback addresses unless it is a direct loopback navigation from a purely loopback session
+  // that has never had any public page (even a closed one).
   if (!reqPage) {
     if (isLoopbackHost(u.hostname)) {
       let allowLoopbackPopup = false;
-      if (isNav && !redirectedFromPublic && session?.pages?.length) {
+      if (isNav && !redirectedFromPublic && session && !session.hadPublicPage && session.pages?.length) {
         try {
           const ref = typeof req.headers === 'function' ? (req.headers()?.referer || '') : '';
-          const refIsLoopback = !!ref && isLoopbackHost(new URL(ref).hostname);
+          const refOk = !ref || isLoopbackHost(new URL(ref).hostname);
           const allPagesLoopback = session.pages.every((p) => {
             if (!p || p.isClosed()) return true;
             const pUrl = session.pageState?.(p)?.activeMainFrameUrl || p.url();
             return pUrl && isLoopbackHost(new URL(pUrl).hostname);
           });
-          allowLoopbackPopup = refIsLoopback && allPagesLoopback;
+          allowLoopbackPopup = refOk && allPagesLoopback;
         } catch { allowLoopbackPopup = false; }
       }
       return allowLoopbackPopup ? route.continue() : route.abort('addressunreachable');
@@ -145,10 +146,10 @@ async function guardRequest(route, session = null) {
 
   const st = session?.pageState?.(reqPage) || null;
   // If a main-frame navigation targets a non-loopback host, revoke explicit loopback navigation permission
-  // on this page immediately so a subsequent redirect cannot bounce back into localhost.
-  if (isMainNav && st && !isLoopbackHost(u.hostname)) {
-    st.explicitLoopbackNav = false;
-    st.hadPublicNav = true;
+  // on this page immediately and mark the session as having had a public page.
+  if (isMainNav && !isLoopbackHost(u.hostname)) {
+    if (st) { st.explicitLoopbackNav = false; st.hadPublicNav = true; }
+    if (session) session.hadPublicPage = true;
   }
 
   const committedPageUrl = !reqPage.isClosed() ? reqPage.url() : '';
@@ -238,7 +239,7 @@ async function start(graphics) {
 const MAX_POPUPS = 8;
 
 class BrowserSession {
-  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
+  constructor(key) { this.key = key; this.browser = null; this.context = null; this.page = null; this.pages = []; this._pageState = new WeakMap(); this.hadPublicPage = false; this.popupNotes = []; this.cdp = null; this.streaming = false; this.lastEmitAt = 0; this._lastTitle = ''; this._frameListener = null; this.events = []; this.api = []; this.inflight = new Set(); this.timer = null; this.lastStatus = null; this._lock = Promise.resolve(); }
 
   pageState(page) {
     if (!page) return null;
@@ -419,6 +420,13 @@ class BrowserSession {
     });
     page.on('load', () => { page.title().then((t) => { if (this.page === page) this._lastTitle = t || ''; }).catch(() => {}); });
     if (!this.app) {
+      page.on('framenavigated', (fr) => {
+        try {
+          if (fr !== page.mainFrame()) return;
+          const u = new URL(fr.url());
+          if (/^https?:$/.test(u.protocol) && !isLoopbackHost(u.hostname)) this.hadPublicPage = true;
+        } catch { /* ignore */ }
+      });
       page.on('popup', (popup) => {
         this.pages = this.pages.filter((p) => p && !p.isClosed());
         if (this.pages.length - 1 >= MAX_POPUPS) {
@@ -563,7 +571,7 @@ class BrowserSession {
       this._frameListener = null;
     }
     const b = this.browser, app = this.app, tmp = this.appTmp;
-    this.browser = null; this.context = null; this.page = null; this.pages = []; this.popupNotes = []; this.app = null; this.appTmp = null;
+    this.browser = null; this.context = null; this.page = null; this.pages = []; this.hadPublicPage = false; this.popupNotes = []; this.app = null; this.appTmp = null;
     sessions.delete(this.key);
     try { require('./tools').clearBrowserHost?.(this.key); } catch { /* ignore */ }
     await b?.close().catch(() => {});
@@ -1260,4 +1268,4 @@ async function previewSync(key, url, { reload = false } = {}) {
   });
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
