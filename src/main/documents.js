@@ -535,6 +535,43 @@ table{border-collapse:collapse;width:100%;margin:.4em 0 1em;font-size:10pt}th,td
 code,pre{font-family:Consolas,"Courier New",monospace;font-size:9.5pt;background:#f3f4f6}code{padding:1px 4px;border-radius:3px}pre{padding:10px 12px;white-space:pre-wrap;border-radius:6px}pre code{padding:0}blockquote{margin:0 0 .8em;padding:.1em 0 .1em 14px;border-left:3px solid #d1d5db;color:#4b5563}img{max-width:100%;max-height:220mm}a{color:#1d4ed8}hr{border:0;border-top:1px solid #d1d5db;margin:1.2em 0}.page{break-after:page}`;
 
 async function pdf(text, file, ctx) {
+  const trimmed = String(text ?? '').trim();
+  const pdfTools = require('./pdf-tools');
+  const mergeM = trimmed.match(/^<!--\s*pdf-merge\s*:\s*([\s\S]+?)\s*-->/i);
+  if (mergeM) {
+    const paths = mergeM[1].split(/[,\n]+/).map((s) => s.trim()).filter(Boolean);
+    const bufs = paths.map((p) => {
+      try { return fs.readFileSync(ctx.resolve(p)); } catch { throw new Error(`PDF not found in project: ${p}`); }
+    });
+    const { data, pageCount } = pdfTools.mergePdfs(bufs);
+    return { data, made: { pages: pageCount, headings: 0, tables: 0 }, pictures: 0 };
+  }
+  const splitM = trimmed.match(/^<!--\s*pdf-split\s*:\s*(.+?)\s+pages="([^"]+)"\s*-->/i);
+  if (splitM) {
+    let srcBuf;
+    try { srcBuf = fs.readFileSync(ctx.resolve(splitM[1].trim())); } catch { throw new Error(`PDF not found in project: ${splitM[1].trim()}`); }
+    const { data, pageCount } = pdfTools.splitPdf(srcBuf, splitM[2]);
+    return { data, made: { pages: pageCount, headings: 0, tables: 0 }, pictures: 0 };
+  }
+  const fillM = trimmed.match(/^<!--\s*pdf-fill\s*:\s*(.+?)\s*-->\s*([\s\S]*)$/i);
+  if (fillM) {
+    let srcBuf;
+    try { srcBuf = fs.readFileSync(ctx.resolve(fillM[1].trim())); } catch { throw new Error(`PDF not found in project: ${fillM[1].trim()}`); }
+    const body = fillM[2].trim();
+    let fields = {};
+    if (body.startsWith('{')) {
+      try { fields = JSON.parse(body); } catch { throw new Error('pdf-fill body must be valid JSON or "Field: Value" lines.'); }
+    } else {
+      for (const line of body.split('\n')) {
+        const kv = line.match(/^([^:=]+)\s*[:=]\s*(.+)$/);
+        if (kv) fields[kv[1].trim()] = kv[2].trim();
+      }
+    }
+    const { data, filled } = pdfTools.fillPdfForm(srcBuf, fields);
+    ctx.notes.add(`filled ${filled.length} form field(s): ${filled.join(', ')}`);
+    return { data, made: { pages: 1, headings: 0, tables: 0 }, pictures: 0 };
+  }
+
   const tokens = lexer(text), { Marked } = require('marked');
   let pictures = 0;
   const md = new Marked({ renderer: {
