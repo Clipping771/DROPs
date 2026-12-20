@@ -9,7 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const brand = require('./brand');
 const { resolveSessionTitle } = require('./session-title');
-const { isWorkRequest } = require('../shared/mid-run-intent');
+const { isClearRequest, isTimeQuestion, isWorkRequest } = require('../shared/mid-run-intent');
 const { followUpTitle, followUpRequestKey } = require('./follow-up-title');
 const tools = require('./tools');
 const providers = require('./providers');
@@ -90,6 +90,9 @@ function readFrameSnippet(root, frame) {
 const { isContinuationPrompt, isUserBugReport, isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 
 
+// Goes with a message that is neither clearly a request nor clearly a question.
+const UNSURE_NOTE = '[DROPs] This message is not in the plan. If it is a question, answer it now in one or two sentences, in the user\'s language, then go on with your work. If it asks for a change, add it to the plan with todo_write under a short title and do it.';
+
 class AgentSession {
   isSpecLocked() {
     const mode = this.data?.mode;
@@ -142,6 +145,8 @@ class AgentSession {
     this.disposed = false;
     liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
+    // A question about the time that an earlier version put in the plan is no work, and would never end.
+    if (Array.isArray(data.todos)) data.todos = data.todos.filter((task) => !(String(task.id || '').startsWith('follow-up-') && task.status !== 'completed' && isTimeQuestion(task.content || '')));
     for (const task of data.todos || []) {
       if (!String(task.id || '').startsWith('follow-up-')) continue;
       if (task.status === 'in_progress') task.status = 'pending';
@@ -489,7 +494,10 @@ class AgentSession {
     // A message typed now is that answer (like the card's "tell DROPs instead" box), not a dead letter.
     const said = String(text || '').trim();
     let followUpId = null;
-    if (work || isWorkRequest(said)) {
+    // Only what clearly asks for something becomes a plan step. Anything else goes to the model as it is: it may be
+    // a question in words DROPs does not know, and a question in the plan can never be finished.
+    const unsure = !work && isWorkRequest(said) && !isClearRequest(said);
+    if (work || isClearRequest(said)) {
       const safeText = shell.redact(said).text;
       const requestKey = followUpRequestKey(safeText);
       const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&
@@ -516,7 +524,7 @@ class AgentSession {
       if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });
       return true;
     }
-    this.steerQueue.push({ text, images, taskId, followUpId });
+    this.steerQueue.push({ text, images, taskId, followUpId, unsure });
     this.emit('steer-queued', { text, taskId, quiet, followUpId });
     return true;
   }
@@ -539,7 +547,10 @@ class AgentSession {
       this.emit('session-title', { title });
     }
     const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` },
-      ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : [])]);
+      ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : []),
+      ...(it.unsure ? [{ type: 'text', text: UNSURE_NOTE }] : [])]);
+    const unsure = items.filter((it) => it.unsure).map((it) => shell.redact(it.text).text.slice(0, 200));
+    if (unsure.length && this._activeRunState) (this._activeRunState.unsureMessages ||= []).push(...unsure);
     this.steeringInRequest.push({ items, blocks });
     return blocks;
   }
@@ -1578,7 +1589,7 @@ class AgentSession {
     try {
       const res = await this.requestModel('Screenshot description', {
         model: 'gemini-3.6-flash', system: 'You describe screenshots for a developer who cannot see them. Be concrete and short.',
-        messages: [{ role: 'user', content: [...images, { type: 'text', text: 'Describe each screenshot: the layout from top to bottom, all visible text, and anything that looks broken: overlapping or cut-off text, elements outside the window, empty areas where content should be, unreadable contrast, things that do not line up.' }] }],
+        messages: [{ role: 'user', content: [...images, { type: 'text', text: 'Describe each screenshot (numbered pictures with times on one sheet are one thing over time: say how it moves from one to the next): the layout from top to bottom, all visible text, and anything that looks broken: overlapping or cut-off text, elements outside the window, empty areas where content should be, unreadable contrast, things that do not line up.' }] }],
         tools: [], effort: 'low', signal: signal || new AbortController().signal, emit: () => {}, deps: this.deps, state: {},
       });
       return `[Screenshot described by a vision model, because the model in use cannot see images]\n${res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()}`;

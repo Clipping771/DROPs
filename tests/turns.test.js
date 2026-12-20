@@ -121,6 +121,29 @@ test('a message typed while a tool runs joins the same user turn as the tool res
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('only a clear request becomes a plan step; anything else is answered, and not forgotten at the end', async () => {
+  const { agent, data } = session();
+  const asked = [];
+  let calls = 0;
+  providers.callModel = async (request) => {
+    calls++;
+    asked.push(textOf(request.messages.at(-1)));
+    if (calls === 1) {
+      agent.steer('ei jinish ta bujhlam nah'); // neither a request nor a question DROPs knows
+      agent.steer('vai time kotokkhon lagbe');
+      agent.steer('also add a README');
+      return { content: [{ type: 'tool_use', id: 't1', name: 'list_dir', input: { path: '.' } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+    }
+    return { content: [{ type: 'text', text: 'Done.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+  };
+  try {
+    await agent.send('hi', opts);
+    assert.equal(data.todos.length, 1, 'the questions are not steps');
+    assert.match(asked[1], /bujhlam nah[\s\S]*This message is not in the plan/);
+    assert.equal(asked.filter((text) => /While you worked the user also wrote: "ei jinish ta bujhlam nah"/.test(text)).length, 1, 'asked about once before the end');
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});
+
 test('steering is requeued if the provider fails before returning a response', async () => {
   const { agent, data, events } = session();
   const resent = [];

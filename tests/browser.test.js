@@ -33,6 +33,41 @@ async function start() {
   base = `http://127.0.0.1:${srv.address().port}`;
 }
 
+test('browser: watch shows how something moves, only the part that moves, and says when nothing does', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const page = `<!doctype html><title>Move</title><body style="margin:0"><h1>Still</h1><div id="dot" style="position:absolute;left:600px;top:400px;width:20px;height:20px;background:red"></div>
+    <script>const t0 = performance.now(); (function f(t) { dot.style.left = 600 + ((t - t0) / 1000 * 100) % 200 + 'px'; requestAnimationFrame(f); })(t0);</script>`;
+  const orbit = `<!doctype html><title>Round</title><body style="margin:0"><canvas id="c" width="300" height="300"></canvas><script>const g = c.getContext('2d');
+    (function f(t) { g.clearRect(0, 0, 300, 300); for (const k of [0, Math.PI]) { const a = t / 1000 * 4 + k; g.beginPath(); g.arc(150 + 90 * Math.cos(a), 150 + 70 * Math.sin(a), 12 + 6 * Math.sin(a), 0, 7); g.fill(); } requestAnimationFrame(f); })(0);</script>`;
+  const web = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(req.url === '/orbit' ? orbit : page); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const k = `watch-${process.pid}`;
+  try {
+    try { await browser.act(k, { action: 'open', url: `http://127.0.0.1:${web.address().port}/` }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+    const moving = await browser.act(k, { action: 'watch', seconds: 1 });
+    const [, w, h, x, y] = moving.text.match(/part of the page that moves \((\d+)x(\d+) pixels at (\d+),(\d+)\)/).map(Number);
+    assert.ok(x > 500 && x + w <= 860 && w >= 120 && y > 300 && y <= 400 && y + h >= 420 && y + h < 520, `only the moving part: ${w}x${h} at ${x},${y}`);
+    const png = Buffer.from(moving.images[0].source.data, 'base64');
+    assert.ok(png.readUInt32BE(16) > 1000, 'four pictures side by side');
+    if (process.env.DROPS_PICTURE_DIR) require('node:fs').writeFileSync(require('node:path').join(process.env.DROPS_PICTURE_DIR, 'watch.png'), png);
+    assert.match((await browser.act(k, { action: 'watch', target: 'Still', seconds: 0.5 })).text, /Nothing moved in "Still"/);
+    // Two equal shapes that circle each other are told apart, and the way they go is said in words: a small model cannot see it.
+    await browser.act(k, { action: 'open', url: `http://127.0.0.1:${web.address().port}/orbit` });
+    const round = (await browser.act(k, { action: 'watch', seconds: 1.5 })).text;
+    assert.equal((round.match(/^[AB]: .*goes round, clockwise, size changes between \d+ and \d+/gm) || []).length, 2, round.slice(-900));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 200);
+    await assert.rejects(browser.act(k, { action: 'watch', seconds: 10 }, { signal: stop.signal }), 'Stop ends it');
+  } finally { await browser.closeKey(k); web.close(); }
+});
+
+test('a question about how a page moves points the model at watch', () => {
+  const { asksAboutMotion } = require('../src/main/agent-turn');
+  for (const text of ['http://localhost:3000/ er animation ta kivabe nore', 'how does the logo on https://example.com move?', 'https://example.com এর অ্যানিমেশন দেখো']) assert.ok(asksAboutMotion(text), text);
+  for (const text of ['add an animation to the button', 'read https://example.com/docs and summarise it']) assert.ok(!asksAboutMotion(text), text);
+});
+
 after(async () => { await browser.closeAll(); srv?.close(); });
 
 test('browser: a user journey with errors, layout and a screenshot', { timeout: 120_000 }, async (t) => {

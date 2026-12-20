@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { AgentSession } = require('../src/main/agent');
-const { liveStatusReply, recordedTestReply, inlineConversationContext } = require('../src/main/chat-response');
-const { midRunAction } = require('../src/shared/mid-run-intent');
+const { liveStatusReply, progressFacts, recordedTestReply, inlineConversationContext } = require('../src/main/chat-response');
+const { isClearRequest, isTimeQuestion, midRunAction } = require('../src/shared/mid-run-intent');
 const { keepUserFollowUps } = require('../src/main/agent-evidence');
 const { followUpTitle, followUpRequestKey } = require('../src/main/follow-up-title');
 const schedule = require('../src/main/schedule');
@@ -25,15 +25,32 @@ test('a message sent during a run is work unless it is a question or small talk'
   const work = ['make ui better', 'button ta boro koro', 'oita bodlao', 'board ta majhkhane ano', 'make it smart', 'dark mode chai',
     'sound lagbe', 'eta valo lagche na', 'ei icon e chap dile menu ashe nah', 'login kaj kore na', 'font choto', 'no, use blue',
     'not that one, the left one', 'and tests too', 'hover e shada dekhay', 'menu ta remove kor', 'emon chai', 'na oita na',
-    'wait, do the login first', 'leave the header alone', 'nice but make it bigger', 'ডার্ক মোড যোগ করো', 'cancel button ta boro koro'];
+    'wait, do the login first', 'leave the header alone', 'nice but make it bigger', 'ডার্ক মোড যোগ করো', 'cancel button ta boro koro',
+    'kotokkhon lagbe eta progress bar e dekhao', 'time ta 24 hour format e dekhabe', 'koto taka baki oita dashboard e dekhao'];
   for (const text of work) assert.equal(midRunAction(text), 'steer', text);
   const talk = ['kotodur holo?', 'ki korcho ekhon', 'what are you doing?', 'koto baki', 'tests pass koreche?', 'kon file e kaj korcho',
-    'eta ki safe', 'why did you pick vite', 'কত বাকি?', 'thanks vai', 'ok', 'valo hoyeche', 'wait', 'green rakhcos ken'];
+    'eta ki safe', 'why did you pick vite', 'কত বাকি?', 'thanks vai', 'ok', 'valo hoyeche', 'wait', 'green rakhcos ken',
+    'Vai time kotokkhon lagbe', 'kotokkhon lagbo', 'aro koto somoy lagbe', 'shesh hote koto deri', 'kichu pele', 'hoise naki', 'vai shob thik ache to',
+    'bro when will it be done', 'how much longer', 'ETA', 'কতক্ষণ লাগবে', 'ভাই আর কত সময় লাগবে', 'কোন ফাইলে কাজ করছ'];
   for (const text of talk) assert.equal(midRunAction(text), 'inline', text);
   for (const text of ['stop', 'thamo', 'vai thamo', 'থামো', 'Stop now!']) assert.equal(midRunAction(text), 'stop', text);
   assert.equal(midRunAction('stop the music'), 'steer');
   assert.equal(followUpTitle('make ui better', 'en'), 'Make ui better', 'the plan shows the user\'s words, not "Apply the latest feedback"');
   assert.ok(followUpTitle(`board ${'boro '.repeat(30)}`, 'en').length <= 61);
+});
+
+test('wishes and faults are plan steps, a sentence DROPs cannot place is not', () => {
+  for (const text of ['Dark mode chai', 'sound lagbe', 'font choto', 'login kaj kore na', 'eta valo lagche na', 'hover e shada dekhay', 'button ta boro koro', 'the header is broken',
+    'bg te mouse pointer rakhle shob sada dekha jay mouse pointer o', 'ডার্ক মোড চাই']) assert.ok(isClearRequest(text), text);
+  for (const text of ['ei jinish ta bujhlam nah', 'vai time kotokkhon lagbe', 'hoise naki', 'ami ektu bahire jacchi', 'thanks']) assert.ok(!isClearRequest(text), text);
+});
+
+test('a quick reply about time gets the facts to judge it from', () => {
+  for (const text of ['vai time kotokkhon lagbe', 'how long will it take', 'কতক্ষণ লাগবে', 'kobe shesh hobe']) assert.ok(isTimeQuestion(text), text);
+  for (const text of ['Fix hover contrast', 'kotokkhon lagbe oita header e add koro', 'date field lagbe']) assert.ok(!isTimeQuestion(text), text);
+  const data = { activeRun: { startedAt: 60_000 }, todos: [{ status: 'completed' }, { status: 'in_progress' }, { status: 'pending' }] };
+  assert.match(progressFacts(data, 13 * 60_000), /running for 12 minutes\. 1 of 3 plan steps are done/);
+  assert.equal(progressFacts({}), '');
 });
 
 test('rewriting a plan preserves a user follow-up until its own ID is updated', () => {
