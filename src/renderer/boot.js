@@ -622,31 +622,79 @@ async function init() {
   $('#optsBtn').onclick = openOptsMenu;
   // Workspace lenses: IDE, Focus, Studio and Mission Control.
   $$('#lensSeg .lens-btn').forEach((b) => (b.onclick = () => setLens(b.dataset.lens)));
+const DEFAULT_SHORTCUTS = [
+  { id: 'palette', label: 'Command palette', combo: 'Ctrl+K' },
+  { id: 'newSession', label: 'New session', combo: 'Ctrl+N' },
+  { id: 'openProject', label: 'Open project', combo: 'Ctrl+O' },
+  { id: 'settings', label: 'Settings', combo: 'Ctrl+,' },
+  { id: 'toggleSide', label: 'Toggle sidebar', combo: 'Ctrl+B' },
+  { id: 'toggleStage', label: 'Toggle right panel', combo: 'Ctrl+J' },
+  { id: 'splitView', label: 'Split view (two sessions)', combo: 'Ctrl+\\' },
+  { id: 'focusInput', label: 'Focus the message box', combo: 'Ctrl+L' },
+  { id: 'toggleTheme', label: 'Light / dark theme', combo: 'Ctrl+Shift+L' },
+  { id: 'focusLens', label: 'Focus mode (zen chat)', combo: 'Ctrl+Shift+F' },
+  { id: 'studioLens', label: 'Studio mode (wide workbench)', combo: 'Ctrl+Shift+S' },
+  { id: 'missionLens', label: 'Mission Control (fleet deck)', combo: 'Ctrl+Shift+M' },
+  { id: 'approve', label: 'Approve waiting action', combo: 'Ctrl+Shift+Y' },
+];
+
+function formatShortcutEvent(e) {
+  const key = String(e.key || '');
+  if (!key || ['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(key)) return '';
+  if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d{1,2}$/i.test(key)) return '';
+  const parts = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.metaKey) parts.push('Meta');
+  parts.push(key.length === 1 ? key.toUpperCase() : key);
+  return parts.join('+');
+}
+
+function getShortcutCombo(id) {
+  const custom = S.settings?.shortcuts?.[id];
+  if (custom) return custom;
+  return DEFAULT_SHORTCUTS.find((x) => x.id === id)?.combo || '';
+}
+
+function matchesShortcut(e, combo) {
+  if (!combo) return false;
+  const parts = combo.split('+').map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const key = parts[parts.length - 1];
+  const wantCtrl = parts.includes('ctrl');
+  const wantAlt = parts.includes('alt');
+  const wantShift = parts.includes('shift');
+  const wantMeta = parts.includes('meta');
+  return !!e.ctrlKey === wantCtrl && !!e.altKey === wantAlt && !!e.shiftKey === wantShift && !!e.metaKey === wantMeta && String(e.key || '').toLowerCase() === key;
+}
+
+window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCombo, matchesShortcut };
+
   initChatScroll();
 
   document.addEventListener('keydown', (e) => {
-    const k = e.key.toLowerCase();
+    if (window.__recordingShortcut) return;
     const inTerm = !!(/** @type {Element} */ (e.target))?.closest?.('#termHost, #termBody, .xterm');
-    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'k') {
-      if ((/** @type {Element} */ (e.target))?.closest?.('#editorPane')) return; // Inside Monaco editor, Ctrl+K opens Inline AI
+    const hit = (id) => matchesShortcut(e, getShortcutCombo(id));
+    if (hit('palette') || (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && e.key.toLowerCase() === 'p')) {
+      if ((/** @type {Element} */ (e.target))?.closest?.('#editorPane') && hit('palette')) return; // Inside Monaco editor, Ctrl+K opens Inline AI
       e.preventDefault(); Panels.openPalette();
     }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'p') { e.preventDefault(); Panels.openPalette(); }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'n') { if (!inTerm) { e.preventDefault(); newSession(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && k === ',') { e.preventDefault(); Panels.openSettings(); }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'o') { if (!inTerm) { e.preventDefault(); pickProject(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === '\\') { if (!inTerm) { e.preventDefault(); if (S.split) setSplit(null); else openSplitPicker(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'b') { if (!inTerm) { e.preventDefault(); Panels.toggleSide(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'j') { if (!inTerm) { e.preventDefault(); toggleStagePanel(); } }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'f') { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && e.shiftKey && k === 'm') { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
-    else if ((e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && k === 'y') || (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'a')) {
+    else if (hit('newSession')) { if (!inTerm) { e.preventDefault(); newSession(); } }
+    else if (hit('settings')) { e.preventDefault(); Panels.openSettings(); }
+    else if (hit('openProject')) { if (!inTerm) { e.preventDefault(); pickProject(); } }
+    else if (hit('splitView')) { if (!inTerm) { e.preventDefault(); if (S.split) setSplit(null); else openSplitPicker(); } }
+    else if (hit('toggleSide')) { if (!inTerm) { e.preventDefault(); Panels.toggleSide(); } }
+    else if (hit('toggleStage')) { if (!inTerm) { e.preventDefault(); toggleStagePanel(); } }
+    else if (hit('toggleTheme')) { e.preventDefault(); toggleTheme(); }
+    else if (hit('focusLens')) { e.preventDefault(); setLens(S.lens === 'focus' ? 'default' : 'focus'); }
+    else if (hit('studioLens')) { e.preventDefault(); setLens(S.lens === 'studio' ? 'default' : 'studio'); }
+    else if (hit('missionLens')) { e.preventDefault(); setLens(S.lens === 'mission' ? 'default' : 'mission'); }
+    else if (hit('approve') || (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'a')) {
       const approveBtn = $('#approvalDock .perm-card .btn.primary, #threads .perm-card .btn.primary');
       if (approveBtn) { e.preventDefault(); approveBtn.click(); }
     }
-    else if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && k === 'l') {
+    else if (hit('focusInput')) {
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();
     }
