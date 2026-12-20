@@ -277,3 +277,41 @@ test('a .docx can use an owner template .docx to keep its styles, headers, theme
 
   await assert.rejects(p.write('bad.docx', '<!-- template: missing.docx -->\n# Hi'), /Template not found/);
 });
+
+test('PDF tools: merge, split, and fill AcroForm fields without external libraries', { timeout: 60_000 }, async () => {
+  const p = project();
+  await p.write('one.pdf', '# Page One\n\nAlpha content');
+  await p.write('two.pdf', '# Page Two\n\nBeta content\n\n<!-- pagebreak -->\n\n# Page Three\n\nGamma content');
+
+  const mergedSaid = await p.write('merged.pdf', '<!-- pdf-merge: one.pdf, two.pdf -->');
+  assert.match(mergedSaid, /3 pages/);
+  const mergedText = await media.readPdfData(Uint8Array.from(p.bytes('merged.pdf')), 'merged.pdf');
+  for (const w of ['Alpha content', 'Beta content', 'Gamma content']) assert.ok(mergedText.includes(w), `missing "${w}" in merged PDF`);
+
+  const splitSaid = await p.write('part.pdf', '<!-- pdf-split: merged.pdf pages="2-3" -->');
+  assert.match(splitSaid, /2 pages/);
+  const splitText = await media.readPdfData(Uint8Array.from(p.bytes('part.pdf')), 'part.pdf');
+  assert.doesNotMatch(splitText, /Alpha content/);
+  assert.match(splitText, /Beta content/);
+  assert.match(splitText, /Gamma content/);
+
+  // Minimal AcroForm PDF with text field "Customer" and checkbox "Agree"
+  const formPdf = Buffer.from(
+    '%PDF-1.4\n' +
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>\nendobj\n' +
+    '2 0 obj\n<< /Type /Pages /Count 1 /Kids [ 3 0 R ] >>\nendobj\n' +
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [ 6 0 R 7 0 R ] >>\nendobj\n' +
+    '5 0 obj\n<< /Fields [ 6 0 R 7 0 R ] >>\nendobj\n' +
+    '6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (Customer) /V () /Rect [50 700 250 720] >>\nendobj\n' +
+    '7 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /V /Off /AS /Off /Rect [50 660 70 680] >>\nendobj\n' +
+    'trailer\n<< /Root 1 0 R >>\n%%EOF\n',
+    'latin1',
+  );
+  fs.writeFileSync(path.join(p.root, 'form.pdf'), formPdf);
+  const filledSaid = await p.write('filled.pdf', '<!-- pdf-fill: form.pdf -->\n{"Customer": "Rahim (VIP)", "Agree": true}');
+  assert.match(filledSaid, /filled 2 form field\(s\): Customer, Agree/);
+  const filledStr = p.bytes('filled.pdf').toString('latin1');
+  assert.match(filledStr, /\/T \(Customer\).*\/V \(Rahim \\\(VIP\\\)\)/s);
+  assert.match(filledStr, /\/T \(Agree\).*\/V \/Yes/s);
+  assert.match(filledStr, /\/NeedAppearances true/);
+});
