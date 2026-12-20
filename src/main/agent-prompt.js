@@ -146,8 +146,9 @@ function dynamicPromptContext(session, model, query = '', planContext = undefine
   const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
   const isWeak = isCompactOrWeakModel(model, ctxWin);
   // A few dozen file names is not a picture of a real project. Large-context models get a map that names the
-  // symbols in the files that matter; small ones a shorter one.
-  const mapLimit = isWeak ? 3000 : 12000;
+  // symbols in the files that matter; small ones a shorter one,
+  // about 6% of their window: 3,000 characters for 8k, 8,000 for 32k. A small model with a large window gets the full one.
+  const mapLimit = isWeak ? Math.round(Math.min(12000, Math.max(3000, ctxWin / 4))) : 12000;
   if (planContext && !planContext.repoMaps.has(mapLimit)) {
     planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
   }

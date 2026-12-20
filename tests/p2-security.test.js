@@ -246,7 +246,7 @@ test('Stage 2.4 & Audit 3: ProcessManager, createStreamRedactor, and hooks redac
     assert.equal(blockRes.blocked, true);
     assert.ok(!blockRes.reason.includes(hookSecret), 'blocking hook reason must redact secrets');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

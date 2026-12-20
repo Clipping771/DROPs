@@ -510,12 +510,53 @@ function applyGateVerdict(session, t, sel, verdict, replyText) {
   return {};
 }
 
-const REVIEW_LIMIT_MS = 60_000, REVIEWER_REST_MS = 10 * 60_000;
+const REVIEW_LIMIT_MS = 60_000, REVIEWER_REST_MS = 10 * 60_000, SECOND_REVIEWER_MS = 20_000;
 const restingReviewers = new Map(); // model -> until when it is not asked again
+
+/**
+ * Asks the reviewer. One that fails is replaced by the next; one that is silent for 20 seconds gets the next one beside
+ * it and the first verdict counts, so an overloaded service does not hold up a finished task. A reviewer that was
+ * replaced rests for a while, unless it still answered first: slow is not the same as down.
+ */
+async function askReviewers(session, t, first, replyText, resting) {
+  const { s, signal } = t;
+  const stop = new AbortController();
+  const ask = async (sel) => {
+    const limited = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(REVIEW_LIMIT_MS)]);
+    const verdict = await session.auditCompletion(t.text, replyText, sel.model, limited);
+    return { sel, verdict, error: session.auditError };
+  };
+  const rest = () => restingReviewers.set(first.model, Date.now() + REVIEWER_REST_MS);
+  const other = () => providers.criticSelectionFor(t.opts.model, s, { has: (model) => model === first.model || resting.has(model) });
+  const withVerdict = async (asked) => { const a = await asked; if (!a.verdict) throw new Error('no verdict'); return a; };
+  let timer;
+  try {
+    const main = ask(first);
+    const silent = new Promise((resolve) => { timer = setTimeout(() => resolve(null), SECOND_REVIEWER_MS); });
+    let answer = await Promise.race([main, silent]);
+    if (!answer) {
+      const next = other();
+      if (next.model) {
+        const second = ask(next);
+        answer = await Promise.any([withVerdict(main), withVerdict(second)]).catch(() => second);
+        if (answer.sel !== first) rest();
+      } else answer = await main;
+    } else if (!answer.verdict && answer.error) {
+      rest();
+      const next = other();
+      if (next.model) answer = await ask(next);
+    } else if (!answer.verdict) answer = await ask(first); // unreadable answer: once more
+    signal.throwIfAborted();
+    return answer;
+  } finally {
+    clearTimeout(timer);
+    stop.abort(); // the reviewer that is no longer needed
+  }
+}
 
 /** Cross-model gate: a critic from another model family judges the work. */
 async function crossModelGate(session, t, replyText) {
-  const { s, run, signal } = t;
+  const { s, run } = t;
   const resting = { has: (model) => (restingReviewers.get(model) || 0) > Date.now() };
   const first = providers.criticSelectionFor(t.opts.model, s, resting);
   let sel = first.model ? first : providers.criticSelectionFor(t.opts.model, s); // all resting: ask the best one anyway
@@ -531,20 +572,9 @@ async function crossModelGate(session, t, replyText) {
     return {};
   }
   run.audits = (run.audits || 0) + 1;
-  const ask = async () => {
-    const limited = AbortSignal.any([signal, AbortSignal.timeout(REVIEW_LIMIT_MS)]);
-    const answer = await session.auditCompletion(t.text, replyText, sel.model, limited);
-    signal.throwIfAborted();
-    return answer;
-  };
-  const asked = Date.now();
-  let verdict = await ask();
-  if (!verdict && (session.auditError || Date.now() - asked >= 20_000)) {
-    // Overloaded, over its limit or silent: the next reviewer is asked instead, and this one rests for a while.
-    restingReviewers.set(sel.model, Date.now() + REVIEWER_REST_MS);
-    const next = providers.criticSelectionFor(t.opts.model, s, resting);
-    if (next.model) { sel = next; verdict = await ask(); }
-  } else if (!verdict) verdict = await ask(); // unreadable answer: once more
+  const answer = await askReviewers(session, t, sel, replyText, resting);
+  sel = answer.sel;
+  const { verdict, error } = answer;
   if (!verdict) {
     const entry = {
       at: Date.now(), workerModel: t.opts.model, workerFamily: sel.workerFamily,
@@ -552,7 +582,7 @@ async function crossModelGate(session, t, replyText) {
       verdict: 'unavailable', remaining: [],
     };
     recordGateDecision(session, run, entry);
-    session.emit('notice', { message: `Completion audit unavailable (${sel.model}${session.auditError ? `: ${session.auditError}` : ''}); independent check did not run.` });
+    session.emit('notice', { message: `Completion audit unavailable (${sel.model}${error ? `: ${error}` : ''}); independent check did not run.` });
     session.emit('gate-verdict', entry);
     return {};
   }

@@ -523,4 +523,30 @@ function designReviewMessage(reviewer, defects) {
     + '\nFix each one that is real, worst first, then look at the page again. If one is wrong, say why in one line.';
 }
 
-module.exports = { runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
+const READ_TOOLS = new Set(['read_file', 'grep', 'glob', 'list_dir', 'code_search', 'find_references', 'task']);
+const EDIT_TOOLS = new Set(['edit_file', 'multi_edit', 'apply_patch', 'write_file', 'notebook_edit', 'delete_file', 'move_file', 'rename_symbol']);
+const MAX_READ_NOTES = 4;
+/**
+ * A small model that knows what to change can keep reading "to be sure" until the time is gone. Once a task is
+ * marked in progress, steps that only read for two minutes get a short reminder. Time counts because fast steps
+ * at the start are normal; it is the slow ones that use up the task. It is advice: nothing is refused.
+ */
+function endlessReadingNote(data, run, uses, now = Date.now()) {
+  if (/^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
+  if (uses.some((u) => EDIT_TOOLS.has(u.name))) { run.readRow = 0; run.readSince = now; return null; }
+  const task = (data.todos || []).find((x) => x.status === 'in_progress');
+  if (!task || !uses.some((u) => READ_TOOLS.has(u.name))) return null;
+  run.readRow = (run.readRow || 0) + 1;
+  run.readSince ||= now;
+  const minutes = (now - run.readSince) / 60_000;
+  // A model that thinks for minutes per step has wasted as much after three.
+  const long = (run.readRow >= 5 && minutes >= 2) || (run.readRow >= 3 && minutes >= 5);
+  if (!long || (run.readNotes || 0) >= MAX_READ_NOTES) return null;
+  const steps = run.readRow;
+  run.readRow = 0;
+  run.readSince = now;
+  run.readNotes = (run.readNotes || 0) + 1;
+  return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
+}
+
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };

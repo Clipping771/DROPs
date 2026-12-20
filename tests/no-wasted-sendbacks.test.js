@@ -78,24 +78,48 @@ test('syntax checks are not tests, alone or chained; a real test next to one sti
 
 test('a reviewer that failed is not asked again; the next one is', async (t) => {
   const { verifyCompletion } = require('../src/main/agent-completion');
+  let stopped = false;
   const calls = async (slow) => {
     const asked = [];
+    if (slow === 'silent') t.mock.timers.enable({ apis: ['setTimeout'] });
     const agent = new AgentSession({ id: 'gate', title: 'x', projectDir: temp(t, {}), messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, mode: 'yolo', usage: {} },
       { send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'x', getGeminiKey: () => 'x' });
     t.after(() => agent.dispose({ save: false }));
-    const now = Date.now;
-    let clock = now();
-    Date.now = () => clock;
-    agent.auditCompletion = async (_task, _answer, model) => { asked.push(model); if (slow === 'slow' && asked.length === 1) clock += 60_000; agent.auditError = slow === 'down' && asked.length === 1 ? 'overloaded' : ''; return null; };
+    agent.auditCompletion = async (_task, _answer, model, signal) => { asked.push(model);
+      if (slow === 'silent') {
+        if (asked.length === 2) return { done: true, remaining: [] };
+        setImmediate(() => t.mock.timers.tick(20_000));
+        return new Promise((resolve) => { signal.addEventListener('abort', () => { stopped = true; resolve(null); }); });
+      }
+      agent.auditError = slow === 'down' && asked.length === 1 ? 'overloaded' : ''; return null; };
     const run = { edited: true, editedFiles: new Set(['a.py', 'b.py', 'c.py']), createdFiles: new Set(), verifiedAfterEdit: true, lastVerify: null, toolCalls: 9, nudges: 0, audits: 0, verify: [], diagErrors: new Map(), steps: 9, cross: null, ranBehaviorCheck: true };
-    try { await verifyCompletion(agent, { s: { crossModelGate: true, completionAudit: true, hasAnthropic: true, hasGemini: true, crossFileGuard: false }, run, signal: new AbortController().signal, opts: { model: 'claude-opus-5-5' }, text: 'x', turn: { files: {} } }, { role: 'assistant', content: [{ type: 'text', text: 'All three files are changed.' }] }); } finally { Date.now = now; }
+    try { await verifyCompletion(agent, { s: { crossModelGate: true, completionAudit: true, hasAnthropic: true, hasGemini: true, crossFileGuard: false }, run, signal: new AbortController().signal, opts: { model: 'claude-opus-5-5' }, text: 'x', turn: { files: {} } }, { role: 'assistant', content: [{ type: 'text', text: 'All three files are changed.' }] }); } finally { t.mock.timers.reset(); }
     return asked;
   };
   const unreadable = await calls('');
   assert.deepEqual(unreadable, [unreadable[0], unreadable[0]], 'an unreadable answer is asked for once more');
-  for (const how of ['slow', 'down']) {
+  for (const how of ['silent', 'down']) {
     const [a, b, ...more] = await calls(how);
     assert.ok(a && b && a !== b && !more.length, `${how}: ${a}, ${b}`);
     assert.ok(!(await calls('')).includes(a), 'and it rests for the next check');
   }
+  assert.equal(stopped, true, 'the silent one is stopped once another has answered');
+});
+
+test('a file another program holds for a second is still written, and a lasting lock is reported without leftovers', async (t) => {
+  const fsp = require('node:fs/promises');
+  const tools = require('../src/main/tools');
+  const dir = temp(t, { 'a.txt': 'old' });
+  const rename = fsp.rename;
+  let until = Date.now() + 700;
+  t.mock.method(fsp, 'rename', async (from, to) => {
+    if (Date.now() < until) throw Object.assign(new Error('EPERM: held'), { code: 'EPERM' });
+    return rename(from, to);
+  });
+  await tools.safeWriteFile(dir, 'a.txt', 'new');
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'new');
+  until = Infinity;
+  await assert.rejects(tools.safeWriteFile(dir, 'a.txt', 'never'), /EPERM/);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'new');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
 });

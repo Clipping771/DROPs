@@ -1,0 +1,73 @@
+// A small model read for 25 minutes after it had found all three bugs, and ran out of time before the tests.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { endlessReadingNote } = require('../src/main/harness-discipline');
+const providers = require('../src/main/providers');
+const { AgentSession } = require('../src/main/agent');
+
+const read = [{ name: 'read_file' }], edit = [{ name: 'read_file' }, { name: 'edit_file' }], check = [{ name: 'shell' }];
+const todos = [{ content: 'Fix the stuck drag', status: 'in_progress' }];
+const notes = (data, steps, seconds = 40) => { const run = {}; return steps.map((uses, i) => (endlessReadingNote(data, run, uses, 1e6 + i * seconds * 1000) ? i + 1 : 0)).filter(Boolean); };
+
+test('only a row of reading steps inside a started task is pointed out, a few times at most', () => {
+  assert.deepEqual(notes({ todos }, Array(6).fill(read)), [5]);
+  assert.deepEqual(notes({ todos }, [read, read, read, read, edit, read, read, read, read]), [], 'an edit starts the count again');
+  assert.deepEqual(notes({ todos }, Array(8).fill(check)), [], 'running tests is not reading');
+  assert.deepEqual(notes({ todos: [{ content: 'x', status: 'pending' }] }, Array(9).fill(read)), [], 'looking around before the work starts is fine');
+  for (const mode of ['plan', 'architect', 'review']) assert.deepEqual(notes({ todos, mode }, Array(9).fill(read)), [], mode);
+  assert.deepEqual(notes({ todos }, Array(40).fill(read)), [5, 10, 15, 20]);
+  assert.deepEqual(notes({ todos }, Array(4).fill(read), 200), [3], 'slow steps count sooner');
+  assert.deepEqual(notes({ todos }, Array(20).fill(read), 5), [], 'quick looks at the start are normal');
+  assert.deepEqual(notes({ todos }, Array(30).fill(read), 5), [25], 'but not for minutes on end');
+});
+
+test('the model gets the reminder with its tool results', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-reading-'));
+  for (let i = 0; i < 9; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), `file ${i}\n`);
+  const orig = providers.callModel;
+  let step = 0; const heard = [];
+  const now = Date.now; let clock = now();
+  Date.now = () => clock;
+  providers.callModel = async ({ messages }) => {
+    clock += 40_000;
+    const last = messages.at(-1);
+    if (last.role === 'user' && last.content.some((b) => b.type === 'text' && /steps only read files/.test(b.text))) heard.push(step);
+    step++;
+    const use = (name, input) => ({ content: [{ type: 'tool_use', id: `u${step}`, name, input }], model: 'fake', stop_reason: 'tool_use', usage: {} });
+    if (step === 1) return use('todo_write', { todos: [{ id: 'a', content: 'Fix the drag', status: 'in_progress' }] });
+    if (step <= 7) return use('read_file', { path: `f${step}.txt` });
+    return { content: [{ type: 'text', text: 'Nothing to change.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+  };
+  const data = { id: 'reading', title: 'x', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ completionAudit: false, crossModelGate: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+  t.after(() => { Date.now = now; providers.callModel = orig; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await agent.send('fix the drag', { model: 'ollama:gemma4:4b', effort: 'low', mode: 'yolo' });
+  assert.deepEqual(heard, [6], 'once, after five reading steps');
+});
+
+test('a helper agent at its step limit is told to write its report, and what it found is not lost', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-helper-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'the answer is in a.txt\n');
+  const orig = providers.callModel;
+  const data = { id: 'helper', title: 'x', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'x', getGeminiKey: () => null });
+  t.after(() => { providers.callModel = orig; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const help = async (obeys) => {
+    let step = 0;
+    providers.callModel = async ({ messages }) => {
+      step++;
+      if (obeys && messages.at(-1).content.some((b) => b.type === 'text' && /report now/.test(b.text))) return { content: [{ type: 'text', text: 'It is in a.txt.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+      return { content: [{ type: 'text', text: `Looked at a.txt (${step}).` }, { type: 'tool_use', id: `h${step}`, name: 'read_file', input: { path: 'a.txt' } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+    };
+    const r = await agent.runTask({ id: `task-${obeys}`, input: { description: 'find it', prompt: 'Where is the answer?' } }, {}, { model: 'ollama:gemma4:4b', effort: 'low' });
+    return { text: String(r.content), error: !!r.is_error, step };
+  };
+  const told = await help(true);
+  assert.deepEqual([told.text, told.error, told.step], ['It is in a.txt.', false, 24]);
+  const stubborn = await help(false);
+  assert.equal(stubborn.error, false);
+  assert.match(stubborn.text, /step limit[\s\S]*Looked at a\.txt/);
+});

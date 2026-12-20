@@ -654,7 +654,9 @@ async function toolBatchStep(session, t, uses) {
   if (toolImages.length) dropOldToolImages(session.data.messages, 3 - toolImages.length);
   // A message the user typed meanwhile rides in the same user turn as the tool results (tool
   // results first): two user turns in a row are refused by some model APIs.
-  session.data.messages.push({ role: 'user', content: [...results, ...toolImages] });
+  const readingNote = discipline.endlessReadingNote(session.data, run, uses);
+  if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
+  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...(readingNote ? [{ type: 'text', text: readingNote }] : [])] });
   if (signal.aborted) throw new Error('aborted');
   const loopStop = run.guard?.exactStopReason?.();
   if (loopStop && !session.steerQueue.length) {

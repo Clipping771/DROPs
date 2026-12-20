@@ -2020,9 +2020,16 @@ class AgentSession {
             return { type: 'tool_result', tool_use_id: c.id, content: red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret(s) masked]` : red.text };
           } catch (e) { return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: e.message }; }
         }));
-        messages.push({ role: 'user', content: [...results, ...subImages.splice(0)] });
+        // A helper that runs out of steps used to lose everything it had found.
+        const reportNow = i >= 22 ? [{ type: 'text', text: `[DROPs] ${24 - i} step${24 - i === 1 ? '' : 's'} left. Write your report now from what you have found; do not call more tools.` }] : [];
+        messages.push({ role: 'user', content: [...results, ...subImages.splice(0), ...reportNow] });
       }
-      throw new Error('Sub-agent hit its 25-step limit without a report.');
+      const found = messages.filter((m) => m.role === 'assistant').flatMap((m) => m.content).filter((b) => b.type === 'text' && b.text.trim() && b.text !== '(no response)').map((b) => b.text.trim());
+      if (!found.length) throw new Error('Sub-agent hit its 25-step limit without a report.');
+      const partial = `[The helper hit its step limit before writing a report. Its notes so far, not checked:]\n${found.join('\n').slice(-6000)}`;
+      meta.status = 'done'; meta.output = partial;
+      this.emit('tool-end', { id: u.id, ok: true, output: partial });
+      return { type: 'tool_result', tool_use_id: u.id, content: partial };
     } catch (e) {
       const msg = signal.aborted ? 'Stopped by user.' : `Sub-agent failed: ${providers.friendlyError(e, opts.model).message}`;
       meta.status = 'error'; meta.output = msg;
