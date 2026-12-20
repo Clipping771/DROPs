@@ -1,4 +1,6 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, crashReporter, Tray, Menu, Notification, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, crashReporter, Tray, Menu, Notification, screen, nativeImage, protocol } = require('electron');
+const visual = require('./visual');
+visual.registerScheme(protocol);
 const path = require('path');
 const fs = require('fs');
 const brand = require('./brand');
@@ -604,6 +606,8 @@ function createWindow({ reveal = false } = {}) {
   }
   const bundled = app.isPackaged || brand.env('BUNDLED_RENDERER') === '1';
   const rendererEntry = path.join(__dirname, '..', 'renderer', bundled ? 'index.bundle.html' : 'index.html');
+  if (!protocol.isProtocolHandled(visual.SCHEME)) visual.serveBox(protocol);
+  win.webContents.on('will-frame-navigate', (e) => { if (!e.isMainFrame && !visual.frameMayOpen(e.url)) e.preventDefault(); });
   win.loadFile(rendererEntry);
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   const appPage = require('url').pathToFileURL(rendererEntry).href;
@@ -814,6 +818,7 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
   return fn(...args);
 });
 
+handle('visual:report', (id, report) => visual.reportVisual(String(id), report));
 handle('notification:show', (title, body, sessionId, silent, replyable) => {
   notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true, replyable: replyable === true });
 });

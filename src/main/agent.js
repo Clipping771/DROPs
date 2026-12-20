@@ -44,7 +44,7 @@ const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app clo
 const FULL_AUTO_SKIP = 'Full auto skipped this action because it requires explicit authorization.';
 
 
-const { TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
+const { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
 
 
 
@@ -378,7 +378,7 @@ class AgentSession {
 
   /** Every built-in tool definition, before mode, model and settings filters. */
   builtinToolDefs() {
-    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, VISUAL_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
   }
 
   /** Opt-in built-in tools that `search_tools` may load. Tools gated by a setting (computer, swarm, app, ...) are not. */
@@ -410,6 +410,8 @@ class AgentSession {
     const OPT_IN_TOOLS = optInToolNames();
     let defs = this.builtinToolDefs();
     if (compactMode) {
+      // A 32k window gets shortened descriptions, and without its description nobody can draw well.
+      if (ctxWin > 32_768) LITE_CORE_TOOLS.add('show_visual');
       defs = defs.filter((d) => LITE_CORE_TOOLS.has(d.name) || usedTools.has(d.name) || loadedMcp.has(d.name));
     } else {
       defs = defs.filter((d) => !OPT_IN_TOOLS.has(d.name) || usedTools.has(d.name) || loadedMcp.has(d.name)
@@ -417,6 +419,7 @@ class AgentSession {
         || (d.name === 'computer' && s.computerUse)
         || ((d.name === 'impact' || d.name === 'verify_build') && isPlanMode(this.data.mode)));
     }
+    if (this.deps.noChat) defs = defs.filter((d) => d.name !== 'show_visual'); // a terminal has nowhere to draw
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
     if (usedTools.has('powershell')) {
       defs.push({ ...tools.definitions(new Set(['shell']))[0], name: 'powershell' });
@@ -1891,7 +1894,7 @@ class AgentSession {
     step('mode: edit');
     const NO_WORKER = new Set([
       // The plan is the lead's: a worker that saved its own replaced the goal and steps of the plan it was working for.
-      'task', 'ask_user', 'todo_write', 'save_plan', 'run_workflow', 'swarm', 'read_tool_output',
+      'task', 'ask_user', 'show_visual', 'todo_write', 'save_plan', 'run_workflow', 'swarm', 'read_tool_output',
       ...(u.input.parallel ? ['shell', 'start_process'] : []),
     ]);
     const system = `${this.systemPrompt(opts.model, prompt, planContext)}\n\n# You are an edit sub-agent\nA lead agent gave you the latest brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Any earlier DROPs plan records describe accepted work. Do exactly the latest part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;

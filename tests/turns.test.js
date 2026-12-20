@@ -500,7 +500,7 @@ test('streaming repetition loop guard aborts runaway repeated text and trims the
   assert.match(res.content[0].text, /\[DROPs stopped a model repetition loop\.\]/);
 });
 
-test('Phase 3: single-agent default, 30 tools with full descriptions, cached prefix under 8,000 tokens and first request under 10,000', () => {
+test('Phase 3: single-agent default, 31 tools with full descriptions, cached prefix under 8,000 tokens and first request under 10,000', () => {
   const store = require('../src/main/store');
   const defaults = store.getSettings();
   assert.equal(defaults.fusionRouting, false, 'fusionRouting is opt-in only');
@@ -515,7 +515,7 @@ test('Phase 3: single-agent default, 30 tools with full descriptions, cached pre
     assert.equal(names.has('run_workflow'), false, 'run_workflow omitted by default');
     // 24 core tools plus the code-intelligence tools that are now always offered (code_search, find_references,
     // type_check, multi_edit, rename_symbol) and search_tools, which also finds built-in opt-in tools.
-    assert.equal(defs.length, 30, 'default tool count');
+    assert.equal(defs.length, 31, 'default tool count'); // show_visual: drawings in the chat
     const baseChars = agent.stableSystemPrompt(model).length + JSON.stringify(defs).length;
     // Tool descriptions are sent whole (they carry each tool's rules); this prefix is cached, so it is paid once.
     // 8,000 (was 6,000): the full working procedure, tools notes and visual-results guidance came back on

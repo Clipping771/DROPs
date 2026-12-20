@@ -4248,6 +4248,10 @@ button.ov-metric:hover { background: var(--hover); }
   transform-origin: center;
   animation: dropRipple 1.6s ease-out infinite;
 }
+/* A drawing in the chat (visuals.js): on the chat's own background, with its name under it. */
+.chat-visual { margin: 12px 0 16px; }
+.chat-visual iframe { display: block; width: 100%; border: 0; background: transparent; color-scheme: inherit; }
+.chat-visual figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 /* Dew under the plan step that is running (planDew in app.js). It hangs in the gap below the text, so no step moves. */
 .tm-now { width: 6px; height: 6px; margin: 5px; border-radius: 50%; background: var(--text); }
 .tci-now { position: relative; align-self: flex-start; max-width: 100%; }

@@ -453,6 +453,7 @@ const TOOL_HANDLERS = Object.assign(Object.create(null), {
   generate_image: (s, { u, meta, ctx }) => s.runGenerateImage(u, meta, ctx),
   wrap_up: (s, { u, meta, run }) => s.runWrapUp(u, meta, run),
   mark_chapter: markChapter,
+  show_visual: (s, call) => require('./visual').showVisual(s, call),
   find_breaking_change: (s, { u, meta, ctx }) => s.runFindBreak(u, meta, ctx),
   app: (s, { u, meta, ctx, run }) => s.runApp(u, meta, ctx, run),
   computer: (s, { u, meta, ctx, run }) => s.runComputer(u, meta, ctx, run),

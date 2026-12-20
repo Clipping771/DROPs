@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark" data-chat-activity="inspector">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self' drops-visual:" />
   <title>DROPs</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="tokens.css" />
@@ -245,6 +245,7 @@
   <script defer src="app.js"></script>
   <script defer src="chat-activity.js"></script>
   <script defer src="chat-cards.js"></script>
+  <script defer src="visuals.js"></script>
   <script defer src="composer.js"></script>
   <script defer src="browser-pane.js"></script>
   <script defer src="settings-ui.js"></script>
