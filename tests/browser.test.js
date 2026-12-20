@@ -626,6 +626,83 @@ test('browser: hover opens menus, drag moves cards on a board, and drag dx moves
   }
 });
 
+test('browser: range drag starts at knob, fill sets exact value, hover-collapse re-measures, and failed drag releases mouse', async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><title>Range & Hover Settle</title><body style="margin:0;padding:16px;">
+      <!-- Bug 1: 200px range at 0 -->
+      <input id="rng" type="range" min="0" max="100" value="0" style="width:200px;display:block;" oninput="document.getElementById('rval').textContent='R:'+this.value">
+      <p id="rval">R:0</p>
+
+      <!-- Bug 2: hover menu above a slider; leaving the menu collapses it and shifts the slider up by 60px -->
+      <div id="hoverWrap" onmouseenter="document.getElementById('dropPanel').style.display='block'" onmouseleave="document.getElementById('dropPanel').style.display='none'">
+        <button id="topMenu">Hover Menu</button>
+        <div id="dropPanel" style="display:none;height:60px;background:#eef;">Menu Body</div>
+      </div>
+      <div id="shiftTrack" style="position:relative;width:200px;height:24px;background:#ddd;margin-top:8px;">
+        <div id="shiftKnob" style="position:absolute;left:0;top:0;width:24px;height:24px;background:#222;"></div>
+      </div>
+      <p id="shiftOut">Shift:0</p>
+      <p id="upCount">Up:0</p>
+      <script>
+        let sDrag = false, sStart = 0, ups = 0;
+        const knob = document.getElementById('shiftKnob');
+        knob.addEventListener('mousedown', (e) => { sDrag = true; sStart = e.clientX; });
+        window.addEventListener('mousemove', (e) => {
+          if (!sDrag) return;
+          const x = Math.max(0, Math.min(176, e.clientX - sStart));
+          knob.style.left = x + 'px';
+          document.getElementById('shiftOut').textContent = 'Shift:' + Math.round(x);
+        });
+        window.addEventListener('mouseup', () => { if (sDrag) { sDrag = false; ups++; document.getElementById('upCount').textContent = 'Up:' + ups; } });
+      </script>
+    </body>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  const k = 'test-c5-range-settle';
+  try {
+    try { await browser.act(k, { action: 'open', url: baseUrl + '/' }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+
+    // Bug 1a: range at 0, 200px wide, dx: 40 -> should be ~20 (15..28), NOT 72
+    const rDrag = await browser.act(k, { action: 'drag', target: '#rng', dx: 40, dy: 0 });
+    const rMatch = rDrag.text.match(/R:(\d+)/);
+    const rVal = rMatch ? Number(rMatch[1]) : -1;
+    assert.ok(rVal >= 15 && rVal <= 28, `range drag dx=40 from 0 should be ~20, got ${rVal}`);
+
+    // Bug 1b: fill sets exact value on range
+    const rFill = await browser.act(k, { action: 'fill', target: '#rng', value: '65' });
+    assert.match(rFill.text, /R:65/);
+
+    // Bug 2: open hover menu, then drag knob below it — closing menu shifts knob up 60px
+    await browser.act(k, { action: 'hover', target: 'Hover Menu' });
+    const sDrag = await browser.act(k, { action: 'drag', target: '#shiftKnob', dx: 80, dy: 0 });
+    assert.match(sDrag.text, /Shift:80/, `drag after hover collapse should move knob to 80, got:\n${sDrag.text}`);
+
+    // Bug 3: if drag fails halfway, mouse button must still be released
+    const sess = browser.sessionFor(k);
+    const origMove = sess.page.mouse.move.bind(sess.page.mouse);
+    let moveCalls = 0;
+    sess.page.mouse.move = async (...args) => {
+      moveCalls++;
+      if (moveCalls >= 2) throw new Error('simulated mid-drag failure');
+      return origMove(...args);
+    };
+    await assert.rejects(
+      () => browser.act(k, { action: 'drag', target: '#shiftKnob', dx: 40, dy: 0 }),
+      /simulated mid-drag failure/,
+    );
+    sess.page.mouse.move = origMove;
+    const afterFail = await browser.act(k, { action: 'read' });
+    assert.match(afterFail.text, /Up:2/, `failed drag must still call mouse.up(), got:\n${afterFail.text}`);
+  } finally {
+    await browser.closeKey(k);
+    srv.close();
+  }
+});
+
 test('browser: upload supports hidden inputs, multiple files, filechooser buttons, and rejects bad files/changed targets', { timeout: 60_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const fs = require('node:fs');

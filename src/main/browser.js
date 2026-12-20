@@ -1173,16 +1173,43 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
           await src.dragTo(dst);
         } else if (Number.isFinite(input.dx) || Number.isFinite(input.dy)) {
           await src.scrollIntoViewIfNeeded();
-          const box = await src.boundingBox();
-          if (!box) throw new Error(`"${input.target}" has no visible bounding box to drag.`);
-          const sx = box.x + box.width / 2;
-          const sy = box.y + box.height / 2;
+          const measurePoint = async () => {
+            const box = await src.boundingBox();
+            if (!box) throw new Error(`"${input.target}" has no visible bounding box to drag.`);
+            const rangeInfo = await src.evaluate((el) => {
+              if (!el || el.tagName !== 'INPUT' || el.type !== 'range') return null;
+              const min = el.min !== '' ? Number(el.min) : 0;
+              const max = el.max !== '' ? Number(el.max) : 100;
+              const val = Number(el.value);
+              const ratio = Number.isFinite(min) && Number.isFinite(max) && max > min && Number.isFinite(val)
+                ? Math.max(0, Math.min(1, (val - min) / (max - min)))
+                : 0.5;
+              return { ratio, rtl: getComputedStyle(el).direction === 'rtl' };
+            }).catch(() => null);
+            if (rangeInfo) {
+              if (box.width >= box.height) {
+                const pad = Math.min(box.height / 2, box.width / 4, 8);
+                const t = rangeInfo.rtl ? 1 - rangeInfo.ratio : rangeInfo.ratio;
+                return [box.x + pad + t * (box.width - 2 * pad), box.y + box.height / 2];
+              }
+              const pad = Math.min(box.width / 2, box.height / 4, 8);
+              return [box.x + box.width / 2, box.y + pad + (1 - rangeInfo.ratio) * (box.height - 2 * pad)];
+            }
+            return [box.x + box.width / 2, box.y + box.height / 2];
+          };
+          const [x0, y0] = await measurePoint();
+          await page.mouse.move(x0, y0);
+          await page.waitForTimeout(80);
+          const [sx, sy] = await measurePoint();
+          if (sx !== x0 || sy !== y0) await page.mouse.move(sx, sy);
           const dx = Number(input.dx) || 0;
           const dy = Number(input.dy) || 0;
-          await page.mouse.move(sx, sy);
           await page.mouse.down();
-          await page.mouse.move(sx + dx, sy + dy, { steps: 10 });
-          await page.mouse.up();
+          try {
+            await page.mouse.move(sx + dx, sy + dy, { steps: 10 });
+          } finally {
+            await page.mouse.up().catch(() => {});
+          }
         } else {
           throw new Error('drag needs "to" (drop target) or "dx"/"dy" (pixel offset).');
         }
@@ -1665,8 +1692,11 @@ async function interact(key, action, payload = {}) {
       const [x2, y2] = toPx(payload.x2, payload.y2);
       await page.mouse.move(x1, y1);
       await page.mouse.down();
-      await page.mouse.move(x2, y2, { steps: 6 });
-      await page.mouse.up();
+      try {
+        await page.mouse.move(x2, y2, { steps: 6 });
+      } finally {
+        await page.mouse.up().catch(() => {});
+      }
       await page.waitForTimeout(100).catch(() => {});
     } else if (action === 'clickAt') {
       const [x, y] = toPx(payload.xRatio, payload.yRatio);
