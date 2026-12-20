@@ -82,6 +82,46 @@ function rememberAllowPrefix(session, cmd) {
   } catch { /* best effort */ }
 }
 
+function canAskInteractiveUser(session, call) {
+  if (!session || session.data?.scheduleId || session.data?.isBackground) return false;
+  if (session.deps?.noChat) return false;
+  if (typeof session.deps?.send !== 'function') return false;
+  if (call?.run?.isSubagent || String(call?.u?.id || '').includes('~')) return false;
+  return true;
+}
+
+/** Shared one-time approval prompt for browser upload and download transfers. */
+async function askInteractiveTransferApproval(session, call, prep, { summary, reason, permKey, dangerous = false, denyNoun = 'transfer', isNew = undefined }) {
+  const { u, meta } = call;
+  if (!canAskInteractiveUser(session, call)) {
+    throw new Error(`Browser ${denyNoun} requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.`);
+  }
+  const mode = session.data?.mode;
+  if (isPlanMode(mode) || isReviewMode(mode)) {
+    throw new Error(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] Browser ${denyNoun} is not allowed in read-only mode.`);
+  }
+  const transferPrep = {
+    ...prep,
+    askEveryTime: true,
+    noAlways: true,
+    dangerous: !!dangerous,
+    summary,
+    reason,
+    permKey,
+    ...(isNew !== undefined ? { preview: { ...(prep.preview || {}), isNew } } : {}),
+  };
+  meta.status = 'waiting';
+  const r = await session.askPermission(u, transferPrep, !!dangerous, reason);
+  if (r.decision === 'deny') {
+    meta.status = 'denied';
+    const msg = `The user denied this ${denyNoun}.${r.feedback ? ` Their instructions: ${r.feedback}` : ' Do not retry it; adjust your approach or ask.'}`;
+    throw Object.assign(new Error(msg), { denied: true });
+  }
+  meta.status = 'running';
+  session.emit('tool-running', { id: u.id });
+  return true;
+}
+
 /** Asks the user; returns a denial result, or null when approved. */
 async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cmd, exactKey }) {
   meta.status = 'waiting';
@@ -94,7 +134,7 @@ async function requestApproval(session, { u, meta }, prep, { dangerous, risk, cm
     return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
   }
   if (exactKey) session.approvedCommands.add(exactKey);
-  if (r.decision === 'always') session.alwaysAllow.add(prep.permKey || prep.kind);
+  if (r.decision === 'always' && !prep.noAlways && !dangerous) session.alwaysAllow.add(prep.permKey || prep.kind);
   else if (r.decision === 'always-prefix' && prep.kind === 'shell' && !dangerous) rememberAllowPrefix(session, cmd);
   meta.status = 'running';
   session.emit('tool-running', { id: u.id });
@@ -112,6 +152,20 @@ async function authorize(session, call, prep) {
   }
   const cmd = u.input.command || '';
   const risk = assessRisk(session, u, prep, cmd);
+  if ((prep.isUpload || prep.isDownload) && (isPlanMode(mode) || isReviewMode(mode))) {
+    const noun = prep.isDownload ? 'Saving downloaded files' : 'File upload';
+    return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] ${noun} is not allowed in read-only mode.`);
+  }
+  if (prep.isDownload) {
+    if (!canAskInteractiveUser(session, call)) {
+      return fail('Saving a downloaded file requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
+    }
+    if (!prep.needsHostApproval) return null;
+    // Host check for download {url} uses the same approval rule and permKey as "open" (never askEveryTime here).
+    const askHost = needsApproval(session, u, { ...prep, askEveryTime: false }, { mode, cmd, dangerous: false, autoCheck: false, allowHit: false, isFetch });
+    if (!askHost) return null;
+    return requestApproval(session, call, { ...prep, noAlways: false }, { dangerous: false, risk: { dangerous: false, reason: '' }, cmd, exactKey: '' });
+  }
   if (isReviewMode(mode) && !isFetch) {
     if (prep.kind === 'edit') return fail('[review mode] Blocked ' + u.name + ' — review mode is read-only.');
     if (prep.kind !== 'shell' || risk.dangerous || !tools.isSafeCommand(cmd) || /^\s*git\s+(?:diff|show|log)\b/i.test(cmd)) {
@@ -123,14 +177,17 @@ async function authorize(session, call, prep) {
   const denyHit = rules && shell.matchRule(rules.deny, cmd, { anySegment: true });
   if (denyHit) return fail(`Blocked by your deny rule "${denyHit}" (Settings → Safety). Do not run it; find another way or ask the user.`, true);
   const allowHit = rules && !risk.dangerous && shell.matchRule(rules.allow, cmd);
-  const dangerous = risk.dangerous;
+  const dangerous = risk.dangerous || !!prep.dangerous;
   const sandbox = session.procs.sandbox;
   const autoCheck = mode === 'auto-review' && u.name === 'shell' && prep.kind === 'shell'
     && sandbox instanceof shell.Sandbox && !sandbox.network && sandboxCheck.test(cmd.trim()) && !dangerous;
   if (requiresSandbox(mode) && prep.kind === 'shell' && !(sandbox instanceof shell.Sandbox)) {
     return fail('The selected permission profile requires Docker. Command blocked.');
   }
-  if (dangerous && (mode === 'auto-review' || mode === 'yolo')) {
+  if (prep.askEveryTime && !canAskInteractiveUser(session, call)) {
+    return fail('File upload outside localhost requires interactive user approval and is refused in headless, background, scheduled, or sub-agent runs.', true, true);
+  }
+  if (dangerous && !prep.askEveryTime && (mode === 'auto-review' || mode === 'yolo')) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
@@ -140,11 +197,11 @@ async function authorize(session, call, prep) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
     session.emit('notice', { internal: true, message: 'Auto review approved a verification command inside Docker.' });
   }
-  let ask = needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
+  let ask = prep.askEveryTime || needsApproval(session, u, prep, { mode, cmd, dangerous, autoCheck, allowHit, isFetch });
   const exactKey = prep.kind === 'shell' ? String(cmd).trim() : '';
-  if (ask && !dangerous && exactKey && session.approvedCommands.has(exactKey)) ask = false;
+  if (ask && !dangerous && !prep.askEveryTime && exactKey && session.approvedCommands.has(exactKey)) ask = false;
   if (!ask) return null;
-  return requestApproval(session, call, prep, { dangerous, risk, cmd, exactKey });
+  return requestApproval(session, call, prep, { dangerous, risk: risk.reason ? risk : { dangerous, reason: prep.reason || '' }, cmd, exactKey });
 }
 
 const editedPathsOf = (u, prep) => (Array.isArray(prep.files) && prep.files.length ? prep.files : [u.input.path || u.input.to || u.input.file].filter(Boolean));
@@ -340,11 +397,40 @@ async function execute(session, call, prep) {
     return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
   }
   const toolStartedAt = Date.now();
-  const actionCheckpointId = prep.kind === 'edit' && u.name !== 'remember' ? recordActionCheckpoint(session, u, prep) : '';
+  let actionCheckpointId = prep.kind === 'edit' && u.name !== 'remember' ? recordActionCheckpoint(session, u, prep) : '';
   const generation = run.cross?.gen;
   const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
-  const res = await prep.run((chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }));
+  const onNeedApproval = prep.isDownload
+    ? (info) => askInteractiveTransferApproval(session, call, prep, {
+        summary: info.summary || `Save ${info.fileName} (${info.sizeText}) from ${info.origin} to ${info.destRel}`,
+        reason: info.reason || `Saves ${info.fileName} (${info.sizeText}) into the project at ${info.destRel}.`,
+        permKey: `browser-download:${info.origin}`,
+        dangerous: !!info.dangerous,
+        denyNoun: 'file download',
+        isNew: info.isNew,
+      })
+    : prep.isUpload
+      ? (realMeta) => {
+          const fileSummary = prep.fileSummary || 'file';
+          return askInteractiveTransferApproval(session, call, prep, {
+            summary: `Upload ${fileSummary} to ${realMeta.siteLabel}`,
+            reason: `Uploads ${fileSummary} to ${realMeta.siteLabel}.`,
+            permKey: 'browser-upload:' + realMeta.siteLabel,
+            dangerous: true,
+            denyNoun: 'file upload',
+          });
+        }
+      : undefined;
+  const onBeforeSave = prep.isDownload
+    ? async (destRel) => {
+        actionCheckpointId = recordActionCheckpoint(session, u, { ...prep, files: [destRel] }) || actionCheckpointId;
+      }
+    : undefined;
+  const res = await prep.run(
+    (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
+    onNeedApproval || onBeforeSave ? { onNeedApproval, onBeforeSave } : undefined,
+  );
   const toolElapsedMs = Date.now() - toolStartedAt;
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
@@ -357,13 +443,15 @@ async function execute(session, call, prep) {
   session.autoLesson(lessons.fromToolResult(u.name, u.input, text, !!session.procs.sandbox), u.name);
   if (isError) text = onToolError(session, call, text);
   else run.errStreak = 0;
-  const editedPaths = editedPathsOf(u, prep);
-  if (prep.kind === 'edit' && !isError && ctx.turn && editedPaths.length) {
+  const savedDownload = prep.isDownload && !isError && typeof res === 'object' && res?.savedRel ? res.savedRel : null;
+  if (savedDownload && res.savedDiff) meta.diff = res.savedDiff;
+  const editedPaths = savedDownload ? [savedDownload] : editedPathsOf(u, prep);
+  if ((prep.kind === 'edit' || savedDownload) && !isError && ctx.turn && editedPaths.length) {
     for (const ep of editedPaths) {
       try { const abs = tools.resolveInRoot(session.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? require('./checkpoint').keepBytes(fs.readFileSync(abs)) : null; } catch { /* outside the project */ }
     }
   }
-  if (prep.kind === 'edit' && u.name !== 'remember') trackEdit(session, call, prep, editedPaths, isError, text);
+  if ((prep.kind === 'edit' || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
   if (isVerification) text = await recordShellVerification(session, call, { generation, beforeVerification, isError }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
@@ -420,7 +508,15 @@ function runPreparedTool(session, call) {
       const refused = await authorize(session, call, prep);
       if (refused) return refused;
     }
-    try { return await execute(session, call, prep); } catch (e) { return fail(e?.message || String(e)); }
+    try { return await execute(session, call, prep); } catch (e) {
+      if (e?.denied) {
+        meta.status = 'denied';
+        meta.output = e.message;
+        session.emit('tool-end', { id: u.id, ok: false, denied: true, output: e.message });
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: e.message };
+      }
+      return fail(e?.message || String(e));
+    }
   });
 }
 
