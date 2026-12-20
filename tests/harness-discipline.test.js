@@ -462,6 +462,23 @@ button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1d
   }
 });
 
+test('last check: once per run, after passing tests, for a rule that covers more than the tests', () => {
+  const { lastCheck } = require('../src/main/agent-completion');
+  const notices = [];
+  const session = { data: { requirements: [], verificationChecks: [{ display: 'npm run test', failure: null, checkedAt: 5 }] }, emit: (type, p) => notices.push(p.message) };
+  const turn = (text, over = {}) => ({ text, run: { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', startedAt: 1, editedFiles: new Set(['src/a.js', 'tests/a.test.js']), ...over } });
+  const t = turn('Whatever the list shows must work as a target');
+  assert.match(lastCheck(session, t), /^\[DROPs last check\][\s\S]*tmp-check\.js/);
+  assert.equal(lastCheck(session, t), null, 'once');
+  assert.equal(notices.length, 1);
+  assert.ok(lastCheck(session, turn('jekono naam dile jeno kaj kore')));
+  assert.equal(lastCheck(session, turn('make the button blue')), null, 'no covering rule');
+  assert.equal(lastCheck(session, turn('every link must work', { verifiedAfterEdit: false })), null, 'tests first');
+  assert.equal(lastCheck(session, turn('every link must work', { startedAt: 9 })), null, 'tests from an earlier run');
+  assert.equal(lastCheck({ ...session, data: { verificationChecks: [{ display: 'npm run build', checkedAt: 5 }] } }, turn('every link must work')), null, 'a build is not a test');
+  assert.equal(lastCheck(session, turn('every heading bold', { editedFiles: new Set(['a.css', 'tests/a.test.js']) })), null, 'no code changed');
+});
+
 test('an error on a site that was only looked at is not our unfinished work', () => {
   const { pageProblem } = require('../src/main/agent-tool-exec');
   const seen = (url, edited = false) => pageProblem({ uiIssue: 'console error on /', url }, { edited });

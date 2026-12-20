@@ -426,7 +426,7 @@ function auditEligibility(session, t, msg) {
     : new Set(providers.fusionPool(s).map((c) => c.family)).size >= 2;
   const alreadyVerified = s.completionAudit !== true && s.crossModelGate !== true
     && run.verifiedAfterEdit && run.lastVerify === 'pass' && run.completionTestFingerprint
-    && !run.nudges && !run.uiIssue && !run.diagErrors.size && !session.data.unresolvedIssues?.length
+    && (run.nudges || 0) <= (run.lastChecked ? 1 : 0) && !run.uiIssue && !run.diagErrors.size && !session.data.unresolvedIssues?.length
     && !(session.data.requirements || []).some((req) => req.status !== 'verified')
     && run.completionTestFingerprint === sourceFingerprint(session.data.projectDir);
   const eligible = !msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
@@ -677,6 +677,31 @@ function capLabels(session, t, message) {
 // and reads "fixed the header overlap".
 const WHOLE_ANSWER = '\n\n[DROPs] The user does not see the reply you just wrote: your next one replaces it. When this is settled, write the final answer about the whole task (what you made or changed, how to open or use it, what you checked), not only about this point.';
 
+// A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
+const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
+
+/** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
+function lastCheck(session, t) {
+  const { run } = t;
+  if (run.lastChecked || !run.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass') return null;
+  // However the tests were run (the shell or verify_build): a build or a type check alone proves no behaviour.
+  const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
+  if (!tested) return null;
+  const request = [t.text, ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
+  if (!COVERING_RULE.test(request) || ![...run.editedFiles].some((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f))) return null;
+  run.lastChecked = true;
+  session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
+  return `[DROPs last check] The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
+
+Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+- gets its inputs from the real code, not from your memory: let the program produce the list, the output or the data, and feed every item of it back through what you changed;
+- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, extra parts at the end;
+- prints each input with OK or FAIL and what really happened, with at most 3 seconds for each, so the whole script ends within a minute.
+
+Run that script now, not the whole test suite, and read the output. Fix what fails, add those inputs to the test, and run the script and the test again. If nothing fails, change nothing. Then delete the script and finish.`;
+}
+
 /**
  * Runs every completion guard on a final answer. Returns 'continue' when the agent was sent back
  * with a nudge, 'break' when a gate escalation ended the turn, or null when the answer stands.
@@ -707,6 +732,7 @@ async function verifyCompletion(session, t, message) {
     if (gate.stop) return 'break';
     if (gate.msg) msg = gate.msg;
   }
+  msg ||= lastCheck(session, t);
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);
@@ -724,4 +750,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { lastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
