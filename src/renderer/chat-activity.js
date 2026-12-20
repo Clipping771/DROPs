@@ -650,7 +650,7 @@ function onEvent(ev) {
       }
       if (ev.ok && ['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'generate_wiki'].includes(c.name)) {
         const docPath = ev.diff?.path || c.el?.dataset?.path;
-        if (docPath && /\.(md|markdown|mdx)$/i.test(docPath)) {
+        if (docPath && /\.(md|markdown|mdx|docx|xlsx|pdf)$/i.test(docPath)) {
           renderDocArtifact(v, {
             path: docPath,
             isNew: !!ev.diff?.isNew,

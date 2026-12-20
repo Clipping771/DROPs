@@ -341,6 +341,7 @@ function renderGhostPrediction(v, pred) {
 function renderDocArtifact(v, info) {
   if (!info?.path) return;
   const rel = String(info.path).replace(/\\/g, '/').replace(/^\.\//, '');
+  const office = { docx: 'Word', xlsx: 'Excel', pdf: 'PDF' }[rel.split('.').pop().toLowerCase()];
   v._docCards = v._docCards || new Map();
   let card = v._docCards.get(rel);
   const isNew = !!info.isNew;
@@ -360,7 +361,8 @@ function renderDocArtifact(v, info) {
       <div class="doc-art-path t-mono"></div>
       <div class="doc-art-snippet" hidden></div>
     `;
-    const openDoc = () => Editor?.openFile?.(rel, 0, { preview: true });
+    // Word, Excel and PDF files open in their own program: the editor can show only text.
+    const openDoc = () => (office ? api.openPath(S.project, rel).then((error) => { if (error) toast(error); }).catch((error) => toast(error.message)) : Editor?.openFile?.(rel, 0, { preview: true }));
     card.onclick = openDoc;
     card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDoc(); } };
     v._docCards.set(rel, card);
@@ -371,9 +373,10 @@ function renderDocArtifact(v, info) {
   if (!card.dataset.hasHeading) titleEl.textContent = fileName;
   $('.doc-art-path', card).textContent = rel;
   const badge = $('.doc-art-badge', card);
-  badge.textContent = isNew ? 'Created' : (added || removed ? `+${added} -${removed}` : 'Updated');
+  badge.textContent = isNew ? 'Created' : (!office && (added || removed) ? `+${added} -${removed}` : 'Updated');
 
-  if (S.project && typeof api?.readFile === 'function') {
+  if (office) $('.doc-art-open', card).textContent = office === 'PDF' ? 'Open' : `Open in ${office}`;
+  else if (S.project && typeof api?.readFile === 'function') {
     api.readFile(S.project, rel).then((r) => {
       if (!r || r.content == null || !document.body.contains(card)) return;
       const { title, snippet } = extractDocSummary(r.content, rel);

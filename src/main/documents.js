@@ -1,0 +1,399 @@
+// @ts-check
+// Word, Excel and PDF files from Markdown. write_file calls this for .docx, .xlsx and .pdf, so a model needs no new
+// tool and no library: it writes the Markdown it already knows and the user gets a file that opens in Word or Excel.
+const zlib = require('node:zlib');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const DOCUMENT = /\.(docx|xlsx|pdf)$/i;
+// Names that promise a format nobody here can write: plain text under them is a file that does not open.
+const NOT_WRITABLE = /\.(doc|xls|ppt|pptx|odt|ods|odp)$/i;
+const AUTHOR = 'DROPs';
+const PDF_MARK = '\n%DROPs document\n';
+
+const isDocument = (file) => DOCUMENT.test(String(file || ''));
+
+const xml = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('utf8').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const entities = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: '\u00a0', copy: '©', reg: '®', euro: '€', mdash: '—', ndash: '–', hellip: '…', times: '×' };
+const plain = (s) => String(s ?? '').replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (all, e) => {
+  if (e[0] !== '#') return entities[e.toLowerCase()] ?? all;
+  const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+  return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all;
+});
+
+// ---------- zip ----------
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+function crc32(buf) { let c = ~0; for (const b of buf) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return ~c >>> 0; }
+
+/** @param {Record<string, string | Buffer>} files */
+function zip(files) {
+  const parts = [], index = [];
+  let at = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const raw = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    const data = zlib.deflateRawSync(raw), id = Buffer.from(name, 'utf8');
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(8, 8);
+    head.writeUInt16LE(0x21, 12); // 1 January 1980: the same content gives the same file
+    head.writeUInt32LE(crc32(raw), 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(id.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); head.copy(entry, 6, 4, 30); entry.writeUInt32LE(at, 42);
+    parts.push(head, id, data); index.push(entry, id);
+    at += 30 + id.length + data.length;
+  }
+  const dir = Buffer.concat(index), end = Buffer.alloc(22), n = Object.keys(files).length;
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
+
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PKG = 'http://schemas.openxmlformats.org/package/2006';
+const core = (title) => `${XML}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${xml(title)}</dc:title><dc:creator>${AUTHOR}</dc:creator><cp:lastModifiedBy>${AUTHOR}</cp:lastModifiedBy></cp:coreProperties>`;
+const rels = (list) => `${XML}<Relationships xmlns="${PKG}/relationships">${list.map(([id, type, target, outside]) => `<Relationship Id="${id}" Type="${type.startsWith('http') ? type : `${REL}/${type}`}" Target="${xml(target)}"${outside ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
+const rootRels = (main) => rels([['rId1', 'officeDocument', main], ['rId2', `${PKG}/relationships/metadata/core-properties`, 'docProps/core.xml']]);
+const contentTypes = (kind, parts, extra = '') => `${XML}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${extra}${parts.map(([name, type]) => `<Override PartName="/${name}" ContentType="application/vnd.openxmlformats-officedocument.${kind}.${type}+xml"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`;
+
+/** Was this file made here and not changed elsewhere since? Writing it anew would drop the user's own changes. */
+function madeHere(buf, file) {
+  try {
+    if (/\.pdf$/i.test(file)) return buf.subarray(-64).toString('latin1').includes(PDF_MARK.trim());
+    const { entries, readEntry } = require('./media').parseZipEntries(buf);
+    const c = entries.find((e) => e.name === 'docProps/core.xml');
+    const text = c ? readEntry(c).toString('utf8') : '';
+    return text.includes(`<dc:creator>${AUTHOR}</dc:creator>`) && text.includes(`<cp:lastModifiedBy>${AUTHOR}</cp:lastModifiedBy>`);
+  } catch { return false; }
+}
+
+// ---------- pictures ----------
+function imageSize(b) {
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { type: 'png', w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { type: 'jpeg', h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+      i += m === 0xff ? 1 : (m >= 0xd0 && m <= 0xd9) || m === 1 ? 2 : 2 + b.readUInt16BE(i + 2);
+    }
+  }
+  return null;
+}
+/** A picture of the project, or null with a note: nothing is fetched from the internet for a document. */
+function loadImage(href, { resolve, notes }) {
+  const leftOut = (why) => { notes.add(`picture "${String(href).slice(0, 80)}" left out: ${why}`); return null; };
+  if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return leftOut('only PNG and JPEG files of the project can be used');
+  try {
+    const abs = resolve(decodeURIComponent(href));
+    if (fs.statSync(abs).size > 10_000_000) return leftOut('larger than 10 MB');
+    const data = fs.readFileSync(abs), size = imageSize(data);
+    return size?.w && size.h ? { ...size, data } : leftOut('not a PNG or JPEG file');
+  } catch { return leftOut('file not found in the project'); }
+}
+
+const lexer = (text) => require('marked').marked.lexer(String(text).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n'), { gfm: true, breaks: true }); // in a document a new line is a new line
+// Only tags people really use for formatting are taken out: "<your name>" and "List<String>" are words of the text.
+const TAG = /<\/?(?:a|abbr|article|aside|b|big|blockquote|body|button|caption|center|cite|code|col|colgroup|dd|del|details|div|dl|dt|em|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|kbd|label|li|link|main|mark|meta|nav|object|ol|p|pre|q|s|script|section|small|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|tfoot|th|thead|title|tr|u|ul|video|!doctype)\b[^>]*>/gi;
+/** The words of an HTML block: tags mean nothing in a document, but what they hold must not vanish. */
+function htmlText(raw, notes) {
+  const text = plain(raw.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<(script|style|head)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, '').replace(TAG, ' ')).replace(/\s+/g, ' ').trim();
+  if (text) notes.add('HTML tags are not used in documents, only their text was kept: write Markdown instead');
+  return text;
+}
+const inlineHtml = (raw) => raw.replace(/<!--[\s\S]*?-->/g, '').replace(TAG, '');
+const PAGE_BREAK = /^<!--\s*page ?break\s*-->$/i;
+const LINE_BREAK = /^<br\s*\/?>$/i;
+const nameOnly = (file) => path.basename(file).replace(DOCUMENT, '');
+const firstTitle = (tokens, file) => plain(tokens.find((t) => t.type === 'heading')?.text || nameOnly(file)).replace(/[*_`]/g, '');
+const countOf = (tokens) => ({ headings: tokens.filter((t) => t.type === 'heading').length, tables: tokens.filter((t) => t.type === 'table').length });
+
+// ---------- Word ----------
+const W_NS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"`;
+const fonts = (f) => `<w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:eastAsia="${f}" w:cs="${f === 'Consolas' ? f : 'Nirmala UI'}"/>`; // cs: Bangla, Hindi and other such scripts
+const points = (pt) => `<w:sz w:val="${pt * 2}"/><w:szCs w:val="${pt * 2}"/>`;
+const BOLD = '<w:b/><w:bCs/>';
+const GREY = '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>';
+const wStyle = (id, name, ppr, rpr, next = 'Normal') => `<w:style w:type="paragraph" w:styleId="${id}"${id === 'Normal' ? ' w:default="1"' : ''}><w:name w:val="${name}"/>${id === 'Normal' ? '' : `<w:basedOn w:val="Normal"/><w:next w:val="${next}"/>`}<w:qFormat/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+const wHeading = (n, pt, before, after) => wStyle(`Heading${n}`, `heading ${n}`, `<w:keepNext/><w:keepLines/><w:spacing w:before="${before}" w:after="${after}" w:line="259" w:lineRule="auto"/><w:outlineLvl w:val="${n - 1}"/>`, `${BOLD}<w:color w:val="1F2937"/>${points(pt)}`);
+const STYLES = `${XML}<w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr>${fonts('Calibri')}${points(11)}<w:lang w:val="en-US" w:bidi="bn-BD"/></w:rPr></w:rPrDefault></w:docDefaults>${[
+  wStyle('Normal', 'Normal', '<w:spacing w:after="120" w:line="276" w:lineRule="auto"/>', ''),
+  wStyle('Title', 'Title', '<w:keepNext/><w:spacing w:before="0" w:after="200" w:line="240" w:lineRule="auto"/>', `${BOLD}<w:color w:val="111827"/>${points(24)}`),
+  wHeading(1, 17, 360, 120), wHeading(2, 14, 280, 80), wHeading(3, 12, 220, 60), wHeading(4, 11, 180, 40),
+  wStyle('ListParagraph', 'List Paragraph', '<w:spacing w:after="60"/>', '', 'ListParagraph'),
+  wStyle('Quote', 'Quote', '<w:pBdr><w:left w:val="single" w:sz="18" w:space="10" w:color="D1D5DB"/></w:pBdr><w:ind w:left="240"/>', '<w:color w:val="4B5563"/>'),
+  wStyle('Code', 'Code', `${GREY}<w:spacing w:after="0" w:line="252" w:lineRule="auto"/>`, `${fonts('Consolas')}${points(9.5)}`, 'Code'),
+  wStyle('TableText', 'Table Text', '<w:spacing w:before="50" w:after="50" w:line="252" w:lineRule="auto"/>', points(10), 'TableText'),
+].join('')}<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1D4ED8"/><w:u w:val="single"/></w:rPr></w:style></w:styles>`;
+const PAGE = { w: 11906, h: 16838, margin: 1304 }; // A4, 2.3 cm around
+const TEXT_WIDTH = PAGE.w - 2 * PAGE.margin;
+const GAP = '<w:spacing w:after="60" w:line="120" w:lineRule="exact"/>';
+
+function docx(text, file, ctx) {
+  const tokens = lexer(text);
+  const links = [], media = {}, starts = []; // starts: one numbering per ordered list, so that each begins at its own number
+  let drawing = 0;
+  const run = (s, f = {}) => {
+    const rpr = `${f.link ? '<w:rStyle w:val="Hyperlink"/>' : ''}${f.code ? fonts('Consolas') : ''}${f.b ? BOLD : ''}${f.i ? '<w:i/><w:iCs/>' : ''}${f.s ? '<w:strike/>' : ''}${f.code ? GREY : ''}`;
+    return `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}<w:t xml:space="preserve">${xml(s)}</w:t></w:r>`;
+  };
+  const newLine = '<w:r><w:br/></w:r>';
+  const picture = (t) => {
+    const img = loadImage(t.href, ctx);
+    if (!img) return run(`[${plain(t.text) || 'picture'}]`, { i: true });
+    const id = ++drawing, name = `image${id}.${img.type}`, unit = 9525; // one pixel in Word's measure
+    const scale = Math.min(1, (TEXT_WIDTH * 635) / (img.w * unit), 7_500_000 / (img.h * unit));
+    const cx = Math.round(img.w * unit * scale), cy = Math.round(img.h * unit * scale);
+    media[`word/media/${name}`] = img.data;
+    links.push([`img${id}`, 'image', `media/${name}`]);
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${xml(plain(t.text))}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  };
+  const inline = (list, f = {}) => (list || []).map((t) => {
+    switch (t.type) {
+      case 'strong': return inline(t.tokens, { ...f, b: true });
+      case 'em': return inline(t.tokens, { ...f, i: true });
+      case 'del': return inline(t.tokens, { ...f, s: true });
+      case 'codespan': return run(plain(t.text), { ...f, code: true });
+      case 'br': return newLine;
+      case 'image': return picture(t);
+      case 'html': return LINE_BREAK.test(t.raw.trim()) ? newLine : run(inlineHtml(t.raw), f);
+      case 'checkbox': return run(t.checked ? '☑ ' : '☐ ');
+      case 'link': {
+        if (!/^(?:https?:|mailto:|tel:)/i.test(t.href)) return inline(t.tokens, f);
+        const id = `link${links.length + 1}`;
+        links.push([id, 'hyperlink', t.href, true]);
+        return `<w:hyperlink r:id="${id}">${inline(t.tokens, { ...f, link: true })}</w:hyperlink>`;
+      }
+      default: return t.tokens ? inline(t.tokens, f) : run(plain(t.text ?? t.raw).replace(/\n/g, ' '), f);
+    }
+  }).join('');
+  const p = (style, content, extra = '') => `<w:p><w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${extra}</w:pPr>${content}</w:p>`;
+  const table = (t) => {
+    const cols = t.header.length, all = [t.header, ...t.rows];
+    // Room by what is in them, with a floor so that a short column still holds a word.
+    const need = t.header.map((_, c) => Math.min(60, Math.max(6, ...all.map((r) => plain(r[c]?.text).length)))), sum = need.reduce((a, b) => a + b, 0);
+    const rough = need.map((n) => Math.max(Math.min(900, TEXT_WIDTH / cols), (TEXT_WIDTH * n) / sum)), total = rough.reduce((a, b) => a + b, 0);
+    const widths = rough.map((x) => Math.round((x / total) * TEXT_WIDTH));
+    const row = (r, head) => `<w:tr><w:trPr><w:cantSplit/>${head ? '<w:tblHeader/>' : ''}</w:trPr>${r.map((c, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${head ? GREY : ''}</w:tcPr>${p('TableText', inline(c.tokens, head ? { b: true } : {}), t.align[i] && t.align[i] !== 'left' ? `<w:jc w:val="${t.align[i]}"/>` : '')}</w:tc>`).join('')}</w:tr>`;
+    const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>`).join('');
+    return `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((x) => `<w:gridCol w:w="${x}"/>`).join('')}</w:tblGrid>${row(t.header, true)}${t.rows.map((r) => row(r, false)).join('')}</w:tbl>${p('', '', GAP)}`;
+  };
+  const list = (t, level) => {
+    let num = 1;
+    if (t.ordered) { starts.push(Number(t.start) || 1); num = starts.length + 1; }
+    return t.items.map((item) => {
+      const own = `<w:numPr><w:ilvl w:val="${Math.min(level, 8)}"/><w:numId w:val="${num}"/></w:numPr>`;
+      const box = item.task ? run(item.checked ? '☑ ' : '☐ ') : '';
+      const out = [];
+      for (const x of item.tokens) {
+        if (x.type === 'checkbox' || x.type === 'space') continue;
+        if (x.type === 'text' || x.type === 'paragraph') {
+          out.push(p('ListParagraph', (out.length ? '' : box) + inline(x.tokens || [x]), out.length || item.task ? `<w:ind w:left="${360 * (level + 1)}"${item.task && !out.length ? ' w:hanging="300"' : ''}/>` : own));
+          continue;
+        }
+        if (!out.length) out.push(p('ListParagraph', box, own));
+        out.push(x.type === 'list' ? list(x, level + 1) : blocks([x]));
+      }
+      return out.join('') || p('ListParagraph', box, own);
+    }).join('');
+  };
+  const titleAt = tokens.findIndex((x) => x.type !== 'space');
+  const blocks = (all, style = '') => all.map((t) => {
+    switch (t.type) {
+      case 'heading': return p(t.depth === 1 && t === tokens[titleAt] ? 'Title' : `Heading${Math.min(4, t.depth)}`, inline(t.tokens));
+      case 'paragraph': case 'text': return p(style, inline(t.tokens || [t]));
+      case 'list': return list(t, 0) + p('', '', GAP);
+      case 'table': return table(t);
+      case 'blockquote': return blocks(t.tokens, 'Quote');
+      case 'code': return p('', '', GAP) + t.text.split('\n').map((l) => p('Code', run(l))).join('') + p('', '', GAP);
+      case 'hr': return p('', '', '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="D1D5DB"/></w:pBdr>');
+      case 'html': return PAGE_BREAK.test(t.raw.trim()) ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : htmlText(t.raw, ctx.notes) && p(style, run(htmlText(t.raw, ctx.notes)));
+      default: return t.tokens ? blocks(t.tokens, style) : '';
+    }
+  }).join('');
+  const body = blocks(tokens);
+  const levels = (ordered, start) => Array.from({ length: 9 }, (_, l) => `<w:lvl w:ilvl="${l}"><w:start w:val="${l ? 1 : start}"/><w:numFmt w:val="${ordered ? ['decimal', 'lowerLetter', 'lowerRoman'][l % 3] : 'bullet'}"/><w:lvlText w:val="${ordered ? `%${l + 1}.` : ['•', '–', '▪'][l % 3]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${360 * (l + 1)}" w:hanging="300"/></w:pPr></w:lvl>`).join('');
+  const numbering = `${XML}<w:numbering ${W_NS}>${[0, ...starts].map((start, i) => `<w:abstractNum w:abstractNumId="${i}"><w:multiLevelType w:val="multilevel"/>${levels(i > 0, start)}</w:abstractNum>`).join('')}${[0, ...starts].map((_, i) => `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${i}"/></w:num>`).join('')}</w:numbering>`;
+  const fld = (type) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  return {
+    data: zip({
+      '[Content_Types].xml': contentTypes('wordprocessingml', [['word/document.xml', 'document.main'], ['word/styles.xml', 'styles'], ['word/numbering.xml', 'numbering'], ['word/footer1.xml', 'footer']], '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>'),
+      '_rels/.rels': rootRels('word/document.xml'),
+      'docProps/core.xml': core(firstTitle(tokens, file)),
+      'word/document.xml': `${XML}<w:document ${W_NS}><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="foot"/><w:pgSz w:w="${PAGE.w}" w:h="${PAGE.h}"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="640" w:footer="640" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+      'word/_rels/document.xml.rels': rels([['styles', 'styles', 'styles.xml'], ['nums', 'numbering', 'numbering.xml'], ['foot', 'footer', 'footer1.xml'], ...links]),
+      'word/styles.xml': STYLES,
+      'word/numbering.xml': numbering,
+      'word/footer1.xml': `${XML}<w:ftr ${W_NS}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${fld('begin')}<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>${fld('separate')}<w:r><w:t>1</w:t></w:r>${fld('end')}</w:p></w:ftr>`,
+      ...media,
+    }),
+    made: countOf(tokens), pictures: drawing,
+  };
+}
+
+// ---------- Excel ----------
+const colName = (i) => { let s = ''; for (let n = i + 1; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+// Formulas that reach out of the sheet (the web, other files, programs) stay text: the content may come from a web page.
+const REACHES_OUT = /\b(?:WEBSERVICE|FILTERXML|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|IMPORT\w*|HYPERLINK|INDIRECT)\s*\(|[|[\]]|https?:|\\\\/i;
+
+/** What a cell means: "1,200" is a number, "12%" a share, "2026-12-20" a day; "01711…" and long ids stay as written. */
+function cellOf(text) {
+  const s = text.trim();
+  if (!s) return { kind: 'empty' };
+  if (s[0] === '=' && s.length > 1) return REACHES_OUT.test(s) ? { kind: 'text', value: s, blocked: true } : { kind: 'formula', value: s.slice(1) };
+  const day = s.match(/^(\d{4})-(\d\d)-(\d\d)$/);
+  if (day) {
+    const at = new Date(Date.UTC(+day[1], +day[2] - 1, +day[3]));
+    if (+day[1] > 1900 && at.toISOString().slice(0, 10) === s) return { kind: 'number', value: at.getTime() / 86_400_000 + 25_569, format: 'yyyy-mm-dd' };
+  }
+  const m = s.match(/^(-?)([$€£৳₹¥]?)\s?(-?)(\d{1,3}(?:,\d{2,3})+|\d+)(\.\d+)?\s?(%?)$/);
+  if (!m || (m[1] && m[3])) return { kind: 'text', value: s };
+  const digits = m[4].replace(/,/g, '');
+  if ((digits.length > 1 && digits[0] === '0') || digits.length + (m[5]?.length || 0) > 15) return { kind: 'text', value: s };
+  const value = Number(`${m[1] || m[3]}${digits}${m[5] || ''}`), places = m[5] ? `.${'0'.repeat(Math.min(6, m[5].length - 1))}` : '';
+  if (m[6]) return { kind: 'number', value: Number((value / 100).toPrecision(15)), format: `0${places}%` };
+  if (m[2]) return { kind: 'number', value, format: `"${m[2]}"#,##0${places}` };
+  return { kind: 'number', value, format: m[4].includes(',') ? `#,##0${places}` : places ? `0${places}` : '' };
+}
+
+function csvRows(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  const s = String(text).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').trim(), sep = s.split('\n')[0].includes('\t') ? '\t' : ',';
+  const endCell = () => { rows[rows.length - 1].push(cell); cell = ''; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (s[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+    } else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) endCell();
+    else if (c === '\n') { endCell(); rows.push([]); } else cell += c;
+  }
+  endCell();
+  return rows;
+}
+
+/** Markdown tables, each under its "# Sheet name" heading, or plain CSV. */
+function sheetsOf(text, file) {
+  const BOLD_CELL = /^(\*\*|__)([\s\S]+)\1$/;
+  const cells = (row) => row.map((c) => {
+    const raw = c.text.trim();
+    return { bold: BOLD_CELL.test(raw), text: plain(raw.replace(BOLD_CELL, '$2').replace(/^`([\s\S]*)`$/, '$1').replace(/<br\s*\/?>/gi, '\n').replace(/\\([|*_`\\])/g, '$1')) };
+  });
+  const sheets = [];
+  let name = '', dropped = false;
+  for (const t of lexer(text)) {
+    if (t.type === 'heading') name = plain(t.text).replace(/[*_`]/g, '');
+    else if (t.type === 'table') { sheets.push({ name, align: t.align, rows: [cells(t.header), ...t.rows.map(cells)] }); name = ''; } else if (t.type !== 'space') dropped = true;
+  }
+  if (sheets.length) return { sheets, dropped };
+  const rows = csvRows(text);
+  if (rows.length < 2 || rows[0].length < 2) throw new Error('An .xlsx file needs at least one Markdown table (| Name | Price |, then |---|---|, then the rows), each under a "# Sheet name" heading, or CSV lines.');
+  return { sheets: [{ name: nameOnly(file), align: [], rows: rows.map((r) => r.map((c) => ({ text: c, bold: false }))) }], dropped: false };
+}
+
+function xlsx(text, file, ctx) {
+  const { sheets, dropped } = sheetsOf(text, file);
+  if (dropped) ctx.notes.add('text outside the tables was left out: a sheet holds only tables and their headings');
+  const formats = [], looks = ['|none|']; // the first is Excel's own default and stays plain
+  const look = (format, kind, align) => {
+    const key = [format, kind || '', align].join('|');
+    if (!looks.includes(key)) looks.push(key);
+    if (format && !formats.includes(format)) formats.push(format);
+    return looks.indexOf(key);
+  };
+  const used = new Set();
+  let formulas = 0;
+  const parts = sheets.map((sheet, n) => {
+    let name = sheet.name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || `Sheet${n + 1}`;
+    for (let k = 2, base = name; used.has(name.toLowerCase()); k++) name = `${base.slice(0, 26)} (${k})`;
+    used.add(name.toLowerCase());
+    const cols = Math.max(...sheet.rows.map((r) => r.length)), width = Array(cols).fill(8), lastFormat = [];
+    const rows = sheet.rows.map((r, y) => `<row r="${y + 1}">${r.map((c, x) => {
+      const said = c.text.trim();
+      const v = y ? cellOf(c.text) : said ? { kind: 'text', value: said } : { kind: 'empty' }; // the first row is the heading
+      if (v.blocked) ctx.notes.add(`"${said.slice(0, 60)}" was kept as text: formulas may not reach outside the file`);
+      const shown = Math.max(...c.text.split('\n').map((l) => [...l].length));
+      width[x] = Math.max(width[x], v.kind === 'formula' ? 13 : Math.min(60, shown + 3));
+      // A formula looks like the numbers above it, or like the first cell it uses (price x count is money; a ratio is not).
+      if (v.kind === 'formula') {
+        const from = /\/|COUNT/i.test(v.value) ? undefined : v.value.match(/\$?([A-Z]{1,3})\$?\d/)?.[1];
+        lastFormat[x] ??= lastFormat[[...Array(cols).keys()].find((i) => colName(i) === from) ?? -1];
+      } else if (v.kind === 'number') lastFormat[x] = v.format;
+      const ref = `${colName(x)}${y + 1}`, s = look((v.kind === 'formula' ? lastFormat[x] : v.format) || '', y ? c.bold && 'b' : 'head', sheet.align[x] || (v.format === 'yyyy-mm-dd' ? 'left' : ''));
+      if (v.kind === 'empty') return `<c r="${ref}" s="${s}"/>`;
+      if (v.kind === 'number') return `<c r="${ref}" s="${s}"><v>${v.value}</v></c>`;
+      if (v.kind === 'formula') { formulas++; return `<c r="${ref}" s="${s}"><f>${xml(v.value)}</f></c>`; }
+      return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xml(v.value)}</t></is></c>`;
+    }).join('')}</row>`).join('');
+    const wide = width.reduce((a, b) => a + b, 0) > 95;
+    return { name, body: `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colName(cols - 1)}${sheet.rows.length}"/><sheetViews><sheetView${n ? '' : ' tabSelected="1"'} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${width.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData><pageSetup paperSize="9" orientation="${wide ? 'landscape' : 'portrait'}" fitToHeight="0"/></worksheet>` };
+  });
+  const xfs = looks.map((key) => {
+    const [format, kind, align] = key.split('|');
+    return `<xf numFmtId="${format ? 164 + formats.indexOf(format) : 0}" fontId="${['b', 'head'].includes(kind) ? 1 : 0}" fillId="${kind === 'head' ? 2 : 0}" borderId="${key === looks[0] ? 0 : 1}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment${align ? ` horizontal="${align}"` : ''} vertical="top" wrapText="1"/></xf>`;
+  });
+  const font = (b) => `<font>${b}<sz val="11"/><name val="Calibri"/></font>`;
+  return {
+    data: zip({
+      '[Content_Types].xml': contentTypes('spreadsheetml', [['xl/workbook.xml', 'sheet.main'], ['xl/styles.xml', 'styles'], ...parts.map((_, i) => [`xl/worksheets/sheet${i + 1}.xml`, 'worksheet'])]),
+      '_rels/.rels': rootRels('xl/workbook.xml'),
+      'docProps/core.xml': core(nameOnly(file)),
+      'xl/workbook.xml': `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><bookViews><workbookView/></bookViews><sheets>${parts.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>`,
+      'xl/_rels/workbook.xml.rels': rels([...parts.map((_, i) => [`rId${i + 1}`, 'worksheet', `worksheets/sheet${i + 1}.xml`]), ['styles', 'styles', 'styles.xml']]),
+      'xl/styles.xml': `${XML}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${formats.length ? `<numFmts count="${formats.length}">${formats.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(f)}"/>`).join('')}</numFmts>` : ''}<fonts count="2">${font('')}${font('<b/>')}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F4F6"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((side) => `<${side} style="thin"><color rgb="FFD1D5DB"/></${side}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs></styleSheet>`,
+      ...Object.fromEntries(parts.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.body])),
+    }),
+    made: { sheets: parts.map((s, i) => `${s.name} (${sheets[i].rows.length - 1} rows)`), formulas }, pictures: 0,
+  };
+}
+
+// ---------- PDF ----------
+const PDF_CSS = `@page{size:A4;margin:20mm 20mm 18mm}*{box-sizing:border-box}body{margin:0;font:11pt/1.5 Calibri,"Segoe UI","Nirmala UI","Noto Sans Bengali",Arial,sans-serif;color:#1f2937;overflow-wrap:anywhere}
+h1,h2,h3,h4,h5,h6{color:#111827;line-height:1.25;margin:1.3em 0 .4em;break-after:avoid}h1{font-size:20pt}body>h1:first-child{font-size:24pt;margin-top:0}h2{font-size:15pt}h3{font-size:12.5pt}h4,h5,h6{font-size:11pt}p{margin:0 0 .65em}ul,ol{margin:0 0 .7em;padding-left:1.6em}li{margin:.15em 0}li>p{margin:0 0 .25em}li:has(>input){list-style:none;margin-left:-1.3em}
+table{border-collapse:collapse;width:100%;margin:.4em 0 1em;font-size:10pt}th,td{border:1px solid #d1d5db;padding:5px 8px;text-align:left;vertical-align:top}[align=right]{text-align:right}[align=center]{text-align:center}th{background:#f3f4f6}thead{display:table-header-group}tr,img{break-inside:avoid}
+code,pre{font-family:Consolas,"Courier New",monospace;font-size:9.5pt;background:#f3f4f6}code{padding:1px 4px;border-radius:3px}pre{padding:10px 12px;white-space:pre-wrap;border-radius:6px}pre code{padding:0}blockquote{margin:0 0 .8em;padding:.1em 0 .1em 14px;border-left:3px solid #d1d5db;color:#4b5563}img{max-width:100%;max-height:220mm}a{color:#1d4ed8}hr{border:0;border-top:1px solid #d1d5db;margin:1.2em 0}.page{break-after:page}`;
+
+async function pdf(text, file, ctx) {
+  const tokens = lexer(text), { Marked } = require('marked');
+  let pictures = 0;
+  const md = new Marked({ renderer: {
+    html: (t) => (PAGE_BREAK.test(t.raw.trim()) ? '<div class="page"></div>' : LINE_BREAK.test(t.raw.trim()) ? '<br>' : t.block ? `<p>${xml(htmlText(t.raw, ctx.notes))}</p>` : xml(inlineHtml(t.raw))),
+    image: (t) => {
+      const img = loadImage(t.href, ctx);
+      if (!img) return `<em>[${xml(plain(t.text) || 'picture')}]</em>`;
+      pictures++;
+      return `<img alt="${xml(plain(t.text))}" src="data:image/${img.type};base64,${img.data.toString('base64')}">`;
+    },
+  } });
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${xml(firstTitle(tokens, file))}</title><style>${PDF_CSS}</style></head><body>${md.parser(tokens)}</body></html>`;
+  const browser = await require('./browser').launch([]);
+  try {
+    // Only this text: no scripts, and no request leaves the page.
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    await context.route('**/*', (route) => route.abort());
+    const page = await context.newPage();
+    await page.setContent(html, { waitUntil: 'load', timeout: 20_000 });
+    const data = await page.pdf({ preferCSSPageSize: true, printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', tagged: true, outline: true,
+      footerTemplate: '<div style="width:100%;text-align:center;font:9px Calibri,Arial;color:#6b7280"><span class="pageNumber"></span></div>' });
+    const pages = (data.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length;
+    return { data: Buffer.concat([data, Buffer.from(PDF_MARK)]), made: { pages, ...countOf(tokens) }, pictures };
+  } finally { await browser.close().catch(() => {}); }
+}
+
+/**
+ * Makes the file. Returns its bytes and, in words, what is in it and what was left out.
+ * @param {string} file @param {string} text @param {{ resolve: (rel: string) => string }} project
+ */
+async function build(file, text, { resolve }) {
+  if (!String(text ?? '').trim()) throw new Error('The document has no content.');
+  const ctx = { resolve, notes: new Set() };
+  const ext = path.extname(file).toLowerCase();
+  const { data, made, pictures } = /** @type {any} */ (ext === '.docx' ? docx(text, file, ctx) : ext === '.xlsx' ? xlsx(text, file, ctx) : await pdf(text, file, ctx));
+  const many = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
+  const summary = made.sheets ? `sheets: ${made.sheets.join(', ')}${made.formulas ? `; ${many(made.formulas, 'formula')}, worked out when the file is opened` : ''}`
+    : [many(made.pages, 'page'), many(made.headings, 'heading'), many(made.tables, 'table'), many(pictures, 'picture')].filter(Boolean).join(', ') || 'text only';
+  return { data, summary, notes: [...ctx.notes] };
+}
+
+module.exports = { isDocument, NOT_WRITABLE, build, madeHere, cellOf };
