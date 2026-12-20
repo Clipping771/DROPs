@@ -477,6 +477,13 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.equal(lastCheck(session, turn('every link must work', { startedAt: 9 })), null, 'tests from an earlier run');
   assert.equal(lastCheck({ ...session, data: { verificationChecks: [{ display: 'npm run build', checkedAt: 5 }] } }, turn('every link must work')), null, 'a build is not a test');
   assert.equal(lastCheck(session, turn('every heading bold', { editedFiles: new Set(['a.css', 'tests/a.test.js']) })), null, 'no code changed');
+  const big = lastCheck(session, turn('every item works', {
+    editedFiles: new Set(['src/a.js', 'src/b.js', 'src/c.js', 'src/d.js', 'src/e.js', 'src/f.js', 'tests/a.test.js']),
+  }));
+  assert.match(big, /\+1 more/);
+  assert.match(big, /at most 8 representative inputs/);
+  assert.match(big, /15-second total cap/);
+  assert.match(big, /only tests\/a\.test\.js/);
 });
 
 test('an error on a site that was only looked at is not our unfinished work', () => {

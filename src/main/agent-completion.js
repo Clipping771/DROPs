@@ -689,17 +689,21 @@ function lastCheck(session, t) {
   const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
   if (!tested) return null;
   const request = [t.text, ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
-  if (!COVERING_RULE.test(request) || ![...run.editedFiles].some((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f))) return null;
+  const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
+  if (!COVERING_RULE.test(request) || !changedCode.length) return null;
+  const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
+  const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
+  const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
   run.lastChecked = true;
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
   return `[DROPs last check] The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
-Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
-- gets its inputs from the real code, not from your memory: let the program produce the list, the output or the data, and feed every item of it back through what you changed;
+${scopeNote} Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+- samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;
 - includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, extra parts at the end;
-- prints each input with OK or FAIL and what really happened, with at most 3 seconds for each, so the whole script ends within a minute.
+- prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
-Run that script now, not the whole test suite, and read the output. Fix what fails, add those inputs to the test, and run the script and the test again. If nothing fails, change nothing. Then delete the script and finish.`;
+Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
 }
 
 /**
