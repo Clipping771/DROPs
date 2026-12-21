@@ -186,7 +186,7 @@
       this.stopBtn = document.createElement('button');
       this.stopBtn.type = 'button';
       this.stopBtn.className = 'tw-stop-btn';
-      this.stopBtn.setAttribute('aria-label', 'Stop animation');
+      this.stopBtn.setAttribute('aria-label', 'Show the whole answer now');
       this.stopBtn.title = 'Show full text immediately';
       this.stopBtn.onclick = (e) => {
         e.stopPropagation();

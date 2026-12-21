@@ -633,3 +633,24 @@ test('Model context: all 12 sections arrive across initial, tool-step, mid-turn 
     fs.rmSync(proj, { recursive: true, force: true });
   }
 });
+
+test('a new user message leaves what was already sent byte for byte, so the server can reuse it', () => {
+  const { projectExecutionLedger, carryProjection } = require('../src/main/provider-context');
+  const send = (messages, state, map, plan) => projectExecutionLedger(messages, { 'task plan': plan }, state, { workspaceContext: map, maxChars: 8000 });
+  const u1 = { role: 'user', content: 'Build it' }, a1 = { role: 'assistant', content: 'Done' }, u2 = { role: 'user', content: 'Now the page' };
+  const a2 = { role: 'assistant', content: 'Done too' }, u3 = { role: 'user', content: 'And a test' };
+  const first = {};
+  const one = send([u1], first, '# Map one', 'Step 1');
+  const second = carryProjection(first);
+  const two = send([u1, a1, u2], second, '# Map two', 'Step 2');
+  assert.deepEqual(two[0], one[0], 'the first message is unchanged');
+  assert.match(JSON.stringify(two[2]), /Map two/);
+  assert.match(JSON.stringify(two[2]), /Step 2/);
+  const three = send([u1, a1, u2, a2, u3], carryProjection(second), '# Map two', 'Step 2');
+  assert.deepEqual(three.slice(0, 3), two);
+  assert.doesNotMatch(JSON.stringify(three[4]), /Map two/, 'the same map is not sent twice');
+  // After compaction the old messages are gone: the map is sent again.
+  assert.match(JSON.stringify(send([u3], carryProjection(second), '# Map two', 'Step 2')), /Map two/);
+  const big = {}; send([u1], big, 'x'.repeat(30000), 'Step 1');
+  assert.deepEqual(carryProjection(big), {}, 'old notes do not pile up');
+});

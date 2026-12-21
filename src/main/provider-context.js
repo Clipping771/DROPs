@@ -23,6 +23,24 @@ function withLiveContext(system, messages, stableSystem, liveContext) {
   };
 }
 
+const KEEP_BLOCK_CHARS = 24_000;
+
+/**
+ * A new message from the user: what earlier turns added to their messages stays there, byte for byte. Dropping it
+ * changed the start of the chat, so a server that caches by prefix read the whole conversation again every turn.
+ * Past the limit everything starts afresh, so old workspace notes cannot pile up.
+ */
+function carryProjection(state) {
+  if (!state) return {};
+  const kept = new Map(state.kept || []);
+  const add = (message, blocks) => { if (blocks.length) kept.set(message, [...(kept.get(message) || []), ...blocks]); };
+  if (state.workspaceAnchor) add(state.workspaceAnchor.msg, [state.workspaceAnchor.block]);
+  for (const [message, blocks] of state.entries || []) add(message, blocks);
+  const chars = [...kept.values()].flat().reduce((sum, block) => sum + block.text.length, 0);
+  if (chars > KEEP_BLOCK_CHARS) return {};
+  return { kept, keptWorkspace: state.workspaceAnchor?.raw || state.keptWorkspace || '' };
+}
+
 // Keep the checkpoint and subsequent section updates on the same historic user
 // messages so prompt-caching providers can reuse those bytes across requests.
 function projectExecutionLedger(messages, sections, state, options = {}) {
@@ -33,7 +51,11 @@ function projectExecutionLedger(messages, sections, state, options = {}) {
   // Keep static workspace context in its own block outside the 12k session-ledger reset counter
   // so large repo maps (1500+ files) never trigger resets on todo updates.
   const wsText = typeof options.workspaceContext === 'string' ? options.workspaceContext.trim() : '';
-  if (wsText) {
+  // Compaction removed a message that carried earlier blocks: the start changes anyway, so nothing old is worth keeping.
+  if (state.kept && [...state.kept.keys()].some((message) => !retained.has(message))) { state.kept = null; state.keptWorkspace = ''; }
+  if (wsText && wsText === state.keptWorkspace && !state.workspaceAnchor) {
+    // An earlier turn already sent exactly this.
+  } else if (wsText) {
     const anchor = state.workspaceAnchor;
     if (!anchor || !retained.has(anchor.msg) || anchor.raw !== wsText) {
       const targetMsg = anchor && retained.has(anchor.msg) ? anchor.msg : last;
@@ -107,13 +129,14 @@ function projectExecutionLedger(messages, sections, state, options = {}) {
   }
   state.entries = existing;
   state.sections = current;
-  if (!existing.size && !state.workspaceAnchor) return messages;
+  if (!existing.size && !state.workspaceAnchor && !state.kept?.size) return messages;
   return messages.map((message) => {
     const wsBlock = state.workspaceAnchor?.msg === message ? [state.workspaceAnchor.block] : [];
     const blocks = existing.get(message) || [];
-    if (!wsBlock.length && !blocks.length) return message;
+    const kept = state.kept?.get(message) || [];
+    if (!wsBlock.length && !blocks.length && !kept.length) return message;
     const content = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content || [];
-    return { ...message, content: [...content, ...wsBlock, ...blocks] };
+    return { ...message, content: [...content, ...kept, ...wsBlock, ...blocks] };
   });
 }
 
@@ -187,4 +210,4 @@ function excerptOlderLogs(messages) {
   return { messages: savedChars ? projected : messages, savedChars };
 }
 
-module.exports = { escapeContextTags, withLiveContext, projectExecutionLedger, compactRepeatedReads, excerptOlderLogs };
+module.exports = { carryProjection, escapeContextTags, withLiveContext, projectExecutionLedger, compactRepeatedReads, excerptOlderLogs };

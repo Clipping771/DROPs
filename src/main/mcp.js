@@ -218,6 +218,16 @@ async function ssrfSafeFetch(input, init = {}, localOrigin = undefined) {
   throw new Error('MCP request exceeded maximum redirects.');
 }
 
+/** Says which argument is wrong and what the tool takes: "does not match" alone left the model to guess. */
+function argumentProblem(problem, schema, input) {
+  const known = Object.keys(schema?.properties || {});
+  const required = Array.isArray(schema?.required) ? schema.required : [];
+  const extra = Object.keys(input).filter((name) => !known.includes(name));
+  return `MCP arguments do not match the tool schema: ${String(problem || 'invalid').slice(0, 300)}.`
+    + (known.length ? ` It takes: ${known.slice(0, 20).map((name) => (required.includes(name) ? `${name} (required)` : name)).join(', ')}.` : '')
+    + (extra.length ? ` Not known: ${extra.slice(0, 5).join(', ').slice(0, 200)}.` : '');
+}
+
 class McpManager {
   /**
    * @param {{ openAuthUrl?: (name: string, url: URL) => Promise<boolean> | boolean, onChange?: () => void,
@@ -670,7 +680,8 @@ class McpManager {
       validate = validator.getValidator(hit.tool.inputSchema);
       toolValidators.set(hit.tool, validate);
     }
-    if (!validate(input).valid) throw new Error('MCP arguments do not match the tool schema.');
+    const checked = validate(input);
+    if (!checked.valid) throw new Error(argumentProblem(checked.errorMessage, hit.tool.inputSchema, input));
     let r;
     const elicitors = (hit.server.elicitors ||= []);
     const elicit = typeof options.elicit === 'function' ? options.elicit : null;

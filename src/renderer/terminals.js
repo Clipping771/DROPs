@@ -145,7 +145,7 @@ const Terminals = (() => {
       head.innerHTML = `<span class="state ${p.running ? 'on' : ''}"></span><b class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><span class="meta muted mono">${p.running ? 'running' : `exit ${esc(String(p.code ?? ''))}`}</span>`;
       $('b', head).textContent = `${p.id} · ${p.name}`; head.title = p.command;
       const cp = h('button', 'btn ghost sm'); cp.type = 'button'; cp.innerHTML = icon('copy', 'xs'); cp.title = 'Copy process output';
-      cp.onclick = () => { navigator.clipboard.writeText(p.out || ''); toast('Copied process output'); };
+      cp.onclick = () => copyWithTick(cp, p.out || '');
       head.appendChild(cp);
       if (p.running) { const s = h('button', 'btn sm'); s.type = 'button'; s.innerHTML = icon('square', 'xs') + 'Stop'; s.onclick = () => api.procStop(v.id, p.id); head.appendChild(s); }
       const pre = h('pre'); pre.textContent = (p.out || '').slice(-20000);
@@ -349,7 +349,7 @@ const Terminals = (() => {
       preLive.textContent = '';
       try { xtermInst?.clear(); xtermInst?.reset(); } catch { /* ignore */ }
     };
-    $('.term-copy', termCard).onclick = () => { navigator.clipboard.writeText(tab.chunks.join('')); toast('Copied terminal output'); };
+    $('.term-copy', termCard).onclick = (e) => copyWithTick(e.currentTarget, tab.chunks.join(''));
     $('.term-int', termCard).onclick = async () => {
       if (!tab.running) return;
       await api.termInterrupt?.(tab.id);

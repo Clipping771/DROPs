@@ -40,16 +40,33 @@ function needsPlan(text) {
 
 const PLAN_GATED = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'delete_file', 'move_file', 'rename_symbol', 'notebook_edit']);
 
+// A command that writes a file is an edit too: `Set-Content app.js ...`, `cat > app.js <<EOF`, `node -e "fs.writeFileSync(...)"`.
+const SHELL_WRITES = /\b(?:Set-Content|Add-Content|Out-File)\b|\bNew-Item\b[^\n;|]*\bFile\b|\bwriteFile(?:Sync)?\s*\(|\bopen\s*\([^)]*,\s*['"][wa]|(?:^|[^=<\-\d&*])>{1,2}\s*(?!&|\s|\$null\b|nul\b|\/dev\/null\b)["']?[\w./\\-]+\.\w+/i;
+
+/** Whether a tool call changes project files: an edit, a command that writes a file, or a worker sent to edit. */
+function isEditCall(toolName, input) {
+  if (PLAN_GATED.has(toolName)) return true;
+  if (toolName === 'task') return input?.mode === 'edit';
+  return (toolName === 'shell' || toolName === 'powershell') && SHELL_WRITES.test(String(input?.command || ''));
+}
+
+/** Whether a message asks to go on with the plan that is already there. */
+const goesOn = (text) => /\b(?:continue|resume|proceed|remaining|the rest|unfinished|plan|baki|chaliye)\b|বাকি|চালিয়ে/i.test(String(text || ''));
+
 /** Refuses the first edit of a multi-part request until there is a plan. Returns the refusal text or null. */
-function planGate(session, run, toolName) {
-  if (!run?.planRequired || !PLAN_GATED.has(toolName) || run.edited) return null;
+function planGate(session, run, toolName, input) {
+  if (!run?.planRequired || !isEditCall(toolName, input) || run.edited) return null;
   const steps = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-'));
   const plannedNow = (session.data.todosUpdatedAt || 0) >= (run.startedAt || 0) && steps.length >= 2;
-  const planOpen = steps.some((x) => x.status === 'pending' || x.status === 'in_progress');
+  // Steps left over from another request are no plan for this one.
+  const planOpen = run.goesOn !== false && steps.some((x) => x.status === 'pending' || x.status === 'in_progress');
   // One refusal is the reminder. A model that insists still gets to work (and is checked when it finishes):
   // refusing the same call again would trip the loop guard and end the run with nothing done.
-  if (plannedNow || planOpen || (run.planBlocks || 0) >= 1) return null;
+  // Edits sent together with the refused one are refused with it.
+  const sameStep = run.steps !== undefined && run.planBlockStep === run.steps;
+  if (plannedNow || planOpen || ((run.planBlocks || 0) >= 1 && !sameStep)) return null;
   run.planBlocks = (run.planBlocks || 0) + 1;
+  run.planBlockStep = run.steps;
   session.emit?.('notice', { internal: true, message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '
     + '(each one a change you will make and then check; the last step: open the result and check it the way the user would), '
@@ -570,4 +587,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

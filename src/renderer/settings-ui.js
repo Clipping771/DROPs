@@ -173,7 +173,7 @@ window.SettingsUI = (() => {
             ${setItem('Instructions for every session', 'Project rules live in DROPs.md (or AGENTS.md / CLAUDE.md) and team rules in <code>.drops/rules/*.md</code>; commit them so the whole team shares them.', '<textarea class="textarea" id="setInstr" rows="4" placeholder="e.g. Prefer TypeScript strict mode. Use pnpm. Write tests with Vitest."></textarea>', 'stack')}
           </div>
         </section>
-        <section class="set-sec" data-sp="tools"><h2>Tools & MCP</h2><p class="set-desc">Connect GitHub, databases, issue trackers, browsers and more through the Model Context Protocol. Tools appear to the agent as <code>mcp__server__tool</code> and ask for permission unless the server has <code>"trust": true</code>.</p>
+        <section class="set-sec" data-sp="tools"><h2>Tools & MCP</h2><p class="set-desc">Connect GitHub, databases, issue trackers, browsers and more through the Model Context Protocol. Tools appear to the agent as <code>mcp__server__tool</code> and ask for permission unless the server has <code>"trust": true</code>. Full auto uses trusted servers only. Sandbox and Auto review work inside Docker and cannot use these tools.</p>
           <div class="set-card">
             ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
             ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
@@ -186,7 +186,7 @@ window.SettingsUI = (() => {
             ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
           </div>
         </section>
-        <section class="set-sec" data-sp="safety"><h2>Safety & sandbox</h2><p class="set-desc">Destructive commands, commands that write outside the project and network requests always ask first, in every mode. Secrets in tool output are masked before the model sees them.</p>
+        <section class="set-sec" data-sp="safety"><h2>Safety & sandbox</h2><p class="set-desc">Destructive commands, commands that write outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets in tool output are masked before the model sees them.</p>
           <div class="set-card"><div class="set-sub">Command rules</div>
             ${setItem('Always allow these commands', 'One per line, <code>*</code> matches anything, e.g. <code>npm test*</code> or <code>git status</code>. They run without asking (dangerous commands still ask). A rule never approves a chained command like <code>npm test; curl …</code>.', '<textarea class="textarea mono" id="setAllowCmds" rows="4" spellcheck="false" placeholder="npm test*&#10;npm run lint*&#10;git diff*"></textarea>', 'stack')}
             ${setItem('Never run these commands', 'One per line. Matching commands are blocked in every mode, also inside a chained command.', '<textarea class="textarea mono" id="setDenyCmds" rows="4" spellcheck="false" placeholder="git push*&#10;npm publish*"></textarea>', 'stack')}
@@ -225,7 +225,7 @@ window.SettingsUI = (() => {
             ${setItem('DROPs', 'Autonomous coding engineer for your desktop.', `<span class="muted">Version ${esc(S.info.version || '')}</span>`)}
             ${setItem('Platform', '', `<span class="muted">${esc(S.info.platform || '')}</span>`)}
             ${setItem('Your data', 'Settings, sessions and encrypted keys stay on this computer, in the DROPs folder of your app data.', '')}
-            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>')}
+            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>', 'wrap')}
           </div>
         </section>
         <div class="set-empty" id="setEmpty" hidden>No settings match your search.</div>
@@ -286,6 +286,7 @@ window.SettingsUI = (() => {
       }
       $('#setEmpty', m).hidden = true;
       scroller.scrollTop = 0;
+      $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // the sections are one scrolling row in a small window
     };
     const showTab = (k) => { $('#setSearch', m).value = ''; navTo(k); };
     $$('[data-nav]', m).forEach((b) => (b.onclick = () => showTab(b.dataset.nav)));
@@ -371,10 +372,11 @@ window.SettingsUI = (() => {
     const sel = $('#setModel', m);
     fillModelSelect(sel);
     sel.value = usableModel(s.defaultModel);
-    const val = (id, v) => { $(id, m).value = v ?? ''; };
+    // A value the list does not offer (from an older version) would leave the box empty: the first choice is shown.
+    const val = (id, v) => { const el = $(id, m); el.value = v ?? ''; if (el.tagName === 'SELECT' && el.selectedIndex < 0) el.selectedIndex = 0; };
     val('#setEffort', s.effort); const profiles = $('#setMode', m);
     if (!['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode)) {
-      const saved = h('option', '', 'Previous setting');
+      const saved = h('option', '', s.mode === 'ask' ? 'Ask first' : 'Previous setting');
       saved.value = '';
       saved.hidden = true;
       profiles.prepend(saved);

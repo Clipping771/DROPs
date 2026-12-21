@@ -48,7 +48,7 @@ function fillModelSelect(sel) {
   for (const prov of provs) {
     const items = S.info.models.filter((x) => x.provider === prov);
     const usable = items.some(modelUsable);
-    const g = h('optgroup'); g.label = prov + (usable ? '' : ' (add key in Settings)');
+    const g = h('optgroup'); g.label = prov + (usable ? '' : /ollama|lm studio/i.test(prov) ? ' (not running)' : ' (add key in Settings)');
     for (const m of items) {
       const o = h('option', '', m.note ? `${m.label} · ${m.note}` : m.label);
       o.value = m.id;

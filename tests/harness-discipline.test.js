@@ -511,3 +511,39 @@ test('F4: design review compares against a reference good example when present a
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('the plan rule holds for old plans, commands, workers and edits sent together', () => {
+  const { agent, data } = session();
+  try {
+    const run = (more) => ({ planRequired: true, goesOn: false, startedAt: Date.now() + 1000, edited: false, steps: 1, ...more });
+    data.todos = [{ id: 't1', content: 'Fix the login bug', status: 'pending' }];
+    assert.match(discipline.planGate(agent, run(), 'write_file'), /plan first/i, 'an unfinished plan of another request does not count');
+    assert.equal(discipline.planGate(agent, run({ goesOn: true }), 'write_file'), null, 'going on with that plan does');
+    assert.equal(discipline.goesOn('continue with the remaining pages'), true);
+    assert.equal(discipline.goesOn('Build a chess app with a board, a clock and a settings page'), false);
+    data.todos = [];
+    for (const command of ['Set-Content chess.js "x"', 'cat > app/chess.js <<EOF', 'echo x >> notes.md', 'node -e "fs.writeFileSync(\'a.js\', 1)"', 'New-Item -ItemType File a.js']) {
+      assert.match(discipline.planGate(agent, run(), 'shell', { command }) || '', /plan first/i, command);
+    }
+    for (const command of ['npm test 2>&1', 'node -e "[1].map(x=>x.a)"', 'node a.js > $null', 'git status', 'ls 2>/dev/null', 'if (1 -gt 0) { 1 }', 'node -v 2> $null']) {
+      assert.equal(discipline.planGate(agent, run(), 'shell', { command }), null, command);
+    }
+    assert.match(discipline.planGate(agent, run(), 'task', { mode: 'edit' }), /plan first/i);
+    assert.equal(discipline.planGate(agent, run(), 'task', { mode: 'research' }), null);
+    const together = run();
+    assert.ok(discipline.planGate(agent, together, 'write_file'));
+    assert.ok(discipline.planGate(agent, together, 'write_file'), 'the second edit of the same step is refused too');
+    together.steps = 2;
+    assert.equal(discipline.planGate(agent, together, 'write_file'), null, 'an agent that insists still gets to work');
+  } finally { agent.dispose({ save: false }); }
+});
+
+test('calls that all fail are stopped even when every one is different', () => {
+  const { LoopGuard } = require('../src/main/guards');
+  const g = new LoopGuard(3);
+  for (let i = 0; i < 10; i++) { assert.equal(g.check('read_file', { path: `ghost${i}.js` }), null); g.record('read_file', { path: `ghost${i}.js` }, false, 'not found'); }
+  assert.match(g.check('read_file', { path: 'ghost10.js' }), /Stop guessing/);
+  assert.equal(g.check('list_dir', { path: '.' }), null, 'looking around is allowed');
+  g.record('list_dir', { path: '.' }, true);
+  assert.equal(g.check('read_file', { path: 'real.js' }), null, 'one success and it goes on');
+});

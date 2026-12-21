@@ -517,6 +517,9 @@ async function dispatchTool(session, call) {
   const { u, meta, ctx, run, fail } = call;
   const refusal = preflight(session, call);
   if (refusal) return refusal;
+  // Plan first: the first change of a multi-part request waits for a todo_write plan, whichever tool makes it.
+  const planFirst = require('./harness-discipline').planGate(session, run, u.name, u.input);
+  if (planFirst) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || u.input?.description || '' }); return fail(planFirst); }
   if (MCP_RESOURCE_TOOLS.has(u.name)) return session.runMcpResource(u, meta, ctx, run, fail);
   const early = EARLY_TOOL_HANDLERS[u.name];
   if (early) return early(session, call);

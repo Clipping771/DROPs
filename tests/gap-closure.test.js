@@ -162,3 +162,22 @@ test('verification history clears only the matching check and records the reprod
   assert.equal(run.lastVerify, 'pass');
   assert.match(buildExecutionLedger(data).join('\n'), /previously failed with: AssertionError: totals differ/);
 });
+
+test('a failed check of a deleted throwaway file is not asked for again; other failures are', () => {
+  const { recordVerification, dropScratchFailures } = require('../src/main/agent-evidence');
+  const root = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'drops-scratch-'));
+  const go = (failed, { made = ['tmp-check.js'], thenPass = true } = {}) => {
+    const data = {}, run = { startedAt: 1, scratchFiles: new Set(made) };
+    recordVerification(data, run, { command: failed, passed: false, output: 'AssertionError' });
+    if (thenPass) recordVerification(data, run, { command: 'npm run test', passed: true });
+    dropScratchFailures(data, run, root);
+    return [run.lastVerify, data.unresolvedIssues.length];
+  };
+  assert.deepEqual(go('node tmp-check.js; echo "exit: $LASTEXITCODE"'), ['pass', 0]);
+  assert.deepEqual(go('node tmp-check.js', { thenPass: false }), ['fail', 1], 'nothing passed after it');
+  assert.deepEqual(go('node other.js'), ['fail', 1], 'not made by this task');
+  assert.deepEqual(go('node --test test/a.test.js', { made: ['test/a.test.js'] }), ['fail', 1], 'a deleted test is not forgiven');
+  assert.deepEqual(go('node tmp-check.js; node --test src/real.js'), ['fail', 1], 'it also ran a real file');
+  require('node:fs').writeFileSync(require('node:path').join(root, 'tmp-check.js'), '');
+  assert.deepEqual(go('node tmp-check.js'), ['fail', 1], 'the file is still there');
+});

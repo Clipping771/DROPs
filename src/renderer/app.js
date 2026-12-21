@@ -360,12 +360,7 @@ function ensureCodeHeads(el, final = false) {
       head.append(pv);
     }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(c.textContent); }
-      catch { toast('Could not copy this code block.'); return; }
-      b.innerHTML = icon('check', 'xs') + 'Copied';
-      setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200);
-    };
+    b.onclick = () => copyWithTick(b, c.textContent, 'Could not copy this code block.');
     head.append(b);
   });
 }
@@ -610,7 +605,7 @@ function paintResponse(v, el, text, final = false) {
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
         revealTurnTail(v);
-        if (v.id === S.current) renderMissionBar(v);
+        if (v.id === S.current) { renderMissionBar(v); Panels.renderStatus(); }
         autoScroll(v);
       },
     });
@@ -1341,6 +1336,7 @@ function renderHistory(v) {
     let group = null;
     let prompt, turnIndex;
     let responseParts = [];
+    let noteParts = []; // what the agent wrote between its steps
     let turnGroups = [];
     let answers = []; // answer elements of the latest assistant message
     let sources = [];
@@ -1351,15 +1347,16 @@ function renderHistory(v) {
       else settleSteps(steps, responseParts.length > 0);
       turnGroups = [];
       const turn = d.turns[turnIndex];
-      if ((responseParts.length || turn?.result) && !running) {
+      if ((responseParts.length || noteParts.length || turn?.result) && !running) {
         const count = Object.keys(turn?.files || {}).length;
         if (turn?.result) {
           place(v, resultCard(v, turn.result, v.histWrapUp, !v.busy && turnIndex === d.turns.length - 1));
           v.histWrapUp = null;
         } else turnEvidenceChips(v, { changes: count });
-        place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
+        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
       }
       responseParts = [];
+      noteParts = [];
       answers = [];
       sources = [];
     };
@@ -1431,7 +1428,7 @@ function renderHistory(v) {
           const md = h('div', activity ? 'md step-note' : 'md chat-answer');
           renderMd(md, b.text, true, d.projectDir);
           (activity ? stepsHost(group) : group).appendChild(md);
-          if (!activity) { responseParts.push(b.text); answers.push(md); }
+          if (!activity) { responseParts.push(b.text); answers.push(md); } else noteParts.push(b.text);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
@@ -1517,29 +1514,86 @@ function renderHistory(v) {
   if (v.id === S.current || v.id === S.split) observeHistory(currentView(), S.views.get(S.split));
 }
 
-async function findInConversation(v) {
-  const query = await promptText('Find in conversation', 'Search messages and replies', v.chatQuery || '', 'Find');
-  if (!query || S.current !== v.id) return;
-  const needle = query.toLocaleLowerCase();
-  v.chatQuery = query;
+/** Every message that holds the words, oldest first. A page that is not drawn yet gives one place per message. */
+function chatMatches(v, needle) {
   const textOf = (message) => typeof message.content === 'string' ? message.content :
     (message.content || []).filter((block) => block.type === 'text').map((block) => block.text).join('\n');
-  const pages = (v.historyPages || []).filter((page) => page.messages.some((message) => textOf(message).toLocaleLowerCase().includes(needle)));
   const matchesIn = (node) => [...node.querySelectorAll('.bubble, .chat-answer, .inline-reply > .md')]
     .filter((element) => element.textContent.toLocaleLowerCase().includes(needle));
-  const latest = matchesIn(v.el).filter((element) => !element.closest('.history-page'));
-  const targets = [...pages, ...latest];
-  if (!targets.length) { toast('No matching message in this conversation.'); return; }
-  v.chatMatchIndex = v.lastChatNeedle === needle ? (v.chatMatchIndex + 1) % targets.length : 0;
-  v.lastChatNeedle = needle;
-  const target = targets[v.chatMatchIndex];
-  if (target.el) mountHistoryPage(v, target);
-  const found = target.el ? matchesIn(target.el)[0] || target.el : target;
-  setChatFollow(v, false);
-  found.tabIndex = -1;
-  found.focus({ preventScroll: true });
-  found.scrollIntoView({ block: 'center' });
-  toast(`Match ${v.chatMatchIndex + 1} of ${targets.length}`);
+  const older = (v.historyPages || []).flatMap((page) => page.mounted
+    ? matchesIn(page.el).map((element) => ({ element }))
+    : page.messages.filter((message) => textOf(message).toLocaleLowerCase().includes(needle)).map(() => ({ page })));
+  return [...older, ...matchesIn(v.el).filter((element) => !element.closest('.history-page')).map((element) => ({ element }))];
+}
+
+function markChatMatch(element, needle) {
+  if (!globalThis.CSS?.highlights) return;
+  CSS.highlights.delete('chat-find');
+  if (!element) return;
+  const ranges = [];
+  const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const text = (walk.currentNode.nodeValue || '').toLocaleLowerCase();
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const range = document.createRange();
+      try { range.setStart(walk.currentNode, at); range.setEnd(walk.currentNode, at + needle.length); ranges.push(range); } catch { break; }
+    }
+  }
+  CSS.highlights.set('chat-find', new Highlight(...ranges));
+}
+
+/** Ctrl+F: a small bar over the chat. Enter goes to the older match, Shift+Enter to the newer one, Esc closes. */
+function findInConversation(v) {
+  const open = $('#chatFind');
+  if (open?.view === v) { const box = $('input', open); box.focus(); box.select(); return; }
+  open?.close();
+  const bar = h('div', 'chat-find'); bar.id = 'chatFind'; bar.view = v;
+  bar.setAttribute('role', 'search');
+  const input = h('input'); input.type = 'text'; input.placeholder = 'Find in conversation'; input.value = v.chatQuery || '';
+  input.setAttribute('aria-label', 'Find in conversation');
+  const count = h('span', 'chat-find-count'); count.setAttribute('role', 'status');
+  const button = (name, label, run) => {
+    const b = h('button', 'ui-icon-btn'); b.type = 'button'; b.innerHTML = icon(name, 'xs');
+    b.title = label; b.setAttribute('aria-label', label); b.onclick = run; return b;
+  };
+  let at = -1, shown = '';
+  const go = (step) => {
+    const needle = input.value.trim().toLocaleLowerCase();
+    v.chatQuery = input.value;
+    if (needle !== shown) { shown = needle; at = -1; }
+    let list = needle ? chatMatches(v, needle) : [];
+    if (!list.length) { count.textContent = needle ? 'No results' : ''; markChatMatch(null); return; }
+    // The search starts at the newest message, where the reader is.
+    at = at < 0 ? list.length - 1 : (at + step + list.length) % list.length;
+    const { page } = list[at];
+    if (page) {
+      const fromEnd = list.length - at;
+      mountHistoryPage(v, page);
+      list = chatMatches(v, needle);
+      if (!list.length) { count.textContent = 'No results'; markChatMatch(null); return; }
+      at = Math.max(0, Math.min(list.length - 1, list.length - fromEnd));
+    }
+    const { element } = list[at];
+    count.textContent = `${at + 1} of ${list.length}`;
+    if (!element) return;
+    const long = element.closest('.msg-user.is-long:not(.is-open)');
+    if (long) $('.msg-more', long).click();
+    setChatFollow(v, false);
+    markChatMatch(element, needle);
+    element.scrollIntoView({ block: 'center' });
+  };
+  bar.close = () => { bar.remove(); markChatMatch(null); };
+  input.oninput = () => { shown = ''; go(0); };
+  bar.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bar.close(); $('#input').focus(); }
+    else if (e.key === 'Enter' && e.target === input) { e.preventDefault(); go(e.shiftKey ? 1 : -1); }
+  };
+  bar.append(input, count, button('chevronUp', 'Older match', () => go(-1)), button('chevronDown', 'Newer match', () => go(1)),
+    button('x', 'Close search', () => { bar.close(); $('#input').focus(); }));
+  $('#threadWrap').before(bar);
+  input.focus(); input.select();
+  if (input.value) go(0);
 }
 
 function createInlineReply(prompt, images, streaming = true) {
@@ -1635,10 +1689,28 @@ function appendUser(v, text, turnIndex, images = [], tag = null) {
     }
     wrap.appendChild(im);
   }
-  wrap.appendChild(h('div', 'bubble', text));
+  const bubble = h('div', 'bubble', text);
+  wrap.appendChild(bubble);
+  if (text.length > 1200 || text.split('\n').length > 16) {
+    wrap.classList.add('is-long');
+    const more = h('button', 'ui-text-btn msg-more', 'Show more'); more.type = 'button';
+    more.setAttribute('aria-expanded', 'false');
+    more.onclick = () => {
+      const open = wrap.classList.toggle('is-open');
+      more.textContent = open ? 'Show less' : 'Show more';
+      more.setAttribute('aria-expanded', String(open));
+    };
+    wrap.appendChild(more);
+  }
   if (tag) { const t = h('span', 'tag'); t.innerHTML = icon('zap', 'xs') + esc(tag); wrap.appendChild(t); }
   if (turnIndex != null) addRewind(v, wrap, turnIndex);
   return place(v, wrap);
+}
+/** "14:05" today, "21 Dec, 14:05" on another day. */
+function messageTime(at) {
+  const date = new Date(at);
+  const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString() ? clock : `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${clock}`;
 }
 function addRewind(v, wrap, turnIndex) {
   (v.turnPrompts ||= new Map()).set(turnIndex, wrap._prompt);
@@ -1646,11 +1718,14 @@ function addRewind(v, wrap, turnIndex) {
   const r = h('button', 'btn ghost sm'); r.innerHTML = icon('undo', 'xs') + 'Rewind'; r.title = 'Restore files and conversation to just before this message';
   r.onclick = () => rewind(v, turnIndex);
   const c = h('button', 'btn ghost sm'); c.innerHTML = icon('copy', 'xs'); c.title = 'Copy message';
-  c.onclick = async () => {
-    try { await navigator.clipboard.writeText($('.bubble', wrap).textContent); toast('Copied'); }
-    catch { toast('Could not copy this message.'); }
-  };
-  tools.append(r, c);
+  c.setAttribute('aria-label', 'Copy message');
+  c.onclick = () => copyWithTick(c, $('.bubble', wrap).textContent, 'Could not copy this message.');
+  const edit = h('button', 'btn ghost sm'); edit.innerHTML = icon('pencil', 'xs'); edit.title = 'Edit this message and send it again';
+  edit.setAttribute('aria-label', 'Edit message');
+  edit.onclick = () => rewind(v, turnIndex, true);
+  const at = v.data.turns?.[turnIndex]?.at || Date.now();
+  const time = h('time', 'msg-time', messageTime(at)); time.dateTime = new Date(at).toISOString(); time.title = new Date(at).toLocaleString();
+  tools.append(time, r, edit, c);
   wrap.prepend(tools);
 }
 
@@ -1748,6 +1823,7 @@ async function newSession() {
 }
 function showCurrent() {
   const v = currentView();
+  if ($('#chatFind') && $('#chatFind').view !== v) $('#chatFind').close();
   syncComposerDraft(v);
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;

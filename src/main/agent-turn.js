@@ -270,6 +270,7 @@ function createRunState(session, t) {
   pruneStaleChecks(session.data, session.data.projectDir);
   // A request with several parts gets a plan before its first edit (harness-discipline.js), whatever the model.
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
+  run.goesOn = discipline.goesOn(text);
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
@@ -550,7 +551,8 @@ async function requestStep(session, t) {
         sections: ledgerSections,
         workspaceContext: run.turnStaticCache.staticWorkspace,
         inline,
-        projection: run.ledgerProjection ||= {},
+        projection: run.ledgerProjection ||= (session.ledgerProjection = ctxWin > 32768
+          ? require('./provider-context').carryProjection(session.ledgerProjection) : {}),
         maxChars: ledgerBudgetChars,
         smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
       },

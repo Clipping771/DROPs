@@ -2027,8 +2027,8 @@ const Panels = (() => {
     }
     const totalIn = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
     const hit = totalIn ? Math.round(((u.cacheRead || 0) / totalIn) * 100) : 0;
-    const compactLimit = S.settings?.compactAt || 180000;
     const maxWin = contextMax();
+    const compactLimit = Math.min(S.settings?.compactAt || 180000, Math.floor(maxWin * 0.75)); // as compactAtFor in agent-turn.js
     const ctxPct = Math.min(100, Math.round(((u.context || 0) / maxWin) * 100));
     const curModelId = currentOpts().model || '';
     const isGem = /gemini/i.test(curModelId);
@@ -2176,7 +2176,8 @@ const Panels = (() => {
                   : hasPendingTodos
                     ? `Incomplete (${todoDone}/${todos.length})`
                     : hasMsgs
-                      ? 'Done'
+                      // The run is over, but its answer may still be typing out.
+                      ? v.el?.querySelector('.md.is-streaming:not(.inline-reply .md)') ? 'Writing' : 'Done'
                       : 'Idle';
         const matchingLast = v.lastModelRequest && (!v.data?.model || v.lastModelRequest.model === v.data.model || v.data.model === 'auto' || v.data.model === 'fusion')
           ? v.lastModelRequest : null;

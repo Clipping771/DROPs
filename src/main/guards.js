@@ -81,9 +81,13 @@ function errorSignature(output) {
   return raw.slice(0, 140);
 }
 
+const FAIL_ROW = 10;
+
 class LoopGuard {
   constructor(limit = 3) {
     this.limit = limit;
+    this.failRow = 0; // failed calls in a row, whatever their arguments
+    this.lastFailName = '';
     this.calls = [];
     this.fails = new Map();
     this.exactFails = new Map(); // exact call sig -> consecutive failure count
@@ -143,6 +147,11 @@ class LoopGuard {
         ? 'Loop guard: circular debugging detected (oscillating back to an earlier edit that already failed verification). Stop reverting between failed states — re-read the error and diagnose the root cause.'
         : 'Loop guard: you already tried this exact edit earlier and verification still failed. Try a different approach instead of repeating the same change.';
     }
+    // Guessing: every call is new, and every one fails (file names that do not exist, one after the other).
+    if (this.failRow >= FAIL_ROW * 2 || (this.failRow >= FAIL_ROW && name === this.lastFailName)) {
+      this.metrics.loopBlocks++;
+      return `Loop guard: the last ${this.failRow} calls all failed. Stop guessing. Look at what is really there (list_dir on "." or glob "**/*"), then use only names you have seen, or tell the user what is missing.`;
+    }
     const key = failureKey(name, input);
     if (key.startsWith('shell:') && (this.totalShellFails.get(key) || 0) >= this.limit + 2) {
       this.metrics.loopBlocks++;
@@ -180,6 +189,8 @@ class LoopGuard {
     if (['process_output', 'todo_write'].includes(name)) return;
     const key = failureKey(name, input);
     const sig = name + ':' + JSON.stringify(input);
+    this.failRow = ok ? 0 : this.failRow + 1;
+    if (!ok) this.lastFailName = name;
     if (ok) {
       const hadFail = (this.fails.get(key) || 0) > 0 || (key.startsWith('shell:') && (this.totalShellFails.get(key) || 0) > 0);
       if (hadFail) this.metrics.recoveredErrors++;

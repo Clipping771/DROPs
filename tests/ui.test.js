@@ -496,6 +496,12 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     await copy.getByText('Copied').waitFor();
     const copiedAnswer = await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
+    const mine = win.locator('#threads .msg-user').last();
+    await mine.hover();
+    await mine.getByRole('button', { name: 'Copy message' }).click();
+    await mine.getByText('Copied').waitFor(); // the button itself says so
+    assert.match(await mine.locator('time.msg-time').textContent(), /\d\d.\d\d/);
+    assert.equal(await mine.getByRole('button', { name: 'Edit message' }).count(), 1);
     const notes = formatted.getByRole('link', { name: /Project notes/ });
     assert.equal(await notes.getAttribute('title'), 'Open docs/project notes.txt:2 in editor');
     await notes.click();
@@ -4325,4 +4331,76 @@ test('all drawers, Settings modal, Home screen, and wide tables/diffs stay respo
   assert.ok(res.navH > 20, 'Settings nav tabs remain accessible on narrow screens');
   assert.equal(res.setOverflow, false);
   assert.equal(res.tblOverflow, false);
+});
+
+test('a reply can be copied after its typing has ended, and a copy button shows the tick and then itself again', async () => {
+  const got = await win.evaluate(async () => {
+    const md = document.createElement('div'), body = document.createElement('div');
+    body.className = 'tw-body md'; md.appendChild(body); document.body.appendChild(md);
+    renderMd(body, '**Hi** there', true);
+    const text = writtenText(md); md.remove();
+    const real = navigator.clipboard.writeText; const copied = [];
+    navigator.clipboard.writeText = async (t) => { copied.push(t); };
+    const b = document.createElement('button'); b.textContent = 'Copy'; document.body.appendChild(b);
+    await copyWithTick(b, text); await copyWithTick(b, text);
+    const during = b.textContent;
+    await new Promise((r) => setTimeout(r, 1700));
+    const after = b.textContent; b.remove(); navigator.clipboard.writeText = real;
+    return { text, copied, during, after };
+  });
+  assert.deepEqual(got, { text: '**Hi** there', copied: ['**Hi** there', '**Hi** there'], during: 'Copied', after: 'Copy' });
+});
+
+test('a long message is folded, and the find bar opens it, marks the words and counts the matches', async () => {
+  const got = await win.evaluate(async () => {
+    const v = { el: document.createElement('div'), id: 'find-test', historyPages: [], scroll: {}, data: { turns: [] } };
+    document.querySelector('#threads').appendChild(v.el);
+    appendUser(v, 'a short needle', null);
+    const long = appendUser(v, Array.from({ length: 40 }, (_, i) => 'line ' + i).join('\n') + '\nNeedle', null);
+    const foldedAt = long.querySelector('.bubble').getBoundingClientRect().height;
+    findInConversation(v);
+    const bar = document.querySelector('#chatFind'), box = bar.querySelector('input');
+    const say = () => bar.querySelector('.chat-find-count').textContent;
+    box.value = 'needle'; box.dispatchEvent(new Event('input'));
+    const out = { folded: foldedAt <= 240, first: say(), opened: long.classList.contains('is-open'), marks: CSS.highlights.get('chat-find').size };
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); out.older = say();
+    box.value = 'nothing like it'; box.dispatchEvent(new Event('input')); out.none = say();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    out.closed = !document.querySelector('#chatFind') && !CSS.highlights.has('chat-find');
+    v.el.remove();
+    return out;
+  });
+  assert.deepEqual(got, { folded: true, first: '2 of 2', opened: true, marks: 1, older: '1 of 2', none: 'No results', closed: true });
+});
+
+test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {
+  const open = async (section) => {
+    await win.evaluate(() => { if (!document.querySelector('.settings-page')) Panels.openSettings(); });
+    await win.locator('.settings-page .set-nav button', { hasText: section }).click();
+  };
+  await resizeWindow(1280, 800);
+  await open('API keys & providers');
+  const rows = await win.$$eval('#provActiveList .prov-row', (list) => list.map((row) => [...row.children].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), mid: r.y + r.height / 2 }; })));
+  assert.ok(rows.length >= 2);
+  for (const row of rows) {
+    assert.deepEqual(row.map((c) => c.x), rows[0].map((c) => c.x), 'every provider uses the same columns');
+    assert.ok(Math.max(...row.map((c) => c.mid)) - Math.min(...row.map((c) => c.mid)) < 14, 'name, key, Test and remove are on one line');
+  }
+  await open('Appearance');
+  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['Standard', 'Comfortable']);
+  await open('About');
+  assert.ok(await win.evaluate(() => document.querySelector('#aboutLessonsBtn').closest('.set-item').querySelector('.set-label').getBoundingClientRect().width) > 300, 'the text is not squeezed by its buttons');
+  await resizeWindow(800, 600);
+  await open('Privacy & data');
+  const nav = await win.evaluate(() => { const n = document.querySelector('.settings-page .set-nav').getBoundingClientRect(), b = document.querySelector('.settings-page .set-nav button.on').getBoundingClientRect(); return { h: n.height, w: n.width, seen: b.left >= n.left && b.right <= n.right + 1 }; });
+  assert.ok(nav.h < 90 && nav.w > 600 && nav.seen, `sections are one row and the open one is in view: ${JSON.stringify(nav)}`);
+  await win.click('#closeSettingsTop');
+  await win.evaluate(() => document.querySelector('#brandHomeBtn').click());
+  await win.waitForFunction(() => document.body.classList.contains('is-home'));
+  assert.equal(await win.evaluate(() => { const r = document.querySelector('#sendBtn').getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.bottom - 4); return Boolean(top?.closest('#sendBtn, #composer')); }), true, 'nothing covers the Send button');
+  await win.evaluate(() => { if (!document.body.classList.contains('menu-open')) document.querySelector('#menuBtn').click(); });
+  assert.ok(await win.evaluate(() => document.querySelector('#sideDrawerTabs').getBoundingClientRect().top >= document.querySelector('.titlebar').getBoundingClientRect().bottom), 'the menu starts below the title bar');
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => document.body.classList.remove('menu-open'));
+  await resizeWindow(1440, 900);
 });
