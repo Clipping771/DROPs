@@ -1,9 +1,19 @@
 // Non-text files the agent can read: images (sent to the model as images) and PDFs (text extracted
 // with Mozilla's pdf.js).
 const fsp = require('fs').promises;
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
+
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma', '.opus']);
+const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi']);
+const isAudioOrVideo = (file) => {
+  const ext = path.extname(String(file || '')).toLowerCase();
+  return AUDIO_EXTS.has(ext) ? 'audio' : VIDEO_EXTS.has(ext) ? 'video' : null;
+};
 
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -354,8 +364,110 @@ async function readAnyFileData(data, label, opts = {}) {
   return describeBinaryBuffer(b, label);
 }
 
+function runToolCmd(cmd, args, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+async function transcribeWithOpenAi(buf, fileName, apiKey, baseUrl = 'https://api.openai.com/v1') {
+  const form = new FormData();
+  form.append('file', new Blob([buf]), fileName);
+  form.append('model', 'whisper-1');
+  const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/audio/transcriptions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+  if (!resp.ok) return '';
+  const data = await resp.json().catch(() => null);
+  return String(data?.text || '').trim();
+}
+
+async function transcribeWithGemini(buf, ext, apiKey) {
+  const mime = { '.mp3': 'audio/mp3', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.aac': 'audio/aac', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' }[ext] || 'audio/mp3';
+  const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: 'Transcribe all speech in this media verbatim. If there is no speech, reply "(no speech)".' }, { inlineData: { mimeType: mime, data: buf.toString('base64') } }] }],
+    }),
+  });
+  if (!resp.ok) return '';
+  const json = await resp.json().catch(() => null);
+  return String(json?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+}
+
+/** Reads audio/video metadata, transcribes speech when possible, and extracts up to 4 video keyframes via ffmpeg (E5). */
+async function readAudioVideo(filePath, label, opts = {}) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  const kind = isAudioOrVideo(filePath) || 'media';
+  const buf = await fsp.readFile(filePath);
+  const baseDesc = describeBinaryBuffer(buf, label);
+  const execCmd = opts.execCmd || runToolCmd;
+  const lines = [baseDesc];
+  const images = [];
+
+  let durationSec = 0;
+  const probe = await execCmd('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=width,height,codec_type', '-of', 'json', filePath], 10000);
+  if (probe.ok && probe.stdout) {
+    try {
+      const info = JSON.parse(probe.stdout);
+      durationSec = Number(info?.format?.duration) || 0;
+      const vs = (info?.streams || []).find((s) => s.codec_type === 'video');
+      if (durationSec > 0) lines.push(`Duration: ${durationSec.toFixed(1)}s`);
+      if (vs?.width && vs?.height) lines.push(`Resolution: ${vs.width}x${vs.height}`);
+    } catch { /* ignore */ }
+  }
+
+  if (kind === 'video') {
+    const tmpFrames = await fsp.mkdtemp(path.join(os.tmpdir(), 'drops-vid-'));
+    try {
+      const fpsFilter = durationSec > 4 ? `fps=${(4 / durationSec).toFixed(4)}` : 'fps=1';
+      const ff = await execCmd('ffmpeg', ['-y', '-i', filePath, '-vf', `${fpsFilter},scale='min(960,iw)':-2`, '-frames:v', '4', path.join(tmpFrames, 'frame-%02d.jpg')], 25000);
+      if (ff.ok) {
+        const files = (await fsp.readdir(tmpFrames)).filter((f) => f.endsWith('.jpg')).sort().slice(0, 4);
+        for (const f of files) {
+          const data = (await fsp.readFile(path.join(tmpFrames, f))).toString('base64');
+          images.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data }, _toolImage: true });
+        }
+        if (images.length) lines.push(`Extracted ${images.length} video frame(s) (shown below).`);
+      }
+    } finally {
+      fs.rmSync(tmpFrames, { recursive: true, force: true });
+    }
+  }
+
+  let transcript = '';
+  if (buf.length <= 20 * 1024 * 1024) {
+    if (opts.openaiKey) transcript = await transcribeWithOpenAi(buf, path.basename(filePath), opts.openaiKey, opts.openaiBaseUrl).catch(() => '');
+    if (!transcript && opts.geminiKey) transcript = await transcribeWithGemini(buf, ext, opts.geminiKey).catch(() => '');
+  }
+  if (!transcript) {
+    const tmpTxt = await fsp.mkdtemp(path.join(os.tmpdir(), 'drops-wh-'));
+    try {
+      const wh = await execCmd('whisper', [filePath, '--output_format', 'txt', '--output_dir', tmpTxt, '--model', 'base'], 45000);
+      if (wh.ok) {
+        const txtFile = (await fsp.readdir(tmpTxt)).find((f) => f.endsWith('.txt'));
+        if (txtFile) transcript = (await fsp.readFile(path.join(tmpTxt, txtFile), 'utf8')).trim();
+      }
+    } finally {
+      fs.rmSync(tmpTxt, { recursive: true, force: true });
+    }
+  }
+  if (transcript) lines.push(`Transcript:\n${transcript.slice(0, 20000)}`);
+  else lines.push('Transcript: unavailable (add an OpenAI/Gemini key or install whisper CLI to transcribe speech).');
+
+  return images.length ? { text: lines.join('\n'), images } : lines.join('\n');
+}
+
 module.exports = {
   IMAGE_TYPES,
+  AUDIO_EXTS,
+  VIDEO_EXTS,
+  isAudioOrVideo,
   imageType,
   isPdf,
   readImage,
@@ -365,6 +477,7 @@ module.exports = {
   MAX_IMAGE_BYTES,
   parseZipEntries,
   readAnyFileData,
+  readAudioVideo,
   decodeTextBuffer,
   describeBinaryBuffer,
 };

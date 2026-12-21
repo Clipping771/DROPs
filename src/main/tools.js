@@ -953,6 +953,13 @@ async function prepare(ctx, name, input) {
             return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]`, images: [{ ...block, _toolImage: true }] };
           }
           if (media.isPdf(real)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(real, input.pages), 120000); }
+          if (media.isAudioOrVideo(real)) {
+            ctx.readFiles.set(abs, st.mtimeMs);
+            return await media.readAudioVideo(real, relOf(root, abs), {
+              openaiKey: ctx.getProviderKey?.('openai'),
+              geminiKey: ctx.getGeminiKey?.(),
+            });
+          }
           const buf = await fsp.readFile(real);
           const lowerAbs = abs.toLowerCase();
           const ext = path.extname(lowerAbs);
