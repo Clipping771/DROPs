@@ -502,14 +502,33 @@ async function requestStep(session, t) {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
     const stable = session.stableSystemPrompt(t.opts.model);
-    const dynamicCtx = session.dynamicPromptContext(t.opts.model, text);
     const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
-    const liveContext = [dynamicCtx, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
-    const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
-    const isAnthropic = providers.providerOf(t.opts.model) === 'anthropic';
+    const agentPrompt = require('./agent-prompt');
+    const ctxWin = providers.contextWindow(t.opts.model, s);
+    // Compute workspace context & repo map ONCE per turn (re-fit only if fallback changes context window);
+    // activePlan and progress update dynamically if the plan/todos change mid-turn.
+    if (!run.turnStaticCache || run.turnStaticCache.ctxWin !== ctxWin) {
+      const built = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+        cachedRepoMap: run.turnStaticCache?.rawRepoMap,
+        handoffChars: handoff.length,
+      });
+      run.turnStaticCache = { ctxWin, ...built };
+    }
+    const dynamicStep = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+      cachedRepoMap: run.turnStaticCache.rawRepoMap,
+      handoffChars: handoff.length,
+    });
+    const { 'saved plan': _savedPlan, ...restSections } = sections;
+    const ledgerSections = {
+      ...(run.turnStaticCache.staticWorkspace ? { 'workspace context': run.turnStaticCache.staticWorkspace } : {}),
+      ...(dynamicStep.activePlan ? { 'active implementation plan': dynamicStep.activePlan } : {}),
+      ...restSections,
+      ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
+    };
+    const systemForMock = dynamicStep.activePlan ? `${stable}\n\n${dynamicStep.activePlan}` : stable;
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: isAnthropic ? liveContext : handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
-      executionLedger: { sections, inline, projection: run.ledgerProjection ||= {} },
+      model: t.opts.model, system: systemForMock, stableSystem: stable, liveContext: '', messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
+      executionLedger: { sections: ledgerSections, inline, projection: run.ledgerProjection ||= {}, maxChars: Math.max(12000, run.turnStaticCache.maxChars || 12000) },
       effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });

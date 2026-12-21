@@ -141,40 +141,98 @@ function stableSystemPrompt(session, model, planContext = undefined) {
   ].filter(Boolean).join('\n\n');
 }
 
-/** Per-turn dynamic context (kept after cache_control breakpoint so stableSystem caches). */
-function dynamicPromptContext(session, model, query = '', planContext = undefined) {
+const { escapeContextTags } = require('./provider-context');
+
+function estimateTokens(text) {
+  return Math.ceil(String(text || '').length / 3.5);
+}
+
+function trimToChars(text, maxChars) {
+  const s = String(text || '');
+  if (s.length <= maxChars) return s;
+  if (maxChars <= 0) return '';
+  return s.slice(0, Math.max(0, maxChars - 14)) + '\n…[truncated]';
+}
+
+/** Per-turn dynamic context sections with small-model 25% token budgeting and injection escaping. */
+function dynamicPromptSections(session, model, query = '', planContext = undefined, { cachedRepoMap = undefined, handoffChars = 0 } = {}) {
   const s = session.settings();
   const root = session.data.projectDir;
   const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
   const isWeak = isCompactOrWeakModel(model, ctxWin);
-  // A few dozen file names is not a picture of a real project. Large-context models get a map that names the
-  // symbols in the files that matter; small ones a shorter one,
-  // about 6% of their window: 3,000 characters for 8k, 8,000 for 32k. A small model with a large window gets the full one.
   const mapLimit = isWeak ? Math.round(Math.min(12000, Math.max(3000, ctxWin / 4))) : 12000;
-  if (planContext && !planContext.repoMaps.has(mapLimit)) {
-    planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
+
+  let map = cachedRepoMap;
+  if (map === undefined) {
+    if (planContext && !planContext.repoMaps.has(mapLimit)) {
+      planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
+    }
+    map = planContext ? planContext.repoMaps.get(mapLimit) : ctxEngine.repoMap(root, mapLimit, query);
   }
-  const map = planContext ? planContext.repoMaps.get(mapLimit) : ctxEngine.repoMap(root, mapLimit, query);
-  return [
-    ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
-      ? '# Change verification\nReproduce or capture baseline before editing, then rerun the same check and broader affected checks after editing.'
-      : '',
-    !planContext && progressSection(root, session.data.id),
-    !planContext && session.data.plan && !session.data.planCompleted && ((session.data.todos || []).some((t) => t.status !== 'completed') || !(session.data.todos || []).length) ? (() => {
-      const activeTodo = (session.data.todos || []).find((t) => t.status === 'in_progress') || (session.data.todos || []).find((t) => t.status === 'pending');
-      const tail = isWeak ? '' : `${session.data.plan.rationale ? `\nRationale: ${session.data.plan.rationale}` : ''}${session.data.plan.goalAlignment ? `\nGoal Alignment: ${session.data.plan.goalAlignment}` : ''}${session.data.plan.risks?.length ? `\nRisks: ${session.data.plan.risks.join('; ')}` : ''}`;
-      return `# Active Implementation Plan\nGoal: ${session.data.plan.goal}${session.data.plan.files?.length ? `\nFiles: ${session.data.plan.files.join(', ')}` : ''}\nSteps:\n${(session.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${session.data.plan.verification ? `\nVerification: ${session.data.plan.verification}` : ''}${tail}${session.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${session.data.lastUserGoal.text}` : ''}`;
-    })() : '',
-    !planContext && prefetchMentionedFiles(root, query),
-    s.lessons !== false ? (() => {
-      const ctx = { projectDir: root, query };
-      session._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
-      return lessons.promptSection(ctx);
-    })() : '',
-    !isWeak && contracts.promptSection(root),
-    !isWeak && decisionLedger.promptSection(root),
-    map ? `# Repository map\n${map}` : '',
-  ].filter(Boolean).join('\n\n');
+
+  let changeVerification = ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
+    ? '# Change verification\nReproduce or capture baseline before editing, then rerun the same check and broader affected checks after editing.'
+    : '';
+  let progress = !planContext ? (progressSection(root, session.data.id) || '') : '';
+  let plan = '';
+  if (!planContext && session.data.plan && !session.data.planCompleted && ((session.data.todos || []).some((t) => t.status !== 'completed') || !(session.data.todos || []).length)) {
+    const activeTodo = (session.data.todos || []).find((t) => t.status === 'in_progress') || (session.data.todos || []).find((t) => t.status === 'pending');
+    const tail = isWeak ? '' : `${session.data.plan.rationale ? `\nRationale: ${session.data.plan.rationale}` : ''}${session.data.plan.goalAlignment ? `\nGoal Alignment: ${session.data.plan.goalAlignment}` : ''}${session.data.plan.risks?.length ? `\nRisks: ${session.data.plan.risks.join('; ')}` : ''}`;
+    plan = `# Active Implementation Plan\nGoal: ${session.data.plan.goal}${session.data.plan.files?.length ? `\nFiles: ${session.data.plan.files.join(', ')}` : ''}\nSteps:\n${(session.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${session.data.plan.verification ? `\nVerification: ${session.data.plan.verification}` : ''}${tail}${session.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${session.data.lastUserGoal.text}` : ''}`;
+  }
+  let mentioned = !planContext ? (prefetchMentionedFiles(root, query) || '') : '';
+  let lessonText = s.lessons !== false ? (() => {
+    const ctx = { projectDir: root, query };
+    session._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
+    return lessons.promptSection(ctx) || '';
+  })() : '';
+  const contractText = !isWeak ? (contracts.promptSection(root) || '') : '';
+  const ledgerText = !isWeak ? (decisionLedger.promptSection(root) || '') : '';
+  let repoMapSection = map ? `# Repository map\n${map}` : '';
+
+  // Small-model budget: at most 25% of context window in tokens (including handoff + mentioned files).
+  // Trimming order: 1. repoMap (keep top relevant files, never remove completely), 2. lessons & progress, 3. mentioned files.
+  // Plan goal, active step, and change verification always stay.
+  if (isWeak || ctxWin <= 32768) {
+    const maxTokens = Math.floor(ctxWin * 0.25);
+    const maxChars = Math.max(800, Math.floor(maxTokens * 3.5) - handoffChars);
+    const totalLen = () => [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).join('\n\n').length;
+    if (totalLen() > maxChars) {
+      const minRepo = repoMapSection ? Math.min(repoMapSection.length, 320) : 0;
+      const over1 = totalLen() - maxChars;
+      if (over1 > 0 && repoMapSection.length > minRepo) {
+        repoMapSection = trimToChars(repoMapSection, Math.max(minRepo, repoMapSection.length - over1));
+      }
+      const over2 = totalLen() - maxChars;
+      if (over2 > 0 && lessonText) {
+        lessonText = trimToChars(lessonText, Math.max(0, lessonText.length - over2));
+      }
+      const over3 = totalLen() - maxChars;
+      if (over3 > 0 && progress) {
+        progress = trimToChars(progress, Math.max(0, progress.length - over3));
+      }
+      const over4 = totalLen() - maxChars;
+      if (over4 > 0 && mentioned) {
+        mentioned = trimToChars(mentioned, Math.max(0, mentioned.length - over4));
+      }
+    }
+  }
+
+  const staticParts = [changeVerification, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
+  const fullText = [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags).join('\n\n');
+  return {
+    rawRepoMap: map,
+    staticWorkspace: staticParts.join('\n\n'),
+    activePlan: escapeContextTags(plan),
+    progress: escapeContextTags(progress),
+    fullText,
+    maxChars: Math.max(8000, Math.floor(ctxWin * 0.25 * 3.5)),
+  };
 }
 
-module.exports = { stableSystemPrompt, dynamicPromptContext, isCompactOrWeakModel, prefetchMentionedFiles };
+/** Per-turn dynamic context (kept after cache_control breakpoint so stableSystem caches). */
+function dynamicPromptContext(session, model, query = '', planContext = undefined) {
+  return dynamicPromptSections(session, model, query, planContext).fullText;
+}
+
+module.exports = { stableSystemPrompt, dynamicPromptContext, dynamicPromptSections, isCompactOrWeakModel, prefetchMentionedFiles, estimateTokens };
