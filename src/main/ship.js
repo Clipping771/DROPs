@@ -357,6 +357,90 @@ async function inspectPrWatchState(root, prNumber, opts = {}) {
   return { hasPr: true, pr, failingChecks, pendingChecks, passedChecks, hasConflict, comments };
 }
 
+/** Reads inline review comments and general PR comments for a GitHub PR (D2). */
+async function fetchPrReviewComments(root, { prNumber = undefined, execGh = undefined } = {}) {
+  const runner = execGh || ((args) => runCmd('gh', args, root));
+  const prArg = prNumber ? [String(prNumber)] : [];
+  const prView = await runner(['pr', 'view', ...prArg, '--json', 'number,url,title,comments,reviews']);
+  if (!prView.ok) return { ok: false, error: prView.stderr || 'No open PR found for current branch.', reviewComments: [], issueComments: [] };
+  let pr = null;
+  try { pr = JSON.parse(prView.stdout); } catch { pr = null; }
+  if (!pr?.number) return { ok: false, error: 'Could not parse PR details.', reviewComments: [], issueComments: [] };
+
+  let ownerRepo = '';
+  const m = String(pr.url || '').match(/github\.com\/([^/]+\/[^/]+)\/pull\//i);
+  if (m) ownerRepo = m[1];
+  let reviewComments = [];
+  if (ownerRepo) {
+    const inline = await runner(['api', `repos/${ownerRepo}/pulls/${pr.number}/comments`]);
+    if (inline.ok) {
+      try {
+        const arr = JSON.parse(inline.stdout) || [];
+        reviewComments = arr.map((c) => ({
+          id: c.id,
+          path: c.path || '',
+          line: c.line || c.original_line || null,
+          author: c.user?.login || '',
+          body: String(c.body || '').trim(),
+          inReplyToId: c.in_reply_to_id || null,
+        }));
+      } catch { reviewComments = []; }
+    }
+  }
+  const authorOf = (x) => (typeof x?.author === 'string' ? x.author : (x?.author?.login || ''));
+  const issueComments = [
+    ...(pr.comments || []).map((c) => ({ id: c.id, author: authorOf(c), body: String(c.body || '').trim() })),
+    ...(pr.reviews || []).filter((r) => r?.body).map((r) => ({ id: r.id, author: authorOf(r), state: r.state, body: String(r.body || '').trim() })),
+  ].filter((c) => c.body);
+  return { ok: true, prNumber: pr.number, url: pr.url, title: pr.title || '', reviewComments, issueComments };
+}
+
+/** Formats PR review comments for the model. */
+async function prCommentsReport(root, opts = {}) {
+  const res = await fetchPrReviewComments(root, opts);
+  if (!res.ok) return `PR comments: ${res.error}`;
+  const lines = [`PR #${res.prNumber}: ${res.title} (${res.url})`];
+  if (!res.reviewComments.length && !res.issueComments.length) {
+    lines.push('No review comments found.');
+    return lines.join('\n');
+  }
+  if (res.reviewComments.length) {
+    lines.push('Inline review comments:');
+    for (const c of res.reviewComments) {
+      lines.push(`- [comment_id=${c.id}] ${c.path}${c.line ? `:${c.line}` : ''} (@${c.author}): ${c.body}`);
+    }
+  }
+  if (res.issueComments.length) {
+    lines.push('General PR comments:');
+    for (const c of res.issueComments) {
+      lines.push(`- (@${c.author}${c.state ? `, ${c.state}` : ''}): ${c.body}`);
+    }
+  }
+  lines.push('Note: Fix the code first, and only reply after the user approves.');
+  return lines.join('\n');
+}
+
+/** Posts a reply to a GitHub PR inline review comment (D2). */
+async function replyToPrReviewComment(root, { prNumber = undefined, commentId = '', body = '', execGh = undefined } = {}) {
+  const cid = String(commentId || '').trim();
+  const text = String(body || '').trim();
+  if (!/^\d+$/.test(cid)) return { ok: false, error: 'comment_id must be a positive numeric review comment ID.' };
+  if (!text) return { ok: false, error: 'reply_body must be non-empty.' };
+  const runner = execGh || ((args) => runCmd('gh', args, root));
+  const prArg = prNumber ? [String(prNumber)] : [];
+  const prView = await runner(['pr', 'view', ...prArg, '--json', 'number,url']);
+  if (!prView.ok) return { ok: false, error: prView.stderr || 'No open PR found.' };
+  let pr = null;
+  try { pr = JSON.parse(prView.stdout); } catch { pr = null; }
+  const m = String(pr?.url || '').match(/github\.com\/([^/]+\/[^/]+)\/pull\//i);
+  if (!m || !pr?.number) return { ok: false, error: 'Could not determine GitHub repository from PR URL.' };
+  const res = await runner(['api', `repos/${m[1]}/pulls/${pr.number}/comments/${cid}/replies`, '-f', `body=${text}`]);
+  if (!res.ok) return { ok: false, error: res.stderr || 'Failed to post review reply.' };
+  let posted = {};
+  try { posted = JSON.parse(res.stdout || '{}'); } catch { posted = {}; }
+  return { ok: true, id: posted.id || Number(cid), url: posted.html_url || pr.url, prNumber: pr.number };
+}
+
 module.exports = {
   DEFAULT_POLICY,
   loadPolicy,
@@ -364,6 +448,9 @@ module.exports = {
   inspectGitState,
   inspectPrAndCi,
   inspectPrWatchState,
+  fetchPrReviewComments,
+  prCommentsReport,
+  replyToPrReviewComment,
   evaluateShipReadiness,
   shipReport,
 };

@@ -212,3 +212,48 @@ test('pr-watch (A7): off by default, wakes on failing checks, review comments, a
   assert.equal((await prWatch.pollOnce(root, 77)).status, 'closed');
   assert.deepEqual(prWatch.listWatches(root), []);
 });
+
+test('D2: fetchPrReviewComments, prCommentsReport, and replyToPrReviewComment handle inline review comments', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-d2-comments-'));
+  const posted = [];
+  const execGh = async (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') {
+      return {
+        ok: true, code: 0, stderr: '',
+        stdout: JSON.stringify({
+          number: 42,
+          url: 'https://github.com/org/repo/pull/42',
+          title: 'Fix auth bug',
+          comments: [{ id: 'ic1', author: { login: 'carol' }, body: 'Looks good overall' }],
+          reviews: [{ id: 'r1', author: { login: 'dave' }, state: 'CHANGES_REQUESTED', body: 'Please handle empty token' }],
+        }),
+      };
+    }
+    if (args[0] === 'api' && args[1] === 'repos/org/repo/pulls/42/comments') {
+      return {
+        ok: true, code: 0, stderr: '',
+        stdout: JSON.stringify([
+          { id: 901, path: 'src/auth.js', line: 15, user: { login: 'dave' }, body: 'Check null here' },
+        ]),
+      };
+    }
+    if (args[0] === 'api' && args[1] === 'repos/org/repo/pulls/42/comments/901/replies') {
+      posted.push(args);
+      return { ok: true, code: 0, stderr: '', stdout: JSON.stringify({ id: 902, html_url: 'https://github.com/org/repo/pull/42#discussion_r902' }) };
+    }
+    return { ok: false, code: 1, stdout: '', stderr: 'unexpected gh call' };
+  };
+
+  const report = await ship.prCommentsReport(root, { prNumber: 42, execGh });
+  assert.match(report, /\[comment_id=901\] src\/auth\.js:15 \(@dave\): Check null here/);
+  assert.match(report, /@dave, CHANGES_REQUESTED\): Please handle empty token/);
+  assert.match(report, /only reply after the user approves/);
+
+  const bad = await ship.replyToPrReviewComment(root, { prNumber: 42, commentId: 'bad', body: 'Fixed', execGh });
+  assert.equal(bad.ok, false);
+
+  const ok = await ship.replyToPrReviewComment(root, { prNumber: 42, commentId: 901, body: 'Fixed in latest commit.', execGh });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.id, 902);
+  assert.equal(posted.length, 1);
+});
