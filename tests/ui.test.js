@@ -4351,6 +4351,28 @@ test('a reply can be copied after its typing has ended, and a copy button shows 
   assert.deepEqual(got, { text: '**Hi** there', copied: ['**Hi** there', '**Hi** there'], during: 'Copied', after: 'Copy' });
 });
 
+test('a long message is folded, and the find bar opens it, marks the words and counts the matches', async () => {
+  const got = await win.evaluate(async () => {
+    const v = { el: document.createElement('div'), id: 'find-test', historyPages: [], scroll: {}, data: { turns: [] } };
+    document.querySelector('#threads').appendChild(v.el);
+    appendUser(v, 'a short needle', null);
+    const long = appendUser(v, Array.from({ length: 40 }, (_, i) => 'line ' + i).join('\n') + '\nNeedle', null);
+    const foldedAt = long.querySelector('.bubble').getBoundingClientRect().height;
+    findInConversation(v);
+    const bar = document.querySelector('#chatFind'), box = bar.querySelector('input');
+    const say = () => bar.querySelector('.chat-find-count').textContent;
+    box.value = 'needle'; box.dispatchEvent(new Event('input'));
+    const out = { folded: foldedAt <= 240, first: say(), opened: long.classList.contains('is-open'), marks: CSS.highlights.get('chat-find').size };
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); out.older = say();
+    box.value = 'nothing like it'; box.dispatchEvent(new Event('input')); out.none = say();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    out.closed = !document.querySelector('#chatFind') && !CSS.highlights.has('chat-find');
+    v.el.remove();
+    return out;
+  });
+  assert.deepEqual(got, { folded: true, first: '2 of 2', opened: true, marks: 1, older: '1 of 2', none: 'No results', closed: true });
+});
+
 test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {
   const open = async (section) => {
     await win.evaluate(() => { if (!document.querySelector('.settings-page')) Panels.openSettings(); });

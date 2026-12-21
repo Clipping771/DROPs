@@ -9032,6 +9032,14 @@ body:not(.is-home) #body.browser-wide .chat {
 #threads { padding-bottom: var(--composer-overlay-h, 0px); }
 #threads .turn-tail-pending { display: none; }
 .copied { color: var(--ok) !important; }
+.chat-find { position: absolute; top: 12px; right: 24px; z-index: 45; display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 12px;
+  max-width: calc(100% - 48px); background: linear-gradient(var(--panel-2), var(--panel-2)), var(--bg); border: 1px solid var(--hairline-2); border-radius: 8px; }
+.chat-find input { flex: 1 1 190px; width: 190px; min-width: 60px; height: 28px; padding: 0; background: none; border: 0; outline: 0; box-shadow: none; color: var(--text); font-size: 13px; }
+.chat-find .ui-icon-btn { flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.chat-find-count { min-width: 58px; text-align: right; white-space: nowrap; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+::highlight(chat-find) { background-color: #f2cc60; color: #111; }
+.msg-user.is-long:not(.is-open) .bubble { max-height: 240px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.msg-more { align-self: flex-end; margin-top: 4px; font-size: 12px; }
 .msg-time { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .thread-wrap { scrollbar-gutter: stable; }
 /* The code header is drawn while the reply streams and gains its Copy/Preview buttons at the end; a fixed
