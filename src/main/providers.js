@@ -757,6 +757,7 @@ async function callModel(opts) {
     ? projectExecutionLedger(opts.messages || [], ledgerSections, ledger.projection, {
         maxChars: ledger.maxChars,
         workspaceContext: ledger.workspaceContext,
+        smallWindowChars: ledger.smallWindowChars,
       })
     : null;
   const reads = compactRepeatedReads(projected || opts.messages || []);

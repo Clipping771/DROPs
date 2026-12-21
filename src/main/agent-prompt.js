@@ -226,12 +226,13 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     }
   }
 
-  const staticParts = [changeVerification, planHeader, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
+  const staticParts = [changeVerification, progress, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
   const fullText = [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags).join('\n\n');
   const maxTurnChars = (isWeak || ctxWin <= 32768) ? Math.max(800, Math.floor(ctxWin * 0.25 * 3.5)) : 16000;
   return {
     rawRepoMap: map,
     staticWorkspace: staticParts.join('\n\n'),
+    planHeader: escapeContextTags(planHeader),
     activePlan: escapeContextTags(plan),
     activeStep: escapeContextTags(activeStep),
     progress: escapeContextTags(progress),

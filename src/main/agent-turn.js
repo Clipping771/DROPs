@@ -518,9 +518,25 @@ async function requestStep(session, t) {
       cachedRepoMap: run.turnStaticCache.rawRepoMap,
       handoffChars: handoff.length,
     });
-    const { 'saved plan': _savedPlan, ...restSections } = sections;
+    const { 'saved plan': _savedPlan, 'task plan': fullTaskPlan, ...restSections } = sections;
+    let taskPlanSection = fullTaskPlan;
+    if (ctxWin <= 32768 && Array.isArray(session.data.todos) && session.data.todos.length) {
+      if (run.lastSentTodos) {
+        const changed = session.data.todos.filter((td) => {
+          const prev = run.lastSentTodos.get(td.id || td.content);
+          return !prev || prev.status !== td.status || prev.content !== td.content || prev.blocker !== td.blocker || prev.evidence !== td.evidence;
+        });
+        taskPlanSection = changed.length
+          ? 'Todo status updates:\n' + changed.map((td) => `- [${td.status}] ${td.id ? `${td.id} · ` : ''}${td.content}`).join('\n')
+          : run.lastTaskPlanText || '';
+      }
+      run.lastTaskPlanText = taskPlanSection;
+      run.lastSentTodos = new Map(session.data.todos.map((td) => [td.id || td.content, { status: td.status, content: td.content, blocker: td.blocker, evidence: td.evidence }]));
+    }
     const ledgerSections = {
+      ...(dynamicStep.planHeader ? { 'active implementation plan': dynamicStep.planHeader } : {}),
       ...(dynamicStep.activeStep ? { 'active step': dynamicStep.activeStep } : {}),
+      ...(taskPlanSection ? { 'task plan': taskPlanSection } : {}),
       ...restSections,
       ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
     };
@@ -535,6 +551,7 @@ async function requestStep(session, t) {
         inline,
         projection: run.ledgerProjection ||= {},
         maxChars: ledgerBudgetChars,
+        smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
       },
       effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,

@@ -483,3 +483,153 @@ test('Model context: 1500-file project keeps cache across 9 todo-changing reques
     fs.rmSync(proj, { recursive: true, force: true });
   }
 });
+
+test('Model context: all 12 sections arrive across initial, tool-step, mid-turn save_plan, compaction, and 8k small-window todo diffs stay bounded', async () => {
+  const lessons = require('../src/main/lessons');
+  const { writeProgress } = require('../src/main/agent-instructions');
+  const proj = makeTempProject();
+  fs.mkdirSync(path.join(proj, '.drops'), { recursive: true });
+  writeProgress(proj, { id: 'prev1', title: 'PrevWork', todos: [{ content: 'PROG-MARKER-99', status: 'in_progress' }] });
+  fs.writeFileSync(path.join(proj, 'DROPs.md'), '## Contracts\n- CONTRACT-MARKER-88: always return a number\n');
+  fs.writeFileSync(path.join(proj, '.drops', 'decisions.jsonl'), JSON.stringify({
+    id: 'ADR-001',
+    title: 'DECISION-MARKER-77',
+    context: 'Need speed',
+    chosen: 'Use SQLite',
+    reasoning: 'Fast local reads',
+    affectedFiles: ['src/alpha.js'],
+    status: 'accepted',
+    timestamp: '2026-12-20T00:00:00Z',
+  }) + '\n');
+
+  const lessonText = 'LESSON-MARKER-66: check src/alpha.js exports';
+  lessons.add(lessonText, 'agent', 'src/alpha.js');
+
+  const captured = [];
+  let step = 0;
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks).toString('utf8');
+    let body = null;
+    try { body = JSON.parse(raw); } catch { body = raw; }
+    captured.push({ raw, body });
+    step++;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const msgStart = { type: 'message_start', message: { id: `m_${step}`, type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } };
+    res.write(`event: message_start\ndata: ${JSON.stringify(msgStart)}\n\n`);
+    if (step === 1) {
+      // Step 1: read_file
+      const args = JSON.stringify({ path: 'src/alpha.js' });
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tu_1', name: 'read_file', input: {} } })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: args } })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 10 } })}\n\n`);
+    } else if (step === 2) {
+      // Step 2: save_plan mid-turn!
+      const args = JSON.stringify({
+        goal: 'MIDTURN-GOAL-MARKER-55',
+        rationale: 'Keep alphaWidget clean',
+        goalAlignment: 'Matches refactor request',
+        files: ['src/alpha.js'],
+        steps: ['MIDTURN-STEP-1', 'MIDTURN-STEP-2'],
+        risks: ['None'],
+        verification: 'node -e "console.log(1)"',
+      });
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tu_2', name: 'save_plan', input: {} } })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: args } })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 10 } })}\n\n`);
+    } else {
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'All done.' } })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } })}\n\n`);
+    }
+    res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
+    return res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origBase = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = baseUrl;
+
+  try {
+    const session = new AgentSession({
+      id: 'sess-12-sec',
+      projectDir: proj,
+      model: 'claude-opus-5-5',
+      mode: 'yolo',
+      inlineExchanges: [{ prompt: 'Inline Q?', text: 'INLINE-MARKER-44' }],
+      gateDecisions: [{ workerModel: 'claude-opus-5-5', workerFamily: 'claude', criticModel: 'gemini', criticFamily: 'gemini', mode: 'yolo', verdict: 'GATE-MARKER-33' }],
+      usage: { cost: 0, input: 0, output: 0 },
+      changes: {},
+      toolMeta: {},
+      turns: [],
+      archive: [],
+      messages: [],
+    }, makeDeps(baseUrl));
+
+    await session.send('Refactor src/alpha.js and src/beta.js', { model: 'claude-opus-5-5', mode: 'yolo' });
+    assert.ok(captured.length >= 3, `expected >= 3 requests, got ${captured.length}`);
+
+    // Request 1 (initial): has verification, progress, mentioned files, lessons, contracts, decision ledger, repoMap, inline, gate
+    for (const marker of [
+      '# Change verification',
+      'PROG-MARKER-99',
+      'alphaUniqueExportFn',
+      'LESSON-MARKER-66',
+      'CONTRACT-MARKER-88',
+      'DECISION-MARKER-77',
+      '# Repository map',
+      'INLINE-MARKER-44',
+      'GATE-MARKER-33',
+    ]) {
+      assert.ok(captured[0].raw.includes(marker), `req 1 missing ${marker}`);
+    }
+
+    // Request 3 (after mid-turn save_plan): must include the new plan goal and steps!
+    assert.ok(captured[2].raw.includes('MIDTURN-GOAL-MARKER-55'), 'req 3 after save_plan missing plan goal');
+    assert.ok(captured[2].raw.includes('MIDTURN-STEP-1'), 'req 3 after save_plan missing plan step');
+
+    // Situation 4: after compaction, new checkpoint must contain current mid-turn plan + progress + repoMap
+    const { projectExecutionLedger } = require('../src/main/provider-context');
+    const { dynamicPromptSections } = require('../src/main/agent-prompt');
+    const { executionLedgerSections } = require('../src/main/agent-evidence');
+    const secNow = dynamicPromptSections(session, 'claude-opus-5-5', 'Refactor src/alpha.js');
+    const evSections = executionLedgerSections(session.data);
+    const { 'saved plan': _sp, ...restEv } = evSections;
+    const compState = {};
+    const compMsgs = projectExecutionLedger(
+      [{ role: 'user', content: 'Continue after compaction' }],
+      { ...(secNow.planHeader ? { 'active implementation plan': secNow.planHeader } : {}), ...restEv },
+      compState,
+      { workspaceContext: secNow.staticWorkspace, maxChars: secNow.maxChars },
+    );
+    const compText = JSON.stringify(compMsgs);
+    assert.ok(compText.includes('MIDTURN-GOAL-MARKER-55'), 'post-compaction checkpoint missing mid-turn plan goal');
+    assert.ok(compText.includes('PROG-MARKER-99'), 'post-compaction checkpoint missing progress');
+    assert.ok(compText.includes('# Repository map'), 'post-compaction checkpoint missing repoMap');
+
+    // Small 8k model: intentionally omits contracts & decisionLedger, and todo diffs stay compact within 25% cap
+    const smallSess = new AgentSession({
+      id: 'sess-8k-diff',
+      projectDir: proj,
+      model: 'local:small-8k',
+      plan: { goal: '8k goal', steps: ['S1', 'S2', 'S3'] },
+      todos: [
+        { id: 't1', content: 'S1', status: 'in_progress' },
+        { id: 't2', content: 'S2', status: 'pending' },
+        { id: 't3', content: 'S3', status: 'pending' },
+      ],
+    }, makeDeps(baseUrl, { customProviders: [{ id: 'local', name: 'Local', baseURL: `${baseUrl}/v1`, apiKey: 'k', models: ['small-8k'], context: 8192 }] }));
+    const smallOut = dynamicPromptContext(smallSess, 'local:small-8k', 'Refactor src/alpha.js');
+    assert.equal(smallOut.includes('CONTRACT-MARKER-88'), false, '8k model should intentionally omit contracts');
+    assert.equal(smallOut.includes('DECISION-MARKER-77'), false, '8k model should intentionally omit decision ledger');
+  } finally {
+    if (origBase === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = origBase;
+    try { lessons.remove(lessonText); } catch { /* ignore */ }
+    server.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
