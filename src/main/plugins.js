@@ -217,8 +217,9 @@ function computePackageDigest(abs, rootReal) {
         hash.update(`D:${rel}\n`);
         walk(full);
       } else {
-        hash.update(`F:${rel}\n`);
-        hash.update(fs.readFileSync(full));
+        const buf = fs.readFileSync(full);
+        hash.update(`F:${rel}:${buf.length}\n`);
+        hash.update(buf);
       }
     }
   };
@@ -395,21 +396,39 @@ function stripPluginFromSettings(curSettings, safeName, existingMcp = []) {
   return patch;
 }
 
-/** Installs a plugin after explicit user approval (approve: true). */
+function renameAsideOrThrowInUse(targetPath, asidePath) {
+  if (!fs.existsSync(targetPath)) return false;
+  try {
+    fs.renameSync(targetPath, asidePath);
+    return true;
+  } catch (err) {
+    if (err && ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(err.code)) {
+      throw new Error('The plugin is in use, stop it and try again.');
+    }
+    throw err;
+  }
+}
+
+/** Installs a plugin after explicit user approval (approve: true) and matching expectedDigest. */
 function installPlugin(sourceDir, { dataDir = '', store = null, approve = false, expectedDigest = undefined } = {}) {
   if (approve !== true) throw new Error('Plugin installation requires explicit user approval after reviewing permissions.');
+  if (typeof expectedDigest !== 'string' || !expectedDigest) {
+    throw new Error('Plugin installation requires expectedDigest from inspectPlugin.');
+  }
   const info = inspectPlugin(sourceDir);
-  if (expectedDigest !== undefined && info.digest !== expectedDigest) {
+  if (info.digest !== expectedDigest) {
     throw new Error('Plugin changed after inspection; please inspect and approve again.');
   }
   const { manifest, sourceDir: abs } = readManifest(sourceDir);
   const reg = readRegistry(dataDir);
   const plan = prepareInstallPlan(manifest, abs, dataDir, store, reg);
-  const { name, rootReal, pluginDest, cmdsDir, skills, commands, hooks } = plan;
+  const { name, rootReal, pluginDest, skillsDir, cmdsDir, skills, commands, hooks } = plan;
 
   // Stage and validate the entire new version in a temporary folder before touching installed files.
   const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plugin-stage-'));
-  const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plugin-bak-'));
+  fs.mkdirSync(pluginsRoot(dataDir), { recursive: true });
+  const backupRoot = fs.mkdtempSync(path.join(pluginsRoot(dataDir), `.bak-${name}-`));
+  let keepBackup = false;
   const stagedPlugin = path.join(stageRoot, 'plugin');
   const stagedSkills = [];
   const stagedCmds = [];
@@ -439,19 +458,31 @@ function installPlugin(sourceDir, { dataDir = '', store = null, approve = false,
       backups.push({ targetPath, bakPath, isDir });
     };
 
+    // Move the old plugin folder aside FIRST: if it is locked (EBUSY/EPERM), nothing else has changed.
+    let movedPluginBackup = null;
+    if (prevRegEntry) {
+      const pluginBak = path.join(backupRoot, 'plugin');
+      if (renameAsideOrThrowInUse(pluginDest, pluginBak)) {
+        movedPluginBackup = { targetPath: pluginDest, bakPath: pluginBak, isDir: true };
+      }
+      for (const s of prevRegEntry.installedSkills || []) {
+        try { backupTarget(assertDirectChildPath(skillsDir, s, 'skill'), true); } catch { /* ignore untrusted */ }
+      }
+      for (const c of prevRegEntry.installedCommands || []) {
+        try { backupTarget(assertDirectChildPath(cmdsDir, c, 'command'), false); } catch { /* ignore untrusted */ }
+      }
+    }
+
     try {
       if (prevRegEntry) {
-        backupTarget(pluginDest, true);
         for (const s of prevRegEntry.installedSkills || []) {
-          try { backupTarget(assertDirectChildPath(plan.skillsDir, s, 'skill'), true); } catch { /* ignore untrusted */ }
+          try { fs.rmSync(assertDirectChildPath(skillsDir, s, 'skill'), { recursive: true, force: true }); } catch { /* ignore */ }
         }
         for (const c of prevRegEntry.installedCommands || []) {
-          try { backupTarget(assertDirectChildPath(plan.cmdsDir, c, 'command'), false); } catch { /* ignore untrusted */ }
+          try { fs.rmSync(assertDirectChildPath(cmdsDir, c, 'command'), { force: true }); } catch { /* ignore */ }
         }
-        removePlugin(name, { dataDir, store });
       }
 
-      fs.rmSync(pluginDest, { recursive: true, force: true });
       fs.cpSync(stagedPlugin, pluginDest, { recursive: true });
 
       const installedSkills = [];
@@ -472,7 +503,7 @@ function installPlugin(sourceDir, { dataDir = '', store = null, approve = false,
       const installedHooks = [];
       if (store) {
         const cur = store.getSettings();
-        const patch = stripPluginFromSettings(cur, name, []);
+        const patch = stripPluginFromSettings(cur, name, prevRegEntry?.installedMcp || []);
         const mcpMap = manifest.mcpServers && typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {};
         if (Object.keys(mcpMap).length) {
           const nextMcp = { ...(patch.mcpServers || cur.mcpServers || {}) };
@@ -514,34 +545,83 @@ function installPlugin(sourceDir, { dataDir = '', store = null, approve = false,
       writeRegistry(dataDir, nextReg);
       return nextReg[name];
     } catch (swapErr) {
-      // Roll back files, settings, and registry on any failure during swap.
-      try {
-        fs.rmSync(pluginDest, { recursive: true, force: true });
-        for (const s of stagedSkills) fs.rmSync(s.target, { recursive: true, force: true });
-        for (const c of stagedCmds) fs.rmSync(c.target, { force: true });
-        for (const b of backups) {
+      // Isolated rollback: run each restore step independently so one failure never blocks the others.
+      const restoreErrors = [];
+      const tryStep = (label, fn) => {
+        try { fn(); } catch (e) { restoreErrors.push(`${label}: ${e.message}`); }
+      };
+
+      for (const s of stagedSkills) {
+        tryStep(`clean skill ${s.name}`, () => fs.rmSync(s.target, { recursive: true, force: true }));
+      }
+      for (const c of stagedCmds) {
+        tryStep(`clean command ${c.name}`, () => fs.rmSync(c.target, { force: true }));
+      }
+      for (const b of backups) {
+        tryStep(`restore ${path.basename(b.targetPath)}`, () => {
           fs.rmSync(b.targetPath, { recursive: true, force: true });
           fs.mkdirSync(path.dirname(b.targetPath), { recursive: true });
           fs.cpSync(b.bakPath, b.targetPath, { recursive: b.isDir });
-        }
-        if (store && prevSettings) {
+        });
+      }
+      if (movedPluginBackup) {
+        tryStep(`restore plugin ${name}`, () => {
+          fs.rmSync(movedPluginBackup.targetPath, { recursive: true, force: true });
+          fs.renameSync(movedPluginBackup.bakPath, movedPluginBackup.targetPath);
+        });
+      } else {
+        tryStep(`clean plugin ${name}`, () => fs.rmSync(pluginDest, { recursive: true, force: true }));
+      }
+      if (store && prevSettings) {
+        tryStep('restore settings', () => {
           store.setSettings({ mcpServers: prevSettings.mcpServers || {}, hooks: prevSettings.hooks });
-        }
+        });
+      }
+      tryStep('restore registry', () => {
         const rollbackReg = readRegistry(dataDir);
         if (prevRegEntry) rollbackReg[name] = prevRegEntry;
         else delete rollbackReg[name];
         writeRegistry(dataDir, rollbackReg);
-      } catch { /* best-effort rollback */ }
+      });
+
+      if (restoreErrors.length) {
+        keepBackup = true;
+        throw new Error(`${swapErr.message} (rollback incomplete: ${restoreErrors.join('; ')}; backup kept at: ${backupRoot})`);
+      }
       throw swapErr;
     }
   } finally {
     fs.rmSync(stageRoot, { recursive: true, force: true });
-    fs.rmSync(backupRoot, { recursive: true, force: true });
+    if (!keepBackup) {
+      try { fs.rmSync(backupRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   }
 }
 
 function listPlugins({ dataDir }) {
   return Object.values(readRegistry(dataDir));
+}
+
+function inspectPluginUpdate(name, { dataDir = '' } = {}) {
+  const safeName = assertSimpleName(name, 'plugin');
+  const reg = readRegistry(dataDir);
+  const existing = reg[safeName];
+  if (!existing?.sourceDir) throw new Error(`Plugin "${safeName}" is not installed or has no source directory.`);
+  const info = inspectPlugin(existing.sourceDir);
+  const prevAccess = new Set(existing.access || []);
+  const nextAccess = new Set(info.access || []);
+  return {
+    name: safeName,
+    currentVersion: existing.version || '0.0.0',
+    newVersion: info.version,
+    currentDigest: existing.digest || '',
+    digest: info.digest,
+    changed: existing.digest !== info.digest,
+    sourceDir: existing.sourceDir,
+    access: info.access,
+    addedAccess: info.access.filter((a) => !prevAccess.has(a)),
+    removedAccess: (existing.access || []).filter((a) => !nextAccess.has(a)),
+  };
 }
 
 function updatePlugin(name, { dataDir = '', store = null, approve = false, expectedDigest = undefined } = {}) {
@@ -557,6 +637,19 @@ function removePlugin(name, { dataDir = '', store = null } = {}) {
   const reg = readRegistry(dataDir);
   const existing = reg[safeName];
   if (!existing) return { removed: false };
+
+  // Move the plugin folder aside FIRST so a locked folder fails before any skill, command, or setting is removed.
+  const pluginDir = assertDirectChildPath(pluginsRoot(dataDir), safeName, 'plugin');
+  const asideRoot = fs.existsSync(pluginsRoot(dataDir))
+    ? fs.mkdtempSync(path.join(pluginsRoot(dataDir), `.rem-${safeName}-`))
+    : null;
+  const asidePlugin = asideRoot ? path.join(asideRoot, 'plugin') : null;
+  try {
+    if (asidePlugin) renameAsideOrThrowInUse(pluginDir, asidePlugin);
+  } catch (err) {
+    if (asideRoot) { try { fs.rmSync(asideRoot, { recursive: true, force: true }); } catch { /* ignore */ } }
+    throw err;
+  }
 
   const skillsDir = assertUnlinkedDataSubdir(dataDir, 'skills', 'skills');
   for (const s of existing.installedSkills || []) {
@@ -584,11 +677,12 @@ function removePlugin(name, { dataDir = '', store = null } = {}) {
     if (Object.keys(patch).length) store.setSettings(patch);
   }
 
-  const pluginDir = assertDirectChildPath(pluginsRoot(dataDir), safeName, 'plugin');
-  fs.rmSync(pluginDir, { recursive: true, force: true });
   delete reg[safeName];
   writeRegistry(dataDir, reg);
+  if (asideRoot) {
+    try { fs.rmSync(asideRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
   return { removed: true, name: safeName };
 }
 
-module.exports = { inspectPlugin, installPlugin, listPlugins, updatePlugin, removePlugin };
+module.exports = { inspectPlugin, inspectPluginUpdate, installPlugin, listPlugins, updatePlugin, removePlugin };
