@@ -1533,7 +1533,7 @@ function markChatMatch(element, needle) {
   const ranges = [];
   const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
-    const text = walk.currentNode.data.toLocaleLowerCase();
+    const text = (walk.currentNode.nodeValue || '').toLocaleLowerCase();
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
       try { range.setStart(walk.currentNode, at); range.setEnd(walk.currentNode, at + needle.length); ranges.push(range); } catch { break; }
