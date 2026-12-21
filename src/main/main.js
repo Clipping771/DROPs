@@ -1002,6 +1002,11 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
+handle('debug:start', (_ev, opts = {}) => require('./debugger').startDebugSession({ ...(opts || {}), projectDir: currentProject || opts?.projectDir }));
+handle('debug:breakpoint', (_ev, id, bp) => require('./debugger').setBreakpoint(id, bp));
+handle('debug:step', (_ev, id, action) => require('./debugger').stepDebug(id, action));
+handle('debug:stop', (_ev, id) => require('./debugger').stopDebugSession(id));
+handle('debug:list', () => require('./debugger').listDebugSessions());
 handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
 handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
 handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
