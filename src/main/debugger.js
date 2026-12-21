@@ -90,6 +90,10 @@ async function startNodeDebug({ projectDir = '', file = '', args = [] }) {
   const cdp = await makeCdpClient(wsUrl);
   let lastPaused = null;
   let waitPausedResolve = null;
+  const scripts = new Map();
+  cdp.on('Debugger.scriptParsed', (params) => {
+    if (params?.url && params?.scriptId) scripts.set(params.url.toLowerCase(), params.scriptId);
+  });
   cdp.on('Debugger.paused', (params) => {
     lastPaused = params;
     if (waitPausedResolve) {
@@ -115,6 +119,7 @@ async function startNodeDebug({ projectDir = '', file = '', args = [] }) {
     file: abs,
     child,
     cdp,
+    scripts,
     breakpoints: new Map(),
     get paused() { return lastPaused; },
     async waitPaused(timeoutMs = 5000) {
@@ -190,7 +195,10 @@ async function setBreakpoint(sessionId, { file, line }) {
   const ln = Math.max(1, Number(line) || 1);
   if (sess.runtime === 'node') {
     const url = pathToFileURL(abs).href;
-    const res = await sess.cdp.send('Debugger.setBreakpointByUrl', { lineNumber: ln - 1, url });
+    const scriptId = sess.scripts?.get(url.toLowerCase());
+    const res = scriptId
+      ? await sess.cdp.send('Debugger.setBreakpoint', { location: { scriptId, lineNumber: ln - 1 } })
+      : await sess.cdp.send('Debugger.setBreakpointByUrl', { lineNumber: ln - 1, urlRegex: `${abs.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/^[A-Za-z]:/, '[A-Za-z]:')}$` });
     sess.breakpoints.set(`${abs}:${ln}`, res.breakpointId);
     return { ok: true, breakpointId: res.breakpointId, file: abs, line: ln };
   }
