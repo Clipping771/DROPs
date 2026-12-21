@@ -1002,6 +1002,16 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
+handle('voice:transcribe', async (_ev, payload = {}) => {
+  const media = require('./media');
+  const buf = Buffer.from(String(payload.base64 || ''), 'base64');
+  return media.transcribeAudioBuffer(buf, {
+    lang: payload.lang,
+    mimeType: payload.mimeType,
+    openaiKey: store.getProviderKey('openai'),
+    geminiKey: store.getGeminiKey(),
+  });
+});
 handle('mcp:status', () => {
   const servers = store.getSettings().mcpServers || {};
   return [...mcp.status(), ...(areSettingsServersTrusted(servers) ? [] : pendingSettingsMcp(servers))];

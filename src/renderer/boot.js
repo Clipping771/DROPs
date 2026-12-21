@@ -426,26 +426,75 @@ async function init() {
     const mic = $('#micBtn');
     if (!mic) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { mic.hidden = true; return; }
+    const hasRec = Boolean(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined');
+    if (!SR && !hasRec) { mic.hidden = true; return; }
     let rec = null;
+    let mediaRec = null;
+    let mediaStream = null;
+    const voiceLang = () => (S.settings?.uiLanguage === 'bn'
+      ? 'bn-BD'
+      : (S.settings?.responseLanguage && S.settings.responseLanguage !== 'auto' ? S.settings.responseLanguage : 'en-US'));
+    const insertText = (txt) => {
+      if (!txt) return;
+      const inp = $('#input');
+      inp.value = (inp.value ? inp.value + ' ' : '') + txt;
+      inp.dispatchEvent(new Event('input'));
+      updateComposer();
+    };
+    const startLocalRecorder = async () => {
+      if (!hasRec) { toast('Voice recognition unavailable in this environment'); return; }
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        mediaRec = new MediaRecorder(mediaStream);
+        mediaRec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+        mediaRec.onstop = async () => {
+          mic.classList.remove('on');
+          mediaStream?.getTracks().forEach((t) => t.stop());
+          mediaStream = null;
+          const mimeType = mediaRec?.mimeType || 'audio/webm';
+          mediaRec = null;
+          const blob = new Blob(chunks, { type: mimeType });
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          let bin = '';
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          const res = await api.transcribeAudio({ base64: btoa(bin), mimeType, lang: voiceLang() });
+          if (res?.ok && res.text) insertText(res.text);
+          else toast(res?.error || 'Voice transcription failed');
+        };
+        mic.classList.add('on');
+        mediaRec.start();
+      } catch {
+        toast('Microphone access denied or unavailable');
+        mic.classList.remove('on');
+        mediaRec = null;
+      }
+    };
     mic.onclick = () => {
+      if (mediaRec) { try { mediaRec.stop(); } catch { /* ignore */ } return; }
       if (rec) { try { rec.stop(); } catch { /* ignore */ } rec = null; mic.classList.remove('on'); return; }
+      if (!SR) { startLocalRecorder(); return; }
       try {
         rec = new SR();
+        rec.lang = voiceLang();
         rec.continuous = false;
         rec.interimResults = false;
         rec.onresult = (ev) => {
           const txt = [...ev.results].map((r) => r[0]?.transcript || '').join(' ').trim();
-          if (txt) { const inp = $('#input'); inp.value = (inp.value ? inp.value + ' ' : '') + txt; inp.dispatchEvent(new Event('input')); updateComposer(); }
+          insertText(txt);
         };
-        rec.onerror = () => { toast('Voice recognition unavailable in this environment'); mic.classList.remove('on'); rec = null; };
+        rec.onerror = () => {
+          mic.classList.remove('on');
+          rec = null;
+          startLocalRecorder();
+        };
         rec.onend = () => { mic.classList.remove('on'); rec = null; };
         mic.classList.add('on');
         rec.start();
       } catch {
-        toast('Voice recognition unavailable');
         mic.classList.remove('on');
         rec = null;
+        startLocalRecorder();
       }
     };
   })();
