@@ -32,6 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
+const { noteLater, goalText } = require('./user-goal');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -76,7 +77,7 @@ async function buildUserBlocks(session, t, images) {
   if (t.continuation && session.data.lastUserGoal?.text) {
     const errNote = session.data.lastInterruptedError?.message ? ` (previous turn stopped with: ${session.data.lastInterruptedError.message})` : '';
     session.data.lastInterruptedError = null;
-    userBlocks.push({ type: 'text', text: `[DROPs continuation] The user is continuing their latest request: "${session.data.lastUserGoal.text}"${errNote}. Resume this exact work — do not revert to older unrelated plan steps.` });
+    userBlocks.push({ type: 'text', text: `[DROPs continuation] The user is continuing their latest request: "${goalText(session.data)}"${errNote}. Resume this exact work — do not revert to older unrelated plan steps.` });
   } else if (!t.continuation) {
     session.data.lastInterruptedError = null;
   }
@@ -559,6 +560,7 @@ async function requestStep(session, t) {
     if (session.steeringInRequest.length && message.content.some((block) =>
       block.type === 'tool_use' || (block.type === 'text' && block.text?.trim()))) {
       const delivered = session.steeringInRequest.splice(0).flatMap(({ items }) => items);
+      for (const item of delivered) noteLater(session.data, item.text);
       session.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
     }
     t.jsonRetries = 0;
