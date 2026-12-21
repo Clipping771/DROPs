@@ -8360,6 +8360,12 @@ body:not(.is-home) #body.browser-wide .chat {
   gap: 2px;
   min-width: 0;
 }
+.tci-removed .tci-t, .tci-removed .tci-ic {
+  color: var(--dim);
+}
+.tci-removed .tci-t {
+  text-decoration: line-through;
+}
 .tci-meta {
   font-size: 12px;
   color: var(--dim);

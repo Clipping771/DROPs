@@ -599,7 +599,7 @@ function onEvent(ev) {
       }
       {
         const what = String(summary || '').replace(/\s+/g, ' ').slice(0, 60);
-        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Calling MCP tool' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
+        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Preparing MCP call' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
       }
       break;
     }
@@ -620,7 +620,16 @@ function onEvent(ev) {
     }
     case 'tool-running': v.tools.get(ev.id)?.setStatus('running'); break;
     case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); break;
+    case 'mcp-call-start': {
+      v.activeMcpCall = { id: ev.id, started: Date.now() };
+      setWorking(v, true, `MCP: ${ev.name}`);
+      break;
+    }
     case 'tool-end': {
+      if (v.activeMcpCall?.id === ev.id) {
+        v.activeMcpCall = null;
+        if (v.busy) setWorking(v, true);
+      }
       if (ev.step) {
         (v.activity ||= []).push(ev.step);
         if (v.activity.length > 200) v.activity.shift();
@@ -711,6 +720,7 @@ function onEvent(ev) {
     case 'todos': {
       const follows = (v.data.todos || []).some(isUserFollowUp) || ev.todos.some(isUserFollowUp);
       v.data.todos = ev.todos;
+      if (ev.removedPlanItems) v.data.removedPlanItems = ev.removedPlanItems;
       renderTaskCard(v);
       showFollowUpStates(v);
       if (follows && v.data.plan) renderPlanArtifact(v, v.data.plan);
@@ -719,6 +729,7 @@ function onEvent(ev) {
     }
     case 'plan-updated': {
       v.data.plan = ev.plan;
+      renderTaskCard(v);
       renderPlanArtifact(v, ev.plan);
       if (cur) { Panels.renderPlan(); renderMissionBar(v); renderVerificationStatus(v); }
       break;
@@ -1233,7 +1244,8 @@ window.taskMark = taskMark;
 
 function renderTaskCard(v) {
   const todos = v.data.todos || [];
-  if (!todos.length) {
+  const removed = v.data.removedPlanItems || [];
+  if (!todos.length && !removed.length) {
     v.taskCard?.remove();
     v.taskCard = null;
     return;
@@ -1241,9 +1253,9 @@ function renderTaskCard(v) {
   const done = todos.filter((t) => t.status === 'completed').length;
   const blocked = todos.filter((t) => t.status === 'blocked' || t.status === 'failed').length;
   const actionable = todos.some((t) => t.status === 'pending' || t.status === 'in_progress');
-  const allDone = done === todos.length;
+  const allDone = todos.length > 0 && done === todos.length;
   // The finished list has done its job: the answer says what was done.
-  if (!v.busy && allDone) { v.taskCard?.remove(); v.taskCard = null; return; }
+  if (!v.busy && allDone && !removed.length) { v.taskCard?.remove(); v.taskCard = null; return; }
   if (!v.taskCard) v.taskCard = h('div', 'task-card-inline');
   const collapsed = !!v._taskCardCollapsed;
   const previousFollowUps = new Set([...v.taskCard.querySelectorAll('[data-follow-up]')].map((row) => row.dataset.followUp));
@@ -1252,8 +1264,14 @@ function renderTaskCard(v) {
   v.taskCard.classList.toggle('is-collapsed', collapsed);
   v.taskCard.setAttribute('aria-label', `Tasks: ${done} of ${todos.length} done`);
   const head = h('div', 'tci-head');
-  const titleText = allDone ? 'Plan completed' : blocked ? `Plan (${blocked} blocked)` : 'Plan';
-  head.innerHTML = `<span class="tci-title">${esc(titleText)}</span><span class="tci-head-r"><span class="tci-count">${done}/${todos.length}</span>${!v.busy && !allDone && actionable ? '<button type="button" class="btn sm primary tci-continue" title="Continue remaining tasks">Continue</button>' : ''}<button type="button" class="ui-icon-btn sm tci-toggle" title="${collapsed ? 'Expand plan' : 'Collapse plan'}" aria-expanded="${collapsed ? 'false' : 'true'}">${icon(collapsed ? 'chevronRight' : 'chevronDown', 'xs')}</button></span>`;
+  const runnable = v.data.plan?.structuredDag || v.data.specApproved;
+  const executionIds = new Set(runnable ? (v.data.plan?.tasks || []).map((task) => task.id) : []);
+  const executionCount = todos.filter((task) => executionIds.has(task.id)).length;
+  const mixed = executionCount > 0 && executionCount < todos.length;
+  const label = executionCount === todos.length ? 'Execution plan' : mixed ? 'Work progress'
+    : todos.every(isUserFollowUp) ? 'Follow-up requests' : 'Activity checklist';
+  const titleText = !todos.length ? 'Removed items' : allDone ? label + ' completed' : blocked ? label + ' (' + blocked + ' blocked)' : label;
+  head.innerHTML = `<span class="tci-title">${esc(titleText)}</span><span class="tci-head-r">${todos.length ? `<span class="tci-count">${done}/${todos.length}</span>` : ""}${!v.busy && !allDone && actionable ? '<button type="button" class="btn sm primary tci-continue" title="Continue remaining tasks">Continue</button>' : ''}<button type="button" class="ui-icon-btn sm tci-toggle" title="${collapsed ? 'Expand plan' : 'Collapse plan'}" aria-expanded="${collapsed ? 'false' : 'true'}">${icon(collapsed ? 'chevronRight' : 'chevronDown', 'xs')}</button></span>`;
   const contBtn = $('.tci-continue', head);
   if (contBtn) {
     contBtn.onclick = () => {
@@ -1294,11 +1312,22 @@ function renderTaskCard(v) {
         body.appendChild(now);
       } else body.appendChild(main);
       // Only a problem gets a second line; the order of the steps already says what waits for what.
+      if (mixed) body.appendChild(h('span', 'tci-meta', executionIds.has(t.id) ? 'Execution step' : isUserFollowUp(t) ? 'Follow-up request' : 'Checklist item'));
       if (t.blocker) body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));
       else if (visualStatus === 'completed' && t.evidence) main.title = String(t.evidence);
       if (visualStatus === 'completed' && t.unchecked) body.appendChild(h('span', 'tci-meta', 'Not checked'));
       r.appendChild(body);
       list.appendChild(r);
+    }
+    for (const item of removed) {
+      const row = h('div', 'tci-row tci-removed');
+      row.innerHTML = '<span class="tci-ic" aria-hidden="true">' + icon('x', 'xs') + '</span>';
+      const body = h('div', 'tci-body');
+      const name = h('del', 'tci-t', item.content);
+      name.title = 'Removed from the plan: ' + item.content;
+      body.appendChild(name);
+      row.appendChild(body);
+      list.appendChild(row);
     }
     v.taskCard.appendChild(list);
   }

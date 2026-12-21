@@ -275,6 +275,7 @@ function savePlan(session, call) {
     const carried = underway ? tasks.filter((task) => task.status === 'completed' && !plan.steps.includes(task.content)).map((task) => task.content) : [];
     if (carried.length) plan.steps = [...carried, ...plan.steps];
     plan.tasks = tasks;
+    session.data.plan = plan;
     session.updateTodos(tasks.map((t) => ({ ...t })));
   }
   session.writePlanMarkdown(plan);

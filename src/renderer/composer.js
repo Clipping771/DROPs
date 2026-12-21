@@ -411,7 +411,9 @@ async function doSend(v, text, images, action = 'inline') {
       restoreComposerPrompt(v, { text, images });
       return;
     }
-    if (waiting === 'question' && automaticAction === 'inline' && !window.MidRunIntent.isStandaloneQuestion(text)) automaticAction = 'steer';
+    if (!waiting && automaticAction === 'steer') automaticAction = 'inline';
+    if (waiting === 'question' && automaticAction === 'inline' &&
+        window.MidRunIntent.planRemovalCount(text) === null && !window.MidRunIntent.isStandaloneQuestion(text)) automaticAction = 'steer';
   }
   const quiet = automaticAction !== action;
   action = automaticAction;
