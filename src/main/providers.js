@@ -753,8 +753,12 @@ async function callModel(opts) {
   const ledgerSections = ledger?.sections
     ? (ledger.inline ? { ...ledger.sections, 'recent inline answers': ledger.inline } : ledger.sections)
     : null;
-  const projected = ledgerSections && opts.stableSystem && !opts.state?.compat
-    ? projectExecutionLedger(opts.messages || [], ledgerSections, ledger.projection, { maxChars: ledger.maxChars }) : null;
+  const projected = ledgerSections && opts.stableSystem
+    ? projectExecutionLedger(opts.messages || [], ledgerSections, ledger.projection, {
+        maxChars: ledger.maxChars,
+        workspaceContext: ledger.workspaceContext,
+      })
+    : null;
   const reads = compactRepeatedReads(projected || opts.messages || []);
   const logs = opts.tools?.some((tool) => tool.name === 'read_tool_output')
     ? excerptOlderLogs(reads.messages) : { messages: reads.messages, savedChars: 0 };

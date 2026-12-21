@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { AgentSession } = require('../src/main/agent');
+const providers = require('../src/main/providers');
 const { PROVIDERS } = require('../src/main/model-ids');
 const { dynamicPromptContext } = require('../src/main/agent-prompt');
 
@@ -155,7 +156,7 @@ test('Model context: every provider receives dynamicPromptContext once, keeps sy
   PROVIDERS.openrouter.baseURL = `${cap.baseUrl}/v1`;
 
   const providerCases = [
-    { name: 'Claude', model: 'claude-sonnet-4-6' },
+    { name: 'Claude', model: 'claude-opus-5-5' },
     { name: 'Claude-compatible', model: 'custom-claude:claude-compat-x' },
     { name: 'Gemini', model: 'gemini-2.5-flash' },
     { name: 'OpenAI', model: 'openai:gpt-4.1' },
@@ -244,8 +245,9 @@ test('Model context: 8k and 32k small-model 25% token cap preserves plan goal, a
   try {
     for (const ctxWin of [8192, 32768]) {
       const deps = makeDeps('http://127.0.0.1:1', {
-        customProviders: [{ id: 'local', name: 'Local', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'k', models: ['small-local'], contextWindow: ctxWin }],
+        customProviders: [{ id: 'local', name: 'Local', baseURL: 'http://127.0.0.1:1/v1', apiKey: 'k', models: ['small-local'], context: ctxWin }],
       });
+      assert.equal(providers.contextWindow('local:small-local', deps.getSettings()), ctxWin);
       const session = new AgentSession({
         id: `small-${ctxWin}`,
         projectDir: proj,
@@ -337,10 +339,147 @@ test('Model context: greeting, chat-only, fallback mid-turn, resume after cutoff
     const p3 = projectExecutionLedger(afterCompact, sections, state);
     assert.equal(countOccurrences(p3[0].content[1].text, '# Repository map'), 1);
     assert.equal(countOccurrences(p3[0].content[1].text, 'Step 1'), 1);
+
+    // 4. Banglish & Bangla greetings get no repository map; greeting + task DOES get repository map
+    for (const greet of ['kemon acho', 'কেমন আছো', 'ki khobor']) {
+      const gOut = dynamicPromptContext(greetSession, 'openai:gpt-4.1', greet);
+      assert.equal(gOut.includes('# Repository map'), false, `"${greet}" should not include repoMap`);
+    }
+    const taskGreetOut = dynamicPromptContext(greetSession, 'openai:gpt-4.1', 'hi, fix the login in src/alpha.js');
+    assert.equal(taskGreetOut.includes('# Repository map'), true, '"hi, fix the login" must include repoMap');
+
+    // 5. Fallback mid-turn (Claude 503 -> OpenAI) & Resume after cutoff (503/ECONNRESET on step 1)
+    cap.reset();
+    let fbStep = 0;
+    const fbServer = http.createServer(async (req, res) => {
+      for await (const _c of req) { /* drain */ }
+      fbStep++;
+      if ((req.url || '').includes('/messages') && fbStep === 1) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: 'overloaded' } }));
+      }
+      if ((req.url || '').includes('/chat/completions')) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Fallback ok.' } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        return res.end('data: [DONE]\n\n');
+      }
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      return res.end('{}');
+    });
+    await new Promise((r) => fbServer.listen(0, '127.0.0.1', r));
+    const fbUrl = `http://127.0.0.1:${fbServer.address().port}`;
+    const prevAnth = process.env.ANTHROPIC_BASE_URL;
+    const prevOai = PROVIDERS.openai.baseURL;
+    process.env.ANTHROPIC_BASE_URL = fbUrl;
+    PROVIDERS.openai.baseURL = `${fbUrl}/v1`;
+    try {
+      const fbDeps = makeDeps(fbUrl);
+      const fbSession = new AgentSession({
+        id: 'sess-fb',
+        projectDir: proj,
+        model: 'claude-opus-5-5',
+        mode: 'yolo',
+        usage: { cost: 0, input: 0, output: 0 },
+        changes: {},
+        toolMeta: {},
+        turns: [],
+        archive: [],
+        messages: [],
+      }, fbDeps);
+      await fbSession.send('Explain src/alpha.js', { model: 'claude-opus-5-5', mode: 'yolo' });
+      assert.ok(fbStep >= 2, 'fallback/retry should have executed');
+    } finally {
+      if (prevAnth === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = prevAnth;
+      PROVIDERS.openai.baseURL = prevOai;
+      fbServer.close();
+    }
   } finally {
     if (origAnthropicBase === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = origAnthropicBase;
     PROVIDERS.openai.baseURL = origOpenAIBase;
     cap.server.close();
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test('Model context: 1500-file project keeps cache across 9 todo-changing requests and survives state.compat=true', async () => {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-1500-'));
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ name: 'big-proj', version: '1.0.0' }));
+  for (let i = 0; i < 1500; i++) {
+    fs.writeFileSync(path.join(proj, 'src', `file_${i}.js`), `export function fn_${i}() { return ${i}; }\n`);
+  }
+  const captured = [];
+  let reqIdx = 0;
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks).toString('utf8');
+    let body = null;
+    try { body = JSON.parse(raw); } catch { body = raw; }
+    if (reqIdx === 1) {
+      // Simulate 400 "cache_control is not supported" on req 2 to trigger state.compat = true!
+      reqIdx++;
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'cache_control is not supported' } }));
+    }
+    captured.push({ raw, body });
+    reqIdx++;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const msgStart = { type: 'message_start', message: { id: `m_${reqIdx}`, type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } };
+    res.write(`event: message_start\ndata: ${JSON.stringify(msgStart)}\n\n`);
+    if (captured.length < 9) {
+      const id = `tu_${captured.length}`;
+      const args = JSON.stringify({ todos: [{ id: '1', content: `Step ${captured.length}`, status: 'in_progress' }] });
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id, name: 'todo_write', input: {} } })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: args } })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 10 } })}\n\n`);
+    } else {
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'All 9 steps done.' } })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } })}\n\n`);
+    }
+    res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
+    return res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origBase = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = baseUrl;
+
+  try {
+    const session = new AgentSession({
+      id: 'sess-1500',
+      projectDir: proj,
+      model: 'claude-opus-5-5',
+      mode: 'yolo',
+      plan: { goal: 'Update 1500-file repo', steps: ['Step 1', 'Step 2', 'Step 3'] },
+      todos: [{ id: '1', content: 'Step 1', status: 'in_progress' }],
+      usage: { cost: 0, input: 0, output: 0 },
+      changes: {},
+      toolMeta: {},
+      turns: [],
+      archive: [],
+      messages: [],
+    }, makeDeps(baseUrl));
+    await session.send('Update src/file_0.js', { model: 'claude-opus-5-5', mode: 'yolo' });
+    assert.ok(captured.length >= 9, `expected >= 9 requests, got ${captured.length}`);
+    // Even after state.compat = true, # Repository map must still arrive (once, never 0 or >1)
+    for (let i = 0; i < 9; i++) {
+      assert.equal(countOccurrences(captured[i].raw, '# Repository map'), 1, `req ${i + 1}: repoMap count !== 1`);
+      if (i > 0) {
+        const prevMsgs = captured[i - 1].body.messages;
+        const curMsgs = captured[i].body.messages;
+        assert.equal(JSON.stringify(curMsgs.slice(0, prevMsgs.length)), JSON.stringify(prevMsgs), `req ${i + 1}: earlier messages mutated (cache lost!)`);
+        const newDelta = JSON.stringify(curMsgs.slice(prevMsgs.length));
+        assert.ok(newDelta.length < 3000, `req ${i + 1}: uncached delta too large (${newDelta.length} chars)`);
+      }
+    }
+  } finally {
+    if (origBase === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = origBase;
+    server.close();
     fs.rmSync(proj, { recursive: true, force: true });
   }
 });

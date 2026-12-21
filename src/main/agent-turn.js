@@ -520,16 +520,22 @@ async function requestStep(session, t) {
     });
     const { 'saved plan': _savedPlan, ...restSections } = sections;
     const ledgerSections = {
-      ...(run.turnStaticCache.staticWorkspace ? { 'workspace context': run.turnStaticCache.staticWorkspace } : {}),
-      ...(dynamicStep.activePlan ? { 'active implementation plan': dynamicStep.activePlan } : {}),
+      ...(dynamicStep.activeStep ? { 'active step': dynamicStep.activeStep } : {}),
       ...restSections,
       ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
     };
+    const ledgerBudgetChars = Math.max(400, (run.turnStaticCache.maxChars || 12000) - (run.turnStaticCache.staticWorkspace?.length || 0));
     const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
     const message = await session.requestModel('Response', {
       model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
-      executionLedger: { sections: ledgerSections, inline, projection: run.ledgerProjection ||= {}, maxChars: Math.max(12000, run.turnStaticCache.maxChars || 12000) },
+      executionLedger: {
+        sections: ledgerSections,
+        workspaceContext: run.turnStaticCache.staticWorkspace,
+        inline,
+        projection: run.ledgerProjection ||= {},
+        maxChars: ledgerBudgetChars,
+      },
       effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });

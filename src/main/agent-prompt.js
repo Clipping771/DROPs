@@ -155,7 +155,7 @@ function trimToChars(text, maxChars) {
 }
 
 function isPureGreeting(query) {
-  return /^(?:hi|hello|hey|yo|hola|assalamu ?alaikum|salam|namaste|good (?:morning|afternoon|evening)|thanks|thank you)[!.?\s]*$/i.test(String(query || '').trim());
+  return /^(?:hi|hello|hey|yo|hola|assalamu ?alaikum|salam|namaste|kemon ach[eo]|kemon aco|kemon aso|ki obostha|ki khobor|valo ach[eo]|bhalo ach[eo]|shuvo (?:sokal|bikal|ratri)|dhonnobad|good (?:morning|afternoon|evening)|thanks|thank you|হ্যালো|হাই|কেমন আছো|কেমন আছেন|কি অবস্থা|কি খবর|আসসালামু আলাইকুম|সালাম|ভালো আছো|ধন্যবাদ|শুভ সকাল)[!.?\s]*$/i.test(String(query || '').trim());
 }
 
 /** Per-turn dynamic context sections with small-model 25% token budgeting and injection escaping. */
@@ -171,13 +171,17 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     : '';
   let progress = !planContext ? (progressSection(root, session.data.id) || '') : '';
   let plan = '';
+  let planHeader = '';
+  let activeStep = '';
   if (!planContext && session.data.plan && !session.data.planCompleted && ((session.data.todos || []).some((t) => t.status !== 'completed') || !(session.data.todos || []).length)) {
     const activeTodo = (session.data.todos || []).find((t) => t.status === 'in_progress') || (session.data.todos || []).find((t) => t.status === 'pending');
     const tail = isWeak ? '' : `${session.data.plan.rationale ? `\nRationale: ${session.data.plan.rationale}` : ''}${session.data.plan.goalAlignment ? `\nGoal Alignment: ${session.data.plan.goalAlignment}` : ''}${session.data.plan.risks?.length ? `\nRisks: ${session.data.plan.risks.join('; ')}` : ''}`;
-    plan = `# Active Implementation Plan\nGoal: ${session.data.plan.goal}${session.data.plan.files?.length ? `\nFiles: ${session.data.plan.files.join(', ')}` : ''}\nSteps:\n${(session.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${session.data.plan.verification ? `\nVerification: ${session.data.plan.verification}` : ''}${tail}${session.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${session.data.lastUserGoal.text}` : ''}`;
+    planHeader = `# Active Implementation Plan\nGoal: ${session.data.plan.goal}${session.data.plan.files?.length ? `\nFiles: ${session.data.plan.files.join(', ')}` : ''}\nSteps:\n${(session.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${session.data.plan.verification ? `\nVerification: ${session.data.plan.verification}` : ''}${tail}${session.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${session.data.lastUserGoal.text}` : ''}`;
+    activeStep = activeTodo ? `Current Focus Step: ${activeTodo.content}` : '';
+    plan = [planHeader, activeStep].filter(Boolean).join('\n');
   }
   let mentioned = !planContext ? (prefetchMentionedFiles(root, query) || '') : '';
-  const greetingOnly = isPureGreeting(query) && !plan && !mentioned && !progress && !changeVerification;
+  const greetingOnly = isPureGreeting(query);
   let map = greetingOnly ? '' : cachedRepoMap;
   if (map === undefined) {
     if (planContext && !planContext.repoMaps.has(mapLimit)) {
@@ -222,15 +226,17 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     }
   }
 
-  const staticParts = [changeVerification, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
+  const staticParts = [changeVerification, planHeader, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
   const fullText = [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags).join('\n\n');
+  const maxTurnChars = (isWeak || ctxWin <= 32768) ? Math.max(800, Math.floor(ctxWin * 0.25 * 3.5)) : 16000;
   return {
     rawRepoMap: map,
     staticWorkspace: staticParts.join('\n\n'),
     activePlan: escapeContextTags(plan),
+    activeStep: escapeContextTags(activeStep),
     progress: escapeContextTags(progress),
     fullText,
-    maxChars: Math.max(8000, Math.floor(ctxWin * 0.25 * 3.5)),
+    maxChars: maxTurnChars,
   };
 }
 
