@@ -1007,6 +1007,12 @@ handle('debug:breakpoint', (_ev, id, bp) => require('./debugger').setBreakpoint(
 handle('debug:step', (_ev, id, action) => require('./debugger').stepDebug(id, action));
 handle('debug:stop', (_ev, id) => require('./debugger').stopDebugSession(id));
 handle('debug:list', () => require('./debugger').listDebugSessions());
+handle('ssh:test', (_ev, target) => require('./ssh-remote').testConnection(target));
+handle('ssh:exec', (_ev, target, command, opts) => require('./ssh-remote').execRemote(target, command, opts));
+handle('ssh:read', (_ev, target, relPath) => require('./ssh-remote').readRemoteFile(target, relPath));
+handle('ssh:write', (_ev, target, relPath, content) => require('./ssh-remote').writeRemoteFile(target, relPath, content));
+handle('ssh:list', (_ev, target, relPath) => require('./ssh-remote').listRemoteDir(target, relPath));
+handle('ssh:gitStatus', (_ev, target) => require('./ssh-remote').gitStatusRemote(target));
 handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
 handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
 handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
