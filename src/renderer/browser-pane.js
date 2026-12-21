@@ -4,6 +4,7 @@ function ensureBrowserStageOpen(v, opts = {}) {
   if (opts.previewPopup && !v?._userHidPreviewStage) {
     if (document.body.classList.contains('stage-hidden')) {
       window.setStageHidden?.(false, false);
+      S.stageAuto = true;
     }
     if ($('#browserBody')?.hidden) Panels.switchTab('browser', { auto: true });
     if (v) v._autoOpenedBrowser = true;

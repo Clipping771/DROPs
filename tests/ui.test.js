@@ -4373,6 +4373,26 @@ test('a long message is folded, and the find bar opens it, marks the words and c
   assert.deepEqual(got, { folded: true, first: '2 of 2', opened: true, marks: 1, older: '1 of 2', none: 'No results', closed: true });
 });
 
+test('the right panel stays closed until there is something to show or the user asks for it', async () => {
+  const got = await win.evaluate(async () => {
+    const hidden = () => document.body.classList.contains('stage-hidden');
+    const before = { hidden: hidden(), clicked: S.stageUserClickedAt };
+    const v = currentView(), userHid = v?._userHidPreviewStage;
+    const out = {};
+    const auto = (tab) => { S.stageUserClickedAt = 0; Panels.switchTab(tab, { auto: true }); return hidden(); };
+    if (v) v._userHidPreviewStage = false;
+    window.setStageHidden(true);
+    out.afterCommand = auto('terminal'); out.afterEdit = auto('changes');
+    Panels.switchTab('changes'); out.afterClick = hidden();
+    window.setStageHidden(true);
+    out.afterPage = auto('browser');
+    if (v) { window.setStageHidden(true); v._userHidPreviewStage = true; out.afterUserClosed = auto('browser'); v._userHidPreviewStage = userHid; }
+    window.setStageHidden(before.hidden); S.stageUserClickedAt = before.clicked;
+    return out;
+  });
+  assert.deepEqual(got, { afterCommand: true, afterEdit: true, afterClick: false, afterPage: false, afterUserClosed: true });
+});
+
 test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {
   const open = async (section) => {
     await win.evaluate(() => { if (!document.querySelector('.settings-page')) Panels.openSettings(); });
