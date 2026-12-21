@@ -1666,6 +1666,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         const activeDlPage = dlPage || page;
         s.inflight.clear();
         let cdp = null;
+        let browserCdp = null;
+        let dlTempDir = '';
         let activeDownload = null;
         let receivedBytes = 0;
         let abortReason = '';
@@ -1687,6 +1689,16 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         signal?.addEventListener('abort', onSignalAbort, { once: true });
         timer = setTimeout(() => triggerAbort('Download timed out.'), DL_TIMEOUT_MS);
         try {
+          browserCdp = await activeDlPage.context().browser()?.newBrowserCDPSession?.().catch(() => null);
+          if (browserCdp) {
+            dlTempDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'drops-dl-'));
+            browserCdp.on('Browser.downloadProgress', (ev) => {
+              const rec = Number(ev?.receivedBytes || 0);
+              const tot = Number(ev?.totalBytes || 0);
+              if (rec > MAX_DL_BYTES || tot > MAX_DL_BYTES) triggerAbort('Download exceeds the 25 MB limit.');
+            });
+            await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlTempDir, eventsEnabled: true }).catch(() => {});
+          }
           cdp = await activeDlPage.context().newCDPSession(activeDlPage).catch(() => null);
           if (cdp) {
             cdp.on('Network.responseReceived', (ev) => {
@@ -1763,7 +1775,9 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
           clearTimeout(timer);
           signal?.removeEventListener('abort', onSignalAbort);
           if (activeDownload) await activeDownload.delete().catch(() => {});
+          if (browserCdp) await browserCdp.detach().catch(() => {});
           if (cdp) await cdp.detach().catch(() => {});
+          if (dlTempDir) { try { fs.rmSync(dlTempDir, { recursive: true, force: true }); } catch { /* ignore */ } }
           if (dlPage && !dlPage.isClosed()) await dlPage.close().catch(() => {});
         }
       }
