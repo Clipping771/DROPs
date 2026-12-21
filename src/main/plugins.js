@@ -1,8 +1,11 @@
 // Plugin manager (A5): inspect, install, list, update, and remove bundled packages of skills, MCP servers, hooks, and commands.
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SIMPLE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 const CANON_HOOK_EVENTS = {
   sessionstart: 'SessionStart',
   userpromptsubmit: 'UserPromptSubmit',
@@ -19,22 +22,70 @@ function registryFile(dataDir) {
   return path.join(pluginsRoot(dataDir), 'registry.json');
 }
 
-function assertSimpleName(value, kind) {
+function assertSafeSegment(value, kind) {
   const s = typeof value === 'string' ? value : '';
-  if (!s || s === '.' || s === '..' || s.includes('/') || s.includes('\\') || !SIMPLE_NAME_RE.test(s)) {
+  if (
+    !s ||
+    s === '.' ||
+    s === '..' ||
+    s.includes('/') ||
+    s.includes('\\') ||
+    s.endsWith('.') ||
+    WINDOWS_RESERVED_RE.test(s) ||
+    !/^[a-z0-9][a-z0-9._-]{0,129}$/i.test(s)
+  ) {
     throw new Error(`Invalid ${kind} name: "${value}"`);
   }
   return s;
 }
 
+function assertSimpleName(value, kind) {
+  const s = assertSafeSegment(value, kind);
+  if (!SIMPLE_NAME_RE.test(s) || s.includes('--')) {
+    throw new Error(`Invalid ${kind} name (reserved or contains "--"): "${value}"`);
+  }
+  if (kind === 'plugin' && s.toLowerCase() === 'registry.json') {
+    throw new Error('Reserved plugin name: "registry.json"');
+  }
+  return s;
+}
+
+function assertUnlinkedDir(dirPath, label) {
+  try {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to use linked ${label} directory: "${dirPath}"`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`${label} path is not a directory: "${dirPath}"`);
+    }
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') throw err;
+  }
+}
+
+function assertUnlinkedDataSubdir(dataDir, subName, label) {
+  assertUnlinkedDir(dataDir, 'data');
+  const subDir = path.join(dataDir, subName);
+  assertUnlinkedDir(subDir, label);
+  if (fs.existsSync(subDir) && fs.existsSync(dataDir)) {
+    const expectedReal = path.join(fs.realpathSync(dataDir), subName);
+    if (fs.realpathSync(subDir) !== expectedReal) {
+      throw new Error(`Refusing to use linked ${label} directory: "${subDir}"`);
+    }
+  }
+  return subDir;
+}
+
 function assertDirectChildPath(parentDir, targetName, kind) {
-  const safeName = assertSimpleName(targetName, kind);
+  const safeName = assertSafeSegment(targetName, kind);
   const parentResolved = path.resolve(parentDir);
   const targetResolved = path.resolve(parentResolved, safeName);
   if (path.dirname(targetResolved) !== parentResolved) {
     throw new Error(`Plugin ${kind} target escapes ${kind} directory: "${targetName}"`);
   }
   if (fs.existsSync(parentResolved)) {
+    assertUnlinkedDir(parentResolved, kind);
     const parentReal = fs.realpathSync(parentResolved);
     try {
       const st = fs.lstatSync(targetResolved);
@@ -78,6 +129,7 @@ function readRegistry(dataDir) {
 }
 
 function writeRegistry(dataDir, reg) {
+  assertUnlinkedDataSubdir(dataDir, 'plugins', 'plugins');
   fs.mkdirSync(pluginsRoot(dataDir), { recursive: true });
   fs.writeFileSync(registryFile(dataDir), JSON.stringify(reg, null, 2), 'utf8');
 }
@@ -107,7 +159,7 @@ function parseHooksSetting(rawHooks) {
   return typeof rawHooks === 'object' ? { ...rawHooks } : {};
 }
 
-function collectPluginHooks(manifest, name, store) {
+function collectPluginHooks(manifest, name, store, { allowNoStore = false } = {}) {
   const hooksMap = manifest.hooks && typeof manifest.hooks === 'object' ? manifest.hooks : {};
   const entries = [];
   for (const [ev, rawList] of Object.entries(hooksMap)) {
@@ -116,57 +168,95 @@ function collectPluginHooks(manifest, name, store) {
     const list = Array.isArray(rawList) ? rawList : [rawList];
     for (const item of list) {
       if (!item || typeof item !== 'object') throw new Error(`Invalid hook entry under "${ev}" in plugin "${name}".`);
+      if (item.matcher !== undefined && typeof item.matcher !== 'string') {
+        throw new Error(`Invalid hook matcher under "${ev}" in plugin "${name}": matcher must be a string.`);
+      }
       const inner = Array.isArray(item.hooks) ? item.hooks : [item];
       for (const h of inner) {
-        const command = typeof h?.command === 'string' ? h.command.trim() : '';
+        if (!h || typeof h !== 'object') throw new Error(`Invalid hook entry under "${ev}" in plugin "${name}".`);
+        if (h.matcher !== undefined && typeof h.matcher !== 'string') {
+          throw new Error(`Invalid hook matcher under "${ev}" in plugin "${name}": matcher must be a string.`);
+        }
+        const command = typeof h.command === 'string' ? h.command.trim() : '';
         if (!command) throw new Error(`Hook under "${ev}" in plugin "${name}" is missing a valid "command".`);
+        const matcher = typeof h.matcher === 'string' ? h.matcher : (typeof item.matcher === 'string' ? item.matcher : '');
+        const timeout = Number(h.timeout || item.timeout) > 0 ? Math.min(600, Math.max(1, Number(h.timeout || item.timeout))) : 60;
         entries.push({
           event: canon,
+          rawEvent: ev,
           entry: {
-            ...(typeof item.matcher === 'string' && item.matcher ? { matcher: item.matcher } : {}),
-            ...(typeof h.matcher === 'string' && h.matcher ? { matcher: h.matcher } : {}),
+            ...(matcher ? { matcher } : {}),
             command,
-            ...(Number(h.timeout || item.timeout) > 0 ? { timeout: Math.min(600, Math.max(1, Number(h.timeout || item.timeout))) } : {}),
+            timeout,
             plugin: name,
           },
         });
       }
     }
   }
-  if (entries.length && !store) {
+  if (entries.length && !allowNoStore && !store) {
     throw new Error('Plugin defines hooks but settings store is unavailable.');
   }
   if (entries.length && store) {
-    // Validate existing hooks setting can be parsed before mutating anything.
     parseHooksSetting(store.getSettings()?.hooks);
   }
   return entries;
 }
 
+function computePackageDigest(abs, rootReal) {
+  const hash = crypto.createHash('sha256');
+  const walk = (dir) => {
+    assertRealInside(rootReal, dir, 'directory', true);
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(abs, full).replace(/\\/g, '/');
+      assertRealInside(rootReal, full, 'file', true);
+      const st = fs.statSync(full);
+      if (st.isDirectory()) {
+        hash.update(`D:${rel}\n`);
+        walk(full);
+      } else {
+        hash.update(`F:${rel}\n`);
+        hash.update(fs.readFileSync(full));
+      }
+    }
+  };
+  walk(abs);
+  return hash.digest('hex').slice(0, 24);
+}
+
 /** Inspects a plugin package before installation and summarizes everything it can access. */
 function inspectPlugin(sourceDir) {
   const { manifest, sourceDir: abs } = readManifest(sourceDir);
+  const name = String(manifest.name);
   const skills = Array.isArray(manifest.skills) ? manifest.skills : [];
   const mcpServers = manifest.mcpServers && typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {};
-  const hooks = manifest.hooks && typeof manifest.hooks === 'object' ? manifest.hooks : {};
+  const hooks = collectPluginHooks(manifest, name, null, { allowNoStore: true });
   const commands = Array.isArray(manifest.commands) ? manifest.commands : [];
   const access = [];
   if (skills.length) access.push(`Adds ${skills.length} skill(s): ${skills.map((s) => typeof s === 'string' ? s : s.name).join(', ')}`);
   for (const [id, cfg] of Object.entries(mcpServers)) {
     const target = cfg?.command ? `${cfg.command} ${(cfg.args || []).join(' ')}`.trim() : (cfg?.url || 'MCP server');
-    access.push(`Registers MCP server "${id}" (${target})`);
+    const envKeys = cfg?.env && typeof cfg.env === 'object' ? Object.keys(cfg.env) : [];
+    const envNote = envKeys.length ? `; env: ${envKeys.join(', ')}` : '';
+    access.push(`Registers MCP server "${id}" (${target}${envNote})`);
   }
-  for (const [ev, list] of Object.entries(hooks)) {
-    const count = Array.isArray(list) ? list.length : 1;
-    access.push(`Adds ${count} "${ev}" hook(s) (runs shell commands on ${ev})`);
+  for (const { event, rawEvent, entry } of hooks) {
+    const matcherLabel = entry.matcher ? `"${entry.matcher}"` : '"*" (all tools)';
+    const evLabel = rawEvent && rawEvent !== event ? `${event} (${rawEvent})` : event;
+    access.push(`Adds ${evLabel} hook (matcher: ${matcherLabel}, timeout: ${entry.timeout}s): ${entry.command}`);
   }
   if (commands.length) access.push(`Adds ${commands.length} slash command(s): ${commands.map((c) => typeof c === 'string' ? c : c.name).join(', ')}`);
+  const rootReal = fs.realpathSync(abs);
+  const digest = computePackageDigest(abs, rootReal);
   return {
-    name: String(manifest.name),
+    name,
     version: String(manifest.version || '0.0.0'),
     description: String(manifest.description || ''),
     sourceDir: abs,
-    capabilities: { skills: skills.length, mcpServers: Object.keys(mcpServers), hooks: Object.keys(hooks), commands: commands.length },
+    digest,
+    capabilities: { skills: skills.length, mcpServers: Object.keys(mcpServers), hooks: Object.keys(manifest.hooks || {}), commands: commands.length },
     access,
   };
 }
@@ -184,18 +274,49 @@ function copyDirSync(src, dst, rootReal) {
   }
 }
 
-function prepareInstallPlan(manifest, abs, dataDir, store) {
+function assertNoOwnershipConflict(parentDir, targetName, ownerPlugin, reg, kind) {
+  if (!fs.existsSync(parentDir)) return;
+  const entries = fs.readdirSync(parentDir);
+  const clash = entries.find((e) => e.toLowerCase() === targetName.toLowerCase());
+  if (!clash) return;
+  const ownedBySelf = ownerPlugin && reg[ownerPlugin] && (
+    (kind === 'skill' ? reg[ownerPlugin].installedSkills : reg[ownerPlugin].installedCommands) || []
+  ).some((x) => x.toLowerCase() === clash.toLowerCase());
+  if (ownedBySelf) return;
+  let ownerLabel = 'user';
+  for (const [pName, pInfo] of Object.entries(reg)) {
+    const list = (kind === 'skill' ? pInfo?.installedSkills : pInfo?.installedCommands) || [];
+    if (list.some((x) => x.toLowerCase() === clash.toLowerCase())) {
+      ownerLabel = `plugin "${pName}"`;
+      break;
+    }
+  }
+  throw new Error(`${kind === 'skill' ? 'Skill' : 'Command'} "${targetName}" already exists (belongs to ${ownerLabel}).`);
+}
+
+function prepareInstallPlan(manifest, abs, dataDir, store, reg) {
   const name = assertSimpleName(String(manifest.name), 'plugin');
+  for (const k of Object.keys(reg)) {
+    if (k.toLowerCase() === name.toLowerCase() && k !== name) {
+      throw new Error(`Plugin name "${name}" collides with already installed plugin "${k}" (case-insensitive).`);
+    }
+  }
+
+  assertUnlinkedDataSubdir(dataDir, 'plugins', 'plugins');
+  const skillsDir = assertUnlinkedDataSubdir(dataDir, 'skills', 'skills');
+  const cmdsDir = assertUnlinkedDataSubdir(dataDir, 'commands', 'commands');
+
   const rootReal = fs.realpathSync(abs);
-  const skillsDir = path.join(dataDir, 'skills');
-  const cmdsDir = path.join(dataDir, 'commands');
 
   const skills = [];
+  const seenSkills = new Set();
   for (const s of (Array.isArray(manifest.skills) ? manifest.skills : [])) {
     const rel = typeof s === 'string' ? s : s?.path;
     const rawName = typeof s === 'string' ? path.basename(s) : (s?.name !== undefined ? s.name : path.basename(rel || ''));
     if (!rel) continue;
     const sName = assertSimpleName(rawName, 'skill');
+    if (seenSkills.has(sName.toLowerCase())) throw new Error(`Duplicate skill name in plugin "${name}": "${sName}"`);
+    seenSkills.add(sName.toLowerCase());
     const srcSkill = path.resolve(abs, rel);
     if (!srcSkill.startsWith(abs + path.sep) && srcSkill !== abs) {
       throw new Error(`Plugin skill path escapes plugin root: ${rel}`);
@@ -203,10 +324,12 @@ function prepareInstallPlan(manifest, abs, dataDir, store) {
     assertRealInside(rootReal, srcSkill, 'skill', srcSkill === abs);
     const targetName = `${name}--${sName}`;
     const dstSkill = assertDirectChildPath(skillsDir, targetName, 'skill');
+    assertNoOwnershipConflict(skillsDir, targetName, name, reg, 'skill');
     skills.push({ srcSkill, dstSkill, targetName });
   }
 
   const commands = [];
+  const seenCmds = new Set();
   for (const c of (Array.isArray(manifest.commands) ? manifest.commands : [])) {
     const rel = typeof c === 'string' ? c : c?.path;
     if (!rel) continue;
@@ -222,103 +345,211 @@ function prepareInstallPlan(manifest, abs, dataDir, store) {
     const cName = assertSimpleName(rawName, 'command');
     const ext = path.extname(srcCmd);
     const fileName = ext && !cName.endsWith(ext) ? `${cName}${ext}` : cName;
+    if (seenCmds.has(fileName.toLowerCase())) throw new Error(`Duplicate command name in plugin "${name}": "${fileName}"`);
+    seenCmds.add(fileName.toLowerCase());
     const dstName = `${name}--${fileName}`;
     const dstCmd = assertDirectChildPath(cmdsDir, dstName, 'command');
+    assertNoOwnershipConflict(cmdsDir, dstName, name, reg, 'command');
     commands.push({ srcCmd, dstCmd, dstName });
   }
 
   const hooks = collectPluginHooks(manifest, name, store);
   const pluginDest = assertDirectChildPath(pluginsRoot(dataDir), name, 'plugin');
-  return { name, rootReal, pluginDest, skills, commands, hooks };
+  return { name, rootReal, pluginDest, skillsDir, cmdsDir, skills, commands, hooks };
+}
+
+function stripPluginFromSettings(curSettings, safeName, existingMcp = []) {
+  const patch = {};
+  if (existingMcp.length || curSettings.mcpServers) {
+    const nextMcp = { ...(curSettings.mcpServers || {}) };
+    let changed = false;
+    for (const k of existingMcp) {
+      if (k in nextMcp) { delete nextMcp[k]; changed = true; }
+    }
+    for (const [k, v] of Object.entries(nextMcp)) {
+      if (v && v.plugin === safeName) { delete nextMcp[k]; changed = true; }
+    }
+    if (changed) patch.mcpServers = nextMcp;
+  }
+  if (curSettings.hooks) {
+    try {
+      const curHooks = parseHooksSetting(curSettings.hooks);
+      const rootObj = curHooks.hooks && typeof curHooks.hooks === 'object' ? { ...curHooks.hooks } : { ...curHooks };
+      let changed = false;
+      for (const [ev, list] of Object.entries(rootObj)) {
+        if (!Array.isArray(list)) continue;
+        const filtered = list.filter((h) => h?.plugin !== safeName);
+        if (filtered.length !== list.length) {
+          changed = true;
+          if (filtered.length) rootObj[ev] = filtered;
+          else delete rootObj[ev];
+        }
+      }
+      if (changed) {
+        patch.hooks = curHooks.hooks && typeof curHooks.hooks === 'object' ? { ...curHooks, hooks: rootObj } : rootObj;
+      }
+    } catch {
+      // Ignore unparseable user hooks on strip.
+    }
+  }
+  return patch;
 }
 
 /** Installs a plugin after explicit user approval (approve: true). */
-function installPlugin(sourceDir, { dataDir = '', store = null, approve = false } = {}) {
+function installPlugin(sourceDir, { dataDir = '', store = null, approve = false, expectedDigest = undefined } = {}) {
   if (approve !== true) throw new Error('Plugin installation requires explicit user approval after reviewing permissions.');
   const info = inspectPlugin(sourceDir);
+  if (expectedDigest !== undefined && info.digest !== expectedDigest) {
+    throw new Error('Plugin changed after inspection; please inspect and approve again.');
+  }
   const { manifest, sourceDir: abs } = readManifest(sourceDir);
-  // Validate everything (names, paths, symlinks, hooks) before touching any installed files.
-  const plan = prepareInstallPlan(manifest, abs, dataDir, store);
-  const { name, rootReal, pluginDest, skills, commands, hooks } = plan;
-
-  if (readRegistry(dataDir)[name]) removePlugin(name, { dataDir, store });
-
-  fs.rmSync(pluginDest, { recursive: true, force: true });
-  copyDirSync(abs, pluginDest, rootReal);
-
-  const installedSkills = [];
-  for (const s of skills) {
-    fs.rmSync(s.dstSkill, { recursive: true, force: true });
-    copyDirSync(s.srcSkill, s.dstSkill, rootReal);
-    installedSkills.push(s.targetName);
-  }
-
-  const installedMcp = [];
-  const mcpMap = manifest.mcpServers && typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {};
-  const settingsPatch = {};
-  if (Object.keys(mcpMap).length && store) {
-    const cur = store.getSettings();
-    const nextMcp = { ...(cur.mcpServers || {}) };
-    for (const [id, cfg] of Object.entries(mcpMap)) {
-      const key = `${name}:${id}`;
-      nextMcp[key] = { ...(cfg || {}), plugin: name };
-      installedMcp.push(key);
-    }
-    settingsPatch.mcpServers = nextMcp;
-  }
-
-  const installedHooks = [];
-  if (hooks.length && store) {
-    const cur = store.getSettings();
-    const nextHooks = parseHooksSetting(cur.hooks);
-    const rootObj = nextHooks.hooks && typeof nextHooks.hooks === 'object' ? { ...nextHooks.hooks } : nextHooks;
-    for (const { event, entry } of hooks) {
-      const list = Array.isArray(rootObj[event]) ? [...rootObj[event]] : [];
-      list.push(entry);
-      rootObj[event] = list;
-      installedHooks.push({ event, command: entry.command });
-    }
-    settingsPatch.hooks = nextHooks.hooks && typeof nextHooks.hooks === 'object' ? { ...nextHooks, hooks: rootObj } : rootObj;
-  }
-  if (Object.keys(settingsPatch).length && store) {
-    store.setSettings(settingsPatch);
-  }
-
-  const installedCommands = [];
-  const cmdsDir = path.join(dataDir, 'commands');
-  for (const c of commands) {
-    fs.mkdirSync(cmdsDir, { recursive: true });
-    fs.copyFileSync(c.srcCmd, c.dstCmd);
-    installedCommands.push(c.dstName);
-  }
-
   const reg = readRegistry(dataDir);
-  reg[name] = {
-    name,
-    version: info.version,
-    description: info.description,
-    sourceDir: abs,
-    installedAt: Date.now(),
-    installedSkills,
-    installedMcp,
-    installedHooks,
-    installedCommands,
-    access: info.access,
-  };
-  writeRegistry(dataDir, reg);
-  return reg[name];
+  const plan = prepareInstallPlan(manifest, abs, dataDir, store, reg);
+  const { name, rootReal, pluginDest, cmdsDir, skills, commands, hooks } = plan;
+
+  // Stage and validate the entire new version in a temporary folder before touching installed files.
+  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plugin-stage-'));
+  const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-plugin-bak-'));
+  const stagedPlugin = path.join(stageRoot, 'plugin');
+  const stagedSkills = [];
+  const stagedCmds = [];
+
+  try {
+    copyDirSync(abs, stagedPlugin, rootReal);
+    for (let i = 0; i < skills.length; i++) {
+      const dst = path.join(stageRoot, `skill-${i}`);
+      copyDirSync(skills[i].srcSkill, dst, rootReal);
+      stagedSkills.push({ stage: dst, target: skills[i].dstSkill, name: skills[i].targetName });
+    }
+    for (let i = 0; i < commands.length; i++) {
+      const dst = path.join(stageRoot, `cmd-${i}`);
+      assertRealInside(rootReal, commands[i].srcCmd, 'command');
+      fs.copyFileSync(commands[i].srcCmd, dst);
+      stagedCmds.push({ stage: dst, target: commands[i].dstCmd, name: commands[i].dstName });
+    }
+
+    // Snapshot existing version for rollback if anything fails during swap.
+    const prevRegEntry = reg[name] ? JSON.parse(JSON.stringify(reg[name])) : null;
+    const prevSettings = store ? JSON.parse(JSON.stringify(store.getSettings() || {})) : null;
+    const backups = [];
+    const backupTarget = (targetPath, isDir) => {
+      if (!fs.existsSync(targetPath)) return;
+      const bakPath = path.join(backupRoot, `bak-${backups.length}`);
+      fs.cpSync(targetPath, bakPath, { recursive: isDir });
+      backups.push({ targetPath, bakPath, isDir });
+    };
+
+    try {
+      if (prevRegEntry) {
+        backupTarget(pluginDest, true);
+        for (const s of prevRegEntry.installedSkills || []) {
+          try { backupTarget(assertDirectChildPath(plan.skillsDir, s, 'skill'), true); } catch { /* ignore untrusted */ }
+        }
+        for (const c of prevRegEntry.installedCommands || []) {
+          try { backupTarget(assertDirectChildPath(plan.cmdsDir, c, 'command'), false); } catch { /* ignore untrusted */ }
+        }
+        removePlugin(name, { dataDir, store });
+      }
+
+      fs.rmSync(pluginDest, { recursive: true, force: true });
+      fs.cpSync(stagedPlugin, pluginDest, { recursive: true });
+
+      const installedSkills = [];
+      for (const s of stagedSkills) {
+        fs.rmSync(s.target, { recursive: true, force: true });
+        fs.cpSync(s.stage, s.target, { recursive: true });
+        installedSkills.push(s.name);
+      }
+
+      const installedCommands = [];
+      for (const c of stagedCmds) {
+        fs.mkdirSync(cmdsDir, { recursive: true });
+        fs.copyFileSync(c.stage, c.target);
+        installedCommands.push(c.name);
+      }
+
+      const installedMcp = [];
+      const installedHooks = [];
+      if (store) {
+        const cur = store.getSettings();
+        const patch = stripPluginFromSettings(cur, name, []);
+        const mcpMap = manifest.mcpServers && typeof manifest.mcpServers === 'object' ? manifest.mcpServers : {};
+        if (Object.keys(mcpMap).length) {
+          const nextMcp = { ...(patch.mcpServers || cur.mcpServers || {}) };
+          for (const [id, cfg] of Object.entries(mcpMap)) {
+            const key = `${name}:${id}`;
+            nextMcp[key] = { ...(cfg || {}), plugin: name };
+            installedMcp.push(key);
+          }
+          patch.mcpServers = nextMcp;
+        }
+        if (hooks.length) {
+          const baseHooks = parseHooksSetting(patch.hooks !== undefined ? patch.hooks : cur.hooks);
+          const rootObj = baseHooks.hooks && typeof baseHooks.hooks === 'object' ? { ...baseHooks.hooks } : baseHooks;
+          for (const { event, entry } of hooks) {
+            const list = Array.isArray(rootObj[event]) ? [...rootObj[event]] : [];
+            list.push(entry);
+            rootObj[event] = list;
+            installedHooks.push({ event, command: entry.command });
+          }
+          patch.hooks = baseHooks.hooks && typeof baseHooks.hooks === 'object' ? { ...baseHooks, hooks: rootObj } : rootObj;
+        }
+        if (Object.keys(patch).length) store.setSettings(patch);
+      }
+
+      const nextReg = readRegistry(dataDir);
+      nextReg[name] = {
+        name,
+        version: info.version,
+        description: info.description,
+        sourceDir: abs,
+        digest: info.digest,
+        installedAt: Date.now(),
+        installedSkills,
+        installedMcp,
+        installedHooks,
+        installedCommands,
+        access: info.access,
+      };
+      writeRegistry(dataDir, nextReg);
+      return nextReg[name];
+    } catch (swapErr) {
+      // Roll back files, settings, and registry on any failure during swap.
+      try {
+        fs.rmSync(pluginDest, { recursive: true, force: true });
+        for (const s of stagedSkills) fs.rmSync(s.target, { recursive: true, force: true });
+        for (const c of stagedCmds) fs.rmSync(c.target, { force: true });
+        for (const b of backups) {
+          fs.rmSync(b.targetPath, { recursive: true, force: true });
+          fs.mkdirSync(path.dirname(b.targetPath), { recursive: true });
+          fs.cpSync(b.bakPath, b.targetPath, { recursive: b.isDir });
+        }
+        if (store && prevSettings) {
+          store.setSettings({ mcpServers: prevSettings.mcpServers || {}, hooks: prevSettings.hooks });
+        }
+        const rollbackReg = readRegistry(dataDir);
+        if (prevRegEntry) rollbackReg[name] = prevRegEntry;
+        else delete rollbackReg[name];
+        writeRegistry(dataDir, rollbackReg);
+      } catch { /* best-effort rollback */ }
+      throw swapErr;
+    }
+  } finally {
+    fs.rmSync(stageRoot, { recursive: true, force: true });
+    fs.rmSync(backupRoot, { recursive: true, force: true });
+  }
 }
 
 function listPlugins({ dataDir }) {
   return Object.values(readRegistry(dataDir));
 }
 
-function updatePlugin(name, { dataDir = '', store = null, approve = false } = {}) {
+function updatePlugin(name, { dataDir = '', store = null, approve = false, expectedDigest = undefined } = {}) {
   const safeName = assertSimpleName(name, 'plugin');
   const reg = readRegistry(dataDir);
   const existing = reg[safeName];
   if (!existing?.sourceDir) throw new Error(`Plugin "${safeName}" is not installed or has no source directory.`);
-  return installPlugin(existing.sourceDir, { dataDir, store, approve });
+  return installPlugin(existing.sourceDir, { dataDir, store, approve, expectedDigest });
 }
 
 function removePlugin(name, { dataDir = '', store = null } = {}) {
@@ -327,7 +558,7 @@ function removePlugin(name, { dataDir = '', store = null } = {}) {
   const existing = reg[safeName];
   if (!existing) return { removed: false };
 
-  const skillsDir = path.join(dataDir, 'skills');
+  const skillsDir = assertUnlinkedDataSubdir(dataDir, 'skills', 'skills');
   for (const s of existing.installedSkills || []) {
     try {
       const dst = assertDirectChildPath(skillsDir, s, 'skill');
@@ -337,7 +568,7 @@ function removePlugin(name, { dataDir = '', store = null } = {}) {
     }
   }
 
-  const cmdsDir = path.join(dataDir, 'commands');
+  const cmdsDir = assertUnlinkedDataSubdir(dataDir, 'commands', 'commands');
   for (const c of existing.installedCommands || []) {
     try {
       const dst = assertDirectChildPath(cmdsDir, c, 'command');
@@ -349,33 +580,7 @@ function removePlugin(name, { dataDir = '', store = null } = {}) {
 
   if (store) {
     const cur = store.getSettings();
-    const patch = {};
-    if (existing.installedMcp?.length) {
-      const nextMcp = { ...(cur.mcpServers || {}) };
-      for (const k of existing.installedMcp) delete nextMcp[k];
-      patch.mcpServers = nextMcp;
-    }
-    if (existing.installedHooks?.length || cur.hooks) {
-      try {
-        const curHooks = parseHooksSetting(cur.hooks);
-        const rootObj = curHooks.hooks && typeof curHooks.hooks === 'object' ? { ...curHooks.hooks } : { ...curHooks };
-        let changed = false;
-        for (const [ev, list] of Object.entries(rootObj)) {
-          if (!Array.isArray(list)) continue;
-          const filtered = list.filter((h) => h?.plugin !== safeName);
-          if (filtered.length !== list.length) {
-            changed = true;
-            if (filtered.length) rootObj[ev] = filtered;
-            else delete rootObj[ev];
-          }
-        }
-        if (changed) {
-          patch.hooks = curHooks.hooks && typeof curHooks.hooks === 'object' ? { ...curHooks, hooks: rootObj } : rootObj;
-        }
-      } catch {
-        // Ignore unparseable user hooks on uninstall.
-      }
-    }
+    const patch = stripPluginFromSettings(cur, safeName, existing.installedMcp || []);
     if (Object.keys(patch).length) store.setSettings(patch);
   }
 
