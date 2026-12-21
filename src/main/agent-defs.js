@@ -261,13 +261,14 @@ const WORKFLOW_DEF = {
 
 const IMAGE_GEN_DEF = {
   name: 'generate_image',
-  description: 'Generate a PNG image from a text prompt using Gemini Imagen and save it inside the project folder.',
+  description: 'Generate a PNG image from a text prompt (Gemini, OpenAI, or local OpenAI-compatible) and save it inside the project folder.',
   input_schema: {
     type: 'object',
     properties: {
       prompt: { type: 'string', description: 'Detailed visual prompt' },
       path: { type: 'string', description: 'Relative output path inside the project (e.g. "assets/hero.png")' },
       aspect_ratio: { type: 'string', description: 'Optional aspect ratio (e.g. "16:9", "1:1", "4:3")' },
+      provider: { type: 'string', enum: ['auto', 'gemini', 'openai', 'local'], description: 'Optional image provider (default: auto)' },
     },
     required: ['prompt', 'path'],
   },
