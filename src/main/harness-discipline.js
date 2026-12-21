@@ -497,12 +497,32 @@ function designReviewers(worker, settings) {
   return [...new Set([critic, ...smaller, worker])].filter((m) => m && canReviewImages(m)).slice(0, 3);
 }
 
-/** The rubric a second model uses to look at DROPs' screenshot of the page against the request. */
-function designReviewPrompt(goal) {
+/** Finds an optional design reference image (.drops/design-reference.{png,jpg,webp}) in the project for side-by-side comparison. */
+function findDesignReferenceImage(projectDir) {
+  if (!projectDir) return null;
+  const exts = [['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['webp', 'image/webp']];
+  for (const [ext, mediaType] of exts) {
+    const file = path.join(projectDir, '.drops', `design-reference.${ext}`);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.size > 0 && st.size <= 5 * 1024 * 1024) {
+        return { type: 'image', source: { type: 'base64', media_type: mediaType, data: fs.readFileSync(file).toString('base64') } };
+      }
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/** The rubric a second model uses to look at DROPs' screenshot of the page against the request and a good example. */
+function designReviewPrompt(goal, hasReference = false) {
+  const cmp = hasReference
+    ? 'Image 1 is the built page; Image 2 is the reference good example. Compare visual hierarchy, spacing rhythm, alignment, colour restraint, and typography against Image 2. '
+    : 'Compare it against a high-craft production web app (clear visual hierarchy, generous whitespace, aligned cards/grids, restrained palette with one accent, crisp typography). ';
   return `This is a screenshot of a page a coding agent just built or changed.${goal ? ` The user asked for: "${String(goal).slice(0, 400)}".` : ''}\n`
+    + cmp
     + 'List the defects a careful designer would see, worst first: parts of the request that are missing; broken, overlapping or '
     + 'cut-off layout; text that is unreadable, too small or low in contrast; uneven spacing or alignment; sizes or proportions that '
-    + 'look wrong; placeholder or lorem text; blank areas; anything that looks unfinished or cheap. Only what you can see in this '
+    + 'look wrong; placeholder or lorem text; blank areas; anything that looks unfinished, generic or cheap. Only what you can see in this '
     + 'image: do not guess about code. Reply with JSON only: {"defects": ["short concrete defect and where it is", ...]} '
     + '(at most 6; an empty list when it looks finished and matches the request).';
 }
@@ -549,4 +569,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
