@@ -463,6 +463,59 @@ async function readAudioVideo(filePath, label, opts = {}) {
   return images.length ? { text: lines.join('\n'), images } : lines.join('\n');
 }
 
+/** Transcribes a recorded audio buffer (E3 voice input fallback, including Bangla). */
+async function transcribeAudioBuffer(buf, opts = {}) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (!b.length) return { ok: false, text: '', error: 'Empty audio recording.' };
+  const lang = String(opts.lang || 'en').trim();
+  const shortLang = lang.split(/[-_]/)[0].toLowerCase();
+  const mimeType = String(opts.mimeType || 'audio/webm');
+  const ext = mimeType.includes('ogg') ? '.ogg' : mimeType.includes('wav') ? '.wav' : mimeType.includes('mp4') ? '.m4a' : '.webm';
+  const execCmd = opts.execCmd || runToolCmd;
+
+  // 1. Local whisper CLI first (offline, supports Bangla with --language bn)
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'drops-voice-'));
+  try {
+    const audioFile = path.join(tmpDir, `voice${ext}`);
+    await fsp.writeFile(audioFile, b);
+    const args = [audioFile, '--output_format', 'txt', '--output_dir', tmpDir, '--model', 'base'];
+    if (shortLang && shortLang !== 'auto') args.push('--language', shortLang);
+    const wh = await execCmd('whisper', args, 45000);
+    if (wh.ok) {
+      const txtFile = (await fsp.readdir(tmpDir)).find((f) => f.endsWith('.txt'));
+      if (txtFile) {
+        const text = (await fsp.readFile(path.join(tmpDir, txtFile), 'utf8')).trim();
+        if (text) return { ok: true, text, engine: 'whisper-local' };
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. OpenAI Whisper / Gemini fallback when local whisper is not installed
+  if (opts.openaiKey) {
+    const form = new FormData();
+    form.append('file', new Blob([b], { type: mimeType }), `voice${ext}`);
+    form.append('model', 'whisper-1');
+    if (shortLang && shortLang !== 'auto') form.append('language', shortLang);
+    const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${opts.openaiKey}` },
+      body: form,
+    }).catch(() => null);
+    if (resp?.ok) {
+      const data = await resp.json().catch(() => null);
+      const text = String(data?.text || '').trim();
+      if (text) return { ok: true, text, engine: 'openai' };
+    }
+  }
+  if (opts.geminiKey) {
+    const text = await transcribeWithGemini(b, ext, opts.geminiKey).catch(() => '');
+    if (text) return { ok: true, text, engine: 'gemini' };
+  }
+  return { ok: false, text: '', error: 'Voice transcription unavailable (install local whisper CLI or add an OpenAI/Gemini key).' };
+}
+
 module.exports = {
   IMAGE_TYPES,
   AUDIO_EXTS,
@@ -478,6 +531,7 @@ module.exports = {
   parseZipEntries,
   readAnyFileData,
   readAudioVideo,
+  transcribeAudioBuffer,
   decodeTextBuffer,
   describeBinaryBuffer,
 };
