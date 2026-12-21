@@ -790,6 +790,7 @@ function setWorking(v, on, label = 'Working') {
     v.el.appendChild(v.working);
     autoScroll(v);
   } else {
+    v.activeMcpCall = null;
     clearInterval(v.workTimer); v.workTimer = null;
     if (v.working) v.working.remove();
     v.activeFiles?.clear();
@@ -809,7 +810,11 @@ function tickWorking(v) {
   if (!v.working || v.el.hidden) return;
   const out = Math.max(0, (v.data.usage?.output || 0) - (v.turnStartOut || 0));
   v.working.querySelector('.wl-label').textContent = (v.workLabel || 'Working') + '…';
-  v.working.querySelector('.wl-meta').textContent = fmtElapsed(Date.now() - (v.started || Date.now()));
+  const now = Date.now();
+  const turnElapsed = fmtElapsed(now - (v.started || now));
+  const call = v.activeMcpCall;
+  v.working.querySelector('.wl-meta').textContent = call
+    ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed;
   if (out) v.working.title = `${v.workLabel || 'Working'}… · ${fmtTok(out)} tokens`;
   if (S.current === v.id && !$('#floatIsland')?.hidden) updateFloatIsland();
 }

@@ -85,12 +85,23 @@ function isWorkRequest(prompt) {
 
 const isYes = (prompt) => yes.test(prompt.trim());
 
+// Recognize explicit positional plan edits without confusing them with project-file deletion.
+function planRemovalCount(prompt) {
+  const text = normalizeQuestion(prompt).replace(/\s+/g, ' ');
+  const count = text.match(/^(?:please )?(?:remove|drop|delete) (?:the )?last (\d+|one|two|three|four|five) (?:plan (?:items|steps)|(?:items|steps) (?:from|in) the plan)$/)?.[1]
+    || text.match(/^last (\d+|ekta|duita|tinta|charta|pachta) (?:plan(?: items?)?|steps?) (?:baad|bad) (?:dao|deo)(?:[ ,]+(?:ogula|oigula|egula) ager plan)?$/)?.[1];
+  if (!count) return null;
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, ekta: 1, duita: 2, tinta: 3, charta: 4, pachta: 5 };
+  return words[count] || Number(count);
+}
+
 function midRunAction(prompt) {
+  if (planRemovalCount(prompt) !== null) return 'inline';
   if (stop.test(normalizeQuestion(prompt))) return 'stop';
   if (/^(?:after (?:this|the current task|you) (?:finishes?|is done|are done)|once (?:this|the current task) (?:finishes|is done)|kaj shesh hole)\b/i.test(prompt.trim()) ||
       /^কাজ শেষ হলে(?:\s|[,।])/.test(prompt.trim())) return 'queue';
   return isWorkRequest(prompt) ? 'steer' : 'inline';
 }
 
-return { isStandaloneQuestion, isClearRequest, isTimeQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+return { planRemovalCount, isStandaloneQuestion, isClearRequest, isTimeQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
 });

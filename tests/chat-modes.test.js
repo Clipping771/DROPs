@@ -396,3 +396,92 @@ test('Full Auto desktop access needs native consent in the foreground and respec
     assert.equal(await session.approveDesktopAction(tool, 'Use Paint', false, '', controller.signal), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('instant amendments reach the model without making the plan jump to a new row', () => {
+  const step = { id: 'mesh', content: 'Build the character mesh', status: 'in_progress' };
+  const session = {
+    busy: true,
+    data: { todos: [step], messages: [], turns: [], title: 'Build the character' },
+    pending: new Map(),
+    steerQueue: [],
+    steeringInRequest: [],
+    emit() {},
+    save() {},
+    updateTodos() { assert.fail('Amendment created or activated a plan row'); },
+  };
+  for (const prompt of ['Model is too low poly, I want AAA', 'AAA only', 'Delete low poly']) {
+    assert.equal(AgentSession.prototype.steer.call(session, prompt, [], null, true, true, true), true);
+  }
+  const blocks = AgentSession.prototype.takeSteering.call(session);
+  assert.deepEqual(session.data.todos, [step]);
+  assert.equal(step.status, 'in_progress');
+  assert.deepEqual(blocks.filter(({ text }) => text.startsWith('[User steering]')).map(({ text }) => text), [
+    '[User steering] Model is too low poly, I want AAA',
+    '[User steering] AAA only',
+    '[User steering] Delete low poly',
+  ]);
+  assert.match(blocks.at(-1).text, /amends the current deliverable/);
+});
+
+test('explicit removal updates the visible plan and rejects stale follow-up rows', () => {
+  const { planRemovalCount } = require('../src/shared/mid-run-intent');
+  const prompt = 'last tinta plan baad dao ogula ager plan';
+  assert.equal(midRunAction(prompt), 'inline');
+  assert.equal(planRemovalCount('remove the last three plan items'), 3);
+  assert.equal(planRemovalCount('delete low poly'), null);
+  const items = [
+    { id: 'body', content: 'Fix body shape', status: 'in_progress' },
+    ...['Low poly', 'AAA only', 'Delete low poly'].map((content, index) => ({
+      id: 'follow-up-' + index, content, status: 'pending',
+    })),
+  ];
+  const events = [];
+  const session = Object.assign(Object.create(AgentSession.prototype), {
+    data: { todos: items },
+    _activeRunState: { followUpIds: new Set(items.slice(1).map((item) => item.id)) },
+    steerQueue: [],
+    emit(type, payload) { events.push({ type, ...payload }); },
+    save() {},
+  });
+  assert.match(session.removeLastPlanItems(planRemovalCount(prompt)), /Removed 3/);
+  assert.deepEqual(events.at(-1), {
+    type: 'todos', todos: [items[0]], removedPlanItems: items.slice(1).map(({ id, content }) => ({ id, content })),
+  });
+  session.updateTodos(items);
+  assert.deepEqual(session.data.todos, [items[0]]);
+  assert.equal(session._activeRunState.followUpIds.size, 0);
+  assert.match(session.removeLastPlanItems(3), /Cannot remove/);
+});
+
+test('removing an execution step updates the same graph the executor uses', async () => {
+  const { drivePlanExecution } = require('../src/main/planner');
+  const keep = { id: 'keep', content: 'Keep mesh', status: 'completed', dependsOn: [] };
+  const drop = { id: 'drop', content: 'Export preview', status: 'pending', dependsOn: ['keep'] };
+  const tasks = [keep, drop];
+  const plan = { goal: 'Build mesh', structuredDag: true, tasks, steps: [keep.content, drop.content], rawSteps: [keep, drop] };
+  const events = [];
+  const session = Object.assign(Object.create(AgentSession.prototype), {
+    data: { plan, todos: [keep, drop] },
+    steerQueue: [],
+    emit(type) { events.push(type); },
+    save() {},
+    settings() { return {}; },
+    writePlanMarkdown(updated) { assert.deepEqual(updated.steps, [keep.content]); },
+  });
+  drop.status = 'in_progress';
+  assert.match(session.removeLastPlanItems(1), /is running/);
+  drop.status = 'pending';
+  session.data.todos = [drop, keep];
+  assert.match(session.removeLastPlanItems(1), /prerequisite/);
+  session.data.todos = [keep, drop];
+  assert.match(session.removeLastPlanItems(1), /Removed 1/);
+  assert.equal(plan.tasks, tasks);
+  assert.deepEqual(tasks, [keep]);
+  assert.deepEqual(plan.rawSteps, [keep]);
+  assert.deepEqual(session.data.todos, [keep]);
+  assert.deepEqual(events, ['todos', 'plan-updated']);
+  session.updateTodos([{ ...keep, status: 'pending' }], null);
+  assert.equal(session.data.todos[0].status, 'completed');
+  assert.equal(plan.tasks[0].status, 'completed');
+  assert.deepEqual(await drivePlanExecution(session, { ctx: {}, opts: {}, run: {} }), { status: 'completed' });
+});

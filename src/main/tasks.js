@@ -413,7 +413,7 @@ class TaskManager {
 
   // Submit a task into the system. If session has an active running task,
   // queue it by default, unless action === 'steer' or concurrent === true.
-  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false, work = false } = {}) {
+  async submitTask(taskParams, { action = 'queue', concurrent = false, front = false, replyId = undefined, quiet = false, work = false, amend = false } = {}) {
     this._ensureLoaded();
     const priorSplit = this.pendingSplits.get(taskParams.session_id);
     if (priorSplit) await priorSplit.catch(() => {});
@@ -430,7 +430,7 @@ class TaskManager {
       // Steer active agent safely at turn boundary
       const agent = this.deps.getAgent?.(sid);
       if (agent && agent.busy) {
-        agent.steer(task.prompt, task.images, task.task_id, quiet, work);
+        agent.steer(task.prompt, task.images, task.task_id, quiet, work, amend);
         task.status = STATUS.STEERED;
         task.execution_metadata.steered = true;
         this.saveTask(task);
