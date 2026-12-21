@@ -718,7 +718,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
     v.busy = true;
     subEvent('turn-start', { turnIndex: 0, title: 'Plan' }); subEvent('status', { busy: true });
     v.data.todos = [{ id: 'step_a', content: 'First part', status: 'in_progress' }, { id: 'step_b', content: 'Second part', status: 'pending', dependsOn: ['step_a'] }];
-    subEvent('plan-updated', { plan: { goal: 'Build the whole thing', tasks: v.data.todos } });
+    subEvent('plan-updated', { plan: { goal: 'Build the whole thing', structuredDag: true, tasks: v.data.todos } });
     renderTaskCard(v);
     // DROPs runs the plan itself: no reply of the model is open yet.
     subEvent('tool-start', { id: 'plan-a', name: 'task', input: {}, summary: 'step_a: First part' });
@@ -733,7 +733,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   assert.equal(await thread.locator('.tool:visible').count(), 0, 'no card per file in the chat');
   assert.equal(await thread.locator(':scope > .tool').count(), 0);
   const list = thread.locator('.task-card-inline');
-  assert.match(await list.innerText(), /^Plan\s+0\/2\s+First part\s+Second part$/);
+  assert.match(await list.innerText(), /^Execution plan\s+0\/2\s+First part\s+Second part$/);
   assert.equal(await thread.locator('.pa-goal-preview:visible, .pa-progress:visible').count(), 0, 'the plan is not shown twice');
   // A finished step that no command proved says so.
   const statuses = (first) => win.evaluate((task) => { const v = currentView(); Object.assign(v.data.todos[0], task); renderTaskCard(v); }, first);
@@ -762,6 +762,14 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   assert.equal(await sub.locator('> .tool-head .tool-sum').innerText(), 'First part', 'without the id of the plan step');
   await sub.locator('> .tool-head').click();
   assert.equal(await sub.locator('> .tool-body > .tool:visible').count(), 6);
+  await win.evaluate(() => {
+    const [first, second] = currentView().data.todos;
+    subEvent('todos', { todos: [first], removedPlanItems: [second] });
+  });
+  assert.equal(await list.locator('.tci-count').innerText(), '0/1');
+  const removed = list.locator('.tci-removed del');
+  assert.equal(await removed.innerText(), 'Second part');
+  assert.equal(await removed.evaluate((el) => getComputedStyle(el).textDecorationLine), 'line-through');
 });
 
 test('skills added from the web are listed in Settings and can be removed', async () => {
@@ -1292,7 +1300,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     assert.ok(!bodies.some((b) => b.includes('Queued then cancelled')), 'the cancelled message never reached the model');
     assert.match(await win.textContent('#threads'), /Cancelled — not sent/);
     await win.waitForFunction(() => !document.querySelector('#sessionList .row.session.on.busy'), null, { timeout: 5000 });
-    assert.equal(await win.locator('.working').count(), 0, 'the live line goes away when the turn ends');
+    await win.locator('.thread:not([hidden]) .working').waitFor({ state: 'detached', timeout: 5000 });
     await prompts.waitFor({ state: 'hidden' });
     assert.ok(await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').count(), 'the DROPs logo stays with the main reply');
   } finally { releaseSteps(); srv.close(); }
@@ -1834,6 +1842,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
         return reply(liveContext?.includes('Those blank lines create separate paragraphs.')
           ? 'The queued question was answered after the task.' : 'The recent inline answer was missing from context.');
       }
+      if (lastUser === hoverBug) return reply('[[CHANGE]]');
       if (lastUser.includes('[User steering] ' + hoverBug)) {
         if (parsed.messages.some((message) => message.role === 'tool' && String(message.content).includes('Plan updated'))) {
           return reply('I addressed the hover report in the current task.');
@@ -4138,7 +4147,9 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     const updatedLabel = document.querySelector('#setKbdList .kbd-edit[data-sc="toggleTheme"]')?.textContent || '';
     document.querySelector('#saveSettings').click();
-    for (let i = 0; i < 30 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 100 && (document.querySelector('.settings-page') || S.settings?.shortcuts?.toggleTheme !== 'Ctrl+Shift+U'); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
     const saved = S.settings?.shortcuts?.toggleTheme || '';
     const themeBefore = S.theme;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));

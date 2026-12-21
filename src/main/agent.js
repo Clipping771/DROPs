@@ -488,7 +488,7 @@ class AgentSession {
 
   // ---------- steering ----------
   /** @param {boolean} [work] Already known to be a request, however it reads ("why is this button green"). */
-  steer(text, images = [], taskId = null, quiet = false, work = false) {
+  steer(text, images = [], taskId = null, quiet = false, work = false, amend = false) {
     if (!this.busy) return false;
     this.autoCompaction?.abort();
     // The agent is paused on an approval or a question, so it cannot read steering until the user answers.
@@ -497,8 +497,8 @@ class AgentSession {
     let followUpId = null;
     // Only what clearly asks for something becomes a plan step. Anything else goes to the model as it is: it may be
     // a question in words DROPs does not know, and a question in the plan can never be finished.
-    const unsure = !work && isWorkRequest(said) && !isClearRequest(said);
-    if (work || isClearRequest(said)) {
+    const unsure = !amend && !work && isWorkRequest(said) && !isClearRequest(said);
+    if (!amend && (work || isClearRequest(said))) {
       const safeText = shell.redact(said).text;
       const requestKey = followUpRequestKey(safeText);
       const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&
@@ -525,7 +525,7 @@ class AgentSession {
       if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });
       return true;
     }
-    this.steerQueue.push({ text, images, taskId, followUpId, unsure });
+    this.steerQueue.push({ text, images, taskId, followUpId, unsure, amend });
     this.emit('steer-queued', { text, taskId, quiet, followUpId });
     return true;
   }
@@ -549,6 +549,7 @@ class AgentSession {
     }
     const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` },
       ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : []),
+      ...(it.amend ? [{ type: 'text', text: '[DROPs] The preceding steering amends the current deliverable. Update the relevant existing plan item or its remaining steps and preserve compatible requirements. Replace any superseded instructions.' }] : []),
       ...(it.unsure ? [{ type: 'text', text: UNSURE_NOTE }] : [])]);
     const unsure = items.filter((it) => it.unsure).map((it) => shell.redact(it.text).text.slice(0, 200));
     if (unsure.length && this._activeRunState) (this._activeRunState.unsureMessages ||= []).push(...unsure);
@@ -1007,10 +1008,76 @@ class AgentSession {
     }
   }
 
+  removeLastPlanItems(count) {
+    const current = this.data.todos || [];
+    if (!Number.isSafeInteger(count) || count < 1 || count > current.length) {
+      return 'Cannot remove ' + count + ' items. The plan has ' + current.length + '.';
+    }
+    const removed = current.slice(-count);
+    const ids = new Set(removed.map((task) => task.id).filter(Boolean));
+    const plan = this.data.plan;
+    const savedTasks = plan?.tasks || [];
+    const removedSaved = savedTasks.filter((task) => ids.has(task.id));
+    if (removedSaved.some((task) => task.status === 'in_progress')) {
+      return 'A selected execution step is running. Wait for it to stop before removing it from the plan.';
+    }
+    if (removedSaved.length) {
+      const remaining = savedTasks.filter((task) => !ids.has(task.id));
+      const dependent = remaining.find((task) => task.dependsOn?.some((id) => ids.has(id)));
+      if (dependent) return 'Cannot remove that prerequisite while the plan still includes: ' + dependent.content;
+      // The executor holds a reference to this array during a run.
+      savedTasks.splice(0, savedTasks.length, ...remaining);
+      plan.steps = remaining.map((task) => task.content);
+      if (Array.isArray(plan.rawSteps)) {
+        const removedText = new Set(removedSaved.map((task) => task.content));
+        plan.rawSteps = plan.rawSteps.filter((step) => typeof step === 'string'
+          ? !removedText.has(step.trim())
+          : !ids.has(step?.id) && !removedText.has(String(step?.content ?? step?.text ?? step?.step ?? '').trim()));
+      }
+      plan.updated = Date.now();
+      this.data.planCompleted = remaining.length > 0 && remaining.every((task) => task.status === 'completed');
+      this.writePlanMarkdown(plan);
+    }
+    const run = this._activeRunState;
+    if (run) {
+      for (const id of ids) {
+        (run.removedTodoIds ||= new Set()).add(id);
+        run.followUpIds?.delete(id);
+      }
+    }
+    for (const item of this.steerQueue) {
+      if (!ids.has(item.followUpId)) continue;
+      item.followUpId = null;
+      item.text = '[Plan update] The user withdrew this earlier request: ' + item.text;
+    }
+    this.data.removedPlanItems = removed.map(({ id, content }) => ({ id, content }));
+    this.updateTodos(current.slice(0, -count), undefined, ids);
+    if (removedSaved.length) this.emit('plan-updated', { plan });
+    if (run?.plan) {
+      for (const task of removed) {
+        const key = task.id ? 'id:' + task.id : 'c:' + task.content.trim().toLowerCase();
+        run.plan.steps.delete(key);
+      }
+    }
+    if (this.busy) {
+      this.autoCompaction?.abort();
+      const text = 'The user removed these plan steps. Continue with the remaining plan. Removed steps:\n' +
+        removed.map((task) => '- ' + task.content).join('\n');
+      this.steerQueue.push({ text, images: [], taskId: null, amend: true });
+    }
+    return 'Removed ' + count + ' item(s) from the plan.';
+  }
+
   /** @param {string[] | null} [readyIds] Validated ready IDs from todo_write, or null for a plain list. */
-  updateTodos(todos, readyIds) {
+  updateTodos(todos, readyIds, removedIds = this._activeRunState?.removedTodoIds) {
     this.data.todosUpdatedAt = Date.now();
-    const updated = keepUserFollowUps(this.data.todos, todos);
+    const keep = (task) => !removedIds?.has(task.id);
+    const plan = this.data.plan;
+    const runnable = plan?.structuredDag || (this.data.specApproved && this.data.specApprovedHash === planHash(plan));
+    const execution = (runnable ? plan?.tasks || [] : []).filter(keep);
+    const executionIds = new Set(execution.map((task) => task.id));
+    const checklist = todos.filter((task) => keep(task) && !executionIds.has(task.id));
+    const updated = keepUserFollowUps((this.data.todos || []).filter(keep), [...execution, ...checklist]);
     // Plan follow-up: which steps the model wrote, ticked, or removed in this run.
     require('./harness-discipline').notePlan(this._activeRunState, this.data.todos, updated);
     let assigned;
@@ -1025,7 +1092,7 @@ class AgentSession {
       }
     }
     this.data.todos = updated;
-    this.emit('todos', { todos: this.data.todos });
+    this.emit('todos', { todos: this.data.todos, removedPlanItems: this.data.removedPlanItems });
     this.save(true);
     return assigned;
   }
@@ -2311,7 +2378,10 @@ class AgentSession {
     try {
       loadMcpSchema(run, u.name);
       const res = await this.withFileLocks(isReadOnlyMcp ? [] : ['*'], ctx.signal,
-        () => this.deps.mcp.call(u.name, u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal) }));
+        () => {
+          this.emit('mcp-call-start', { id: u.id, name: hit.tool.name });
+          return this.deps.mcp.call(u.name, u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal) });
+        });
       if (isDestructive) {
         require('./connector-policy').recordConnectorAudit({
           tier: 1,
