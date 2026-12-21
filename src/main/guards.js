@@ -95,6 +95,7 @@ class LoopGuard {
     this.shellFailsSinceEdit = false;
     this.lastShellErrSig = '';
     this.sameErrStreak = 0;
+    this.sigCountsSinceEdit = new Map();
     this.metrics = {
       toolErrors: 0,
       recoveredErrors: 0,
@@ -163,6 +164,16 @@ class LoopGuard {
       this.lastStopReason = reason;
       return reason;
     }
+    if (!EDIT_CALLS.has(name) && name !== 'delete_file') {
+      const sinceEdit = this.sigCountsSinceEdit.get(sig) || 0;
+      if (sinceEdit >= this.limit + 1) {
+        this.metrics.loopBlocks++;
+        if (sinceEdit >= this.limit + 3) {
+          this.lastStopReason = `Stopped after repeating \`${name}\` ${sinceEdit} times since your last edit without making any new changes.`;
+        }
+        return `Loop guard: you already ran this exact \`${name}\` call ${sinceEdit} times since your last edit without making changes. Stop repeating checks — make the next needed edit or give your final answer now.`;
+      }
+    }
     return null;
   }
   record(name, input, ok, output = '') {
@@ -187,6 +198,11 @@ class LoopGuard {
         if (seq.length > 8) seq.shift();
         this.recentEditSigs.set(key, seq);
         this.shellFailsSinceEdit = false;
+        this.sigCountsSinceEdit.clear();
+      } else if (name === 'delete_file') {
+        this.sigCountsSinceEdit.clear();
+      } else {
+        this.sigCountsSinceEdit.set(sig, (this.sigCountsSinceEdit.get(sig) || 0) + 1);
       }
       if (key.startsWith('shell:')) {
         this.totalShellFails.delete(key);

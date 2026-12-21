@@ -71,3 +71,17 @@ test('a helper agent at its step limit is told to write its report, and what it 
   assert.equal(stubborn.error, false);
   assert.match(stubborn.text, /step limit[\s\S]*Looked at a\.txt/);
 });
+
+test('browser and start_process before any edit count toward endlessReadingNote', () => {
+  const browseSteps = [
+    [{ name: 'read_file' }],
+    [{ name: 'read_file' }],
+    [{ name: 'start_process' }],
+    [{ name: 'browser' }],
+    [{ name: 'browser' }],
+  ];
+  assert.deepEqual(notes({ todos }, browseSteps, 40), [5], 'inspecting via server+browser without editing should remind');
+  const afterEditRun = { edited: true };
+  const postEdit = browseSteps.map((u, i) => (endlessReadingNote({ todos }, afterEditRun, u, 1e6 + i * 40_000) ? i + 1 : 0)).filter(Boolean);
+  assert.deepEqual(postEdit, [], 'browser verification after an edit is normal');
+});

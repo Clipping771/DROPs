@@ -1331,3 +1331,20 @@ test('MCP self-check: full auto never calls an untrusted server to look', async 
   assert.deepEqual(findings, []);
   assert.deepEqual(mcp.calls, []);
 });
+
+test('LoopGuard detects interleaved read/shell no-edit cycles and resets after an edit', () => {
+  const g = new LoopGuard(3);
+  const runCycle = () => {
+    assert.equal(g.check('read_file', { path: 'a.js' }), null);
+    g.record('read_file', { path: 'a.js' }, true, 'ok');
+    assert.equal(g.check('shell', { command: 'node --test' }), null);
+    g.record('shell', { command: 'node --test' }, true, 'pass');
+  };
+  for (let i = 0; i < 4; i++) runCycle();
+  const blockMsg = g.check('shell', { command: 'node --test' });
+  assert.match(String(blockMsg), /Loop guard:.*since your last edit/i);
+  // Making a real edit resets the no-edit cycle counter
+  assert.equal(g.check('edit_file', { path: 'a.js', old_string: '1', new_string: '2' }), null);
+  g.record('edit_file', { path: 'a.js', old_string: '1', new_string: '2' }, true, 'edited');
+  assert.equal(g.check('shell', { command: 'node --test' }), null);
+});
