@@ -307,3 +307,35 @@ test('custom provider without cp_ prefix routes to oai (not anthropic) and gener
     await new Promise((r) => server.close(r));
   }
 });
+
+test('a server the user runs is recognised by its address or by the way its models are named', () => {
+  const policy = (baseURL, name = 'qwen4', provider = 'cp_mine', history = undefined) => timeoutPolicy({ provider, model: `${provider}:${name}`, baseURL, history, system: '', messages: [] });
+  for (const [url, name] of [['https://some-words-here.ngrok-free.dev/v1'], ['https://x.trycloudflare.com/v1'], ['http://192.168.1.20:8000/v1'], ['http://100.101.2.3:11434/v1'], ['http://gpu-box:8000/v1'],
+    ['https://gpu.example.org/v1', 'qwen4:latest'], ['https://gpu.example.org/v1', 'llama3.1:8b-instruct-q4']]) {
+    const p = policy(url, name);
+    assert.equal(p.firstTokenTimeoutMs, 180_000, url);
+    assert.equal(p.streamStallMs, 120_000, url);
+    assert.equal(p.connectionTimeoutMs, 30_000, `${url}: one that cannot be reached is still noticed early`);
+  }
+  assert.equal(policy('https://a.ngrok.app/v1', 'qwen4', 'custom').firstTokenTimeoutMs, 180_000);
+  const local = policy('http://127.0.0.1:8000/v1');
+  assert.deepEqual([local.firstTokenTimeoutMs, local.connectionTimeoutMs], [120_000, undefined]);
+  for (const [url, name, provider] of [['https://api.example.com/v1', 'small:free'], ['https://api.example.com/v1', 'ft:gpt-x:team:run'], ['https://ngrok.example.com/v1'], ['https://notngrok.io.example.com/v1'],
+    ['https://172.32.0.1/v1'], ['', 'qwen4', 'custom'], ['https://api.groq.com/openai/v1', 'gemma:7b', 'groq']]) {
+    assert.equal(policy(url, name, provider).firstTokenTimeoutMs, 45_000, `${url} ${name}`);
+  }
+  assert.equal(policy('https://api.example.com/v1', 'x', 'cp_mine', { ttftMs: 40_000 }).firstTokenTimeoutMs, 60_000, 'one that was slow before gets more time');
+});
+
+test('a slow own server is waited for; another endpoint that never answers is not', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const ask = (baseURL) => request(async (_params, { signal }) => {
+    await wait(100_000, signal);
+    return (async function* () { yield { choices: [{ delta: { content: 'Done.' }, finish_reason: 'stop' }] }; })();
+  }, { model: 'cp_x:qwen4', settings: { customProviders: [{ id: 'cp_x', baseURL }] } });
+  const own = ask('https://some-words-here.ngrok-free.dev/v1');
+  const other = assert.rejects(ask('https://api.example.com/v1'), (error) => error.phase === 'first-token');
+  t.mock.timers.tick(100_000);
+  assert.equal((await own).content[0].text, 'Done.');
+  await other;
+});
