@@ -1167,6 +1167,49 @@ function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), s
       setTimeout(() => { copy.innerHTML = icon('copy', 'xs'); }, 1400);
     };
     footer.appendChild(copy);
+    const speak = h('button', 'btn ghost sm speak-btn');
+    speak.type = 'button'; speak.title = 'Read response aloud';
+    speak.setAttribute('aria-label', 'Read response aloud');
+    speak.innerHTML = icon('volume', 'xs');
+    speak.onclick = () => {
+      const synth = window.speechSynthesis;
+      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+        toast('Read aloud is not supported on this system.');
+        return;
+      }
+      if (speak.classList.contains('speaking')) {
+        synth.cancel();
+        speak.classList.remove('speaking');
+        speak.innerHTML = icon('volume', 'xs');
+        speak.setAttribute('aria-label', 'Read response aloud');
+        return;
+      }
+      synth.cancel();
+      document.querySelectorAll('.speak-btn.speaking').forEach((b) => {
+        b.classList.remove('speaking');
+        b.innerHTML = icon('volume', 'xs');
+        b.setAttribute('aria-label', 'Read response aloud');
+      });
+      const text = parts.join('\n\n').replace(/```[\s\S]*?```/g, ' code block ').replace(/`([^`]+)`/g, '$1').trim();
+      const utter = new SpeechSynthesisUtterance(text);
+      const isBangla = /[\u0980-\u09FF]/.test(text);
+      utter.lang = isBangla ? 'bn-BD' : (S.settings?.uiLanguage === 'bn' ? 'bn-BD' : 'en-US');
+      const voices = synth.getVoices?.() || [];
+      const match = voices.find((vo) => vo.lang?.toLowerCase().startsWith(isBangla ? 'bn' : 'en'));
+      if (match) utter.voice = match;
+      speak.classList.add('speaking');
+      speak.innerHTML = icon('square', 'xs');
+      speak.setAttribute('aria-label', 'Stop reading aloud');
+      const done = () => {
+        speak.classList.remove('speaking');
+        speak.innerHTML = icon('volume', 'xs');
+        speak.setAttribute('aria-label', 'Read response aloud');
+      };
+      utter.onend = done;
+      utter.onerror = done;
+      synth.speak(utter);
+    };
+    footer.appendChild(speak);
   }
   if (turnIndex >= 0) {
     const retry = h('button', 'btn ghost sm');
