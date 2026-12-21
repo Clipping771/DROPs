@@ -1950,6 +1950,8 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 .set-item .set-ctrl .input, .set-item .set-ctrl .select { width: 260px; }
 .set-item .set-ctrl .input.num { width: 140px; }
 .set-item.stack { flex-direction: column; align-items: stretch; gap: 10px; }
+/* Focus moves to the question for screen readers; the card already stands out. */
+.perm .q-t:focus { outline: none; }
 /* More buttons than fit beside the text: they go under it. */
 .set-item.wrap { flex-wrap: wrap; gap: 10px; }
 .set-item.wrap .set-label { flex-basis: 100%; }
@@ -6591,8 +6593,9 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   border-radius: 999px;
   cursor: pointer;
 }
+/* Not "Stop": the agent has its own Stop button, and this one only skips the typing. */
 .tw-stop-btn::after {
-  content: 'Stop';
+  content: 'Show all';
 }
 .tw-stop-btn:hover {
   color: var(--text);

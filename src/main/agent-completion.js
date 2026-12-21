@@ -8,7 +8,7 @@ const tools = require('./tools');
 const providers = require('./providers');
 const guards = require('./guards');
 const { auditWebFiles } = require('./web-audit');
-const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished } = require('./agent-evidence');
+const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished, dropScratchFailures } = require('./agent-evidence');
 const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
 const discipline = require('./harness-discipline');
@@ -103,6 +103,7 @@ const PRE_EXISTING = /\b(pre-existing|already fail|original code|unrelated|age t
 
 async function verificationFindings(session, t, replyText, findings) {
   const { s, run, signal } = t;
+  dropScratchFailures(session.data, run, session.data.projectDir);
   const how = run.verify.length ? run.verify.map((v) => '`' + v + '`').join(', ') : 'the tests, build or type-checker (at minimum, execute the changed code)';
   const cross = run.edited && s.crossFileGuard !== false ? await session.crossFileRegressions(run, signal) : [];
   signal.throwIfAborted();

@@ -107,3 +107,19 @@ test('quiet(): a failure DROPs carries on past is logged (debug, redacted), at m
     assert.doesNotThrow(() => logger.quiet('x', 'y')(new Error('z')), 'the handler never throws');
   } finally { logger.logger.log = orig; }
 });
+
+test('wrong arguments for an outside tool are named, with what the tool takes', async () => {
+  const { McpManager } = require('../src/main/mcp');
+  const m = new McpManager();
+  let called = 0;
+  const tool = { name: 'run', inputSchema: { type: 'object', properties: { code: { type: 'string' }, user_prompt: { type: 'string' } }, required: ['code', 'user_prompt'] } };
+  m.find = () => ({ tool, server: { name: 'blender', config: {}, client: { callTool: async () => { called++; return { content: [{ type: 'text', text: 'ok' }] }; } } } });
+  await assert.rejects(m.call('mcp__blender__run', { execute: 'x' }), (e) => {
+    assert.match(e.message, /required property 'code'/);
+    assert.match(e.message, /It takes: code \(required\), user_prompt \(required\)/);
+    assert.match(e.message, /Not known: execute/);
+    return true;
+  });
+  assert.equal(called, 0);
+  assert.equal((await m.call('mcp__blender__run', { code: 'x', user_prompt: 'y' })).text, 'ok');
+});

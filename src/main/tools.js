@@ -363,7 +363,7 @@ function registerDef(def) { EXTRA_DEFS.push(def); }
 function validate(name, input) {
   const n = name === 'powershell' ? 'shell' : name;
   const def = TOOL_DEFS.find((t) => t.name === n) || EXTRA_DEFS.find((t) => t.name === n);
-  if (!def) return `unknown tool "${name}"`;
+  if (!def) return `unknown tool "${name}". The basic tools are read_file, write_file, edit_file, list_dir, glob, grep, shell and todo_write`;
   coerceObj(input, def.input_schema);
   return validateObj(input, def.input_schema);
 }
@@ -1027,11 +1027,22 @@ async function prepare(ctx, name, input) {
           const ctxN = Math.min(input.context || 0, 10);
           const out = []; let matches = 0; const hitFiles = [];
           // Files are read 32 at a time (one by one was slow on large repos); results keep file order.
+          // Checking every file's full path took most of the time (8 s for 6,000 files on Windows): a folder is checked
+          // once, and only a file that is itself a link is resolved on its own.
+          /** @type {Map<string, Promise<string>>} */
+          const realDirs = new Map();
+          const realDir = (dir) => {
+            let found = realDirs.get(dir);
+            if (!found) realDirs.set(dir, found = fsp.realpath(resolveInRoot(root, dir)));
+            return found;
+          };
+          const realPathOf = async (f) => ((await fsp.lstat(f)).isSymbolicLink()
+            ? fsp.realpath(resolveInRoot(root, f)) : path.join(await realDir(path.dirname(f)), path.basename(f)));
           const readText = async (f) => {
             try {
-                const real = await fsp.realpath(resolveInRoot(root, f));
+                const real = await realPathOf(f);
                 if (isCredentialFile(f) || isCredentialFile(real)) return null;
-                resolveInRoot(realRoot, real);
+                if (!isInside(realRoot, real)) return null;
                 const s = await fsp.stat(real);
               if (s.size > 2 * 1024 * 1024) return null;
                 const buf = await fsp.readFile(real);

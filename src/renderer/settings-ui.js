@@ -376,7 +376,7 @@ window.SettingsUI = (() => {
     const val = (id, v) => { const el = $(id, m); el.value = v ?? ''; if (el.tagName === 'SELECT' && el.selectedIndex < 0) el.selectedIndex = 0; };
     val('#setEffort', s.effort); const profiles = $('#setMode', m);
     if (!['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode)) {
-      const saved = h('option', '', 'Previous setting');
+      const saved = h('option', '', s.mode === 'ask' ? 'Ask first' : 'Previous setting');
       saved.value = '';
       saved.hidden = true;
       profiles.prepend(saved);

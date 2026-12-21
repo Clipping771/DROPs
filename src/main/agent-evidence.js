@@ -275,6 +275,37 @@ function pruneStaleChecks(data, root) {
   return stale.length;
 }
 
+const COMMAND_FILE = /[\w./\\-]+\.[a-z][a-z0-9]{0,4}\b/gi;
+const TEST_FILE = /(?:^|\/)(?:tests?|spec|__tests__)\/|[._-](?:test|spec)\.[a-z]+$|(?:^|\/)test_[^/]*$/i;
+
+/**
+ * Drops a failed check that only ran a throwaway file this task made and has deleted: nothing can pass it again,
+ * so asking for a recheck cannot end. Another check must have passed after it, and a deleted test file still counts.
+ */
+function dropScratchFailures(data, run, root) {
+  const made = run.scratchFiles;
+  const checks = data.verificationChecks || [];
+  if (!made?.size) return 0;
+  const fs = require('fs');
+  const path = require('path');
+  const isGoneScratch = (file) => {
+    const key = file.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+    return made.has(key) && !TEST_FILE.test(key) && !fs.existsSync(path.resolve(root, file));
+  };
+  const dropped = checks.filter((check) => {
+    if (!check.failure) return false;
+    const files = String(check.display).match(COMMAND_FILE) || [];
+    return files.length > 0 && files.every(isGoneScratch)
+      && checks.some((other) => !other.failure && (other.checkedAt || 0) >= (check.checkedAt || 0)
+        && !(String(other.display).match(COMMAND_FILE) || []).some(isGoneScratch));
+  });
+  if (!dropped.length) return 0;
+  data.verificationChecks = checks.filter((check) => !dropped.includes(check));
+  data.unresolvedIssues = (data.unresolvedIssues || []).filter((issue) => !dropped.some((check) => issue.startsWith(`${check.display}: `)));
+  if (run.lastVerify === 'fail' && !data.verificationChecks.some((check) => check.failure && (check.checkedAt || 0) >= (run.startedAt || 0))) run.lastVerify = 'pass';
+  return dropped.length;
+}
+
 const MAX_PLAN_TASKS = 40;
 const TASK_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
 const MAX_PLAN_DEPTH = 6;
@@ -474,6 +505,7 @@ function buildExecutionLedger(data = {}) {
 }
 
 module.exports = { pruneStaleChecks,
+  dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,
   verifiedCount,

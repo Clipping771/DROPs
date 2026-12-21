@@ -764,3 +764,16 @@ test('a test run that printed results but never ended says what to look for', ()
   assert.equal(stillOpenNote('npm run test', 'compiling'), '');
   assert.equal(stillOpenNote('npm run dev', 'ok 1 - x'), '');
 });
+
+test('grep does not follow a linked folder out of the project, and still finds ordinary files', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-grep-'));
+  const root = path.join(base, 'proj'), out = path.join(base, 'outside');
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true }); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(root, 'src', 'a.js'), 'needle in\n');
+  fs.writeFileSync(path.join(root, '.env'), 'needle=secret\n');
+  fs.writeFileSync(path.join(out, 'b.js'), 'needle outside\n');
+  fs.symlinkSync(out, path.join(root, 'link'), 'junction');
+  const prep = await require('../src/main/tools').prepare({ root, signal: new AbortController().signal, readFiles: new Map() }, 'grep', { pattern: 'needle' });
+  assert.equal((await prep.run()).trim(), 'src/a.js:1: needle in');
+});

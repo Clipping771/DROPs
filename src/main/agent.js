@@ -946,7 +946,7 @@ class AgentSession {
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
     const hadWrapUp = !!this._turnWrapUp;
     this._turnWrapUp = false;
-    if (!stoppedByUser && !hadWrapUp && !endTurn?.error && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
+    if (!stoppedByUser && !hadWrapUp && !this.turnFailed && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
       const lastUser = [...(this.data.turns || [])].pop()?.text || '';
       const edited = Object.keys(this.data.changes || {}).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
       const isCleanup = /\b(delete|remove|wipe|clean\s*up|clear\s+all)\b/i.test(lastUser) && edited.length === 0;

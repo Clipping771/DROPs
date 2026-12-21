@@ -610,7 +610,7 @@ function paintResponse(v, el, text, final = false) {
         el.classList.remove('is-streaming');
         responsePaints.delete(el);
         revealTurnTail(v);
-        if (v.id === S.current) renderMissionBar(v);
+        if (v.id === S.current) { renderMissionBar(v); Panels.renderStatus(); }
         autoScroll(v);
       },
     });

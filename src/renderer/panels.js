@@ -2176,7 +2176,8 @@ const Panels = (() => {
                   : hasPendingTodos
                     ? `Incomplete (${todoDone}/${todos.length})`
                     : hasMsgs
-                      ? 'Done'
+                      // The run is over, but its answer may still be typing out.
+                      ? v.el?.querySelector('.md.is-streaming:not(.inline-reply .md)') ? 'Writing' : 'Done'
                       : 'Idle';
         const matchingLast = v.lastModelRequest && (!v.data?.model || v.lastModelRequest.model === v.data.model || v.data.model === 'auto' || v.data.model === 'fusion')
           ? v.lastModelRequest : null;

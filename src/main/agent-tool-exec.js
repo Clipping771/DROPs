@@ -319,7 +319,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
     const isNewFile = !isError && u.name === 'write_file' && !!prep.preview?.isNew;
     if (isNewFile) {
       if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, real: false };
-      for (const k of keys) run.createdFiles.add(fileKey(k));
+      for (const k of keys) { run.createdFiles.add(fileKey(k)); (run.scratchFiles ||= new Set()).add(fileKey(k)); }
     } else if (run.scratchSnap) run.scratchSnap.real = true;
     run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false; run.lookedInBrowser = false;
     if (keys.some((k) => !/\.(?:css|svg|md|txt)$/i.test(k))) run.pageUsed = false; // the page's behaviour may have changed
@@ -491,9 +491,6 @@ function toolResult(session, { u, meta, run }, prep, { res, text, isError, actio
 function runPreparedTool(session, call) {
   const { u, meta, ctx, fail } = call;
   return session.withFileLocks(session.editLockKeys(u.name, u.input), ctx.signal, async () => {
-    // Plan first: the first edit of a multi-part request waits for a todo_write plan.
-    const planFirst = discipline.planGate(session, call.run, u.name);
-    if (planFirst) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: u.input?.path || '' }); return fail(planFirst); }
     let prep;
     try { prep = await tools.prepare(ctx, u.name, u.input); } catch (e) {
       // A refused edit ("read it first", a bad old_string…) changed nothing: remembered so a later "done" is checked.
