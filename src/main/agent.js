@@ -1869,8 +1869,17 @@ class AgentSession {
     const failImg = (msg) => { meta.status = 'error'; meta.output = msg; this.emit('tool-end', { id: u.id, ok: false, output: msg }); return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg }; };
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return failImg('Read-only mode blocks writing generated images.');
     if (this.isSpecLocked()) return failImg('Spec-First workflow is active: get user approval for your plan first.');
-    const key = this.deps.getGeminiKey?.();
-    if (!key) return failImg('generate_image requires a Gemini API key in Settings → API keys & providers.');
+    const s = this.settings();
+    const want = String(u.input.provider || 'auto').toLowerCase();
+    const geminiKey = this.deps.getGeminiKey?.();
+    const openaiKey = this.deps.getProviderKey?.('openai');
+    const customBase = (s.customBaseUrl || s.customProviders?.find((p) => p?.baseUrl)?.baseUrl || (s.lmstudioEnabled ? s.lmstudioUrl : '')).trim();
+    const customKey = this.deps.getProviderKey?.('custom') || this.deps.getProviderKey?.(s.customProviders?.[0]?.id) || '';
+    const chosen = want === 'gemini' ? (geminiKey ? 'gemini' : null)
+      : want === 'openai' ? (openaiKey ? 'openai' : null)
+        : want === 'local' ? (customBase ? 'local' : null)
+          : (geminiKey ? 'gemini' : openaiKey ? 'openai' : customBase ? 'local' : null);
+    if (!chosen) return failImg('generate_image requires a Gemini API key, an OpenAI API key, or a custom/local OpenAI-compatible URL in Settings → API keys & providers.');
     try {
       const abs = tools.resolveInRoot(this.data.projectDir, rel);
       const normRel = path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
@@ -1887,23 +1896,47 @@ class AgentSession {
         meta.status = 'running';
         this.emit('tool-running', { id: u.id });
       }
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-        signal,
-        body: JSON.stringify({ instances: [{ prompt: String(u.input.prompt || '') }], parameters: { sampleCount: 1, ...(u.input.aspect_ratio ? { aspectRatio: u.input.aspect_ratio } : {}) } }),
-      });
-      if (!resp.ok) return failImg(`Image API error HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
-      const json = await resp.json();
-      const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
-      if (!b64) return failImg('Image API returned no image data.');
+      let imgBuf = null;
+      if (chosen === 'gemini') {
+        const url = 'https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict';
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': geminiKey },
+          signal,
+          body: JSON.stringify({ instances: [{ prompt: String(u.input.prompt || '') }], parameters: { sampleCount: 1, ...(u.input.aspect_ratio ? { aspectRatio: u.input.aspect_ratio } : {}) } }),
+        });
+        if (!resp.ok) return failImg(`Image API error HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+        const json = await resp.json();
+        const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
+        if (b64) imgBuf = Buffer.from(b64, 'base64');
+      } else {
+        const base = chosen === 'openai' ? 'https://api.openai.com/v1' : customBase.replace(/\/$/, '');
+        const key = chosen === 'openai' ? openaiKey : customKey;
+        const sizeMap = { '16:9': '1536x1024', '9:16': '1024x1536', '1:1': '1024x1024', '4:3': '1536x1024', '3:4': '1024x1536' };
+        const size = sizeMap[String(u.input.aspect_ratio || '')] || '1024x1024';
+        const headers = { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) };
+        const resp = await fetch(`${base}/images/generations`, {
+          method: 'POST',
+          headers,
+          signal,
+          body: JSON.stringify({ model: chosen === 'openai' ? 'gpt-image-1' : (s.imageModel || 'default'), prompt: String(u.input.prompt || ''), n: 1, size }),
+        });
+        if (!resp.ok) return failImg(`Image API error HTTP ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+        const json = await resp.json();
+        const item = json?.data?.[0];
+        if (item?.b64_json) imgBuf = Buffer.from(item.b64_json, 'base64');
+        else if (item?.url) {
+          const dl = await fetch(item.url, { signal });
+          if (dl.ok) imgBuf = Buffer.from(await dl.arrayBuffer());
+        }
+      }
+      if (!imgBuf) return failImg('Image API returned no image data.');
       if (ctx?.snapshot) await ctx.snapshot(abs);
       await fsp.mkdir(path.dirname(abs), { recursive: true });
-      await tools.atomicWrite(abs, Buffer.from(b64, 'base64'), this.data.projectDir);
+      await tools.atomicWrite(abs, imgBuf, this.data.projectDir);
       try { this.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
       if (ctx?.onChange) ctx.onChange(normRel, { added: 1, removed: 0, hunks: [], isNew: true });
-      const out = `Generated image saved to ${normRel}.`;
+      const out = `Generated image saved to ${normRel} (${chosen}).`;
       meta.status = 'done'; meta.output = out;
       this.emit('tool-end', { id: u.id, ok: true, output: out });
       return { type: 'tool_result', tool_use_id: u.id, content: out };

@@ -2,6 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('zlib');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
 
 const { readAnyFileData, decodeTextBuffer, describeBinaryBuffer } = require('../src/main/media');
 
@@ -91,4 +94,47 @@ test('decodeTextBuffer supports UTF-16LE/BE BOM and describeBinaryBuffer identif
   const desc = describeBinaryBuffer(sqlite, 'app.db');
   assert.ok(desc.includes('SQLite 3 database'));
   assert.ok(desc.includes('users_table'));
+});
+
+test('E6: generate_image supports OpenAI and local OpenAI-compatible providers', async () => {
+  const { AgentSession } = require('../src/main/agent');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-e6-img-'));
+  const realFetch = globalThis.fetch;
+  const requests = [];
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), headers: init?.headers || {}, body: init?.body ? JSON.parse(init.body) : null });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [{ b64_json: pngBytes.toString('base64') }] }),
+    };
+  };
+  const session = new AgentSession(
+    { id: 'e6', title: 'E6', mode: 'yolo', projectDir: tmpDir, messages: [], turns: [], usage: { input: 0, output: 0, cost: 0 } },
+    {
+      send: () => {},
+      save: () => {},
+      getSettings: () => ({ customBaseUrl: 'http://127.0.0.1:8188/v1' }),
+      getProviderKey: (id) => (id === 'openai' ? 'sk-openai-test' : ''),
+    },
+  );
+  try {
+    const r1 = await session.runGenerateImage({ id: 'u1', input: { prompt: 'blue drop', path: 'out/openai.png', provider: 'openai', aspect_ratio: '16:9' } }, {}, {});
+    assert.equal(r1.is_error, undefined);
+    assert.match(r1.content, /openai/);
+    assert.equal(requests[0].url, 'https://api.openai.com/v1/images/generations');
+    assert.equal(requests[0].body.size, '1536x1024');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'out/openai.png')), true);
+
+    const r2 = await session.runGenerateImage({ id: 'u2', input: { prompt: 'local logo', path: 'out/local.png', provider: 'local' } }, {}, {});
+    assert.equal(r2.is_error, undefined);
+    assert.match(r2.content, /local/);
+    assert.equal(requests[1].url, 'http://127.0.0.1:8188/v1/images/generations');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'out/local.png')), true);
+  } finally {
+    globalThis.fetch = realFetch;
+    session.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
