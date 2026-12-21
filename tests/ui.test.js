@@ -4138,7 +4138,7 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     const updatedLabel = document.querySelector('#setKbdList .kbd-edit[data-sc="toggleTheme"]')?.textContent || '';
     document.querySelector('#saveSettings').click();
-    await new Promise((r) => setTimeout(r, 150));
+    for (let i = 0; i < 30 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
     const saved = S.settings?.shortcuts?.toggleTheme || '';
     const themeBefore = S.theme;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
@@ -4194,4 +4194,40 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
   assert.equal(res.bnNav, 'সাধারণ');
   assert.equal(res.bnSave, 'পরিবর্তন সংরক্ষণ করুন');
   assert.equal(res.enMenu, 'Settings');
+});
+
+test('read aloud: speaker button speaks Bangla or English answers and toggles stop', async () => {
+  const res = await win.evaluate(() => {
+    const v = currentView();
+    const spoken = [];
+    let cancelled = 0;
+    const origSynth = window.speechSynthesis;
+    const origUtt = window.SpeechSynthesisUtterance;
+    window.SpeechSynthesisUtterance = function FakeUtt(txt) { this.text = txt; this.lang = ''; };
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => [{ lang: 'bn-BD' }, { lang: 'en-US' }],
+        speak: (u) => spoken.push({ text: u.text, lang: u.lang }),
+        cancel: () => { cancelled++; },
+      },
+    });
+    const footerBn = responseFooter(v, -1, ['কাজটি সম্পন্ন হয়েছে।']);
+    const btnBn = footerBn.querySelector('.speak-btn');
+    btnBn.click();
+    const speakingAfterFirst = btnBn.classList.contains('speaking');
+    btnBn.click();
+    const speakingAfterStop = btnBn.classList.contains('speaking');
+    const footerEn = responseFooter(v, -1, ['All tests passed.']);
+    footerEn.querySelector('.speak-btn').click();
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: origSynth });
+    window.SpeechSynthesisUtterance = origUtt;
+    return { spoken, cancelled, speakingAfterFirst, speakingAfterStop };
+  });
+  assert.equal(res.speakingAfterFirst, true);
+  assert.equal(res.speakingAfterStop, false);
+  assert.equal(res.spoken.length, 2);
+  assert.deepEqual(res.spoken[0], { text: 'কাজটি সম্পন্ন হয়েছে।', lang: 'bn-BD' });
+  assert.deepEqual(res.spoken[1], { text: 'All tests passed.', lang: 'en-US' });
+  assert.ok(res.cancelled >= 2);
 });
