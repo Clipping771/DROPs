@@ -1,8 +1,13 @@
 // Real debugger (D3): breakpoints, stepping, and local variable inspection for Node.js (V8 Inspector CDP) and Python (pdb).
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const tools = require('./tools');
+
+function realPathOrSelf(p) {
+  try { return fs.realpathSync(p); } catch { return p; }
+}
 
 const sessions = new Map();
 let nextSessionId = 1;
@@ -53,11 +58,12 @@ async function readNodeLocals(cdp, frame) {
   return locals;
 }
 
-async function startNodeDebug({ projectDir, file, args = [] }) {
-  const abs = tools.resolveInRoot(projectDir, file);
+async function startNodeDebug({ projectDir = '', file = '', args = [] }) {
+  const realDir = realPathOrSelf(projectDir);
+  const abs = realPathOrSelf(tools.resolveInRoot(realDir, file));
   const id = `dbg-${nextSessionId++}`;
   const child = spawn(process.execPath, ['--inspect-brk=0', abs, ...args], {
-    cwd: projectDir,
+    cwd: realDir,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -105,7 +111,7 @@ async function startNodeDebug({ projectDir, file, args = [] }) {
   const sess = {
     id,
     runtime: 'node',
-    projectDir,
+    projectDir: realDir,
     file: abs,
     child,
     cdp,
@@ -125,11 +131,12 @@ async function startNodeDebug({ projectDir, file, args = [] }) {
   return { id, runtime: 'node', file: abs, status: lastPaused ? 'paused' : 'running' };
 }
 
-async function startPythonDebug({ projectDir, file, args = [], pythonBin = 'python' }) {
-  const abs = tools.resolveInRoot(projectDir, file);
+async function startPythonDebug({ projectDir = '', file = '', args = [], pythonBin = 'python' }) {
+  const realDir = realPathOrSelf(projectDir);
+  const abs = realPathOrSelf(tools.resolveInRoot(realDir, file));
   const id = `dbg-${nextSessionId++}`;
   const child = spawn(pythonBin, ['-u', '-m', 'pdb', abs, ...args], {
-    cwd: projectDir,
+    cwd: realDir,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -163,7 +170,7 @@ async function startPythonDebug({ projectDir, file, args = [], pythonBin = 'pyth
   });
   outBuf = '';
 
-  const sess = { id, runtime: 'python', projectDir, file: abs, child, sendPdb, breakpoints: new Map() };
+  const sess = { id, runtime: 'python', projectDir: realDir, file: abs, child, sendPdb, breakpoints: new Map() };
   sessions.set(id, sess);
   child.once('exit', () => sessions.delete(id));
   return { id, runtime: 'python', file: abs, status: 'paused' };
@@ -179,7 +186,7 @@ async function startDebugSession({ projectDir = '', runtime = 'node', file = '',
 async function setBreakpoint(sessionId, { file, line }) {
   const sess = sessions.get(sessionId);
   if (!sess) throw new Error(`Unknown debug session: ${sessionId}`);
-  const abs = tools.resolveInRoot(sess.projectDir, file || sess.file);
+  const abs = realPathOrSelf(tools.resolveInRoot(sess.projectDir, file || sess.file));
   const ln = Math.max(1, Number(line) || 1);
   if (sess.runtime === 'node') {
     const url = pathToFileURL(abs).href;
@@ -187,7 +194,8 @@ async function setBreakpoint(sessionId, { file, line }) {
     sess.breakpoints.set(`${abs}:${ln}`, res.breakpointId);
     return { ok: true, breakpointId: res.breakpointId, file: abs, line: ln };
   }
-  const out = await sess.sendPdb(`b ${abs}:${ln}`);
+  const relFile = path.relative(sess.projectDir, abs).replace(/\\/g, '/');
+  const out = await sess.sendPdb(`b ${relFile}:${ln}`);
   return { ok: !/Error|Invalid/i.test(out), output: out.trim(), file: abs, line: ln };
 }
 
