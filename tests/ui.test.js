@@ -4274,3 +4274,55 @@ test('titlebar is draggable and narrow 640px chat+stage layout stays responsive 
   assert.equal(metrics.overflowX, false, `scrollWidth ${metrics.scrollW} <= innerWidth ${metrics.innerW}`);
   assert.ok(metrics.chatH > metrics.stageH, `chat height ${metrics.chatH} > stage height ${metrics.stageH}`);
 });
+
+test('all drawers, Settings modal, Home screen, and wide tables/diffs stay responsive at 640px', async () => {
+  await resizeWindow(640, 700);
+  const res = await win.evaluate(() => {
+    document.body.classList.add('is-home');
+    const homeOverflow = document.documentElement.scrollWidth > window.innerWidth;
+
+    document.body.classList.remove('is-home');
+    document.body.classList.add('menu-open');
+    const sideRect = document.querySelector('#sidebar')?.getBoundingClientRect();
+    const sideOverflow = document.documentElement.scrollWidth > window.innerWidth;
+    document.body.classList.remove('menu-open');
+
+    document.body.classList.add('details-open');
+    const inspRect = document.querySelector('#inspector')?.getBoundingClientRect();
+    const inspOverflow = document.documentElement.scrollWidth > window.innerWidth;
+    document.body.classList.remove('details-open');
+
+    Panels.openSettings();
+    const navRect = document.querySelector('.settings-page .set-nav')?.getBoundingClientRect();
+    const setOverflow = document.documentElement.scrollWidth > window.innerWidth;
+    document.querySelector('#closeSettingsTop')?.click();
+
+    const host = currentView()?.thread || document.querySelector('#threads') || document.body;
+    const tbl = document.createElement('div');
+    tbl.className = 'md';
+    tbl.innerHTML = '<table><tr><th>Col1</th><th>Col2</th><th>Col3</th><th>Col4</th><th>Col5</th></tr><tr><td>aaaaaaaaaaaaaaaaaaaaaa</td><td>bbbbbbbbbbbbbbbbbbbbbb</td><td>cccccccccccccccccccccc</td><td>dddddddddddddddddddddd</td><td>eeeeeeeeeeeeeeeeeeeeee</td></tr></table>';
+    host.appendChild(tbl);
+    const tblOverflow = document.documentElement.scrollWidth > window.innerWidth;
+    tbl.remove();
+
+    return {
+      homeOverflow,
+      sideOverflow,
+      sideW: sideRect?.width || 0,
+      inspOverflow,
+      inspW: inspRect?.width || 0,
+      navH: navRect?.height || 0,
+      setOverflow,
+      tblOverflow,
+    };
+  });
+  await resizeWindow(1440, 900);
+  assert.equal(res.homeOverflow, false);
+  assert.equal(res.sideOverflow, false);
+  assert.ok(res.sideW > 200 && res.sideW <= 640);
+  assert.equal(res.inspOverflow, false);
+  assert.ok(res.inspW > 200 && res.inspW <= 640);
+  assert.ok(res.navH > 20, 'Settings nav tabs remain accessible on narrow screens');
+  assert.equal(res.setOverflow, false);
+  assert.equal(res.tblOverflow, false);
+});

@@ -1969,8 +1969,25 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 .set-hidden { display: none !important; }
 @media (max-width: 900px) {
   .settings-page { grid-template-columns: 1fr; }
-  .set-nav { display: none; }
-  .set-scroll { padding: 20px; }
+  .settings-page .set-window {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-page .set-nav {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 10px 48px 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .settings-page .set-nav h1,
+  .settings-page .set-nav #setSearch,
+  .settings-page .set-nav .ver { display: none; }
+  .settings-page .set-nav .nav { flex: 0 0 auto; white-space: nowrap; }
+  .set-scroll { padding: 16px; }
   .set-item { flex-wrap: wrap; }
   .set-item .set-ctrl .input, .set-item .set-ctrl .select { width: 100%; }
 }
@@ -7376,9 +7393,25 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   .plan-card,
   .step-group,
   .term-card,
-  .md pre {
+  .diff-card,
+  .map-workspace,
+  .md pre,
+  .md table {
     max-width: 100%;
     min-width: 0;
+  }
+  .md table,
+  .diff-lines {
+    display: block;
+    overflow-x: auto;
+  }
+  body.menu-open .sidebar,
+  body.details-open .inspector {
+    left: 8px;
+    right: 8px;
+    width: auto !important;
+    min-width: 0;
+    max-width: calc(100vw - 16px);
   }
 }
 
