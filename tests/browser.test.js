@@ -1535,6 +1535,7 @@ test('browser: download enforces host approval, page vs file, streaming size lim
   fs.writeFileSync(path.join(proj, 'app.js'), 'console.log("orig");');
   let outsideHits = 0;
   let endlessDestroyed = false;
+  let fastSentMb = 0;
 
   const srv = http.createServer((req, res) => {
     if (req.url === '/page') {
@@ -1559,6 +1560,17 @@ test('browser: download enforces host approval, page vs file, streaming size lim
         res.write(chunk);
       }, 25);
       res.on('close', () => { endlessDestroyed = true; clearInterval(iv); });
+      return;
+    }
+    if (req.url === '/endless-fast') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="fast.bin"' });
+      const chunk = Buffer.alloc(1024 * 1024, 67);
+      const iv = setInterval(() => {
+        if (res.destroyed) { clearInterval(iv); return; }
+        fastSentMb++;
+        res.write(chunk);
+      }, 5);
+      res.on('close', () => { clearInterval(iv); });
       return;
     }
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -1647,6 +1659,20 @@ test('browser: download enforces host approval, page vs file, streaming size lim
     assert.equal(endlessRes.results[0].is_error, true);
     assert.match(String(endlessRes.results[0].content), /25 MB/i);
     assert.equal(endlessDestroyed, true, 'endless download stream must be aborted');
+
+    // Truly endless URL stream (no 40MB cap) must abort quickly well below 100 MB, not wait for 30s timeout
+    const t0 = Date.now();
+    const fastRes = await runWithSession({
+      mode: 'yolo',
+      input: { action: 'download', url: baseUrl + '/endless-fast' },
+      onPerm: () => {},
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(fastRes.results[0].is_error, true);
+    assert.match(String(fastRes.results[0].content), /25 MB/i);
+    assert.ok(fastSentMb < 80, `server sent ${fastSentMb} MB before abort`);
+    assert.ok(elapsed < 10_000, `aborted in ${elapsed} ms`);
+    assert.equal(fs.existsSync(path.join(proj, 'fast.bin')), false, 'partial file must not remain in project');
 
     // Bug 4: overwriting app.js shows "Replaces app.js", records in changes, supports rewind, and stops if destination changes while waiting
     const ovRes = await runWithSession({
