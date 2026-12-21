@@ -17,6 +17,7 @@ const ctxEngine = require('./context');
 const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
+const { noteLater } = require('./user-goal');
 const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
@@ -497,6 +498,7 @@ class AgentSession {
           this.emit('permission-expired', { reqId, toolId: reqId.replace(/:(perm|ask)$/, '') });
         }
       }
+      noteLater(this.data, said);
       this.emit('steer-queued', { text, taskId, quiet });
       this.emit('steer-delivered', { count: 1, taskIds: [taskId] });
       if (images?.length) this.steerQueue.push({ text: '(images attached to the message above)', images, taskId: null });

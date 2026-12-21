@@ -123,3 +123,51 @@ test('a file another program holds for a second is still written, and a lasting 
   assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'new');
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
 });
+
+/** A run in which the user types `said` while it works. Returns what the reviewer read and the session. */
+async function steered(t, said, task = 'Add a function slugify(text) to text.js') {
+  const orig = providers.callModel;
+  const dir = temp(t, { 'text.js': '' });
+  let step = 0, review = '';
+  const data = { id: `steered-${Math.random()}`, title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ completionAudit: true, crossModelGate: false, designReview: false, evidenceCheck: false, pagePictures: false, planFirst: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+  t.after(() => { providers.callModel = orig; agent.dispose(); });
+  const call = (name, input) => ({ content: [{ type: 'tool_use', id: `s${step}`, name, input }], model: 'fake', stop_reason: 'tool_use', usage: {} });
+  providers.callModel = async ({ system, messages }) => {
+    if (String(system).includes('strict, fair reviewer')) {
+      review ||= messages[0].content[0].text;
+      return { content: [{ type: 'text', text: '{"done": true, "remaining": []}' }], model: 'fake', usage: {} };
+    }
+    step++;
+    if (step === 1) { for (const s of said) agent.steer(s); return call('read_file', { path: 'text.js' }); }
+    if (step === 2) return call('write_file', { path: 'text.js', content: 'module.exports = {};\n' });
+    if (step <= 7) return call('shell', { command: `node -e "require('./text.js');console.log(${step})"`, description: 'run it' });
+    return { content: [{ type: 'text', text: 'Done.' }], model: 'fake', stop_reason: 'end_turn', usage: {} };
+  };
+  await agent.send(task, { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  return { review, data, agent };
+}
+
+test('the reviewer reads what the user said while the agent worked, in order, and that it replaces the task', async (t) => {
+  const { review, data } = await steered(t, ['na, function er naam makeSlug hobe', 'also keep Bangla letters', 'ok', 'forget the Bangla letters']);
+  assert.match(review, /# Task given to the coding agent\nAdd a function slugify/);
+  assert.match(review, /1\. na, function er naam makeSlug hobe\n2\. also keep Bangla letters\n3\. forget the Bangla letters\nA later message replaces/);
+  const { executionLedgerSections } = require('../src/main/agent-evidence');
+  assert.match(executionLedgerSections(data)['latest user goal'], /makeSlug.*forget the Bangla/s, 'a summary of the chat keeps it too');
+});
+
+test('a very long task does not push the correction out of the review, and the next request starts clean', async (t) => {
+  const { review, data, agent } = await steered(t, ['na, naam makeSlug hobe'], `Add slugify. ${'Long details. '.repeat(4000)}`);
+  assert.match(review, /1\. na, naam makeSlug hobe/);
+  assert.match(review, /Reply with JSON only/);
+  await agent.send('now write a short readme', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  assert.equal(data.lastUserGoal.later, undefined);
+});
+
+test('a short prompt keeps the correction when the goal has to be cut', () => {
+  const { goalText } = require('../src/main/user-goal');
+  const text = goalText({ lastUserGoal: { text: 'x'.repeat(500), later: ['make it blue'] } }, 300);
+  assert.ok(text.length <= 300 && text.endsWith('make it blue)'), text);
+  assert.equal(goalText({ lastUserGoal: { text: 'build a shop' } }, 300), 'build a shop');
+  assert.equal(goalText({}), '');
+});

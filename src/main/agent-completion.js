@@ -13,6 +13,7 @@ const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards'
 const { isPlanMode, isReviewMode } = require('./agent-modes');
 const discipline = require('./harness-discipline');
 const logger = require('./logger');
+const { laterMessages, laterSection, goalText } = require('./user-goal');
 
 /**
  * Completion audit: an independent model call judges whether the whole task is finished, given the
@@ -23,8 +24,9 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
   session.auditError = '';
   try {
     const root = session.data.projectDir;
+    const later = laterSection(session.data);
     const docs = [];
-    for (const m of String(task).matchAll(/\b([\w./-]+\.(?:md|txt))\b/g)) {
+    for (const m of `${task}\n${later}`.matchAll(/\b([\w./-]+\.(?:md|txt))\b/g)) {
       try {
         const docAbs = tools.resolveInRoot(root, m[1]);
         docs.push(`## ${m[1]}\n${fs.readFileSync(docAbs, 'utf8').slice(0, 14000)}`);
@@ -47,7 +49,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     walk(root, 0);
     const MAX_GATE_TOKENS = 8000;
     const estTokens = (s) => Math.ceil(String(s || '').length / 4);
-    const instr = 'Is the WHOLE task finished? Judge strictly from the task and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).';
+    const instr = 'Is the WHOLE task finished? Judge strictly from the task (with what the user said later) and documents versus the files that exist: a requirement with no page/module for it, a page of only a few lines, or work the final answer defers ("next", "will", "remaining") means NOT done. A plan marked completed is not evidence. Reply with JSON only: {"done": true|false, "remaining": ["short concrete item", ...]} (at most 8 items, empty when done).';
     let taskPart = String(task || '').slice(0, 12000);
     let docsPart = docs.join('\n\n').slice(0, 16000);
     let filesPart = (files.join('\n') || '(none)').slice(0, 12000);
@@ -55,6 +57,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     let ansPart = String(finalAnswer || '').slice(0, 10000);
     const buildPrompt = () => [
       `# Task given to the coding agent\n${taskPart}`,
+      later,
       docsPart ? `# Documents the task refers to\n${docsPart}` : '',
       `# Source files in the project now (line counts)\n${filesPart}`,
       planPart ? `# The agent's plan\n${planPart}` : '',
@@ -249,7 +252,7 @@ async function selfCheckFindings(session, t, findings, images) {
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) run.uiIssue = look.issue;
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
-  findings.push(discipline.selfCheckMessage(look, session.data.lastUserGoal?.text, withImage));
+  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage));
   if (withImage) images.push(...look.images);
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.
@@ -281,7 +284,7 @@ async function designReviewFindings(session, t, look, findings) {
     try {
       const res = await session.requestModel('Design review', {
         model, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
-        messages: [{ role: 'user', content: [...reviewImages, { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text, Boolean(refImg)) }] }],
+        messages: [{ role: 'user', content: [...reviewImages, { type: 'text', text: discipline.designReviewPrompt(goalText(session.data, 400), Boolean(refImg)) }] }],
         tools: [], effort: 'low', signal: signal ? AbortSignal.any([signal, limit]) : limit, retryDelays: [],
         emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
       });
@@ -352,7 +355,7 @@ async function mcpLookFindings(session, t, findings, images) {
         logger.quiet('agent', 'mcp-look-list')(e);
       }
     }
-    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, session.data.lastUserGoal?.text));
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)));
     images.push(...shots);
     session.emit('notice', { internal: true, message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;
@@ -690,7 +693,7 @@ function lastCheck(session, t) {
   // However the tests were run (the shell or verify_build): a build or a type check alone proves no behaviour.
   const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
   if (!tested) return null;
-  const request = [t.text, ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
+  const request = [t.text, ...laterMessages(session.data), ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
   const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   if (!COVERING_RULE.test(request) || !changedCode.length) return null;
   const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));

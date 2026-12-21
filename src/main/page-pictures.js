@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const guards = require('./guards');
+const { laterMessages } = require('./user-goal');
 
 const TIME_LIMIT_MS = 15_000;
 const TEXT_FILE = /\.(?:html?|css|m?js|json|svg|txt|md)$/i;
@@ -83,7 +84,7 @@ async function appPictures(session, t, browser, settleMs) {
 async function picturesFor(session, t, { browser = require('./browser'), settleMs = 1200 } = {}) {
   const { run, s } = t;
   if (s.pagePictures === false || s.uiCheck === false || s.hostedReview || session.data.bitGuardrails) return [];
-  if (declinesPictures(t.text) || !browser.available()) return [];
+  if ([t.text, ...laterMessages(session.data)].some(declinesPictures) || !browser.available()) return [];
   const isStatic = !!session.isStaticSite?.();
   const edited = [...run.editedFiles].map((f) => String(f).replace(/\\/g, '/'))
     .filter((f) => guards.isUiFile(f) || (isStatic && /\.m?js$/i.test(f)));

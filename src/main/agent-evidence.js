@@ -428,8 +428,9 @@ function keepUserFollowUps(previous, todos) {
 function executionLedgerSections(data = {}) {
   const sections = {};
   const add = (name, text) => { sections[name] = text; };
-  if (data.lastUserGoal?.text) {
-    add('latest user goal', `Latest user request (takes priority over older plan items): ${data.lastUserGoal.text}`);
+  const goal = require('./user-goal').goalText(data);
+  if (goal) {
+    add('latest user goal', `Latest user request (takes priority over older plan items): ${goal}`);
   }
   if (data.todos?.length && data.todos.some((t) => t.status !== 'completed')) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
