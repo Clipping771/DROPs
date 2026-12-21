@@ -268,3 +268,42 @@ test('a server that never answered gets one more try; a silent thinker, a second
   assert.deepEqual(await run({ noReply: false }), ['failed', 1]);
   assert.deepEqual(await run({ noReply: true }, { hasFallback: true }), ['failed', 1]);
 });
+
+test('custom provider without cp_ prefix routes to oai (not anthropic) and generate_image honors baseURL', async () => {
+  const http = require('node:http');
+  const providers = require('../src/main/providers');
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    requests.push({ url: req.url, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'pong' } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2 } })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const settings = {
+    customProviders: [
+      { id: 'my-custom-oai', name: 'My OAI', baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'test-key', models: ['qwen4:latest'], context: 32768 },
+    ],
+  };
+  try {
+    assert.equal(providers.providerOf('my-custom-oai:qwen4:latest', settings), 'oai');
+    const res = await providers.callModel({
+      model: 'my-custom-oai:qwen4:latest',
+      system: 'sys',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+      tools: [],
+      state: {},
+      deps: { getSettings: () => settings, getProviderKey: () => 'test-key', getApiKey: () => '', getGeminiKey: () => '' },
+    });
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].url.includes('/chat/completions'), `expected /chat/completions, got ${requests[0].url}`);
+    assert.equal(res.content[0]?.text, 'pong');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

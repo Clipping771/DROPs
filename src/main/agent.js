@@ -1850,7 +1850,8 @@ class AgentSession {
     const want = String(u.input.provider || 'auto').toLowerCase();
     const geminiKey = this.deps.getGeminiKey?.();
     const openaiKey = this.deps.getProviderKey?.('openai');
-    const customBase = (s.customBaseUrl || s.customProviders?.find((p) => p?.baseUrl)?.baseUrl || (s.lmstudioEnabled ? s.lmstudioUrl : '')).trim();
+    const customProvider = s.customProviders?.find((p) => p?.baseURL || p?.baseUrl);
+    const customBase = (s.customBaseUrl || customProvider?.baseURL || customProvider?.baseUrl || (s.lmstudioEnabled ? s.lmstudioUrl : '')).trim();
     const customKey = this.deps.getProviderKey?.('custom') || this.deps.getProviderKey?.(s.customProviders?.[0]?.id) || '';
     const chosen = want === 'gemini' ? (geminiKey ? 'gemini' : null)
       : want === 'openai' ? (openaiKey ? 'openai' : null)

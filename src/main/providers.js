@@ -27,7 +27,7 @@ const CLAUDE = {
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-const providerOf = (model) => (isOllama(model) ? 'ollama' : isOai(model) ? 'oai' : isGemini(model) ? 'gemini' : 'anthropic');
+const providerOf = (model, settings = undefined) => (isOllama(model) ? 'ollama' : isOai(model, settings) ? 'oai' : isGemini(model) ? 'gemini' : 'anthropic');
 
 // ---------- Auto routing ----------
 // Cheapest capable tier first; escalate when the task proves hard (failed checks, loops, errors).
@@ -327,7 +327,7 @@ function selectOptimalModel({ prompt = '', category = '', settings = /** @type {
   return scored[0].model;
 }
 const cheapModelFor = (model, settings = {}) => {
-  const prov = model === 'auto' ? autoProvider(settings) : providerOf(model);
+  const prov = model === 'auto' ? autoProvider(settings) : providerOf(model, settings);
   if (prov === 'ollama') return model !== 'auto' ? model : (ollamaModelForTier(settings, 0) || TIERS.ollama[0]);
   return TIERS[prov] ? TIERS[prov][0] : model;
 };
@@ -338,7 +338,7 @@ const cheapModelFor = (model, settings = {}) => {
  */
 const criticSelectionFor = (workerModel, settings = {}, skip = /** @type {{ has: (model: string) => boolean }} */ (new Set())) => {
   const wFam = familyOf(workerModel);
-  const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model) !== 'ollama' && !skip.has(c.model));
+  const pool = fusionPool(settings).filter((c) => c.model !== workerModel && providerOf(c.model, settings) !== 'ollama' && !skip.has(c.model));
   if (!pool.length) {
     return { model: null, workerModel, workerFamily: wFam, criticFamily: null, mode: 'unavailable' };
   }
@@ -385,7 +385,7 @@ const contextWindow = (model, settings = {}) => {
 const defaultContextWindow = (model, settings) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
-  const prov = providerOf(model);
+  const prov = providerOf(model, settings);
   if (prov === 'ollama') {
     const requested = Number(settings?.ollamaCtx) > 0 ? Number(settings.ollamaCtx) : require('./ollama').autoCtx();
     return isRemote(settings.ollamaUrl) ? requested : require('./ollama').effectiveCtx(model, requested);
@@ -823,7 +823,7 @@ async function callOne(opts) {
     throw Object.assign(new Error(`Cost budget cannot be enforced because pricing for ${opts.model} is unknown.`), { status: 400 });
   }
   // Outer callWithRetry owns bounded exponential backoff + jitter + Retry-After; avoid nested retry multiplication.
-  const transport = providerOf(opts.model);
+  const transport = providerOf(opts.model, st);
   const provider = transport === 'oai' ? providerId(opts.model) : transport;
   const baseURL = transport === 'oai' ? require('./oai').endpoint(provider, st, () => null).baseURL
     : transport === 'ollama' ? (st.ollamaUrl || 'http://localhost:11434') : '';
@@ -831,7 +831,7 @@ async function callOne(opts) {
     history: getModelHealth(opts.model)?.telemetry, system: opts.system, messages: opts.messages, maxOutputTokens: opts.maxOutputTokens });
   opts = { ...opts, timeouts };
   const innerRetryBudgetMs = 0;
-  if (providerOf(opts.model) === 'oai') {
+  if (transport === 'oai') {
     const chatOnly = opts.deps.getModelCapabilities?.(opts.model)?.tools === false;
     const chatNote = '\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.';
     return require('./oai').streamTurn({
@@ -842,7 +842,7 @@ async function callOne(opts) {
       maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
-  if (providerOf(opts.model) === 'ollama') {
+  if (transport === 'ollama') {
     return require('./ollama').streamTurn({
       ...opts,
       baseUrl: (st.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, ''),
@@ -850,7 +850,7 @@ async function callOne(opts) {
       effort: opts.effort,
     });
   }
-  if (providerOf(opts.model) === 'gemini') {
+  if (transport === 'gemini') {
     const apiKey = opts.deps.getGeminiKey();
     if (!apiKey) throw Object.assign(new Error('No Gemini API key set. Open Settings and add one.'), { needsKey: true });
     return require('./gemini').streamTurn({
@@ -870,7 +870,7 @@ async function complete({ model, system, prompt, deps, signal = new AbortControl
   onModel = undefined, onUsage = undefined, activity = 'Completion', sessionId = undefined, turnIndex = undefined, workload = undefined }) {
   const settings = deps?.getSettings?.() || {};
   const useModel = resolveConcreteModel(model, settings);
-  const eff = effort !== undefined ? effort : (providerOf(useModel) === 'ollama' ? false : 'low');
+  const eff = effort !== undefined ? effort : (providerOf(useModel, settings) === 'ollama' ? false : 'low');
   const res = await callModel({
     model: useModel, activity, sessionId, turnIndex, workload, system,
     messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [],
@@ -896,16 +896,17 @@ async function completeEconomy(opts, completeRequest = complete) {
   return completeRequest(opts);
 }
 
-function friendlyError(err, model) {
+function friendlyError(err, model, settings = undefined) {
   const msg = err?.message || String(err);
   if (err?.code === 'ESTREAMSTALL') return { message: msg };
   if (transportFailureCode(err) === 'UND_ERR_CONNECT_TIMEOUT') return { message: 'Timed out connecting to the provider.' };
-  if (providerOf(model) === 'oai') { const f = require('./oai').friendly(err, model); if (f) return f; }
-  if (providerOf(model) === 'ollama') { const f = require('./ollama').friendly(err, model); if (f) return f; }
+  const prov = providerOf(model, settings);
+  if (prov === 'oai') { const f = require('./oai').friendly(err, model); if (f) return f; }
+  if (prov === 'ollama') { const f = require('./ollama').friendly(err, model); if (f) return f; }
   if (err instanceof anthropicSdk().AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };
   if (err instanceof anthropicSdk().RateLimitError) return { message: 'Rate limited by the Anthropic API. Wait a moment and send again.' };
   if (err instanceof anthropicSdk().APIConnectionError) return { message: 'Could not reach the Anthropic API. Check your internet connection.' };
-  if (providerOf(model) === 'gemini' && err?.status) {
+  if (prov === 'gemini' && err?.status) {
     if (err.status === 429) return { message: msg };
     if (err.status === 401 || err.status === 403 || /API_KEY|API key/i.test(msg)) return { message: `The Gemini API key was rejected (HTTP ${err.status}: ${msg.slice(0, 200)}). Open Settings to update it.`, needsKey: true };
     return { message: `Gemini API error ${err.status}: ${msg.slice(0, 400)}` };
