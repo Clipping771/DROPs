@@ -1569,7 +1569,7 @@ test('browser: download enforces host approval, page vs file, streaming size lim
         if (res.destroyed) { clearInterval(iv); return; }
         fastSentMb++;
         res.write(chunk);
-      }, 5);
+      }, 20);
       res.on('close', () => { clearInterval(iv); });
       return;
     }
