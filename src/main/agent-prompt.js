@@ -154,6 +154,10 @@ function trimToChars(text, maxChars) {
   return s.slice(0, Math.max(0, maxChars - 14)) + '\n…[truncated]';
 }
 
+function isPureGreeting(query) {
+  return /^(?:hi|hello|hey|yo|hola|assalamu ?alaikum|salam|namaste|good (?:morning|afternoon|evening)|thanks|thank you)[!.?\s]*$/i.test(String(query || '').trim());
+}
+
 /** Per-turn dynamic context sections with small-model 25% token budgeting and injection escaping. */
 function dynamicPromptSections(session, model, query = '', planContext = undefined, { cachedRepoMap = undefined, handoffChars = 0 } = {}) {
   const s = session.settings();
@@ -161,14 +165,6 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
   const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
   const isWeak = isCompactOrWeakModel(model, ctxWin);
   const mapLimit = isWeak ? Math.round(Math.min(12000, Math.max(3000, ctxWin / 4))) : 12000;
-
-  let map = cachedRepoMap;
-  if (map === undefined) {
-    if (planContext && !planContext.repoMaps.has(mapLimit)) {
-      planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
-    }
-    map = planContext ? planContext.repoMaps.get(mapLimit) : ctxEngine.repoMap(root, mapLimit, query);
-  }
 
   let changeVerification = ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
     ? '# Change verification\nReproduce or capture baseline before editing, then rerun the same check and broader affected checks after editing.'
@@ -181,13 +177,21 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     plan = `# Active Implementation Plan\nGoal: ${session.data.plan.goal}${session.data.plan.files?.length ? `\nFiles: ${session.data.plan.files.join(', ')}` : ''}\nSteps:\n${(session.data.plan.steps || []).map((st, idx) => `${idx + 1}. ${st}`).join('\n')}${activeTodo ? `\nCurrent Focus Step: ${activeTodo.content}` : ''}${session.data.plan.verification ? `\nVerification: ${session.data.plan.verification}` : ''}${tail}${session.data.lastUserGoal?.text ? `\nLatest User Request (takes priority over older plan steps): ${session.data.lastUserGoal.text}` : ''}`;
   }
   let mentioned = !planContext ? (prefetchMentionedFiles(root, query) || '') : '';
+  const greetingOnly = isPureGreeting(query) && !plan && !mentioned && !progress && !changeVerification;
+  let map = greetingOnly ? '' : cachedRepoMap;
+  if (map === undefined) {
+    if (planContext && !planContext.repoMaps.has(mapLimit)) {
+      planContext.repoMaps.set(mapLimit, ctxEngine.repoMap(root, mapLimit, planContext.goal));
+    }
+    map = planContext ? planContext.repoMaps.get(mapLimit) : ctxEngine.repoMap(root, mapLimit, query);
+  }
   let lessonText = s.lessons !== false ? (() => {
     const ctx = { projectDir: root, query };
     session._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
     return lessons.promptSection(ctx) || '';
   })() : '';
-  const contractText = !isWeak ? (contracts.promptSection(root) || '') : '';
-  const ledgerText = !isWeak ? (decisionLedger.promptSection(root) || '') : '';
+  const contractText = (!greetingOnly && !isWeak) ? (contracts.promptSection(root) || '') : '';
+  const ledgerText = (!greetingOnly && !isWeak) ? (decisionLedger.promptSection(root) || '') : '';
   let repoMapSection = map ? `# Repository map\n${map}` : '';
 
   // Small-model budget: at most 25% of context window in tokens (including handoff + mentioned files).

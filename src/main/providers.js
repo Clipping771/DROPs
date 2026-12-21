@@ -750,8 +750,11 @@ async function callWithRetry(opts) {
 async function callModel(opts) {
   const startedAt = Date.now();
   const ledger = opts.executionLedger;
-  const projected = ledger && opts.stableSystem && !opts.state?.compat
-    ? projectExecutionLedger(opts.messages || [], ledger.sections, ledger.projection, { maxChars: ledger.maxChars }) : null;
+  const ledgerSections = ledger?.sections
+    ? (ledger.inline ? { ...ledger.sections, 'recent inline answers': ledger.inline } : ledger.sections)
+    : null;
+  const projected = ledgerSections && opts.stableSystem && !opts.state?.compat
+    ? projectExecutionLedger(opts.messages || [], ledgerSections, ledger.projection, { maxChars: ledger.maxChars }) : null;
   const reads = compactRepeatedReads(projected || opts.messages || []);
   const logs = opts.tools?.some((tool) => tool.name === 'read_tool_output')
     ? excerptOlderLogs(reads.messages) : { messages: reads.messages, savedChars: 0 };
@@ -759,7 +762,7 @@ async function callModel(opts) {
   try {
     result = await callWithFallback({
       ...opts,
-      ...(projected ? { system: opts.stableSystem, liveContext: ledger.inline } : {}),
+      ...(projected ? { system: opts.stableSystem, liveContext: '' } : {}),
       messages: logs.messages,
     });
     return result;

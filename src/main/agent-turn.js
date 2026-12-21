@@ -525,9 +525,10 @@ async function requestStep(session, t) {
       ...restSections,
       ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
     };
-    const systemForMock = dynamicStep.activePlan ? `${stable}\n\n${dynamicStep.activePlan}` : stable;
+    const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
+    const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemForMock, stableSystem: stable, liveContext: '', messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
+      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
       executionLedger: { sections: ledgerSections, inline, projection: run.ledgerProjection ||= {}, maxChars: Math.max(12000, run.turnStaticCache.maxChars || 12000) },
       effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
