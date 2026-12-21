@@ -1016,6 +1016,12 @@ handle('ssh:gitStatus', (_ev, target) => require('./ssh-remote').gitStatusRemote
 handle('share:publish', (_ev, opts = {}) => require('./share').publishShare({ ...(opts || {}), dataDir: store.getDataDir() }));
 handle('share:withdraw', (_ev, id) => require('./share').withdrawShare(id, { dataDir: store.getDataDir() }));
 handle('share:list', () => require('./share').listShares(store.getDataDir()));
+handle('chrome:start', () => require('./chrome-bridge').defaultBridge.start());
+handle('chrome:stop', () => require('./chrome-bridge').defaultBridge.stop());
+handle('chrome:status', () => require('./chrome-bridge').defaultBridge.status());
+handle('chrome:allowSite', (_ev, origin) => require('./chrome-bridge').defaultBridge.allowSite(origin));
+handle('chrome:revokeSite', (_ev, origin) => require('./chrome-bridge').defaultBridge.revokeSite(origin));
+handle('chrome:action', (_ev, cmd) => require('./chrome-bridge').defaultBridge.sendAction(cmd));
 handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
 handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
 handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));

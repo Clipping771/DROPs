@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "DROPs Browser Bridge",
+  "version": "1.0.0",
+  "description": "Connects your own Chrome browser to DROPs on sites you explicitly allow.",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
