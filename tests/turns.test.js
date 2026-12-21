@@ -887,3 +887,42 @@ test('Phase 4: local crash log writes timestamp, version, redacted stack, and se
     globalThis.fetch = realFetch;
   }
 });
+
+test('F3: free or slow server mid-stream cutoff resumes automatically where it stopped', async () => {
+  const { AgentSession } = require('../src/main/agent');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-f3-resume-'));
+  let calls = 0;
+  const notices = [];
+  const data = { id: 'f3-test', title: 'F3', projectDir: tmpDir, messages: [], turns: [], usage: { input: 0, output: 0, cost: 0 } };
+  const session = new AgentSession(data, {
+    send: (_id, type, p) => { if (type === 'notice') notices.push(p?.message || ''); },
+    save: () => {},
+    getSettings: () => ({ autoVerify: false }),
+  });
+  session.requestModel = async () => {
+    calls++;
+    if (calls === 1) {
+      const err = new Error('Premature close');
+      err.partialStream = true;
+      err.partialText = 'Started step 1.';
+      throw err;
+    }
+    return {
+      model: 'claude-haiku-4-5',
+      content: [{ type: 'text', text: 'Completed step 2.' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 10, output_tokens: 5 },
+    };
+  };
+  try {
+    await session.send('Finish the task', { model: 'claude-haiku-4-5', effort: 'low', mode: 'ask' });
+    assert.equal(calls, 2);
+    assert.ok(notices.some((m) => /resuming from where it stopped/i.test(m)), 'emits resume notice');
+    assert.ok(data.messages.some((m) => m.role === 'assistant' && m.content?.[0]?.text === 'Started step 1.'), 'preserves partial text');
+    assert.ok(data.messages.some((m) => m.role === 'user' && /Continue from where you stopped/i.test(m.content?.[0]?.text || '')), 'adds resume prompt');
+    assert.ok(data.messages.some((m) => m.role === 'assistant' && m.content?.[0]?.text === 'Completed step 2.'), 'completes turn');
+  } finally {
+    session.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
