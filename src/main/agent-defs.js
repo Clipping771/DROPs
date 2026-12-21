@@ -294,8 +294,12 @@ const SHIP_CHECK_DEF = {
   input_schema: {
     type: 'object',
     properties: {
+      action: { type: 'string', enum: ['check', 'comments', 'reply'], description: 'check (default), comments (read PR review comments), or reply (post reply after approval)' },
       base: { type: 'string', description: 'Optional base git ref to compare against (default: origin/main or main)' },
       include_ci: { type: 'boolean', description: 'Check open GitHub PR and CI status via `gh` (default true)' },
+      pr: { type: 'number', description: 'Optional PR number for comments/reply' },
+      comment_id: { type: 'number', description: 'Inline review comment ID for reply' },
+      reply_body: { type: 'string', description: 'Reply text for reply' },
     },
   },
 };
