@@ -239,4 +239,4 @@ function transportFailureCode(error) {
   return '';
 }
 
-module.exports = { timeoutPolicy, isRemote, sdkTransport, transportFailureCode, validateTimeoutOverrides, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS };
+module.exports = { timeoutPolicy, isRemote, isOwnServer, sdkTransport, transportFailureCode, validateTimeoutOverrides, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS };

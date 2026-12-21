@@ -83,6 +83,19 @@ test('oai.streamOnce sends reasoning_effort for reasoning-capable custom models'
   assert.equal(seenParams.reasoning_effort, 'low');
 });
 
+test('the effort setting reaches a thinking model on the user\'s own server, and no other custom endpoint', async () => {
+  const sent = async (baseURL, effort) => {
+    let seen = null;
+    const _client = { chat: { completions: { create: async (params) => { seen = params; return (async function* () { yield { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }; })(); } } } };
+    await oai.streamOnce({ model: 'cp_own:muse-glimmer-1.5', system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], effort,
+      settings: { customProviders: [{ id: 'cp_own', label: 'Own', baseURL }] }, getKey: () => 'k', state: {}, _client });
+    return seen.reasoning_effort;
+  };
+  assert.equal(await sent('https://box.ngrok-free.dev/v1', 'medium'), 'medium');
+  assert.equal(await sent('https://box.ngrok-free.dev/v1', 'max'), 'high');
+  assert.equal(await sent('https://api.example.com/v1', 'medium'), undefined);
+});
+
 test('guards.isVerificationCommand rejects syntax-only checks unless explicitly configured', () => {
   assert.equal(guards.isVerificationCommand('node --check app.js', [], ['app.js']), false);
   assert.equal(guards.isVerificationCommand('python -m py_compile main.py', [], ['main.py']), false);
