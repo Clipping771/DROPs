@@ -247,8 +247,7 @@ function toolCard(v, id, name, parent) {
   copyBtn.onclick = () => {
     const txt = (body.innerText || body.textContent || '').trim() || $('.tool-sum', head).textContent;
     if (!txt) return;
-    navigator.clipboard.writeText(txt);
-    toast('Copied tool output');
+    copyWithTick(copyBtn, txt, 'Could not copy this output.');
   };
   acts.appendChild(copyBtn);
   const c = {
@@ -1078,8 +1077,11 @@ function onEvent(ev) {
         const spent = v.data.usage.cost - v.turnStartCost;
         const secs = v.started ? Math.round((Date.now() - v.started) / 1000) : 0;
         const f = turnFooterMetrics({ seconds: secs, cost: spent, context: v.data.usage.context, costUnknown: v.data.usage.costUnknown });
-        const responseParts = (v.turnAnswerElements || []).filter((element) => element.classList.contains('chat-answer'))
-          .map((md) => responsePaints.get(md)?.buffer ?? responsePaints.get(md)?.text ?? renderedMarkdown.get(md) ?? '').filter((text) => text.trim());
+        const written = v.turnAnswerElements || [];
+        const answered = written.filter((element) => element.classList.contains('chat-answer'));
+        // A stopped or failed turn has no final answer: what the agent wrote on the way can still be copied.
+        const responseParts = (answered.length ? answered : written)
+          .map(writtenText).filter((text) => text.trim());
         const lastTurn = v.lastTurnIndex ?? v.data.turns.length - 1;
         v.holdTail = !!v.el.querySelector('.md.is-streaming:not(.inline-reply .md)');
         if (ev.emptyResponse) place(v, emptyResponseEl(v, v.turnPrompts?.get(lastTurn)));
@@ -1147,6 +1149,13 @@ function turnFooterMetrics(metrics) {
   return footer;
 }
 
+/** The Markdown of a reply on screen. Once its typing ends the text belongs to the body inside it, not to the reply itself. */
+function writtenText(md) {
+  const paint = responsePaints.get(md);
+  const body = md.querySelector(':scope > .tw-body');
+  return paint?.buffer ?? paint?.text ?? renderedMarkdown.get(md) ?? (body && renderedMarkdown.get(body)) ?? md.textContent ?? '';
+}
+
 function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), sources = [], steps = []) {
   const links = h('ul', 'chat-source-links');
   const seen = new Set();
@@ -1171,12 +1180,7 @@ function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), s
     copy.type = 'button'; copy.title = 'Copy response';
     copy.setAttribute('aria-label', 'Copy response');
     copy.innerHTML = icon('copy', 'xs');
-    copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(parts.join('\n\n')); }
-      catch { toast('Could not copy this response.'); return; }
-      copy.innerHTML = icon('check', 'xs') + 'Copied';
-      setTimeout(() => { copy.innerHTML = icon('copy', 'xs'); }, 1400);
-    };
+    copy.onclick = () => copyWithTick(copy, parts.join('\n\n'), 'Could not copy this response.');
     footer.appendChild(copy);
     const speak = h('button', 'btn ghost sm speak-btn');
     speak.type = 'button'; speak.title = 'Read response aloud';

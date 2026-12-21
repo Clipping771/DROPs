@@ -106,6 +106,25 @@ function confirmBox(title, text, okLabel = 'Continue') {
   });
 }
 let toastTimer;
+/** Copies text and shows it on the button itself: a tick for a moment. Every copy button uses this. */
+async function copyWithTick(button, text, failed = 'Could not copy.') {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    // Without focus the clipboard API refuses; the older way still works.
+    const area = document.createElement('textarea');
+    area.value = text; area.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(area); area.select();
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    area.remove();
+  }
+  if (!ok) { toast(failed); return false; }
+  clearTimeout(button._copyTimer);
+  button._copyIdle ??= button.innerHTML;
+  button.classList.add('copied');
+  button.innerHTML = icon('check', 'xs') + 'Copied';
+  button._copyTimer = setTimeout(() => { button.innerHTML = button._copyIdle; button.classList.remove('copied'); }, 1500);
+  return true;
+}
 function toast(msg) {
   let t = $('#toast');
   if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }

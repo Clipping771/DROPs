@@ -360,12 +360,7 @@ function ensureCodeHeads(el, final = false) {
       head.append(pv);
     }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(c.textContent); }
-      catch { toast('Could not copy this code block.'); return; }
-      b.innerHTML = icon('check', 'xs') + 'Copied';
-      setTimeout(() => (b.innerHTML = icon('copy', 'xs') + 'Copy'), 1200);
-    };
+    b.onclick = () => copyWithTick(b, c.textContent, 'Could not copy this code block.');
     head.append(b);
   });
 }
@@ -1341,6 +1336,7 @@ function renderHistory(v) {
     let group = null;
     let prompt, turnIndex;
     let responseParts = [];
+    let noteParts = []; // what the agent wrote between its steps
     let turnGroups = [];
     let answers = []; // answer elements of the latest assistant message
     let sources = [];
@@ -1351,15 +1347,16 @@ function renderHistory(v) {
       else settleSteps(steps, responseParts.length > 0);
       turnGroups = [];
       const turn = d.turns[turnIndex];
-      if ((responseParts.length || turn?.result) && !running) {
+      if ((responseParts.length || noteParts.length || turn?.result) && !running) {
         const count = Object.keys(turn?.files || {}).length;
         if (turn?.result) {
           place(v, resultCard(v, turn.result, v.histWrapUp, !v.busy && turnIndex === d.turns.length - 1));
           v.histWrapUp = null;
         } else turnEvidenceChips(v, { changes: count });
-        place(v, responseFooter(v, turnIndex, responseParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
+        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
       }
       responseParts = [];
+      noteParts = [];
       answers = [];
       sources = [];
     };
@@ -1431,7 +1428,7 @@ function renderHistory(v) {
           const md = h('div', activity ? 'md step-note' : 'md chat-answer');
           renderMd(md, b.text, true, d.projectDir);
           (activity ? stepsHost(group) : group).appendChild(md);
-          if (!activity) { responseParts.push(b.text); answers.push(md); }
+          if (!activity) { responseParts.push(b.text); answers.push(md); } else noteParts.push(b.text);
         } else if (b.type === 'thinking' && b.thinking) stepsHost(group).appendChild(thinkingEl(b.thinking, false));
         else if (b.type === 'tool_use') {
           if (b.name === 'todo_write') continue;
@@ -1640,17 +1637,26 @@ function appendUser(v, text, turnIndex, images = [], tag = null) {
   if (turnIndex != null) addRewind(v, wrap, turnIndex);
   return place(v, wrap);
 }
+/** "14:05" today, "21 Dec, 14:05" on another day. */
+function messageTime(at) {
+  const date = new Date(at);
+  const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString() ? clock : `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${clock}`;
+}
 function addRewind(v, wrap, turnIndex) {
   (v.turnPrompts ||= new Map()).set(turnIndex, wrap._prompt);
   const tools = h('div', 'tools');
   const r = h('button', 'btn ghost sm'); r.innerHTML = icon('undo', 'xs') + 'Rewind'; r.title = 'Restore files and conversation to just before this message';
   r.onclick = () => rewind(v, turnIndex);
   const c = h('button', 'btn ghost sm'); c.innerHTML = icon('copy', 'xs'); c.title = 'Copy message';
-  c.onclick = async () => {
-    try { await navigator.clipboard.writeText($('.bubble', wrap).textContent); toast('Copied'); }
-    catch { toast('Could not copy this message.'); }
-  };
-  tools.append(r, c);
+  c.setAttribute('aria-label', 'Copy message');
+  c.onclick = () => copyWithTick(c, $('.bubble', wrap).textContent, 'Could not copy this message.');
+  const edit = h('button', 'btn ghost sm'); edit.innerHTML = icon('pencil', 'xs'); edit.title = 'Edit this message and send it again';
+  edit.setAttribute('aria-label', 'Edit message');
+  edit.onclick = () => rewind(v, turnIndex, true);
+  const at = v.data.turns?.[turnIndex]?.at || Date.now();
+  const time = h('time', 'msg-time', messageTime(at)); time.dateTime = new Date(at).toISOString(); time.title = new Date(at).toLocaleString();
+  tools.append(time, r, edit, c);
   wrap.prepend(tools);
 }
 

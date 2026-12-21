@@ -525,11 +525,11 @@ async function doSend(v, text, images, action = 'inline') {
   }
 }
 
-async function rewind(v, turnIndex) {
+async function rewind(v, turnIndex, editing = false) {
   if (v.busy) { toast('Stop the agent first (Esc)'); return; }
   const t = v.data.turns[turnIndex];
   const files = t ? v.data.turns.slice(turnIndex).reduce((n, x) => n + Object.keys(x.files || {}).length, 0) : 0;
-  if (!(await confirmBox('Rewind to this message?', `Everything after this message is removed${files ? ` and ${files} file change${files > 1 ? 's' : ''} made since then ${files > 1 ? 'are' : 'is'} restored` : ''}. Your message goes back into the input box so you can edit and resend it.`, 'Rewind'))) return;
+  if (!(await confirmBox(editing ? 'Edit this message?' : 'Rewind to this message?', `Everything after this message is removed${files ? ` and ${files} file change${files > 1 ? 's' : ''} made since then ${files > 1 ? 'are' : 'is'} restored` : ''}. Your message goes back into the input box so you can edit and resend it.`, editing ? 'Edit' : 'Rewind'))) return;
   const r = await api.rewind(v.id, turnIndex);
   if (r.error) { toast(r.error); return; }
   v.data = r.session;

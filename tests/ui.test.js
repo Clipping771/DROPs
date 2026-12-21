@@ -496,6 +496,12 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     await copy.getByText('Copied').waitFor();
     const copiedAnswer = await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
+    const mine = win.locator('#threads .msg-user').last();
+    await mine.hover();
+    await mine.getByRole('button', { name: 'Copy message' }).click();
+    await mine.getByText('Copied').waitFor(); // the button itself says so
+    assert.match(await mine.locator('time.msg-time').textContent(), /\d\d.\d\d/);
+    assert.equal(await mine.getByRole('button', { name: 'Edit message' }).count(), 1);
     const notes = formatted.getByRole('link', { name: /Project notes/ });
     assert.equal(await notes.getAttribute('title'), 'Open docs/project notes.txt:2 in editor');
     await notes.click();
@@ -4325,6 +4331,24 @@ test('all drawers, Settings modal, Home screen, and wide tables/diffs stay respo
   assert.ok(res.navH > 20, 'Settings nav tabs remain accessible on narrow screens');
   assert.equal(res.setOverflow, false);
   assert.equal(res.tblOverflow, false);
+});
+
+test('a reply can be copied after its typing has ended, and a copy button shows the tick and then itself again', async () => {
+  const got = await win.evaluate(async () => {
+    const md = document.createElement('div'), body = document.createElement('div');
+    body.className = 'tw-body md'; md.appendChild(body); document.body.appendChild(md);
+    renderMd(body, '**Hi** there', true);
+    const text = writtenText(md); md.remove();
+    const real = navigator.clipboard.writeText; const copied = [];
+    navigator.clipboard.writeText = async (t) => { copied.push(t); };
+    const b = document.createElement('button'); b.textContent = 'Copy'; document.body.appendChild(b);
+    await copyWithTick(b, text); await copyWithTick(b, text);
+    const during = b.textContent;
+    await new Promise((r) => setTimeout(r, 1700));
+    const after = b.textContent; b.remove(); navigator.clipboard.writeText = real;
+    return { text, copied, during, after };
+  });
+  assert.deepEqual(got, { text: '**Hi** there', copied: ['**Hi** there', '**Hi** there'], during: 'Copied', after: 'Copy' });
 });
 
 test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {

@@ -9031,6 +9031,8 @@ body:not(.is-home) #body.browser-wide .chat {
 .composer-overlays > .quiet-status-strip { margin-top: 6px; margin-bottom: 8px; }
 #threads { padding-bottom: var(--composer-overlay-h, 0px); }
 #threads .turn-tail-pending { display: none; }
+.copied { color: var(--ok) !important; }
+.msg-time { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .thread-wrap { scrollbar-gutter: stable; }
 /* The code header is drawn while the reply streams and gains its Copy/Preview buttons at the end; a fixed
    height means adding the buttons never makes the block taller. */
