@@ -157,8 +157,45 @@ function audit(session, call) {
   return reportTool(session, call, area, () => require('./audit').auditReport(session.data.projectDir, area), 'The audit could not run');
 }
 
-function shipCheck(session, call) {
-  const { u } = call;
+async function shipCheck(session, call) {
+  const { u, meta, fail } = call;
+  const action = String(u.input?.action || 'check').toLowerCase();
+  if (action === 'comments') {
+    const summary = u.input?.pr ? `PR #${u.input.pr} comments` : 'PR review comments';
+    return reportTool(session, call, summary, () => require('./ship').prCommentsReport(session.data.projectDir, { prNumber: u.input?.pr }), 'Could not read PR comments');
+  }
+  if (action === 'reply') {
+    const mode = session.data.mode;
+    if (isPlanMode(mode) || isReviewMode(mode)) {
+      return fail(`[${isPlanMode(mode) ? 'plan' : 'review'} mode] Replying to PR review comments is not allowed in read-only mode.`);
+    }
+    const cid = u.input?.comment_id;
+    const body = String(u.input?.reply_body || '').trim();
+    if (!cid || !body) return fail('ship_check reply requires comment_id and reply_body.');
+    const summary = `Reply to PR comment #${cid}`;
+    const prep = {
+      kind: 'pr_reply',
+      askEveryTime: true,
+      noAlways: true,
+      summary,
+      preview: { isNew: false, diff: `Comment #${cid}\n+ ${body}` },
+    };
+    meta.status = 'waiting';
+    const r = await session.askPermission(u, prep, false, 'Replying to a GitHub PR review comment posts publicly on GitHub.');
+    if (r.decision === 'deny') {
+      meta.status = 'denied';
+      const msg = `The user denied posting this PR review reply.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
+      meta.output = msg;
+      session.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
+      return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+    }
+    meta.status = 'running';
+    session.emit('tool-running', { id: u.id });
+    return reportTool(session, call, summary, async () => {
+      const res = await require('./ship').replyToPrReviewComment(session.data.projectDir, { prNumber: u.input?.pr, commentId: cid, body });
+      return res.ok ? `Replied to comment #${cid} on PR #${res.prNumber}: ${res.url}` : `Reply failed: ${res.error}`;
+    }, 'Could not reply to PR comment');
+  }
   const summary = u.input?.base ? `vs ${u.input.base}` : 'policy & CI';
   return reportTool(session, call, summary, () => require('./ship').shipReport(session.data.projectDir, { baseRef: u.input?.base, includeCi: u.input?.include_ci !== false }), 'Ship check could not run');
 }
