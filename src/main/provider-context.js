@@ -63,7 +63,6 @@ function projectExecutionLedger(messages, sections, state, options = {}) {
   const previous = state.sections || new Map();
   let updates = [...current].filter(([name, value]) => previous.get(name) !== value);
   let cleared = [...previous.keys()].filter((name) => !current.has(name));
-  const updateChars = updates.reduce((sum, [, value]) => sum + value.length, 0);
   const reset = !existing.size || [...existing.keys()].some((message) => !retained.has(message));
   if (reset) {
     existing.clear();
