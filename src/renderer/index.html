@@ -175,6 +175,8 @@
             <button type="button" class="ui-text-btn" id="homeModelBtn" aria-haspopup="dialog" aria-expanded="false">Auto · cost-optimized</button>
             <span class="hp-dot" aria-hidden="true">·</span>
             <button type="button" class="ui-text-btn" id="homeModeBtn" aria-haspopup="menu" aria-expanded="false">Ask · high</button>
+            <span class="hp-dot" aria-hidden="true" hidden>·</span>
+            <span class="ctx-meter" id="ctxMeter" hidden></span>
           </div>
           <div class="hint" id="hint">@ mention files · / commands · Enter to send · Shift+Enter new line · messages sent while the agent works steer it live</div>
         </div>
@@ -232,6 +234,7 @@
 
   <script defer src="../../node_modules/marked/lib/marked.umd.js"></script>
   <script defer src="../../node_modules/dompurify/dist/purify.min.js"></script>
+  <script defer src="../../node_modules/temml/dist/temml.min.js"></script>
   <script defer src="../../node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
   <script defer src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script defer src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
@@ -243,6 +246,7 @@
   <script defer src="i18n.js"></script>
   <script defer src="typewriter.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="chat-extras.js"></script>
   <script defer src="dialogs.js"></script>
   <script defer src="chat-activity.js"></script>
   <script defer src="chat-cards.js"></script>

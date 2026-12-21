@@ -60,6 +60,16 @@ test('predict: L0 suppresses cards, L1 scores & suppresses after dismiss, and fe
   assert.ok(metrics.timeSavedSec >= 120);
 });
 
+test('predict: a new page without a test does not get "covering this bug fix"', () => {
+  const predict = require('../src/main/predict');
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-pred-new-'));
+  try {
+    fs.writeFileSync(path.join(proj, 'app.js'), 'exports.a = 1;\n');
+    const seen = predict.suggestNext({ projectDir: proj, sessionId: 'sess-new', lastUserText: 'Make a habit tracker', editedFiles: ['app.js'], level: 'L2' });
+    assert.ok(seen.every((p) => p.patternId !== 'fix_to_regression'), JSON.stringify(seen.map((p) => p.task)));
+  } finally { fs.rmSync(proj, { recursive: true, force: true }); }
+});
+
 test('predict-runner: respects budget cap and blocks NEVER-tier speculation', async () => {
   const runner = require('../src/main/predict-runner');
   const proj = path.join(tmp, 'proj-runner');

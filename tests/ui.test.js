@@ -4393,6 +4393,51 @@ test('the right panel stays closed until there is something to show or the user 
   assert.deepEqual(got, { afterCommand: true, afterEdit: true, afterClick: false, afterPage: false, afterUserClosed: true });
 });
 
+test('a reply draws formulas and diagrams, and its table and code have their tools', async () => {
+  const got = await win.evaluate(async () => {
+    const wasHome = document.body.classList.contains('is-home'); document.body.classList.remove('is-home');
+    const md = document.createElement('div'); md.className = 'md';
+    document.querySelector('#threads').appendChild(md);
+    renderMd(md, ['Pens cost $5 and boxes $10. The limit is $d_0$ and \\(x^2\\).', '', '$$', '\\max\\{k \\ge 0\\}', '$$', '', '| a | b |', '| - | - |', '| 1 | two  words |', '',
+      '```mermaid', 'flowchart TD', '  A[Start] --> B{Ticked?}', '```', '', '```mermaid', 'not a diagram at all', '```', '', '```bash', '$ npm test', '```'].join('\n'), true);
+    const [chart, broken, shell] = md.querySelectorAll('pre');
+    for (let i = 0; i < 100 && !chart.querySelector('.md-chart svg'); i++) await new Promise((r) => setTimeout(r, 100));
+    const names = (pre) => [...pre.querySelectorAll('.code-head .btn')].map((b) => b.textContent);
+    const out = { money: md.querySelector('p').textContent.startsWith('Pens cost $5 and boxes $10.'), formulas: md.querySelectorAll('math').length,
+      table: tableText(md.querySelector('table')), copy: !!md.querySelector('.table-copy'),
+      labels: chart.querySelector('.md-chart svg')?.textContent.includes('Ticked?'), codeHidden: getComputedStyle(chart.querySelector('code')).display, chartTools: names(chart),
+      brokenKeepsCode: getComputedStyle(broken.querySelector('code')).display !== 'none', shellTools: names(shell),
+      writing: writingLabel('write_file', '{"path":"src/app.js","content":"a\\nb\\nc') };
+    md.remove(); document.body.classList.toggle('is-home', wasHome);
+    return out;
+  });
+  assert.deepEqual(got, { money: true, formulas: 3, table: 'a\tb\n1\ttwo words', copy: true, labels: true, codeHidden: 'none', chartTools: ['Code', 'Copy'],
+    brokenKeepsCode: true, shellTools: ['To terminal', 'Wrap', 'Copy'], writing: 'Writing app.js · 2 lines' });
+});
+
+test('selected text can be quoted, and Arrow Up in an empty box brings back earlier messages', async () => {
+  const got = await win.evaluate(async () => {
+    const wasHome = document.body.classList.contains('is-home'); document.body.classList.remove('is-home');
+    const input = document.querySelector('#input'), before = input.value;
+    const md = document.createElement('div'); md.className = 'md'; md.textContent = 'Use a queue here';
+    document.querySelector('#threads').appendChild(md);
+    getSelection().selectAllChildren(md); quoteSelection();
+    input.value = ''; document.querySelector('#quoteBtn').click();
+    const quoted = input.value; md.remove(); document.body.classList.toggle('is-home', wasHome);
+    const out = { quoted, gone: !document.querySelector('#quoteBtn') };
+    const current = S.current;
+    S.views.set('recall-test', { data: { turns: [{ text: 'first' }, { text: 'second' }] } }); S.current = 'recall-test';
+    input.value = '';
+    const key = (k) => { recallPrompt({ key: k }, input); return input.value; };
+    out.keys = [key('ArrowUp'), key('ArrowUp'), key('ArrowUp'), key('ArrowDown'), key('ArrowDown')];
+    input.value = 'my draft'; out.draft = key('ArrowUp');
+    S.views.delete('recall-test'); S.current = current;
+    input.value = before; updateComposer();
+    return out;
+  });
+  assert.deepEqual(got, { quoted: '> Use a queue here\n\n', gone: true, keys: ['second', 'first', 'first', 'second', ''], draft: 'my draft' });
+});
+
 test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {
   const open = async (section) => {
     await win.evaluate(() => { if (!document.querySelector('.settings-page')) Panels.openSettings(); });

@@ -9040,6 +9040,22 @@ body:not(.is-home) #body.browser-wide .chat {
 ::highlight(chat-find) { background-color: #f2cc60; color: #111; }
 .msg-user.is-long:not(.is-open) .bubble { max-height: 240px; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
 .msg-more { align-self: flex-end; margin-top: 4px; font-size: 12px; }
+.md pre .code-head { justify-content: flex-start; gap: 4px; }
+.md pre .code-head > span:first-child { margin-right: auto; }
+.md-math { overflow-x: auto; margin: 12px 0; font-size: 1.15em; }
+.md pre.is-chart > code { display: none; }
+.md pre:not(.is-chart) > .md-chart { display: none; }
+.md-chart { padding: 16px; text-align: center; white-space: normal; }
+.md-chart svg { max-width: 100%; max-height: 70vh; height: auto; }
+.md pre.is-wrapped > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-head .btn[aria-pressed="true"] { color: var(--text); background: var(--panel-3); }
+.md-table-wrap { position: relative; }
+.table-copy { position: absolute; top: 4px; right: 4px; opacity: 0; background: var(--panel-3); }
+.md-table-wrap:hover > .table-copy, .table-copy:focus-visible, .table-copy.copied { opacity: 1; }
+#quoteBtn { position: fixed; z-index: 90; background: var(--panel-3); border: 1px solid var(--hairline-2); color: var(--text); }
+.ctx-meter { margin-left: 8px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ctx-meter.is-high { color: var(--warn, #d29922); }
+.home-pickers [hidden], .is-home .ctx-meter { display: none; }
 .msg-time { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .thread-wrap { scrollbar-gutter: stable; }
 /* The code header is drawn while the reply streams and gains its Copy/Preview buttons at the end; a fixed

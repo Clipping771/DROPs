@@ -402,6 +402,7 @@ function onEvent(ev) {
       v.turnChangedPaths = new Set();
       v.turnSources = [];
       v.turnAnswerElements = [];
+      v.turnSteps = 0;
       v.turnScreenshots = [];
       v.group = null;
       v._docCards = new Map();
@@ -477,7 +478,7 @@ function onEvent(ev) {
       break;
     case 'block-start': {
       const g = v.group || makeAssistantGroup(v, true);
-      const rec = { type: ev.blockType, text: '' };
+      const rec = { type: ev.blockType, name: ev.name, text: '' };
       if (ev.blockType === 'server_tool_use' || isActivityBlock(ev.blockType, ev.name)) putNarrationInActivity(v, g);
       if (ev.blockType === 'text') {
         const activity = v.progressHost?.closest('.assistant') === g ? v.progressHost : null;
@@ -535,7 +536,7 @@ function onEvent(ev) {
       }
       break;
     }
-    case 'input-delta': { const r = v.blocks.get(ev.index); if (!r) break; r.text += ev.partial; if (r.card && r.type === 'tool_use') r.card.liveInput(ev.partial); break; }
+    case 'input-delta': { const r = v.blocks.get(ev.index); if (!r) break; r.text += ev.partial; if (r.card && r.type === 'tool_use') r.card.liveInput(ev.partial); if (r.type === 'tool_use' && !(performance.now() - r.labelAt < 250)) { r.labelAt = performance.now(); const doing = writingLabel(r.name, r.text); if (doing) setWorking(v, true, doing); } break; }
     case 'block-stop': {
       const r = v.blocks.get(ev.index); if (!r) break;
       if (r.type === 'text') paintResponse(v, r.el, r.text, true);
@@ -552,6 +553,7 @@ function onEvent(ev) {
     }
     case 'tool-start': {
       if (ev.name === 'todo_write' || ev.name === 'wrap_up' || ev.name === 'mark_chapter') break;
+      v.turnSteps = (v.turnSteps || 0) + 1;
       if (ev.name === 'browser') {
         beginBrowserAction(v, ev);
         if (cur) renderBrowserActivity(v);
@@ -845,6 +847,7 @@ function onEvent(ev) {
       v.data.usage = ev.usage;
       if (cur) {
         Panels.renderUsage();
+        renderContextMeter();
         updateCtx();
         Panels.renderStatus();
         if (document.body.classList.contains('details-open') && !$('#planBody').hidden) Panels.renderPlan();
@@ -1076,7 +1079,7 @@ function onEvent(ev) {
       if (!ev.quiet) {
         const spent = v.data.usage.cost - v.turnStartCost;
         const secs = v.started ? Math.round((Date.now() - v.started) / 1000) : 0;
-        const f = turnFooterMetrics({ seconds: secs, cost: spent, context: v.data.usage.context, costUnknown: v.data.usage.costUnknown });
+        const f = turnFooterMetrics({ at: Date.now(), seconds: secs, cost: spent, context: v.data.usage.context, costUnknown: v.data.usage.costUnknown });
         const written = v.turnAnswerElements || [];
         const answered = written.filter((element) => element.classList.contains('chat-answer'));
         // A stopped or failed turn has no final answer: what the agent wrote on the way can still be copied.
@@ -1142,6 +1145,7 @@ function turnFooterMetrics(metrics) {
   const footer = h('div', 'turn-footer');
   if (!metrics) return footer;
   footer.appendChild(h('span', 'tf-metrics', [
+    metrics.at > 0 && messageTime(metrics.at),
     metrics.seconds > 0 && `${metrics.seconds}s`,
     (!metrics.costUnknown || metrics.cost) && fmtCost(metrics.cost),
     Number.isFinite(metrics.context) && `${fmtTok(metrics.context)} context`,

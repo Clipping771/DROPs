@@ -14,6 +14,7 @@
     adaptiveBufferHigh: 900,
     adaptiveMinFactor: 0.14,
     streamEndFactor: 0.35,
+    tailMs: 1200, // once the whole reply is here, the rest is shown within this time
     maxFrameDtMs: 120,
   };
 
@@ -227,6 +228,7 @@
       this._targetEnds = graphemeEnds(next);
       this.total = this._targetEnds.length;
       if (this.dotsEl && next.length > 0) this.dotsEl.hidden = true;
+      if (streamEnded && !this.streamEnded) this.tailDelay = this.cfg.tailMs / Math.max(1, this.total - this.shown);
       if (streamEnded) this.streamEnded = true;
 
       if (this.isReducedMotion()) {
@@ -358,6 +360,7 @@
           this.nextCharDelay = code
             ? cfg.codeCharDelayMs
             : computeCharDelayMs(prev, ch, this.total - k, this.streamEnded, cfg);
+          if (this.streamEnded) this.nextCharDelay = Math.min(this.nextCharDelay, this.tailDelay);
           moved = true;
         }
         if (moved) {

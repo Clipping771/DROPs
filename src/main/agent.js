@@ -948,7 +948,9 @@ class AgentSession {
     this._turnWrapUp = false;
     if (!stoppedByUser && !hadWrapUp && !this.turnFailed && this.data.projectDir && this.settings().predictEnabled !== false && !isPlanMode(this.data.mode)) {
       const lastUser = [...(this.data.turns || [])].pop()?.text || '';
-      const edited = Object.keys(this.data.changes || {}).filter((f) => fs.existsSync(path.join(this.data.projectDir, f)));
+      // Only what this turn changed: after a question there is nothing to follow up.
+      const edited = Object.keys(endTurn?.files || {}).filter((f) => fs.existsSync(f))
+        .map((f) => path.relative(this.data.projectDir, f).replace(/\\/g, '/'));
       const isCleanup = /\b(delete|remove|wipe|clean\s*up|clear\s+all)\b/i.test(lastUser) && edited.length === 0;
       if (!isCleanup && (edited.length > 0 || fs.existsSync(path.join(this.data.projectDir, 'package.json')))) {
         setImmediate(() => {

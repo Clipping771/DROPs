@@ -10,6 +10,14 @@ const {
   TypewriterMessage,
 } = require('../src/renderer/typewriter');
 
+test('a long reply is on screen soon after the model has finished', () => {
+  const { TypewriterMessage } = require('../src/renderer/typewriter');
+  const t = new TypewriterMessage({ el: null, renderSanitized() {} });
+  t._schedule = () => {};
+  t.pushText('One sentence, then more. '.repeat(120), true);
+  assert.ok(t.tailDelay * t.total <= 1201, `${Math.round(t.tailDelay * t.total)} ms`);
+});
+
 test('TYPEWRITER_CONFIG and computeCharDelayMs enforce human rhythm, pauses, and adaptive speed', () => {
   assert.equal(TYPEWRITER_CONFIG.baseDelayMinMs, 14);
   assert.equal(TYPEWRITER_CONFIG.baseDelayMaxMs, 34);

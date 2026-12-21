@@ -143,7 +143,6 @@ function screenshotKey(label) {
 function screenshotGallery(entries, { comparison = false, missingBaseline = false } = {}) {
   const gallery = h('div', 'chat-screenshot-gallery');
   if (comparison) gallery.classList.add('is-comparison');
-  if (missingBaseline) gallery.appendChild(h('div', 'chat-screenshot-note', 'No matching Before screenshot available.'));
   for (const entry of entries) {
     const card = h('figure', 'chat-screenshot-card');
     const open = h('button', 'chat-screenshot-open');
@@ -361,6 +360,7 @@ function ensureCodeHeads(el, final = false) {
     }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
     b.onclick = () => copyWithTick(b, c.textContent, 'Could not copy this code block.');
+    codeTools(pre, c, lang, head);
     head.append(b);
   });
 }
@@ -380,6 +380,7 @@ function wrapMarkdownTables(el, final) {
       wrap.setAttribute('role', 'region');
       wrap.setAttribute('aria-label', 'Scrollable table');
       for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+      addTableCopy(wrap);
     }
   });
 }
@@ -808,8 +809,9 @@ function tickWorking(v) {
   const now = Date.now();
   const turnElapsed = fmtElapsed(now - (v.started || now));
   const call = v.activeMcpCall;
+  const steps = v.turnSteps || 0;
   v.working.querySelector('.wl-meta').textContent = call
-    ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed;
+    ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed + (steps ? ` · ${steps} step${steps > 1 ? 's' : ''}` : '');
   if (out) v.working.title = `${v.workLabel || 'Working'}… · ${fmtTok(out)} tokens`;
   if (S.current === v.id && !$('#floatIsland')?.hidden) updateFloatIsland();
 }
@@ -1353,7 +1355,7 @@ function renderHistory(v) {
           place(v, resultCard(v, turn.result, v.histWrapUp, !v.busy && turnIndex === d.turns.length - 1));
           v.histWrapUp = null;
         } else turnEvidenceChips(v, { changes: count });
-        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
+        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics && { ...turn.metrics, at: turn.at + turn.metrics.seconds * 1000 }), sources, turn?.steps));
       }
       responseParts = [];
       noteParts = [];
@@ -1827,6 +1829,7 @@ function showCurrent() {
   // A panel that opened by itself for another session's page has nothing to show here.
   if (S.stageAuto && v !== S.stageView && !v?.browserFrame) window.setStageHidden?.(true);
   S.stageView = v;
+  renderContextMeter();
   syncComposerDraft(v);
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;
@@ -1982,6 +1985,7 @@ function syncPills() {
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
   $('#optsLabel').textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
+  renderContextMeter();
   const hm = $('#homeModelBtn');
   if (hm) {
     const model = $('#modelSel').value;
