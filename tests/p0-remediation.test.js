@@ -744,3 +744,23 @@ test('Phase 5-4: project .mcp.json cannot self-declare trust:true', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a JavaScript pattern in inline code is not a file outside the project; real writes still are', () => {
+  const out = (cmd) => shell.assessCommand(cmd, 'C:\\proj').dangerous;
+  for (const cmd of [
+    'node -p "JSON.stringify(Object.keys(process.env).filter(k=>/port/i.test(k)))"',
+    'node -p "1" | Out-File a.json; node -e "console.log(Object.keys(e).filter(k=>/port|proxy/i.test(k)).join())"',
+  ]) assert.strictEqual(out(cmd), false, cmd);
+  for (const cmd of [
+    'echo hi=>/etc/x/.test(1)', 'echo hi > /etc/passwd', 'cmd /c "echo hi=>/x/.test(1"', 'FOO=>/etc/x/.test(',
+    'node -e "k=>/a/.test(k)" > C:\\Windows\\x.txt', 'node -e "[1].map(k=>/a/.test(k)); require(\'fs\').writeFileSync(\'C:/Windows/x\', 1)"',
+    'node -e "k=>/a/.test(k)"; Set-Content C:\\other\\x 1',
+  ]) assert.strictEqual(out(cmd), true, cmd);
+});
+
+test('a test run that printed results but never ended says what to look for', () => {
+  const { stillOpenNote } = require('../src/main/tools');
+  assert.match(stillOpenNote('npm run test', 'TAP version 13\nnot ok 1 - health'), /still running/);
+  assert.equal(stillOpenNote('npm run test', 'compiling'), '');
+  assert.equal(stillOpenNote('npm run dev', 'ok 1 - x'), '');
+});

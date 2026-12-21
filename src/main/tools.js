@@ -1752,7 +1752,7 @@ async function prepare(ctx, name, input) {
           const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           let out = stripAnsi(r.output).trim();
           let head = '';
-          if (r.killed === 'timeout') head = `[command timed out and was stopped]\n`;
+          if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
           if (r.killed === 'aborted') head = `[command stopped by user]\n`;
           return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0 };
         },
@@ -1819,4 +1819,12 @@ function applyPatchHunks(orig, hunks, rel) {
   return fileLines.join('\n') + (orig.endsWith('\n') || !orig.length ? '\n' : '');
 }
 
-module.exports = { guardedLookup, untrustedWeb, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, isCredentialFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };
+/** A test run that printed its results and then never ended: small models ran it again and waited just as long. */
+function stillOpenNote(command, output) {
+  if (!/\b(?:test|tests|jest|vitest|mocha|pytest)\b/i.test(command) || !/^(?:not )?ok \d|^\s*[✔✖✓✗]|\b(?:passed|failed|PASS|FAIL)\b/m.test(output)) return '';
+  return '[DROPs] The tests gave results, but the run did not end: something they opened is still running (a server, a timer, a connection). '
+    + 'Close it when the test ends, for example `t.after(() => server.close())`. Running it again without that change waits just as long.\n';
+}
+
+module.exports = {
+  stillOpenNote, guardedLookup, untrustedWeb, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, isCredentialFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };

@@ -4326,3 +4326,35 @@ test('all drawers, Settings modal, Home screen, and wide tables/diffs stay respo
   assert.equal(res.setOverflow, false);
   assert.equal(res.tblOverflow, false);
 });
+
+test('screens keep their parts apart: provider rows, About, list boxes, and Home and Settings in a small window', async () => {
+  const open = async (section) => {
+    await win.evaluate(() => { if (!document.querySelector('.settings-page')) Panels.openSettings(); });
+    await win.locator('.settings-page .set-nav button', { hasText: section }).click();
+  };
+  await resizeWindow(1280, 800);
+  await open('API keys & providers');
+  const rows = await win.$$eval('#provActiveList .prov-row', (list) => list.map((row) => [...row.children].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), mid: r.y + r.height / 2 }; })));
+  assert.ok(rows.length >= 2);
+  for (const row of rows) {
+    assert.deepEqual(row.map((c) => c.x), rows[0].map((c) => c.x), 'every provider uses the same columns');
+    assert.ok(Math.max(...row.map((c) => c.mid)) - Math.min(...row.map((c) => c.mid)) < 14, 'name, key, Test and remove are on one line');
+  }
+  await open('Appearance');
+  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['Standard', 'Comfortable']);
+  await open('About');
+  assert.ok(await win.evaluate(() => document.querySelector('#aboutLessonsBtn').closest('.set-item').querySelector('.set-label').getBoundingClientRect().width) > 300, 'the text is not squeezed by its buttons');
+  await resizeWindow(800, 600);
+  await open('Privacy & data');
+  const nav = await win.evaluate(() => { const n = document.querySelector('.settings-page .set-nav').getBoundingClientRect(), b = document.querySelector('.settings-page .set-nav button.on').getBoundingClientRect(); return { h: n.height, w: n.width, seen: b.left >= n.left && b.right <= n.right + 1 }; });
+  assert.ok(nav.h < 90 && nav.w > 600 && nav.seen, `sections are one row and the open one is in view: ${JSON.stringify(nav)}`);
+  await win.click('#closeSettingsTop');
+  await win.evaluate(() => document.querySelector('#brandHomeBtn').click());
+  await win.waitForFunction(() => document.body.classList.contains('is-home'));
+  assert.equal(await win.evaluate(() => { const r = document.querySelector('#sendBtn').getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.bottom - 4); return Boolean(top?.closest('#sendBtn, #composer')); }), true, 'nothing covers the Send button');
+  await win.evaluate(() => { if (!document.body.classList.contains('menu-open')) document.querySelector('#menuBtn').click(); });
+  assert.ok(await win.evaluate(() => document.querySelector('#sideDrawerTabs').getBoundingClientRect().top >= document.querySelector('.titlebar').getBoundingClientRect().bottom), 'the menu starts below the title bar');
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => document.body.classList.remove('menu-open'));
+  await resizeWindow(1440, 900);
+});

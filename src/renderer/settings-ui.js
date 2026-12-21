@@ -225,7 +225,7 @@ window.SettingsUI = (() => {
             ${setItem('DROPs', 'Autonomous coding engineer for your desktop.', `<span class="muted">Version ${esc(S.info.version || '')}</span>`)}
             ${setItem('Platform', '', `<span class="muted">${esc(S.info.platform || '')}</span>`)}
             ${setItem('Your data', 'Settings, sessions and encrypted keys stay on this computer, in the DROPs folder of your app data.', '')}
-            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>')}
+            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>', 'wrap')}
           </div>
         </section>
         <div class="set-empty" id="setEmpty" hidden>No settings match your search.</div>
@@ -286,6 +286,7 @@ window.SettingsUI = (() => {
       }
       $('#setEmpty', m).hidden = true;
       scroller.scrollTop = 0;
+      $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // the sections are one scrolling row in a small window
     };
     const showTab = (k) => { $('#setSearch', m).value = ''; navTo(k); };
     $$('[data-nav]', m).forEach((b) => (b.onclick = () => showTab(b.dataset.nav)));
@@ -371,7 +372,8 @@ window.SettingsUI = (() => {
     const sel = $('#setModel', m);
     fillModelSelect(sel);
     sel.value = usableModel(s.defaultModel);
-    const val = (id, v) => { $(id, m).value = v ?? ''; };
+    // A value the list does not offer (from an older version) would leave the box empty: the first choice is shown.
+    const val = (id, v) => { const el = $(id, m); el.value = v ?? ''; if (el.tagName === 'SELECT' && el.selectedIndex < 0) el.selectedIndex = 0; };
     val('#setEffort', s.effort); const profiles = $('#setMode', m);
     if (!['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode)) {
       const saved = h('option', '', 'Previous setting');

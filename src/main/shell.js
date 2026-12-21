@@ -399,8 +399,15 @@ const DANGEROUS = [
 ];
 const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\bMove-Item\b|\bmv\b|\bmove\b|\bCopy-Item\b|\bcp\b|\bcopy\b|\bSet-Content\b|\bsc\b|\bAdd-Content\b|\bac\b|\bOut-File\b|\bNew-Item\b|\bni\b|\bRename-Item\b|\btee\b|\bchmod\b|\bdd\b[^\n]*\bof=|\b(?:curl|wget)\b[^\n]*(?:-o|-O|--output)(?=[\s=."'/\\~]|[A-Za-z]:[\\/])|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\s-OutFile\b|>)/i;
 
+// `node -e "keys.filter(k=>/port/i.test(k))"`: "=>/port/" is an arrow and a pattern, not output sent to the file /port/.
+// Only inside the quoted code of an inline script, where the shell itself cannot redirect; paths in that code stay.
+const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+)("[^"]*"|'[^']*')/gi;
+const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) =>
+  run + code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches('));
+
 // A write-type command that names an absolute path outside the project (and outside temp).
-function writesOutsideRoot(cmd, root, sandbox = false) {
+function writesOutsideRoot(command, root, sandbox = false) {
+  const cmd = withoutJsPatterns(String(command || ''));
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (/(?:^|[\s"'=(>]|-[oO])(?:\.[\\/])?\.\.[\\/]|(?:^|[\s"'=(>]|-[oO])(?:~[\\/]|\$HOME[\\/]|\$env:(?:USERPROFILE|APPDATA|LOCALAPPDATA)[\\/]|%(?:USERPROFILE|APPDATA|LOCALAPPDATA)%[\\/])/i.test(cmd)) return true;
