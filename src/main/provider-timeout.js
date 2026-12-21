@@ -1,5 +1,7 @@
 'use strict';
 
+const { PROVIDERS } = require('./model-ids');
+
 const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 60_000;
 const DEFAULT_STREAM_STALL_MS = 45_000;
 // A server that answered and is silent is usually a model thinking without showing it: a small free model was
@@ -10,9 +12,31 @@ const REASONING = /(?:muse-glimmer|deepseek-r1|gpt-oss|reasoning|thinking|(?:^|:
 
 /** @typedef {{connectionTimeoutMs?: number, responseHeaderTimeoutMs?: number, firstTokenTimeoutMs?: number, streamStallMs?: number, requestTimeoutMs?: number}} TimeoutValues */
 
+const isLoopback = (host) => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host);
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch { return ''; }
+}
 function isRemote(url) {
-  try { return !['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname); }
-  catch { return false; }
+  const host = hostOf(url);
+  return Boolean(host) && !isLoopback(host);
+}
+
+// A tunnel or a rented GPU's own address: nobody sells a hosted API there.
+const TUNNEL = /(?:^|\.)(?:trycloudflare\.com|ngrok(?:-free)?\.(?:dev|app|io)|loca\.lt|ts\.net|pinggy\.(?:link|io)|devtunnels\.ms|proxy\.runpod\.net|gradio\.live)$/;
+const PRIVATE = /^(?:10|127)\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\.|^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|^\[f[cd]|\.(?:local|lan|internal|home\.arpa)$/;
+// "qwen4:latest", "llama3:8b-q4": the names Ollama gives its models. A hosted API does not use them.
+const OLLAMA_TAG = /^[^:]+:(?:latest|\d+(?:\.\d+)?[bm](?:-[\w.-]+)?)$/i;
+
+const isCustom = (provider) => provider === 'custom' || (!Object.hasOwn(PROVIDERS, provider) && !['anthropic', 'gemini', 'ollama'].includes(provider));
+/**
+ * A model server the user runs or rents. It may load the model first and serves one request at a time, so it is waited
+ * for longer. Other custom endpoints keep the short limit: one that never answers is given up on early.
+ */
+function isOwnServer(provider, model, baseURL) {
+  const host = isCustom(provider) ? hostOf(baseURL) : '';
+  if (!host) return false;
+  return isLoopback(host) || PRIVATE.test(host) || TUNNEL.test(host) || /(?:^|[./-])kaggle(?:[./-]|$)/i.test(baseURL)
+    || !host.includes('.') || OLLAMA_TAG.test(String(model).slice(String(model).indexOf(':') + 1));
 }
 
 function inputSize(system, messages) {
@@ -30,16 +54,17 @@ function inputSize(system, messages) {
 
 function timeoutPolicy({ provider, model, baseURL = '', settings = /** @type {any} */ ({}), overrides = {}, history = undefined, system, messages, maxOutputTokens = undefined }) {
   const remote = isRemote(baseURL);
-  const compatibleRemote = /trycloudflare\.com|(?:^|[./-])kaggle(?:[./-]|$)/i.test(baseURL || '')
-    || (remote && /muse-glimmer/i.test(model));
+  const ownServer = isOwnServer(provider, model, baseURL);
+  const compatibleRemote = remote && (ownServer || /muse-glimmer/i.test(model));
   const ollama = provider === 'ollama';
-  const selfHosted = ollama || compatibleRemote || provider === 'lmstudio';
+  const selfHosted = ollama || ownServer || compatibleRemote || provider === 'lmstudio';
   const reasoning = REASONING.test(model);
   const remoteInference = (ollama && remote) || compatibleRemote;
   const base = remoteInference ? 180_000 : selfHosted ? 120_000 : reasoning ? 90_000
     : provider === 'gemini' || provider === 'anthropic' ? 60_000 : 45_000;
   let first = base;
-  if (selfHosted || reasoning) {
+  // Any other custom endpoint: once it has been seen to be slow, that is allowed for.
+  if (selfHosted || reasoning || (isCustom(provider) && history?.ttftMs > 0)) {
     const tokens = inputSize(system, messages);
     const processing = history?.promptTokensPerSecond > 0 ? (tokens / history.promptTokensPerSecond) * 1000 : 0;
     const estimate = Math.max((history?.ttftMs || 0) * 1.5, processing * 1.3 + (history?.loadMs || 0) + 10_000);
