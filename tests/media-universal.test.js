@@ -138,3 +138,45 @@ test('E6: generate_image supports OpenAI and local OpenAI-compatible providers',
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('E5: readAudioVideo transcribes speech and extracts video frames', async () => {
+  const { isAudioOrVideo, readAudioVideo } = require('../src/main/media');
+  assert.equal(isAudioOrVideo('clip.mp4'), 'video');
+  assert.equal(isAudioOrVideo('note.mp3'), 'audio');
+  assert.equal(isAudioOrVideo('readme.md'), null);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-e5-av-'));
+  const vidPath = path.join(tmpDir, 'demo.mp4');
+  fs.writeFileSync(vidPath, Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /\/audio\/transcriptions$/);
+    return { ok: true, status: 200, json: async () => ({ text: 'Hello from video speech.' }) };
+  };
+  const execCmd = async (cmd, args) => {
+    if (cmd === 'ffprobe') {
+      return { ok: true, stdout: JSON.stringify({ format: { duration: '8.5' }, streams: [{ codec_type: 'video', width: 1280, height: 720 }] }), stderr: '' };
+    }
+    if (cmd === 'ffmpeg') {
+      const pattern = args[args.length - 1];
+      const outDir = path.dirname(pattern);
+      fs.writeFileSync(path.join(outDir, 'frame-01.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      fs.writeFileSync(path.join(outDir, 'frame-02.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      return { ok: true, stdout: '', stderr: '' };
+    }
+    return { ok: false, stdout: '', stderr: '' };
+  };
+  try {
+    const res = await readAudioVideo(vidPath, 'demo.mp4', { execCmd, openaiKey: 'sk-test' });
+    assert.equal(typeof res, 'object');
+    assert.match(res.text, /Duration: 8\.5s/);
+    assert.match(res.text, /Resolution: 1280x720/);
+    assert.match(res.text, /Extracted 2 video frame\(s\)/);
+    assert.match(res.text, /Hello from video speech\./);
+    assert.equal(res.images.length, 2);
+    assert.equal(res.images[0].source.media_type, 'image/jpeg');
+  } finally {
+    globalThis.fetch = realFetch;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
