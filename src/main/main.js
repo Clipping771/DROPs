@@ -1013,6 +1013,9 @@ handle('ssh:read', (_ev, target, relPath) => require('./ssh-remote').readRemoteF
 handle('ssh:write', (_ev, target, relPath, content) => require('./ssh-remote').writeRemoteFile(target, relPath, content));
 handle('ssh:list', (_ev, target, relPath) => require('./ssh-remote').listRemoteDir(target, relPath));
 handle('ssh:gitStatus', (_ev, target) => require('./ssh-remote').gitStatusRemote(target));
+handle('share:publish', (_ev, opts = {}) => require('./share').publishShare({ ...(opts || {}), dataDir: store.getDataDir() }));
+handle('share:withdraw', (_ev, id) => require('./share').withdrawShare(id, { dataDir: store.getDataDir() }));
+handle('share:list', () => require('./share').listShares(store.getDataDir()));
 handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
 handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
 handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
