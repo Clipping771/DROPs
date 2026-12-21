@@ -180,3 +180,24 @@ test('E5: readAudioVideo transcribes speech and extracts video frames', async ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('E3: transcribeAudioBuffer supports local whisper CLI with Bangla language', async () => {
+  const { transcribeAudioBuffer } = require('../src/main/media');
+  const seenArgs = [];
+  const execCmd = async (cmd, args) => {
+    seenArgs.push({ cmd, args });
+    if (cmd === 'whisper') {
+      const outDir = args[args.indexOf('--output_dir') + 1];
+      fs.writeFileSync(path.join(outDir, 'voice.txt'), 'হ্যালো, এটা বাংলা টেস্ট।', 'utf8');
+      return { ok: true, stdout: '', stderr: '' };
+    }
+    return { ok: false, stdout: '', stderr: '' };
+  };
+  const res = await transcribeAudioBuffer(Buffer.from([1, 2, 3, 4]), { lang: 'bn-BD', mimeType: 'audio/webm', execCmd });
+  assert.equal(res.ok, true);
+  assert.equal(res.engine, 'whisper-local');
+  assert.equal(res.text, 'হ্যালো, এটা বাংলা টেস্ট।');
+  assert.equal(seenArgs[0].cmd, 'whisper');
+  assert.ok(seenArgs[0].args.includes('--language'));
+  assert.equal(seenArgs[0].args[seenArgs[0].args.indexOf('--language') + 1], 'bn');
+});
