@@ -4242,3 +4242,35 @@ test('read aloud: speaker button speaks Bangla or English answers and toggles st
   assert.deepEqual(res.spoken[1], { text: 'All tests passed.', lang: 'en-US' });
   assert.ok(res.cancelled >= 2);
 });
+
+test('titlebar is draggable and narrow 640px chat+stage layout stays responsive without horizontal overflow', async () => {
+  await resizeWindow(640, 700);
+  const metrics = await win.evaluate(() => {
+    document.body.classList.remove('is-home');
+    Panels.showStage?.('terminal');
+    const tb = document.querySelector('.titlebar');
+    const wrap = document.querySelector('.tb-title-wrap');
+    const btn = document.querySelector('.titlebar button');
+    const tbDrag = getComputedStyle(tb).webkitAppRegion || getComputedStyle(tb).appRegion;
+    const wrapDrag = getComputedStyle(wrap).webkitAppRegion || getComputedStyle(wrap).appRegion;
+    const btnDrag = getComputedStyle(btn).webkitAppRegion || getComputedStyle(btn).appRegion;
+    const chat = document.querySelector('.chat')?.getBoundingClientRect();
+    const stage = document.querySelector('.stage-panel')?.getBoundingClientRect();
+    return {
+      tbDrag,
+      wrapDrag,
+      btnDrag,
+      overflowX: document.documentElement.scrollWidth > window.innerWidth,
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      chatH: chat?.height || 0,
+      stageH: stage?.height || 0,
+    };
+  });
+  await resizeWindow(1440, 900);
+  assert.equal(metrics.tbDrag, 'drag');
+  assert.equal(metrics.wrapDrag, 'drag');
+  assert.equal(metrics.btnDrag, 'no-drag');
+  assert.equal(metrics.overflowX, false, `scrollWidth ${metrics.scrollW} <= innerWidth ${metrics.innerW}`);
+  assert.ok(metrics.chatH > metrics.stageH, `chat height ${metrics.chatH} > stage height ${metrics.stageH}`);
+});
