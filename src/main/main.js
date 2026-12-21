@@ -1002,6 +1002,11 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
+handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
+handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
+handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
+handle('plugins:update', (_ev, name, opts = {}) => require('./plugins').updatePlugin(name, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
+handle('plugins:remove', (_ev, name) => require('./plugins').removePlugin(name, { dataDir: store.getDataDir(), store }));
 handle('voice:transcribe', async (_ev, payload = {}) => {
   const media = require('./media');
   const buf = Buffer.from(String(payload.base64 || ''), 'base64');
