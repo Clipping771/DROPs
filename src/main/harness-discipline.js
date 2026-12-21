@@ -555,7 +555,8 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   if (/^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
   if (uses.some((u) => EDIT_TOOLS.has(u.name))) { run.readRow = 0; run.readSince = now; return null; }
   const task = (data.todos || []).find((x) => x.status === 'in_progress');
-  if (!task || !uses.some((u) => READ_TOOLS.has(u.name))) return null;
+  const isInspect = (u) => READ_TOOLS.has(u.name) || (!run.edited && (u.name === 'browser' || u.name === 'start_process'));
+  if (!task || !uses.some(isInspect)) return null;
   run.readRow = (run.readRow || 0) + 1;
   run.readSince ||= now;
   const minutes = (now - run.readSince) / 60_000;
