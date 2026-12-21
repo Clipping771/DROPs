@@ -21,8 +21,9 @@ function registerFeatureIpc({ handle, store, getCurrentProject }) {
   handle('chrome:action', (_ev, cmd) => require('./chrome-bridge').defaultBridge.sendAction(cmd));
   handle('plugins:list', () => require('./plugins').listPlugins({ dataDir: store.getDataDir() }));
   handle('plugins:inspect', (_ev, sourceDir) => require('./plugins').inspectPlugin(sourceDir));
-  handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
-  handle('plugins:update', (_ev, name, opts = {}) => require('./plugins').updatePlugin(name, { dataDir: store.getDataDir(), store, approve: opts?.approve === true }));
+  handle('plugins:inspectUpdate', (_ev, name) => require('./plugins').inspectPluginUpdate(name, { dataDir: store.getDataDir() }));
+  handle('plugins:install', (_ev, sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true, expectedDigest: opts?.expectedDigest }));
+  handle('plugins:update', (_ev, name, opts = {}) => require('./plugins').updatePlugin(name, { dataDir: store.getDataDir(), store, approve: opts?.approve === true, expectedDigest: opts?.expectedDigest }));
   handle('plugins:remove', (_ev, name) => require('./plugins').removePlugin(name, { dataDir: store.getDataDir(), store }));
   handle('voice:transcribe', async (_ev, payload = {}) => {
     const media = require('./media');

@@ -485,7 +485,7 @@ async function anthropicTurn({ model, system, stableSystem = '', liveContext = '
     const cachedText = stableSystem || system;
     const cachedBlocks = caching && cachedText
       ? [{ type: 'text', text: cachedText, cache_control: cacheControl }, ...(stableSystem && liveContext ? [{ type: 'text', text: `# Model handoff\n<session_state>\n${liveContext}\n</session_state>` }] : [])]
-      : system;
+      : (stableSystem || system);
     const p = {
       model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens),
       system: cachedBlocks,
@@ -750,8 +750,16 @@ async function callWithRetry(opts) {
 async function callModel(opts) {
   const startedAt = Date.now();
   const ledger = opts.executionLedger;
-  const projected = ledger && CLAUDE[opts.model] && opts.stableSystem && !opts.state?.compat
-    ? projectExecutionLedger(opts.messages || [], ledger.sections, ledger.projection) : null;
+  const ledgerSections = ledger?.sections
+    ? (ledger.inline ? { ...ledger.sections, 'recent inline answers': ledger.inline } : ledger.sections)
+    : null;
+  const projected = ledgerSections && opts.stableSystem
+    ? projectExecutionLedger(opts.messages || [], ledgerSections, ledger.projection, {
+        maxChars: ledger.maxChars,
+        workspaceContext: ledger.workspaceContext,
+        smallWindowChars: ledger.smallWindowChars,
+      })
+    : null;
   const reads = compactRepeatedReads(projected || opts.messages || []);
   const logs = opts.tools?.some((tool) => tool.name === 'read_tool_output')
     ? excerptOlderLogs(reads.messages) : { messages: reads.messages, savedChars: 0 };
@@ -759,7 +767,7 @@ async function callModel(opts) {
   try {
     result = await callWithFallback({
       ...opts,
-      ...(projected ? { system: opts.stableSystem, liveContext: ledger.inline } : {}),
+      ...(projected ? { system: opts.stableSystem, liveContext: '' } : {}),
       messages: logs.messages,
     });
     return result;
@@ -825,9 +833,10 @@ async function callOne(opts) {
   const innerRetryBudgetMs = 0;
   if (providerOf(opts.model) === 'oai') {
     const chatOnly = opts.deps.getModelCapabilities?.(opts.model)?.tools === false;
+    const chatNote = '\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.';
     return require('./oai').streamTurn({
       ...opts,
-      ...(chatOnly ? { tools: [], system: `${opts.system}\n\nThe selected model can answer chat questions. It has no tools in this turn, so explain any actions you cannot perform and report only results provided in the conversation.` } : {}),
+      ...(chatOnly ? { tools: [], system: `${opts.system}${chatNote}`, ...(opts.stableSystem ? { stableSystem: `${opts.stableSystem}${chatNote}` } : {}) } : {}),
       settings: st,
       getKey: (id) => opts.deps.getProviderKey?.(id),
       maxRetryBudgetMs: innerRetryBudgetMs,
@@ -847,12 +856,13 @@ async function callOne(opts) {
     return require('./gemini').streamTurn({
       ...opts,
       ...withLiveContext(opts.system, opts.messages, opts.stableSystem, opts.liveContext),
+      liveContext: '',
       apiKey,
       getApiVersion: (model) => opts.deps.getModelCapabilities?.(model)?.apiVersion,
       maxRetryBudgetMs: innerRetryBudgetMs,
     });
   }
-  return anthropicTurn({ ...opts, ...withLiveContext(opts.system, opts.messages, opts.stableSystem, opts.liveContext) });
+  return anthropicTurn({ ...opts, ...withLiveContext(opts.system, opts.messages, opts.stableSystem, opts.liveContext), liveContext: '' });
 }
 
 // Plain, tool-less completion (summaries, commit messages). Returns text.

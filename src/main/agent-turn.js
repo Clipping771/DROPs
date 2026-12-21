@@ -502,14 +502,57 @@ async function requestStep(session, t) {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
     const stable = session.stableSystemPrompt(t.opts.model);
-    const dynamicCtx = session.dynamicPromptContext(t.opts.model, text);
     const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
-    const liveContext = [dynamicCtx, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
+    const agentPrompt = require('./agent-prompt');
+    const ctxWin = providers.contextWindow(t.opts.model, s);
+    // Compute workspace context & repo map ONCE per turn (re-fit only if fallback changes context window);
+    // activePlan and progress update dynamically if the plan/todos change mid-turn.
+    if (!run.turnStaticCache || run.turnStaticCache.ctxWin !== ctxWin) {
+      const built = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+        cachedRepoMap: run.turnStaticCache?.rawRepoMap,
+        handoffChars: handoff.length,
+      });
+      run.turnStaticCache = { ctxWin, ...built };
+    }
+    const dynamicStep = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+      cachedRepoMap: run.turnStaticCache.rawRepoMap,
+      handoffChars: handoff.length,
+    });
+    const { 'saved plan': _savedPlan, 'task plan': fullTaskPlan, ...restSections } = sections;
+    let taskPlanSection = fullTaskPlan;
+    if (ctxWin <= 32768 && Array.isArray(session.data.todos) && session.data.todos.length) {
+      if (run.lastSentTodos) {
+        const changed = session.data.todos.filter((td) => {
+          const prev = run.lastSentTodos.get(td.id || td.content);
+          return !prev || prev.status !== td.status || prev.content !== td.content || prev.blocker !== td.blocker || prev.evidence !== td.evidence;
+        });
+        taskPlanSection = changed.length
+          ? 'Todo status updates:\n' + changed.map((td) => `- [${td.status}] ${td.id ? `${td.id} · ` : ''}${td.content}`).join('\n')
+          : run.lastTaskPlanText || '';
+      }
+      run.lastTaskPlanText = taskPlanSection;
+      run.lastSentTodos = new Map(session.data.todos.map((td) => [td.id || td.content, { status: td.status, content: td.content, blocker: td.blocker, evidence: td.evidence }]));
+    }
+    const ledgerSections = {
+      ...(dynamicStep.planHeader ? { 'active implementation plan': dynamicStep.planHeader } : {}),
+      ...(dynamicStep.activeStep ? { 'active step': dynamicStep.activeStep } : {}),
+      ...(taskPlanSection ? { 'task plan': taskPlanSection } : {}),
+      ...restSections,
+      ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
+    };
+    const ledgerBudgetChars = Math.max(400, (run.turnStaticCache.maxChars || 12000) - (run.turnStaticCache.staticWorkspace?.length || 0));
+    const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
-    const isAnthropic = providers.providerOf(t.opts.model) === 'anthropic';
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: isAnthropic ? liveContext : handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
-      executionLedger: { sections, inline, projection: run.ledgerProjection ||= {} },
+      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
+      executionLedger: {
+        sections: ledgerSections,
+        workspaceContext: run.turnStaticCache.staticWorkspace,
+        inline,
+        projection: run.ledgerProjection ||= {},
+        maxChars: ledgerBudgetChars,
+        smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
+      },
       effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });
