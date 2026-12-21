@@ -273,13 +273,15 @@ async function designReviewFindings(session, t, look, findings) {
   if (!reviewers.length) return;
   run.designReviews = (run.designReviews || 0) + 1;
   // An overloaded reviewer is not waited for: the next model that can see is asked instead.
+  const refImg = discipline.findDesignReferenceImage?.(session.data.projectDir);
+  const reviewImages = [...look.images.slice(0, 1), ...(refImg ? [refImg] : [])];
   let defects = null, reviewer = null, failed = null;
   for (const model of reviewers) {
     const limit = AbortSignal.timeout(DESIGN_REVIEW_MS);
     try {
       const res = await session.requestModel('Design review', {
         model, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
-        messages: [{ role: 'user', content: [...look.images.slice(0, 1), { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text) }] }],
+        messages: [{ role: 'user', content: [...reviewImages, { type: 'text', text: discipline.designReviewPrompt(session.data.lastUserGoal?.text, Boolean(refImg)) }] }],
         tools: [], effort: 'low', signal: signal ? AbortSignal.any([signal, limit]) : limit, retryDelays: [],
         emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
       });

@@ -494,3 +494,20 @@ test('an error on a site that was only looked at is not our unfinished work', ()
   assert.equal(seen('https://my-shop.example.com/', true), 'console error on /', 'after a change it may be the deployed result');
   assert.equal(pageProblem('text', {}), null);
 });
+
+test('F4: design review compares against a reference good example when present and includes craft criteria', () => {
+  const { findDesignReferenceImage, designReviewPrompt } = require('../src/main/harness-discipline');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-f4-ref-'));
+  try {
+    assert.equal(findDesignReferenceImage(tmp), null);
+    assert.match(designReviewPrompt('Build a pricing page', false), /high-craft production web app/);
+    fs.mkdirSync(path.join(tmp, '.drops'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.drops', 'design-reference.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const ref = findDesignReferenceImage(tmp);
+    assert.equal(ref?.type, 'image');
+    assert.equal(ref?.source?.media_type, 'image/png');
+    assert.match(designReviewPrompt('Build a pricing page', true), /Image 2 is the reference good example/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
