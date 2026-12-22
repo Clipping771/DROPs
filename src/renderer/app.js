@@ -443,7 +443,7 @@ function summarize(name, input = {}) {
   if (name === 'process_output' || name === 'stop_process') return input.id;
   if (name === 'task') return input.description;
   if (name === 'remember') return input.note;
-  if (name === 'browser') return [input.action, input.url || input.target || input.key || ''].filter(Boolean).join(' ');
+  if (name === 'browser') return [input.action, input.url || input.target || input.key || (Array.isArray(input.steps) ? input.steps.join(', ').slice(0, 120) : '')].filter(Boolean).join(' ');
   if (name === 'app') return [input.action, input.target || input.url || ''].filter(Boolean).join(' ');
   return input.path || '';
 }

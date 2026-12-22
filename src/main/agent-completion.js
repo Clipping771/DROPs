@@ -265,14 +265,19 @@ function uiAndPlanFindings(session, t, replyText, findings) {
 async function selfCheckFindings(session, t, findings, images) {
   const { s, run } = t;
   t.selfChecked = false;
-  if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
+  if (s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
   const isStatic = !!session.isStaticSite?.();
+  // The model used the page itself, at desktop width: DROPs still looks at the phone width, and speaks only of a problem.
+  const quiet = !run.uiDirty;
+  if (quiet && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
   // Running a project's dev server executes its scripts: only where the UI check is on, and outside full auto only
   // after the user says yes to starting it (lookAtDevApp asks, with "always" for that command).
   if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
   let look = null;
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
+  run.phoneDue = false;
+  if (quiet && !look.issue) return;
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;
   run.uiDirty = false;
@@ -285,6 +290,49 @@ async function selfCheckFindings(session, t, findings, images) {
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.
   if (!look.issue && !look.errors?.length) await designReviewFindings(session, t, look, findings);
+}
+
+// A small wish ("make the button blue") has no path to walk; a feature or a game has.
+const PATH_REQUEST = 160;
+const GAME = /\b(?:games?|canvas|player|score|levels?|enem(?:y|ies)|khela)\b|গেম|খেলা/i;
+
+/** Files that import what this run changed and were not changed themselves: where a change breaks something unseen. */
+function untouchedUsers(session, changed) {
+  try {
+    const cg = require('./codegraph'), root = session.data.projectDir, g = cg.buildGraph(root, { cache: true }), out = new Set();
+    for (const f of changed) for (const [by] of cg.dependents(g, f, 1)) if (!changed.includes(by) && !/(?:^|\/)tests?\/|\.(?:test|spec)\./i.test(by)) out.add(by);
+    return [...out].slice(0, 6);
+  } catch { return []; }
+}
+
+/**
+ * Integration check, once per run: the parts of a web app or game work alone, but nobody has walked one whole path
+ * through the running app. The model walks it with one `play` call and compares numbers with the request. The
+ * message names what to look at and never what the code must refuse: a made-up rule there made a model break
+ * correct work. Nothing is asked when a problem of the page is still open, or when the path was already played.
+ */
+function integrationFindings(session, t, findings) {
+  const { s, run } = t;
+  if (run.integrationAsked || run.isSubagent || run.uiIssue || run.uiDirty || run.played || !run.edited || s?.uiCheck === false || !require('./browser').available()) return;
+  const changed = [...(run.editedFiles || [])].map((f) => path.relative(session.data.projectDir, path.resolve(session.data.projectDir, f)).replace(/\\/g, '/'));
+  const code = changed.filter((f) => /\.(?:html?|[cm]?[jt]sx?|vue|svelte|astro)$/i.test(f) && !/(?:^|\/)tests?\/|\.(?:test|spec)\./i.test(f));
+  const request = String(session.data.lastUserGoal?.full || t.text || '');
+  const game = GAME.test(request);
+  const page = code.some((f) => guards.isUiFile(f)) || session.isStaticSite?.();
+  if (!code.length || !page || (request.length < PATH_REQUEST && !game)) return;
+  run.integrationAsked = true;
+  const users = untouchedUsers(session, code);
+  const points = [
+    'Names first: each id, function, file and text the request fixes is there exactly as written.',
+    'Then ONE call of the browser tool with action "play" on the running app (open it first; a plain page needs a small local server from start_process), through one whole path: start, use the main feature, reach its end (won, lost, saved, empty), then "reload" or start again.',
+    ...(game ? ['In a game: while a key is held the position changes in the right direction, after it is let go it stops, a hit or a point changes the score, the end stops the game, and a new game starts from the first values.'] : []),
+    ...(users.length ? [`These files use what you changed and were not changed: ${users.join(', ')}. The path goes through at least one of them.`] : []),
+  ];
+  findings.push(`[DROPs integration check] (From DROPs, not from the user.) Parts that work alone can still fail together. Walk one whole path through the running app and judge it by its numbers, not by how it looks.
+${points.map((p, i) => `${i + 1}. ${p}`).join('\n')}
+Example: {"action": "play", "steps": ["click Start", "hold ArrowRight 0.5", "press Space", "fill Name = Ana", "click 120,80", "wait 1", "reload"], "read": ["player.x", "document.querySelector('#score').textContent"]}
+Compare the numbers with the words of the request. Where they disagree, fix the code and play the same steps again. Where they agree, change nothing: no new rule, refusal or feature the request does not ask for.`);
+  session.emit('notice', { internal: true, message: 'Integration check: DROPs asked the agent to walk one whole path through the running app and compare the numbers.' });
 }
 
 // How long one reviewer may take; a working one answers in about five seconds.
@@ -794,6 +842,7 @@ async function verifyCompletion(session, t, message) {
   await selfCheckFindings(session, t, findings, images);
   await mcpLookFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
+  integrationFindings(session, t, findings);
   planFollowUpFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
@@ -823,4 +872,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { integrationFindings, lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
