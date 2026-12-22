@@ -187,6 +187,27 @@ test('browser: a dead button and missing page code are reported as issues', { ti
   } finally { dead.close(); }
 });
 
+test('browser: double_click works, and a step that should do nothing is told but is no problem', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title>
+    <ul><li><span class="text" ondblclick="this.textContent='editing'">Buy milk</span></li></ul><button aria-pressed="true">All</button><button>Dead</button>
+    <form onsubmit="return false"><input id="new" aria-label="New"></form>`));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const key = `dbl-${process.pid}`;
+  t.after(() => { srv.close(); return browser.act(key, { action: 'close' }); });
+  try { await browser.act(key, { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/` }); } catch (e) { if (/No browser/.test(e.message)) return t.skip(e.message); throw e; }
+  for (const step of [{ action: 'click', target: '.text' }, { action: 'click', target: 'All' }, { action: 'press', key: 'Enter', target: 'New' }]) {
+    const r = await browser.act(key, step);
+    assert.equal(r.issue, null, JSON.stringify(step));
+    assert.equal(r.still, true);
+    assert.match(r.text, /That is right if this step should do nothing/);
+  }
+  assert.match((await browser.act(key, { action: 'click', target: 'Dead' })).issue, /clicking "Dead" changed nothing/);
+  const r = await browser.act(key, { action: 'double_click', target: '.text' });
+  assert.match(r.text, /editing/);
+  assert.equal(r.issue, null);
+});
+
 test('browser: a request the page cancelled itself (a Next.js prefetch) is not reported as a problem', { timeout: 120_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const s = http.createServer((req, res) => {

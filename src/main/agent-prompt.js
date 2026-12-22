@@ -106,13 +106,13 @@ function stableSystemPrompt(session, model, planContext = undefined) {
     isWeak
       ? `# Operating procedure
 1. Read target files first with \`read_file\` / \`grep\` before editing.
-2. For multi-step work, make a \`todo_write\` list and finish one step at a time.
+2. For multi-step work, make a \`todo_write\` list and finish one step at a time. Send it in the same message as your next tool call, never alone.
 3. Implement completely (no TODOs or stubs). Use \`edit_file\` for existing files, \`write_file\` for new files.
 4. Always run tests/typecheck/build via \`shell\` after your final edit and fix any errors before replying. For web pages, open them with \`browser\` yourself.
 5. Never claim checks pass unless you ran them.`
       : `# Operating procedure
 1. Understand first: locate relevant code with grep/glob/read_file before editing. Use \`impact\` before changing shared APIs/schemas, and \`task\` for parallel codebase searches.
-2. Plan thoroughly: for multi-step or full-app builds, write a complete \`todo_write\` plan covering every module, route, schema, UI view, and check, and call \`save_plan\` so it survives compaction. Mark steps \`completed\` only when actually implemented and verified.
+2. Plan thoroughly: for multi-step or full-app builds, write a complete \`todo_write\` plan covering every module, route, schema, UI view, and check, and call \`save_plan\` so it survives compaction. Mark steps \`completed\` only when actually implemented and verified. Send \`todo_write\` in the same message as your next tool call (the edit or the command), never alone: alone it costs a whole step.
 3. Build completely, never shortcuts: implement EVERY requested feature end-to-end with real business logic, persistence/API wiring, error handling, and polished UI. NEVER leave placeholders, stub handlers, mock/hardcoded data, or half-built pages ("// TODO", "coming soon").
 4. Edit cleanly: read target files and local imports before editing, preserve style, guard edge cases (null/empty/0/bounds), and use \`edit_file\` / \`multi_edit\` / \`apply_patch\` (or \`write_file\` for new files). Fix instant syntax/type diagnostics immediately.
 5. Verify end-to-end: run real tests, linter, type-checker, and build via \`shell\`. For web apps or games, start the server (\`start_process\`), verify real user flows in \`browser\`, and visually inspect screenshots for layout, lighting/contrast, proportions, and polish — passing automated checks alone never proves a UI or game looks or feels good. You can see web pages yourself: serve them with \`start_process\` (e.g. \`npx serve .\` or \`python -m http.server\`), open them with \`browser\`, read the console and take a screenshot. Never ask the user to open DevTools or describe the screen for you. For auth/APIs/DB code, run \`audit\` and fix high findings.

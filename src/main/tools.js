@@ -252,11 +252,11 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; double_click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'upload', 'download', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
+        action: { type: 'string', enum: ['open', 'click', 'double_click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'upload', 'download', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
         url: { type: 'string' }, target: { type: 'string' }, to: { type: 'string', description: 'For drag: drop target.' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
         dx: { type: 'number', description: 'For drag: horizontal pixels.' }, dy: { type: 'number', description: 'For drag: vertical pixels.' },
         files: { type: 'array', items: { type: 'string' }, description: 'For upload: project-relative file paths.' },
@@ -282,7 +282,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'todo_write',
-    description: 'Create or update the task plan shown to the user. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps. For dependent steps, assign unique IDs and list prerequisite IDs. Record how to verify each step.',
+    description: 'Create or update the task plan shown to the user. Send it together with your next tool call in one message, not alone. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps. For dependent steps, assign unique IDs and list prerequisite IDs. Record how to verify each step.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1412,6 +1412,11 @@ async function prepare(ctx, name, input) {
       const rel = relOf(root, abs);
       const st = await fsp.stat(abs).catch(() => null);
       if (!st) throw new Error(`File not found: ${rel}`);
+      if (st.isDirectory() && path.basename(abs) === 'node_modules' && ctx.turn?.at && st.birthtimeMs >= ctx.turn.at && !(await fsp.lstat(abs)).isSymbolicLink()) {
+        // Packages the agent installed for a check of its own: any number of files, and an install brings them back.
+        return { kind: 'edit', summary: `delete ${rel}/ (installed in this task)`, abs, scratchFolder: true,
+          run: async () => { await fsp.rm(abs, { recursive: true, maxRetries: 3 }); return `Deleted ${rel}/.`; } };
+      }
       if (st.isDirectory()) {
         const files = await scratchFolderFiles(abs, ctx.turn?.at);
         if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
@@ -1428,6 +1433,7 @@ async function prepare(ctx, name, input) {
       }
       return {
         kind: 'edit', summary: `delete ${rel}`, abs,
+        madeHere: !!ctx.turn?.at && st.birthtimeMs >= ctx.turn.at && ctx.turn.files?.[abs] == null, // also when a command made it
         run: async () => {
           const absRun = resolveInRoot(ctx.root, input.path);
           const stRun = await fsp.lstat(absRun).catch(() => null);

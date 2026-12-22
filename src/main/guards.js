@@ -137,7 +137,7 @@ class LoopGuard {
       }
       return `Loop guard: you made this exact call ${n} times in a row with no progress. Stop repeating it — re-read the relevant code, try a different approach, or ask the user.`;
     }
-    if (EDIT_CALLS.has(name) && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
+    if (EDIT_CALLS.has(name) && name !== 'delete_file' && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
       const fileKey = failureKey(name, input);
       const seq = this.recentEditSigs.get(fileKey) || [];
       const isCircular = seq.length >= 2 && seq[seq.length - 1] !== sig && seq.includes(sig);
@@ -208,6 +208,11 @@ class LoopGuard {
         seq.push(sig);
         if (seq.length > 8) seq.shift();
         this.recentEditSigs.set(key, seq);
+        // A deleted file starts from nothing: writing the same check script again is no failed edit tried twice.
+        if (name === 'delete_file') {
+          for (const old of seq) this.editHistory.delete(old);
+          this.recentEditSigs.delete(key);
+        }
         this.shellFailsSinceEdit = false;
         this.sigCountsSinceEdit.clear();
       } else if (name === 'delete_file') {

@@ -39,7 +39,7 @@ test('browser: a sticky header or an open drawer over the page is no layout prob
 });
 
 /** Runs scripted model steps in Full Auto; returns what DROPs sent back to the model. */
-async function play(t, dir, steps, settings = {}) {
+async function play(t, dir, steps, settings = {}, request = 'make the button count clicks') {
   const orig = providers.callModel;
   let i = 0;
   providers.callModel = async () => {
@@ -49,7 +49,7 @@ async function play(t, dir, steps, settings = {}) {
   const data = { id: `sendback-${Math.random()}`, title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
   const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ completionAudit: false, crossModelGate: false, designReview: false, evidenceCheck: false, pagePictures: false, ...settings }), getApiKey: () => 'x', getGeminiKey: () => null });
   t.after(() => { providers.callModel = orig; agent.dispose(); });
-  await agent.send('make the button count clicks', { model: 'ollama:gemma4:4b', effort: 'low', mode: 'yolo' });
+  await agent.send(request, { model: 'ollama:gemma4:4b', effort: 'low', mode: 'yolo' });
   return data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'text' && /\[DROPs/.test(b.text)).map((b) => b.text);
 }
 const PAGE = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Counter</title></head><body style="font:18px sans-serif;margin:60px"><h1>Counter</h1><p>Press the button to count.</p><button id="b" style="padding:12px 24px;font-size:18px">Count</button><p id="n">0</p><script src="app.js"></script></body></html>';
@@ -170,4 +170,29 @@ test('a short prompt keeps the correction when the goal has to be cut', () => {
   assert.ok(text.length <= 300 && text.endsWith('make it blue)'), text);
   assert.equal(goalText({ lastUserGoal: { text: 'build a shop' } }, 300), 'build a shop');
   assert.equal(goalText({}), '');
+});
+
+test('a bug shown by a script, fixed, checked and cleaned up in a project without tests is not sent back', { timeout: 90_000 }, async (t) => {
+  const dir = temp(t, { 'package.json': '{"name":"x","scripts":{"test":"node --test"}}', 'counter.js': 'let n = 0;\nmodule.exports = { take: () => --n, left: () => n };\n' });
+  const code = { name: 'read_file', input: { path: 'counter.js' } };
+  const script = { name: 'write_file', input: { path: 'verify-counter.js', content: "const c = require('./counter');\nlet threw = false;\ntry { c.take(); } catch { threw = true; }\nif (!threw || c.left() < 0) { console.log('FAIL: went to ' + c.left()); process.exit(1); }\nconsole.log('ok');\n" } };
+  const fix = { name: 'edit_file', input: { path: 'counter.js', old_string: 'take: () => --n', new_string: "take: () => { if (n < 1) throw new Error('empty'); return --n; }" } };
+  const code2 = process.platform === 'win32' ? '$LASTEXITCODE' : '$?';
+  const sent = await play(t, dir, [code, script, { name: 'shell', input: { command: 'node verify-counter.js' } }, fix,
+    { name: 'shell', input: { command: `node verify-counter.js; echo "verify exit: ${code2}"; npm run test; echo "test exit: ${code2}"` } },
+    { name: 'delete_file', input: { path: 'verify-counter.js' } }, 'Fixed in `counter.js`: `take` now throws when nothing is left.']);
+  assert.deepEqual(sent.filter((x) => /verification guard/i.test(x)), []);
+  assert.ok(!fs.existsSync(path.join(dir, 'verify-counter.js')));
+});
+
+test('a reported bug that was shown and checked with own scripts, removed by a command, needs no second check', { timeout: 90_000 }, async (t) => {
+  const dir = temp(t, { 'package.json': '{"name":"x","scripts":{"test":"node --test"}}', 'add.js': 'module.exports = (a, b) => a - b;\n', 'add.test.js': "const test = require('node:test');\ntest('zero', () => { if (require('./add')(0, 0) !== 0) throw new Error('no'); });\n" });
+  const script = (name) => ({ name: 'write_file', input: { path: name, content: "if (require('./add')(2, 3) !== 5) { console.log('FAIL'); process.exit(1); }\nconsole.log('ok');\n" } });
+  const run = (command) => ({ name: 'shell', input: { command } });
+  const sent = await play(t, dir, [{ name: 'read_file', input: { path: 'add.js' } }, script('repro.js'), run('node repro.js'),
+    { name: 'edit_file', input: { path: 'add.js', old_string: 'a - b', new_string: 'a + b' } }, run('node repro.js; npm run test'),
+    script('repro2.js'), run('node repro2.js'), run(process.platform === 'win32' ? 'Remove-Item repro.js, repro2.js' : 'rm repro.js repro2.js'),
+    'Fixed: `add.js` subtracted instead of adding.'], {}, 'add(2, 3) gives the wrong result, it is broken. Fix it.');
+  assert.deepEqual(sent.filter((x) => /verification guard|behavior check/i.test(x)), []);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => /repro/.test(f)), []);
 });

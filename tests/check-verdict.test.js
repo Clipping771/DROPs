@@ -89,3 +89,34 @@ test('a step that is really removed without being done is still reported', () =>
   notePlan(r, [], [{ content: 'Write parser', status: 'completed', id: 'a' }]);
   assert.deepStrictEqual(planProblems(r).dropped, ['Handle nested quotes']);
 });
+
+test('a project without tests: its empty test run says nothing, the other check of the line does', () => {
+  const line = (command, output) => verdict({ command, output, isError: false, empty: true, isCheck: (p) => guards.isVerificationCommand(p, [], ['check.js']) });
+  const both = line('node check.js; echo "check exit: $LASTEXITCODE"; npm run test', 'fine\ncheck exit: 0\n' + TAP(0, 0));
+  assert.deepStrictEqual([both.passed, both.checks], [true, ['node check.js']]);
+  assert.strictEqual(line('node check.js; echo "check exit: $LASTEXITCODE"; npm run test', 'bad\ncheck exit: 1\n' + TAP(0, 0)).passed, false);
+  assert.strictEqual(line('npm run test', TAP(0, 0)).passed, false, 'alone it proves nothing');
+});
+
+test('a script that showed the bug before the fix and was deleted does not stay a failed check', () => {
+  const data = { projectDir: __dirname }, r = { startedAt: Date.now() - 5 };
+  recordVerification(data, r, { command: 'node reproduce-bug.js', output: 'FAIL: went to -1', passed: false, parts: ['node reproduce-bug.js'] });
+  recordVerification(data, r, { command: 'node check-verdict.test.js', output: 'Error', passed: false, parts: ['node check-verdict.test.js'] });
+  assert.strictEqual(r.lastVerify, 'fail');
+  recordVerification(data, r, { command: 'node other.js', output: 'ok', passed: true, parts: ['node other.js'] });
+  assert.deepStrictEqual(data.verificationChecks.filter((c) => c.failure).map((c) => c.display), ['node check-verdict.test.js'], 'a script that is still there must pass');
+});
+
+test('loop guard: deleting and writing a check script again is not going in circles', () => {
+  const g = new guards.LoopGuard(), file = { path: 'verify.js', content: 'x' };
+  for (let i = 0; i < 3; i++) {
+    for (const [name, input] of [['write_file', file], ['delete_file', { path: 'verify.js' }]]) {
+      assert.strictEqual(g.check(name, input), null, `${name} round ${i}`);
+      g.record(name, input, true);
+      g.record('shell', { command: `npm test ${i}` }, false, 'failed');
+    }
+  }
+  const h = new guards.LoopGuard(), edit = { path: 'a.js', old_string: 'a', new_string: 'b' };
+  h.record('edit_file', edit, true); h.record('shell', { command: 'npm test' }, false, 'failed');
+  assert.match(h.check('edit_file', edit) || '', /already tried this exact edit/);
+});

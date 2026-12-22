@@ -15,7 +15,7 @@ const shell = require('./shell');
 const lessons = require('./lessons');
 const contracts = require('./contracts');
 const preview = require('./preview');
-const { recordVerification } = require('./agent-evidence');
+const { recordVerification, settleDeletedScripts } = require('./agent-evidence');
 const { isPlanMode, isReviewMode, requiresSandbox, isCodeAutoMode, sandboxCheck } = require('./agent-modes');
 
 /** The problem a page showed, if it is this work's to fix: an error on someone else's site that was only looked at is not. */
@@ -295,6 +295,34 @@ function onToolError(session, { u, opts, run }, text) {
 
 const fileKey = (k) => String(k).replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
 
+/**
+ * Deleting a scratch file this same run created (a temp QA harness) puts the project back as it was: it must
+ * not demand a fresh verification, or "verify → clean up → verify again" loops.
+ */
+function scratchDeleted(run, keys) {
+  for (const k of keys) {
+    run.createdFiles.delete(fileKey(k));
+    for (const e of [...run.editedFiles]) if (fileKey(e) === fileKey(k)) run.editedFiles.delete(e);
+  }
+  if (run.createdFiles.size) return;
+  const snap = run.scratchSnap;
+  run.scratchSnap = null;
+  if (!snap || snap.real) return;
+  // A check that passed while the scratch file was there (often that file itself) still counts.
+  if (!run.verifiedAfterEdit) { run.verifiedAfterEdit = snap.verifiedAfterEdit; run.lastVerify = snap.lastVerify; }
+  run.ranBehaviorCheck = run.ranBehaviorCheck || snap.ranBehaviorCheck;
+  run.uiDirty = run.uiDirty && snap.uiDirty;
+  if (!run.editedFiles.size) run.edited = snap.edited;
+}
+
+/** A command can delete scratch files as well ("Remove-Item repro.js"): they are no longer changes of this run. */
+function forgetDeletedScratch(session, run) {
+  if (!run.createdFiles?.size) return;
+  const gone = [...run.createdFiles].filter((k) => !fs.existsSync(path.resolve(session.data.projectDir, k)));
+  if (gone.length) scratchDeleted(run, gone);
+  settleDeletedScripts(session.data, run);
+}
+
 /** An edit marks the run as needing verification again; deleting a scratch file it created undoes that. */
 function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
   const keys = editedPaths.length ? editedPaths : [brand.memoryFile(session.data.projectDir)];
@@ -304,24 +332,13 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
     if (!isError) { run.edited = true; for (const k of keys) run.editedFiles.add(k); }
     return;
   }
-  if (u.name === 'delete_file' && !isError && keys.every((k) => run.createdFiles.has(fileKey(k)))) {
-    // Deleting a scratch file this same run created (a temp QA harness) puts the project back as
-    // it was: it must not demand a fresh verification, or "verify → clean up → verify again" loops.
-    for (const k of keys) {
-      run.createdFiles.delete(fileKey(k));
-      for (const e of [...run.editedFiles]) if (fileKey(e) === fileKey(k)) run.editedFiles.delete(e);
-    }
-    if (!run.createdFiles.size && run.scratchSnap && !run.scratchSnap.real) {
-      run.verifiedAfterEdit = run.scratchSnap.verifiedAfterEdit;
-      run.lastVerify = run.scratchSnap.lastVerify;
-      run.uiDirty = run.scratchSnap.uiDirty;
-      if (!run.editedFiles.size) run.edited = run.scratchSnap.edited;
-    }
-    if (!run.createdFiles.size) run.scratchSnap = null;
+  if (u.name === 'delete_file' && !isError && (prep.madeHere || keys.every((k) => run.createdFiles.has(fileKey(k))))) {
+    scratchDeleted(run, keys);
+    settleDeletedScripts(session.data, run);
   } else {
     const isNewFile = !isError && u.name === 'write_file' && !!prep.preview?.isNew;
     if (isNewFile) {
-      if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, real: false };
+      if (!run.createdFiles.size) run.scratchSnap = { verifiedAfterEdit: run.verifiedAfterEdit, lastVerify: run.lastVerify, uiDirty: !!run.uiDirty, edited: !!run.edited, ranBehaviorCheck: !!run.ranBehaviorCheck, real: false };
       for (const k of keys) { run.createdFiles.add(fileKey(k)); (run.scratchFiles ||= new Set()).add(fileKey(k)); }
     } else if (run.scratchSnap) run.scratchSnap.real = true;
     run.edited = true; run.milestoneDirty = true; run.verifiedAfterEdit = false; run.lastVerify = null; run.failNudged = false; run.ranBehaviorCheck = false; run.lookedInBrowser = false;
@@ -363,9 +380,9 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
   const issue = pageProblem(res, run);
   if (issue) run.uiIssue = issue;
   // Only a click or Enter that worked clears it; re-opening a page proves nothing.
-  else if (!isError && ['click', 'press'].includes(u.input.action)) run.uiIssue = null;
+  else if (!isError && !res?.still && ['click', 'double_click', 'press'].includes(u.input.action)) run.uiIssue = null;
   // A plain site has no tests or build: using the page and seeing it work is its real check.
-  if (!isError && ['click', 'press', 'fill'].includes(u.input.action)) run.pageUsed = true;
+  if (!isError && ['click', 'double_click', 'press', 'fill'].includes(u.input.action)) run.pageUsed = true;
   if (run.edited && run.pageUsed && !run.uiDirty && !run.uiIssue && !run.diagErrors?.size && session.isStaticSite?.()
     && !session.settings?.().requireVerification && [...run.editedFiles].every((f) => /\.(?:html?|css|m?js|json|svg|md|txt)$/i.test(f))) run.verifiedAfterEdit = true;
 }
@@ -378,7 +395,8 @@ async function recordShellVerification(session, { u, ctx, run }, { generation, b
   if (ctx.signal?.aborted) return text;
   const recheck = recordVerification(session.data, run, { command: u.input.command, passed: outcome.passed, output: text, toolId: u.id, parts: outcome.checks, empty });
   if (outcome.passed && isError) text += `\n[DROPs] The tests passed (${outcome.counts.pass}); only another part of this command line failed.`;
-  if (outcome.passed && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b/i.test(String(u.input.command || ''))) {
+  // Tests, or a script of its own that runs the code; a build, a linter or a syntax check shows no behaviour.
+  if (outcome.passed && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b|(?:^|[;&|]\s*)(?:node|python3?|py|ruby|php|bun|tsx)\s+(?!--check|-m\b)[\w./\\-]+\.\w{2,4}\b/im.test(String(u.input.command || ''))) {
     run.ranBehaviorCheck = true;
   }
   session.publishVerification();
@@ -439,13 +457,15 @@ async function execute(session, call, prep) {
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
-  const exitError = (typeof res === 'object' && !!res.isError) || emptySuite;
+  const exitError = typeof res === 'object' && !!res.isError;
   // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
-  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError,
+  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite,
     isCheck: (part) => guards.isVerificationCommand(part, run.verify, [...run.editedFiles]) }) : null;
-  const isError = exitError || !!outcome?.hiddenFail;
+  // No tests in the project: nothing failed when another check has passed since the last change.
+  const stillProven = emptySuite && !exitError && !outcome?.hiddenFail && (outcome?.passed || (run.verifiedAfterEdit && run.lastVerify === 'pass'));
+  const isError = exitError || !!outcome?.hiddenFail || (emptySuite && !stillProven);
   if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
-  if (emptySuite) text += '\n[DROPs] The test runner reported no passing tests.';
+  if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.' : ''}`;
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);
@@ -461,8 +481,9 @@ async function execute(session, call, prep) {
     }
   }
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
+  if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
-  if (isVerification) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
+  if (isVerification && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
   if (prep.kind === 'shell' && isError) text += session.debugFailure(run, u.input.command, text);

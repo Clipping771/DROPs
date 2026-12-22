@@ -1427,7 +1427,17 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         await settle();
         break;
       }
-      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); if (s.isMobile) await el.tap(); else await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'click': { const before = await fingerprint(page); s.inflight.clear(); const el = await locate(page, input.target, 'click'); await aimLocator(el, 'Click ' + input.target); s.expectsChange = await promisesAction(el); if (s.isMobile) await el.tap(); else await el.click(); s.lastStatus = null; s.unchanged = await afterInteract(before); break; }
+      case 'double_click': {
+        const before = await fingerprint(page);
+        s.inflight.clear();
+        const el = await locate(page, input.target, 'click');
+        await aimLocator(el, 'Double-click ' + input.target);
+        await el.dblclick();
+        s.expectsChange = false;
+        s.unchanged = await afterInteract(before);
+        break;
+      }
       case 'hover': {
         if (!input.target) throw new Error('hover needs a target.');
         const before = await fingerprint(page);
@@ -1499,9 +1509,12 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       case 'press': {
         const before = await fingerprint(page);
         s.inflight.clear();
-        if (input.target) { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Press ' + (input.key || 'Enter')); await el.press(input.key || 'Enter'); }
+        let blank = false; // Enter in an empty field does nothing on a good page
+        const isBlank = (n) => 'value' in n && !/^(submit|button|checkbox|radio)$/.test(n.type) && !String(n.value).trim();
+        if (input.target) { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Press ' + (input.key || 'Enter')); blank = await el.evaluate(isBlank, null, { timeout: 2000 }).catch(() => false); await el.press(input.key || 'Enter'); }
         else { emitCursor(true, 'Press ' + (input.key || 'Enter'), 0.5, 0.5); await page.keyboard.press(input.key || 'Enter'); }
         const same = await afterInteract(before);
+        s.expectsChange = !blank;
         s.unchanged = /^(Enter|NumpadEnter)$/.test(input.key || 'Enter') && same;
         break;
       }
@@ -1865,8 +1878,11 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   const { text } = view;
   // Problems a user would hit, for the agent's UI check: errors since this step, or a click/Enter that
   // changed nothing at all (a submit that did not submit, a link that did not go anywhere).
-  const unchanged = s.unchanged && ['click', 'press'].includes(action) && activePage === page;
-  s.unchanged = false;
+  // Text that is not a control, a button that is already chosen or an empty field may well do nothing: that is
+  // told to the model, but it is no problem that holds back the finish.
+  const still = s.unchanged && ['click', 'double_click', 'press'].includes(action) && activePage === page;
+  const unchanged = still && s.expectsChange !== false;
+  s.unchanged = false; s.expectsChange = undefined;
   const errors = (s.lastEvents || []).filter((e) => !/^dialog/.test(e));
   const layoutLine = text.split('\n').find((l) => l.startsWith('Layout issues:'));
   const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(activePage.url()).pathname}`
@@ -1875,10 +1891,19 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   const extra = [
     deviceLine,
     popupLine,
-    unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.' : '',
+    unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.'
+      : still ? 'Note: nothing on the page changed after this step (same address, same text). That is right if this step should do nothing here.' : '',
   ].filter(Boolean).join('\n');
-  return { ...view, text: extra ? `${text}\n${extra}` : text, issue };
+  return { ...view, text: extra ? `${text}\n${extra}` : text, issue, still };
 }
+
+/** Whether a click on this element promises that something happens: a control that is not off and not already chosen. */
+const promisesAction = (el) => el.evaluate((node) => {
+  const c = node.closest('a[href],button,summary,label,input,select,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="switch"],[role="checkbox"],[onclick]');
+  if (!c) return getComputedStyle(node).cursor === 'pointer';
+  if (c.matches(':disabled,[aria-disabled="true"],[aria-pressed="true"],[aria-selected="true"],[aria-current]:not([aria-current="false"])')) return false;
+  return !c.matches('input:not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]),input[type=radio]:checked');
+}, null, { timeout: 2000 }).catch(() => true);
 
 /** A cheap signature of what the user sees: address plus visible text and form/dialog state. */
 async function fingerprint(page) {

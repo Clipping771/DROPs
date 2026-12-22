@@ -1360,7 +1360,7 @@ class AgentSession {
       const res = await browser.act(this.appKey(), input, { signal: ctx.signal });
       if (action !== 'close') await this.emitFrame(this.appKey(), `app: ${action}`);
       if (res.issue) run.uiIssue = res.issue;
-      else if (['click', 'press'].includes(action)) run.uiIssue = null;
+      else if (!res.still && ['click', 'double_click', 'press'].includes(action)) run.uiIssue = null;
       if (action !== 'close') run.uiDirty = false;
       return done(res.text, true, res.images || null);
     } catch (e) {

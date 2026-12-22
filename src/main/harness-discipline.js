@@ -70,7 +70,7 @@ function planGate(session, run, toolName, input) {
   session.emit?.('notice', { internal: true, message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '
     + '(each one a change you will make and then check; the last step: open the result and check it the way the user would), '
-    + 'mark the first step in_progress, then make this edit again.';
+    + 'mark the first step in_progress, and send this edit again in the same message, after it.';
 }
 
 // ---------- 1b. Plan follow-up: a ticked step must have been worked on ----------

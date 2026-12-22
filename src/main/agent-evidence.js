@@ -237,7 +237,7 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   // The same check passed on another line ("npm run test; git status" failed, "npm run test" passed): it is settled.
   // A test command without any test proved nothing, and any later check that passes does.
   const settled = passed ? checks.filter((check) => check.key !== key && check.failure && (check.scope || '.') === scope
-    && (check.empty || settledBy(check.parts, parts))) : [];
+    && (check.empty || settledBy(check.parts, parts) || scriptGone(data.projectDir, check))) : [];
   const next = isShellSyntaxNoise
     ? checks
     : [...checks.filter((check) => check.key !== key && !settled.includes(check)), { key, scope, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(),
@@ -257,6 +257,23 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   run.verifiedAfterEdit = true;
   run.lastVerify = hasFailingCheck ? 'fail' : 'pass';
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
+}
+
+/** A failed check of the agent's own script that it has deleted since ("node verify.js" before the fix) can never pass again. */
+function scriptGone(root, check) {
+  const script = check.parts?.length === 1 && /^(?:node|python3?|py|bash|sh|ruby|php|deno run|bun|tsx)\s+(?:-\S+\s+)*["']?([\w./\\-]+\.\w{1,4})["']?(?:\s|$)/.exec(check.parts[0])?.[1];
+  return !!root && !!script && !require('fs').existsSync(require('path').resolve(root, script));
+}
+
+/** After scratch scripts were deleted: their old failures are settled when another check has passed since. */
+function settleDeletedScripts(data, run) {
+  const checks = data.verificationChecks || [];
+  const lastPass = Math.max(0, ...checks.filter((c) => !c.failure).map((c) => c.checkedAt || 0));
+  const settled = checks.filter((c) => c.failure && (c.checkedAt || 0) <= lastPass && scriptGone(data.projectDir, c));
+  if (!settled.length) return;
+  data.verificationChecks = checks.filter((c) => !settled.includes(c));
+  data.unresolvedIssues = (data.unresolvedIssues || []).filter((issue) => !settled.some((c) => issue === `${c.display}: ${c.failure}`));
+  if (run.lastVerify === 'fail' && !data.verificationChecks.some((c) => c.failure && (c.checkedAt || 0) >= (run.startedAt || 0))) run.lastVerify = 'pass';
 }
 
 /**
@@ -511,7 +528,7 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { pruneStaleChecks,
+module.exports = { pruneStaleChecks, settleDeletedScripts,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,

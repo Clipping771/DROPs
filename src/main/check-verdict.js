@@ -57,15 +57,21 @@ function printedCodes(parts, output) {
 
 /**
  * The verdict on a finished check command.
- * @param {{ command: string, output: string, isError: boolean, isCheck: (part: string) => boolean }} run
+ * @param {{ command: string, output: string, isError: boolean, empty?: boolean, isCheck: (part: string) => boolean }} run
+ *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
  * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean }}
  *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
  */
-function verdict({ command, output, isError, isCheck }) {
+function verdict({ command, output, isError, isCheck, empty = false }) {
   const counts = testCounts(output);
   const parts = commandParts(command), codes = printedCodes(parts, output);
   const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), code: codes.get(i),
     chainedToEnd: parts.slice(i, -1).every((x) => x.chained) })).filter((p) => p.runner || isCheck(p.text));
+  if (empty) {
+    const others = checks.filter((p) => !p.runner);
+    const fine = !isError && others.length > 0 && others.every((p) => p.code === 0 || p.chainedToEnd);
+    return { passed: fine, counts, checks: [...new Set((fine ? others : checks).map((p) => tidy(p.text)))], hiddenFail: others.some((p) => p.code) && !isError };
+  }
   const onlyTests = checks.length > 0 && checks.every((p) => p.runner);
   const testsFine = !!counts && counts.fail === 0 && counts.pass > 0;
   const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
