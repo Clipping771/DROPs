@@ -597,6 +597,7 @@ function failureKind(error) {
   const message = String(error?.message || '');
   if (error?.code === 'ESTREAMSTALL') return error.phase || 'timeout';
   if (transportFailureCode(error) === 'UND_ERR_CONNECT_TIMEOUT') return 'connection';
+  if (require('./oai').tunnelOffline(error)) return 'gateway-or-tunnel';
   if (error?.needsKey || [401, 403].includes(error?.status)) return 'authentication';
   if (/context.{0,24}(length|limit|window|overflow|size)|too many tokens|prompt is too long/i.test(message)) return 'context-overflow';
   if (error?.status === 429) return 'rate-limit';
@@ -621,6 +622,9 @@ function cooldownMs(e) {
 // Retried only when nothing has streamed yet, so the user never sees a reply twice. Quota and credit
 // errors are not retried here: they go to the fallback chain.
 const RETRY_DELAYS = [2000, 6000];
+// The user's own server restarts, or its tunnel does: back within a minute or so, and no other model can take over.
+const OFFLINE_DELAYS = [3000, 7000, 15_000, 30_000, 30_000];
+const OFFLINE_BUDGET_MS = 110_000;
 function retryAfterMs(e) {
   const getH = (h, k) => (h && typeof h.get === 'function' ? h.get(k) : h?.[k]);
   const raw = e?.retryAfterMs ?? getH(e?.headers, 'retry-after') ?? getH(e?.response?.headers, 'retry-after');
@@ -658,8 +662,8 @@ function detectRepetitionLoop(text) {
 async function callWithRetry(opts) {
   const st = opts.deps?.getSettings?.() || {};
   const explicitDelays = Array.isArray(opts.retryDelays);
-  const delays = explicitDelays ? opts.retryDelays : RETRY_DELAYS;
-  const budgetMs = Math.max(0, Number(opts.maxRetryBudgetMs ?? st.retryBudgetMs ?? DEFAULT_RETRY_BUDGET_MS));
+  let delays = explicitDelays ? opts.retryDelays : RETRY_DELAYS;
+  let budgetMs = Math.max(0, Number(opts.maxRetryBudgetMs ?? st.retryBudgetMs ?? DEFAULT_RETRY_BUDGET_MS));
   const startedAt = opts.retryStartedAt ?? Date.now();
   const callFn = opts._callOne || callOne;
 
@@ -715,6 +719,10 @@ async function callWithRetry(opts) {
       if (opts.signal?.aborted) throw opts.signal.reason || e;
       recordModelHealth(opts.model, { ok: false, latencyMs: Date.now() - attemptStart, err: e });
       if (streamed && e && typeof e === 'object') e.partialStream = true;
+      const offline = require('./oai').tunnelOffline(e);
+      if (offline && !explicitDelays && !opts.hasFallback && opts.maxRetryBudgetMs == null && st.retryBudgetMs == null) {
+        delays = OFFLINE_DELAYS; budgetMs = OFFLINE_BUDGET_MS;
+      }
       const elapsed = Date.now() - startedAt;
       const remainingBudget = budgetMs - elapsed;
       const baseWait = attempt < delays.length ? delays[attempt] : Infinity;
@@ -725,13 +733,13 @@ async function callWithRetry(opts) {
       // unless another model is ready to take over or the caller set its own limits.
       const tryOnceMore = attempt === 0 && e?.noReply && elapsed < 100_000 && !explicitDelays && !opts.hasFallback
         && opts.maxRetryBudgetMs == null && st.retryBudgetMs == null;
-      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || !isTransientError(e)
+      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || !(offline || isTransientError(e))
         || (!tryOnceMore && (remainingBudget <= 0 || rawWait > remainingBudget))) {
         throw e;
       }
       const wait = rawWait;
       opts.onModel?.({ model: opts.model, phase: 'retrying' });
-      opts.emit?.('notice', { transient: true, message: `${opts.model}: ${String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
+      opts.emit?.('notice', { transient: true, message: `${opts.model}: ${offline ? 'the server is offline' : String(e.message || e).split('\n')[0].slice(0, 100)}. Trying again in ${(wait / 1000).toFixed(wait >= 1000 ? 0 : 1)}s…` });
       await new Promise((resolve) => {
         const onAbort = () => { clearTimeout(t); resolve(undefined); };
         const t = setTimeout(() => {

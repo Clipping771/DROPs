@@ -269,6 +269,26 @@ test('a server that never answered gets one more try; a silent thinker, a second
   assert.deepEqual(await run({ noReply: true }, { hasFallback: true }), ['failed', 1]);
 });
 
+test('a server behind an offline tunnel is waited for, and is not called a missing model', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { callWithRetry, failureKind } = require('../src/main/providers');
+  const { friendly } = require('../src/main/oai');
+  const offline = () => Object.assign(new Error('404 status code (no body)'), { status: 404, headers: new Headers({ 'ngrok-error-code': 'ERR_NGROK_3200' }) });
+  const run = async (error, failures, more = {}) => {
+    let calls = 0;
+    const result = callWithRetry({ model: 'cp_own:m', ...more, _callOne: async () => { if (++calls > failures) return { content: [], usage: {} }; throw error(); } }).then(() => 'ok', () => 'failed');
+    for (let i = 0; i < 150; i++) { await new Promise((r) => setImmediate(r)); t.mock.timers.tick(1000); }
+    return [await result, calls];
+  };
+  assert.deepEqual(await run(offline, 3), ['ok', 4], 'back after less than a minute');
+  assert.deepEqual(await run(offline, 99), ['failed', 6], 'but not forever');
+  assert.deepEqual((await run(offline, 99, { hasFallback: true }))[0], 'failed');
+  assert.deepEqual(await run(() => Object.assign(new Error('404 model not found'), { status: 404 }), 1), ['failed', 1], 'a missing model is not waited for');
+  assert.equal(failureKind(offline()), 'gateway-or-tunnel');
+  assert.match(friendly(offline(), 'cp_own:m', {}).message, /tunnel is offline/);
+  assert.match(friendly(Object.assign(new Error('x'), { status: 404 }), 'cp_own:m', {}).message, /was not found/);
+});
+
 test('custom provider without cp_ prefix routes to oai (not anthropic) and generate_image honors baseURL', async () => {
   const http = require('node:http');
   const providers = require('../src/main/providers');

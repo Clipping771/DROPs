@@ -338,10 +338,20 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
   }
 }
 
+/**
+ * The tunnel in front of the user's own server answers, the server behind it does not. ngrok says that with a 404,
+ * which reads like "this model does not exist"; Cloudflare with 521, 523 or 530.
+ */
+function tunnelOffline(err) {
+  const code = err?.headers?.get?.('ngrok-error-code') || err?.headers?.['ngrok-error-code'] || '';
+  return /^ERR_NGROK_/.test(code) || /\bERR_NGROK_\d+/.test(String(err?.message || '')) || [521, 523, 530].includes(err?.status);
+}
+
 function friendly(err, model, settings) {
   const p = resolveProvider(providerId(model), settings);
   const label = p?.label || 'Provider';
   const st = err?.status;
+  if (tunnelOffline(err)) return { message: `${label}: the server is not reachable right now, its tunnel is offline. Start it again on that computer, then press Retry.` };
   if (st === 401 || st === 403) return { message: `${label} rejected the API key (${st}). Check it in Settings → Providers.`, needsKey: true };
   if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
   if (st === 429 && /daily limit for this model reached/.test(err.message || '')) return { message: err.message };
@@ -355,4 +365,4 @@ function friendly(err, model, settings) {
   return null;
 }
 
-module.exports = { statedContext, askedForSizes, learnStatedContext, PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, endpoint };
+module.exports = { statedContext, askedForSizes, learnStatedContext, PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, tunnelOffline, endpoint };
