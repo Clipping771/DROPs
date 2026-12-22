@@ -138,7 +138,11 @@ async function verificationFindings(session, t, replyText, findings) {
     session.emit('notice', { internal: true, message: 'Debugging: asking the agent for a regression test and the root cause.' });
   }
   if (run.edited && run.lastVerify === 'fail') {
-    if (!(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
+    // The same failure is sent back twice. After that more rounds only burn time; the result keeps saying that the check failed.
+    const sent = (run.failSent ||= new Map()), issues = session.data.unresolvedIssues?.length ? session.data.unresolvedIssues : ['?'];
+    const saidTwice = issues.every((x) => (sent.get(x) || 0) >= 2);
+    if (!saidTwice && !(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
+      for (const x of issues) sent.set(x, (sent.get(x) || 0) + 1);
       run.failNudged = true;
       run.escalate('its verification failed');
       findings.push('[DROPs verification guard] Verification has unresolved failures. Re-run the failed checks after fixing them before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.'

@@ -23,7 +23,7 @@ const NAMED_TEST = /[\w./\\*-]*(?:test|spec)[\w./\\*-]*\.(?:[cm]?[jt]sx?|py|rb|g
 
 // Commands that only look at something or tidy up: when one of these fails behind the tests, the tests still passed.
 // Anything else (a script, a deploy, "exit 1") may mean the failure, so it counts.
-const LOOKS_ONLY = /^(?:git\s+(?:status|diff|log|show|ls-files|rev-parse|branch)|echo|write-(?:host|output)|findstr|grep|rg|select-string|ls|dir|cat|type|head|tail|get-(?:content|childitem|item)|test-path|rm|del|remove-item)\b/i;
+const LOOKS_ONLY = /^(?:git\s+(?:status|diff|log|show|ls-files|ls-tree|rev-parse|branch)|echo|write-(?:host|output)|findstr|grep|rg|select-string|ls|dir|cat|type|head|tail|get-(?:content|childitem|item|filehash|location)|test-path|rm|del|remove-item)\b/i;
 
 /** The commands of one shell line without quotes being split: [{ text, chained }], chained when "&&" follows. */
 function commandParts(command) {
@@ -76,17 +76,18 @@ function verdict({ command, output, isError, isCheck, empty = false }) {
     const fine = !isError && others.length > 0 && others.every((p) => p.code === 0 || p.chainedToEnd);
     return { passed: fine, counts, checks: [...new Set((fine ? others : checks).map((p) => tidy(p.text)))], hiddenFail: others.some((p) => p.code) && !isError };
   }
-  const onlyTests = checks.length > 0 && checks.every((p) => p.runner);
   const testsFine = !!counts && counts.fail === 0 && counts.pass > 0;
   const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
   const codeFail = checks.some((p) => p.code);
-  // The tests are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
-  const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text)).lastIndexOf(true) + 1);
-  const otherFailed = isError && testsFine && onlyTests && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
+  const fine = (p) => (p.runner && counts ? testsFine : p.code === 0);
+  // The checks are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
+  const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text) || isCheck(p.text)).lastIndexOf(true) + 1);
+  const otherFailed = isError && checks.length > 0 && checks.every(fine) && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
   const passed = !testsFail && !codeFail && (!isError || otherFailed);
   // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
+  const bad = checks.filter((p) => !fine(p)); // what is known to be fine need not pass again
   const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);
-  return { passed, counts, checks: [...new Set((passed ? proven : checks).map((p) => tidy(p.text)))], hiddenFail: (testsFail || codeFail) && !isError };
+  return { passed, counts, checks: [...new Set((passed ? proven : bad.length ? bad : checks).map((p) => tidy(p.text)))], hiddenFail: (testsFail || codeFail) && !isError };
 }
 
 /** Whether everything a failed check asked for has passed since: the same parts, or a whole test run for a single test file. */

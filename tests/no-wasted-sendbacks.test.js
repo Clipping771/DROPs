@@ -235,3 +235,16 @@ test('a long task survives several short server faults; a server that stays away
   assert.equal(errors.length, 1);
   assert.match(errors[0], /timed out/);
 });
+
+test('the same failed check is sent back twice, not for ever, and the result still says that it failed', { timeout: 90_000 }, async (t) => {
+  const dir = temp(t, { 'package.json': '{"name":"x","scripts":{"test":"node missing.js"}}', 'a.js': 'module.exports = 1;\n' });
+  const statuses = [], orig = AgentSession.prototype.emit;
+  AgentSession.prototype.emit = function (type, p) { if (this.data.verificationChecks?.some((c) => c.failure)) statuses.push(type); return orig.call(this, type, p); };
+  t.after(() => { AgentSession.prototype.emit = orig; });
+  const say = (n) => `I changed a.js to 2 (summary ${n}).`;
+  const notes = await play(t, dir, [
+    { name: 'read_file', input: { path: 'a.js' } }, { name: 'write_file', input: { path: 'a.js', content: 'module.exports = 2;\n' } },
+    { name: 'shell', input: { command: 'npm test' } }, say(1), say(2), say(3), say(4), say(5), say(6), say(7)], { completionAudit: false }, 'set a.js to 2');
+  assert.equal(notes.filter((n) => /unresolved failures/.test(n)).length, 2, notes.join('\n---\n'));
+  assert.ok(statuses.length > 0 && statuses.at(-1), 'the failure is still on record at the end');
+});

@@ -122,3 +122,18 @@ test('loop guard: deleting and writing a check script again is not going in circ
   h.record('edit_file', edit, true); h.record('shell', { command: 'npm test' }, false, 'failed');
   assert.match(h.check('edit_file', edit) || '', /already tried this exact edit/);
 });
+
+test('checks that printed exit code 0 passed, although a command behind them that only looks failed', () => {
+  const isCheck = (p) => /^node (?:cli|bad)\.js/.test(p);
+  const line = 'node cli.js repair; echo "exit=$LASTEXITCODE"; node cli.js list; echo "list_exit=$LASTEXITCODE"; Get-FileHash data\\* -Recurse | Select-Object Path';
+  const ok = verdict({ command: line, output: 'recovered 7\nexit=0\n1 n1\nlist_exit=0\nGet-FileHash : A parameter cannot be found', isError: true, isCheck });
+  assert.equal(ok.passed, true);
+  assert.deepEqual(ok.checks, ['node cli.js repair', 'node cli.js list']);
+  assert.equal(verdict({ command: line, output: 'exit=0\nboom\nlist_exit=1\n', isError: true, isCheck }).passed, false);
+  assert.equal(verdict({ command: 'node cli.js list; echo "exit=$LASTEXITCODE"; node deploy.js', output: 'exit=0\nboom', isError: true, isCheck }).passed, false, 'a script behind it may be the point');
+  assert.equal(verdict({ command: 'node cli.js list; Get-FileHash x', output: 'boom', isError: true, isCheck }).passed, false, 'no exit code was seen: nothing is known');
+  // Only the part that failed has to pass again.
+  const mixed = verdict({ command: 'node cli.js list; echo "a=$LASTEXITCODE"; node bad.js; echo "b=$LASTEXITCODE"', output: 'a=0\nb=1', isError: false, isCheck });
+  assert.equal(mixed.passed, false);
+  assert.deepEqual(mixed.checks, ['node bad.js']);
+});

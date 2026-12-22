@@ -394,7 +394,7 @@ async function recordShellVerification(session, { u, ctx, run }, { generation, b
   }
   if (ctx.signal?.aborted) return text;
   const recheck = recordVerification(session.data, run, { command: u.input.command, passed: outcome.passed, output: text, toolId: u.id, parts: outcome.checks, empty });
-  if (outcome.passed && isError) text += `\n[DROPs] The tests passed (${outcome.counts.pass}); only another part of this command line failed.`;
+  if (outcome.passed && isError) text += `\n[DROPs] ${outcome.counts ? `The tests passed (${outcome.counts.pass})` : 'The checks passed'}; only another part of this command line failed.`;
   // Tests, or a script of its own that runs the code; a build, a linter or a syntax check shows no behaviour.
   if (outcome.passed && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b|(?:^|[;&|]\s*)(?:node|python3?|py|ruby|php|bun|tsx)\s+(?!--check|-m\b)[\w./\\-]+\.\w{2,4}\b/im.test(String(u.input.command || ''))) {
     run.ranBehaviorCheck = true;
