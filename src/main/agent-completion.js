@@ -727,6 +727,8 @@ const SITUATIONS = [
     '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files, and look that nothing older is lost;'],
   [/\b(?:more|less|fewer|longer|larger|bigger|older|higher|lower|greater) than \d|\b(?:at most|at least|up to|no more than|max(?:imum)?(?: of)?|limit(?: of)?|after|within|every)\s+\d/i,
     '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
+  [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
+    '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 

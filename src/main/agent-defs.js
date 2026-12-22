@@ -292,7 +292,7 @@ const LSP_QUERY_DEF = {
 
 const SHIP_CHECK_DEF = {
   name: 'ship_check',
-  description: 'Deterministic PR Steward & Ship Policy check: inspects git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns Ship Readiness verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
+  description: 'Is this branch ready to merge? Checks git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns a verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
   input_schema: {
     type: 'object',
     properties: {

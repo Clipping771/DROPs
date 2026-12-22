@@ -493,6 +493,7 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.match(together, /2 real processes/);
   assert.doesNotMatch(together, /letters outside English|goes past each number/, 'only what the request is about');
   assert.match(lastCheck(session, turn('The list is empty after the program crashed while saving.')) || '', /leave half of it in the file/);
+  assert.match(lastCheck(session, turn('The list page gets slower every day.')) || '', /40,000 items/);
   const past = lastCheck(session, turn('Lock the account after 5 wrong passwords, for every user.')) || '';
   assert.match(past, /goes past each number/);
   assert.match(past, /letters outside English/, 'and the covering rule as before');
