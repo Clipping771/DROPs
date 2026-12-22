@@ -248,3 +248,20 @@ test('the same failed check is sent back twice, not for ever, and the result sti
   assert.equal(notes.filter((n) => /unresolved failures/.test(n)).length, 2, notes.join('\n---\n'));
   assert.ok(statuses.length > 0 && statuses.at(-1), 'the failure is still on record at the end');
 });
+
+test('the completion audit sees what was changed, without secrets, and not only file names', async (t) => {
+  const dir = temp(t, { 'a.js': 'module.exports = 1;\n', '.env': 'TOKEN=abc\n', 'b.js': 'same\n' }), orig = providers.callModel;
+  let prompt = '';
+  providers.callModel = async (o) => { prompt = o.messages[0].content[0].text; return { content: [{ type: 'text', text: '{"done": true, "remaining": []}' }], usage: {} }; };
+  const at = (f) => path.join(dir, f);
+  const data = { id: 'audit-diff', projectDir: dir, messages: [], archive: [], turns: [{ files: { [at('a.js')]: 'module.exports = 1;\n', [at('new.js')]: null, [at('.env')]: 'x', [at('b.js')]: 'same\n' } }], todos: [], usage: {} };
+  fs.writeFileSync(at('a.js'), 'module.exports = 2;\n'); fs.writeFileSync(at('new.js'), 'function remove(id) {}\n'); fs.writeFileSync(at('.env'), 'TOKEN=topsecretvalue\n');
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => '', getGeminiKey: () => '', getProviderKey: () => '' });
+  t.after(() => { providers.callModel = orig; agent.dispose({ save: false }); });
+  const verdict = await agent.auditCompletion('add remove', 'Done.', 'ollama:x', new AbortController().signal);
+  assert.deepEqual(verdict, { done: true, remaining: [] });
+  assert.match(prompt, /-module\.exports = 1;\n\+module\.exports = 2;/);
+  assert.match(prompt, /### new\.js \(new\)\n\+function remove/);
+  assert.doesNotMatch(prompt, /topsecretvalue/);
+  assert.doesNotMatch(prompt, /### b\.js/);
+});

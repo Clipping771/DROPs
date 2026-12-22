@@ -15,6 +15,26 @@ const discipline = require('./harness-discipline');
 const logger = require('./logger');
 const { laterMessages, laterSection, goalText } = require('./user-goal');
 
+/** What this request changed, as a short diff: the reviewer saw only file names and called finished work missing. */
+function changesOf(session, limit = 12000) {
+  const root = session.data.projectDir, out = [];
+  let left = limit;
+  for (const [abs, was] of Object.entries(session.data.turns?.at(-1)?.files || {})) {
+    if (left <= 0) { out.push('…[more files changed]'); break; }
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
+    if (tools.isSensitiveFile(rel) || (was !== null && typeof was !== 'string')) { out.push(`### ${rel} (changed, not shown)`); continue; }
+    let now = null; try { now = fs.readFileSync(abs, 'utf8'); } catch { /* deleted */ }
+    if (now === was) continue;
+    if (now === null) { out.push(`### ${rel} (deleted)`); continue; }
+    if (now.includes('\0')) { out.push(`### ${rel} (binary)`); continue; }
+    const body = tools.makeDiff(rel, was, now).hunks.map((h) => h.lines.map((l) => l.t + l.s).join('\n')).join('\n…\n');
+    const text = require('./shell').redact(body).text, room = Math.min(left, 5000);
+    out.push(`### ${rel}${was === null ? ' (new)' : ''}\n${text.length > room ? `${text.slice(0, room)}\n…[truncated]` : text}`);
+    left -= Math.min(text.length, room);
+  }
+  return out.join('\n');
+}
+
 /**
  * Completion audit: an independent model call judges whether the whole task is finished, given the
  * task, the documents it names, the project's files and the agent's final answer.
@@ -55,11 +75,13 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     let filesPart = (files.join('\n') || '(none)').slice(0, 12000);
     let planPart = (session.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n').slice(0, 6000);
     let ansPart = String(finalAnswer || '').slice(0, 10000);
+    let diffPart = changesOf(session);
     const buildPrompt = () => [
       `# Task given to the coding agent\n${taskPart}`,
       later,
       docsPart ? `# Documents the task refers to\n${docsPart}` : '',
       `# Source files in the project now (line counts)\n${filesPart}`,
+      diffPart ? `# What the agent changed (- before, + now). What can be seen here is done.\n${diffPart}` : '',
       planPart ? `# The agent's plan\n${planPart}` : '',
       `# The agent's final answer\n${ansPart}`,
       instr,
@@ -71,6 +93,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
       filesPart = shrink(filesPart, 6000);
       planPart = shrink(planPart, 3000);
       ansPart = shrink(ansPart, 4000);
+      diffPart = shrink(diffPart, 8000);
       taskPart = shrink(taskPart, 6000);
       prompt = buildPrompt();
       if (estTokens(prompt) > MAX_GATE_TOKENS) {
