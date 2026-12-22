@@ -1250,6 +1250,11 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
+    // A plan update on its own costs a whole model step: say so where the model reads it next.
+    if (uses.length === 1 && uses[0].name === 'todo_write' && !results[0]?.is_error && typeof results[0]?.content === 'string'
+      && uses[0].input?.todos?.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
+      results[0].content += ' That was a whole step for the plan alone: from now on put todo_write in the same message as the next edit, command or read.';
+    }
     return results;
   }
 

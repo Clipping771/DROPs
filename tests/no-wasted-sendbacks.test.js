@@ -207,3 +207,14 @@ test('a check script that was wrong twice asks for no regression test; code that
   const real = await play(t, temp(t, files), [{ name: 'read_file', input: { path: 'add.js' } }, code('-'), check(5), run('node verify.js'), code('*'), run('node verify.js'), code('+'), run('node verify.js'), 'Done.'], {}, 'write add.js, a function that adds two numbers');
   assert.ok(real.some((x) => /Add a regression test/.test(x)), JSON.stringify(real));
 });
+
+test('a plan update sent alone is answered with how to save the step; the last one and one next to other calls are not', async (t) => {
+  const dir = temp(t, { 'a.txt': 'x' }), agent = new AgentSession({ id: `plan-${Math.random()}`, projectDir: dir, messages: [], todos: [], toolMeta: {}, usage: {} }, { send: () => {}, save: () => {}, getSettings: () => ({}) });
+  t.after(() => agent.dispose());
+  let n = 0; agent.runOne = async (u) => ({ type: 'tool_result', tool_use_id: u.id, content: 'Plan updated.' });
+  const plan = (status) => ({ id: `p${++n}`, name: 'todo_write', input: { todos: [{ content: 'Fix it', status }] } });
+  const say = async (...uses) => (await agent.runTools(uses, { signal: new AbortController().signal }, { model: 'fake' }, {}))[0].content;
+  assert.match(await say(plan('in_progress')), /same message as the next edit/);
+  assert.equal(await say(plan('completed')), 'Plan updated.');
+  assert.equal(await say(plan('in_progress'), { id: 'r1', name: 'read_file', input: { path: 'a.txt' } }), 'Plan updated.');
+});
