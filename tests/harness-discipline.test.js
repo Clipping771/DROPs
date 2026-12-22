@@ -472,6 +472,8 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.equal(lastCheck(session, t), null, 'once');
   assert.equal(notices.length, 1);
   assert.ok(lastCheck(session, turn('jekono naam dile jeno kaj kore')));
+  for (const rule of ['names are unique without regard to case', 'a case-insensitive search', 'compare them ignoring upper case'])
+    assert.match(lastCheck(session, turn(rule)) || '', /letters outside English/, rule);
   assert.equal(lastCheck(session, turn('make the button blue')), null, 'no covering rule');
   assert.equal(lastCheck(session, turn('every link must work', { verifiedAfterEdit: false })), null, 'tests first');
   assert.equal(lastCheck(session, turn('every link must work', { startedAt: 9 })), null, 'tests from an earlier run');

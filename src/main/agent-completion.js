@@ -690,7 +690,7 @@ function fixedProjectCode(session, run) {
 }
 
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
-const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
@@ -712,7 +712,7 @@ function lastCheck(session, t) {
 
 ${scopeNote} Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 - samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;
-- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, extra parts at the end;
+- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
 Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
