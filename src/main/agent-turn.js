@@ -33,6 +33,7 @@ const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
 const { noteLater, goalText } = require('./user-goal');
+const longWork = require('./long-work');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -44,6 +45,12 @@ const BREAK = 'break';
 function noteUserRequest(session, t) {
   const { text } = t;
   Object.assign(session.data, { model: t.opts.model, effort: t.opts.effort, mode: t.opts.mode });
+  // A scheduled run inside an existing chat has the limits of every scheduled run, and only for that run.
+  if (t.opts.scheduleId) Object.assign(session.data, { scheduleId: t.opts.scheduleId, scheduledTurn: true });
+  else if (session.data.scheduledTurn && !longWork.isWakeNote(text)) { delete session.data.scheduleId; delete session.data.scheduledTurn; }
+  // A background command ended: the user's request is still the one before it, whatever the output says.
+  t.wake = longWork.isWakeNote(text);
+  if (t.wake) { t.continuation = true; t.userBugReport = false; return; }
   session.data.title = resolveSessionTitle(session.data, text);
   const continuation = isContinuationPrompt(text);
   const userBugReport = isUserBugReport(text);
@@ -72,6 +79,10 @@ const asksAboutMotion = (text) => /https?:\/\//i.test(text) && /\b(?:animat\w*|m
 
 async function buildUserBlocks(session, t, images) {
   const { text, s, signal } = t;
+  if (t.wake) {
+    const goal = goalText(session.data);
+    return [{ type: 'text', text }, ...(goal ? [{ type: 'text', text: `[DROPs continuation] The user's request is still: "${goal}"` }] : [])];
+  }
   const mentioned = s.hostedReview ? null : await session.expandMentions(text, signal);
   const userBlocks = [...images, { type: 'text', text }];
   if (t.continuation && session.data.lastUserGoal?.text) {
@@ -158,6 +169,7 @@ function startTurn(session, t, userBlocks) {
   session.save(true);
   t.signal.throwIfAborted();
   t.turn = turn;
+  if (t.wake) t.text = goalText(session.data) || text; // reviewers judge the request, not the note
 }
 
 /** The tool context, with the lazily started QA-check writer and starting Git checkpoint. */
@@ -267,6 +279,9 @@ function createRunState(session, t) {
     editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(session.data.projectDir).verify,
   };
   run.startedAt = Date.now();
+  // Work that waited for the command still has to be checked.
+  if (t.wake && session._waitingRun) Object.assign(run, session._waitingRun);
+  if (t.wake) session._waitingRun = null;
   pruneStaleChecks(session.data, session.data.projectDir);
   // A request with several parts gets a plan before its first edit (harness-discipline.js), whatever the model.
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
@@ -562,7 +577,7 @@ async function requestStep(session, t) {
     if (session.steeringInRequest.length && message.content.some((block) =>
       block.type === 'tool_use' || (block.type === 'text' && block.text?.trim()))) {
       const delivered = session.steeringInRequest.splice(0).flatMap(({ items }) => items);
-      for (const item of delivered) noteLater(session.data, item.text);
+      for (const item of delivered) if (!item.own) noteLater(session.data, item.text);
       session.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
     }
     t.jsonRetries = 0;
@@ -673,6 +688,12 @@ async function finalAnswerStep(session, t, message) {
   // Verification guard: only a real check after the last edit counts, and it must pass.
   if (s.evidenceCheck !== false && run.edited && (session.data.requirements || []).length && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode)) {
     await session.reverifyStale(t.ctx, run).catch(() => 0);
+  }
+  // The agent waits for its own long command: the checks run when that ends and DROPs starts it again.
+  if (longWork.waitingFor(session).length) {
+    const { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls } = run;
+    session._waitingRun = { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls };
+    return BREAK;
   }
   const verdict = await verifyCompletion(session, t, message);
   if (verdict) return verdict;

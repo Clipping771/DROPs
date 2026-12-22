@@ -150,6 +150,7 @@ const TOOL_DEFS = [
         name: { type: 'string', description: 'Short label, e.g. "dev server"' },
         wait_seconds: { type: 'integer', description: 'Seconds to wait before returning initial output (default 5, max 60)' },
         interactive: { type: 'boolean', description: 'Keep stdin open so send_process_input can send input to it' },
+        wake: { type: 'boolean', description: 'For a long command that ends by itself (big test run, build, download): DROPs starts you again with its result when it ends, so you can finish your turn instead of polling. Not for servers or watchers.' },
       },
       required: ['command'],
     },
@@ -832,7 +833,7 @@ function clearBrowserHost(key) { if (key) browserHosts.delete(key); }
 const MAX_EXITED_PROCS = 30;
 const EXITED_OUTPUT_MAX = 100_000;
 class ProcessManager {
-  constructor(root, onEvent) { this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; }
+  constructor(root, onEvent) { /** @type {((p: any) => void) | null} */ this.onWake = null; this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; }
   _pruneExited() {
     const exited = [];
     for (const [id, p] of this.procs) if (!p.running) exited.push(id);
@@ -862,6 +863,7 @@ class ProcessManager {
       if (p.output.length > EXITED_OUTPUT_MAX) p.output = p.output.slice(-EXITED_OUTPUT_MAX);
       this._pruneExited();
       this.onEvent({ id, exited: true, code }); p.onExit?.();
+      if (p.wake) this.onWake?.(p);
     };
     child.on('close', (code) => exit(code ?? -1));
     child.on('error', (e) => { add(String(e)); exit(-1); });
@@ -878,10 +880,11 @@ class ProcessManager {
     return true;
   }
   get(id) { return this.procs.get(id); }
-  list() { return [...this.procs.values()].map(({ id, name, command, running, code, started }) => ({ id, name, command, running, code, started })); }
+  list() { return [...this.procs.values()].map(({ id, name, command, running, code, started, wake }) => ({ id, name, command, running, code, started, ...(wake ? { wake } : {}) })); }
   stop(id) {
     const p = this.procs.get(id);
     if (!p || !p.running) return false;
+    p.wake = false; // stopped on purpose: nothing to go on with
     shell.killTree(p.child);
     return true;
   }
@@ -1351,8 +1354,10 @@ async function prepare(ctx, name, input) {
               }
             });
           }
-          const status = p.running ? 'running' : `FAILED TO STAY RUNNING (exited with code ${p.code})`;
-          return `Started process ${p.id} in ${ctx.root} (${status}).${urlMatch ? `\nDetected URL: ${urlMatch[0]}` : ''}${healthNote}\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}`;
+          const wake = p.running && !!input.wake && !input.interactive;
+          if (wake) /** @type {any} */ (p).wake = true;
+          const status = p.running ? 'running' : input.wake ? `already ended, exit code ${p.code}` : `FAILED TO STAY RUNNING (exited with code ${p.code})`;
+          return `Started process ${p.id} in ${ctx.root} (${status}).${urlMatch ? `\nDetected URL: ${urlMatch[0]}` : ''}${healthNote}\n${tail ? `Output so far:\n${tail}` : '(no output yet)'}${wake ? '\nDROPs starts you again with the result when it ends. Do other useful work now, or end your turn and say what is still running. Do not poll it.' : ''}`;
         },
       };
     }

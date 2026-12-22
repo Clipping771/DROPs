@@ -1,5 +1,5 @@
 // @ts-check
-// Scheduled tasks: a prompt that runs by itself in a new session, once or on a repeat.
+// Scheduled tasks: a prompt that runs by itself in a new session (or in the chat `sessionId`), once or on a repeat.
 //   { id, name, prompt, projectDir, model, effort, mode, repeat, time: "09:00", weekday: 1, at, enabled, nextRun, lastRun }
 // repeat: once (at a date and time) | hourly (at minute MM of `time`) | daily | weekdays (Mon–Fri) | weekly (on `weekday`, 0 = Sunday).
 // A run missed while DROPs was closed happens once when it opens again, not once per missed time.
@@ -75,6 +75,8 @@ function normalize(input, defaults = {}, { allowDue = false } = {}) {
   if (s.repeat === 'weekly') s.weekday = Number.isInteger(+s.weekday) ? ((+s.weekday % 7) + 7) % 7 : 1;
   s.id = s.id || crypto.randomBytes(6).toString('hex');
   s.enabled = s.enabled !== false;
+  delete s.chat;
+  if (typeof s.sessionId !== 'string' || !/^[\w-]{1,80}$/.test(s.sessionId)) delete s.sessionId;
   s.mode = ['plan', 'sandbox', 'auto-review', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
   s.nextRun = nextRun(s);
   if (s.repeat === 'once' && !s.nextRun && !allowDue) throw new Error('That time has already passed.');

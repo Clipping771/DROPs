@@ -1733,9 +1733,10 @@ const Panels = (() => {
           <label id="schTimeL"><span id="schTimeLbl">Time</span><input class="input" id="schTime" type="time" value="09:00"></label>
           <label id="schDayL">Day<select class="input" id="schDay">${days.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></label>
           <label id="schAtL">Date and time<input class="input" id="schAt" type="datetime-local"></label>
+          <label>Runs in<select class="input" id="schChat"><option value="">New chat</option></select></label>
           <label>Permissions<select class="input" id="schMode"><option value="ask">Ask first</option><option value="sandbox">Sandbox</option><option value="auto-review">Auto review</option><option value="auto-edit">Auto edit</option></select></label>
         </div>
-        <div class="sched-note">Runs in a new session of <b></b> with the model ${esc(s?.model || $('#modelSel').value || 'auto')}. Questions it asks wait for you in that session.</div>
+        <div class="sched-note">Runs in <b></b> with the model ${esc(s?.model || $('#modelSel').value || 'auto')}. Questions it asks wait for you in that chat.</div>
       </div>`;
     const f = h('div', 'modal-foot'); const no = h('button', 'btn', 'Cancel'); const yes = h('button', 'btn primary', s ? 'Save' : 'Schedule');
     f.append(no, yes); m.appendChild(f); o.appendChild(m); document.body.appendChild(o);
@@ -1744,6 +1745,9 @@ const Panels = (() => {
     v('#schName').value = s?.name || ''; v('#schPrompt').value = s?.prompt || '';
     v('#schRepeat').value = s?.repeat || 'daily'; v('#schTime').value = s?.time || '09:00'; v('#schDay').value = String(s?.weekday ?? 1);
     v('#schMode').value = s?.mode || (currentOpts().mode === 'plan' ? 'ask' : currentOpts().mode) || 'auto-edit';
+    const chat = s?.sessionId || (!s && currentView()?.id) || (currentView()?.data.projectDir === s?.projectDir ? currentView()?.id : '');
+    if (chat) { const o2 = h('option', '', chat === currentView()?.id ? 'This chat' : 'Its own chat'); o2.value = chat; v('#schChat').appendChild(o2); }
+    v('#schChat').value = s?.sessionId || '';
     if (s?.at) { const d = new Date(s.at); v('#schAt').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
     const sync = () => {
       const r = v('#schRepeat').value;
@@ -1762,7 +1766,7 @@ const Panels = (() => {
     yes.onclick = async () => {
       const r = await api.scheduleSave({
         ...(s || {}), name: v('#schName').value, prompt: v('#schPrompt').value, repeat: v('#schRepeat').value, time: v('#schTime').value,
-        weekday: +v('#schDay').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value,
+        weekday: +v('#schDay').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value, sessionId: v('#schChat').value || null,
         projectDir: s?.projectDir || S.project, model: s?.model || $('#modelSel').value, effort: s?.effort || $('#effortSel').value,
       });
       if (r?.error) { toast(r.error); return; }

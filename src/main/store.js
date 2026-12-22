@@ -38,6 +38,7 @@ const DEFAULTS = {
   computerUse: true,
   updateCheck: true,
   runInBackground: false,
+  keepAwake: true, // the computer does not go to sleep while an agent works (plugged in only)
   evidenceCheck: true,
   skillSearch: true, // the agent may look for skills online; adding one still asks
   shellCheckpoints: true,

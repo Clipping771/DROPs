@@ -119,7 +119,7 @@ const SKILL_WEB_DEF = {
 
 const SCHEDULE_DEF = {
   name: 'schedule',
-  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating or deleting asks the user. Actions: list; create {name, prompt, repeat: once|hourly|daily|weekdays|weekly, time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit|yolo}; delete {id}. Write the prompt so it stands alone: the later session has none of this conversation.',
+  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project or in this chat ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating or deleting asks the user. Actions: list; create {name, prompt, repeat: once|hourly|daily|weekdays|weekly, time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit, chat: "this" to go on in this chat with all it knows (long work in several rounds), "new" (default) for a fresh one}; delete {id}. For a new chat write the prompt so it stands alone: that session has none of this conversation.',
   input_schema: {
     type: 'object',
     properties: {
@@ -128,6 +128,7 @@ const SCHEDULE_DEF = {
       repeat: { type: 'string', enum: ['once', 'hourly', 'daily', 'weekdays', 'weekly'] },
       time: { type: 'string' }, weekday: { type: 'integer' }, at: { type: 'string' },
       mode: { type: 'string', enum: ['ask', 'auto-edit', 'spec'] },
+      chat: { type: 'string', enum: ['new', 'this'] },
     },
     required: ['action'],
   },

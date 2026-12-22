@@ -1472,6 +1472,19 @@ test('chapters with a table of contents, the live browser pane, and split view',
   } finally { srv.close(); site.close(); }
 });
 
+test('a short message at the bottom can be read in both themes', async () => {
+  const before = await win.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ['dark', 'light']) {
+    const c = await win.evaluate((th) => {
+      document.documentElement.dataset.theme = th; toast('Can you read this?');
+      const s = getComputedStyle([...document.querySelectorAll('.toast')].at(-1)), sum = (v) => v.match(/[\d.]+/g).slice(0, 3).reduce((a, x) => a + +x, 0);
+      return Math.abs(sum(s.color) - sum(s.backgroundColor));
+    }, theme);
+    assert.ok(c > 380, `${theme}: text and background differ by only ${c} of 765`);
+  }
+  await win.evaluate((th) => { document.documentElement.dataset.theme = th; }, before);
+});
+
 test('skills show up as / commands, a scheduled task can be made, paused and deleted, and a session can be pinned', async () => {
   const proj = path.join(tmp, 'proj-skills');
   fs.mkdirSync(path.join(proj, '.drops', 'skills', 'release-notes'), { recursive: true });
@@ -1490,12 +1503,15 @@ test('skills show up as / commands, a scheduled task can be made, paused and del
   await win.fill('#schName', 'Morning tests');
   await win.fill('#schPrompt', 'Run the tests and tell me what failed');
   await win.selectOption('#schRepeat', 'weekdays');
+  await win.selectOption('#schChat', { label: 'This chat' });
+  assert.ok(await win.evaluate(() => { const f = document.querySelector('.sched-modal .modal-body'); return f.scrollWidth <= f.clientWidth + 1; }), 'the form fits its window');
   await win.click('.sched-modal .btn.primary');
   await win.waitForSelector('.task-row.sched');
   assert.match(await win.textContent('.task-row.sched'), /Morning tests[\s\S]*weekdays at 09:00/);
   await win.click('.task-row.sched [data-a="toggle"]');
   await win.waitForSelector('.task-row.sched.off');
   const list = await win.evaluate(() => window.drops.scheduleList());
+  assert.equal(list[0].sessionId, await win.evaluate(() => currentView().id), 'it goes on in this chat');
   assert.equal(list.length, 1); assert.equal(list[0].enabled, false); assert.equal(path.resolve(list[0].projectDir).toLowerCase(), path.resolve(proj).toLowerCase());
   await win.evaluate(async (id) => { await window.drops.scheduleDelete(id); await Panels.renderTasks(); }, list[0].id);
   await win.waitForSelector('.sched-empty');

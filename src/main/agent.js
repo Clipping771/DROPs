@@ -18,6 +18,7 @@ const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
 const { noteLater } = require('./user-goal');
+const longWork = require('./long-work');
 const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
@@ -124,6 +125,7 @@ class AgentSession {
     this.disposed = false;
     liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
+    this.procs.onWake = (p) => longWork.onProcessEnd(this, p);
     // A question about the time that an earlier version put in the plan is no work, and would never end.
     if (Array.isArray(data.todos)) data.todos = data.todos.filter((task) => !(String(task.id || '').startsWith('follow-up-') && task.status !== 'completed' && isTimeQuestion(task.content || '')));
     for (const task of data.todos || []) {
@@ -520,13 +522,14 @@ class AgentSession {
       }));
     }
     for (const item of items) {
+      if (item.own) continue;
       const title = resolveSessionTitle(this.data, item.text);
       if (title === this.data.title) continue;
       this.data.title = title;
       this.save(true);
       this.emit('session-title', { title });
     }
-    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` },
+    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: it.own ? it.text : `[User steering] ${it.text}` },
       ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : []),
       ...(it.amend ? [{ type: 'text', text: '[DROPs] The preceding steering amends the current deliverable. Update the relevant existing plan item or its remaining steps and preserve compatible requirements. Replace any superseded instructions.' }] : []),
       ...(it.unsure ? [{ type: 'text', text: UNSURE_NOTE }] : [])]);
@@ -639,6 +642,7 @@ class AgentSession {
   async send(text, opts, images = [], extra = {}) {
     if (this.busy) throw new Error('Agent is busy');
     this.busy = true;
+    if (!longWork.isWakeNote(text)) this._wakes = 0;
     this._finishedTurn = false;
     this.abort = extra.signal ? { signal: extra.signal, abort: () => extra.abortController?.abort() } : new AbortController();
     const signal = extra.signal || this.abort.signal;
@@ -972,6 +976,7 @@ class AgentSession {
     }
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
+    if (stoppedByUser) this.steerQueue = this.steerQueue.filter((i) => !i.own);
     if (this.steerQueue.length && stoppedByUser) {
       const items = this.steerQueue.splice(0);
       this.emit('steer-returned', { text: items.map((i) => i.text).join('\n\n'), taskIds: items.map((i) => i.taskId) });
@@ -1497,13 +1502,13 @@ class AgentSession {
     let s;
     try {
       // Check it first (a bad time is reported before asking the user).
-      s = require('./schedule').normalize({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      s = require('./schedule').normalize({ ...u.input, id: undefined, sessionId: u.input.chat === 'this' ? this.data.id : undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
     } catch (e) { return done(e.message, false); }
     const when = require('./schedule').describe(s);
-    const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} in this project (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
+    const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} ${s.sessionId ? 'in this chat' : 'in this project'} (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
     if (r.decision === 'deny') return done(`The user did not schedule it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
     try {
-      const saved = api.save({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      const saved = api.save({ ...u.input, id: undefined, sessionId: u.input.chat === 'this' ? this.data.id : undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
       return done(`Scheduled "${saved.name}" (${saved.when}), id ${saved.id}. Next run: ${new Date(saved.nextRun).toLocaleString()}. The user can see and change it in the Tasks panel.`, true);
     } catch (e) { return done(e.message, false); }
   }
@@ -2457,6 +2462,7 @@ class AgentSession {
     clearTimeout(this._previewTimer);
     this._previewTimer = null;
     this._previewSeq++;
+    longWork.forgetWakes(this);
     this.abort?.abort();
     this.drainPending('Cancelled by user.');
   }
