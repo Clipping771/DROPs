@@ -3002,8 +3002,9 @@ test('chat renders project screenshots as a comparison and opens local image lin
   assert.deepEqual(await comparison.locator('figcaption').allTextContents(), ['Before — Home', 'After — Home']);
   const afterOnly = win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Home (Light) Fixed Layout' });
   assert.deepEqual(await afterOnly.locator('figcaption').allTextContents(), ['After — Home (Light)', 'After — Home (Light) Fixed Layout']);
-  assert.equal(await afterOnly.locator('.chat-screenshot-note').textContent(), 'No matching Before screenshot available.');
-  await win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Account' }).getByText('No matching Before screenshot available.').waitFor();
+  // A picture without a Before stands alone, without a note about what is missing.
+  await win.locator('.chat-screenshot-gallery:not(.is-comparison)').filter({ hasText: 'After — Account' }).waitFor();
+  assert.equal(await win.locator('.chat-screenshot-note').count(), 0);
   const before = comparison.getByRole('button', { name: 'View Before — Home' });
   await before.click();
   const preview = win.getByRole('dialog', { name: 'Image preview' });
@@ -3082,7 +3083,7 @@ test('named browser captures appear side by side and survive reopening the conve
   assert.equal(await comparison.count(), 1);
   assert.equal(await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src'), before);
   assert.equal(await comparison.getByRole('img', { name: 'After — Checkout', exact: true }).getAttribute('src'), after);
-  await win.locator('.chat-screenshot-gallery').filter({ hasText: 'After — Checkout (Light)' }).getByText('No matching Before screenshot available.').waitFor();
+  await win.locator('.chat-screenshot-gallery:not(.is-comparison)').filter({ hasText: 'After — Checkout (Light)' }).waitFor();
 });
 
 test('the plan dialog stays below the title bar and proceeds with the approved task graph', async (t) => {
@@ -4408,11 +4409,16 @@ test('a reply draws formulas and diagrams, and its table and code have their too
       labels: chart.querySelector('.md-chart svg')?.textContent.includes('Ticked?'), codeHidden: getComputedStyle(chart.querySelector('code')).display, chartTools: names(chart),
       brokenKeepsCode: getComputedStyle(broken.querySelector('code')).display !== 'none', shellTools: names(shell),
       writing: writingLabel('write_file', '{"path":"src/app.js","content":"a\\nb\\nc') };
+    // A live reply is drawn piece by piece, by other code than a saved one.
+    const live = document.createElement('div');
+    const text = 'Let $D$ be the days.\n\n$$\n\\max\\{k \\ge 0\\}\n$$\n\nOne.\n\nTwo.\n\nThree $k$.';
+    renderDraftMarkdown(live, { text, shown: text.length, markdownOffset: 0, markdownAnchor: null });
+    out.live = [live.querySelectorAll('math').length, live.textContent.includes('$')];
     md.remove(); document.body.classList.toggle('is-home', wasHome);
     return out;
   });
   assert.deepEqual(got, { money: true, formulas: 3, table: 'a\tb\n1\ttwo words', copy: true, labels: true, codeHidden: 'none', chartTools: ['Code', 'Copy'],
-    brokenKeepsCode: true, shellTools: ['To terminal', 'Wrap', 'Copy'], writing: 'Writing app.js · 2 lines' });
+    brokenKeepsCode: true, shellTools: ['To terminal', 'Wrap', 'Copy'], writing: 'Writing app.js · 2 lines', live: [3, false] });
 });
 
 test('selected text can be quoted, and Arrow Up in an empty box brings back earlier messages', async () => {

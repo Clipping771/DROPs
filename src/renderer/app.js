@@ -140,7 +140,7 @@ function screenshotKey(label) {
   return label.replace(/^(?:before\b|after\b|আগে|পরে)\s*[:–—-]?\s*/i, '').trim().toLowerCase();
 }
 
-function screenshotGallery(entries, { comparison = false, missingBaseline = false } = {}) {
+function screenshotGallery(entries, { comparison = false } = {}) {
   const gallery = h('div', 'chat-screenshot-gallery');
   if (comparison) gallery.classList.add('is-comparison');
   for (const entry of entries) {
@@ -185,7 +185,6 @@ function screenshotGalleries(shots) {
     if (phase === 'after' || !pair.before) pair[phase] = shot;
     screens.set(key, pair);
   }
-  let missingBaseline = false;
   for (const [key, pair] of screens) {
     if (pair.before || !pair.after) continue;
     const candidates = [...screens].filter(([candidate, before]) => before.before && !before.after && key.startsWith(candidate + ' '));
@@ -196,12 +195,9 @@ function screenshotGalleries(shots) {
   }
   for (const { before, after } of screens.values()) {
     if (before && after) galleries.appendChild(screenshotGallery([before, after], { comparison: true }));
-    else {
-      if (after) missingBaseline = true;
-      unpaired.push(before || after);
-    }
+    else unpaired.push(before || after);
   }
-  if (unpaired.length) galleries.appendChild(screenshotGallery(unpaired, { missingBaseline }));
+  if (unpaired.length) galleries.appendChild(screenshotGallery(unpaired));
   return galleries;
 }
 
@@ -530,10 +526,11 @@ const plainResponse = /^[\p{L}\p{M}\p{N} .,!?…'’“”()–—]+$/u;
 
 // Keep completed top-level blocks mounted while the trailing Markdown continues to change.
 // References and raw HTML use the full tail, and the final draw always parses the whole response.
-const stableMarkdownBlocks = new Set(['space', 'paragraph', 'heading', 'code', 'hr', 'table', 'list', 'blockquote']);
+const stableMarkdownBlocks = new Set(['space', 'paragraph', 'heading', 'code', 'hr', 'table', 'list', 'blockquote', 'mathBlock']);
 function renderDraftMarkdown(el, paint) {
   const tail = paint.text.slice(paint.markdownOffset, paint.shown);
-  const tokens = marked.lexer(tail, { gfm: true, breaks: false });
+  // No options here: passing any would drop the formula rules that marked.use() added.
+  const tokens = marked.lexer(tail);
   let consumed = 0;
   let freeze = 0;
   let frozenChars = 0;
@@ -552,7 +549,7 @@ function renderDraftMarkdown(el, paint) {
       frozenChars = consumed;
     }
   }
-  const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks, { gfm: true, breaks: false }), { RETURN_DOM_FRAGMENT: true });
+  const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks), { RETURN_DOM_FRAGMENT: true });
   if (!freeze) {
     reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
     ensureCodeHeads(el, false);
