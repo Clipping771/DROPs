@@ -834,7 +834,7 @@ function clearBrowserHost(key) { if (key) browserHosts.delete(key); }
 const MAX_EXITED_PROCS = 30;
 const EXITED_OUTPUT_MAX = 100_000;
 class ProcessManager {
-  constructor(root, onEvent) { /** @type {((p: any) => void) | null} */ this.onWake = null; this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; }
+  constructor(root, onEvent) { /** @type {((p: any) => void) | null} */ this.onWake = null; this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; /** @type {number[][]} when commands of the agent ran */ this.spans = []; }
   _pruneExited() {
     const exited = [];
     for (const [id, p] of this.procs) if (!p.running) exited.push(id);
@@ -872,6 +872,9 @@ class ProcessManager {
     this.onEvent({ id, started: true, name: p.name, command });
     return p;
   }
+  /** Remembers when a command ran: a program born meanwhile is the agent's, also when the command left it behind. */
+  span() { const s = [Date.now(), Infinity]; this.spans.push(s); if (this.spans.length > 400) this.spans.shift(); return () => { s[1] = Date.now(); }; }
+  own() { return { roots: [...this.procs.values()].filter((p) => p.running && p.child?.pid).map((p) => p.child.pid), spans: this.spans }; }
   sendInput(id, text) {
     const p = this.procs.get(id);
     if (!p) throw new Error(`No process ${id}.`);
@@ -1350,9 +1353,12 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: input.name || input.command.slice(0, 100),
         run: async () => {
+          await refuseForeignProcess(input.command, ctx);
+          const born = ctx.procs.span?.();
           const p = await ctx.procs.start(input.command, input.name, { interactive: !!input.interactive });
           const wait = Math.min(Math.max(input.wait_seconds ?? 5, 0), 60) * 1000;
           await /** @type {Promise<void>} */ (new Promise((r) => { const t = setTimeout(() => r(), wait); p.onExit = () => { clearTimeout(t); r(); }; }));
+          born?.();
           const tail = stripAnsi(p.output.slice(-6000)).trim();
           const urlMatch = tail.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/?/i);
           let healthNote = '';
@@ -1807,11 +1813,14 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: input.description || input.command.split('\n')[0].slice(0, 120),
         run: async (onChunk) => {
+          await refuseForeignProcess(input.command, ctx);
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
           const { withStepCodes, stepCodes } = require('./check-verdict');
           const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
+          const done = ctx.procs?.span?.();
           const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          done?.();
           let out = stripAnsi(r.output).trim();
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
@@ -1857,6 +1866,13 @@ function parseApplyPatch(text) {
 /** In the Docker sandbox only the project's own programs exist; on the user's computer a name can be anybody's. */
 function refuseKillByName(command, ctx) {
   const why = ctx.procs?.sandbox ? '' : shell.killsByName(command);
+  if (why) throw new Error(why);
+}
+
+/** Ending a process by its number or port: only one the agent started, unless the user asked for it. */
+async function refuseForeignProcess(command, ctx) {
+  if (ctx.procs?.sandbox || !ctx.procs?.own) return;
+  const why = await require('./process-owner').refuseForeign(command, { ...ctx.procs.own(), userText: ctx.turn?.text });
   if (why) throw new Error(why);
 }
 

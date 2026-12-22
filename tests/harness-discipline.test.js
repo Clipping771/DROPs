@@ -613,6 +613,7 @@ test('the last plan step is ticked by DROPs when it is a check that has just pas
   assert.ok(!tick('Run the tests', { status: 'blocked' }));
   assert.ok(!tick('Add tests', { run: { editedFiles: new Set(['src/a.js']) } }), 'no test was written');
   assert.ok(!tick('Run the tests', { uses: [{ name: 'read_file', input: {} }] }));
+  assert.ok(!tick('Verify the server by hand', { uses: [{ name: 'shell', input: { command: 'netstat -ano | findstr :3456' } }] }), 'a command that only looks');
 });
 
 test('a plan that names the step before by its number is understood', () => {
