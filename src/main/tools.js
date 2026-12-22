@@ -215,7 +215,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'search_tools',
-    description: 'Find extra tools by keyword or exact name and load them for the next call: built-in tools that are not listed (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, find_breaking_change, send_process_input, generate_wiki, mark_chapter) and connected MCP tools.',
+    description: 'Find extra tools by keyword or exact name and load them for the next call: built-in tools that are not listed (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, find_breaking_change, send_process_input, generate_wiki, mark_chapter, ship_check for pull requests and CI, other_chats, user_terminal) and connected MCP tools.',
     input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {

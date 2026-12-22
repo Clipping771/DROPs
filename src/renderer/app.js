@@ -59,7 +59,7 @@ const INTERRUPTED = '[Request interrupted by user]';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
 // Notes DROPs writes to the model travel as user messages. Older chats hold a few without the [DROPs…] mark.
 // DROPs started these turns by itself: no message of the user.
-const WAKE_NOTE = /^\[DROPs (?:background command|pull request watch)\]/;
+const WAKE_NOTE = /^\[DROPs (?:background command|other chat|pull request watch)\]/;
 const INTERNAL_NOTE = /^(?:\[DROPs|\[Untrusted hook output|Plan graph error: |Your previous tool call had malformed JSON|<mentioned_)/;
 /** The texts of a saved user message that the user really wrote: their prompt (always the first) and mid-run messages. */
 function ownTexts(texts, turnStart, toolResult) {
@@ -1380,7 +1380,7 @@ function renderHistory(v) {
           footer();
           turnIndex = live ? turnAt.get(start + mi) : undefined;
           prompt = null;
-          place(v, noticeEl('info', texts[0].text.startsWith('[DROPs pull') ? 'The watched pull request needed work; DROPs went on' : 'A background command ended; DROPs went on'));
+          place(v, noticeEl('info', texts[0].text.startsWith('[DROPs pull') ? 'The watched pull request needed work; DROPs went on' : texts[0].text.startsWith('[DROPs other') ? 'The other chat ended; DROPs went on' : 'A background command ended; DROPs went on'));
           group = null;
           return;
         }

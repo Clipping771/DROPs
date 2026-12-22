@@ -1729,8 +1729,9 @@ const Panels = (() => {
         <label>Name<input class="input" id="schName" placeholder="Morning test run"></label>
         <label>What DROPs should do<textarea class="textarea" id="schPrompt" rows="4" placeholder="Run the tests. If any fail, find the cause and tell me in a short report."></textarea></label>
         <div class="sched-grid">
-          <label>Repeat<select class="input" id="schRepeat"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="hourly">Every hour</option><option value="once">Once</option></select></label>
+          <label>Repeat<select class="input" id="schRepeat"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="hourly">Every hour</option><option value="minutes">Every few minutes</option><option value="once">Once</option></select></label>
           <label id="schTimeL"><span id="schTimeLbl">Time</span><input class="input" id="schTime" type="time" value="09:00"></label>
+          <label id="schEveryL">Minutes<input class="input" id="schEvery" type="number" min="10" max="720" step="5" value="30"></label>
           <label id="schDayL">Day<select class="input" id="schDay">${days.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></label>
           <label id="schAtL">Date and time<input class="input" id="schAt" type="datetime-local"></label>
           <label>Runs in<select class="input" id="schChat"><option value="">New chat</option></select></label>
@@ -1743,7 +1744,7 @@ const Panels = (() => {
     $('.sched-note b', m).textContent = baseName(s?.projectDir || S.project);
     const v = (id) => $(id, m);
     v('#schName').value = s?.name || ''; v('#schPrompt').value = s?.prompt || '';
-    v('#schRepeat').value = s?.repeat || 'daily'; v('#schTime').value = s?.time || '09:00'; v('#schDay').value = String(s?.weekday ?? 1);
+    v('#schRepeat').value = s?.repeat || 'daily'; v('#schTime').value = s?.time || '09:00'; v('#schDay').value = String(s?.weekday ?? 1); v('#schEvery').value = s?.every || 30;
     v('#schMode').value = s?.mode || (currentOpts().mode === 'plan' ? 'ask' : currentOpts().mode) || 'auto-edit';
     const chat = s?.sessionId || (!s && currentView()?.id) || (currentView()?.data.projectDir === s?.projectDir ? currentView()?.id : '');
     if (chat) { const o2 = h('option', '', chat === currentView()?.id ? 'This chat' : 'Its own chat'); o2.value = chat; v('#schChat').appendChild(o2); }
@@ -1751,7 +1752,8 @@ const Panels = (() => {
     if (s?.at) { const d = new Date(s.at); v('#schAt').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
     const sync = () => {
       const r = v('#schRepeat').value;
-      v('#schTimeL').hidden = r === 'once';
+      v('#schTimeL').hidden = r === 'once' || r === 'minutes';
+      v('#schEveryL').hidden = r !== 'minutes';
       v('#schTimeLbl').textContent = r === 'hourly' ? 'Time (runs at :MM)' : 'Time';
       v('#schDayL').hidden = r !== 'weekly';
       v('#schAtL').hidden = r !== 'once';
@@ -1766,7 +1768,7 @@ const Panels = (() => {
     yes.onclick = async () => {
       const r = await api.scheduleSave({
         ...(s || {}), name: v('#schName').value, prompt: v('#schPrompt').value, repeat: v('#schRepeat').value, time: v('#schTime').value,
-        weekday: +v('#schDay').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value, sessionId: v('#schChat').value || null,
+        weekday: +v('#schDay').value, every: +v('#schEvery').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value, sessionId: v('#schChat').value || null,
         projectDir: s?.projectDir || S.project, model: s?.model || $('#modelSel').value, effort: s?.effort || $('#effortSel').value,
       });
       if (r?.error) { toast(r.error); return; }

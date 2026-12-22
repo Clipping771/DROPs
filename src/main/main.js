@@ -184,6 +184,23 @@ const deps = {
     save: (input) => saveSchedule(input),
     remove: (id) => deleteSchedule(id),
   },
+  // The agent's `other_chats` and `user_terminal` tools; both only see the project of the asking chat.
+  chats: {
+    search: (query) => store.searchSessions(query),
+    load: (id) => (/^[\w-]{1,80}$/.test(id) ? agents.get(id)?.data || store.loadSession(id) : null),
+    start: async ({ parentId, projectDir, title, prompt, opts }) => {
+      const data = store.newSession(projectDir, opts);
+      data.title = title; data.parentChat = parentId;
+      store.saveSession(data);
+      registerAgent(data.id, new AgentSession(data, deps));
+      const { task } = await tasks().submitTask({ session_id: data.id, workspace_id: projectDir, prompt, images: [], opts }, { action: 'queue' });
+      const ended = Promise.resolve(tasks().activeTasks.get(task.task_id)?.promise)
+        .then(() => ({ status: tasks().getTask(task.task_id)?.status || 'ended', error: tasks().getTask(task.task_id)?.error_info || '', data: agents.get(data.id)?.data || store.loadSession(data.id) }));
+      return { id: data.id, ended };
+    },
+  },
+  userTerminals: (projectDir) => [...termSessions.values()].filter((e) => e.mgr.cwd && !path.relative(projectDir, e.mgr.cwd).startsWith('..') && !path.isAbsolute(path.relative(projectDir, e.mgr.cwd)))
+    .map((e) => ({ title: e.title, running: e.mgr.status().running, text: e.mgr.getOutput({ plain: true, maxChars: 60_000 }) })),
 };
 
 // ---------- scheduled tasks ----------
@@ -276,7 +293,7 @@ function registerAgent(id, agent) {
   return agent;
 }
 function canEvictAgent(id, agent) {
-  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
+  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent._childChats?.size || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
   // isSessionRunning can load the agent and re-enter eviction.
   return !tasks().getActiveTaskForSession(id) && !(tasks().queues.get(id) || []).length;
 }

@@ -5,7 +5,7 @@ const tools = require('./tools');
 function optInToolNames() {
   return new Set([
     'swarm', 'run_workflow', 'mark_chapter', 'generate_wiki', 'install_bit',
-    'computer', 'app', 'generate_image', 'schedule', 'find_breaking_change',
+    'computer', 'app', 'generate_image', 'schedule', 'ship_check', 'other_chats', 'user_terminal', 'find_breaking_change',
     'impact', 'audit', 'verify_build', 'wrap_up', 'remember',
     'notebook_edit', 'apply_patch', 'learn_lesson', 'send_process_input',
   ]);

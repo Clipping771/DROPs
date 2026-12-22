@@ -47,7 +47,7 @@ const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app clo
 const FULL_AUTO_SKIP = 'Full auto skipped this action because it requires explicit authorization.';
 
 
-const { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
+const { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
 
 
 
@@ -364,7 +364,7 @@ class AgentSession {
 
   /** Every built-in tool definition, before mode, model and settings filters. */
   builtinToolDefs() {
-    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, VISUAL_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, VISUAL_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
   }
 
   /** Opt-in built-in tools that `search_tools` may load. Tools gated by a setting (computer, swarm, app, ...) are not. */
@@ -642,7 +642,7 @@ class AgentSession {
   async send(text, opts, images = [], extra = {}) {
     if (this.busy) throw new Error('Agent is busy');
     this.busy = true;
-    if (!longWork.isWakeNote(text)) this._wakes = 0;
+    if (!longWork.isWakeNote(text)) { this._wakes = 0; this._chatsStarted = 0; }
     this._finishedTurn = false;
     this.abort = extra.signal ? { signal: extra.signal, abort: () => extra.abortController?.abort() } : new AbortController();
     const signal = extra.signal || this.abort.signal;

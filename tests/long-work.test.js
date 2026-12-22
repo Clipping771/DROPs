@@ -115,3 +115,59 @@ test('process_output can wait for a text, and says when it never came', async (t
   agent.procs.stop(p.id);
   assert.match(await read({ wait_for: 'never', wait_seconds: 20 }), /^\[no "never" before it ended\] \[exited/);
 });
+
+test('the agent finds and reads earlier chats of its own project only, without secrets', async (t) => {
+  const { agent, data, events } = chat(t, [call('other_chats', { action: 'search', query: 'login' }), call('other_chats', { action: 'read', id: 'old1' }), call('other_chats', { action: 'read', id: 'foreign' }), say('ok')]);
+  const chats = {
+    old1: { id: 'old1', title: 'Login bug', updated: Date.UTC(2026, 10, 2), projectDir: data.projectDir, messages: [{ role: 'user', content: 'Fix the login' }, { role: 'user', content: '[DROPs verification guard] internal' }, { role: 'assistant', content: [{ type: 'text', text: 'The cookie was missing. token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }] }] },
+    foreign: { id: 'foreign', title: 'Login elsewhere', projectDir: os.tmpdir(), messages: [{ role: 'user', content: 'private login' }] },
+  };
+  agent.deps.chats = { search: async () => [{ id: 'foreign', snippet: 'private login' }, { id: 'old1', snippet: 'Fix the login' }], load: (id) => chats[id] };
+  await agent.send('How did we fix the login?', opts);
+  const out = events.filter((e) => e.type === 'tool-end').map((e) => String(e.output));
+  assert.match(out[0], /old1 · 2026-11-02 · "Login bug"/); assert.doesNotMatch(out[0], /private|foreign/);
+  assert.match(out[1], /USER: Fix the login[\s\S]*DROPS: The cookie was missing/); assert.doesNotMatch(out[1], /abcdefghijklmnop|internal/);
+  assert.match(out[2], /No such chat in this project/);
+});
+
+test('a part given to another chat reports back, and that chat cannot start more', async (t) => {
+  const prompt = 'In docs/ write one page for each command of cli.js, and check every example by running it.';
+  const { agent, data, events, seen } = chat(t, [call('other_chats', { action: 'start', title: 'Write the docs', prompt }), say('The docs are being written.'), say('All done.')]);
+  let end; const started = [];
+  agent.deps.chats = { start: async (o) => { started.push(o); return { id: 'child', ended: new Promise((r) => { end = r; }) }; } };
+  await agent.send('Build the tool and its docs', opts);
+  assert.equal(started.length, 1, JSON.stringify(events.filter((e) => e.type === 'tool-end')));
+  assert.equal(started[0].opts.mode, 'yolo'); assert.equal(started[0].parentId, 'long');
+  assert.equal(longWork.isWorking(agent), true);
+  end({ status: 'completed', data: { changes: { 'docs/add.md': {} }, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Wrote 4 pages.' }] }] } });
+  await until(() => data.turns.length === 2 && !agent.busy, 'the turn after the report');
+  assert.match(seen.at(-1), /Files it changed: docs\/add\.md[\s\S]*Wrote 4 pages\./);
+  assert.equal(longWork.isWorking(agent), false);
+  // Any other mode asks first, and a "no" starts nothing.
+  data.mode = 'ask'; let asked = 0; agent.askPermission = async () => { asked++; return { decision: 'deny' }; };
+  const no = await require('../src/main/other-chats').run(agent, { id: 'y', input: { action: 'start', title: 't', prompt } }, (m) => ({ refused: m }));
+  assert.match(no.refused, /did not start it/); assert.equal(asked, 1); assert.equal(started.length, 1);
+  data.parentChat = 'someone';
+  const refused = await require('../src/main/other-chats').run(agent, { id: 'x', input: { action: 'start', title: 't', prompt } }, (m) => ({ refused: m }));
+  assert.match(refused.refused, /do the work here/);
+  assert.ok(events.some((e) => e.type === 'notice' && /"Write the docs" has finished/.test(e.message)));
+});
+
+test('the agent reads the terminal of the user, and every new tool can be found', async (t) => {
+  const { agent, events } = chat(t, [call('user_terminal', { lines: 2 }), say('ok')]);
+  agent.deps.userTerminals = () => [{ title: 'Terminal 1', running: true, text: 'old line\n> npm start\nError: port 3000 is in use\n' }];
+  await agent.send('What is this error in my terminal?', opts);
+  const out = String(events.find((e) => e.type === 'tool-end').output);
+  assert.match(out, /port 3000 is in use/); assert.doesNotMatch(out, /old line/);
+  const names = agent.searchableBuiltinDefs().map((d) => d.name);
+  for (const name of ['other_chats', 'user_terminal', 'ship_check', 'schedule']) assert.ok(names.includes(name), name);
+});
+
+test('a schedule can run every few minutes, but not more often than a slow model can follow', (t) => {
+  const { data } = chat(t, []);
+  const s = schedule.normalize({ prompt: 'p', projectDir: data.projectDir, repeat: 'minutes', every: 15 });
+  assert.equal(schedule.describe(s), 'every 15 minutes');
+  assert.equal(schedule.nextRun(s, 1000), 1000 + 15 * 60_000);
+  assert.equal(schedule.normalize({ ...s, every: 1 }).every, 10);
+  assert.equal(schedule.normalize({ ...s, repeat: 'daily' }).every, undefined);
+});
