@@ -4959,10 +4959,10 @@ button.ov-metric:hover { background: var(--hover); }
   --line: rgba(0, 0, 0, .08);
   --line-2: rgba(0, 0, 0, .14);
   --text: #1d1d1f;
-  --text-2: #6e6e73;
-  --text-3: #6e6e73;
-  --text-4: #6e6e73;
-  --muted: #6e6e73;
+  --text-2: #5a5a5f;
+  --text-3: #636368;
+  --text-4: #636368;
+  --muted: #636368;
   --dim: #5a677d;
   --accent: #1d5fd6;
   --accent-strong: #154bb0;
@@ -9195,3 +9195,17 @@ button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); ou
 /* Settings in the light theme: the open section is marked, and cards lie flat like in the dark theme. */
 [data-theme="light"] .settings-page .set-nav button.on { background: var(--fill-2) !important; }
 [data-theme="light"] .settings-page .set-card { box-shadow: 0 1px 2px rgba(15, 23, 42, .06) !important; }
+
+/* What waits above the message box is as wide as the box, not as wide as the window. */
+body:not(.is-home) .composer-overlays > .approval-dock,
+body:not(.is-home) .composer-overlays > .verification-status,
+body:not(.is-home) .composer-overlays > .queue-bar,
+body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-width: var(--thread-w); margin-inline: auto; }
+#sessionList .row.session .t2 { color: var(--text-3); }
+.task-row.cancelled .task-error { color: var(--text-3); }
+
+/* The search row of the command menu keeps its height when the list is long. */
+.palette .pal-head, .palette .pal-foot, .palette > input { flex-shrink: 0; }
+.palette .opt.on kbd { color: inherit; }
+/* The conversation can be scrolled with the keyboard; a thin line says so instead of a frame around the whole window. */
+.thread-wrap:focus-visible { outline: 1px solid var(--hairline-2); outline-offset: -1px; }

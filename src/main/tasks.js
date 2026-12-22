@@ -721,7 +721,7 @@ class TaskManager {
       active.abort.abort();
       active.task.status = STATUS.CANCELLED;
       active.task.completed_at = Date.now();
-      active.task.error_info = 'Explicitly cancelled by user';
+      active.task.error_info = 'Stopped by you';
       this.saveTask(active.task);
 
       // Kill any shell processes and release any pending prompts owned specifically by this task
