@@ -171,7 +171,7 @@ window.SettingsUI = (() => {
             ${setItem('Lessons learned', 'Rules DROPs wrote down from its own mistakes. Read them, or remove the ones you do not agree with.', '<button type="button" class="btn sm" id="ctxLessonsBtn">Open lessons</button>')}
           </div>
         </section>
-        <section class="set-sec" data-sp="tools"><h2>Tools</h2><p class="set-desc">What DROPs may use on this computer, and files for people who like to set things up by hand.</p>
+        <section class="set-sec" data-sp="tools"><h2>Tools</h2><p class="set-desc">What DROPs may use besides your project's files.</p>
           <div class="set-card">
             ${setItem('Plugins', 'Connect services such as Notion or Linear, install plugins and see your skills. Also in the side menu.', '<button type="button" class="btn sm" id="openPluginsBtn">Open Plugins</button>')}
           </div>
@@ -180,13 +180,6 @@ window.SettingsUI = (() => {
           </div>
           <div class="set-card"><div class="set-sub">Skills</div>
             ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Custom slash commands</div>
-            ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
-          </div>
-          <div class="set-card"><div class="set-sub">Servers by hand (MCP)</div>
-            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
-            ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
           </div>
         </section>
         <section class="set-sec" data-sp="safety"><h2>Safety & sandbox</h2><p class="set-desc">Destructive commands, commands that write outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets in tool output are masked before the model sees them.</p>
@@ -238,6 +231,13 @@ window.SettingsUI = (() => {
             ${setItem('Sentry issue feed', 'HTTPS endpoint that returns Sentry issues as JSON.', '<input class="input" id="setHealSentry" type="url" spellcheck="false">')}
             ${setItem('Telemetry error feed', 'HTTPS endpoint that returns an error array or an issues array as JSON.', '<input class="input" id="setHealOtel" type="url" spellcheck="false">')}
             ${setItem('Import incidents', 'Read the feeds above for the current project.', '<button type="button" class="btn sm" id="pollHealSources">Import now</button>')}
+          </div>
+          <div class="set-card"><div class="set-sub">Custom slash commands</div>
+            ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
+          </div>
+          <div class="set-card"><div class="set-sub">Servers by hand (MCP)</div>
+            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
+            ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
           </div>
         </section>
         <section class="set-sec" data-sp="about"><h2>About</h2>
@@ -994,7 +994,7 @@ window.SettingsUI = (() => {
       const raw = $('#setMcp', m).value.trim();
       if (raw) {
         try { mcpServers = JSON.parse(raw); if (mcpServers.mcpServers) mcpServers = mcpServers.mcpServers; if (typeof mcpServers !== 'object' || Array.isArray(mcpServers)) throw new Error('must be an object of servers'); }
-        catch (e) { showTab('tools'); $('#mcpErr', m).className = 'err-text'; $('#mcpErr', m).textContent = 'Invalid JSON: ' + e.message; return; }
+        catch (e) { showTab('advanced'); $('#mcpErr', m).className = 'err-text'; $('#mcpErr', m).textContent = 'Invalid JSON: ' + e.message; return; }
       }
       const rawHooks = $('#setHooks', m).value.trim();
       if (rawHooks) {

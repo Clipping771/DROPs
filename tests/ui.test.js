@@ -4000,7 +4000,7 @@ test('an MCP server that needs a sign-in shows its address and opens the browser
   try {
     await win.evaluate((url) => window.drops.setSettings({ mcpServers: { secured: { url, allowLocal: true } } }), `${as.base}/mcp`);
     await win.keyboard.press('Control+,');
-    await win.click('.settings-page [data-nav="tools"]');
+    await win.click('.settings-page [data-nav="advanced"]');
     const button = win.locator('#mcpStatus button', { hasText: 'Sign in' });
     await button.waitFor({ timeout: 20000 });
     assert.ok((await win.textContent('#mcpStatus')).includes(as.base), 'the address is shown before anything opens');

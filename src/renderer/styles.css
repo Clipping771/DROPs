@@ -5644,8 +5644,7 @@ body.details-open .inspector {
 #inspTabs .ui-seg-btn { min-width: 0; font-size: 12px; padding-inline: 8px; }
 #inspTabs .ui-seg-btn > svg { flex: none; }
 #inspTabs .ui-seg-btn > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
-#inspTabs .ui-seg-btn:not(.is-on) { padding-inline: 7px; }
-#inspTabs .ui-seg-btn:not(.is-on) > span:first-of-type { display: none; }
+#inspTabs .ui-seg-btn > svg { display: none; } /* names say more than six small pictures */
 #inspTabs .badge { min-width: 13px; height: 14px; padding-inline: 3px; font: 600 9px/14px var(--sans); }
 .details-close { flex: none; }
 
@@ -9231,6 +9230,9 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 .plugins-page h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .plug-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .plug-list > :last-child { border-bottom: 0; }
+.plug-logo { display: grid; place-items: center; flex: none; width: 36px; height: 36px; margin-right: 4px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+.plug-logo.brand { background: #fff; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12); }
+.plug-logo svg { width: 20px; height: 20px; }
 .plug-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 230px; min-width: 0; }
 .plug-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .plug-state { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
@@ -9245,3 +9247,48 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 .side-more[hidden] { display: none; }
 .side-foot { flex-shrink: 0; padding: 8px 10px; border-top: 1px solid var(--line); }
 .side-foot .side-nav-btn { width: 100%; }
+
+/* Settings and Plugins: one quiet surface. Groups are a heading and lines, not boxes inside boxes. */
+.settings-page .set-window { width: min(1080px, 100%); height: min(800px, 100%); grid-template-columns: 236px minmax(0, 1fr); border-radius: 18px; border-color: rgba(255, 255, 255, .08); background: #0e0e11; box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
+[data-theme="light"] .settings-page .set-window { border-color: rgba(15, 23, 42, .1); background: #fff; }
+.settings-page .plug-window { width: min(900px, 100%); grid-template-columns: minmax(0, 1fr); }
+.settings-page .set-nav { padding: 16px 10px !important; gap: 2px; border-right: 0 !important; background: rgba(255, 255, 255, .025) !important; }
+[data-theme="light"] .settings-page .set-nav { background: #f6f7f9 !important; }
+.settings-page .set-nav h1 { margin: 2px 10px 10px; font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.settings-page .set-nav h1 svg { display: none; }
+.settings-page .set-nav #setSearch { height: 34px; margin-bottom: 8px; border-color: transparent !important; background-color: var(--fill-1) !important; }
+.settings-page .set-nav button, .settings-page .set-nav .nav { height: 34px; padding: 0 10px !important; border-radius: 8px !important; font-size: 13.5px; }
+.settings-page .set-nav button.on { background: var(--fill-2) !important; box-shadow: none !important; font-weight: 500; }
+.settings-page .set-nav .nav.group { margin-top: 14px; }
+.settings-page .set-close-top { border-color: transparent !important; background: transparent !important; }
+.settings-page .set-close-top:hover { background: var(--fill-2) !important; }
+.settings-page .set-scroll { padding: 34px 76px 48px 44px !important; }
+.settings-page .set-inner { max-width: 760px; }
+.settings-page .set-sec h2, .settings-page .plug-title { margin: 0 0 6px; font-size: 22px !important; font-weight: 600 !important; letter-spacing: -.01em; }
+.settings-page .set-desc { margin-bottom: 26px; font-size: 13.5px !important; }
+.settings-page .set-card { overflow: visible; margin: 0 0 32px; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
+.settings-page .set-card > .set-sub { padding: 0 0 8px; border-bottom: 1px solid var(--hairline); font-size: 13px !important; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-3) !important; }
+.settings-page .set-item { min-height: 0; padding: 15px 0; }
+.settings-page .set-item .set-label { font-size: 14px; }
+.settings-page .set-item .set-label small { max-width: 56ch; margin-top: 4px; font-size: 13px; }
+.settings-page .set-item.stack .set-label small { max-width: none; }
+.settings-page .set-item .set-ctrl .select, .settings-page .set-item .set-ctrl .input { width: 220px; height: 34px; }
+.settings-page .set-item .set-ctrl .input.num { width: 120px; }
+.settings-page .set-item.stack .set-ctrl .input { width: 100%; }
+.settings-page .set-pad { padding: 14px 0; }
+.settings-page .kbd-list > div { padding: 12px 0; }
+.settings-page .set-sub { font-size: 13px !important; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.settings-page .prov-bar { padding: 0 0 10px !important; }
+[data-theme="light"] .settings-page .set-window .set-card { border: 0 !important; background: none !important; box-shadow: none !important; }
+/* The bar comes only when there is something to save. */
+.settings-page .set-foot { padding: 12px 44px !important; background: transparent !important; backdrop-filter: none; }
+.settings-page .set-foot:has(.dirty-note:empty) { display: none; }
+@media (max-width: 900px) {
+  .settings-page .set-window { grid-template-columns: minmax(0, 1fr); }
+  .settings-page .set-nav { padding: 10px 52px 10px 12px !important; }
+  .settings-page .set-nav .nav.group { margin-top: 0; }
+  .settings-page .set-nav #setSearch { margin: 0 6px 0 0; }
+  .settings-page .set-scroll { padding: 22px 18px 32px !important; }
+  .settings-page.plugins-page .set-scroll { padding-top: 52px !important; }
+  .settings-page .set-foot { padding: 10px 18px !important; }
+}

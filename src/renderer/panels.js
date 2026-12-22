@@ -1543,7 +1543,7 @@ const Panels = (() => {
     const mcps = S.mcp || [];
     if (mcps.length) {
       const up = mcps.filter((x) => x.status === 'connected').length;
-      addRow(up === mcps.length ? 'ok' : 'warn', 'MCP', `${up}/${mcps.length} active`, () => openSettings('tools'));
+      addRow(up === mcps.length ? 'ok' : 'warn', 'MCP', `${up}/${mcps.length} active`, () => window.PluginsUI.openPlugins());
     }
     sec.appendChild(list);
     return sec;
@@ -2271,7 +2271,7 @@ const Panels = (() => {
     if (o.model === 'auto' && v?.autoModel) item(`${icon('zap')}${esc(v.autoModel)}`, 'Auto-selected model', null);
     sb.appendChild(h('div', 'spacer'));
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;
-    if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => openSettings('tools'), mcpOn < S.mcp.length ? 'warn' : '');
+    if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => window.PluginsUI.openPlugins(), mcpOn < S.mcp.length ? 'warn' : '');
     if (S.settings?.sandbox) item(`${icon('box')}Sandbox`, 'Commands run inside Docker', () => openSettings('safety'));
     renderBitTopBtn();
     if (S.settings?.responseLanguage && !['en', 'auto'].includes(S.settings.responseLanguage)) item(`${icon('languages')}${esc(S.settings.responseLanguage.toUpperCase())}${S.settings.explainMode ? ' · teach' : ''}`, 'Explanation language', () => openSettings('agent'));
@@ -2539,7 +2539,7 @@ const Panels = (() => {
       ['Settings: API keys & providers', '', () => openSettings('providers'), 'key'],
       ['Settings: models, Auto routing & budget', '', () => openSettings('models'), 'cpu'],
       ['Plugins: connect services, add plugins and skills', '', () => window.PluginsUI.openPlugins(), 'plug'],
-      ['Settings: tools and MCP servers by hand', '', () => openSettings('tools'), 'plug'],
+      ['Settings: MCP servers by hand', '', () => openSettings('advanced'), 'terminal'],
       ['Compact context now', '/compact', () => compactNow(), 'layers'],
       ['Export conversation to Markdown', '/export', () => exportSession('md'), 'download'],
       ['Export HTML review report (share with your team)', '', () => exportSession('html'), 'upload'],
