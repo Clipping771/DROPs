@@ -5644,7 +5644,8 @@ body.details-open .inspector {
 #inspTabs .ui-seg-btn { min-width: 0; font-size: 12px; padding-inline: 8px; }
 #inspTabs .ui-seg-btn > svg { flex: none; }
 #inspTabs .ui-seg-btn > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
-#inspTabs .ui-seg-btn > svg { display: none; } /* names say more than six small pictures */
+#inspTabs .ui-seg-btn:not(.is-on) { padding-inline: 7px; }
+#inspTabs .ui-seg-btn:not(.is-on) > span:first-of-type { display: none; }
 #inspTabs .badge { min-width: 13px; height: 14px; padding-inline: 3px; font: 600 9px/14px var(--sans); }
 .details-close { flex: none; }
 
