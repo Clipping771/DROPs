@@ -127,7 +127,7 @@ const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 function windowsScript({ root, cwd, cmd }) {
   const rel = path.relative(root, cwd);
   return [
-    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'",
+    require('./shell').PS_PRELUDE,
     `$null = New-PSDrive -Name DROPS -PSProvider FileSystem -Root ${psQuote(root)} -Scope Global`,
     `Set-Location -LiteralPath ${psQuote('DROPS:\\' + rel)}`,
     cmd,
