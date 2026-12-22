@@ -1346,6 +1346,7 @@ async function prepare(ctx, name, input) {
       };
     }
     case 'start_process': {
+      refuseKillByName(input.command, ctx);
       return {
         kind: 'shell', summary: input.name || input.command.slice(0, 100),
         run: async () => {
@@ -1802,6 +1803,7 @@ async function prepare(ctx, name, input) {
     }
     case 'shell':
     case 'powershell': {
+      refuseKillByName(input.command, ctx);
       return {
         kind: 'shell', summary: input.description || input.command.split('\n')[0].slice(0, 120),
         run: async (onChunk) => {
@@ -1850,6 +1852,12 @@ function parseApplyPatch(text) {
     }
   }
   return ops;
+}
+
+/** In the Docker sandbox only the project's own programs exist; on the user's computer a name can be anybody's. */
+function refuseKillByName(command, ctx) {
+  const why = ctx.procs?.sandbox ? '' : shell.killsByName(command);
+  if (why) throw new Error(why);
 }
 
 function applyPatchHunks(orig, hunks, rel) {
