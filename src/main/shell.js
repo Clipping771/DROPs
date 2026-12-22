@@ -444,6 +444,31 @@ function normalizeForSecurity(cmd) {
 
 const CREDENTIAL_READ = /(?:^|[;&|\n])\s*(?:(?:cat|type|head|tail|more|less|sed|awk|grep|rg|Get-Content|Select-String)(?:\.exe)?\s|git\s+(?:show|diff)\s)/i;
 const CREDENTIAL_PATH = /(?:^|[\\/:\s"'=])(?:(?:\.ssh|\.aws|\.gnupg)[\\/]|(?:\.env(?:\.[\w.-]+)?|\.npmrc|\.netrc|\.git-credentials|credentials\.json|id_(?:rsa|ed25519)|[\w.-]+\.(?:pem|key|pfx|p12|keystore))(?=$|[\s"';&|]))/i;
+// Ending programs by NAME also ends the user's own (their editor, another server, unsaved work). In a benchmark run the
+// model "stopped node" and took the program that ran the benchmark with it. Ending one process by its id stays possible.
+const AT = String.raw`(?:^|[;&|\n({]|\b(?:do|then|else|sudo|xargs)\s|(?:\s-c|\s/c|\s-Command)\s+["']?)\s*`;
+const GET_PROCESS = String.raw`(?:Get-Process|gps|ps)\b(?![^;|\n)}]*\s-Id\b)`, STOP = String.raw`(?:Stop-Process|spps|kill)\b`;
+const BY_NAME = [
+  new RegExp(String.raw`${AT}taskkill(?:\.exe)?\b[^;|\n]*\s[/-]{1,2}(?:IM|FI)\b`, 'i'),
+  new RegExp(String.raw`${AT}${STOP}[^;|\n]*\s-(?:Name|ProcessName)\b`, 'i'),
+  new RegExp(String.raw`${AT}${GET_PROCESS}[^;\n]*\|[^;\n]*\b${STOP}`, 'i'),
+  new RegExp(String.raw`${AT}${STOP}[^;|\n]*\(\s*${GET_PROCESS}`, 'i'),
+  new RegExp(String.raw`\$(\w+)\s*=\s*@?\(?\s*${GET_PROCESS}[\s\S]*(?:\$\1\b[^;\n]*[|{][^;\n]*\b${STOP}|\b${STOP}[^;|\n]*\$\1\b)`, 'i'),
+  new RegExp(String.raw`${AT}(?:Get-Process|gps)\b(?![^;|\n)}]*\s-Id\b)[^;\n]*\)\s*\.\s*Kill\(`, 'i'),
+  new RegExp(String.raw`${AT}wmic\b[^;|\n]*\bname\s*(?:=|like)[^;|\n]*\b(?:delete|terminate)\b`, 'i'),
+  new RegExp(String.raw`${AT}killall\b`),
+  // pkill -f with a file or path names one program well enough; "pkill node" and "pkill -f node" do not.
+  new RegExp(String.raw`${AT}pkill\b(?![^;&|\n]*\s-P\b)(?![^;&|\n]*\s-\w*f\w*\s+[^;&|\n]*[./])`),
+  new RegExp(String.raw`${AT}kill\b[^;|\n]*(?:\$\(|${'`'})\s*(?:pgrep|pidof)\b`),
+  new RegExp(String.raw`${AT}(?:pgrep|pidof)\b[^;\n]*\|\s*xargs\b[^;|\n]*\bkill\b`),
+];
+/** Why a command that ends programs by name is refused, or '' when it does not. */
+function killsByName(cmd) {
+  const raw = String(cmd || '');
+  if (![raw, normalizeForSecurity(raw)].some((c) => BY_NAME.some((r) => r.test(c)))) return '';
+  return 'Not run: this ends every program with that name on this computer, also the ones the user has open. End a process you started with stop_process (start servers with start_process). For another one, find its id first, make sure it is the right one (its command line or port), and end only that id: Stop-Process -Id <id>, or kill <id> on macOS and Linux.';
+}
+
 function assessCommand(cmd, root, { sandbox = false } = {}) {
   const raw = String(cmd || '');
   const norm = normalizeForSecurity(raw);
@@ -614,4 +639,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
