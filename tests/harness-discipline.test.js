@@ -488,6 +488,14 @@ test('last check: once per run, after passing tests, for a rule that covers more
   for (const rule of ['names are unique without regard to case', 'a case-insensitive search', 'compare them ignoring upper case'])
     assert.match(lastCheck(session, turn(rule)) || '', /letters outside English/, rule);
   assert.equal(lastCheck(session, turn('make the button blue')), null, 'no covering rule');
+  // Situations a normal test never meets: together, cut off in the middle, past a number.
+  const together = lastCheck(session, turn('Notes disappear when two people save at the same time.')) || '';
+  assert.match(together, /2 real processes/);
+  assert.doesNotMatch(together, /letters outside English|goes past each number/, 'only what the request is about');
+  assert.match(lastCheck(session, turn('The list is empty after the program crashed while saving.')) || '', /leave half of it in the file/);
+  const past = lastCheck(session, turn('Lock the account after 5 wrong passwords, for every user.')) || '';
+  assert.match(past, /goes past each number/);
+  assert.match(past, /letters outside English/, 'and the covering rule as before');
   assert.equal(lastCheck(session, turn('every link must work', { verifiedAfterEdit: false })), null, 'tests first');
   assert.equal(lastCheck(session, turn('every link must work', { startedAt: 9 })), null, 'tests from an earlier run');
   assert.equal(lastCheck({ ...session, data: { verificationChecks: [{ display: 'npm run build', checkedAt: 5 }] } }, turn('every link must work')), null, 'a build is not a test');

@@ -718,7 +718,21 @@ function fixedProjectCode(session, run) {
 
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
 const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+// Situations a normal test never meets, and the bullet that makes the throwaway script meet them.
+const SITUATIONS = [
+  [/\b(?:two|both|several|multiple|many|duita|duto|koyekta)\s+(?:\w+\s+)?(?:windows?|tabs|process(?:es)?|instances|users|clients|workers|requests|threads)\b|\b(?:at once|at the same (?:time|moment)|concurren\w*|(?:in|run\w*) parallel|simultaneous\w*|race conditions?|eksathe|ek ?shathe)\b|একসাথে/i,
+    '- really runs at the same time what the request says can happen at the same time: start 2 real processes (or send the requests together, not one after another), each making 30 changes, then count that all 60 are there;'],
+  [/\b(?:crash\w*|power (?:cut|loss|failure)|battery|half[- ](?:written|finished)|(?:is|gets|was) killed|dies|interrupted)\b/i,
+    '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files, and look that nothing older is lost;'],
+  [/\b(?:more|less|fewer|longer|larger|bigger|older|higher|lower|greater) than \d|\b(?:at most|at least|up to|no more than|max(?:imum)?(?: of)?|limit(?: of)?|after|within|every)\s+\d/i,
+    '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
+];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
+
+const INPUT_LINES = [
+  '- samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;',
+  '- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;',
+];
 
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
 function lastCheck(session, t) {
@@ -729,7 +743,9 @@ function lastCheck(session, t) {
   if (!tested) return null;
   const request = [t.text, ...laterMessages(session.data), ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
   const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
-  if (!COVERING_RULE.test(request) || !changedCode.length) return null;
+  const covering = COVERING_RULE.test(request);
+  const situations = SITUATIONS.filter(([when]) => when.test(request)).map(([, line]) => line);
+  if ((!covering && !situations.length) || !changedCode.length) return null;
   const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
@@ -737,9 +753,8 @@ function lastCheck(session, t) {
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
   return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
-${scopeNote} Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
-- samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;
-- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;
+${scopeNote} ${covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
 Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
