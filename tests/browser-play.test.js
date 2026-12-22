@@ -1,0 +1,64 @@
+const test = require('node:test');
+const { after } = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const browser = require('../src/main/browser');
+const { parseStep } = require('../src/main/browser-play');
+
+after(() => browser.closeAll());
+
+const GAME = `<!doctype html><title>Game</title><body style="margin:0"><button id="go">Start</button><p id="score">0</p>
+<input aria-label="Name" id="n"><input type="password" value="hunter2-secret" aria-label="Pass">
+<canvas id="c" width="300" height="100" style="position:absolute;left:0;top:200px"></canvas>
+<script>let player = { x: 10, stuck: 5 }, running = false, hits = 0; const keys = {};
+onkeydown = (e) => { keys[e.code] = true; }; onkeyup = (e) => { keys[e.code] = false; };
+go.onclick = () => { running = true; }; c.onclick = () => { score.textContent = ++hits; };
+(function f() { if (running && keys.ArrowRight) player.x += 2; requestAnimationFrame(f); })();</script>
+<script type="module">let hidden = 1;</script>`;
+
+test('play: a step in words is one action, and a wrong one says how steps are written', () => {
+  assert.deepEqual(parseStep('hold ArrowRight 0.5'), { text: 'hold ArrowRight 0.5', kind: 'hold', key: 'ArrowRight', ms: 500 });
+  assert.equal(parseStep('fill #name = Ana = B').value, 'Ana = B');
+  assert.equal(parseStep('click 120, 80').kind, 'point');
+  assert.equal(parseStep('click Save, then close').target, 'Save, then close');
+  assert.equal(parseStep('wait 99').ms, 15000, 'no step waits for ever');
+  for (const bad of ['', 'jump', 'hold ArrowUp', 'wait soon', 'reload now', null]) assert.throws(() => parseStep(bad), /is not a step\. Steps:/, String(bad));
+});
+
+test('play: does a whole path and shows in numbers what moved, what stopped and what never changed', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const web = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(GAME); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const k = `play-${process.pid}`;
+  try {
+    try { await browser.act(k, { action: 'open', url: `http://127.0.0.1:${web.address().port}/` }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+    const x = (text, step) => Number(text.split('\n').findLast((l) => l.startsWith(`${step} | `)).split(' | ')[2]);
+    const r = await browser.act(k, { action: 'play', steps: ['hold ArrowRight 0.3', 'click Start', 'hold ArrowRight 0.6', 'wait 0.4', 'click 50,250', 'fill Name = Ana'],
+      read: ['player.x', 'player.stuck', "document.querySelector('#score').textContent", 'n.value', 'hidden', "document.querySelector('[type=password]').value"] });
+    assert.match(r.text, /Played 6 of 6 steps/);
+    assert.equal(x(r.text, 'click Start'), 10, 'nothing moves before the start');
+    assert.ok(x(r.text, 'hold ArrowRight 0.6') > 20, r.text);
+    assert.equal(x(r.text, 'wait 0.4'), x(r.text, 'fill Name = Ana'), 'it stops when the key is let go');
+    assert.match(r.text, /^player\.stuck: stayed 5 the whole time$/m);
+    assert.match(r.text, /#score'\)\.textContent: from 0 to 1/);
+    assert.match(r.text, /^n\.value: from .*to Ana$/m);
+    assert.match(r.text, /"hidden" could not be read .*not reachable from the page/);
+    assert.ok(!r.text.includes('hunter2'), 'a password is never shown');
+    const again = await browser.act(k, { action: 'play', steps: ['reload', 'click Nowhere at all', 'press a'], read: ['player.x'] });
+    assert.match(again.text, /Played 1 of 3 steps/);
+    assert.match(again.text, /"click Nowhere at all" could not be done/);
+    assert.match(again.issue, /could not be done/);
+    assert.equal(x(again.text, 'reload'), 10, 'the same list starts from a clean page');
+    await assert.rejects(browser.act(k, { action: 'play', steps: [] }), /play needs steps/);
+    const stop = new AbortController(); setTimeout(() => stop.abort(), 200);
+    await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 10'] }, { signal: stop.signal }), 'Stop ends it');
+  } finally { await browser.closeKey(k); web.close(); }
+});
+
+test('play: never runs on a page that is not on this computer', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const k = `play-out-${process.pid}`;
+  try { await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 0.1'], read: ['document.cookie'] }), /only on the app you are building|No browser could be started/); }
+  finally { await browser.closeKey(k); }
+});

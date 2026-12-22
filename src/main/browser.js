@@ -1415,6 +1415,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     emitCursor(true, label, 0.5, 0.45);
   };
 
+  let played = null;
   try {
     switch (action) {
       case 'open': {
@@ -1560,6 +1561,15 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'play': {
+        if (s.app) throw new Error('play works on web pages only.');
+        // It runs expressions inside the page: only for the app being built, never on a site of someone else.
+        let host = ''; try { host = new URL(page.url()).hostname; } catch { /* no page yet */ }
+        if (!isLoopbackHost(host)) throw new Error('play works only on the app you are building, on localhost. Open it first.');
+        emitCursor(true, 'Playing the steps', 0.5, 0.5);
+        played = await require('./browser-play').play(page, { steps: input.steps, read: input.read, locate, signal });
+        break;
       }
       case 'tabs': {
         if (s.app) throw new Error('Multiple tabs are only supported for web pages.');
@@ -1890,6 +1900,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   const layoutLine = text.split('\n').find((l) => l.startsWith('Layout issues:'));
   const issue = unchanged ? `${action === 'click' ? `clicking "${input.target}"` : `pressing ${input.key || 'Enter'}`} changed nothing on ${new URL(activePage.url()).pathname}`
     : errors.length ? `${errors[0].split(':')[0]} on ${new URL(activePage.url()).pathname}: ${errors[0].slice(0, 160)}`
+    : played?.failed ? played.failed.slice(0, 220)
     : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(activePage.url()).pathname}` : null;
   const usedOther = s.usedOther || ''; s.usedOther = '';
   const extra = [
@@ -1899,7 +1910,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.'
       : still ? 'Note: nothing on the page changed after this step (same address, same text). That is right if this step should do nothing here.' : '',
   ].filter(Boolean).join('\n');
-  return { ...view, text: extra ? `${text}\n${extra}` : text, issue, still };
+  return { ...view, text: `${played ? `${played.text}\n\nThe page now:\n` : ''}${extra ? `${text}\n${extra}` : text}`, issue, still };
 }
 
 /** Says what was really used when a control's name only contains the asked words; '' when it is the one that was named. */
