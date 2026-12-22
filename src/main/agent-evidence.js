@@ -300,11 +300,14 @@ function pruneStaleChecks(data, root) {
 }
 
 const COMMAND_FILE = /[\w./\\-]+\.[a-z][a-z0-9]{0,4}\b/gi;
+const TEST_RUN = /\s--test\b|\b(?:npm|pnpm|yarn|bun) (?:run )?(?:test|t)\b|\b(?:pytest|vitest|jest|mocha|rspec|phpunit)\b|\b(?:go|cargo|dotnet) test\b/i;
 const TEST_FILE = /(?:^|\/)(?:tests?|spec|__tests__)\/|[._-](?:test|spec)\.[a-z]+$|(?:^|\/)test_[^/]*$/i;
 
 /**
  * Drops a failed check that only ran a throwaway file this task made and has deleted: nothing can pass it again,
  * so asking for a recheck cannot end. Another check must have passed after it, and a deleted test file still counts.
+ * The same for the project's program run on such a file ("node cli.js demo.txt", often to see it fail on purpose):
+ * then real tests must have passed after it, and every other part of the line must be no test, or have passed itself.
  */
 function dropScratchFailures(data, run, root) {
   const made = run.scratchFiles;
@@ -316,8 +319,17 @@ function dropScratchFailures(data, run, root) {
     const key = file.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
     return made.has(key) && !TEST_FILE.test(key) && !fs.existsSync(path.resolve(root, file));
   };
+  const filesOf = (text) => String(text).match(COMMAND_FILE) || [];
+  const ranOnScratch = (check) => {
+    const parts = check.parts?.length ? check.parts : [check.display];
+    const later = checks.filter((other) => !other.failure && (other.checkedAt || 0) >= (check.checkedAt || 0));
+    return parts.some((part) => filesOf(part).some(isGoneScratch))
+      && later.some((other) => (other.tests || 0) > 0 && !filesOf(other.display).some(isGoneScratch))
+      && parts.every((part) => !TEST_RUN.test(part) || later.some((other) => other.parts?.includes(part)));
+  };
   const dropped = checks.filter((check) => {
     if (!check.failure) return false;
+    if (ranOnScratch(check)) return true;
     const files = String(check.display).match(COMMAND_FILE) || [];
     return files.length > 0 && files.every(isGoneScratch)
       && checks.some((other) => !other.failure && (other.checkedAt || 0) >= (check.checkedAt || 0)

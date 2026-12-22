@@ -181,3 +181,22 @@ test('a failed check of a deleted throwaway file is not asked for again; other f
   require('node:fs').writeFileSync(require('node:path').join(root, 'tmp-check.js'), '');
   assert.deepEqual(go('node tmp-check.js'), ['fail', 1], 'the file is still there');
 });
+
+test('a program shown to fail on a deleted demo file is not asked for again once the tests passed', () => {
+  const { recordVerification, dropScratchFailures } = require('../src/main/agent-evidence');
+  const root = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'drops-demo-'));
+  const partsOf = (command) => command.split(';').map((x) => x.trim().toLowerCase());
+  const go = (failed, { after = 'node --test test/kli.test.js', tests = '# pass 20\n# fail 0', made = ['demo.kli'] } = {}) => {
+    const data = {}, run = { startedAt: 1, scratchFiles: new Set(made) };
+    recordVerification(data, run, { command: failed, passed: false, output: 'Error in line 4: division by zero', parts: partsOf(failed) });
+    if (after) recordVerification(data, run, { command: after, passed: true, output: tests, parts: partsOf(after) });
+    dropScratchFailures(data, run, root);
+    return [run.lastVerify, data.unresolvedIssues.length];
+  };
+  assert.deepEqual(go('node kli.js demo.kli; node -e "require(\'./src/index.js\')"'), ['pass', 0]);
+  assert.deepEqual(go('node kli.js demo.kli; node --test test/kli.test.js'), ['pass', 0], 'the tests on the same line passed later');
+  assert.deepEqual(go('node kli.js demo.kli; node --test test/other.test.js'), ['fail', 1], 'other tests on that line did not');
+  assert.deepEqual(go('node kli.js demo.kli', { after: 'node -e "1"', tests: '' }), ['fail', 1], 'no real tests after it');
+  assert.deepEqual(go('node kli.js demo.kli', { after: '' }), ['fail', 1]);
+  assert.deepEqual(go('node kli.js input.kli'), ['fail', 1], 'the file was not made by this task');
+});
