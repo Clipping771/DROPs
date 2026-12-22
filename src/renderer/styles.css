@@ -9037,6 +9037,10 @@ body:not(.is-home) #body.browser-wide .chat {
 .msg-more { align-self: flex-end; margin-top: 4px; font-size: 12px; }
 .md pre .code-head { justify-content: flex-start; gap: 4px; }
 .md pre .code-head > span:first-child { margin-right: auto; }
+/* A maths font is what lets brackets grow with their content. */
+.md math { font-family: "Cambria Math", "STIX Two Math", "Noto Sans Math", math; line-height: normal; }
+.md math .tml-left { text-align: left; }
+.md math .tml-right { text-align: right; }
 .md-math { overflow-x: auto; margin: 12px 0; font-size: 1.15em; }
 .md pre.is-chart > code { display: none; }
 .md pre:not(.is-chart) > .md-chart { display: none; }
