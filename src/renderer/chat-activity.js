@@ -562,7 +562,8 @@ function onEvent(ev) {
       if (!c) c = toolCard(v, ev.id, ev.name, v.group);
       c.clearLive();
       // "step_3d: Build the board" is a plan step: its id means nothing to the user.
-      const summary = ev.name === 'task' ? String(ev.summary || '').replace(/^[\w-]+: (?=\S)/, '') : ev.summary;
+      const summary = ev.name === 'task' ? String(ev.summary || '').replace(/^[\w-]+: (?=\S)/, '')
+        : ev.name === 'delete_file' ? String(ev.summary || '').replace(/^delete /, '') : ev.summary;
       c.setSummary(summary || summarize(ev.name, ev.input));
       c.setStatus('running');
       if (isShellTool(ev.name) || ev.name === 'start_process') c.setCommand(ev.input.command);
@@ -600,7 +601,7 @@ function onEvent(ev) {
       }
       {
         const what = String(summary || '').replace(/\s+/g, ' ').slice(0, 60);
-        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Preparing MCP call' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
+        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Preparing MCP call' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${{ write_file: 'Writing', edit_file: 'Editing', multi_edit: 'Editing', delete_file: 'Deleting' }[ev.name] || toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
       }
       break;
     }

@@ -41,6 +41,18 @@ function loadMermaid() {
     document.head.appendChild(script);
   });
 }
+/**
+ * Models often leave out the quotes Mermaid needs around a label with brackets: A[streak(days, today)].
+ * Shapes that are made of brackets, such as A[(database)] and A[[step]], stay as they are.
+ */
+function quoteChartLabels(source) {
+  if (!/^\s*(?:flowchart|graph)\b/m.test(source)) return source;
+  const quote = (text) => `"${text.trim().replace(/"/g, '#quot;')}"`;
+  return source
+    .replace(/(\b\w+)\[(?![[(/\\"])([^\]\n]*[(){}"][^\]\n]*)\]/g, (_, id, text) => `${id}[${quote(text)}]`)
+    .replace(/(\b\w+)\{(?![{"])([^}\n]*[()[\]"][^}\n]*)\}/g, (_, id, text) => `${id}{${quote(text)}}`)
+    .replace(/\|(?!")([^|\n]*[()[\]{}"][^|\n]*)\|/g, (_, text) => `|${quote(text)}|`);
+}
 /** One at a time: a diagram that cannot be read must not take the next one with it. */
 function drawChart(pre, source) {
   chartQueue = chartQueue.then(() => drawChartNow(pre, source));
@@ -52,7 +64,12 @@ async function drawChartNow(pre, source) {
       theme: 'base', fontFamily: getComputedStyle(document.body).fontFamily, themeVariables: document.documentElement.dataset.theme === 'light'
         ? { primaryColor: '#f4f5f7', primaryTextColor: '#1b1d22', primaryBorderColor: '#9aa1ad', lineColor: '#6b7280', edgeLabelBackground: '#ffffff' }
         : { darkMode: true, background: '#0b0c0f', primaryColor: '#1b1d22', primaryTextColor: '#e8e8ea', primaryBorderColor: '#5b616e', lineColor: '#8b919d', edgeLabelBackground: '#0b0c0f' } });
-    const { svg } = await lib.render(`chat-chart-${++chartCount}`, source);
+    const draw = (text) => lib.render(`chat-chart-${++chartCount}`, text);
+    const { svg } = await draw(source).catch((error) => {
+      const quoted = quoteChartLabels(source);
+      if (quoted === source) throw error;
+      return draw(quoted);
+    });
     if (!pre.isConnected) return;
     const chart = h('div', 'md-chart');
     chart.setAttribute('role', 'img');

@@ -4409,6 +4409,11 @@ test('a reply draws formulas and diagrams, and its table and code have their too
       labels: chart.querySelector('.md-chart svg')?.textContent.includes('Ticked?'), codeHidden: getComputedStyle(chart.querySelector('code')).display, chartTools: names(chart),
       brokenKeepsCode: getComputedStyle(broken.querySelector('code')).display !== 'none', shellTools: names(shell),
       writing: writingLabel('write_file', '{"path":"src/app.js","content":"a\\nb\\nc') };
+    // Muse wrote this one: without quotes Mermaid refuses the brackets.
+    const unquoted = document.createElement('div'); unquoted.className = 'md'; md.appendChild(unquoted);
+    renderMd(unquoted, '```mermaid\nflowchart TD\n  A[streak(days, today)] --> B{valid (UTC)?}\n  B -->|yes (all)| C[(store)]\n```', true);
+    for (let i = 0; i < 100 && !unquoted.querySelector('.md-chart svg'); i++) await new Promise((r) => setTimeout(r, 100));
+    out.unquoted = unquoted.querySelector('.md-chart svg')?.textContent.includes('streak(days');
     // A live reply is drawn piece by piece, by other code than a saved one.
     const live = document.createElement('div');
     const text = 'Let $D$ be the days.\n\n$$\n\\max\\{k \\ge 0\\}\n$$\n\nOne.\n\nTwo.\n\nThree $k$.';
@@ -4418,7 +4423,7 @@ test('a reply draws formulas and diagrams, and its table and code have their too
     return out;
   });
   assert.deepEqual(got, { money: true, formulas: 3, table: 'a\tb\n1\ttwo words', copy: true, labels: true, codeHidden: 'none', chartTools: ['Code', 'Copy'],
-    brokenKeepsCode: true, shellTools: ['To terminal', 'Wrap', 'Copy'], writing: 'Writing app.js · 2 lines', live: [3, false] });
+    brokenKeepsCode: true, shellTools: ['To terminal', 'Wrap', 'Copy'], writing: 'Writing app.js · 2 lines', live: [3, false], unquoted: true });
 });
 
 test('selected text can be quoted, and Arrow Up in an empty box brings back earlier messages', async () => {
