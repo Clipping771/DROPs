@@ -562,3 +562,28 @@ test('calls that all fail are stopped even when every one is different', () => {
   g.record('list_dir', { path: '.' }, true);
   assert.equal(g.check('read_file', { path: 'real.js' }), null, 'one success and it goes on');
 });
+
+test('the last plan step is ticked by DROPs when it is a check that has just passed, and only then', () => {
+  const tick = (last, { run = {}, uses = [{ name: 'shell', input: { command: 'npm test' } }], first = 'completed', status = 'in_progress' } = {}) => {
+    const session = { data: { todos: [{ id: 'a', content: 'Write src/a.js', status: first }, { id: 'b', content: last, status }] }, updateTodos(t) { this.data.todos = t; } };
+    const note = discipline.tickPassedCheck(session, { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', editedFiles: new Set(['src/a.js', 'test/a.test.js']), ...run }, uses);
+    assert.equal(!!note, session.data.todos[1].status === 'completed', last);
+    return !!note;
+  };
+  for (const yes of ['Verify edge cases', 'Run the tests', 'Add and run tests for ordering', 'Write tests']) assert.ok(tick(yes), yes);
+  for (const no of ['Update README', 'Fix the parser and test it', 'Verify flows in the browser', 'Check the page on mobile', 'Run migration and update docs']) assert.ok(!tick(no), no);
+  assert.ok(!tick('Run the tests', { run: { lastVerify: 'fail' } }));
+  assert.ok(!tick('Run the tests', { run: { verifiedAfterEdit: false } }), 'edited after the check');
+  assert.ok(!tick('Run the tests', { first: 'in_progress' }), 'another step is open');
+  assert.ok(!tick('Run the tests', { status: 'blocked' }));
+  assert.ok(!tick('Add tests', { run: { editedFiles: new Set(['src/a.js']) } }), 'no test was written');
+  assert.ok(!tick('Run the tests', { uses: [{ name: 'read_file', input: {} }] }));
+});
+
+test('a plan that names the step before by its number is understood', () => {
+  const { repairTaskIds, plannedTodos } = require('../src/main/agent-evidence');
+  const plan = [{ content: 'A', status: 'in_progress', acceptance: 'x' }, { content: 'B', status: 'pending', dependsOn: ['1'] }];
+  repairTaskIds(plan);
+  assert.deepEqual(plan[1].dependsOn, ['step-1']);
+  assert.ok(plannedTodos(plan));
+});

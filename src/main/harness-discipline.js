@@ -174,6 +174,28 @@ function planProblems(run) {
   return out;
 }
 
+// A step that only checks, by running something. What has to be seen (a page, a screen) is not proven by a command.
+const CHECK_STEP = /\b(?:verify|verification|tests?|check|checks|validate|confirm|run)\b/i;
+const SEEN_STEP = /\b(?:browser|page|pages|screen|screenshot|visual|visually|ui|layout|design|open|look|click|console|mobile|desktop)\b/i;
+const TESTS_WRITTEN = /\b(?:add|write|create|make)\b[^,;]*\btests?\b/i;
+const TEST_FILE = /(?:^|[\\/])(?:tests?|__tests__|spec)[\\/]|\.(?:test|spec)\.|_test\.|(?:^|[\\/])test_/i;
+
+/**
+ * Ticks the last open plan step when it is a check and the check has just passed: a small model spends a whole step on
+ * that tick. Returns what to tell the model, or ''.
+ */
+function tickPassedCheck(session, run, uses) {
+  if (!run?.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass' || run.diagErrors?.size) return '';
+  if (!uses.some((u) => ['shell', 'powershell', 'verify_build'].includes(u.name)) || uses.some((u) => u.name === 'todo_write' || isEditCall(u.name, u.input))) return '';
+  const todos = session.data.todos || [], open = todos.filter((t) => t.status !== 'completed');
+  const step = open[0], text = String(step?.content || '');
+  if (open.length !== 1 || todos.length < 2 || isUserFollowUp(step) || step.status !== 'in_progress' || !CHECK_STEP.test(text) || SEEN_STEP.test(text)) return '';
+  const rest = TESTS_WRITTEN.test(text) && [...(run.editedFiles || [])].some((f) => TEST_FILE.test(f)) ? text.replace(TESTS_WRITTEN, '') : text;
+  if (CHANGE_VERB.test(rest)) return '';
+  session.updateTodos(todos.map((t) => (t === step ? { ...t, status: 'completed' } : t)));
+  return '\n[DROPs] This check passed, so the last plan step is ticked. No plan update is needed.';
+}
+
 // ---------- 2. DROPs looks at the page itself ----------
 
 const MIME = {
@@ -606,4 +628,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, planLateNote, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

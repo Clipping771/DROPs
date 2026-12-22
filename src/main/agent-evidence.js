@@ -402,7 +402,9 @@ function repairTaskIds(todos) {
     if (old) renamed.set(old, id);
     t.id = id;
   });
-  for (const t of todos) if (t.dependsOn) t.dependsOn = t.dependsOn.map((id) => renamed.get(String(id).trim()) || id);
+  // "dependsOn: 1" in a plan whose steps carry no number means the first step.
+  const byNumber = (id) => (/^\d+$/.test(String(id).trim()) && !taken.has(String(id).trim()) ? todos[Number(id) - 1]?.id : undefined);
+  for (const t of todos) if (t.dependsOn) t.dependsOn = t.dependsOn.map((id) => renamed.get(String(id).trim()) || byNumber(id) || id);
 }
 
 /** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */

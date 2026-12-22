@@ -719,9 +719,9 @@ Run that script now (not the whole test suite) and read the output. If everythin
 }
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
-function earlyLastCheck(session, t, uses) {
+function earlyLastCheck(session, t, uses, ticked = false) {
   if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
-  const plan = uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
+  const plan = ticked ? session.data.todos : uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
   if (!Array.isArray(plan) || !plan.length || !plan.every((x) => x.status === 'completed')) return null;
   return lastCheck(session, t);
 }
