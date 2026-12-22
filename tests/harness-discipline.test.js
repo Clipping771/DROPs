@@ -462,6 +462,19 @@ button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1d
   }
 });
 
+test('last check: comes with the ticked plan, before the final answer is written', () => {
+  const { earlyLastCheck, lastCheck } = require('../src/main/agent-completion');
+  const session = { data: { mode: 'yolo', requirements: [], verificationChecks: [{ display: 'npm run test', failure: null, checkedAt: 5 }] }, emit: () => {} };
+  const turn = (s = {}) => ({ text: 'every name must work', s, run: { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', startedAt: 1, editedFiles: new Set(['src/a.js']) } });
+  const plan = (...status) => [{ name: 'todo_write', input: { todos: status.map((x) => ({ content: x, status: x })) } }];
+  assert.equal(earlyLastCheck(session, turn(), plan('completed', 'in_progress')), null, 'still working');
+  assert.equal(earlyLastCheck(session, turn(), [{ name: 'shell', input: {} }]), null);
+  assert.equal(earlyLastCheck(session, turn({ autoVerify: false }), plan('completed')), null, 'checks are switched off');
+  const t = turn();
+  assert.match(earlyLastCheck(session, t, plan('completed', 'completed')) || '', /DROPs last check/);
+  assert.equal(lastCheck(session, t), null, 'not a second time after the answer');
+});
+
 test('last check: once per run, after passing tests, for a rule that covers more than the tests', () => {
   const { lastCheck } = require('../src/main/agent-completion');
   const notices = [];
@@ -472,6 +485,8 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.equal(lastCheck(session, t), null, 'once');
   assert.equal(notices.length, 1);
   assert.ok(lastCheck(session, turn('jekono naam dile jeno kaj kore')));
+  for (const rule of ['names are unique without regard to case', 'a case-insensitive search', 'compare them ignoring upper case'])
+    assert.match(lastCheck(session, turn(rule)) || '', /letters outside English/, rule);
   assert.equal(lastCheck(session, turn('make the button blue')), null, 'no covering rule');
   assert.equal(lastCheck(session, turn('every link must work', { verifiedAfterEdit: false })), null, 'tests first');
   assert.equal(lastCheck(session, turn('every link must work', { startedAt: 9 })), null, 'tests from an earlier run');
@@ -546,4 +561,29 @@ test('calls that all fail are stopped even when every one is different', () => {
   assert.equal(g.check('list_dir', { path: '.' }), null, 'looking around is allowed');
   g.record('list_dir', { path: '.' }, true);
   assert.equal(g.check('read_file', { path: 'real.js' }), null, 'one success and it goes on');
+});
+
+test('the last plan step is ticked by DROPs when it is a check that has just passed, and only then', () => {
+  const tick = (last, { run = {}, uses = [{ name: 'shell', input: { command: 'npm test' } }], first = 'completed', status = 'in_progress' } = {}) => {
+    const session = { data: { todos: [{ id: 'a', content: 'Write src/a.js', status: first }, { id: 'b', content: last, status }] }, updateTodos(t) { this.data.todos = t; } };
+    const note = discipline.tickPassedCheck(session, { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', editedFiles: new Set(['src/a.js', 'test/a.test.js']), ...run }, uses);
+    assert.equal(!!note, session.data.todos[1].status === 'completed', last);
+    return !!note;
+  };
+  for (const yes of ['Verify edge cases', 'Run the tests', 'Add and run tests for ordering', 'Write tests']) assert.ok(tick(yes), yes);
+  for (const no of ['Update README', 'Fix the parser and test it', 'Verify flows in the browser', 'Check the page on mobile', 'Run migration and update docs']) assert.ok(!tick(no), no);
+  assert.ok(!tick('Run the tests', { run: { lastVerify: 'fail' } }));
+  assert.ok(!tick('Run the tests', { run: { verifiedAfterEdit: false } }), 'edited after the check');
+  assert.ok(!tick('Run the tests', { first: 'in_progress' }), 'another step is open');
+  assert.ok(!tick('Run the tests', { status: 'blocked' }));
+  assert.ok(!tick('Add tests', { run: { editedFiles: new Set(['src/a.js']) } }), 'no test was written');
+  assert.ok(!tick('Run the tests', { uses: [{ name: 'read_file', input: {} }] }));
+});
+
+test('a plan that names the step before by its number is understood', () => {
+  const { repairTaskIds, plannedTodos } = require('../src/main/agent-evidence');
+  const plan = [{ content: 'A', status: 'in_progress', acceptance: 'x' }, { content: 'B', status: 'pending', dependsOn: ['1'] }];
+  repairTaskIds(plan);
+  assert.deepEqual(plan[1].dependsOn, ['step-1']);
+  assert.ok(plannedTodos(plan));
 });

@@ -83,6 +83,10 @@ function errorSignature(output) {
 
 const FAIL_ROW = 10;
 
+// What a failure says, without what differs on every run (times, process numbers): line numbers and counts stay.
+const failureText = (output) => String(output || '').replace(/duration_ms[^\n]*/g, '').replace(/\(node:\d+\)|\b\d+(?:\.\d+)?\s*m?s\b|0x[0-9a-f]+|\d{1,2}:\d{2}:\d{2}(?:\.\d+)?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 4000);
+const MAX_NEW_FAILURES = 8;
+
 class LoopGuard {
   constructor(limit = 3) {
     this.limit = limit;
@@ -96,6 +100,7 @@ class LoopGuard {
     this.editHistory = new Map();
     this.recentEditSigs = new Map(); // fileKey -> recent edit sigs (detects A -> B -> A circular edits)
     this.totalShellFails = new Map();
+    this.seenFailures = new Map(); // shell key -> the different failures it has shown
     this.shellFailsSinceEdit = false;
     this.lastShellErrSig = '';
     this.sameErrStreak = 0;
@@ -137,7 +142,7 @@ class LoopGuard {
       }
       return `Loop guard: you made this exact call ${n} times in a row with no progress. Stop repeating it — re-read the relevant code, try a different approach, or ask the user.`;
     }
-    if (EDIT_CALLS.has(name) && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
+    if (EDIT_CALLS.has(name) && name !== 'delete_file' && (this.editHistory.get(sig) || 0) >= 1 && this.shellFailsSinceEdit) {
       const fileKey = failureKey(name, input);
       const seq = this.recentEditSigs.get(fileKey) || [];
       const isCircular = seq.length >= 2 && seq[seq.length - 1] !== sig && seq.includes(sig);
@@ -208,6 +213,11 @@ class LoopGuard {
         seq.push(sig);
         if (seq.length > 8) seq.shift();
         this.recentEditSigs.set(key, seq);
+        // A deleted file starts from nothing: writing the same check script again is no failed edit tried twice.
+        if (name === 'delete_file') {
+          for (const old of seq) this.editHistory.delete(old);
+          this.recentEditSigs.delete(key);
+        }
         this.shellFailsSinceEdit = false;
         this.sigCountsSinceEdit.clear();
       } else if (name === 'delete_file') {
@@ -223,6 +233,16 @@ class LoopGuard {
       }
     } else {
       this.metrics.toolErrors++;
+      // The same check fails with something new after an edit: one fault is fixed and the next one shows. That is progress,
+      // not a loop; it was stopped in the middle of the work. A failure seen before counts as before.
+      if (key.startsWith('shell:')) {
+        const seen = this.seenFailures.get(key) || new Set(), text = failureText(output);
+        if (text && seen.size && !this.shellFailsSinceEdit && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) {
+          this.exactFails.delete(sig);
+          this.totalShellFails.delete(key);
+        }
+        if (text) this.seenFailures.set(key, seen.add(text));
+      }
       this.fails.set(key, (this.fails.get(key) || 0) + 1);
       const ef = (this.exactFails.get(sig) || 0) + 1;
       this.exactFails.set(sig, ef);

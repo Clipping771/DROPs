@@ -53,6 +53,19 @@ function isEditCall(toolName, input) {
 /** Whether a message asks to go on with the plan that is already there. */
 const goesOn = (text) => /\b(?:continue|resume|proceed|remaining|the rest|unfinished|plan|baki|chaliye)\b|বাকি|চালিয়ে/i.test(String(text || ''));
 
+function isNewFile(projectDir, file) {
+  if (!projectDir || !file || typeof file !== 'string') return false;
+  try { return !fs.existsSync(require('./tools').resolveInRoot(projectDir, file)); } catch { return false; }
+}
+
+/** The request for a plan that goes with the first new file of a multi-part request, once; '' when there is nothing to say. */
+function planLateNote(run, uses) {
+  if (run?.planLate !== 'ask') return '';
+  run.planLate = 'told';
+  return uses.some((u) => u.name === 'todo_write') ? ''
+    : '\n[DROPs] The file is saved. This request has several parts: send `todo_write` (3-8 concrete steps, what is done marked completed, the last one checks the result the way the user would) in the same message as your next edit or command.';
+}
+
 /** Refuses the first edit of a multi-part request until there is a plan. Returns the refusal text or null. */
 function planGate(session, run, toolName, input) {
   if (!run?.planRequired || !isEditCall(toolName, input) || run.edited) return null;
@@ -65,12 +78,15 @@ function planGate(session, run, toolName, input) {
   // Edits sent together with the refused one are refused with it.
   const sameStep = run.steps !== undefined && run.planBlockStep === run.steps;
   if (plannedNow || planOpen || ((run.planBlocks || 0) >= 1 && !sameStep)) return null;
+  // A whole new file changes nothing of the user's. Refusing it threw the work away: the model wrote the same file again
+  // after its plan. It stays, and the plan for the rest is asked for with the next call (planLateNote).
+  if (toolName === 'write_file' && !run.planBlocks && isNewFile(session.data.projectDir, input?.path)) { run.planLate ||= 'ask'; return null; }
   run.planBlocks = (run.planBlocks || 0) + 1;
   run.planBlockStep = run.steps;
   session.emit?.('notice', { internal: true, message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
   return '[DROPs plan first] This request has several parts, so plan before editing. Call `todo_write` with 3-8 concrete steps '
     + '(each one a change you will make and then check; the last step: open the result and check it the way the user would), '
-    + 'mark the first step in_progress, then make this edit again.';
+    + 'mark the first step in_progress, and send this edit again in the same message, after it.';
 }
 
 // ---------- 1b. Plan follow-up: a ticked step must have been worked on ----------
@@ -120,7 +136,10 @@ function notePlan(run, before, after) {
     let key = keyOf(t);
     if (!steps.has(key)) {
       // Reworded, not new: the same step under a new title keeps its history.
-      const was = [...steps.entries()].find(([k, v]) => !k.startsWith('id:') && !items.some((x) => keyOf(x) === k) && similar(v.content, t.content));
+      // Models also give a step an ID later, or drop the IDs again: the same words are the same step.
+      const gone = [...steps.entries()].filter(([k]) => !items.some((x) => keyOf(x) === k));
+      const same = (v) => String(v.content).trim().toLowerCase() === String(t.content).trim().toLowerCase();
+      const was = gone.find(([, v]) => same(v)) || gone.find(([k, v]) => !k.startsWith('id:') && similar(v.content, t.content));
       if (was) { steps.delete(was[0]); steps.set(key, was[1]); } else steps.set(key, { content: t.content, status: t.status });
     }
     const step = steps.get(key);
@@ -153,6 +172,28 @@ function planProblems(run) {
     if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
   }
   return out;
+}
+
+// A step that only checks, by running something. What has to be seen (a page, a screen) is not proven by a command.
+const CHECK_STEP = /\b(?:verify|verification|tests?|check|checks|validate|confirm|run)\b/i;
+const SEEN_STEP = /\b(?:browser|page|pages|screen|screenshot|visual|visually|ui|layout|design|open|look|click|console|mobile|desktop)\b/i;
+const TESTS_WRITTEN = /\b(?:add|write|create|make)\b[^,;]*\btests?\b/i;
+const TEST_FILE = /(?:^|[\\/])(?:tests?|__tests__|spec)[\\/]|\.(?:test|spec)\.|_test\.|(?:^|[\\/])test_/i;
+
+/**
+ * Ticks the last open plan step when it is a check and the check has just passed: a small model spends a whole step on
+ * that tick. Returns what to tell the model, or ''.
+ */
+function tickPassedCheck(session, run, uses) {
+  if (!run?.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass' || run.diagErrors?.size) return '';
+  if (!uses.some((u) => ['shell', 'powershell', 'verify_build'].includes(u.name)) || uses.some((u) => u.name === 'todo_write' || isEditCall(u.name, u.input))) return '';
+  const todos = session.data.todos || [], open = todos.filter((t) => t.status !== 'completed');
+  const step = open[0], text = String(step?.content || '');
+  if (open.length !== 1 || todos.length < 2 || isUserFollowUp(step) || step.status !== 'in_progress' || !CHECK_STEP.test(text) || SEEN_STEP.test(text)) return '';
+  const rest = TESTS_WRITTEN.test(text) && [...(run.editedFiles || [])].some((f) => TEST_FILE.test(f)) ? text.replace(TESTS_WRITTEN, '') : text;
+  if (CHANGE_VERB.test(rest)) return '';
+  session.updateTodos(todos.map((t) => (t === step ? { ...t, status: 'completed' } : t)));
+  return '\n[DROPs] This check passed, so the last plan step is ticked. No plan update is needed.';
 }
 
 // ---------- 2. DROPs looks at the page itself ----------
@@ -587,4 +628,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

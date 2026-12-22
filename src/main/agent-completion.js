@@ -15,6 +15,26 @@ const discipline = require('./harness-discipline');
 const logger = require('./logger');
 const { laterMessages, laterSection, goalText } = require('./user-goal');
 
+/** What this request changed, as a short diff: the reviewer saw only file names and called finished work missing. */
+function changesOf(session, limit = 12000) {
+  const root = session.data.projectDir, out = [];
+  let left = limit;
+  for (const [abs, was] of Object.entries(session.data.turns?.at(-1)?.files || {})) {
+    if (left <= 0) { out.push('…[more files changed]'); break; }
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
+    if (tools.isSensitiveFile(rel) || (was !== null && typeof was !== 'string')) { out.push(`### ${rel} (changed, not shown)`); continue; }
+    let now = null; try { now = fs.readFileSync(abs, 'utf8'); } catch { /* deleted */ }
+    if (now === was) continue;
+    if (now === null) { out.push(`### ${rel} (deleted)`); continue; }
+    if (now.includes('\0')) { out.push(`### ${rel} (binary)`); continue; }
+    const body = tools.makeDiff(rel, was, now).hunks.map((h) => h.lines.map((l) => l.t + l.s).join('\n')).join('\n…\n');
+    const text = require('./shell').redact(body).text, room = Math.min(left, 5000);
+    out.push(`### ${rel}${was === null ? ' (new)' : ''}\n${text.length > room ? `${text.slice(0, room)}\n…[truncated]` : text}`);
+    left -= Math.min(text.length, room);
+  }
+  return out.join('\n');
+}
+
 /**
  * Completion audit: an independent model call judges whether the whole task is finished, given the
  * task, the documents it names, the project's files and the agent's final answer.
@@ -55,11 +75,13 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
     let filesPart = (files.join('\n') || '(none)').slice(0, 12000);
     let planPart = (session.data.todos || []).map((t) => `- [${t.status}] ${t.content}`).join('\n').slice(0, 6000);
     let ansPart = String(finalAnswer || '').slice(0, 10000);
+    let diffPart = changesOf(session);
     const buildPrompt = () => [
       `# Task given to the coding agent\n${taskPart}`,
       later,
       docsPart ? `# Documents the task refers to\n${docsPart}` : '',
       `# Source files in the project now (line counts)\n${filesPart}`,
+      diffPart ? `# What the agent changed (- before, + now). What can be seen here is done.\n${diffPart}` : '',
       planPart ? `# The agent's plan\n${planPart}` : '',
       `# The agent's final answer\n${ansPart}`,
       instr,
@@ -71,6 +93,7 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
       filesPart = shrink(filesPart, 6000);
       planPart = shrink(planPart, 3000);
       ansPart = shrink(ansPart, 4000);
+      diffPart = shrink(diffPart, 8000);
       taskPart = shrink(taskPart, 6000);
       prompt = buildPrompt();
       if (estTokens(prompt) > MAX_GATE_TOKENS) {
@@ -131,14 +154,18 @@ async function verificationFindings(session, t, replyText, findings) {
       session.emit('notice', { internal: true, message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
     }
-  } else if (run.debugMode && !run.debugTestNudged && run.lastVerify !== 'fail' && !(run.debugTestFiles?.size)) {
+  } else if (run.debugMode && !run.debugTestNudged && run.lastVerify !== 'fail' && !(run.debugTestFiles?.size) && fixedProjectCode(session, run)) {
     // A failure that needed real debugging must not come back: ask for a regression test once.
     run.debugTestNudged = true;
     findings.push('[DROPs debug] You fixed a failure that took several tries. Add a regression test that fails without your fix (or say in one line why a test is not possible here), run it, and in your final answer name the root cause in one sentence.');
     session.emit('notice', { internal: true, message: 'Debugging: asking the agent for a regression test and the root cause.' });
   }
   if (run.edited && run.lastVerify === 'fail') {
-    if (!(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
+    // The same failure is sent back twice. After that more rounds only burn time; the result keeps saying that the check failed.
+    const sent = (run.failSent ||= new Map()), issues = session.data.unresolvedIssues?.length ? session.data.unresolvedIssues : ['?'];
+    const saidTwice = issues.every((x) => (sent.get(x) || 0) >= 2);
+    if (!saidTwice && !(run.failNudged && (PRE_EXISTING.test(replyText) || CANNOT.test(replyText)))) {
+      for (const x of issues) sent.set(x, (sent.get(x) || 0) + 1);
       run.failNudged = true;
       run.escalate('its verification failed');
       findings.push('[DROPs verification guard] Verification has unresolved failures. Re-run the failed checks after fixing them before finishing. If the failure is pre-existing and unrelated to your change, prove it in one line (e.g. it also fails on the original code) and finish.'
@@ -683,8 +710,14 @@ function capLabels(session, t, message) {
 // and reads "fixed the header overlap".
 const WHOLE_ANSWER = '\n\n[DROPs] The user does not see the reply you just wrote: your next one replaces it. When this is settled, write the final answer about the whole task (what you made or changed, how to open or use it, what you checked), not only about this point.';
 
+/** Whether the project's code was changed after a check failed; a mistake in the agent's own check script needs no regression test. */
+function fixedProjectCode(session, run) {
+  const commands = [...(run.failCounts?.keys() || [])].join(' ');
+  return !run.failCounts?.size || [...(run.fixedFiles || [])].some((f) => fs.existsSync(path.resolve(session.data.projectDir, f)) && !commands.includes(path.basename(f)));
+}
+
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
-const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
@@ -706,10 +739,18 @@ function lastCheck(session, t) {
 
 ${scopeNote} Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 - samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;
-- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, extra parts at the end;
+- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
 Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
+}
+
+/** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
+function earlyLastCheck(session, t, uses, ticked = false) {
+  if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
+  const plan = ticked ? session.data.todos : uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
+  if (!Array.isArray(plan) || !plan.length || !plan.every((x) => x.status === 'completed')) return null;
+  return lastCheck(session, t);
 }
 
 /**
@@ -760,4 +801,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { lastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

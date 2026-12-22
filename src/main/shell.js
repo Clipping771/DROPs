@@ -55,12 +55,15 @@ function normalizePowerShell51Chaining(cmd) {
   return out;
 }
 
+// Text goes out as UTF-8. Without the last part Windows PowerShell writes "command > file" as UTF-16, and a source file
+// made that way ("git show HEAD:a.js > a.js") cannot be run or read any more.
+const PS_PRELUDE = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $PSDefaultParameterValues['Out-File:Encoding']='utf8'";
+
 function hostArgs(cmd) {
   const s = detectHostShell();
   if (s.kind === 'powershell') {
     const normalized = s.label === 'Windows PowerShell 5.1' ? normalizePowerShell51Chaining(cmd) : cmd;
-    const prelude = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; ";
-    return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', prelude + normalized]];
+    return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `${PS_PRELUDE}; ${normalized}`]];
   }
   return [s.file, ['-lc', cmd]];
 }
@@ -611,4 +614,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

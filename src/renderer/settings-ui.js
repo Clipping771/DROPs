@@ -59,8 +59,10 @@ window.SettingsUI = (() => {
     const initialThemeAttr = S.theme || 'dark';
     let activeTab = tab || 'general';
     const sections = [
-      ['general', 'General', 'sliders'], ['providers', 'API keys & providers', 'key'], ['models', 'Models & cost', 'cpu'], ['agent', 'Agent', 'bot'],
-      ['tools', 'Tools & MCP', 'plug'], ['safety', 'Safety & sandbox', 'shield'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'], ['privacy', 'Privacy & data', 'shield'], ['about', 'About', 'info'],
+      ['general', 'General', 'sliders'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
+      ['providers', 'API keys & providers', 'key'], ['models', 'Models & cost', 'cpu'],
+      ['agent', 'Agent', 'bot'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools & MCP', 'plug'], ['safety', 'Safety & sandbox', 'shield'],
+      ['privacy', 'Privacy & data', 'eyeOff'], ['advanced', 'Advanced', 'terminal'], ['about', 'About', 'info'],
     ];
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
 
@@ -72,7 +74,7 @@ window.SettingsUI = (() => {
       <nav class="set-nav">
         <h1>${icon('settings')}Settings</h1>
         <input class="input sm" id="setSearch" placeholder="Search settings…" autocomplete="off">
-        ${sections.map(([k, l, ic]) => `<button type="button" class="nav" data-nav="${k}">${icon(ic)}${l}</button>`).join('')}
+        ${sections.map(([k, l, ic]) => `<button type="button" class="nav${['providers', 'agent', 'privacy'].includes(k) ? ' group' : ''}" data-nav="${k}">${icon(ic)}${l}</button>`).join('')}
         <div class="ver">DROPs ${esc(S.info.version || '')}</div>
       </nav>
       <div class="set-main">
@@ -88,6 +90,14 @@ window.SettingsUI = (() => {
             ${setItem('Open the last project on startup', 'Reopen the folder you worked in last time.', tgl('setRestore'))}
             ${setItem('Desktop notifications', 'Notify me when the agent needs approval or finishes a task while DROPs is in the background.', tgl('setNotify'))}
             ${setItem('Send messages with', 'Applies when the session is idle. While a task runs, Enter replies, Ctrl+Enter queues, and Alt+Enter steers.', selectOf('setSendKey', [['enter', 'Enter'], ['ctrl-enter', 'Ctrl + Enter']]))}
+            ${setItem('Keep the computer awake while DROPs works', 'Only while it is plugged in and an agent is at work. The screen may turn off, and closing the lid still puts it to sleep.', tgl('setKeepAwake'))}
+            ${setItem('Keep running for scheduled tasks', 'With scheduled tasks, closing the window keeps DROPs in the tray so they still run. Quit from the tray icon.', tgl('setBackground'))}
+            ${setItem('Check for updates', 'Once a day DROPs asks GitHub whether a newer version has been released and tells you. It never downloads or installs anything by itself. Crash reports are kept on this computer only (Ctrl+K → Open crash reports folder).', tgl('setUpdateCheck'))}
+          </div>
+          <div class="set-card"><div class="set-sub">Language</div>
+            ${setItem('Interface language', 'Language of the workspace tabs and composer controls.', selectOf('setUiLang', LANGS.filter(([code]) => code !== 'auto')))}
+            ${setItem('Explanations language', 'The agent explains its work in this language; code stays as it is.', selectOf('setLang', LANGS))}
+            ${setItem('Teaching mode', 'Explains every change and the idea behind it. Useful when learning.', tgl('setExplain'))}
           </div>
         </section>
         <section class="set-sec" data-sp="providers"><h2>API keys &amp; providers</h2><p class="set-desc">Only your active providers are shown below. Click <b>+ Add Provider</b> to connect any preset or custom OpenAI-compatible gateway (with live <code>/models</code> discovery or manual model IDs). Keys are encrypted with the OS key store (DPAPI on Windows).</p>${!s.keyStoreAvailable || s.plainKeysSaved ? `<p class="set-desc" style="color:var(--err)"><b>Warning:</b> ${s.plainKeysSaved ? 'some saved keys are not encrypted' : 'keys you save here will not be encrypted'}: this system has no key store (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet). Until then, prefer environment variables, and re-save your keys once the key store works.</p>` : ''}${s.plainKeyFile ? `<p class="set-desc" style="color:var(--err)"><b>Plain-text key file:</b> ${esc(s.plainKeyFile)} holds an API key anyone with access to this computer can read. DROPs has copied it into its encrypted store${s.keyStoreAvailable ? '' : ' (once the key store works)'}: delete the file.</p>` : ''}
@@ -119,16 +129,12 @@ window.SettingsUI = (() => {
         <section class="set-sec" data-sp="models"><h2>Models & cost</h2><p class="set-desc">With the Auto model, DROPs starts each request on the cheapest tier that fits and escalates when a check fails, it loops, or tools keep erroring.</p>
           <div class="set-card"><div class="set-sub">Auto routing</div>
             ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['fusion', 'Fusion (cross-provider smart router)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
+            ${setItem('Fusion routing', 'Blend multiple providers for planning, editing, and verification.', tgl('setFusionRouting'))}
             ${setItem('Cheap sub-agents', 'Research sub-agents run on the cheapest model of the same provider.', tgl('setCheapSub'))}
           </div>
           <div class="set-card"><div class="set-sub">Budget per task</div>
             ${setItem('Maximum cost (USD)', '0 means no limit. The agent stops cleanly and you can type "continue".', '<input class="input num" type="number" id="setMaxCost" min="0" step="0.5">')}
             ${setItem('Maximum tokens', '0 means no limit. Works for every provider, including ones without known prices.', '<input class="input num" type="number" id="setMaxTok" min="0" step="50000">')}
-          </div>
-          <div class="set-card"><div class="set-sub">Request timeouts</div>
-            ${setItem('Provider and model overrides', 'Optional JSON in milliseconds. Use providers for a provider ID, or models for a full model ID. Supports connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs and requestTimeoutMs.', '<textarea class="input" id="setProviderTimeouts" rows="5" spellcheck="false"></textarea>')}
-            ${setItem('Shell tool timeout (seconds)', '0 uses the default for the active shell or sandbox. A tool call can request its own timeout, up to 600 seconds.', '<input class="input num" type="number" id="setToolTimeoutSeconds" min="0" max="600" step="1">')}
-            <div class="set-pad err-text" id="setTimeoutError" role="status" hidden></div>
           </div>
           <div class="set-card"><div class="set-sub">Local models (Ollama)</div>
             ${setItem('Use Ollama', 'Run models fully offline on this PC: private and free. Needs a model with tool support, such as qwen3 or llama3.1.', tgl('setOllama'))}
@@ -137,47 +143,41 @@ window.SettingsUI = (() => {
             <div class="set-pad" id="ollamaDl"></div>
           </div>
         </section>
-        <section class="set-sec" data-sp="agent"><h2>Agent</h2><p class="set-desc">How the agent works, checks its own work and explains itself.</p>
-          <div class="set-card"><div class="set-sub">Reliability</div>
+        <section class="set-sec" data-sp="agent"><h2>Agent</h2><p class="set-desc">How the agent works and checks its own work.</p>
+          <div class="set-card"><div class="set-sub">Checks before it finishes</div>
             ${setItem('Verification guard', 'After editing, the agent cannot finish until a real test, build or type-check passes, or it proves the failure was already there.', tgl('setVerify'))}
-            ${setItem('Check for updates', 'Once a day DROPs asks GitHub whether a newer version has been released and tells you. It never downloads or installs anything by itself. Crash reports are kept on this computer only (Ctrl+K → Open crash reports folder).', tgl('setUpdateCheck'))}
-            ${setItem('Keep the computer awake while DROPs works', 'Only while it is plugged in and an agent is at work. The screen may turn off, and closing the lid still puts it to sleep.', tgl('setKeepAwake'))}
-            ${setItem('Keep running for scheduled tasks', 'With scheduled tasks, closing the window keeps DROPs in the tray so they still run. Quit from the tray icon.', tgl('setBackground'))}
-            ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
             ${setItem('Independent QA agent', 'When a task names SPEC.md, a separate QA call writes browser or HTTP checks from the spec alone before coding starts.', tgl('setQaAgent'))}
             ${setItem('Cross-model gate', 'Reviews completed edits with a model from a different family before finishing (defaults on when 2+ families are configured).', tgl('setCrossModelGate'))}
             ${setItem('Design second opinion', 'After DROPs opens a changed page, a model that can see (Claude, Gemini or GPT) looks at the screenshot against your request and lists what looks wrong or unfinished. Costs one extra call each time, at most twice per request.', tgl('setDesignReview'))}
             ${setItem('Pictures of page changes', 'When a change can be seen on a page, DROPs shows it before and after under the answer. Nothing is shown when the page looks the same, when the model already showed its own pictures, or when you ask for none.', tgl('setPagePictures'))}
-            ${setItem('Auto-compact context at (tokens)', 'Older turns are summarised past this size. Lower is cheaper; higher keeps more detail.', '<input class="input num" type="number" id="setCompact" min="20000" step="10000">')}
-            ${setItem('Maximum steps per request', 'Safety limit on agent iterations for one message.', '<input class="input num" type="number" id="setSteps" min="10" step="10">')}
-            ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
-            ${setItem('After-edit command', 'Runs after every file the agent changes, e.g. a formatter or linter. <code>{file}</code> is the changed file. Its output goes back to the agent. Leave empty to turn off.', '<input class="input" id="setAfterEdit" placeholder="npx prettier --write {file}" spellcheck="false">')}
           </div>
-          <div class="set-card"><div class="set-sub">Automation & Autonomy</div>
+          <div class="set-card"><div class="set-sub">Way of working</div>
             ${setItem('Spec-First workflow', 'Require a saved implementation plan & approval before editing files.', tgl('setSpecFirst'))}
-            ${setItem('Parallel plan execution', 'Runs independent planned steps with disjoint files in parallel (up to 3 at once).', tgl('setParallelPlanning'))}
             ${setItem('Autonomous mode', 'Raise the default step budget for longer tasks. Uses the selected permission profile.', tgl('setAutonomous'))}
-            ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
-            ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
-            ${setItem('Sentry issue feed', 'HTTPS endpoint that returns Sentry issues as JSON.', '<input class="input" id="setHealSentry" type="url" spellcheck="false">')}
-            ${setItem('Telemetry error feed', 'HTTPS endpoint that returns an error array or an issues array as JSON.', '<input class="input" id="setHealOtel" type="url" spellcheck="false">')}
-            ${setItem('Import incidents', 'Read the feeds above for the current project.', '<button type="button" class="btn sm" id="pollHealSources">Import now</button>')}
+            ${setItem('Maximum steps per request', 'Safety limit on agent iterations for one message.', '<input class="input num" type="number" id="setSteps" min="10" step="10">')}
+            ${setItem('Parallel plan execution', 'Runs independent planned steps with disjoint files in parallel (up to 3 at once).', tgl('setParallelPlanning'))}
             ${setItem('Milestone commits', 'Automatically commit verified checkpoints after green test runs.', tgl('setMilestoneCommit'))}
-            ${setItem('Fusion routing', 'Blend multiple providers for planning, editing, and verification.', tgl('setFusionRouting'))}
+            ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
           </div>
-          <div class="set-card"><div class="set-sub">Language & learning</div>
-            ${setItem('Interface language', 'Language of the workspace tabs and composer controls.', selectOf('setUiLang', LANGS.filter(([code]) => code !== 'auto')))}
-            ${setItem('Explanations language', 'The agent explains its work in this language; code stays as it is.', selectOf('setLang', LANGS))}
-            ${setItem('Teaching mode', 'Explains every change and the idea behind it. Useful when learning.', tgl('setExplain'))}
-          </div>
+        </section>
+        <section class="set-sec" data-sp="context"><h2>Context &amp; memory</h2><p class="set-desc">What the agent is told in every session, and how much of a long session it keeps.</p>
           <div class="set-card"><div class="set-sub">Instructions</div>
             ${setItem('Instructions for every session', 'Project rules live in DROPs.md (or AGENTS.md / CLAUDE.md) and team rules in <code>.drops/rules/*.md</code>; commit them so the whole team shares them.', '<textarea class="textarea" id="setInstr" rows="4" placeholder="e.g. Prefer TypeScript strict mode. Use pnpm. Write tests with Vitest."></textarea>', 'stack')}
+          </div>
+          <div class="set-card"><div class="set-sub">Long sessions</div>
+            ${setItem('Auto-compact context at (tokens)', 'Older turns are summarised past this size. Lower is cheaper; higher keeps more detail.', '<input class="input num" type="number" id="setCompact" min="20000" step="10000">')}
+          </div>
+          <div class="set-card"><div class="set-sub">Learned lessons</div>
+            ${setItem('Lessons learned', 'Rules DROPs wrote down from its own mistakes. Read them, or remove the ones you do not agree with.', '<button type="button" class="btn sm" id="ctxLessonsBtn">Open lessons</button>')}
           </div>
         </section>
         <section class="set-sec" data-sp="tools"><h2>Tools & MCP</h2><p class="set-desc">Connect GitHub, databases, issue trackers, browsers and more through the Model Context Protocol. Tools appear to the agent as <code>mcp__server__tool</code> and ask for permission unless the server has <code>"trust": true</code>. Full auto uses trusted servers only. Sandbox and Auto review work inside Docker and cannot use these tools.</p>
           <div class="set-card">
             ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
             ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
+          </div>
+          <div class="set-card"><div class="set-sub">This computer</div>
+            ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
           </div>
           <div class="set-card"><div class="set-sub">Skills</div>
             ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
@@ -215,10 +215,27 @@ window.SettingsUI = (() => {
         <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Click any shortcut to record a new key combination, then Save changes.</p>
           <div class="set-card"><div class="kbd-list" id="setKbdList"></div></div>
         </section>
-        <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2>
+        <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2><p class="set-desc">What leaves this computer, and what is kept on it.</p>
           <div class="set-card">
             ${setItem('Share other project names with the model', 'Include names and paths from recent projects and nearby folders in agent requests.', tgl('setShareOtherProjects'))}
             ${setItem('Clear local history', 'Remove saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.<span class="set-history-status" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', '<button type="button" class="btn danger sm" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>')}
+          </div>
+        </section>
+        <section class="set-sec" data-sp="advanced"><h2>Advanced</h2><p class="set-desc">For special setups. The defaults are right for most people.</p>
+          <div class="set-card"><div class="set-sub">Your own commands</div>
+            ${setItem('After-edit command', 'Runs after every file the agent changes, e.g. a formatter or linter. <code>{file}</code> is the changed file. Its output goes back to the agent. Leave empty to turn off.', '<input class="input" id="setAfterEdit" placeholder="npx prettier --write {file}" spellcheck="false">')}
+            ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
+          </div>
+          <div class="set-card"><div class="set-sub">Timeouts</div>
+            ${setItem('Shell tool timeout (seconds)', '0 uses the default for the active shell or sandbox. A tool call can request its own timeout, up to 600 seconds.', '<input class="input num" type="number" id="setToolTimeoutSeconds" min="0" max="600" step="1">')}
+            ${setItem('Provider and model overrides', 'Optional JSON in milliseconds. Use providers for a provider ID, or models for a full model ID. Supports connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs and requestTimeoutMs.', '<textarea class="input" id="setProviderTimeouts" rows="5" spellcheck="false"></textarea>', 'stack')}
+            <div class="set-pad err-text" id="setTimeoutError" role="status" hidden></div>
+          </div>
+          <div class="set-card"><div class="set-sub">Production errors</div>
+            ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
+            ${setItem('Sentry issue feed', 'HTTPS endpoint that returns Sentry issues as JSON.', '<input class="input" id="setHealSentry" type="url" spellcheck="false">')}
+            ${setItem('Telemetry error feed', 'HTTPS endpoint that returns an error array or an issues array as JSON.', '<input class="input" id="setHealOtel" type="url" spellcheck="false">')}
+            ${setItem('Import incidents', 'Read the feeds above for the current project.', '<button type="button" class="btn sm" id="pollHealSources">Import now</button>')}
           </div>
         </section>
         <section class="set-sec" data-sp="about"><h2>About</h2>
@@ -243,7 +260,7 @@ window.SettingsUI = (() => {
 
     const onEsc = (e) => {
       if (e.key === 'Escape' && document.body.contains(o) && !document.querySelector('.overlay')) {
-        e.preventDefault(); e.stopPropagation(); forceClose();
+        e.preventDefault(); e.stopPropagation(); close(); // asks first when there are unsaved changes
       }
     };
     const forceClose = () => {
@@ -275,9 +292,14 @@ window.SettingsUI = (() => {
     };
 
     // Clean single-section tabbed view (or all matching sections when searching)
+    // In a narrow window the list of pages is one row that scrolls: keep the open page in sight.
+    const showOpenPage = () => $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const navBox = $('.set-nav', m);
+    if (navBox) new ResizeObserver(showOpenPage).observe(navBox);
     const navTo = (k) => {
       activeTab = k;
       $$('[data-nav]', m).forEach((b) => b.classList.toggle('on', b.dataset.nav === k));
+      showOpenPage();
       for (const sec of $$('.set-sec', m)) {
         const show = sec.dataset.sp === k;
         sec.classList.toggle('set-hidden', !show);
@@ -312,8 +334,10 @@ window.SettingsUI = (() => {
       scroller.scrollTop = 0;
     };
     $('#setSearch', m).addEventListener('input', (e) => filter(e.target.value));
-    scroller.addEventListener('input', () => markDirty(false));
-    scroller.addEventListener('change', () => markDirty(false));
+    // The provider form saves by itself (Add & Test), so typing in it leaves nothing unsaved here.
+    const edited = (e) => { if (!e.target.closest('#addProviderPanel')) markDirty(false); };
+    scroller.addEventListener('input', edited);
+    scroller.addEventListener('change', edited);
     scroller.addEventListener('click', (e) => { if (e.target.closest('.toggle')) markDirty(false); });
 
     navTo(activeTab);
@@ -962,7 +986,7 @@ window.SettingsUI = (() => {
     };
 
     // About section utility buttons
-    $('#aboutLessonsBtn', m).onclick = async () => { await close(); if (!$('.settings-page') && typeof lessonsBox === 'function') lessonsBox(); };
+    $('#ctxLessonsBtn', m).onclick = $('#aboutLessonsBtn', m).onclick = async () => { await close(); if (!$('.settings-page') && typeof lessonsBox === 'function') lessonsBox(); };
     $('#aboutLogsBtn', m).onclick = () => api.diagnosticsOpenLogs?.();
     $('#aboutExportDiagBtn', m).onclick = async () => {
       const r = await api.diagnosticsExport?.();

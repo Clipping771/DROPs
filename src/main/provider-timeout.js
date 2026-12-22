@@ -74,10 +74,13 @@ function timeoutPolicy({ provider, model, baseURL = '', settings = /** @type {an
   const duration = selfHosted ? 900_000 : 600_000;
   const estimatedDuration = selfHosted && history?.generationTokensPerSecond > 0 && maxOutputTokens > 0
     ? first + Math.ceil((maxOutputTokens * 1250) / history.generationTokensPerSecond) : duration;
+  // Many servers people run themselves send nothing while the model writes a tool call: a whole file is one long silence.
+  // Cutting it off starts the same file again, and again. So the silence may last as long as a large file takes there.
+  const quietWriting = selfHosted && history?.generationTokensPerSecond > 0 ? Math.min(600_000, Math.round(12_000_000 / history.generationTokensPerSecond)) : 0;
   const timeouts = {
     ...(remoteInference ? { connectionTimeoutMs: 30_000 } : {}),
     firstTokenTimeoutMs: first,
-    streamStallMs: remoteInference ? 120_000 : ollama || provider === 'gemini' ? 60_000 : DEFAULT_STREAM_STALL_MS,
+    streamStallMs: selfHosted ? Math.max(remoteInference ? 120_000 : 300_000, quietWriting) : provider === 'gemini' ? 60_000 : DEFAULT_STREAM_STALL_MS,
     requestTimeoutMs: Math.min(1_800_000, Math.max(duration, estimatedDuration)),
     ...pickTimeouts(settings),
     ...pickTimeouts(settings.providerTimeouts?.providers?.[provider]),

@@ -339,3 +339,16 @@ test('a slow own server is waited for; another endpoint that never answers is no
   assert.equal((await own).content[0].text, 'Done.');
   await other;
 });
+
+test('a server on this computer may be silent while it writes a whole file, a slow one longer; a cloud provider may not', () => {
+  const stall = (baseURL, model, provider, history = undefined) => timeoutPolicy({ provider, model, baseURL, history, system: '', messages: [] }).streamStallMs;
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine'), 300_000);
+  assert.equal(stall('', 'ollama:small', 'ollama'), 300_000);
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 25 }), 480_000);
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 2 }), 600_000, 'never without an end');
+  assert.equal(stall('https://a.ngrok.app/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 40 }), 300_000);
+  assert.equal(stall('https://a.ngrok.app/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 200 }), 120_000);
+  assert.equal(stall('https://api.groq.com/openai/v1', 'groq:x', 'groq'), 45_000);
+  const own = timeoutPolicy({ provider: 'ollama', model: 'ollama:small', settings: { providerTimeouts: { providers: { ollama: { streamStallMs: 20_000 } } } }, messages: [] });
+  assert.equal(own.streamStallMs, 20_000, "the user's own limit is kept");
+});

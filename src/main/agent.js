@@ -1255,6 +1255,14 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
+    const late = require('./harness-discipline').planLateNote(run, uses);
+    const written = late ? results.find((r, i) => uses[i].name === 'write_file' && r && !r.is_error && typeof r.content === 'string') : null;
+    if (written) written.content += late;
+    // A plan update on its own costs a whole model step: say so where the model reads it next.
+    if (uses.length === 1 && uses[0].name === 'todo_write' && !results[0]?.is_error && typeof results[0]?.content === 'string'
+      && uses[0].input?.todos?.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
+      results[0].content += ' That was a whole step for the plan alone: from now on put todo_write in the same message as the next edit, command or read.';
+    }
     return results;
   }
 
@@ -1365,7 +1373,7 @@ class AgentSession {
       const res = await browser.act(this.appKey(), input, { signal: ctx.signal });
       if (action !== 'close') await this.emitFrame(this.appKey(), `app: ${action}`);
       if (res.issue) run.uiIssue = res.issue;
-      else if (['click', 'press'].includes(action)) run.uiIssue = null;
+      else if (!res.still && ['click', 'double_click', 'press'].includes(action)) run.uiIssue = null;
       if (action !== 'close') run.uiDirty = false;
       return done(res.text, true, res.images || null);
     } catch (e) {

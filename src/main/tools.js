@@ -170,7 +170,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'delete_file',
-    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Refuses directories.',
+    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Also deletes a folder that was made during this task.',
     input_schema: { type: 'object', properties: { path: { type: 'string', description: 'File path relative to project root' } }, required: ['path'] },
   },
   {
@@ -253,11 +253,11 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; double_click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures in a row on one sheet, default 1.6 seconds; asked how something moves, use this first: no scripts and no page code needed); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'upload', 'download', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
+        action: { type: 'string', enum: ['open', 'click', 'double_click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch', 'upload', 'download', 'tabs', 'new_tab', 'switch_tab', 'close_tab', 'close'] },
         url: { type: 'string' }, target: { type: 'string' }, to: { type: 'string', description: 'For drag: drop target.' }, value: { type: 'string' }, key: { type: 'string', description: 'e.g. Enter, Tab, Escape' },
         dx: { type: 'number', description: 'For drag: horizontal pixels.' }, dy: { type: 'number', description: 'For drag: vertical pixels.' },
         files: { type: 'array', items: { type: 'string' }, description: 'For upload: project-relative file paths.' },
@@ -283,7 +283,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'todo_write',
-    description: 'Create or update the task plan shown to the user. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps. For dependent steps, assign unique IDs and list prerequisite IDs. Record how to verify each step.',
+    description: 'Create or update the task plan shown to the user. Send it together with your next tool call in one message, not alone. Send the WHOLE list every time. Exactly one item should be in_progress while working. Use for any task with 3+ steps. For dependent steps, assign unique IDs and list prerequisite IDs. Record how to verify each step.',
     input_schema: {
       type: 'object',
       properties: {
@@ -916,6 +916,20 @@ function formatNotebook(raw) {
 
 // --- prepare: returns { kind, summary, preview, run } ---
 // kind: 'read' | 'edit' | 'shell' | 'fetch'. `run` performs the action.
+/** The files of a folder that was made after `since` (ms), or null when anything in it is older, a link, or too much. */
+async function scratchFolderFiles(dir, since) {
+  if (!since) return null;
+  const files = []; const open = [dir];
+  while (open.length) {
+    const at = open.pop();
+    const st = await fsp.lstat(at).catch(() => null);
+    if (!st || st.isSymbolicLink() || st.birthtimeMs < since || files.length > 300 || st.size > 5_000_000) return null;
+    if (st.isDirectory()) for (const name of await fsp.readdir(at)) open.push(path.join(at, name));
+    else files.push(at);
+  }
+  return files;
+}
+
 async function prepare(ctx, name, input) {
   const root = ctx.root;
   if (ctx?.bitGuardrails) {
@@ -1411,9 +1425,28 @@ async function prepare(ctx, name, input) {
       const rel = relOf(root, abs);
       const st = await fsp.stat(abs).catch(() => null);
       if (!st) throw new Error(`File not found: ${rel}`);
-      if (st.isDirectory()) throw new Error(`${rel} is a directory; delete_file only deletes files.`);
+      if (st.isDirectory() && path.basename(abs) === 'node_modules' && ctx.turn?.at && st.birthtimeMs >= ctx.turn.at && !(await fsp.lstat(abs)).isSymbolicLink()) {
+        // Packages the agent installed for a check of its own: any number of files, and an install brings them back.
+        return { kind: 'edit', summary: `delete ${rel}/ (installed in this task)`, abs, scratchFolder: true,
+          run: async () => { await fsp.rm(abs, { recursive: true, maxRetries: 3 }); return `Deleted ${rel}/.`; } };
+      }
+      if (st.isDirectory()) {
+        const files = await scratchFolderFiles(abs, ctx.turn?.at);
+        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+        return {
+          kind: 'edit', summary: `delete ${rel}/ (${files.length} files made in this task)`, abs, scratchFolder: true,
+          run: async () => {
+            const now = await scratchFolderFiles(resolveInRoot(ctx.root, input.path), ctx.turn?.at);
+            if (!now) throw new Error(`${rel} changed on disk while waiting for approval.`);
+            for (const file of now) { await ctx.snapshot(file); ctx.readFiles.delete(file); }
+            await fsp.rm(abs, { recursive: true });
+            return `Deleted ${rel}/ (${now.length} files).`;
+          },
+        };
+      }
       return {
         kind: 'edit', summary: `delete ${rel}`, abs,
+        madeHere: !!ctx.turn?.at && st.birthtimeMs >= ctx.turn.at && ctx.turn.files?.[abs] == null, // also when a command made it
         run: async () => {
           const absRun = resolveInRoot(ctx.root, input.path);
           const stRun = await fsp.lstat(absRun).catch(() => null);
@@ -1773,12 +1806,14 @@ async function prepare(ctx, name, input) {
         run: async (onChunk) => {
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
-          const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          const { withStepCodes, stepCodes } = require('./check-verdict');
+          const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
+          const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           let out = stripAnsi(r.output).trim();
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
           if (r.killed === 'aborted') head = `[command stopped by user]\n`;
-          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0 };
+          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0, ...(plan.steps.length ? { steps: stepCodes(plan.steps, r.output) } : {}) };
         },
       };
     }

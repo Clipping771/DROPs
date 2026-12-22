@@ -68,11 +68,11 @@ const CHAPTER_DEF = {
 
 const APP_DEF = {
   name: 'app',
-  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
+  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; double_click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['launch', 'click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
+      action: { type: 'string', enum: ['launch', 'click', 'double_click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
       path: { type: 'string', description: 'For launch: the app folder relative to the project (default ".")' },
       target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string' }, seconds: { type: 'number' }, full: { type: 'boolean' },
       width: { type: 'integer' }, height: { type: 'integer' },

@@ -581,6 +581,7 @@ async function requestStep(session, t) {
       session.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
     }
     t.jsonRetries = 0;
+    run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (err) {
     if (signal.aborted) throw err;
@@ -767,7 +768,11 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
-  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...(readingNote ? [{ type: 'text', text: readingNote }] : [])] });
+  const ticked = signal.aborted ? '' : discipline.tickPassedCheck(session, run, uses);
+  const told = ticked ? results.findLast((r) => typeof r?.content === 'string') : null;
+  if (told) told.content += ticked;
+  const lastCheck = signal.aborted ? null : require('./agent-completion').earlyLastCheck(session, t, uses, !!ticked);
+  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
   if (signal.aborted) throw new Error('aborted');
   const loopStop = run.guard?.exactStopReason?.();
   if (loopStop && !session.steerQueue.length) {

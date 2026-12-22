@@ -31,15 +31,15 @@ function loadRaw(sessionId) {
   const f = checkpointFile(sessionId);
   if (!fs.existsSync(f)) return [];
   const store = require('./store');
-  store.restrictFilePermissions(f, { isDir: false });
-  if (fs.existsSync(`${f}.bak`)) store.restrictFilePermissions(`${f}.bak`, { isDir: false });
+  if (process.platform === 'win32') store.restrictFilePermissions(path.dirname(f), { isDir: true }); // the files take it over
+  else for (const file of [f, `${f}.bak`]) if (fs.existsSync(file)) store.restrictFilePermissions(file, { isDir: false });
   const data = store.readJsonWithBackup(f, { version: 1, items: [] });
   return Array.isArray(data?.items) ? data.items : [];
 }
 
 function saveRaw(sessionId, items) {
   const f = checkpointFile(sessionId);
-  require('./store').writeJson(f, { version: 1, items: items.slice(-MAX_CHECKPOINTS) }, { pretty: false, backup: true, privateFile: true });
+  require('./store').writeJson(f, { version: 1, items: items.slice(-MAX_CHECKPOINTS) }, { pretty: false, backup: true, privateFile: true, inheritPrivateAcl: true });
 }
 
 /**
