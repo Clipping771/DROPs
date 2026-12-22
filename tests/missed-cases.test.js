@@ -50,6 +50,7 @@ test('missed cases: joined to the last check once per run, and alone when no rul
   try {
     const alone = await withMissedCases(x.session, x.t, null);
     assert.match(alone, /^\[DROPs last check\][\s\S]*transfer to "nowhere"[\s\S]*tmp-check\.js/);
+    assert.match(alone, /Never remove an error, a check or a limit/, 'a wrong case must not loosen good work');
     assert.equal(await withMissedCases(x.session, x.t, null), null, 'once');
     assert.equal(lastCheck(x.session, x.t), null, 'the run had its last check');
     assert.equal(x.asked.length, 1);

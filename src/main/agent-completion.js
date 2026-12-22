@@ -788,7 +788,7 @@ async function withMissedCases(session, t, msg) {
   const cases = await missedCases(session, t);
   if (!cases.length) return msg;
   session.emit('notice', { internal: true, message: `A second reader found ${cases.length} case${cases.length === 1 ? '' : 's'} that no test tries; the agent runs them now.` });
-  const list = `Someone who did not write this code read the request and your tests, and found cases that no test tries. They may be wrong, so run them instead of arguing:\n${caseLines(cases)}`;
+  const list = `Someone who did not write this code read the request and your tests, and found cases that no test tries. They may be wrong, so run them instead of arguing:\n${caseLines(cases)}\nWhere a case fails, read the sentence of the request again: only its words decide. Never remove an error, a check or a limit you built because a case expects it to be missing.`;
   if (msg) return `${msg}\n\n${list}\nPut these cases into the same script.`;
   run.lastChecked = true;
   return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass. ${list}\n\nWrite ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that runs each case and prints OK or FAIL with what really happened. Where one fails and the request wants it, fix the code and add the case to the tests, then run the script and the affected test file again. Delete the script at the end.`;

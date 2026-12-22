@@ -1,6 +1,7 @@
 // The agent tests what it thought of, the tests pass, and it stops. A second reader that did not write the code
 // gets the request, the code and the tests, and names the cases the request asks for that no test tries. It judges
-// nothing: the agent runs the cases, so a wrong guess costs one line in a script and never fails good work.
+// nothing: the agent runs the cases. It can be wrong (in a trial it talked the agent out of a correct error), so a
+// case may add a check but never remove one.
 const fs = require('fs');
 const path = require('path');
 const tools = require('./tools');
@@ -51,7 +52,7 @@ async function missedCases(session, t) {
   const code = filesNow(session, files.filter((f) => !TEST_FILE.test(f)), 26000);
   if (!code) return [];
   const tests = filesNow(session, files.filter((f) => TEST_FILE.test(f)), 12000);
-  const prompt = `# What the user asked for\n${request}\n\n# The code now\n${code}\n\n# The tests written for it\n${tests || '(none in the changed files)'}\n\n# Your job\nThe tests pass. Go through the request sentence by sentence and name the cases it asks for that NO test above tries, those most likely to fail in this code first. Think of: a name or id that does not exist, the same thing twice, one step after another without a restart, an empty or odd input, a limit, an error message the request words exactly, what must stay as it was. At most ${MAX_CASES} cases, each one concrete enough to run as it stands (real values, not "invalid input"). Do not report style, and do not invent features.\nReply with JSON only: {"cases": [{"do": "exact call or steps with values", "expect": "exact result the request wants", "quote": "the words of the request that say so"}]}. Use {"cases": []} when the tests leave nothing out.`;
+  const prompt = `# What the user asked for\n${request}\n\n# The code now\n${code}\n\n# The tests written for it\n${tests || '(none in the changed files)'}\n\n# Your job\nThe tests pass. Go through the request sentence by sentence and name the cases it asks for that NO test above tries, those most likely to fail in this code first. Think of: a name or id that does not exist, the same thing twice, one step after another without a restart, an empty or odd input, a limit, an error message the request words exactly, what must stay as it was. At most ${MAX_CASES} cases, each one concrete enough to run as it stands (real values, not "invalid input"). Do not report style, and do not invent features. Expect only what the words of the request state: where it lists something as an error, expect the error everywhere, and never expect a mistake to be ignored or allowed unless the request says so.\nReply with JSON only: {"cases": [{"do": "exact call or steps with values", "expect": "exact result the request wants", "quote": "the words of the request that say so"}]}. Use {"cases": []} when the tests leave nothing out.`;
   const model = t.opts.model, limit = AbortSignal.timeout(120000);
   try {
     const res = await session.requestModel('Looking for untested cases', {
