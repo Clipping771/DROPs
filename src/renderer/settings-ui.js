@@ -291,11 +291,14 @@ window.SettingsUI = (() => {
     };
 
     // Clean single-section tabbed view (or all matching sections when searching)
+    // In a narrow window the list of pages is one row that scrolls: keep the open page in sight.
+    const showOpenPage = () => $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const navBox = $('.set-nav', m);
+    if (navBox) new ResizeObserver(showOpenPage).observe(navBox);
     const navTo = (k) => {
       activeTab = k;
       $$('[data-nav]', m).forEach((b) => b.classList.toggle('on', b.dataset.nav === k));
-      // In a narrow window the list of pages is one row that scrolls: keep the open page in sight.
-      $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      showOpenPage();
       for (const sec of $$('.set-sec', m)) {
         const show = sec.dataset.sp === k;
         sec.classList.toggle('set-hidden', !show);
