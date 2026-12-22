@@ -1123,6 +1123,12 @@ const Panels = (() => {
       } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
         return;
       }
+      // The user picked it, or there is a page to see. Commands and edits already show in the chat.
+      const show = !opts.auto || (name === 'browser' && !currentView()?._userHidPreviewStage);
+      if (show && document.body.classList.contains('stage-hidden')) {
+        window.setStageHidden?.(false);
+        S.stageAuto = !!opts.auto;
+      }
       S.activeStageTab = name;
       $('#body').classList.toggle('browser-stage', name === 'browser');
       renderStageHeader(name);

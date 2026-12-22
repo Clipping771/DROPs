@@ -1824,6 +1824,9 @@ async function newSession() {
 function showCurrent() {
   const v = currentView();
   if ($('#chatFind') && $('#chatFind').view !== v) $('#chatFind').close();
+  // A panel that opened by itself for another session's page has nothing to show here.
+  if (S.stageAuto && v !== S.stageView && !v?.browserFrame) window.setStageHidden?.(true);
+  S.stageView = v;
   syncComposerDraft(v);
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;

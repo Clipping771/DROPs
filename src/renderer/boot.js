@@ -577,14 +577,12 @@ async function init() {
         : document.body.classList.toggle('stage-hidden');
       const cv = typeof currentView === 'function' ? currentView() : null;
       if (persist && cv) cv._userHidPreviewStage = hidden;
+      S.stageAuto = false;
       if (hidden) {
         $('#body')?.classList.remove('browser-wide');
         if (S.activeStageTab === 'browser' && $('#browserBody') && !$('#browserBody').hidden && typeof api.browserStream === 'function') {
           Promise.resolve(api.browserStream(cv?.data?.projectDir || S.project || 'default', 'stop')).catch(() => {});
         }
-      }
-      if (persist) {
-        try { localStorage.setItem('drops.stageHidden', hidden ? '1' : '0'); } catch {}
       }
       syncRightPanelBtn(hidden);
     } catch (err) {
@@ -592,12 +590,9 @@ async function init() {
     }
   };
   window.setStageHidden = (hidden, persist = false) => toggleStagePanel(hidden, persist);
-  try {
-    if (localStorage.getItem('drops.stageHidden') === '1') {
-      document.body.classList.add('stage-hidden');
-      syncRightPanelBtn(true);
-    }
-  } catch {}
+  // Empty at the start, so closed: a tab the user picks or a page the agent opens brings it up.
+  document.body.classList.add('stage-hidden');
+  syncRightPanelBtn(true);
   if (rightPanelToggleBtn) rightPanelToggleBtn.onclick = () => toggleStagePanel();
   $('#detailsCloseBtn').onclick = () => {
     document.body.classList.remove('details-open');
