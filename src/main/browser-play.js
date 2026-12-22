@@ -13,7 +13,7 @@ const SCRIPT = /^[\w$]+(?:\.[\w$]+|\[[^\]]*\])*\s*(?:\(|[-+*/]?=(?!=)|\+\+|--)/;
 
 /** One step in words as an action, or an error that says how steps are written. */
 function parseStep(step) {
-  const text = String(step ?? '').trim(), [, verb = '', rest = ''] = text.match(/^(\w+)\s*([\s\S]*)$/) || [];
+  const text = String(step ?? '').trim(), [, verb = '', rest = ''] = text.match(/^(\w+):?\s*([\s\S]*)$/) || [];
   const seconds = (s, most) => Math.max(0.05, Math.min(Number(s), most)) * 1000;
   let m;
   switch (verb.toLowerCase()) {
@@ -23,14 +23,18 @@ function parseStep(step) {
       break;
     case 'press': if (rest) return { text, kind: 'press', key: rest }; break;
     case 'hold': if ((m = rest.match(/^(.+?)\s+(\d*\.?\d+)\s*s?$/))) return { text, kind: 'hold', key: m[1], ms: seconds(m[2], 10) }; break;
-    case 'fill': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'fill', target: m[1], value: m[2] }; break;
+    case 'fill': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'fill', target: m[1], value: m[2] };
+      if ((m = rest.match(/^([#.[]\S+)\s+(["']?)([\s\S]*)\2$/))) return { text, kind: 'fill', target: m[1], value: m[3] }; // "fill #code TEN"
+      break;
     // Nobody waits 500 seconds for a page: a number that high was meant in milliseconds.
     case 'wait': if ((m = rest.match(/^(\d*\.?\d+)\s*(ms|s)?$/))) return { text, kind: 'wait', ms: seconds(m[2] === 'ms' || (!m[2] && Number(m[1]) >= 50) ? Number(m[1]) / 1000 : m[1], 15) }; break;
     case 'reload': if (!rest) return { text, kind: 'reload' }; break;
     case 'run': case 'eval': if (rest) return { text, kind: 'run', code: rest }; break;
-    case 'read': throw new Error(`"${cut(text, 80)}" is not a step: what to read goes into the list "read" next to "steps", and is read after every step.`);
+    // Asked for as a step, it is read like the others: after every step. "read #count" means the text of that element.
+    case 'read': case 'return': if (rest) return { text, kind: 'read', code: /^#[\w-]+$/.test(rest) ? `document.querySelector('${rest}').textContent` : rest }; break;
   }
   if (SCRIPT.test(text)) return { text, kind: 'run', code: text };
+  if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+|\[\d+\])+$/.test(text)) return { text, kind: 'read', code: text };
   throw new Error(`"${cut(text, 80)}" is not a step. ${HELP}`);
 }
 
@@ -65,7 +69,8 @@ async function play(page, { steps, read, locate, signal }) {
   const todo = (Array.isArray(steps) ? steps : [steps]).filter((s) => s !== undefined && s !== '');
   if (!todo.length) throw new Error(`play needs steps. ${HELP}`);
   if (todo.length > MAX_STEPS) throw new Error(`play takes at most ${MAX_STEPS} steps in one call.`);
-  const list = todo.map(parseStep), reads = (Array.isArray(read) ? read : read ? [read] : []).map(String).slice(0, MAX_READS);
+  const parsed = todo.map(parseStep), list = parsed.filter((s) => s.kind !== 'read');
+  const reads = [...new Set([...(Array.isArray(read) ? read : read ? [read] : []).map(String), ...parsed.filter((s) => s.kind === 'read').map((s) => s.code)])].slice(0, MAX_READS);
   // It would be set again at every reading, and the numbers would show the reading instead of the app.
   const writes = reads.find((r) => /(?:^|[(;,])\s*[\w$.[\]]+\s*[-+*/]?=(?![=>])/.test(r) || /\.(?:setItem|removeItem|click)\(/.test(r));
   if (writes) throw new Error(`"${cut(writes, 80)}" changes the page, and read is done many times. Put it into steps as "run ${cut(writes, 60)}" and let read only look.`);

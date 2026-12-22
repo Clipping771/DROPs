@@ -27,7 +27,11 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
   // What Muse wrote in 8 of 10 runs, and got an error for.
   assert.deepEqual(parseStep('run game.lives = 1'), { text: 'run game.lives = 1', kind: 'run', code: 'game.lives = 1' });
   for (const js of ["localStorage.setItem('cart', '[]'); location.reload();", 'game.player.x=240; game.player.y=120', "addCard('todo', 'Paint')", 'game.coins[0].taken = true']) assert.equal(parseStep(js).code, js);
-  assert.throws(() => parseStep('read window.game'), /goes into the list "read"/);
+  assert.equal(parseStep('wait:0.2').ms, 200);
+  assert.deepEqual(['fill #code BAD', "fill:#code ' ten '", 'fill #name = Ana'].map((s) => parseStep(s).value), ['BAD', ' ten ', 'Ana']);
+  assert.throws(() => parseStep('fill Name Ana'), /is not a step/, 'where a label ends is not known');
+  assert.deepEqual(['read:window.game', 'game.platform.x', 'return typeof addCard', 'read #count'].map((s) => [parseStep(s).kind, parseStep(s).code]),
+    [['read', 'window.game'], ['read', 'game.platform.x'], ['read', 'typeof addCard'], ['read', "document.querySelector('#count').textContent"]]);
   for (const bad of ['', 'jump', 'hold ArrowUp', 'wait soon', 'reload now', null]) assert.throws(() => parseStep(bad), /is not a step\. Steps:/, String(bad));
 });
 
@@ -62,6 +66,9 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.equal(x(set.text, 'run location.reload()'), 10);
     assert.match(set.text, /Played 4 of 6 steps/);
     assert.match(set.issue, /"run nope\(\)" could not be done: .*nope is not defined/);
+    const asStep = await browser.act(k, { action: 'play', steps: ['click Start', 'read #score', 'wait 0.1'], read: ['player.x'] });
+    assert.match(asStep.text, /Played 2 of 2 steps/);
+    assert.match(asStep.text, /#score'\)\.textContent: stayed 0 the whole time/);
     for (const w of ['player.x = 5', '(player.x=5, player.x)', "localStorage.setItem('a', '2')"]) await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 0.1'], read: [w] }), /changes the page, and read is done many times/, w);
     const stop = new AbortController(); setTimeout(() => stop.abort(), 200);
     await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 10'] }, { signal: stop.signal }), 'Stop ends it');
@@ -87,8 +94,9 @@ test('the page of the app being built: a value that never became text is a probl
     catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
     assert.match(bad.issue, /Broken text: the page shows "\[object HTMLSpanElement\]" in "Tea/);
     assert.match(bad.text, /"NaN" in "Total NaN €"/);
+    assert.match(bad.text, /no <meta name="viewport">/);
     const good = await browser.act(k, { action: 'open', url: `${at}/good` });
     assert.equal(good.issue, null);
-    assert.ok(!good.text.includes('Broken text'), good.text);
+    assert.ok(!/Broken text|viewport/.test(good.text), `told once: ${good.text}`);
   } finally { await browser.closeKey(k); web.close(); }
 });
