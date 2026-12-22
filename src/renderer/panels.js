@@ -145,6 +145,11 @@ const Panels = (() => {
     Editor.reloadAll?.();
     await runProjectSearch();
   }
+  /** Closes the side menu. With only one of its two marks removed it stayed on top of the chat. */
+  function closeSide() {
+    document.body.classList.remove('menu-open');
+    $('#body')?.classList.remove('force-side');
+  }
   function toggleSide() {
     const opening = !document.body.classList.contains('menu-open');
     document.body.classList.toggle('menu-open', opening);
@@ -220,7 +225,7 @@ const Panels = (() => {
     if (more && !more.dataset.bound) {
       more.dataset.bound = '1';
       more.onclick = () => { const box = $('#sideMore'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); };
-      const leave = (id, run) => { $(id).onclick = () => { document.body.classList.remove('menu-open'); run(); }; };
+      const leave = (id, run) => { $(id).onclick = () => { closeSide(); run(); }; };
       leave('#sidePaletteBtn', () => openPalette()); leave('#sidePluginsBtn', () => window.PluginsUI.openPlugins());
       leave('#sideSplitBtn', () => (S.split ? setSplit(null) : openSplitPicker())); leave('#sideBrowserBtn', () => switchTab('browser')); leave('#sideTerminalBtn', () => switchTab('terminal'));
       leave('#sideLessonsBtn', () => lessonsBox()); leave('#sideDreamBtn', () => dreamBox()); leave('#sideImportBtn', () => importSession());
@@ -2617,7 +2622,7 @@ const Panels = (() => {
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
+  return { showSide, toggleSide, closeSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
 })();
 window.Panels = Panels;
 

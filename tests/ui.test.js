@@ -2718,6 +2718,15 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
     if (await win.locator('#sideMore').isHidden()) await win.click('#sideMoreBtn');
     await win.click(button);
     await win.locator(body).waitFor({ timeout: 5000 });
+    assert.equal(await win.locator('#sidebar').isVisible(), false, 'the menu does not stay on top of what it opened');
+  }
+  // A click beside the menu and Escape close it as well.
+  for (const close of [() => win.mouse.click(700, 300), () => win.keyboard.press('Escape')]) {
+    await home();
+    await win.click('#menuBtn');
+    await win.locator('#sidebar').waitFor();
+    await close();
+    await win.locator('#sidebar').waitFor({ state: 'hidden', timeout: 5000 });
   }
 });
 
