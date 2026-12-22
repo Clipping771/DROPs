@@ -729,6 +729,8 @@ const SITUATIONS = [
     '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
     '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
+  [/\b(?:refactor\w*|restructur\w*|clean(?:ing)? up|split (?:it |this |the )?\w*(?: \w+)? ?into|(?:must|should|has to) (?:keep|stay|remain)\w*|still (?:works?|pass(?:es)?)|(?:behaviou?r|output|results?) (?:must |should )?(?:not change|stays?|unchanged|the same)|same (?:behaviou?r|output|results?)|ager moto\w*)\b|আগের মতো/i,
+    '- compares old and new: when the project is in git, save the version from before beside each changed file (git show HEAD:path > tmp-old-name), make the same calls on both, also the way the other files of the project call them and with missing or odd arguments, and print every difference; delete the tmp-old files at the end;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
@@ -740,19 +742,25 @@ const INPUT_LINES = [
   '- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;',
 ];
 
+/** The changed code when this run's own tests passed after the last change; null while there is nothing to challenge. */
+function testedCode(session, run) {
+  if (!run.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass') return null;
+  // However the tests were run (the shell or verify_build): a build or a type check alone proves no behaviour.
+  const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
+  const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
+  return tested && changedCode.length ? changedCode : null;
+}
+
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
 function lastCheck(session, t) {
   const { run } = t;
-  if (run.lastChecked || !run.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass') return null;
-  // However the tests were run (the shell or verify_build): a build or a type check alone proves no behaviour.
-  const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
-  if (!tested) return null;
+  const changedCode = run.lastChecked ? null : testedCode(session, run);
+  if (!changedCode) return null;
   const request = [t.text, ...laterMessages(session.data), ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
-  const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const covering = COVERING_RULE.test(request);
   const situations = SITUATIONS.filter(([when]) => when.test(request)).map(([, line]) => line);
   if (String(t.text || '').length >= LONG_REQUEST) situations.unshift(POINT_LINE);
-  if ((!covering && !situations.length) || !changedCode.length) return null;
+  if (!covering && !situations.length) return null;
   const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
@@ -767,12 +775,36 @@ ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
 }
 
+// Shorter requests than this ("make the button blue") have nothing a second reader could find in them.
+const CASES_REQUEST = 160;
+
+/** The last check with the cases a second reader found untested; those alone when no rule of the request calls for more. */
+async function withMissedCases(session, t, msg) {
+  const { run } = t;
+  if (run.casesAsked || run.isSubagent || !testedCode(session, run)) return msg;
+  if (!msg && (run.lastChecked || String(t.text || '').length < CASES_REQUEST)) return msg;
+  run.casesAsked = true;
+  const { missedCases, caseLines } = require('./missed-cases');
+  const cases = await missedCases(session, t);
+  if (!cases.length) return msg;
+  session.emit('notice', { internal: true, message: `A second reader found ${cases.length} case${cases.length === 1 ? '' : 's'} that no test tries; the agent runs them now.` });
+  const list = `Someone who did not write this code read the request and your tests, and found cases that no test tries. They may be wrong, so run them instead of arguing:\n${caseLines(cases)}\nWhere a case fails, read the sentence of the request again: only its words decide. Never remove an error, a check or a limit you built because a case expects it to be missing.`;
+  if (msg) return `${msg}\n\n${list}\nPut these cases into the same script.`;
+  run.lastChecked = true;
+  return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass. ${list}\n\nWrite ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that runs each case and prints OK or FAIL with what really happened. Where one fails and the request wants it, fix the code and add the case to the tests, then run the script and the affected test file again. Delete the script at the end.`;
+}
+
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
-function earlyLastCheck(session, t, uses, ticked = false) {
-  if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
+function planJustDone(session, t, uses, ticked = false) {
+  if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return false;
   const plan = ticked ? session.data.todos : uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
-  if (!Array.isArray(plan) || !plan.length || !plan.every((x) => x.status === 'completed')) return null;
-  return lastCheck(session, t);
+  return Array.isArray(plan) && plan.length > 0 && plan.every((x) => x.status === 'completed');
+}
+function earlyLastCheck(session, t, uses, ticked = false) {
+  return planJustDone(session, t, uses, ticked) ? lastCheck(session, t) : null;
+}
+async function earlyChallenge(session, t, uses, ticked = false) {
+  return planJustDone(session, t, uses, ticked) ? withMissedCases(session, t, lastCheck(session, t)) : null;
 }
 
 /**
@@ -805,7 +837,7 @@ async function verifyCompletion(session, t, message) {
     if (gate.stop) return 'break';
     if (gate.msg) msg = gate.msg;
   }
-  msg ||= lastCheck(session, t);
+  msg ||= await withMissedCases(session, t, lastCheck(session, t));
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);
@@ -823,4 +855,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { lastCheck, earlyLastCheck, earlyChallenge, withMissedCases, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
