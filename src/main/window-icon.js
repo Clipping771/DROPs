@@ -37,7 +37,13 @@ function healWindowsShortcuts(stableIco) {
   const appData = process.env.APPDATA || app.getPath('appData');
   const tempPrefix = ( path.resolve(app.getPath('temp')) + path.sep ).toLowerCase();
   const isTempPath = (p) => !!p && path.resolve(p).toLowerCase().startsWith(tempPrefix);
-  const startMenuLnk = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'DROPs.lnk');
+  // A copy that runs from the temp folder (a test, a trial checkout) is gone tomorrow: it must not claim the user's shortcuts.
+  if (isTempPath(exeTarget)) return;
+  const startMenu = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const startMenuLnk = path.join(startMenu, 'DROPs.lnk');
+  // Electron makes this one itself for notifications, under our app id. Windows may take the taskbar icon from it, so a
+  // dead target there turns the icon into a white page.
+  const electronLnk = path.join(startMenu, 'Electron.lnk');
   if (!fs.existsSync(startMenuLnk) && !process.env.NODE_TEST_CONTEXT) {
     try {
       shell.writeShortcutLink(startMenuLnk, 'create', {
@@ -53,13 +59,15 @@ function healWindowsShortcuts(stableIco) {
   }
   const candidates = [
     startMenuLnk,
+    electronLnk,
     path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'DROPs.lnk'),
   ];
   for (const lnkPath of candidates) {
     if (!fs.existsSync(lnkPath)) continue;
     try {
       const info = shell.readShortcutLink(lnkPath);
-      const targetBad = !info.target || !fs.existsSync(info.target) || (isTempPath(info.target) && !isTempPath(exeTarget));
+      if (lnkPath === electronLnk && info.appUserModelId !== 'dev.drops.agent') continue; // another Electron app's
+      const targetBad = !info.target || !fs.existsSync(info.target) || isTempPath(info.target);
       const iconBad = !info.icon || info.icon === ',0' || isTempPath(info.icon) || !fs.existsSync(info.icon)
         || path.resolve(info.icon).toLowerCase() !== path.resolve(stableIco).toLowerCase();
       if (targetBad || iconBad || info.appUserModelId !== 'dev.drops.agent') {
