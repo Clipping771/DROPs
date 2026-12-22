@@ -409,6 +409,20 @@ test('agent: a multi-part request gets a plan before its first edit, then the ed
   t.agent.dispose();
 });
 
+test('agent: a new file written before the plan is kept, and the plan is asked for with the next call', async () => {
+  const t = scriptedAgent([
+    { tool: 'write_file', input: { path: 'board.js', content: 'module.exports = 8;\n' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { text: 'Done.' },
+  ]);
+  await t.agent.send('create a 3D chess game with better lighting', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const results = t.data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'tool_result');
+  assert.equal(fs.readFileSync(path.join(t.dir, 'board.js'), 'utf8'), 'module.exports = 8;\n');
+  assert.match(results[0].content, /The file is saved[\s\S]*todo_write/);
+  assert.doesNotMatch(results[1].content, /The file is saved/, 'asked once');
+  t.agent.dispose();
+});
+
 test('agent: a model that never plans cannot pass off a refused edit as done (the real chess session, replayed)', async () => {
   // What the small model did in a real session: rewrite the game script, check only its syntax, claim AAA quality,
   // and keep claiming it. Its edit is refused (no plan), so nothing changes, and DROPs must not stay quiet.
@@ -1347,4 +1361,26 @@ test('LoopGuard detects interleaved read/shell no-edit cycles and resets after a
   assert.equal(g.check('edit_file', { path: 'a.js', old_string: '1', new_string: '2' }), null);
   g.record('edit_file', { path: 'a.js', old_string: '1', new_string: '2' }, true, 'edited');
   assert.equal(g.check('shell', { command: 'node --test' }), null);
+});
+
+test('loop guard: a check that fails with something new after each fix goes on; the same failure again stops', () => {
+  const step = (g, n, output) => {
+    const edit = { path: 'a.js', old_string: `x${n}`, new_string: `y${n}` }, cmd = { command: 'node check.js' };
+    const blocked = g.check('edit_file', edit); g.record('edit_file', edit, true);
+    const stopped = g.check('shell', cmd); g.record('shell', cmd, false, output);
+    return blocked || stopped || g.exactStopReason();
+  };
+  const g = new LoopGuard(3);
+  for (let i = 0; i < 7; i++) assert.equal(step(g, i, `AssertionError at check.js:${35 + i * 20} duration_ms ${i}`), null, `fault ${i} is a new one`);
+  let stopped = null;
+  for (let i = 7; i < 11; i++) stopped ||= step(g, i, `AssertionError at check.js:155 duration_ms ${i}`);
+  assert.match(stopped, /failed 3 times with the same arguments/);
+  // Outputs that always differ (random numbers) cannot keep it going for ever.
+  const r = new LoopGuard(3); let end = 0;
+  while (end < 30 && !step(r, end, `value ${end * 7919}`)) end++;
+  assert.ok(end >= 8 && end <= 14, `stopped after ${end}`);
+  // Without an edit in between, another output is no progress.
+  const q = new LoopGuard(3), cmd = { command: 'node check.js' };
+  for (let i = 0; i < 3; i++) { q.check('shell', cmd); q.record('shell', cmd, false, `value ${i * 13}`); }
+  assert.ok(q.exactStopReason());
 });

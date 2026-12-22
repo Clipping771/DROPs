@@ -1,11 +1,11 @@
 // @ts-check
-// Scheduled tasks: a prompt that runs by itself in a new session, once or on a repeat.
+// Scheduled tasks: a prompt that runs by itself in a new session (or in the chat `sessionId`), once or on a repeat.
 //   { id, name, prompt, projectDir, model, effort, mode, repeat, time: "09:00", weekday: 1, at, enabled, nextRun, lastRun }
-// repeat: once (at a date and time) | hourly (at minute MM of `time`) | daily | weekdays (Mon–Fri) | weekly (on `weekday`, 0 = Sunday).
+// repeat: once (at a date and time) | minutes (every `every` minutes) | hourly (at minute MM of `time`) | daily | weekdays (Mon–Fri) | weekly (on `weekday`, 0 = Sunday).
 // A run missed while DROPs was closed happens once when it opens again, not once per missed time.
 const crypto = require('crypto');
 
-const REPEATS = ['once', 'hourly', 'daily', 'weekdays', 'weekly'];
+const REPEATS = ['once', 'minutes', 'hourly', 'daily', 'weekdays', 'weekly'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function parseTime(t) {
@@ -14,10 +14,14 @@ function parseTime(t) {
   return [h, min];
 }
 
+/** Minutes between two runs. Less than ten would start the next one before a slow model is done. */
+const everyOf = (s) => Math.min(720, Math.max(10, Math.round(Number(s.every)) || 30));
+
 /** The next time strictly after `from` (ms), or null for a finished one-off. */
 function nextRun(s, from = Date.now()) {
   const [h, min] = parseTime(s.time);
   if (s.repeat === 'once') { const at = +s.at || 0; return at > from ? at : null; }
+  if (s.repeat === 'minutes') return from + everyOf(s) * 60_000;
   const d = new Date(from);
   if (s.repeat === 'hourly') {
     const c = new Date(d); c.setMinutes(min, 0, 0);
@@ -38,6 +42,7 @@ function nextRun(s, from = Date.now()) {
 function describe(s) {
   const t = String(s.time || '09:00');
   if (s.repeat === 'once') return s.at ? `once, ${new Date(+s.at).toLocaleString()}` : 'once';
+  if (s.repeat === 'minutes') return `every ${everyOf(s)} minutes`;
   if (s.repeat === 'hourly') return `every hour at :${t.split(':')[1] || '00'}`;
   if (s.repeat === 'weekdays') return `weekdays at ${t}`;
   if (s.repeat === 'weekly') return `every ${DAYS[+s.weekday || 0]} at ${t}`;
@@ -72,9 +77,12 @@ function normalize(input, defaults = {}, { allowDue = false } = {}) {
     if (!Number.isFinite(at)) throw new Error('A one-time task needs a date and time.');
     s.at = at;
   }
+  if (s.repeat === 'minutes') s.every = everyOf(s); else delete s.every;
   if (s.repeat === 'weekly') s.weekday = Number.isInteger(+s.weekday) ? ((+s.weekday % 7) + 7) % 7 : 1;
   s.id = s.id || crypto.randomBytes(6).toString('hex');
   s.enabled = s.enabled !== false;
+  delete s.chat;
+  if (typeof s.sessionId !== 'string' || !/^[\w-]{1,80}$/.test(s.sessionId)) delete s.sessionId;
   s.mode = ['plan', 'sandbox', 'auto-review', 'spec', 'ask', 'auto-edit'].includes(s.mode) ? s.mode : 'ask';
   s.nextRun = nextRun(s);
   if (s.repeat === 'once' && !s.nextRun && !allowDue) throw new Error('That time has already passed.');

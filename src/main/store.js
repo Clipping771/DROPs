@@ -38,6 +38,7 @@ const DEFAULTS = {
   computerUse: true,
   updateCheck: true,
   runInBackground: false,
+  keepAwake: true, // the computer does not go to sleep while an agent works (plugged in only)
   evidenceCheck: true,
   skillSearch: true, // the agent may look for skills online; adding one still asks
   shellCheckpoints: true,
@@ -341,6 +342,8 @@ function restrictFilePermissions(targetPath, { isDir = false, force = false } = 
       `${user}:${perm}`,
       `*S-1-5-18:${perm}`,
       `*S-1-5-32-544:${perm}`,
+      // What is made inside takes the folder's access over: an older grant to everyone or all users must not stay on it.
+      ...(isDir ? ['/remove:g', '*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11'] : []),
     ], { windowsHide: true, stdio: 'ignore', timeout: 8000, env: require('./shell').scrubEnv() });
     restrictedPaths.add(cacheKey);
     if (restrictedPaths.size > 256) restrictedPaths.delete(restrictedPaths.keys().next().value);
@@ -993,6 +996,8 @@ function deleteCachedBlob(key) {
   blobHashes.delete(key);
   blobHashesBytes = Math.max(0, blobHashesBytes - (entry.bytes || 0));
 }
+// On Windows a new file in this folder gets the folder's owner-only access, so files inside need no icacls process of
+// their own: that cost 60 ms and more for every edit and every save, and the window stood still meanwhile.
 function ensurePrivateDirectory(folder) {
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(folder).isDirectory() || !restrictFilePermissions(folder, { isDir: true })) {
@@ -1013,7 +1018,7 @@ function putBlob(text) {
   const f = blobFile(hash);
   if (!fs.existsSync(f)) {
     ensurePrivateDirectory(blobsDir());
-    writeAtomicFile(f, text, { privateFile: true });
+    writeAtomicFile(f, text, { privateFile: true, privateParent: process.platform === 'win32' });
   }
   if (text.length <= MAX_CACHED_BLOB_LEN) {
     blobHashes.set(text, { hash, bytes: text.length });
@@ -1130,7 +1135,7 @@ function indexSession(file, summary) {
 
 function stageSession(data, target) {
   ensurePrivateDirectory(sessionsDir());
-  writeJson(target, packSession(data), { privateFile: true });
+  writeJson(target, packSession(data), { privateFile: true, inheritPrivateAcl: true });
   return sessionSummary(data);
 }
 
@@ -1139,7 +1144,7 @@ function saveSession(data) {
   if (deletedSessions.has(file)) return false;
   if (!storage.enabled()) {
     ensurePrivateDirectory(sessionsDir());
-    withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true }));
+    withFileLockSync(file, () => writeJson(file, packSession(data), { privateFile: true, inheritPrivateAcl: true }));
     indexSession(file, sessionSummary(data));
     return;
   }
@@ -1346,4 +1351,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { init, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { init, getDataDir: dir, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

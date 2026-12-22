@@ -6,8 +6,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Everything a test file puts in the temp folder goes into one folder of its own, removed when the file ends.
+// Before, each run left hundreds of folders behind and they filled the developer's disk.
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-'));
+for (const name of ['TEMP', 'TMP', 'TMPDIR']) process.env[name] = scratch;
+process.on('exit', () => {
+  try { process.chdir(os.homedir()); fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch { /* a program still holds a file */ }
+});
+
 if (!process.env.DROPS_TEST_REAL_DATA) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-test-data-'));
+  const tmp = fs.mkdtempSync(path.join(scratch, 'drops-test-data-'));
   process.env.APPDATA = path.join(tmp, 'appdata');
   process.env.DROPS_USER_DIR = path.join(tmp, 'user');
   fs.mkdirSync(process.env.APPDATA, { recursive: true });

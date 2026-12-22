@@ -145,6 +145,11 @@ const Panels = (() => {
     Editor.reloadAll?.();
     await runProjectSearch();
   }
+  /** Closes the side menu. With only one of its two marks removed it stayed on top of the chat. */
+  function closeSide() {
+    document.body.classList.remove('menu-open');
+    $('#body')?.classList.remove('force-side');
+  }
   function toggleSide() {
     const opening = !document.body.classList.contains('menu-open');
     document.body.classList.toggle('menu-open', opening);
@@ -216,10 +221,14 @@ const Panels = (() => {
         $('#inspTabs button[data-tab="tasks"]')?.click();
       };
     }
-    const custBtn = $('#sideCustomizationsBtn');
-    if (custBtn && !custBtn.dataset.bound) {
-      custBtn.dataset.bound = '1';
-      custBtn.onclick = () => Panels.openSettings?.('tools');
+    const more = $('#sideMoreBtn');
+    if (more && !more.dataset.bound) {
+      more.dataset.bound = '1';
+      more.onclick = () => { const box = $('#sideMore'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); };
+      const leave = (id, run) => { $(id).onclick = () => { closeSide(); run(); }; };
+      leave('#sidePaletteBtn', () => openPalette()); leave('#sidePluginsBtn', () => window.PluginsUI.openPlugins());
+      leave('#sideSplitBtn', () => (S.split ? setSplit(null) : openSplitPicker())); leave('#sideBrowserBtn', () => switchTab('browser')); leave('#sideTerminalBtn', () => switchTab('terminal'));
+      leave('#sideLessonsBtn', () => lessonsBox()); leave('#sideDreamBtn', () => dreamBox()); leave('#sideImportBtn', () => importSession());
     }
     const openProjBtn = $('#sideOpenProjBtn');
     if (openProjBtn && !openProjBtn.dataset.bound) {
@@ -1120,6 +1129,9 @@ const Panels = (() => {
       if (!opts.auto) {
         S.stageUserClickedAt = Date.now();
         S.userInspLock = true;
+        // The home screen covers the panels: a panel the user opens must be seen, wherever it was opened from.
+        document.body.classList.remove('is-home');
+        if ($('#hero')) $('#hero').hidden = true;
       } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
         return;
       }
@@ -1539,7 +1551,7 @@ const Panels = (() => {
     const mcps = S.mcp || [];
     if (mcps.length) {
       const up = mcps.filter((x) => x.status === 'connected').length;
-      addRow(up === mcps.length ? 'ok' : 'warn', 'MCP', `${up}/${mcps.length} active`, () => openSettings('tools'));
+      addRow(up === mcps.length ? 'ok' : 'warn', 'MCP', `${up}/${mcps.length} active`, () => window.PluginsUI.openPlugins());
     }
     sec.appendChild(list);
     return sec;
@@ -1729,25 +1741,31 @@ const Panels = (() => {
         <label>Name<input class="input" id="schName" placeholder="Morning test run"></label>
         <label>What DROPs should do<textarea class="textarea" id="schPrompt" rows="4" placeholder="Run the tests. If any fail, find the cause and tell me in a short report."></textarea></label>
         <div class="sched-grid">
-          <label>Repeat<select class="input" id="schRepeat"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="hourly">Every hour</option><option value="once">Once</option></select></label>
+          <label>Repeat<select class="input" id="schRepeat"><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="hourly">Every hour</option><option value="minutes">Every few minutes</option><option value="once">Once</option></select></label>
           <label id="schTimeL"><span id="schTimeLbl">Time</span><input class="input" id="schTime" type="time" value="09:00"></label>
+          <label id="schEveryL">Minutes<input class="input" id="schEvery" type="number" min="10" max="720" step="5" value="30"></label>
           <label id="schDayL">Day<select class="input" id="schDay">${days.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></label>
           <label id="schAtL">Date and time<input class="input" id="schAt" type="datetime-local"></label>
+          <label>Runs in<select class="input" id="schChat"><option value="">New chat</option></select></label>
           <label>Permissions<select class="input" id="schMode"><option value="ask">Ask first</option><option value="sandbox">Sandbox</option><option value="auto-review">Auto review</option><option value="auto-edit">Auto edit</option></select></label>
         </div>
-        <div class="sched-note">Runs in a new session of <b></b> with the model ${esc(s?.model || $('#modelSel').value || 'auto')}. Questions it asks wait for you in that session.</div>
+        <div class="sched-note">Runs in <b></b> with the model ${esc(s?.model || $('#modelSel').value || 'auto')}. Questions it asks wait for you in that chat.</div>
       </div>`;
     const f = h('div', 'modal-foot'); const no = h('button', 'btn', 'Cancel'); const yes = h('button', 'btn primary', s ? 'Save' : 'Schedule');
     f.append(no, yes); m.appendChild(f); o.appendChild(m); document.body.appendChild(o);
     $('.sched-note b', m).textContent = baseName(s?.projectDir || S.project);
     const v = (id) => $(id, m);
     v('#schName').value = s?.name || ''; v('#schPrompt').value = s?.prompt || '';
-    v('#schRepeat').value = s?.repeat || 'daily'; v('#schTime').value = s?.time || '09:00'; v('#schDay').value = String(s?.weekday ?? 1);
+    v('#schRepeat').value = s?.repeat || 'daily'; v('#schTime').value = s?.time || '09:00'; v('#schDay').value = String(s?.weekday ?? 1); v('#schEvery').value = s?.every || 30;
     v('#schMode').value = s?.mode || (currentOpts().mode === 'plan' ? 'ask' : currentOpts().mode) || 'auto-edit';
+    const chat = s?.sessionId || (!s && currentView()?.id) || (currentView()?.data.projectDir === s?.projectDir ? currentView()?.id : '');
+    if (chat) { const o2 = h('option', '', chat === currentView()?.id ? 'This chat' : 'Its own chat'); o2.value = chat; v('#schChat').appendChild(o2); }
+    v('#schChat').value = s?.sessionId || '';
     if (s?.at) { const d = new Date(s.at); v('#schAt').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
     const sync = () => {
       const r = v('#schRepeat').value;
-      v('#schTimeL').hidden = r === 'once';
+      v('#schTimeL').hidden = r === 'once' || r === 'minutes';
+      v('#schEveryL').hidden = r !== 'minutes';
       v('#schTimeLbl').textContent = r === 'hourly' ? 'Time (runs at :MM)' : 'Time';
       v('#schDayL').hidden = r !== 'weekly';
       v('#schAtL').hidden = r !== 'once';
@@ -1762,7 +1780,7 @@ const Panels = (() => {
     yes.onclick = async () => {
       const r = await api.scheduleSave({
         ...(s || {}), name: v('#schName').value, prompt: v('#schPrompt').value, repeat: v('#schRepeat').value, time: v('#schTime').value,
-        weekday: +v('#schDay').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value,
+        weekday: +v('#schDay').value, every: +v('#schEvery').value, at: v('#schAt').value ? new Date(v('#schAt').value).getTime() : undefined, mode: v('#schMode').value, sessionId: v('#schChat').value || null,
         projectDir: s?.projectDir || S.project, model: s?.model || $('#modelSel').value, effort: s?.effort || $('#effortSel').value,
       });
       if (r?.error) { toast(r.error); return; }
@@ -2261,7 +2279,7 @@ const Panels = (() => {
     if (o.model === 'auto' && v?.autoModel) item(`${icon('zap')}${esc(v.autoModel)}`, 'Auto-selected model', null);
     sb.appendChild(h('div', 'spacer'));
     const mcpOn = (S.mcp || []).filter((x) => x.status === 'connected').length;
-    if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => openSettings('tools'), mcpOn < S.mcp.length ? 'warn' : '');
+    if ((S.mcp || []).length) item(`${icon('plug')}MCP ${mcpOn}/${S.mcp.length}`, (S.mcp || []).map((x) => `${x.name}: ${x.status}`).join('\n'), () => window.PluginsUI.openPlugins(), mcpOn < S.mcp.length ? 'warn' : '');
     if (S.settings?.sandbox) item(`${icon('box')}Sandbox`, 'Commands run inside Docker', () => openSettings('safety'));
     renderBitTopBtn();
     if (S.settings?.responseLanguage && !['en', 'auto'].includes(S.settings.responseLanguage)) item(`${icon('languages')}${esc(S.settings.responseLanguage.toUpperCase())}${S.settings.explainMode ? ' · teach' : ''}`, 'Explanation language', () => openSettings('agent'));
@@ -2451,17 +2469,13 @@ const Panels = (() => {
     renderHomeContinue();
     const hd = $('#homeDock');
     if (hd && !hd.childElementCount && UI?.IconButton) {
-      const openStageFromHome = (tab) => {
-        document.body.classList.remove('is-home');
-        if ($('#hero')) $('#hero').hidden = true;
-        switchTab(tab, { auto: false });
-      };
       hd.append(
-        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => openStageFromHome('map') }),
-        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => openStageFromHome('browser') }),
-        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => openStageFromHome('terminal') }),
+        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => switchTab('map') }),
+        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => switchTab('browser') }),
+        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => switchTab('terminal') }),
         UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
       );
+      for (const b of hd.children) b.appendChild(h('span', 'dock-name', b.getAttribute('aria-label')));
     }
     const hm = $('#homeModelBtn');
     if (hm) {
@@ -2528,7 +2542,8 @@ const Panels = (() => {
       ['Settings', 'Ctrl ,', () => openSettings(), 'settings'],
       ['Settings: API keys & providers', '', () => openSettings('providers'), 'key'],
       ['Settings: models, Auto routing & budget', '', () => openSettings('models'), 'cpu'],
-      ['Settings: MCP servers & sandbox', '', () => openSettings('tools'), 'plug'],
+      ['Plugins: connect services, add plugins and skills', '', () => window.PluginsUI.openPlugins(), 'plug'],
+      ['Settings: MCP servers by hand', '', () => openSettings('advanced'), 'terminal'],
       ['Compact context now', '/compact', () => compactNow(), 'layers'],
       ['Export conversation to Markdown', '/export', () => exportSession('md'), 'download'],
       ['Export HTML review report (share with your team)', '', () => exportSession('html'), 'upload'],
@@ -2607,7 +2622,7 @@ const Panels = (() => {
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
+  return { showSide, toggleSide, closeSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
 })();
 window.Panels = Panels;
 

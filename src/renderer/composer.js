@@ -214,7 +214,7 @@ const SLASH = [
   { k: '/report', d: 'Export an HTML review report to share', run: () => exportSession('html') },
   { k: '/share', d: 'Export a shareable session file', run: () => exportSession('json') },
   { k: '/worktree', d: 'New parallel session in its own git worktree', run: () => newWorktreeSession() },
-  { k: '/mcp', d: 'Manage MCP servers', run: () => Panels.openSettings('tools') },
+  { k: '/mcp', d: 'Plugins and MCP servers', run: () => window.PluginsUI.openPlugins() },
 ];
 // Built-in commands plus custom ones from .drops/commands/*.md (project) and the user's commands folder.
 function allSlash() {

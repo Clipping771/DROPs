@@ -63,10 +63,19 @@
         <section class="side-view" data-side="sessions">
           <div class="side-top-acts">
             <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)" aria-keyshortcuts="Control+N"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd" aria-hidden="true">Ctrl+N</kbd></button>
+            <button type="button" class="side-nav-btn" id="sidePaletteBtn" title="Search chats, files and commands (Ctrl+K)"><span data-icon="search" class="sm"></span><span>Find anything</span></button>
             <button type="button" class="side-nav-btn" id="sideAutomationsBtn" title="Scheduled automations"><span data-icon="clock" class="sm"></span><span>Automations</span></button>
-            <button type="button" class="side-nav-btn" id="sideCustomizationsBtn" title="Skills, rules, and MCP customizations"><span data-icon="sliders" class="sm"></span><span>Customizations</span></button>
-            <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
-            <button type="button" class="side-nav-btn" id="menuSettingsBtn" title="Settings (Ctrl+,)"><span data-icon="settings" class="sm"></span><span>Settings</span></button>
+            <button type="button" class="side-nav-btn" id="sidePluginsBtn" title="Connect services, add plugins and skills"><span data-icon="plug" class="sm"></span><span>Plugins</span></button>
+            <button type="button" class="side-nav-btn" id="sideMoreBtn" title="More things DROPs can do" aria-expanded="false" aria-controls="sideMore"><span data-icon="more" class="sm"></span><span>More</span></button>
+            <div class="side-more" id="sideMore" hidden>
+              <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
+              <button type="button" class="side-nav-btn" id="sideSplitBtn" title="Show another chat beside this one"><span data-icon="panelRight" class="sm"></span><span>Two chats side by side</span></button>
+              <button type="button" class="side-nav-btn" id="sideBrowserBtn" title="Open the browser of DROPs"><span data-icon="globe" class="sm"></span><span>Browser</span></button>
+              <button type="button" class="side-nav-btn" id="sideTerminalBtn" title="Open a terminal in this project"><span data-icon="terminal" class="sm"></span><span>Terminal</span></button>
+              <button type="button" class="side-nav-btn" id="sideLessonsBtn" title="What DROPs learned from its own mistakes"><span data-icon="brain" class="sm"></span><span>Lessons learned</span></button>
+              <button type="button" class="side-nav-btn" id="sideDreamBtn" title="What DROPs looked at while you were away"><span data-icon="moon" class="sm"></span><span>Morning brief</span></button>
+              <button type="button" class="side-nav-btn" id="sideImportBtn" title="Open a chat somebody shared as a file"><span data-icon="download" class="sm"></span><span>Import a chat</span></button>
+            </div>
           </div>
           <div class="side-sec-head">
             <span class="grow">Projects</span>
@@ -82,6 +91,7 @@
             </div>
           </div>
           <div class="pane-body" id="sessionList"></div>
+          <div class="side-foot"><button type="button" class="side-nav-btn" id="menuSettingsBtn" title="Settings (Ctrl+,)"><span data-icon="settings" class="sm"></span><span>Settings</span></button></div>
         </section>
         <section class="side-view" data-side="explorer" hidden>
           <div class="pane-head"><span class="grow" id="explorerTitle">Explorer</span><button class="icon-btn" id="refreshTree" title="Refresh"><span data-icon="refresh"></span></button></div>
@@ -254,6 +264,7 @@
   <script defer src="composer.js"></script>
   <script defer src="browser-pane.js"></script>
   <script defer src="settings-ui.js"></script>
+  <script defer src="plugins-ui.js"></script>
   <script defer src="project-map.js"></script>
   <script defer src="terminals.js"></script>
   <script defer src="bit-panel.js"></script>

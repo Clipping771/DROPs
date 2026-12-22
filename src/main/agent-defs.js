@@ -68,11 +68,11 @@ const CHAPTER_DEF = {
 
 const APP_DEF = {
   name: 'app',
-  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
+  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; double_click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['launch', 'click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
+      action: { type: 'string', enum: ['launch', 'click', 'double_click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
       path: { type: 'string', description: 'For launch: the app folder relative to the project (default ".")' },
       target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string' }, seconds: { type: 'number' }, full: { type: 'boolean' },
       width: { type: 'integer' }, height: { type: 'integer' },
@@ -119,15 +119,16 @@ const SKILL_WEB_DEF = {
 
 const SCHEDULE_DEF = {
   name: 'schedule',
-  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating or deleting asks the user. Actions: list; create {name, prompt, repeat: once|hourly|daily|weekdays|weekly, time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit|yolo}; delete {id}. Write the prompt so it stands alone: the later session has none of this conversation.',
+  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project or in this chat ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating or deleting asks the user. Actions: list; create {name, prompt, repeat: once|minutes|hourly|daily|weekdays|weekly, every: 10-720 (minutes), time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit, chat: "this" to go on in this chat with all it knows (long work in several rounds), "new" (default) for a fresh one}; delete {id}. For a new chat write the prompt so it stands alone: that session has none of this conversation.',
   input_schema: {
     type: 'object',
     properties: {
       action: { type: 'string', enum: ['list', 'create', 'delete'] },
       id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' },
-      repeat: { type: 'string', enum: ['once', 'hourly', 'daily', 'weekdays', 'weekly'] },
+      repeat: { type: 'string', enum: ['once', 'minutes', 'hourly', 'daily', 'weekdays', 'weekly'] }, every: { type: 'integer' },
       time: { type: 'string' }, weekday: { type: 'integer' }, at: { type: 'string' },
       mode: { type: 'string', enum: ['ask', 'auto-edit', 'spec'] },
+      chat: { type: 'string', enum: ['new', 'this'] },
     },
     required: ['action'],
   },
@@ -291,18 +292,38 @@ const LSP_QUERY_DEF = {
 
 const SHIP_CHECK_DEF = {
   name: 'ship_check',
-  description: 'Deterministic PR Steward & Ship Policy check: inspects git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns Ship Readiness verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
+  description: 'Is this branch ready to merge? Checks git branch/conflicts, leftover conflict markers, diff size, sensitive paths, test updates, security findings in changed files, `.drops/ship-policy.json`, and GitHub PR/CI checks (`gh`). Returns a verdict (`BLOCKED`, `NEEDS_FIX`, `NEEDS_HUMAN_REVIEW`, `READY_TO_APPROVE`), Risk (`LOW`/`MEDIUM`/`HIGH`), and exact blockers/warnings.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['check', 'comments', 'reply'], description: 'check (default), comments (read PR review comments), or reply (post reply after approval)' },
+      action: { type: 'string', enum: ['check', 'comments', 'reply', 'watch', 'unwatch'], description: 'check (default), comments (read PR review comments), reply (post reply after approval), watch (only when the user asks: DROPs starts you again in this chat when a CI check of `pr` fails, it conflicts, or a project member comments; at most 3 times), unwatch' },
       base: { type: 'string', description: 'Optional base git ref to compare against (default: origin/main or main)' },
       include_ci: { type: 'boolean', description: 'Check open GitHub PR and CI status via `gh` (default true)' },
-      pr: { type: 'number', description: 'Optional PR number for comments/reply' },
+      pr: { type: 'number', description: 'PR number for comments/reply (optional) and watch/unwatch (required)' },
       comment_id: { type: 'number', description: 'Inline review comment ID for reply' },
       reply_body: { type: 'string', description: 'Reply text for reply' },
     },
   },
+};
+
+const OTHER_CHATS_DEF = {
+  name: 'other_chats',
+  description: 'Other chats of this project. search {query}: find an earlier chat by a word used in it ("we fixed this last week"). read {id}: what was asked and answered there. start {title, prompt}: give one large, separate piece of work to a new chat that works at the same time and reports back here; only for work on other files than yours, with a prompt that stands alone.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['search', 'read', 'start'] },
+      query: { type: 'string' }, id: { type: 'string' },
+      title: { type: 'string' }, prompt: { type: 'string', description: 'Files, what to do, how to see that it is done' },
+    },
+    required: ['action'],
+  },
+};
+
+const USER_TERMINAL_DEF = {
+  name: 'user_terminal',
+  description: 'Read what is on screen in the terminals of the DROPs window, where the user types commands ("this error", "the command I just ran"). Reads only.',
+  input_schema: { type: 'object', properties: { lines: { type: 'integer', description: 'Last N lines (default 80)' } } },
 };
 
 const WIKI_DEF = {
@@ -358,7 +379,7 @@ const RECORD_DECISION_DEF = {
 };
 
 const { VISUAL_DEF } = require('./visual');
-const ALL = [VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
+const ALL = [VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
+module.exports = { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };

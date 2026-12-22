@@ -538,7 +538,8 @@ async function init() {
   })();
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
   const goHome = () => {
-    document.body.classList.remove('menu-open', 'details-open');
+    Panels.closeSide();
+    document.body.classList.remove('details-open');
     $('.settings-page #closeSettingsTop')?.click();
     S.split = null;
     const empty = [...S.views.values()].find((v) => v.data.projectDir === S.project && !v.data.messages.length && !v.data.archive?.length && !v.busy);
@@ -555,7 +556,7 @@ async function init() {
   if ($('#menuBtn')) $('#menuBtn').onclick = () => Panels.toggleSide();
   $('#inspToggle').onclick = () => {
     document.body.classList.toggle('details-open');
-    document.body.classList.remove('menu-open');
+    Panels.closeSide();
     if (document.body.classList.contains('details-open')) {
       Panels.renderPlan();
       Panels.renderToolActivity();
@@ -601,7 +602,7 @@ async function init() {
   };
   document.addEventListener('mousedown', (e) => {
     if (document.body.classList.contains('menu-open') && !(/** @type {Element} */ (e.target)).closest('#sidebar, #menuBtn, .overlay')) {
-      document.body.classList.remove('menu-open');
+      Panels.closeSide();
     }
     if (document.body.classList.contains('details-open') && !(/** @type {Element} */ (e.target)).closest('#inspector, #inspToggle, .overlay')) {
       document.body.classList.remove('details-open');
@@ -612,7 +613,7 @@ async function init() {
   if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
   if ($('#topSettingsBtn')) $('#topSettingsBtn').onclick = () => Panels.openSettings();
   if ($('#homeSettingsBtn')) $('#homeSettingsBtn').onclick = () => Panels.openSettings();
-  if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { document.body.classList.remove('menu-open'); Panels.openSettings(); };
+  if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { Panels.closeSide(); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
@@ -746,7 +747,8 @@ window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCo
     else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
       if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
         const focusInDetails = $('#inspector').contains(document.activeElement);
-        document.body.classList.remove('menu-open', 'details-open');
+        Panels.closeSide();
+        document.body.classList.remove('details-open');
         if (focusInDetails) $('#moreMenuBtn').focus();
         return;
       }

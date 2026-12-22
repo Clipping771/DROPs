@@ -18,12 +18,13 @@ const forced = (process.env.UI_TEST_WINDOW || '').match(/^(\d+)x(\d+)$/);
  * Gives the window this size and waits until the page has it. Someone using the PC may have maximised, minimised or
  * moved the test's window, and one request can get lost then: it is put back to normal and asked again, up to five
  * times. If the page still has another size, the error says what the window reported.
+ * The main window is the oldest one: a notification card of DROPs is a window too, and can be first in the list.
  */
 async function resizeWindow(width, height) {
   let state;
   for (let i = 0; i < 5; i++) {
     state = await app.evaluate(({ BrowserWindow }, s) => {
-      const b = BrowserWindow.getAllWindows()[0];
+      const b = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
       const was = { minimized: b.isMinimized(), maximized: b.isMaximized(), fullScreen: b.isFullScreen(), bounds: b.getBounds() };
       if (was.minimized) b.restore();
       if (was.fullScreen) b.setFullScreen(false);
@@ -42,7 +43,7 @@ async function resizeWindow(width, height) {
 async function fitDesktop() {
   const size = forced ? { width: +forced[1], height: +forced[2] } : { width: 1440, height: 900 };
   await app.evaluate(({ BrowserWindow }, s) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
     w.webContents.disableDeviceEmulation(); w.webContents.setZoomFactor(1);
     w.setMinimumSize(300, 300); w.setBounds({ x: 0, y: 0, ...s });
   }, size);
@@ -55,10 +56,10 @@ async function fitDesktop() {
     await new Promise((r) => setTimeout(r, 600));
     const { w, h } = await win.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     if (w >= 1400 && h >= 820) return;
-    const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+    const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.getZoomFactor());
     const next = Math.max(0.4, zoom * Math.min(w / 1440, h / 860));
     if (Math.abs(next - zoom) < 0.005) continue;
-    await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), next);
+    await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.setZoomFactor(f), next);
     await win.waitForFunction((before) => innerWidth !== before, w, { timeout: 3000 }).catch(() => {});
   }
   const { w } = await win.evaluate(() => ({ w: innerWidth }));
@@ -84,7 +85,7 @@ before(async () => {
   await win.bringToFront();
   // On Windows the buttons themselves are off, so a click in the middle of a test changes nothing either. The real
   // mouse passes through the window: its moves, mixed with the test's own, broke hovers and drags.
-  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimizable(false); w.setMaximizable(false); w.setIgnoreMouseEvents(true); });
+  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)); w.setMinimizable(false); w.setMaximizable(false); w.setIgnoreMouseEvents(true); });
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
@@ -112,7 +113,7 @@ let firstRunSettings = false;
 afterEach(async (t) => {
   if (/** @type {any} */ (t).passed !== false || !win || win.isClosed()) return;
   const limit = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r('no answer'), 3000))]).catch((e) => e.message);
-  const state = await limit(app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; return { minimized: b.isMinimized(), maximized: b.isMaximized(), focused: b.isFocused(), bounds: b.getBounds(), zoom: b.webContents.getZoomFactor() }; }));
+  const state = await limit(app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)); return { minimized: b.isMinimized(), maximized: b.isMaximized(), focused: b.isFocused(), bounds: b.getBounds(), zoom: b.webContents.getZoomFactor() }; }));
   const page = await limit(win.evaluate(() => new Promise((r) => { let frames = 0; const f = () => { frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => r({ framesIn500ms: frames, visibility: document.visibilityState, body: document.body.className }), 500); })));
   console.log(`window after the failed test: ${JSON.stringify({ state, page })}`);
 });
@@ -197,7 +198,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
 
   // On a small screen (the macOS CI runner) the page is zoomed out to lay out like a desktop window, so a pointer
   // step and a box edge land on device pixels: sizes are then exact only to one device pixel, not one CSS pixel.
-  const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.getZoomFactor());
   const tol = zoom >= 1 ? 1 : 1 / zoom + 0.5;
   const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= tol, `${what}: ${actual} vs ${expected} (zoom ${zoom})`);
 
@@ -382,7 +383,7 @@ test('the palette opens the Lessons window, which shows an empty list on a fresh
 test('Ctrl+, opens Settings, each section can be shown, and the Independent QA agent switch saves', async () => {
   await win.keyboard.press('Control+,');
   await win.waitForSelector('.settings-page', { state: 'visible' });
-  for (const sec of ['general', 'providers', 'models', 'agent', 'tools', 'safety', 'appearance', 'shortcuts', 'about']) {
+  for (const sec of ['general', 'appearance', 'shortcuts', 'providers', 'models', 'agent', 'context', 'tools', 'safety', 'privacy', 'advanced', 'about']) {
     await win.click(`.settings-page [data-nav="${sec}"]`);
     assert.ok(await win.isVisible(`.settings-page [data-sp="${sec}"]`), `${sec} section is shown`);
   }
@@ -778,7 +779,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   assert.equal(await removed.evaluate((el) => getComputedStyle(el).textDecorationLine), 'line-through');
 });
 
-test('skills added from the web are listed in Settings and can be removed', async () => {
+test('skills added from the web are listed under Plugins and can be removed', async () => {
   const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: three-scroll\ndescription: Scroll driven 3D pages\n---\nUse one timeline.');
@@ -786,11 +787,12 @@ test('skills added from the web are listed in Settings and can be removed', asyn
   try {
     await win.evaluate(() => Panels.openSettings('tools'));
     assert.equal(await win.locator('#setSkillSearch').getAttribute('aria-checked'), 'true');
-    const row = win.locator('#skillList .mcp-row');
+    await win.locator('#openPluginsBtn').click();
+    const row = win.locator('.plugins-page [data-kind="skill"][data-id="three-scroll"]');
     await row.getByText('maker/skills').waitFor();
     await row.scrollIntoViewIfNeeded();
-    await win.getByRole('button', { name: 'Remove the skill three-scroll' }).click();
-    await win.locator('#skillList').getByText('None yet.').waitFor();
+    await win.getByRole('button', { name: 'Remove: three-scroll' }).click();
+    await row.waitFor({ state: 'detached' });
     assert.equal(fs.existsSync(dir), false);
   } finally { await win.keyboard.press('Escape'); fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1472,6 +1474,19 @@ test('chapters with a table of contents, the live browser pane, and split view',
   } finally { srv.close(); site.close(); }
 });
 
+test('a short message at the bottom can be read in both themes', async () => {
+  const before = await win.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ['dark', 'light']) {
+    const c = await win.evaluate((th) => {
+      document.documentElement.dataset.theme = th; toast('Can you read this?');
+      const s = getComputedStyle([...document.querySelectorAll('.toast')].at(-1)), sum = (v) => v.match(/[\d.]+/g).slice(0, 3).reduce((a, x) => a + +x, 0);
+      return Math.abs(sum(s.color) - sum(s.backgroundColor));
+    }, theme);
+    assert.ok(c > 380, `${theme}: text and background differ by only ${c} of 765`);
+  }
+  await win.evaluate((th) => { document.documentElement.dataset.theme = th; }, before);
+});
+
 test('skills show up as / commands, a scheduled task can be made, paused and deleted, and a session can be pinned', async () => {
   const proj = path.join(tmp, 'proj-skills');
   fs.mkdirSync(path.join(proj, '.drops', 'skills', 'release-notes'), { recursive: true });
@@ -1490,12 +1505,15 @@ test('skills show up as / commands, a scheduled task can be made, paused and del
   await win.fill('#schName', 'Morning tests');
   await win.fill('#schPrompt', 'Run the tests and tell me what failed');
   await win.selectOption('#schRepeat', 'weekdays');
+  await win.selectOption('#schChat', { label: 'This chat' });
+  assert.ok(await win.evaluate(() => { const f = document.querySelector('.sched-modal .modal-body'); return f.scrollWidth <= f.clientWidth + 1; }), 'the form fits its window');
   await win.click('.sched-modal .btn.primary');
   await win.waitForSelector('.task-row.sched');
   assert.match(await win.textContent('.task-row.sched'), /Morning tests[\s\S]*weekdays at 09:00/);
   await win.click('.task-row.sched [data-a="toggle"]');
   await win.waitForSelector('.task-row.sched.off');
   const list = await win.evaluate(() => window.drops.scheduleList());
+  assert.equal(list[0].sessionId, await win.evaluate(() => currentView().id), 'it goes on in this chat');
   assert.equal(list.length, 1); assert.equal(list[0].enabled, false); assert.equal(path.resolve(list[0].projectDir).toLowerCase(), path.resolve(proj).toLowerCase());
   await win.evaluate(async (id) => { await window.drops.scheduleDelete(id); await Panels.renderTasks(); }, list[0].id);
   await win.waitForSelector('.sched-empty');
@@ -2629,7 +2647,7 @@ test('desktop notifications open the originating session and send its quick repl
       delete globalThis.testDesktopNotification;
       delete globalThis.restoreTestNotification;
     };
-    BrowserWindow.getAllWindows()[0].hide();
+    BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).hide();
   });
   try {
     await win.evaluate((id) => notifyDesktop('DROPs', 'Notification fixture', id), sessionId);
@@ -2638,7 +2656,7 @@ test('desktop notifications open the originating session and send its quick repl
       globalThis.testDesktopNotification.emit('click');
     });
     await win.waitForFunction((id) => currentView()?.id === id, sessionId, { timeout: 5000 });
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true);
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).isVisible()), true);
 
     await win.evaluate(async () => {
       document.querySelector('#input').value = 'Unsent draft';
@@ -2650,7 +2668,7 @@ test('desktop notifications open the originating session and send its quick repl
       window.restoreNotificationSend = () => { doSend = original; };
       await newSession();
     });
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].hide(); });
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).hide(); });
     await win.evaluate((id) => {
       const view = S.views.get(id);
       view.data.title = 'Set up DROPs';
@@ -2678,8 +2696,38 @@ test('desktop notifications open the originating session and send its quick repl
     await win.evaluate(() => { window.restoreNotificationSend?.(); return window.drops.setSettings({ notifyApproval: false }); });
     await app.evaluate(({ BrowserWindow }) => {
       globalThis.restoreTestNotification?.();
-      BrowserWindow.getAllWindows()[0].show();
+      BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).show();
     });
+  }
+});
+
+test('a panel opened from the home screen is seen, whichever menu it was opened from', async () => {
+  const project = path.join(tmp, 'proj-home-panels');
+  fs.mkdirSync(project);
+  const home = async () => {
+    await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
+    await win.locator('#homeDock').waitFor();
+    assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
+  };
+  await home();
+  await win.click('#moreMenuBtn');
+  await win.click('#stageMapBtn');
+  await win.locator('#mapBody').waitFor();
+  for (const [button, body] of [['#sideBrowserBtn', '#browserBody'], ['#sideTerminalBtn', '#termBody']]) {
+    await home();
+    await win.click('#menuBtn');
+    if (await win.locator('#sideMore').isHidden()) await win.click('#sideMoreBtn');
+    await win.click(button);
+    await win.locator(body).waitFor({ timeout: 5000 });
+    assert.equal(await win.locator('#sidebar').isVisible(), false, 'the menu does not stay on top of what it opened');
+  }
+  // A click beside the menu and Escape close it as well.
+  for (const close of [() => win.mouse.click(700, 300), () => win.keyboard.press('Escape')]) {
+    await home();
+    await win.click('#menuBtn');
+    await win.locator('#sidebar').waitFor();
+    await close();
+    await win.locator('#sidebar').waitFor({ state: 'hidden', timeout: 5000 });
   }
 });
 
@@ -2950,7 +2998,7 @@ test('Home keeps the composer and controls visible in a short window', async () 
   const fullSize = (await orb.boundingBox()).height;
   try {
     await app.evaluate(({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows()[0];
+      const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
       w.webContents.setZoomFactor(1);
       w.setSize(1100, 640);
     });
@@ -3359,7 +3407,7 @@ test('a saved provider loads every catalog page, including a slow first response
       question: 'Which business should I build the site for?', options: ['Bakery', 'Cafe', 'Tailor', 'Salon'] });
   }, project);
   await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
     w.webContents.setZoomFactor(1);
     w.setMinimumSize(300, 300);
     w.setBounds({ x: 0, y: 0, width: 1100, height: 540 });
@@ -3983,7 +4031,7 @@ test('an MCP server that needs a sign-in shows its address and opens the browser
   try {
     await win.evaluate((url) => window.drops.setSettings({ mcpServers: { secured: { url, allowLocal: true } } }), `${as.base}/mcp`);
     await win.keyboard.press('Control+,');
-    await win.click('.settings-page [data-nav="tools"]');
+    await win.click('.settings-page [data-nav="advanced"]');
     const button = win.locator('#mcpStatus button', { hasText: 'Sign in' });
     await button.waitFor({ timeout: 20000 });
     assert.ok((await win.textContent('#mcpStatus')).includes(as.base), 'the address is shown before anything opens');
@@ -3996,6 +4044,64 @@ test('an MCP server that needs a sign-in shows its address and opens the browser
     await win.keyboard.press('Escape');
     await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 }).catch(() => {});
     await win.evaluate(() => window.drops.setSettings({ mcpServers: {} }));
+    await app.evaluate(({ shell }) => { shell.openExternal = globalThis.realOpen; });
+    await as.close();
+  }
+});
+
+test('a plugin from a folder shows what it may do, is installed, and is removed, all from the side menu', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plug-src-'));
+  fs.mkdirSync(path.join(dir, 'skills', 'greet'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Greets\n---\nSay hello.');
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name: 'hello-plugin', version: '1.2.0', description: 'Says hello', skills: [{ name: 'greet', path: 'skills/greet' }] }));
+  await app.evaluate(({ dialog }, d) => { globalThis.realDialog = dialog.showOpenDialog; dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
+  try {
+    await win.evaluate(() => { if (!document.body.classList.contains('menu-open')) Panels.toggleSide(); });
+    await win.click('#sidePluginsBtn');
+    await win.click('#plugFolder');
+    await win.getByText(/Adds 1 skill\(s\): greet/).waitFor();
+    await win.getByRole('button', { name: 'Install', exact: true }).click();
+    const row = win.locator('.plug-row[data-id="hello-plugin"]');
+    await row.getByText('Version 1.2.0').waitFor();
+    await row.getByRole('button', { name: 'Remove: hello-plugin' }).click();
+    await win.locator('.modal').getByRole('button', { name: 'Remove', exact: true }).click();
+    await row.waitFor({ state: 'detached' });
+  } finally {
+    await win.keyboard.press('Escape');
+    await app.evaluate(({ dialog }) => { dialog.showOpenDialog = globalThis.realDialog; });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a service is connected, signed in to and disconnected with a button, and other servers stay as they are', async () => {
+  const as = await require('./fixtures/oauth-server').oauthServer();
+  await app.evaluate(({ shell }) => { globalThis.realOpen = shell.openExternal; shell.openExternal = async (url) => { fetch(url).catch(() => {}); }; });
+  try {
+    await win.evaluate((url) => { SERVICES.push({ id: 'svc-test', name: 'Test service', what: 'For this test', url, allowLocal: true }); return window.drops.setSettings({ mcpServers: { mine: { url: 'https://example.invalid/mcp', disabled: true } } }); }, `${as.base}/mcp`);
+    await win.evaluate(async () => { S.settings = await window.drops.getSettings(); });
+    await win.evaluate(() => window.PluginsUI.openPlugins());
+    const row = win.locator('.plug-row[data-id="svc-test"]');
+    await row.getByRole('button', { name: 'Connect: Test service' }).click();
+    const signIn = row.getByRole('button', { name: 'Sign in: Test service' });
+    await signIn.waitFor({ timeout: 20000 });
+    assert.ok((await row.textContent()).includes(as.base), 'the address is shown before the browser opens');
+    await signIn.click();
+    await win.waitForFunction(() => /Connected · 1 tool/.test(document.querySelector('.plug-row[data-id="svc-test"]')?.textContent || ''), null, { timeout: 20000 });
+    const saved = () => win.evaluate(async () => (await window.drops.getSettings()).mcpServers);
+    assert.deepEqual(Object.keys(await saved()), ['mine', 'svc-test']);
+    assert.equal((await saved())['svc-test'].trust, undefined, 'it asks before it is used');
+    await row.getByRole('button', { name: 'Asks first: Test service' }).click();
+    await win.getByRole('button', { name: 'Let it' }).click();
+    await row.getByRole('button', { name: 'Asks nothing: Test service' }).waitFor({ timeout: 20000 });
+    assert.equal((await saved())['svc-test'].trust, true);
+    await row.getByRole('button', { name: 'Disconnect: Test service' }).click();
+    await row.getByRole('button', { name: 'Connect: Test service' }).waitFor();
+    assert.deepEqual(Object.keys(await saved()), ['mine']);
+  } finally {
+    await win.evaluate(() => { SERVICES.splice(SERVICES.findIndex((x) => x.id === 'svc-test'), 1); });
+    await win.keyboard.press('Escape');
+    await win.waitForSelector('.plugins-page', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await win.evaluate(async () => { S.settings = await window.drops.setSettings({ mcpServers: {} }); });
     await app.evaluate(({ shell }) => { shell.openExternal = globalThis.realOpen; });
     await as.close();
   }
@@ -4479,4 +4585,69 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
   await win.keyboard.press('Escape');
   await win.evaluate(() => document.body.classList.remove('menu-open'));
   await resizeWindow(1440, 900);
+});
+
+test('Settings: list boxes show their arrow in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
+  await resizeWindow(1280, 720);
+  const theme = await win.evaluate(() => document.documentElement.dataset.theme);
+  await win.evaluate(() => Panels.openSettings());
+  for (const t of ['dark', 'light']) {
+    const bad = await win.evaluate((name) => {
+      document.documentElement.dataset.theme = name;
+      return [...document.querySelectorAll('.settings-page select.select')].filter((el) => !getComputedStyle(el).backgroundImage.includes('svg')).map((el) => el.id);
+    }, t);
+    assert.deepEqual(bad, [], `${t}: a list box looks like a text field without its arrow`);
+  }
+  await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+  const pages = await win.$$eval('.settings-page [data-nav]', (l) => l.map((b) => b.dataset.nav));
+  for (const page of pages) {
+    await win.click(`.settings-page [data-nav="${page}"]`);
+    const wide = await win.evaluate(() => { const s = document.querySelector('.set-scroll'); return s.scrollWidth - s.clientWidth; });
+    assert.ok(wide <= 1, `${page} does not scroll sideways (${wide}px)`);
+  }
+  for (const page of [pages.at(-1), pages[6], pages[4], pages[0]]) {
+    if (page === pages[6]) await resizeWindow(1280, 720); // the window gets narrow while the page is open
+    await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
+    await resizeWindow(800, 600);
+    await win.waitForTimeout(150);
+    const seen = await win.evaluate(() => { const r = document.querySelector('.settings-page [data-nav].on').getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; });
+    assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);
+  }
+  await resizeWindow(1280, 720);
+  assert.ok(await win.$eval('#setSearch', (e) => e.getBoundingClientRect().height) >= 28, 'the search field is not squeezed');
+  await win.click('.settings-page [data-nav="context"]');
+  await win.fill('#setInstr', 'Use pnpm.');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.overlay', { state: 'visible' });
+  assert.match(await win.textContent('.overlay'), /Discard unsaved settings/);
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.overlay', { state: 'detached' });
+  assert.equal(await win.inputValue('#setInstr'), 'Use pnpm.', 'the text is still there');
+  await win.fill('#setInstr', '');
+  await win.click('#closeSettingsTop');
+  await win.locator('.overlay button.primary, .overlay button.danger').first().click();
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('A rule DROPs keeps shows as one line in the chat, and its button opens the memory list', async () => {
+  const shown = await win.evaluate(async () => {
+    await newSession();
+    const v = currentView();
+    const event = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Always answer in Bangla' }); v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    event('turn-start', { turnIndex: 0, title: 'Memory' });
+    event('notice', { memory: 'Always answer in <b>Bangla</b>', message: 'Added to memory: Always answer in Bangla' });
+    const line = v.el.querySelector('.memory-note');
+    return { text: line?.innerText.replace(/\s+/g, ' ').trim(), tip: line?.title, high: line?.getBoundingClientRect().height, icon: !!line?.querySelector('svg') };
+  });
+  assert.equal(shown.text, 'Added to memory See memory');
+  assert.equal(shown.tip, 'Always answer in <b>Bangla</b>');
+  assert.ok(shown.icon && shown.high > 10 && shown.high < 40, JSON.stringify(shown));
+  if (process.env.MEMORY_SHOT) await win.screenshot({ path: process.env.MEMORY_SHOT });
+  await win.locator('.memory-note .link').last().click();
+  await win.locator('.lessons-body').waitFor();
+  await win.keyboard.press('Escape');
+  await win.locator('.lessons-body').waitFor({ state: 'detached' });
+  await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'done', aborted: false, quiet: false }));
 });

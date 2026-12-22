@@ -171,3 +171,13 @@ test('heal: Pull-on-Wake polling, No-Test fallback downgrade, 3-rollback circuit
   assert.ok(drills.accuracy >= 90, `expected >=90% accuracy, got ${drills.accuracy}%`);
   assert.equal(drills.meetsH2Gate, true);
 });
+
+test('predict: its own counters do not show up as new files in the git status of the project', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'predict-git-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...a) => require('node:child_process').execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  git('init', '-q');
+  require('../src/main/predict').recordOutcome(dir, { sessionId: 's', predictionId: 'p', patternId: 'api_to_types', outcome: 'dismissed' });
+  assert.ok(fs.existsSync(path.join(dir, '.drops', 'predict-profile.json')));
+  assert.equal(git('status', '--short', '-uall'), '');
+});

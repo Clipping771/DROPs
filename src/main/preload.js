@@ -119,6 +119,8 @@ contextBridge.exposeInMainWorld('drops', {
   chromeRevokeSite: invoke('chrome:revokeSite'),
   chromeAction: invoke('chrome:action'),
   pluginsList: invoke('plugins:list'),
+  pluginsPick: invoke('plugins:pick'),
+  pluginsInspectUpdate: invoke('plugins:inspectUpdate'),
   pluginsInspect: invoke('plugins:inspect'),
   pluginsInstall: invoke('plugins:install'),
   pluginsUpdate: invoke('plugins:update'),

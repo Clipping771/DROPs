@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, crashReporter, Tray, Menu, Notification, screen, nativeImage, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, crashReporter, Tray, Menu, Notification, screen, nativeImage, protocol, powerSaveBlocker, powerMonitor } = require('electron');
 const visual = require('./visual');
 visual.registerScheme(protocol);
 const path = require('path');
@@ -144,6 +144,7 @@ const deps = {
     if (type === 'status' && typeof payload.busy === 'boolean') {
       try { require('./dream').markAgentBusy(sessionId, payload.busy); }
       catch (error) { console.error('Could not save Dream activity status:', error.message); }
+      setTimeout(() => stayAwake.check(), 500).unref?.();
     }
     const field = type === 'input-delta' ? 'partial' : 'text';
     if (streamDeltaTypes.has(type) && typeof payload[field] === 'string') {
@@ -183,6 +184,23 @@ const deps = {
     save: (input) => saveSchedule(input),
     remove: (id) => deleteSchedule(id),
   },
+  // The agent's `other_chats` and `user_terminal` tools; both only see the project of the asking chat.
+  chats: {
+    search: (query) => store.searchSessions(query),
+    load: (id) => (/^[\w-]{1,80}$/.test(id) ? agents.get(id)?.data || store.loadSession(id) : null),
+    start: async ({ parentId, projectDir, title, prompt, opts }) => {
+      const data = store.newSession(projectDir, opts);
+      data.title = title; data.parentChat = parentId;
+      store.saveSession(data);
+      registerAgent(data.id, new AgentSession(data, deps));
+      const { task } = await tasks().submitTask({ session_id: data.id, workspace_id: projectDir, prompt, images: [], opts }, { action: 'queue' });
+      const ended = Promise.resolve(tasks().activeTasks.get(task.task_id)?.promise)
+        .then(() => ({ status: tasks().getTask(task.task_id)?.status || 'ended', error: tasks().getTask(task.task_id)?.error_info || '', data: agents.get(data.id)?.data || store.loadSession(data.id) }));
+      return { id: data.id, ended };
+    },
+  },
+  userTerminals: (projectDir) => [...termSessions.values()].filter((e) => e.mgr.cwd && !path.relative(projectDir, e.mgr.cwd).startsWith('..') && !path.isAbsolute(path.relative(projectDir, e.mgr.cwd)))
+    .map((e) => ({ title: e.title, running: e.mgr.status().running, text: e.mgr.getOutput({ plain: true, maxChars: 60_000 }) })),
 };
 
 // ---------- scheduled tasks ----------
@@ -213,23 +231,39 @@ function deleteSchedule(id) {
     return true;
   });
 }
-/** Starts one scheduled task in a new session of its project. */
+/** Starts one scheduled task: in its own chat when it has one that still exists, else in a new session of its project. */
 async function runSchedule(raw) {
   if (clearingHistory) throw new Error('Local history is being cleared.');
   const s = schedule.normalize(raw, raw, { allowDue: true });
   if (!s.projectDir || !fs.existsSync(s.projectDir)) throw new Error('The project folder no longer exists.');
+  const st = store.getSettings();
+  const opts = { model: s.model || st.defaultModel || 'auto', effort: s.effort || st.effort || 'high', mode: s.mode || 'ask' };
+  const own = s.sessionId ? getAgent(s.sessionId) : null;
+  if (own && path.resolve(own.data.projectDir || '') === s.projectDir) {
+    // The round before is still at work or waiting in the queue: one more of the same would only pile up.
+    if (tasks().queuedFor(s.sessionId).some((x) => x.scheduleId === s.id) || tasks().getActiveTaskForSession(s.sessionId)?.opts?.scheduleId === s.id) return;
+    await tasks().submitTask({ session_id: s.sessionId, workspace_id: s.projectDir, prompt: s.prompt, images: [], opts: { ...opts, scheduleId: s.id } }, { action: 'queue' });
+    deps.send(s.sessionId, 'notice', { message: `Scheduled task "${s.name}": ${s.prompt.slice(0, 200)}` });
+    if (win && !win.isDestroyed()) win.webContents.send('schedule:ran', { id: s.id, sessionId: s.sessionId, name: s.name });
+    return;
+  }
   const data = store.newSession(s.projectDir, {});
   data.title = `Scheduled: ${s.name}`; data.scheduleId = s.id;
   store.saveSession(data);
   registerAgent(data.id, new AgentSession(data, deps));
   if (win && !win.isDestroyed()) win.webContents.send('schedule:ran', { id: s.id, sessionId: data.id, name: s.name });
-  const st = store.getSettings();
   await tasks().submitTask({
-    session_id: data.id, workspace_id: s.projectDir, prompt: s.prompt, images: [],
-    opts: { model: s.model || st.defaultModel || 'auto', effort: s.effort || st.effort || 'high', mode: s.mode || 'ask' },
+    session_id: data.id, workspace_id: s.projectDir, prompt: s.prompt, images: [], opts,
   }, { action: 'queue' });
 }
 const scheduler = new schedule.Scheduler({ list: () => store.getSettings().schedules || [], save: writeSchedules, run: runSchedule });
+
+const longWork = require('./long-work');
+const stayAwake = new longWork.StayAwake({
+  blocker: powerSaveBlocker,
+  enabled: () => store.getSettings().keepAwake !== false && !powerMonitor.isOnBatteryPower(),
+  working: () => [...agents.values()].some(longWork.isWorking),
+});
 
 // The window only needs to know which files a turn changed, not their saved contents.
 const forRenderer = (data, extra = {}) => ({ ...data, ...extra, turns: (data.turns || []).map(({ files, after, ...t }) => ({ ...t, files: Object.fromEntries(Object.keys(files || {}).map((k) => [k, true])) })) });
@@ -259,7 +293,7 @@ function registerAgent(id, agent) {
   return agent;
 }
 function canEvictAgent(id, agent) {
-  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
+  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent._childChats?.size || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
   // isSessionRunning can load the agent and re-enter eviction.
   return !tasks().getActiveTaskForSession(id) && !(tasks().queues.get(id) || []).length;
 }
@@ -640,6 +674,7 @@ function gracefulShutdown() {
   try { if (dreamTimer) { clearInterval(dreamTimer); dreamTimer = null; } } catch { /* ignore */ }
   try { stopBitWatch(); } catch { /* ignore */ }
   try { scheduler.stop?.(); } catch { /* ignore */ }
+  try { stayAwake.stop(); } catch { /* ignore */ }
   try { stopAllTerminals(); } catch { /* ignore */ }
   taskManager?.flush();
   const tasks = [
@@ -1002,7 +1037,8 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
-require('./ipc-features').registerFeatureIpc({ handle, store, getCurrentProject: () => currentProject });
+require('./ipc-features').registerFeatureIpc({ handle, store, getCurrentProject: () => currentProject,
+  pickFolder: async (title) => (await dialog.showOpenDialog(win, { properties: ['openDirectory'], title })).filePaths[0] || null });
 handle('mcp:status', () => {
   const servers = store.getSettings().mcpServers || {};
   return [...mcp.status(), ...(areSettingsServersTrusted(servers) ? [] : pendingSettingsMcp(servers))];
@@ -1987,7 +2023,7 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => { app.quit(); });
 app.whenReady().then(() => syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers at start')));
-app.whenReady().then(() => setTimeout(() => scheduler.start(), 5000));
+app.whenReady().then(() => setTimeout(() => { scheduler.start(); stayAwake.start(); }, 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
 // Night-Shift Dream Mode: when a project is open and no agent is busy, consolidate lessons/contracts every 6h.

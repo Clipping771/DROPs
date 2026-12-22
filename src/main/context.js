@@ -8,6 +8,24 @@ const { IGNORE } = require('./tools');
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => fs.existsSync(p);
 
+/** The branch of the repository around a folder, read from .git/HEAD: this runs on every model step, a git process each time does not. */
+function gitBranch(root) {
+  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    let git = path.join(dir, '.git');
+    if (exists(git)) {
+      const link = /^gitdir:\s*(.+?)\s*$/m.exec(read(git) || ''); // a worktree or submodule: a file that names the folder
+      if (link) git = path.resolve(dir, link[1]);
+      const head = (read(path.join(git, 'HEAD')) || '').trim();
+      const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
+      if (branch && branch !== '.invalid') return branch;
+      if (/^[0-9a-f]{40,64}$/.test(head)) return 'HEAD';
+      // Another storage format, or a damaged folder: git itself decides.
+      return execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: require('./shell').scrubEnv() }).trim();
+    }
+    if (path.dirname(dir) === dir) throw new Error('not a git repository');
+  }
+}
+
 // ---------- project profile ----------
 function projectProfile(root) {
   const lines = [];
@@ -40,7 +58,7 @@ function projectProfile(root) {
   if (exists(path.join(root, 'Dockerfile'))) lines.push('- Has a Dockerfile');
   let git = '';
   try {
-    git = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: require('./shell').scrubEnv() }).trim();
+    git = gitBranch(root);
     lines.push(`- Git repository, branch \`${git}\``);
   } catch { lines.push('- Not a git repository (DROPs checkpoints still protect your files)'); }
   return { text: lines.join('\n'), verify: [...new Set(verify)], branch: git };
@@ -278,4 +296,4 @@ function trimToolResults(messages, tokens) {
   return Math.round(saved / 4);
 }
 
-module.exports = { trimToolResults, projectProfile, repoMap, transcriptText, SUMMARY_SYSTEM };
+module.exports = { trimToolResults, projectProfile, gitBranch, repoMap, transcriptText, SUMMARY_SYSTEM };

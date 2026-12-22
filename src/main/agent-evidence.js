@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
+const { settledBy } = require('./check-verdict');
 const { followUpRequestKey } = require('./follow-up-title');
 
 /**
@@ -219,22 +220,28 @@ function normalizeVerifyCommand(command) {
 }
 
 /** Tracks checks by scope and command, and preserves an observed failure until it is rechecked. */
-function recordVerification(data, run, { command, scope = '.', passed, output = '', toolId = undefined }) {
+function recordVerification(data, run, { command, scope = '.', passed, output = '', toolId = undefined, parts = undefined, empty = false }) {
   const display = scope === '.' ? command.trim() : `${scope}: ${command.trim()}`;
   const normalized = normalizeVerifyCommand(command);
   const key = JSON.stringify([scope, normalized]);
   const checks = data.verificationChecks ||= [];
   const previous = checks.find((check) => check.key === key);
-  const detail = String(output).split(/\r?\n/).find((line) => /Error|FAIL|not ok/i.test(line))
+  const detail = (empty && 'the test command found no tests at all: add a test for this change, or run the changed code in another check')
+    || String(output).split(/\r?\n/).find((line) => /Error|FAIL|not ok/i.test(line) && !/\bfail(?:ed|ures?)?:?\s+0\b|\b0 fail/i.test(line))
     || String(output).trim().split(/\r?\n/).at(-1) || 'verification failed';
   const tests = passed ? require('./turn-result').passedTests(output) : 0;
   const isShellSyntaxNoise = !passed && /not a valid statement separator|ParserError/i.test(String(output));
   const failure = (passed || isShellSyntaxNoise) ? null : detail.trim().slice(0, 240);
   const recovered = passed && previous?.failure ? previous.failure : previous?.recovered;
   const recoveredToolId = passed && previous?.failure ? previous.toolId : previous?.recoveredToolId;
+  // The same check passed on another line ("npm run test; git status" failed, "npm run test" passed): it is settled.
+  // A test command without any test proved nothing, and any later check that passes does.
+  const settled = passed ? checks.filter((check) => check.key !== key && check.failure && (check.scope || '.') === scope
+    && (check.empty || settledBy(check.parts, parts) || scriptGone(data.projectDir, check))) : [];
   const next = isShellSyntaxNoise
     ? checks
-    : [...checks.filter((check) => check.key !== key), { key, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(), ...(tests ? { tests } : {}) }];
+    : [...checks.filter((check) => check.key !== key && !settled.includes(check)), { key, scope, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(),
+      ...(tests ? { tests } : {}), ...(parts?.length ? { parts } : {}), ...(!passed && empty ? { empty: true } : {}) }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
   // Only a failure seen in this task fails this task. An older one stays listed as an unresolved issue, but
@@ -250,6 +257,23 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   run.verifiedAfterEdit = true;
   run.lastVerify = hasFailingCheck ? 'fail' : 'pass';
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
+}
+
+/** A failed check of the agent's own script that it has deleted since ("node verify.js" before the fix) can never pass again. */
+function scriptGone(root, check) {
+  const script = check.parts?.length === 1 && /^(?:node|python3?|py|bash|sh|ruby|php|deno run|bun|tsx)\s+(?:-\S+\s+)*["']?([\w./\\-]+\.\w{1,4})["']?(?:\s|$)/.exec(check.parts[0])?.[1];
+  return !!root && !!script && !require('fs').existsSync(require('path').resolve(root, script));
+}
+
+/** After scratch scripts were deleted: their old failures are settled when another check has passed since. */
+function settleDeletedScripts(data, run) {
+  const checks = data.verificationChecks || [];
+  const lastPass = Math.max(0, ...checks.filter((c) => !c.failure).map((c) => c.checkedAt || 0));
+  const settled = checks.filter((c) => c.failure && (c.checkedAt || 0) <= lastPass && scriptGone(data.projectDir, c));
+  if (!settled.length) return;
+  data.verificationChecks = checks.filter((c) => !settled.includes(c));
+  data.unresolvedIssues = (data.unresolvedIssues || []).filter((issue) => !settled.some((c) => issue === `${c.display}: ${c.failure}`));
+  if (run.lastVerify === 'fail' && !data.verificationChecks.some((c) => c.failure && (c.checkedAt || 0) >= (run.startedAt || 0))) run.lastVerify = 'pass';
 }
 
 /**
@@ -276,11 +300,14 @@ function pruneStaleChecks(data, root) {
 }
 
 const COMMAND_FILE = /[\w./\\-]+\.[a-z][a-z0-9]{0,4}\b/gi;
+const TEST_RUN = /\s--test\b|\b(?:npm|pnpm|yarn|bun) (?:run )?(?:test|t)\b|\b(?:pytest|vitest|jest|mocha|rspec|phpunit)\b|\b(?:go|cargo|dotnet) test\b/i;
 const TEST_FILE = /(?:^|\/)(?:tests?|spec|__tests__)\/|[._-](?:test|spec)\.[a-z]+$|(?:^|\/)test_[^/]*$/i;
 
 /**
  * Drops a failed check that only ran a throwaway file this task made and has deleted: nothing can pass it again,
  * so asking for a recheck cannot end. Another check must have passed after it, and a deleted test file still counts.
+ * The same for the project's program run on such a file ("node cli.js demo.txt", often to see it fail on purpose):
+ * then real tests must have passed after it, and every other part of the line must be no test, or have passed itself.
  */
 function dropScratchFailures(data, run, root) {
   const made = run.scratchFiles;
@@ -292,8 +319,17 @@ function dropScratchFailures(data, run, root) {
     const key = file.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
     return made.has(key) && !TEST_FILE.test(key) && !fs.existsSync(path.resolve(root, file));
   };
+  const filesOf = (text) => String(text).match(COMMAND_FILE) || [];
+  const ranOnScratch = (check) => {
+    const parts = check.parts?.length ? check.parts : [check.display];
+    const later = checks.filter((other) => !other.failure && (other.checkedAt || 0) >= (check.checkedAt || 0));
+    return parts.some((part) => filesOf(part).some(isGoneScratch))
+      && later.some((other) => (other.tests || 0) > 0 && !filesOf(other.display).some(isGoneScratch))
+      && parts.every((part) => !TEST_RUN.test(part) || later.some((other) => other.parts?.includes(part)));
+  };
   const dropped = checks.filter((check) => {
     if (!check.failure) return false;
+    if (ranOnScratch(check)) return true;
     const files = String(check.display).match(COMMAND_FILE) || [];
     return files.length > 0 && files.every(isGoneScratch)
       && checks.some((other) => !other.failure && (other.checkedAt || 0) >= (check.checkedAt || 0)
@@ -378,7 +414,9 @@ function repairTaskIds(todos) {
     if (old) renamed.set(old, id);
     t.id = id;
   });
-  for (const t of todos) if (t.dependsOn) t.dependsOn = t.dependsOn.map((id) => renamed.get(String(id).trim()) || id);
+  // "dependsOn: 1" in a plan whose steps carry no number means the first step.
+  const byNumber = (id) => (/^\d+$/.test(String(id).trim()) && !taken.has(String(id).trim()) ? todos[Number(id) - 1]?.id : undefined);
+  for (const t of todos) if (t.dependsOn) t.dependsOn = t.dependsOn.map((id) => renamed.get(String(id).trim()) || byNumber(id) || id);
 }
 
 /** Validate a dependency-aware plan while retaining compatibility with plain todo lists. */
@@ -504,7 +542,7 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { pruneStaleChecks,
+module.exports = { pruneStaleChecks, settleDeletedScripts,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,

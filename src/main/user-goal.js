@@ -39,4 +39,18 @@ function goalText(data, max = 1500) {
   return `${first.slice(0, Math.max(0, max - added.length - joiner.length - 1))}${joiner}${added})`;
 }
 
-module.exports = { noteLater, laterMessages, laterSection, goalText };
+/** The request as it is kept for helpers: the whole of it, or both ends of a very long one. */
+function fullRequest(text) {
+  const said = require('./shell').redact(String(text || '').trim()).text;
+  return said.length > 6000 ? `${said.slice(0, 4500)}\n[…]\n${said.slice(-1500)}` : said;
+}
+
+/** What a helper reads beside its own brief: the brief is a summary, and an exact output, name or limit is easily lost in it. */
+function requestForHelper(data) {
+  const request = data?.lastUserGoal?.full || data?.lastUserGoal?.text || '';
+  const later = laterSection(data, 3000);
+  if (!request && !later) return '';
+  return `# The user's request, word for word\nYour task is one part of it. Every name, format, message and limit written here is exact.\n${[request, later].filter(Boolean).join('\n\n')}`;
+}
+
+module.exports = { noteLater, laterMessages, laterSection, goalText, fullRequest, requestForHelper };

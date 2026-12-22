@@ -46,3 +46,17 @@ test('recordVerification ignores PowerShell && syntax noise and clears matching 
   assert.ok(msg.includes('Recheck passed'));
   assert.equal(data.unresolvedIssues.length, 0);
 });
+
+test('a file made with ">" is UTF-8: it can be run and read, also after ">>" and with letters outside English', { skip: process.platform !== 'win32' }, async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const shell = require('../src/main/shell');
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-redirect-'));
+  try {
+    fs.writeFileSync(path.join(cwd, 'a.js'), "// Zürich বাংলা\nmodule.exports = 'ü';\n");
+    fs.writeFileSync(path.join(cwd, 'log.txt'), 'first\n');
+    const r = await shell.run('node -e "process.stdout.write(require(\'fs\').readFileSync(\'a.js\',\'utf8\'))" > b.js; echo second >> log.txt; node -p "require(\'./b.js\') === require(\'./a.js\')"', { cwd, timeoutMs: 60000 });
+    assert.match(r.output, /true/);
+    assert.match(fs.readFileSync(path.join(cwd, 'b.js'), 'utf8'), /Zürich বাংলা/);
+    assert.match(fs.readFileSync(path.join(cwd, 'log.txt'), 'utf8'), /^first\r?\nsecond\r?\n$/);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});

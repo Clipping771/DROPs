@@ -18,6 +18,7 @@ const guards = require('./guards');
 const shell = require('./shell');
 const lessons = require('./lessons');
 const { noteLater } = require('./user-goal');
+const longWork = require('./long-work');
 const contracts = require('./contracts');
 const git = require('./git');
 const preview = require('./preview');
@@ -46,7 +47,7 @@ const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app clo
 const FULL_AUTO_SKIP = 'Full auto skipped this action because it requires explicit authorization.';
 
 
-const { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
+const { VISUAL_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
 
 
 
@@ -124,6 +125,7 @@ class AgentSession {
     this.disposed = false;
     liveSessions.add(this);
     this.procs = new tools.ProcessManager(data.projectDir, (ev) => this.emit('proc', ev));
+    this.procs.onWake = (p) => longWork.onProcessEnd(this, p);
     // A question about the time that an earlier version put in the plan is no work, and would never end.
     if (Array.isArray(data.todos)) data.todos = data.todos.filter((task) => !(String(task.id || '').startsWith('follow-up-') && task.status !== 'completed' && isTimeQuestion(task.content || '')));
     for (const task of data.todos || []) {
@@ -362,7 +364,7 @@ class AgentSession {
 
   /** Every built-in tool definition, before mode, model and settings filters. */
   builtinToolDefs() {
-    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, VISUAL_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
+    return [...tools.definitions(), TASK_DEF, ASK_USER_DEF, VISUAL_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, FIND_BREAK_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, this.skillSearchOn() ? SKILL_WEB_DEF : SKILL_DEF, SCHEDULE_DEF, WEB_SEARCH_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, ...(this.data.requirements?.length ? [CHECK_REQUIREMENT_DEF] : [])];
   }
 
   /** Opt-in built-in tools that `search_tools` may load. Tools gated by a setting (computer, swarm, app, ...) are not. */
@@ -520,13 +522,14 @@ class AgentSession {
       }));
     }
     for (const item of items) {
+      if (item.own) continue;
       const title = resolveSessionTitle(this.data, item.text);
       if (title === this.data.title) continue;
       this.data.title = title;
       this.save(true);
       this.emit('session-title', { title });
     }
-    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: `[User steering] ${it.text}` },
+    const blocks = items.flatMap((it) => [...(it.images || []), { type: 'text', text: it.own ? it.text : `[User steering] ${it.text}` },
       ...(it.followUpId ? [{ type: 'text', text: `[DROPs] Task ID for the preceding follow-up: ${it.followUpId}.` }] : []),
       ...(it.amend ? [{ type: 'text', text: '[DROPs] The preceding steering amends the current deliverable. Update the relevant existing plan item or its remaining steps and preserve compatible requirements. Replace any superseded instructions.' }] : []),
       ...(it.unsure ? [{ type: 'text', text: UNSURE_NOTE }] : [])]);
@@ -639,6 +642,7 @@ class AgentSession {
   async send(text, opts, images = [], extra = {}) {
     if (this.busy) throw new Error('Agent is busy');
     this.busy = true;
+    if (!longWork.isWakeNote(text)) { this._wakes = 0; this._chatsStarted = 0; }
     this._finishedTurn = false;
     this.abort = extra.signal ? { signal: extra.signal, abort: () => extra.abortController?.abort() } : new AbortController();
     const signal = extra.signal || this.abort.signal;
@@ -709,7 +713,7 @@ class AgentSession {
     if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
     plan.markdown = mdSections.join('\n\n') + '\n';
     try {
-      const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
+      const planDir = path.join(brand.appDataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
       fs.mkdirSync(planDir, { recursive: true });
       const planPath = path.join(planDir, 'implementation_plan.md');
       fs.writeFileSync(planPath, plan.markdown, 'utf8');
@@ -972,6 +976,7 @@ class AgentSession {
     }
     // Steering that never got delivered: after a Stop it goes back to the user's input box; otherwise
     // it becomes the next message.
+    if (stoppedByUser) this.steerQueue = this.steerQueue.filter((i) => !i.own);
     if (this.steerQueue.length && stoppedByUser) {
       const items = this.steerQueue.splice(0);
       this.emit('steer-returned', { text: items.map((i) => i.text).join('\n\n'), taskIds: items.map((i) => i.taskId) });
@@ -1250,6 +1255,14 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
+    const late = require('./harness-discipline').planLateNote(run, uses);
+    const written = late ? results.find((r, i) => uses[i].name === 'write_file' && r && !r.is_error && typeof r.content === 'string') : null;
+    if (written) written.content += late;
+    // A plan update on its own costs a whole model step: say so where the model reads it next.
+    if (uses.length === 1 && uses[0].name === 'todo_write' && !results[0]?.is_error && typeof results[0]?.content === 'string'
+      && uses[0].input?.todos?.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
+      results[0].content += ' That was a whole step for the plan alone: from now on put todo_write in the same message as the next edit, command or read.';
+    }
     return results;
   }
 
@@ -1360,7 +1373,7 @@ class AgentSession {
       const res = await browser.act(this.appKey(), input, { signal: ctx.signal });
       if (action !== 'close') await this.emitFrame(this.appKey(), `app: ${action}`);
       if (res.issue) run.uiIssue = res.issue;
-      else if (['click', 'press'].includes(action)) run.uiIssue = null;
+      else if (!res.still && ['click', 'double_click', 'press'].includes(action)) run.uiIssue = null;
       if (action !== 'close') run.uiDirty = false;
       return done(res.text, true, res.images || null);
     } catch (e) {
@@ -1497,13 +1510,13 @@ class AgentSession {
     let s;
     try {
       // Check it first (a bad time is reported before asking the user).
-      s = require('./schedule').normalize({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      s = require('./schedule').normalize({ ...u.input, id: undefined, sessionId: u.input.chat === 'this' ? this.data.id : undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
     } catch (e) { return done(e.message, false); }
     const when = require('./schedule').describe(s);
-    const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} in this project (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
+    const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} ${s.sessionId ? 'in this chat' : 'in this project'} (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
     if (r.decision === 'deny') return done(`The user did not schedule it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
     try {
-      const saved = api.save({ ...u.input, id: undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
+      const saved = api.save({ ...u.input, id: undefined, sessionId: u.input.chat === 'this' ? this.data.id : undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
       return done(`Scheduled "${saved.name}" (${saved.when}), id ${saved.id}. Next run: ${new Date(saved.nextRun).toLocaleString()}. The user can see and change it in the Tasks panel.`, true);
     } catch (e) { return done(e.message, false); }
   }
@@ -1993,7 +2006,7 @@ class AgentSession {
     ]);
     const system = `${this.systemPrompt(opts.model, prompt, planContext)}\n\n# You are an edit sub-agent\nA lead agent gave you the latest brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Any earlier DROPs plan records describe accepted work. Do exactly the latest part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
     const taskContext = planContext ? prefetchMentionedFiles(this.data.projectDir, prompt) : '';
-    const messages = [...(planContext?.history || []), { role: 'user', content: [{ type: 'text', text: [prompt, taskContext].filter(Boolean).join('\n\n') }] }];
+    const messages = [...(planContext?.history || []), { role: 'user', content: [{ type: 'text', text: [require('./user-goal').requestForHelper(this.data), prompt, taskContext].filter(Boolean).join('\n\n') }] }];
     const allowedFiles = Array.isArray(u.input.allowedFiles) && u.input.allowedFiles.length
       ? new Set(u.input.allowedFiles.map((p) => {
         const abs = path.resolve(this.data.projectDir, String(p));
@@ -2457,6 +2470,7 @@ class AgentSession {
     clearTimeout(this._previewTimer);
     this._previewTimer = null;
     this._previewSeq++;
+    longWork.forgetWakes(this);
     this.abort?.abort();
     this.drainPending('Cancelled by user.');
   }

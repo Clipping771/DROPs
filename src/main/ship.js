@@ -175,9 +175,8 @@ async function inspectPrAndCi(root, { execGh = undefined } = {}) {
 
   const checksRes = await runner(['pr', 'checks', '--json', 'name,state,bucket,link']);
   let checks = [];
-  if (checksRes.ok) {
-    try { checks = JSON.parse(checksRes.stdout) || []; } catch { checks = []; }
-  }
+  // `gh pr checks` may end with an error code just because a check failed or still runs: read what it printed.
+  try { checks = JSON.parse(checksRes.stdout) || []; } catch { checks = []; }
   const failingChecks = [];
   const pendingChecks = [];
   const passedChecks = [];
@@ -325,16 +324,16 @@ async function inspectPrWatchState(root, prNumber, opts = {}) {
   const runner = opts.execGh || ((args) => runCmd('gh', args, root));
   const prArg = prNumber ? [String(prNumber)] : [];
   const prView = await runner(['pr', 'view', ...prArg, '--json', 'number,url,state,mergeStateStatus,reviewDecision,comments,reviews']);
-  if (!prView.ok) return { hasPr: false, pr: null, failingChecks: [], pendingChecks: [], passedChecks: [], hasConflict: false, comments: [] };
+  // No answer (offline, not signed in) is not the same as no pull request: a watcher must not give up on it.
+  if (!prView.ok) return { hasPr: false, unknown: !/no pull requests? found|could not resolve to a pullrequest/i.test(String(prView.stderr || '')), pr: null, failingChecks: [], pendingChecks: [], passedChecks: [], hasConflict: false, comments: [] };
   let pr = null;
   try { pr = JSON.parse(prView.stdout); } catch { pr = null; }
   if (!pr) return { hasPr: false, pr: null, failingChecks: [], pendingChecks: [], passedChecks: [], hasConflict: false, comments: [] };
 
   const checksRes = await runner(['pr', 'checks', ...prArg, '--json', 'name,state,bucket,link']);
   let checks = [];
-  if (checksRes.ok) {
-    try { checks = JSON.parse(checksRes.stdout) || []; } catch { checks = []; }
-  }
+  // `gh pr checks` may end with an error code just because a check failed or still runs: read what it printed.
+  try { checks = JSON.parse(checksRes.stdout) || []; } catch { checks = []; }
   const failingChecks = [], pendingChecks = [], passedChecks = [];
   for (const c of checks) {
     const bucket = String(c.bucket || c.state || '').toLowerCase();
@@ -344,12 +343,14 @@ async function inspectPrWatchState(root, prNumber, opts = {}) {
   }
 
   const comments = [];
+  // Anyone can write on a public pull request. Only people of the project may give the agent work.
+  const outsider = (x) => !!x?.authorAssociation && !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(x.authorAssociation);
   const authorOf = (x) => (typeof x?.author === 'string' ? x.author : (x?.author?.login || ''));
   for (const c of pr.comments || []) {
-    if (c?.body) comments.push({ id: c.id || `c:${comments.length}`, author: authorOf(c), body: c.body });
+    if (c?.body && !outsider(c)) comments.push({ id: c.id || `c:${comments.length}`, author: authorOf(c), body: c.body });
   }
   for (const r of pr.reviews || []) {
-    if (r?.body && /CHANGES_REQUESTED|COMMENTED/i.test(String(r.state || ''))) {
+    if (r?.body && !outsider(r) && /CHANGES_REQUESTED|COMMENTED/i.test(String(r.state || ''))) {
       comments.push({ id: r.id || `r:${comments.length}`, author: authorOf(r), body: r.body });
     }
   }

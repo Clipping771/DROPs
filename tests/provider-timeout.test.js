@@ -269,6 +269,26 @@ test('a server that never answered gets one more try; a silent thinker, a second
   assert.deepEqual(await run({ noReply: true }, { hasFallback: true }), ['failed', 1]);
 });
 
+test('a server behind an offline tunnel is waited for, and is not called a missing model', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { callWithRetry, failureKind } = require('../src/main/providers');
+  const { friendly } = require('../src/main/oai');
+  const offline = () => Object.assign(new Error('404 status code (no body)'), { status: 404, headers: new Headers({ 'ngrok-error-code': 'ERR_NGROK_3200' }) });
+  const run = async (error, failures, more = {}) => {
+    let calls = 0;
+    const result = callWithRetry({ model: 'cp_own:m', ...more, _callOne: async () => { if (++calls > failures) return { content: [], usage: {} }; throw error(); } }).then(() => 'ok', () => 'failed');
+    for (let i = 0; i < 150; i++) { await new Promise((r) => setImmediate(r)); t.mock.timers.tick(1000); }
+    return [await result, calls];
+  };
+  assert.deepEqual(await run(offline, 3), ['ok', 4], 'back after less than a minute');
+  assert.deepEqual(await run(offline, 99), ['failed', 6], 'but not forever');
+  assert.deepEqual((await run(offline, 99, { hasFallback: true }))[0], 'failed');
+  assert.deepEqual(await run(() => Object.assign(new Error('404 model not found'), { status: 404 }), 1), ['failed', 1], 'a missing model is not waited for');
+  assert.equal(failureKind(offline()), 'gateway-or-tunnel');
+  assert.match(friendly(offline(), 'cp_own:m', {}).message, /tunnel is offline/);
+  assert.match(friendly(Object.assign(new Error('x'), { status: 404 }), 'cp_own:m', {}).message, /was not found/);
+});
+
 test('custom provider without cp_ prefix routes to oai (not anthropic) and generate_image honors baseURL', async () => {
   const http = require('node:http');
   const providers = require('../src/main/providers');
@@ -338,4 +358,17 @@ test('a slow own server is waited for; another endpoint that never answers is no
   t.mock.timers.tick(100_000);
   assert.equal((await own).content[0].text, 'Done.');
   await other;
+});
+
+test('a server on this computer may be silent while it writes a whole file, a slow one longer; a cloud provider may not', () => {
+  const stall = (baseURL, model, provider, history = undefined) => timeoutPolicy({ provider, model, baseURL, history, system: '', messages: [] }).streamStallMs;
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine'), 300_000);
+  assert.equal(stall('', 'ollama:small', 'ollama'), 300_000);
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 25 }), 480_000);
+  assert.equal(stall('http://127.0.0.1:1234/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 2 }), 600_000, 'never without an end');
+  assert.equal(stall('https://a.ngrok.app/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 40 }), 300_000);
+  assert.equal(stall('https://a.ngrok.app/v1', 'cp_mine:small', 'cp_mine', { generationTokensPerSecond: 200 }), 120_000);
+  assert.equal(stall('https://api.groq.com/openai/v1', 'groq:x', 'groq'), 45_000);
+  const own = timeoutPolicy({ provider: 'ollama', model: 'ollama:small', settings: { providerTimeouts: { providers: { ollama: { streamStallMs: 20_000 } } } }, messages: [] });
+  assert.equal(own.streamStallMs, 20_000, "the user's own limit is kept");
 });

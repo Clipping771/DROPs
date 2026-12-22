@@ -1,0 +1,139 @@
+// @ts-check
+// What a check command really proved. One shell line often holds several commands ("npm run test; echo $LASTEXITCODE;
+// git status"), and its exit code belongs to the last one only: failing tests can end with 0, passing tests with 1.
+// So the test runner's own summary decides where there is one, and a failure is settled by a later pass of the same
+// check, whatever stood around it on the line.
+
+const plain = (text) => String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
+
+/** Passed and failed tests as the common runners report them (all summaries of the output added up), or null. */
+function testCounts(output) {
+  const text = plain(output);
+  let pass = 0, fail = 0, seen = false;
+  const add = (p, f) => { seen = true; pass += Number(p || 0); fail += Number(f || 0); };
+  for (const m of text.matchAll(/^[#ℹ]\s*(pass|fail)\s+(\d+)\s*$/gm)) add(m[1] === 'pass' ? m[2] : 0, m[1] === 'fail' ? m[2] : 0); // node --test
+  for (const m of text.matchAll(/^\s*Tests:?\s+((?:\d+ \w+(?:\s*[,|]\s*)?)+)/gm)) add(m[1].match(/(\d+) passed/)?.[1], m[1].match(/(\d+) failed/)?.[1]); // jest, vitest
+  if (!seen) for (const m of text.matchAll(/^=+ (.*\b\d+ (?:passed|failed)\b.*) in [\d.]+/gm)) add(m[1].match(/(\d+) passed/)?.[1], m[1].match(/(\d+) failed/)?.[1]); // pytest
+  if (!seen) { const p = text.match(/^\s*(\d+) passing\b/m), f = text.match(/^\s*(\d+) failing\b/m); if (p || f) add(p?.[1], f?.[1]); } // mocha
+  return seen ? { pass, fail } : null;
+}
+
+const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|-m\s+(?:pytest|unittest)\b/i;
+const NAMED_TEST = /[\w./\\*-]*(?:test|spec)[\w./\\*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/gi;
+
+// Commands that only look at something or tidy up: when one of these fails behind the tests, the tests still passed.
+// Anything else (a script, a deploy, "exit 1") may mean the failure, so it counts.
+const LOOKS_ONLY = /^(?:git\s+(?:status|diff|log|show|ls-files|ls-tree|rev-parse|branch)|echo|write-(?:host|output)|findstr|grep|rg|select-string|ls|dir|cat|type|head|tail|get-(?:content|childitem|item|filehash|location)|test-path|rm|del|remove-item)\b/i;
+
+/** The commands of one shell line without quotes being split: [{ text, chained }], chained when "&&" follows. */
+function commandParts(command) {
+  const out = []; let quote = '', text = '';
+  const end = (chained) => { if (text.trim()) out.push({ text: text.trim(), chained }); text = ''; };
+  const s = String(command || '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; text += c; continue; }
+    if (c === '"' || c === "'") { quote = c; text += c; continue; }
+    if (c === ';' || c === '\n') { end(false); continue; }
+    if ((c === '&' || c === '|') && s[i + 1] === c) { end(c === '&'); i++; continue; }
+    text += c;
+  }
+  end(false);
+  return out;
+}
+
+const tidy = (part) => part.replace(/\s+\d?>(?:&\d|\s*\S+)/g, '').split(/\s\|\s/)[0].replace(/\\/g, '/').replace(/\s+/g, ' ').trim().toLowerCase()
+  .replace(/^(npm|pnpm|yarn|bun) (?:run )?(?:test|t)\b/, '$1 run test');
+
+const PROGRAM = /^(?:node|npm|npx|pnpm|yarn|bun|deno|python3?|py|pytest|cargo|go|dotnet|php|ruby|tsc|tsx|vitest|jest)(?:\.cmd|\.exe)?\s/i;
+const SHOWS_CODE = /^(?:echo|write-(?:host|output)|\$LASTEXITCODE\b)/i;
+const STEP_CODE = /^\[step (\d+): exit code (-?\d+)\]\s*$/gm;
+
+/**
+ * "node check.js; npm test" in PowerShell: only the last exit code comes back, so nobody knows whether the first part passed.
+ * Each program in the middle of a plain line prints its own code. Lines with anything unusual stay as they are.
+ * @returns {{ command: string, steps: string[] }}
+ */
+function withStepCodes(command) {
+  const same = { command, steps: [] }, s = String(command || '');
+  if (/[\n\r`#]|\$\?|@['"({]|<<|--%/.test(s)) return same;
+  const parts = []; let quote = '', depth = 0, from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; else if (c === '\\' && s[i + 1] === quote) return same; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if ('({['.includes(c)) depth++;
+    else if (')}]'.includes(c)) depth--;
+    else if (c === ';' && depth === 0) { parts.push(s.slice(from, i)); from = i + 1; }
+  }
+  if (quote || depth) return same;
+  parts.push(s.slice(from));
+  const steps = [];
+  const out = parts.map((p, i) => {
+    if (i === parts.length - 1 || !PROGRAM.test(p.trim()) || /&&|\|\|/.test(p) || SHOWS_CODE.test(parts[i + 1].trim())) return p;
+    steps.push(p.trim());
+    // Set back first: a program that is not there leaves the old code behind.
+    return ` $global:LASTEXITCODE=$null;${p}; Write-Host ('[step ${steps.length}: exit code ' + $LASTEXITCODE + ']')`;
+  });
+  return steps.length ? { command: out.join(';').trim(), steps } : same;
+}
+
+/** The codes those steps printed: [{ text, code }] */
+const stepCodes = (steps, output) => [...plain(output).matchAll(STEP_CODE)].map((m) => ({ text: steps[Number(m[1]) - 1], code: Number(m[2]) })).filter((x) => x.text);
+
+/** The exit codes a line printed itself ("npm test; echo exit:$LASTEXITCODE"): part index -> code of the part before it. */
+function printedCodes(parts, output) {
+  const text = plain(output), out = new Map(); let from = 0;
+  parts.forEach((p, i) => {
+    const m = i > 0 && /^(?:(?:echo|write-(?:host|output))\s+(.*)|(\$LASTEXITCODE))$/i.exec(p.text);
+    const said = m ? m[1] || m[2] : '';
+    if (!/\$(?:LASTEXITCODE|\?)/i.test(said)) return;
+    const shown = said.replace(/["']/g, '').replace(/\$\(?(?:LASTEXITCODE|\?)\)?/i, '\u0000');
+    const re = new RegExp(`^${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+').replace('\u0000', '(-?\\d+)').split('$')[0]}${/\u0000$/.test(shown.trim()) ? '\\s*$' : '(?!\\d)'}`, 'm');
+    const hit = re.exec(text.slice(from));
+    if (hit) { from += hit.index + hit[0].length; out.set(i - 1, Number(hit[1])); }
+  });
+  return out;
+}
+
+/**
+ * The verdict on a finished check command.
+ * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], isCheck: (part: string) => boolean }} run
+ *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
+ * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean }}
+ *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
+ */
+function verdict({ command, output, isError, isCheck, empty = false, steps = [] }) {
+  const counts = testCounts(output);
+  const parts = commandParts(command), codes = printedCodes(parts, output);
+  const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), asked: codes.get(i), code: codes.get(i) ?? steps.find((x) => x.text === p.text)?.code,
+    chainedToEnd: parts.slice(i, -1).every((x) => x.chained) })).filter((p) => p.runner || isCheck(p.text));
+  if (empty) {
+    const others = checks.filter((p) => !p.runner);
+    const fine = !isError && others.length > 0 && others.every((p) => p.code === 0 || p.chainedToEnd);
+    return { passed: fine, counts, checks: [...new Set((fine ? others : checks).map((p) => tidy(p.text)))], hiddenFail: others.some((p) => p.code) && !isError };
+  }
+  const testsFine = !!counts && counts.fail === 0 && counts.pass > 0;
+  const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
+  // A code the model asked to see counts. One that DROPs added may be meant ("node cli.js remove 99" shows the error for an
+  // unknown id): the model sees it, that part is not proven, but it does not undo tests that passed.
+  const codeFail = checks.some((p) => p.asked || (p.code && !testsFine));
+  const fine = (p) => (p.runner && counts ? testsFine : p.code === 0);
+  // The checks are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
+  const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text) || isCheck(p.text)).lastIndexOf(true) + 1);
+  const otherFailed = isError && checks.length > 0 && checks.every(fine) && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
+  const passed = !testsFail && !codeFail && (!isError || otherFailed);
+  // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
+  const bad = checks.filter((p) => !fine(p)); // what is known to be fine need not pass again
+  const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);
+  return { passed, counts, checks: [...new Set((passed ? proven : bad.length ? bad : checks).map((p) => tidy(p.text)))], hiddenFail: (testsFail || codeFail) && !isError };
+}
+
+/** Whether everything a failed check asked for has passed since: the same parts, or a whole test run for a single test file. */
+function settledBy(failed, passed) {
+  if (!failed?.length || !passed?.length) return false;
+  const whole = passed.some((p) => TEST_RUNNER.test(p) && !(p.match(NAMED_TEST) || []).length && !/\s-(?:t|k|g)\b|--(?:grep|filter|test-name-pattern)/.test(p));
+  return failed.every((f) => passed.includes(f) || (whole && TEST_RUNNER.test(f)));
+}
+
+module.exports = { withStepCodes, stepCodes, testCounts, commandParts, verdict, settledBy };

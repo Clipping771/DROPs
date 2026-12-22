@@ -659,7 +659,7 @@ class TaskManager {
   queuedFor(sessionId) {
     return (this.queues.get(sessionId) || []).map((id) => this.getTask(id)).filter((t) => t && t.status === STATUS.QUEUED)
       .map((t) => ({ task_id: t.task_id, title: t.title, prompt: t.prompt, created_at: t.created_at, restored: !!t.restored,
-        ...(t.execution_metadata?.quiet ? { quiet: true } : {}) }));
+        ...(t.opts?.scheduleId ? { scheduleId: t.opts.scheduleId } : {}), ...(t.execution_metadata?.quiet ? { quiet: true } : {}) }));
   }
 
   updateQueued(sessionId, taskId, patch) {
@@ -721,7 +721,7 @@ class TaskManager {
       active.abort.abort();
       active.task.status = STATUS.CANCELLED;
       active.task.completed_at = Date.now();
-      active.task.error_info = 'Explicitly cancelled by user';
+      active.task.error_info = 'Stopped by you';
       this.saveTask(active.task);
 
       // Kill any shell processes and release any pending prompts owned specifically by this task

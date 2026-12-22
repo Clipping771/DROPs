@@ -50,6 +50,9 @@ function saveProfile(projectDir, profile) {
   if (!projectDir) return;
   const f = profilePath(projectDir);
   require('./store').writeJson(f, profile, { pretty: true, backup: true });
+  // Counters of this computer are no work of the user: they do not show up as a new file in "git status".
+  const ignore = path.join(path.dirname(f), '.gitignore');
+  if (!fs.existsSync(ignore)) try { fs.writeFileSync(ignore, 'predict-profile.json*\n.gitignore\n'); } catch { /* a read-only project */ }
 }
 
 function scoreCandidate({ patternWeight, hasCodegraphProof, matchesSession, matchesSpec, acceptRate }) {

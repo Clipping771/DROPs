@@ -8,7 +8,7 @@ async function lessonsBox() {
   const body = $('.lessons-body', m);
   const paint = (list) => {
     body.innerHTML = '';
-    body.appendChild(h('p', 'muted', 'DROPs remembers these rules from its past mistakes and applies them in every project. Add your own permanent rule below or remove any rule that is wrong.'));
+    body.appendChild(h('p', 'muted', 'What you told DROPs to keep in mind (in that project), and what it learned from its own mistakes. Add a rule, or remove one that is wrong.'));
     const addRow = h('div', 'lesson-add');
     addRow.innerHTML = `<input class="input" placeholder="Add a rule (e.g. Always use pnpm instead of npm in monorepos)…"><button type="button" class="btn sm primary">Add rule</button>`;
     const addInp = $('input', addRow), addBtn = $('button', addRow);
@@ -30,7 +30,7 @@ async function lessonsBox() {
       r.innerHTML = `<span class="chip-st ${l.active ? 'on' : ''}"></span><span class="lt"></span><span class="lm"></span><button class="icon-btn" title="Remove">${icon('trash', 'xs')}</button>`;
       $('.chip-st', r).textContent = l.active ? 'Active' : 'Pending';
       $('.lt', r).textContent = l.text;
-      $('.lm', r).textContent = `${l.source === 'agent' ? 'active rule' : 'noticed automatically'} · seen ${l.count || 1}×`;
+      $('.lm', r).textContent = l.source === 'user' ? 'you said this' : `${l.source === 'agent' ? 'active rule' : 'noticed automatically'} · seen ${l.count || 1}×`;
       $('button', r).onclick = async () => paint(await api.lessonsRemove(l.text));
       body.appendChild(r);
     }
