@@ -4631,8 +4631,11 @@ test('Settings: list boxes show their arrow in both themes, every page fits, and
 
 test('A rule DROPs keeps shows as one line in the chat, and its button opens the memory list', async () => {
   const shown = await win.evaluate(async () => {
-    const v = await openSession((await api.newSession(S.project)).id);
+    await newSession();
+    const v = currentView();
     const event = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Always answer in Bangla' }); v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
     event('turn-start', { turnIndex: 0, title: 'Memory' });
     event('notice', { memory: 'Always answer in <b>Bangla</b>', message: 'Added to memory: Always answer in Bangla' });
     const line = v.el.querySelector('.memory-note');
@@ -4646,5 +4649,5 @@ test('A rule DROPs keeps shows as one line in the chat, and its button opens the
   await win.locator('.lessons-body').waitFor();
   await win.keyboard.press('Escape');
   await win.locator('.lessons-body').waitFor({ state: 'detached' });
-  await win.evaluate(() => onEvent({ sessionId: S.current, type: 'done', aborted: false, quiet: false }));
+  await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'done', aborted: false, quiet: false }));
 });
