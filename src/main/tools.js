@@ -142,15 +142,15 @@ const TOOL_DEFS = [
   },
   {
     name: 'start_process',
-    description: 'Start a long-running background process (dev server, watcher, database) in the project root. Returns a process id immediately; output is buffered. Use process_output to read logs and stop_process when finished. Never use powershell for commands that do not exit.',
+    description: 'Start a long-running background process (dev server, watcher, database) in the project root. Returns a process id at once: read its output with process_output, end it with stop_process.',
     input_schema: {
       type: 'object',
       properties: {
         command: { type: 'string' },
         name: { type: 'string', description: 'Short label, e.g. "dev server"' },
-        wait_seconds: { type: 'integer', description: 'Seconds to wait before returning initial output (default 5, max 60)' },
-        interactive: { type: 'boolean', description: 'Keep stdin open so send_process_input can send input to it' },
-        wake: { type: 'boolean', description: 'For a long command that ends by itself (big test run, build, download): DROPs starts you again with its result when it ends, so you can finish your turn instead of polling. Not for servers or watchers.' },
+        wait_seconds: { type: 'integer', description: 'Wait for the first output (default 5, max 60)' },
+        interactive: { type: 'boolean', description: 'Keep stdin open for send_process_input' },
+        wake: { type: 'boolean', description: 'It ends by itself: end your turn, DROPs starts you again with its result' },
       },
       required: ['command'],
     },
@@ -210,22 +210,22 @@ const TOOL_DEFS = [
   },
   {
     name: 'process_output',
-    description: 'Read recent output of a background process started with start_process, and whether it is still running. With wait_for it waits until the output contains that text or the process ends, instead of asking again and again.',
-    input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' }, wait_for: { type: 'string', description: 'Exact text to wait for, e.g. "ready"' }, wait_seconds: { type: 'integer', description: 'Longest wait for wait_for (default 30, max 60)' } }, required: ['id'] },
+    description: 'Read recent output of a background process, and whether it is still running.',
+    input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' }, wait_for: { type: 'string', description: 'Wait up to 60 s for this text' } }, required: ['id'] },
   },
   {
     name: 'search_tools',
-    description: 'Find extra tools by keyword or exact name and load them for the next call: built-in tools that are not listed (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, find_breaking_change, send_process_input, generate_wiki, mark_chapter, ship_check for pull requests and CI, other_chats, user_terminal) and connected MCP tools.',
+    description: 'Find extra tools by keyword or exact name and load them for the next call: unlisted built-in tools (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, find_breaking_change, send_process_input, generate_wiki, mark_chapter, ship_check (PR, CI), other_chats, user_terminal) and connected MCP tools.',
     input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {
     name: 'list_mcp_resources',
-    description: 'List read-only resources from a connected MCP server. Use the next cursor for additional pages or narrow the URI prefix if a page was truncated.',
+    description: 'List read-only resources from a connected MCP server. More pages: next cursor or narrower prefix.',
     input_schema: { type: 'object', properties: { server: { type: 'string' }, cursor: { type: 'string' }, prefix: { type: 'string' } }, required: ['server'] },
   },
   {
     name: 'read_mcp_resource',
-    description: 'Read text from an MCP resource URI previously listed by this server. The URI is sent to the MCP server, never opened directly.',
+    description: 'Read the text of an MCP resource URI this server listed.',
     input_schema: { type: 'object', properties: { server: { type: 'string' }, uri: { type: 'string' } }, required: ['server', 'uri'] },
   },
   {
@@ -1370,7 +1370,7 @@ async function prepare(ctx, name, input) {
           const want = String(input.wait_for || '');
           let seen = '';
           if (want) {
-            const until = Date.now() + Math.min(Math.max(Number(input.wait_seconds) || 30, 1), 60) * 1000;
+            const until = Date.now() + Math.min(Math.max(Number(input.wait_seconds) || 60, 1), 60) * 1000;
             const has = () => { p.redactor?.flush?.(); return stripAnsi(p.output).includes(want); };
             while (p.running && !has() && Date.now() < until && !ctx.signal?.aborted) await new Promise((r) => setTimeout(r, 200));
             seen = has() ? `[found "${want.slice(0, 80)}"] ` : `[no "${want.slice(0, 80)}" ${p.running ? 'yet' : 'before it ended'}] `;
