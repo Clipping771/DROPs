@@ -9219,6 +9219,7 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 
 /* Plugins page */
 .settings-page .plug-window { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: min(860px, 100%); }
+.settings-page.plugins-page .set-scroll { padding-right: 76px; } /* the close button stays clear of the rows */
 .plug-title { margin: 0 0 4px; font-size: 26px; font-weight: 400; }
 .plug-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
 .plug-bar .input { flex: 1 1 220px; }
