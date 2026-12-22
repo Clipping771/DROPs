@@ -106,7 +106,7 @@ function printedCodes(parts, output) {
 function verdict({ command, output, isError, isCheck, empty = false, steps = [] }) {
   const counts = testCounts(output);
   const parts = commandParts(command), codes = printedCodes(parts, output);
-  const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), code: codes.get(i) ?? steps.find((x) => x.text === p.text)?.code,
+  const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), asked: codes.get(i), code: codes.get(i) ?? steps.find((x) => x.text === p.text)?.code,
     chainedToEnd: parts.slice(i, -1).every((x) => x.chained) })).filter((p) => p.runner || isCheck(p.text));
   if (empty) {
     const others = checks.filter((p) => !p.runner);
@@ -115,7 +115,9 @@ function verdict({ command, output, isError, isCheck, empty = false, steps = [] 
   }
   const testsFine = !!counts && counts.fail === 0 && counts.pass > 0;
   const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
-  const codeFail = checks.some((p) => p.code);
+  // A code the model asked to see counts. One that DROPs added may be meant ("node cli.js remove 99" shows the error for an
+  // unknown id): the model sees it, that part is not proven, but it does not undo tests that passed.
+  const codeFail = checks.some((p) => p.asked || (p.code && !testsFine));
   const fine = (p) => (p.runner && counts ? testsFine : p.code === 0);
   // The checks are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
   const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text) || isCheck(p.text)).lastIndexOf(true) + 1);

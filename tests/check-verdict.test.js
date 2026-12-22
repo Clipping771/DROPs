@@ -178,3 +178,11 @@ test('the printed codes are the real ones, and the exit code of the line stays',
   assert.equal(verdict({ command: line, output: '# tests 0', isError: false, empty: true, isCheck: (p) => /^node/.test(p), steps: [{ text: 'node bad.js', code: 0 }] }).passed, true);
   assert.deepEqual(stepCodes(['node a.js'], 'x\n[step 1: exit code 0]\r\ny'), [{ text: 'node a.js', code: 0 }]);
 });
+
+test('an error shown on purpose in the middle of a line does not undo tests that passed', () => {
+  const isCheck = (p) => /^node/.test(p), line = 'npm run test; node cli.js remove 99; node cli.js list', out = '# pass 2\n# fail 0\nNo note 99\n';
+  const v = verdict({ command: line, output: out, isError: false, isCheck, steps: [{ text: 'npm run test', code: 0 }, { text: 'node cli.js remove 99', code: 1 }] });
+  assert.deepEqual([v.passed, v.hiddenFail, v.checks], [true, false, ['npm run test', 'node cli.js list']]);
+  assert.equal(verdict({ command: 'node check.js; node cli.js list', output: 'boom', isError: false, isCheck, steps: [{ text: 'node check.js', code: 1 }] }).passed, false, 'without tests it is a failure');
+  assert.equal(verdict({ command: 'npm test; node a.js; echo $LASTEXITCODE', output: '# pass 2\n# fail 0\n1\n', isError: false, isCheck }).passed, false, 'the model looked at this code itself');
+});
