@@ -237,3 +237,29 @@ test('shell: catches obfuscated dangerous commands (PowerShell backticks, CMD ca
   assert.equal(isSafeCommand('git status'), true);
   assert.equal(isSafeCommand('git^ status'), false);
 });
+
+test('programs are never ended by name: that would also end the ones the user has open', async () => {
+  const { killsByName } = require('../src/main/shell');
+  const toolset = require('../src/main/tools');
+  const refused = [
+    'taskkill /IM node.exe /F', 'taskkill /F /IM node.exe', 'taskkill //F //IM node.exe', 'cmd /c "taskkill /f /im node.exe"', 'npm test; taskkill -f -im chrome.exe',
+    'Stop-Process -Name node -Force', 'Stop-Process -Force -ProcessName node', 'kill -Name node', 'St`op-Process -Name node',
+    'Get-Process node | Stop-Process -Force', 'Get-Process -Name node -ErrorAction SilentlyContinue | Stop-Process', 'gps node | kill',
+    'Get-Process node | Sort-Object StartTime -Descending | Select-Object -First 1 | Stop-Process', 'Get-Process node | ForEach-Object { Stop-Process -Id $_.Id }',
+    'Stop-Process -Id (Get-Process node).Id', '$p = Get-Process node; Stop-Process -Id $p.Id', '$p = Get-Process node\n$p | Stop-Process', '(Get-Process node).Kill()',
+    'wmic process where "name=\'node.exe\'" delete',
+    'pkill node', 'pkill -9 node', 'pkill -f node', 'sudo killall node', 'npm run build && killall -9 node', 'kill -9 $(pgrep node)', 'pgrep node | xargs kill -9', 'bash -c "pkill node"',
+  ];
+  for (const c of refused) assert.match(killsByName(c), /^Not run:[\s\S]*stop_process/, c);
+  const fine = [
+    'Stop-Process -Id 4242 -Force', 'kill 4242', 'kill -9 4242', 'taskkill /PID 4242 /T /F', 'Get-Process node', 'Get-Process -Id 42 | Stop-Process', 'ps aux | grep node',
+    'Get-NetTCPConnection -LocalPort 3000 | ForEach-Object { Stop-Process -Id $_.OwningProcess }', 'kill $(lsof -ti:3000)', 'lsof -ti:3000 | xargs kill',
+    '$p = Start-Process node server.js -PassThru; Start-Sleep 2; Stop-Process -Id $p.Id', 'node server.js & pid=$!; sleep 1; kill $pid',
+    'pkill -f ./server.js', 'pkill -P 4242', 'git commit -m "use killall less"', 'rg "taskkill /IM" src', 'echo pkill', 'npm run killall-test', '',
+  ];
+  for (const c of fine) assert.equal(killsByName(c), '', c);
+  for (const tool of ['shell', 'start_process']) {
+    await assert.rejects(async () => toolset.prepare({ root: __dirname, readFiles: new Map(), procs: {} }, tool, { command: 'pkill node' }), /Not run: this ends every program/, tool);
+    assert.ok(await toolset.prepare({ root: __dirname, readFiles: new Map(), procs: { sandbox: {} } }, tool, { command: 'pkill node' }), `${tool}: only its own programs in the sandbox`);
+  }
+});
