@@ -859,6 +859,14 @@ function onEvent(ev) {
       const msg = String(ev.message || '');
       // DROPs sending the agent back to work is its own business; a short wait shows on the working line.
       if (ev.internal) break;
+      if (ev.memory) {
+        const line = h('div', 'memory-note');
+        line.innerHTML = `${icon('bookmark', 'xs')}<span></span><button type="button" class="link">See memory</button>`;
+        $('span', line).textContent = 'Added to memory'; line.title = ev.memory;
+        $('button', line).onclick = () => lessonsBox();
+        (v.group || makeAssistantGroup(v)).appendChild(line);
+        break;
+      }
       if (ev.transient) { if (v.busy) setWorking(v, true, msg.replace(/[.…]+$/, '')); break; }
       // The result card says it when the turn ends; without a card it is drawn then.
       if (ev.label && v.busy && !ev.drawNow) { (v.turnLabels ||= []).push(ev); break; }

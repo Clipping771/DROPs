@@ -4628,3 +4628,23 @@ test('Settings: list boxes show their arrow in both themes, every page fits, and
   await win.locator('.overlay button.primary, .overlay button.danger').first().click();
   await win.waitForSelector('.settings-page', { state: 'detached' });
 });
+
+test('A rule DROPs keeps shows as one line in the chat, and its button opens the memory list', async () => {
+  const shown = await win.evaluate(async () => {
+    const v = await openSession((await api.newSession(S.project)).id);
+    const event = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    event('turn-start', { turnIndex: 0, title: 'Memory' });
+    event('notice', { memory: 'Always answer in <b>Bangla</b>', message: 'Added to memory: Always answer in Bangla' });
+    const line = v.el.querySelector('.memory-note');
+    return { text: line?.innerText.replace(/\s+/g, ' ').trim(), tip: line?.title, high: line?.getBoundingClientRect().height, icon: !!line?.querySelector('svg') };
+  });
+  assert.equal(shown.text, 'Added to memory See memory');
+  assert.equal(shown.tip, 'Always answer in <b>Bangla</b>');
+  assert.ok(shown.icon && shown.high > 10 && shown.high < 40, JSON.stringify(shown));
+  if (process.env.MEMORY_SHOT) await win.screenshot({ path: process.env.MEMORY_SHOT });
+  await win.locator('.memory-note .link').last().click();
+  await win.locator('.lessons-body').waitFor();
+  await win.keyboard.press('Escape');
+  await win.locator('.lessons-body').waitFor({ state: 'detached' });
+  await win.evaluate(() => onEvent({ sessionId: S.current, type: 'done', aborted: false, quiet: false }));
+});

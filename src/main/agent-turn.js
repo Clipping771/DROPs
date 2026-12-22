@@ -65,9 +65,14 @@ function noteUserRequest(session, t) {
   if (userBugReport && Array.isArray(session.data.verificationChecks) && session.data.verificationChecks.length) {
     session.data.verificationChecks = session.data.verificationChecks.filter((c) => !c.failure);
   }
-  const corr = lessons.fromUserCorrection?.(text);
-  if (corr) {
-    try { lessons.add(corr, 'user', 'correction', { scope: 'project', projectDir: session.data.projectDir }); } catch { /* ignore */ }
+  // A rule for all later work is kept by DROPs itself: a small model seldom thinks of saving it. Not from a scheduled
+  // run: its text was written for that one job.
+  const rule = t.opts.scheduleId || session.settings().lessons === false ? null : lessons.standingRule(text) || lessons.fromUserCorrection(text);
+  if (rule) {
+    try {
+      lessons.add(rule, 'user', 'correction', { scope: 'project', projectDir: session.data.projectDir });
+      session.emit('notice', { memory: rule, message: `Added to memory: ${rule}` });
+    } catch { /* not saved: nothing is said */ }
   }
   t.continuation = continuation;
   t.userBugReport = userBugReport;

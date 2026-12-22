@@ -125,10 +125,12 @@ const score = (l) => {
   if (l.pinned) return 1000 + (l.helpedCount || 0);
   const helped = l.helpedCount || 0;
   const ignored = l.ignoredCount || 0;
+  // What the user said outranks what DROPs noticed by itself, however often it was noticed.
+  const own = l.source === 'user' ? 100 : 0;
   const ageDays = Math.max(0, (Date.now() - (l.last || 0)) / 86_400_000);
   const decay = Math.max(0, 30 - ageDays) / 10;
   const utilityBoost = (helped - ignored) * 2.0;
-  return (l.count || 1) * 2 + (l.source === 'agent' || l.source === 'user' ? 1 : 0) + utilityBoost + decay;
+  return (l.count || 1) * 2 + (l.source === 'agent' || l.source === 'user' ? 1 : 0) + utilityBoost + decay + own;
 };
 
 /**
@@ -160,7 +162,7 @@ function add(text, source = 'agent', context = '', opts = {}) {
       }
     }
 
-    let hit = lessons.find((l) => (!opts.projectDir || !l.projectDir || l.projectDir === opts.projectDir) && similar(keyOf(l.text), key, l.text, clean));
+    let hit = lessons.find((l) => (!opts.projectDir || !l.projectDir || l.projectDir === opts.projectDir) && (l.text === clean || similar(keyOf(l.text), key, l.text, clean)));
     if (hit) {
       hit.count = (hit.count || 1) + 1;
       hit.last = now;
@@ -432,8 +434,13 @@ function selectForPrompt(ctx = {}) {
 function promptSection(ctx = {}) {
   const selected = selectForPrompt(ctx);
   const parts = [];
-  if (selected.length) {
-    const lines = selected.map((l) => `- ${l.text}${(l.count || 1) > 1 ? ` (seen ${l.count}×)` : ''}`);
+  const own = selected.filter((l) => l.source === 'user');
+  if (own.length) {
+    parts.push(`# Standing rules from the user\nThe user said these earlier or just now, and DROPs keeps them for every task here. Follow each one without being reminded; what the user says now comes first.\n${own.map((l) => `- ${l.text}`).join('\n')}`);
+  }
+  const learned = selected.filter((l) => l.source !== 'user');
+  if (learned.length) {
+    const lines = learned.map((l) => `- ${l.text}${(l.count || 1) > 1 ? ` (seen ${l.count}×)` : ''}`);
     parts.push(`# Lessons from your past runs\nYou made these mistakes before and learned from them. Apply them; do not repeat the mistakes.\n${lines.join('\n')}`);
   }
   const tastes = tasteRules();
@@ -493,6 +500,32 @@ function fromUserCorrection(text) {
   return null;
 }
 
+// Words that make a sentence a rule for all later work, wherever they stand in it: English, Bangla in Latin letters, Bangla.
+// "kono vabei kaj kore na" (it does not work at all) is a complaint, so such words count only with a request behind them.
+const STANDING_RE = new RegExp([
+  String.raw`\b(?:from now on|from here on|in (?:the )?future|keep in mind|don['’]?t ever|(?:please )?always (?:use|write|answer|reply|run|delete|keep|ask|show|add|make|do|check|put))\b`,
+  String.raw`^(?:please |and |also )?remember(?: that| to| this|:)`,
+  String.raw`\b(?:ekhon|akhon|aj|ajke) (?:theke|thake)\b`,
+  String.raw`\bmone (?:rakho|rakhbe|rakhben|rekho|rekhe dao)\b`,
+  String.raw`\bkono ?(?:vabei|bhabei) jeno\b`,
+  String.raw`\b(?:kokhono|kokhonoi|kokhonou|shob ?shomoy|sob ?somoy|protibar)\b.*\b\w+(?:be|ben|ba|iyo|io)(?: na)?\b`,
+  'এখন থেকে|আজ থেকে|মনে রাখ|মনে রেখ|(?:কোনোভাবেই|কোনভাবেই) যেন|(?:কখনো|কখনোই|সবসময়|সব সময়|প্রতিবার)[^।]*(?:বে|বেন|বা|ও)(?: না)?$',
+].join('|'), 'iu');
+
+/**
+ * A rule the user gives for all later work ("from now on…", "mone rakho…"), in their own words, or null. Only the
+ * sentence that holds the rule is kept. Questions are not rules, and text with a password or key is never stored.
+ */
+function standingRule(text) {
+  const own = String(text || '').replace(/<pasted_content[\s\S]*?<\/pasted_content[^>]*>|```[\s\S]*?(?:```|$)/g, '\n').replace(/^>.*$/gm, '');
+  for (const part of own.split(/\n+|(?<=[.!?।])\s+/)) {
+    const rule = part.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\s+/g, ' ').trim();
+    if (rule.length < 15 || rule.length > 260 || /\?$/.test(rule) || !STANDING_RE.test(rule.replace(/[.!।]+$/, ''))) continue;
+    return require('./shell').redact(rule).count ? null : rule;
+  }
+  return null;
+}
+
 module.exports = {
   file,
   load,
@@ -515,6 +548,7 @@ module.exports = {
   detectProjectTags,
   fromToolResult,
   fromUserCorrection,
+  standingRule,
   isConflicting,
   keyOf,
   similar,
