@@ -169,7 +169,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'delete_file',
-    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Refuses directories.',
+    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Also deletes a folder that was made during this task.',
     input_schema: { type: 'object', properties: { path: { type: 'string', description: 'File path relative to project root' } }, required: ['path'] },
   },
   {
@@ -913,6 +913,20 @@ function formatNotebook(raw) {
 
 // --- prepare: returns { kind, summary, preview, run } ---
 // kind: 'read' | 'edit' | 'shell' | 'fetch'. `run` performs the action.
+/** The files of a folder that was made after `since` (ms), or null when anything in it is older, a link, or too much. */
+async function scratchFolderFiles(dir, since) {
+  if (!since) return null;
+  const files = []; const open = [dir];
+  while (open.length) {
+    const at = open.pop();
+    const st = await fsp.lstat(at).catch(() => null);
+    if (!st || st.isSymbolicLink() || st.birthtimeMs < since || files.length > 300 || st.size > 5_000_000) return null;
+    if (st.isDirectory()) for (const name of await fsp.readdir(at)) open.push(path.join(at, name));
+    else files.push(at);
+  }
+  return files;
+}
+
 async function prepare(ctx, name, input) {
   const root = ctx.root;
   if (ctx?.bitGuardrails) {
@@ -1398,7 +1412,20 @@ async function prepare(ctx, name, input) {
       const rel = relOf(root, abs);
       const st = await fsp.stat(abs).catch(() => null);
       if (!st) throw new Error(`File not found: ${rel}`);
-      if (st.isDirectory()) throw new Error(`${rel} is a directory; delete_file only deletes files.`);
+      if (st.isDirectory()) {
+        const files = await scratchFolderFiles(abs, ctx.turn?.at);
+        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+        return {
+          kind: 'edit', summary: `delete ${rel}/ (${files.length} files made in this task)`, abs, scratchFolder: true,
+          run: async () => {
+            const now = await scratchFolderFiles(resolveInRoot(ctx.root, input.path), ctx.turn?.at);
+            if (!now) throw new Error(`${rel} changed on disk while waiting for approval.`);
+            for (const file of now) { await ctx.snapshot(file); ctx.readFiles.delete(file); }
+            await fsp.rm(abs, { recursive: true });
+            return `Deleted ${rel}/ (${now.length} files).`;
+          },
+        };
+      }
       return {
         kind: 'edit', summary: `delete ${rel}`, abs,
         run: async () => {

@@ -120,7 +120,10 @@ function notePlan(run, before, after) {
     let key = keyOf(t);
     if (!steps.has(key)) {
       // Reworded, not new: the same step under a new title keeps its history.
-      const was = [...steps.entries()].find(([k, v]) => !k.startsWith('id:') && !items.some((x) => keyOf(x) === k) && similar(v.content, t.content));
+      // Models also give a step an ID later, or drop the IDs again: the same words are the same step.
+      const gone = [...steps.entries()].filter(([k]) => !items.some((x) => keyOf(x) === k));
+      const same = (v) => String(v.content).trim().toLowerCase() === String(t.content).trim().toLowerCase();
+      const was = gone.find(([, v]) => same(v)) || gone.find(([k, v]) => !k.startsWith('id:') && similar(v.content, t.content));
       if (was) { steps.delete(was[0]); steps.set(key, was[1]); } else steps.set(key, { content: t.content, status: t.status });
     }
     const step = steps.get(key);

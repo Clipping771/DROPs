@@ -8,6 +8,9 @@ const brand = require('./brand');
 const tools = require('./tools');
 const guards = require('./guards');
 const discipline = require('./harness-discipline');
+const { verdict } = require('./check-verdict');
+
+const REMOVES = /\b(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink(?:Sync)?|rmSync|rimraf)\b/i;
 const shell = require('./shell');
 const lessons = require('./lessons');
 const contracts = require('./contracts');
@@ -191,7 +194,7 @@ async function authorize(session, call, prep) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
-    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval.` };
+    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval.${prep.kind === 'shell' && REMOVES.test(cmd) ? ' To remove a file, or a folder you made in this task, call delete_file on it: it can be undone, so it is allowed.' : ''}` };
   }
   if (autoCheck) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
@@ -368,18 +371,19 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
 }
 
 /** A verification command's outcome is recorded unless project files changed while it ran. */
-async function recordShellVerification(session, { u, ctx, run }, { generation, beforeVerification, isError }, text) {
+async function recordShellVerification(session, { u, ctx, run }, { generation, beforeVerification, isError, outcome, empty }, text) {
   if (generation !== run.cross?.gen) {
     return text + '\n[DROPs] Project files changed during the check. Re-run it on the combined edits.';
   }
   if (ctx.signal?.aborted) return text;
-  const recheck = recordVerification(session.data, run, { command: u.input.command, passed: !isError, output: text, toolId: u.id });
-  if (!isError && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b/i.test(String(u.input.command || ''))) {
+  const recheck = recordVerification(session.data, run, { command: u.input.command, passed: outcome.passed, output: text, toolId: u.id, parts: outcome.checks, empty });
+  if (outcome.passed && isError) text += `\n[DROPs] The tests passed (${outcome.counts.pass}); only another part of this command line failed.`;
+  if (outcome.passed && /\b(test|vitest|jest|playwright|pytest|cargo\s+test|go\s+test|node\s+(?:--test|-e)|python\s+-c)\b/i.test(String(u.input.command || ''))) {
     run.ranBehaviorCheck = true;
   }
   session.publishVerification();
   if (recheck) text += `\n${recheck}`;
-  if (run.fingerprint && !isError) {
+  if (run.fingerprint && outcome.passed) {
     run.verificationFingerprint = beforeVerification && beforeVerification === run.fingerprint() ? beforeVerification : null;
   }
   if (run.lastVerify === 'pass' && run.milestoneDirty) await session.maybeMilestoneCommit(run, u.input.command);
@@ -435,7 +439,12 @@ async function execute(session, call, prep) {
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
-  const isError = (typeof res === 'object' && res.isError) || emptySuite;
+  const exitError = (typeof res === 'object' && !!res.isError) || emptySuite;
+  // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
+  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError,
+    isCheck: (part) => guards.isVerificationCommand(part, run.verify, [...run.editedFiles]) }) : null;
+  const isError = exitError || !!outcome?.hiddenFail;
+  if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
   if (emptySuite) text += '\n[DROPs] The test runner reported no passing tests.';
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
@@ -446,14 +455,14 @@ async function execute(session, call, prep) {
   const savedDownload = prep.isDownload && !isError && typeof res === 'object' && res?.savedRel ? res.savedRel : null;
   if (savedDownload && res.savedDiff) meta.diff = res.savedDiff;
   const editedPaths = savedDownload ? [savedDownload] : editedPathsOf(u, prep);
-  if ((prep.kind === 'edit' || savedDownload) && !isError && ctx.turn && editedPaths.length) {
+  if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && !isError && ctx.turn && editedPaths.length) {
     for (const ep of editedPaths) {
       try { const abs = tools.resolveInRoot(session.data.projectDir, ep); (ctx.turn.after ||= {})[abs] = fs.existsSync(abs) ? require('./checkpoint').keepBytes(fs.readFileSync(abs)) : null; } catch { /* outside the project */ }
     }
   }
-  if ((prep.kind === 'edit' || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
+  if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
-  if (isVerification) text = await recordShellVerification(session, call, { generation, beforeVerification, isError }, text);
+  if (isVerification) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
   if (prep.kind === 'shell' && isError) text += session.debugFailure(run, u.input.command, text);

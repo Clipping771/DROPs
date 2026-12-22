@@ -1,0 +1,91 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { testCounts, commandParts, verdict, settledBy } = require('../src/main/check-verdict');
+const { recordVerification } = require('../src/main/agent-evidence');
+const { notePlan, planProblems } = require('../src/main/harness-discipline');
+const guards = require('../src/main/guards');
+
+const TAP = (pass, fail) => `TAP version 13\n1..${pass + fail}\n# tests ${pass + fail}\n# pass ${pass}\n# fail ${fail}\n`;
+const run = (command, output, isError = false) => verdict({ command, output, isError, isCheck: (p) => guards.isVerificationCommand(p) });
+
+test('test summaries of the common runners', () => {
+  assert.deepStrictEqual(testCounts(TAP(6, 3)), { pass: 6, fail: 3 });
+  assert.deepStrictEqual(testCounts('ℹ tests 2\nℹ pass 2\nℹ fail 0\n'), { pass: 2, fail: 0 });
+  assert.deepStrictEqual(testCounts('Tests:       1 failed, 4 passed, 5 total'), { pass: 4, fail: 1 });
+  assert.deepStrictEqual(testCounts('      Tests  2 failed | 9 passed (11)'), { pass: 9, fail: 2 });
+  assert.deepStrictEqual(testCounts('=== 1 failed, 7 passed in 0.31s ==='), { pass: 7, fail: 1 });
+  assert.deepStrictEqual(testCounts('  5 passing (20ms)\n  1 failing'), { pass: 5, fail: 1 });
+  assert.strictEqual(testCounts('built in 3s'), null);
+});
+
+test('a command line is split outside of quotes only', () => {
+  assert.deepStrictEqual(commandParts('npm test; node -e "a; b && c" && echo x').map((p) => p.text), ['npm test', 'node -e "a; b && c"', 'echo x']);
+});
+
+test('failed tests are a failure, whatever the last command of the line returned', () => {
+  const v = run('node --test test/a.test.js 2>&1 | Select-Object -Last 40; Write-Host "EXIT=$LASTEXITCODE"', TAP(6, 3) + 'EXIT=1\n');
+  assert.strictEqual(v.passed, false);
+  assert.strictEqual(v.hiddenFail, true);
+  assert.deepStrictEqual(v.checks, ['node --test test/a.test.js']);
+});
+
+test('a printed exit code shows that a build in the middle of the line failed', () => {
+  const v = run('npm run build; echo build_exit:$LASTEXITCODE', 'x\nbuild_exit:1\n');
+  assert.deepStrictEqual([v.passed, v.hiddenFail], [false, true]);
+  assert.strictEqual(run('npm run build; echo build_exit:$LASTEXITCODE', 'x\nbuild_exit:0\n').passed, true);
+});
+
+test('passed tests stay passed when another command of the line fails', () => {
+  assert.strictEqual(run('npm run test; git show HEAD:nope.js', TAP(4, 0) + 'fatal: bad path', true).passed, true);
+  assert.strictEqual(run('npm run test; npm run build', TAP(4, 0) + 'build error', true).passed, false, 'the build is a check too');
+  assert.strictEqual(run('npm run test', TAP(4, 0) + 'crash after the tests', true).passed, false);
+});
+
+test('a failed check is settled by a later pass of the same check, not by another one', () => {
+  assert.ok(settledBy(['npm run test'], ['npm run test']));
+  assert.ok(settledBy(['node --test test/a.test.js'], ['npm run test']), 'the whole suite covers one file');
+  assert.ok(!settledBy(['npm run test'], ['node --test test/a.test.js']), 'one file does not cover the suite');
+  assert.ok(!settledBy(['npm run build'], ['npm run test']));
+  assert.ok(!settledBy([], ['npm run test']));
+});
+
+test('the run ends verified after the same check passed on another command line', () => {
+  const data = {}, r = { startedAt: Date.now() - 5 };
+  const step = (command, output, isError) => { const v = run(command, output, isError); recordVerification(data, r, { command, output, passed: v.passed, parts: v.checks }); return r.lastVerify; };
+  assert.strictEqual(step('npm run test; git status --short', TAP(3, 1), false), 'fail');
+  assert.strictEqual(step('npm run lint', 'ok', false), 'fail', 'lint says nothing about the tests');
+  assert.strictEqual(step('npm run test 2>&1 | Select-Object -Last 5', TAP(4, 0), false), 'pass');
+  assert.deepStrictEqual(data.unresolvedIssues, []);
+});
+
+test('an empty test suite is named as such and settled by any later check that passes', () => {
+  const data = {}, r = { startedAt: Date.now() - 5 };
+  recordVerification(data, r, { command: 'npm run test', output: TAP(0, 0), passed: false, parts: ['npm run test'], empty: true });
+  assert.match(data.unresolvedIssues[0], /no tests at all/);
+  recordVerification(data, r, { command: 'node verify.js', output: 'all ok', passed: true, parts: ['node verify.js'] });
+  assert.strictEqual(r.lastVerify, 'pass');
+});
+
+test('"# fail 0" is never quoted as the reason of a failure', () => {
+  const data = {}, r = {};
+  recordVerification(data, r, { command: 'npm run build', output: '# fail 0\nError: no such module', passed: false });
+  assert.match(data.unresolvedIssues[0], /no such module/);
+});
+
+test('a plan step that gets an ID later, or loses it, is still the same step', () => {
+  const r = { work: 3, editedFiles: new Set(['src/cart.js']) };
+  const say = (...todos) => notePlan(r, [], todos);
+  say({ content: 'Fix cart total', status: 'in_progress', id: 'step-1' }, { content: 'Add tests', status: 'pending', id: 'step-2' });
+  r.work++;
+  say({ content: 'Fix cart total', status: 'completed' }, { content: 'Add tests', status: 'completed' });
+  assert.deepStrictEqual(planProblems(r).dropped, []);
+  say({ content: 'Fix cart total', status: 'completed', id: 'fix' });
+  assert.deepStrictEqual(planProblems(r).dropped, []);
+});
+
+test('a step that is really removed without being done is still reported', () => {
+  const r = { work: 1 };
+  notePlan(r, [], [{ content: 'Write parser', status: 'completed', id: 'a' }, { content: 'Handle nested quotes', status: 'pending', id: 'b' }]);
+  notePlan(r, [], [{ content: 'Write parser', status: 'completed', id: 'a' }]);
+  assert.deepStrictEqual(planProblems(r).dropped, ['Handle nested quotes']);
+});
