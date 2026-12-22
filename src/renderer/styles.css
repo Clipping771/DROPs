@@ -9206,6 +9206,9 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 
 /* The search row of the command menu keeps its height when the list is long. */
 .palette .pal-head, .palette .pal-foot, .palette > input { flex-shrink: 0; }
-.palette .opt.on kbd { color: inherit; }
+.palette .opt.on .d kbd, .palette .opt.on kbd, .palette .opt.on .d { color: var(--text) !important; }
+[data-theme="light"] .diff .ln.a .sg { color: #17692f; }
+[data-theme="light"] .diff .ln.d .sg { color: #a3201a; }
+[data-theme="light"] .diff .ln .no { color: #55555a; }
 /* The conversation can be scrolled with the keyboard; a thin line says so instead of a frame around the whole window. */
 .thread-wrap:focus-visible { outline: 1px solid var(--hairline-2); outline-offset: -1px; }
