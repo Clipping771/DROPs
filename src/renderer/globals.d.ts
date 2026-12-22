@@ -1,4 +1,5 @@
 declare const marked: typeof import('marked').marked;
+declare const temml: { renderToString(tex: string, options?: object): string };
 declare const DOMPurify: typeof import('dompurify').default;
 declare const hljs: typeof import('@highlightjs/cdn-assets/es/highlight.min.js').default;
 

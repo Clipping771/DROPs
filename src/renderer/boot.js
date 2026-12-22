@@ -379,6 +379,7 @@ async function init() {
       if (e.key === 'Tab' && e.shiftKey) closePop();
       if (e.key === 'Escape') { closePop(); e.preventDefault(); e.stopPropagation(); return; }
     }
+    if (recallPrompt(e, t)) { e.preventDefault(); autosize(); updateComposer(); return; }
     // While the agent works: Enter answers immediately in the same session;
     // Ctrl+Enter queues for later; Alt+Enter steers the running turn.
     if (e.key === 'Enter' && !e.shiftKey && currentView()?.busy) {

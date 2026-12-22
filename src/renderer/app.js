@@ -140,10 +140,9 @@ function screenshotKey(label) {
   return label.replace(/^(?:before\b|after\b|আগে|পরে)\s*[:–—-]?\s*/i, '').trim().toLowerCase();
 }
 
-function screenshotGallery(entries, { comparison = false, missingBaseline = false } = {}) {
+function screenshotGallery(entries, { comparison = false } = {}) {
   const gallery = h('div', 'chat-screenshot-gallery');
   if (comparison) gallery.classList.add('is-comparison');
-  if (missingBaseline) gallery.appendChild(h('div', 'chat-screenshot-note', 'No matching Before screenshot available.'));
   for (const entry of entries) {
     const card = h('figure', 'chat-screenshot-card');
     const open = h('button', 'chat-screenshot-open');
@@ -186,7 +185,6 @@ function screenshotGalleries(shots) {
     if (phase === 'after' || !pair.before) pair[phase] = shot;
     screens.set(key, pair);
   }
-  let missingBaseline = false;
   for (const [key, pair] of screens) {
     if (pair.before || !pair.after) continue;
     const candidates = [...screens].filter(([candidate, before]) => before.before && !before.after && key.startsWith(candidate + ' '));
@@ -197,12 +195,9 @@ function screenshotGalleries(shots) {
   }
   for (const { before, after } of screens.values()) {
     if (before && after) galleries.appendChild(screenshotGallery([before, after], { comparison: true }));
-    else {
-      if (after) missingBaseline = true;
-      unpaired.push(before || after);
-    }
+    else unpaired.push(before || after);
   }
-  if (unpaired.length) galleries.appendChild(screenshotGallery(unpaired, { missingBaseline }));
+  if (unpaired.length) galleries.appendChild(screenshotGallery(unpaired));
   return galleries;
 }
 
@@ -361,6 +356,7 @@ function ensureCodeHeads(el, final = false) {
     }
     const b = h('button', 'btn ghost sm'); b.innerHTML = icon('copy', 'xs') + 'Copy';
     b.onclick = () => copyWithTick(b, c.textContent, 'Could not copy this code block.');
+    codeTools(pre, c, lang, head);
     head.append(b);
   });
 }
@@ -380,6 +376,7 @@ function wrapMarkdownTables(el, final) {
       wrap.setAttribute('role', 'region');
       wrap.setAttribute('aria-label', 'Scrollable table');
       for (const header of tbl.querySelectorAll('thead th')) header.scope = 'col';
+      addTableCopy(wrap);
     }
   });
 }
@@ -428,7 +425,7 @@ const TOOL_INFO = {
   list_dir: ['List', 'folder'], glob: ['Find', 'search'], grep: ['Search', 'textSearch'], powershell: ['Run', 'terminal'], shell: ['Run', 'terminal'],
   todo_write: ['Plan', 'list'], check_requirement: ['Verify', 'shield'], web_search: ['Web search', 'globe'], web_fetch: ['Fetch', 'globe'], fetch_url: ['Fetch', 'globe'],
   start_process: ['Start process', 'play'], process_output: ['Process output', 'terminal'], stop_process: ['Stop process', 'square'],
-  task: ['Sub-agent', 'bot'], app: ['App', 'monitor'], computer: ['Computer', 'monitor'], skill: ['Skill', 'bookmark'], schedule: ['Schedule', 'clock'], impact: ['Impact', 'branch'], find_breaking_change: ['Find the breaking change', 'search'], audit: ['Audit', 'shield'], remember: ['Remember', 'bookmark'], ask_user: ['Question', 'info'],
+  task: ['Sub-agent', 'bot'], app: ['App', 'monitor'], computer: ['Computer', 'monitor'], skill: ['Skill', 'bookmark'], schedule: ['Schedule', 'clock'], impact: ['Impact', 'branch'], find_breaking_change: ['Find the breaking change', 'search'], audit: ['Audit', 'shield'], remember: ['Remember', 'bookmark'], delete_file: ['Delete', 'trash'], ask_user: ['Question', 'info'],
 };
 const isShellTool = (n) => n === 'shell' || n === 'powershell';
 const toolInfo = (name) => TOOL_INFO[name] || (name.startsWith('mcp__') ? ['MCP', 'plug'] : [name, 'file']);
@@ -529,10 +526,11 @@ const plainResponse = /^[\p{L}\p{M}\p{N} .,!?…'’“”()–—]+$/u;
 
 // Keep completed top-level blocks mounted while the trailing Markdown continues to change.
 // References and raw HTML use the full tail, and the final draw always parses the whole response.
-const stableMarkdownBlocks = new Set(['space', 'paragraph', 'heading', 'code', 'hr', 'table', 'list', 'blockquote']);
+const stableMarkdownBlocks = new Set(['space', 'paragraph', 'heading', 'code', 'hr', 'table', 'list', 'blockquote', 'mathBlock']);
 function renderDraftMarkdown(el, paint) {
   const tail = paint.text.slice(paint.markdownOffset, paint.shown);
-  const tokens = marked.lexer(tail, { gfm: true, breaks: false });
+  // No options here: passing any would drop the formula rules that marked.use() added.
+  const tokens = marked.lexer(tail);
   let consumed = 0;
   let freeze = 0;
   let frozenChars = 0;
@@ -551,7 +549,7 @@ function renderDraftMarkdown(el, paint) {
       frozenChars = consumed;
     }
   }
-  const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks, { gfm: true, breaks: false }), { RETURN_DOM_FRAGMENT: true });
+  const fragment = (blocks) => DOMPurify.sanitize(marked.parser(blocks), { RETURN_DOM_FRAGMENT: true });
   if (!freeze) {
     reconcileMarkdown(el, fragment(tokens), paint.markdownAnchor ? paint.markdownAnchor.nextSibling : el.firstChild);
     ensureCodeHeads(el, false);
@@ -808,8 +806,9 @@ function tickWorking(v) {
   const now = Date.now();
   const turnElapsed = fmtElapsed(now - (v.started || now));
   const call = v.activeMcpCall;
+  const steps = v.turnSteps || 0;
   v.working.querySelector('.wl-meta').textContent = call
-    ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed;
+    ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed + (steps ? ` · ${steps} step${steps > 1 ? 's' : ''}` : '');
   if (out) v.working.title = `${v.workLabel || 'Working'}… · ${fmtTok(out)} tokens`;
   if (S.current === v.id && !$('#floatIsland')?.hidden) updateFloatIsland();
 }
@@ -1353,7 +1352,7 @@ function renderHistory(v) {
           place(v, resultCard(v, turn.result, v.histWrapUp, !v.busy && turnIndex === d.turns.length - 1));
           v.histWrapUp = null;
         } else turnEvidenceChips(v, { changes: count });
-        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics), sources, turn?.steps));
+        place(v, responseFooter(v, turnIndex, responseParts.length ? responseParts : noteParts, turnFooterMetrics(turn?.metrics && { ...turn.metrics, at: turn.at + turn.metrics.seconds * 1000 }), sources, turn?.steps));
       }
       responseParts = [];
       noteParts = [];
@@ -1827,6 +1826,7 @@ function showCurrent() {
   // A panel that opened by itself for another session's page has nothing to show here.
   if (S.stageAuto && v !== S.stageView && !v?.browserFrame) window.setStageHidden?.(true);
   S.stageView = v;
+  renderContextMeter();
   syncComposerDraft(v);
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;
@@ -1982,6 +1982,7 @@ function syncPills() {
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
   $('#optsLabel').textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${$('#effortSel').value}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
+  renderContextMeter();
   const hm = $('#homeModelBtn');
   if (hm) {
     const model = $('#modelSel').value;

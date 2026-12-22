@@ -702,7 +702,7 @@ function lastCheck(session, t) {
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
   run.lastChecked = true;
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
-  return `[DROPs last check] The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
+  return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
 ${scopeNote} Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 - samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;

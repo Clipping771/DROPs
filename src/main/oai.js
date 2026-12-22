@@ -6,7 +6,7 @@ let _openaiPkg;
 function openaiSdk() { if (!_openaiPkg) { _openaiPkg = require('openai'); } return _openaiPkg.default || _openaiPkg; }
 const { parseToolJson, extractTextToolCalls } = require('./ollama');
 const { withLiveContext } = require('./provider-context');
-const { timeoutPolicy, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
+const { timeoutPolicy, isOwnServer, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
 
 const { PROVIDERS, providerId, isOai } = require('./model-ids');
 function resolveProvider(pid, settings) {
@@ -173,7 +173,9 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   };
   const compat = (state.oaiCompat ||= {});
   if (!compat[pid]?.noUsage) params.stream_options = { include_usage: true };
-  if (!compat[pid]?.noEffort && (resolveProvider(pid, settings)?.reasoning || effort === 'low') && /^(o\d|gpt-[56]|hy4|deepseek-r|glm-5|kimi-k3|qwen3)/i.test(params.model)) {
+  // Left alone, this kind of model on the user's own server thinks at full length whatever the slider says.
+  const ownThinker = /^(muse-glimmer|gpt-oss)/i.test(params.model) && isOwnServer(pid, model, endpoint(pid, settings, () => null).baseURL);
+  if (!compat[pid]?.noEffort && (ownThinker || (resolveProvider(pid, settings)?.reasoning || effort === 'low') && /^(o\d|gpt-[56]|hy4|deepseek-r|glm-5|kimi-k3|qwen3)/i.test(params.model))) {
     params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
   }
 

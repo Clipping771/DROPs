@@ -128,6 +128,8 @@ function suggestNext(opts = {}) {
     }
 
     if (!matchesSession && !matchesSpec && !hasCodegraphProof) continue;
+    // "this bug fix" needs a fix: a file without a test is no sign of one.
+    if (pat.id === 'fix_to_regression' && !matchesSpec && !pat.trigger.test(lastUserText || '')) continue;
     // Avoid noisy generic code suggestions on pure Q&A turns with no edited files or pending plan.
     if (!existingEdited.length && !matchesSpec && !hasCodegraphProof && pat.id !== 'pr_to_verify') continue;
 

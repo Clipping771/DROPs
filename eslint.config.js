@@ -23,7 +23,7 @@ const rendererGlobals = (() => {
 })();
 
 module.exports = [
-  { ignores: ['node_modules/**', '.claude/worktrees/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/renderer.bundle.js'] },
+  { ignores: ['node_modules/**', '.claude/worktrees/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/*.bundle.js'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],
@@ -46,7 +46,7 @@ module.exports = [
       globals: {
         ...globals.browser,
         ...globals.node,
-        marked: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', importScripts: 'readonly',
+        marked: 'readonly', temml: 'readonly', DOMPurify: 'readonly', hljs: 'readonly', monaco: 'readonly', Terminal: 'readonly', FitAddon: 'readonly', DiffHunks: 'readonly', require: 'readonly', importScripts: 'readonly',
         ...rendererGlobals,
       },
     },

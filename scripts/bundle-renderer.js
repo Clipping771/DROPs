@@ -36,6 +36,8 @@ function bundleRenderer() {
 
   const read = (file) => fs.readFileSync(path.join(sourceDir, file), 'utf8');
   const js = scripts.map((file) => `/* ${file} */\n${compactJavaScript(read(file))}\n`).join('\n;\n');
+  // The app loads the diagram library only when a reply holds a diagram.
+  fs.copyFileSync(path.join(__dirname, '..', 'node_modules', 'mermaid', 'dist', 'mermaid.min.js'), path.join(sourceDir, 'mermaid.bundle.js'));
   // Reject syntax errors and cross-file declaration conflicts during packaging.
   new (require('node:vm').Script)(js, { filename: 'renderer.bundle.js' });
   for (const [file, contents] of [
