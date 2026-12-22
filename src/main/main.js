@@ -1037,7 +1037,8 @@ handle('ollama:test', async () => {
   return { ok: false, error: OLLAMA_HINT[ollamaState] || 'No response from Ollama.' };
 });
 handle('ollama:start', () => startOllama());
-require('./ipc-features').registerFeatureIpc({ handle, store, getCurrentProject: () => currentProject });
+require('./ipc-features').registerFeatureIpc({ handle, store, getCurrentProject: () => currentProject,
+  pickFolder: async (title) => (await dialog.showOpenDialog(win, { properties: ['openDirectory'], title })).filePaths[0] || null });
 handle('mcp:status', () => {
   const servers = store.getSettings().mcpServers || {};
   return [...mcp.status(), ...(areSettingsServersTrusted(servers) ? [] : pendingSettingsMcp(servers))];

@@ -23,6 +23,7 @@ interface Window {
   drops: Record<string, (...args: any[]) => any>;
   DROPsUI: Record<string, (...args: any[]) => any>;
   SettingsUI: { openSettings(...args: any[]): void };
+  PluginsUI: { openPlugins(): void };
   UI_STRINGS: typeof UI_STRINGS;
   Panels: typeof Panels;
   DiffHunks: typeof import('../shared/diff-hunks');

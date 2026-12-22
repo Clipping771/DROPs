@@ -778,7 +778,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   assert.equal(await removed.evaluate((el) => getComputedStyle(el).textDecorationLine), 'line-through');
 });
 
-test('skills added from the web are listed in Settings and can be removed', async () => {
+test('skills added from the web are listed under Plugins and can be removed', async () => {
   const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'three-scroll');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: three-scroll\ndescription: Scroll driven 3D pages\n---\nUse one timeline.');
@@ -786,11 +786,12 @@ test('skills added from the web are listed in Settings and can be removed', asyn
   try {
     await win.evaluate(() => Panels.openSettings('tools'));
     assert.equal(await win.locator('#setSkillSearch').getAttribute('aria-checked'), 'true');
-    const row = win.locator('#skillList .mcp-row');
+    await win.locator('#openPluginsBtn').click();
+    const row = win.locator('.plugins-page [data-kind="skill"][data-id="three-scroll"]');
     await row.getByText('maker/skills').waitFor();
     await row.scrollIntoViewIfNeeded();
-    await win.getByRole('button', { name: 'Remove the skill three-scroll' }).click();
-    await win.locator('#skillList').getByText('None yet.').waitFor();
+    await win.getByRole('button', { name: 'Remove: three-scroll' }).click();
+    await row.waitFor({ state: 'detached' });
     assert.equal(fs.existsSync(dir), false);
   } finally { await win.keyboard.press('Escape'); fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -4012,6 +4013,64 @@ test('an MCP server that needs a sign-in shows its address and opens the browser
     await win.keyboard.press('Escape');
     await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 }).catch(() => {});
     await win.evaluate(() => window.drops.setSettings({ mcpServers: {} }));
+    await app.evaluate(({ shell }) => { shell.openExternal = globalThis.realOpen; });
+    await as.close();
+  }
+});
+
+test('a plugin from a folder shows what it may do, is installed, and is removed, all from the side menu', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plug-src-'));
+  fs.mkdirSync(path.join(dir, 'skills', 'greet'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills', 'greet', 'SKILL.md'), '---\nname: greet\ndescription: Greets\n---\nSay hello.');
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name: 'hello-plugin', version: '1.2.0', description: 'Says hello', skills: [{ name: 'greet', path: 'skills/greet' }] }));
+  await app.evaluate(({ dialog }, d) => { globalThis.realDialog = dialog.showOpenDialog; dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
+  try {
+    await win.evaluate(() => { if (!document.body.classList.contains('menu-open')) Panels.toggleSide(); });
+    await win.click('#sidePluginsBtn');
+    await win.click('#plugFolder');
+    await win.getByText(/Adds 1 skill\(s\): greet/).waitFor();
+    await win.getByRole('button', { name: 'Install', exact: true }).click();
+    const row = win.locator('.plug-row[data-id="hello-plugin"]');
+    await row.getByText('Version 1.2.0').waitFor();
+    await row.getByRole('button', { name: 'Remove: hello-plugin' }).click();
+    await win.locator('.modal').getByRole('button', { name: 'Remove', exact: true }).click();
+    await row.waitFor({ state: 'detached' });
+  } finally {
+    await win.keyboard.press('Escape');
+    await app.evaluate(({ dialog }) => { dialog.showOpenDialog = globalThis.realDialog; });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a service is connected, signed in to and disconnected with a button, and other servers stay as they are', async () => {
+  const as = await require('./fixtures/oauth-server').oauthServer();
+  await app.evaluate(({ shell }) => { globalThis.realOpen = shell.openExternal; shell.openExternal = async (url) => { fetch(url).catch(() => {}); }; });
+  try {
+    await win.evaluate((url) => { SERVICES.push({ id: 'svc-test', name: 'Test service', what: 'For this test', url, allowLocal: true }); return window.drops.setSettings({ mcpServers: { mine: { url: 'https://example.invalid/mcp', disabled: true } } }); }, `${as.base}/mcp`);
+    await win.evaluate(async () => { S.settings = await window.drops.getSettings(); });
+    await win.evaluate(() => window.PluginsUI.openPlugins());
+    const row = win.locator('.plug-row[data-id="svc-test"]');
+    await row.getByRole('button', { name: 'Connect: Test service' }).click();
+    const signIn = row.getByRole('button', { name: 'Sign in: Test service' });
+    await signIn.waitFor({ timeout: 20000 });
+    assert.ok((await row.textContent()).includes(as.base), 'the address is shown before the browser opens');
+    await signIn.click();
+    await win.waitForFunction(() => /Connected · 1 tool/.test(document.querySelector('.plug-row[data-id="svc-test"]')?.textContent || ''), null, { timeout: 20000 });
+    const saved = () => win.evaluate(async () => (await window.drops.getSettings()).mcpServers);
+    assert.deepEqual(Object.keys(await saved()), ['mine', 'svc-test']);
+    assert.equal((await saved())['svc-test'].trust, undefined, 'it asks before it is used');
+    await row.getByRole('button', { name: 'Asks first: Test service' }).click();
+    await win.getByRole('button', { name: 'Let it' }).click();
+    await row.getByRole('button', { name: 'Asks nothing: Test service' }).waitFor({ timeout: 20000 });
+    assert.equal((await saved())['svc-test'].trust, true);
+    await row.getByRole('button', { name: 'Disconnect: Test service' }).click();
+    await row.getByRole('button', { name: 'Connect: Test service' }).waitFor();
+    assert.deepEqual(Object.keys(await saved()), ['mine']);
+  } finally {
+    await win.evaluate(() => { SERVICES.splice(SERVICES.findIndex((x) => x.id === 'svc-test'), 1); });
+    await win.keyboard.press('Escape');
+    await win.waitForSelector('.plugins-page', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await win.evaluate(async () => { S.settings = await window.drops.setSettings({ mcpServers: {} }); });
     await app.evaluate(({ shell }) => { shell.openExternal = globalThis.realOpen; });
     await as.close();
   }

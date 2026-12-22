@@ -61,7 +61,7 @@ window.SettingsUI = (() => {
     const sections = [
       ['general', 'General', 'sliders'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
       ['providers', 'API keys & providers', 'key'], ['models', 'Models & cost', 'cpu'],
-      ['agent', 'Agent', 'bot'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools & MCP', 'plug'], ['safety', 'Safety & sandbox', 'shield'],
+      ['agent', 'Agent', 'bot'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools', 'plug'], ['safety', 'Safety & sandbox', 'shield'],
       ['privacy', 'Privacy & data', 'eyeOff'], ['advanced', 'Advanced', 'terminal'], ['about', 'About', 'info'],
     ];
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
@@ -171,20 +171,22 @@ window.SettingsUI = (() => {
             ${setItem('Lessons learned', 'Rules DROPs wrote down from its own mistakes. Read them, or remove the ones you do not agree with.', '<button type="button" class="btn sm" id="ctxLessonsBtn">Open lessons</button>')}
           </div>
         </section>
-        <section class="set-sec" data-sp="tools"><h2>Tools & MCP</h2><p class="set-desc">Connect GitHub, databases, issue trackers, browsers and more through the Model Context Protocol. Tools appear to the agent as <code>mcp__server__tool</code> and ask for permission unless the server has <code>"trust": true</code>. Full auto uses trusted servers only. Sandbox and Auto review work inside Docker and cannot use these tools.</p>
+        <section class="set-sec" data-sp="tools"><h2>Tools</h2><p class="set-desc">What DROPs may use on this computer, and files for people who like to set things up by hand.</p>
           <div class="set-card">
-            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
-            ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
+            ${setItem('Plugins', 'Connect services such as Notion or Linear, install plugins and see your skills. Also in the side menu.', '<button type="button" class="btn sm" id="openPluginsBtn">Open Plugins</button>')}
           </div>
           <div class="set-card"><div class="set-sub">This computer</div>
             ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
           </div>
           <div class="set-card"><div class="set-sub">Skills</div>
             ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
-            ${setItem('Added from the web', 'Available in every project.', '<div id="skillList" class="mcp-list"></div>', 'stack')}
           </div>
           <div class="set-card"><div class="set-sub">Custom slash commands</div>
             ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
+          </div>
+          <div class="set-card"><div class="set-sub">Servers by hand (MCP)</div>
+            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
+            ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
           </div>
         </section>
         <section class="set-sec" data-sp="safety"><h2>Safety & sandbox</h2><p class="set-desc">Destructive commands, commands that write outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets in tool output are masked before the model sees them.</p>
@@ -433,21 +435,7 @@ window.SettingsUI = (() => {
       } finally { pollHeal.disabled = !S.project; }
     };
     val('#setAllowCmds', (s.allowCommands || '')); val('#setDenyCmds', (s.denyCommands || '')); val('#setAfterEdit', s.afterEditCommand || ''); val('#setHooks', typeof s.hooks === 'string' ? s.hooks : s.hooks ? JSON.stringify(s.hooks, null, 2) : '');
-    const paintSkills = async () => {
-      const box = $('#skillList', m); if (!box) return;
-      const list = await api.skillsInstalled().catch(() => []);
-      box.replaceChildren(...(list.length ? list.map((k) => {
-        const row = h('div', 'mcp-row');
-        const remove = h('button', 'btn ghost sm', 'Remove');
-        remove.type = 'button';
-        remove.setAttribute('aria-label', `Remove the skill ${k.name}`);
-        remove.onclick = async () => { remove.disabled = true; await api.skillsRemove(k.name); paintSkills(); };
-        row.title = k.description;
-        row.append(h('b', '', k.name), h('span', 'muted', k.source), remove);
-        return row;
-      }) : [h('span', 'muted', 'None yet.')]));
-    };
-    paintSkills();
+    $('#openPluginsBtn', m).onclick = async () => { await close(); if (!$('.settings-page')) window.PluginsUI.openPlugins(); };
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
@@ -456,15 +444,11 @@ window.SettingsUI = (() => {
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
     $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
+    // Only packages their makers still look after: npx runs whatever is published under the name.
     const PRESETS = {
-      'google-workspace': { command: 'npx', args: ['-y', '@googleworkspace/mcp@latest'], denyTools: ['*_delete*', '*_trash*'] },
       filesystem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', S.project || '.'] },
-      github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'YOUR_TOKEN' } },
+      github: { url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer YOUR_TOKEN' } },
       playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
-      postgres: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/mydb'] },
-      context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp@latest'] },
-      slack: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-slack'], env: { SLACK_BOT_TOKEN: 'YOUR_TOKEN', SLACK_TEAM_ID: 'YOUR_TEAM_ID' } },
-      notion: { url: 'https://mcp.notion.com/mcp' },
     };
     const pBar = $('#mcpPresets', m);
     if (pBar) {

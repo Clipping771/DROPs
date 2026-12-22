@@ -9216,3 +9216,31 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 [data-theme="light"] .diff .ln .no { color: #55555a; }
 /* The conversation can be scrolled with the keyboard; a thin line says so instead of a frame around the whole window. */
 .thread-wrap:focus-visible { outline: 1px solid var(--hairline-2); outline-offset: -1px; }
+
+/* Plugins page */
+.settings-page .plug-window { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: min(860px, 100%); }
+.plug-title { margin: 0 0 4px; font-size: 26px; font-weight: 400; }
+.plug-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
+.plug-bar .input { flex: 1 1 220px; }
+.plug-tabs { display: flex; gap: 2px; }
+.plug-tabs button { padding: 0 14px; min-height: 34px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.plug-tabs button:hover { color: var(--text); }
+.plug-tabs button[aria-pressed="true"] { background: var(--hover); color: var(--text); }
+.plugins-page section { margin-top: 24px; }
+.plugins-page h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.plug-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.plug-list > :last-child { border-bottom: 0; }
+.plug-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 230px; min-width: 0; }
+.plug-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.plug-state { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.plug-row .btn { flex-shrink: 0; }
+.plug-note, .plug-empty { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; }
+.plug-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px 0; }
+.plug-form label { display: flex; flex-direction: column; gap: 5px; flex: 1 1 140px; font-size: 12.5px; color: var(--muted); }
+.plug-form label:nth-child(2) { flex: 3 1 260px; }
+
+/* Side menu: rarely used things under "More", Settings at the bottom */
+.side-more { display: flex; flex-direction: column; padding-left: 14px; }
+.side-more[hidden] { display: none; }
+.side-foot { flex-shrink: 0; padding: 8px 10px; border-top: 1px solid var(--line); }
+.side-foot .side-nav-btn { width: 100%; }

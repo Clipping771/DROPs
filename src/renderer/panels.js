@@ -216,10 +216,14 @@ const Panels = (() => {
         $('#inspTabs button[data-tab="tasks"]')?.click();
       };
     }
-    const custBtn = $('#sideCustomizationsBtn');
-    if (custBtn && !custBtn.dataset.bound) {
-      custBtn.dataset.bound = '1';
-      custBtn.onclick = () => Panels.openSettings?.('tools');
+    const more = $('#sideMoreBtn');
+    if (more && !more.dataset.bound) {
+      more.dataset.bound = '1';
+      more.onclick = () => { const box = $('#sideMore'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); };
+      const leave = (id, run) => { $(id).onclick = () => { document.body.classList.remove('menu-open'); run(); }; };
+      leave('#sidePaletteBtn', () => openPalette()); leave('#sidePluginsBtn', () => window.PluginsUI.openPlugins());
+      leave('#sideSplitBtn', () => (S.split ? setSplit(null) : openSplitPicker())); leave('#sideBrowserBtn', () => switchTab('browser')); leave('#sideTerminalBtn', () => switchTab('terminal'));
+      leave('#sideLessonsBtn', () => lessonsBox()); leave('#sideDreamBtn', () => dreamBox()); leave('#sideImportBtn', () => importSession());
     }
     const openProjBtn = $('#sideOpenProjBtn');
     if (openProjBtn && !openProjBtn.dataset.bound) {
@@ -2534,7 +2538,8 @@ const Panels = (() => {
       ['Settings', 'Ctrl ,', () => openSettings(), 'settings'],
       ['Settings: API keys & providers', '', () => openSettings('providers'), 'key'],
       ['Settings: models, Auto routing & budget', '', () => openSettings('models'), 'cpu'],
-      ['Settings: MCP servers & sandbox', '', () => openSettings('tools'), 'plug'],
+      ['Plugins: connect services, add plugins and skills', '', () => window.PluginsUI.openPlugins(), 'plug'],
+      ['Settings: tools and MCP servers by hand', '', () => openSettings('tools'), 'plug'],
       ['Compact context now', '/compact', () => compactNow(), 'layers'],
       ['Export conversation to Markdown', '/export', () => exportSession('md'), 'download'],
       ['Export HTML review report (share with your team)', '', () => exportSession('html'), 'upload'],

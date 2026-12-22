@@ -74,7 +74,7 @@ const SETTINGS_I18N = {
     setNav_agent: 'Agent',
     setNav_context: 'Context & memory',
     setNav_advanced: 'Advanced',
-    setNav_tools: 'Tools & MCP',
+    setNav_tools: 'Tools',
     setNav_safety: 'Safety & sandbox',
     setNav_appearance: 'Appearance',
     setNav_shortcuts: 'Keyboard shortcuts',
