@@ -18,12 +18,13 @@ const forced = (process.env.UI_TEST_WINDOW || '').match(/^(\d+)x(\d+)$/);
  * Gives the window this size and waits until the page has it. Someone using the PC may have maximised, minimised or
  * moved the test's window, and one request can get lost then: it is put back to normal and asked again, up to five
  * times. If the page still has another size, the error says what the window reported.
+ * The main window is the oldest one: a notification card of DROPs is a window too, and can be first in the list.
  */
 async function resizeWindow(width, height) {
   let state;
   for (let i = 0; i < 5; i++) {
     state = await app.evaluate(({ BrowserWindow }, s) => {
-      const b = BrowserWindow.getAllWindows()[0];
+      const b = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
       const was = { minimized: b.isMinimized(), maximized: b.isMaximized(), fullScreen: b.isFullScreen(), bounds: b.getBounds() };
       if (was.minimized) b.restore();
       if (was.fullScreen) b.setFullScreen(false);
@@ -42,7 +43,7 @@ async function resizeWindow(width, height) {
 async function fitDesktop() {
   const size = forced ? { width: +forced[1], height: +forced[2] } : { width: 1440, height: 900 };
   await app.evaluate(({ BrowserWindow }, s) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
     w.webContents.disableDeviceEmulation(); w.webContents.setZoomFactor(1);
     w.setMinimumSize(300, 300); w.setBounds({ x: 0, y: 0, ...s });
   }, size);
@@ -55,10 +56,10 @@ async function fitDesktop() {
     await new Promise((r) => setTimeout(r, 600));
     const { w, h } = await win.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     if (w >= 1400 && h >= 820) return;
-    const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+    const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.getZoomFactor());
     const next = Math.max(0.4, zoom * Math.min(w / 1440, h / 860));
     if (Math.abs(next - zoom) < 0.005) continue;
-    await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), next);
+    await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.setZoomFactor(f), next);
     await win.waitForFunction((before) => innerWidth !== before, w, { timeout: 3000 }).catch(() => {});
   }
   const { w } = await win.evaluate(() => ({ w: innerWidth }));
@@ -84,7 +85,7 @@ before(async () => {
   await win.bringToFront();
   // On Windows the buttons themselves are off, so a click in the middle of a test changes nothing either. The real
   // mouse passes through the window: its moves, mixed with the test's own, broke hovers and drags.
-  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimizable(false); w.setMaximizable(false); w.setIgnoreMouseEvents(true); });
+  if (process.platform === 'win32') await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)); w.setMinimizable(false); w.setMaximizable(false); w.setIgnoreMouseEvents(true); });
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   // These tests check the desktop layout (sidebar and right panel), which narrow windows hide. A CI
   // machine's screen can be small (xvfb starts at 640x480), so the window size is set, not inherited.
@@ -112,7 +113,7 @@ let firstRunSettings = false;
 afterEach(async (t) => {
   if (/** @type {any} */ (t).passed !== false || !win || win.isClosed()) return;
   const limit = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r('no answer'), 3000))]).catch((e) => e.message);
-  const state = await limit(app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; return { minimized: b.isMinimized(), maximized: b.isMaximized(), focused: b.isFocused(), bounds: b.getBounds(), zoom: b.webContents.getZoomFactor() }; }));
+  const state = await limit(app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)); return { minimized: b.isMinimized(), maximized: b.isMaximized(), focused: b.isFocused(), bounds: b.getBounds(), zoom: b.webContents.getZoomFactor() }; }));
   const page = await limit(win.evaluate(() => new Promise((r) => { let frames = 0; const f = () => { frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => r({ framesIn500ms: frames, visibility: document.visibilityState, body: document.body.className }), 500); })));
   console.log(`window after the failed test: ${JSON.stringify({ state, page })}`);
 });
@@ -197,7 +198,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
 
   // On a small screen (the macOS CI runner) the page is zoomed out to lay out like a desktop window, so a pointer
   // step and a box edge land on device pixels: sizes are then exact only to one device pixel, not one CSS pixel.
-  const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  const zoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).webContents.getZoomFactor());
   const tol = zoom >= 1 ? 1 : 1 / zoom + 0.5;
   const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= tol, `${what}: ${actual} vs ${expected} (zoom ${zoom})`);
 
@@ -2646,7 +2647,7 @@ test('desktop notifications open the originating session and send its quick repl
       delete globalThis.testDesktopNotification;
       delete globalThis.restoreTestNotification;
     };
-    BrowserWindow.getAllWindows()[0].hide();
+    BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).hide();
   });
   try {
     await win.evaluate((id) => notifyDesktop('DROPs', 'Notification fixture', id), sessionId);
@@ -2655,7 +2656,7 @@ test('desktop notifications open the originating session and send its quick repl
       globalThis.testDesktopNotification.emit('click');
     });
     await win.waitForFunction((id) => currentView()?.id === id, sessionId, { timeout: 5000 });
-    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true);
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).isVisible()), true);
 
     await win.evaluate(async () => {
       document.querySelector('#input').value = 'Unsent draft';
@@ -2667,7 +2668,7 @@ test('desktop notifications open the originating session and send its quick repl
       window.restoreNotificationSend = () => { doSend = original; };
       await newSession();
     });
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].hide(); });
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).hide(); });
     await win.evaluate((id) => {
       const view = S.views.get(id);
       view.data.title = 'Set up DROPs';
@@ -2695,7 +2696,7 @@ test('desktop notifications open the originating session and send its quick repl
     await win.evaluate(() => { window.restoreNotificationSend?.(); return window.drops.setSettings({ notifyApproval: false }); });
     await app.evaluate(({ BrowserWindow }) => {
       globalThis.restoreTestNotification?.();
-      BrowserWindow.getAllWindows()[0].show();
+      BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b)).show();
     });
   }
 });
@@ -2997,7 +2998,7 @@ test('Home keeps the composer and controls visible in a short window', async () 
   const fullSize = (await orb.boundingBox()).height;
   try {
     await app.evaluate(({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows()[0];
+      const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
       w.webContents.setZoomFactor(1);
       w.setSize(1100, 640);
     });
@@ -3406,7 +3407,7 @@ test('a saved provider loads every catalog page, including a slow first response
       question: 'Which business should I build the site for?', options: ['Bakery', 'Cafe', 'Tailor', 'Salon'] });
   }, project);
   await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = BrowserWindow.getAllWindows().reduce((a, b) => (a.id < b.id ? a : b));
     w.webContents.setZoomFactor(1);
     w.setMinimumSize(300, 300);
     w.setBounds({ x: 0, y: 0, width: 1100, height: 540 });
