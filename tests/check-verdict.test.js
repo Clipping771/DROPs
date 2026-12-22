@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { testCounts, commandParts, verdict, settledBy } = require('../src/main/check-verdict');
+const { withStepCodes, stepCodes, testCounts, commandParts, verdict, settledBy } = require('../src/main/check-verdict');
 const { recordVerification } = require('../src/main/agent-evidence');
 const { notePlan, planProblems } = require('../src/main/harness-discipline');
 const guards = require('../src/main/guards');
@@ -136,4 +136,45 @@ test('checks that printed exit code 0 passed, although a command behind them tha
   const mixed = verdict({ command: 'node cli.js list; echo "a=$LASTEXITCODE"; node bad.js; echo "b=$LASTEXITCODE"', output: 'a=0\nb=1', isError: false, isCheck });
   assert.equal(mixed.passed, false);
   assert.deepEqual(mixed.checks, ['node bad.js']);
+});
+
+test('a bare $LASTEXITCODE shows the exit code of the command before it', () => {
+  const r = verdict({ command: 'node check.js; $LASTEXITCODE', output: 'nothing to see\n1\n', isError: false, isCheck: (p) => /check\.js/.test(p) });
+  assert.equal(r.passed, false);
+  assert.equal(verdict({ command: 'node check.js; $LASTEXITCODE', output: 'fine\n0\n', isError: false, isCheck: (p) => /check\.js/.test(p) }).passed, true);
+});
+
+test('a number at the start of a line of test output is no exit code', () => {
+  const r = verdict({ command: 'npm run test; $LASTEXITCODE', output: `TAP version 13\n1..11\n# pass 11\n# fail 0\n0\n`, isError: false, isCheck: () => false });
+  assert.equal(r.passed, true);
+  assert.equal(verdict({ command: 'node check.js; echo $LASTEXITCODE', output: '1..3 done\n0\n', isError: false, isCheck: (p) => /^node/.test(p) }).passed, true);
+});
+
+test('programs in the middle of a plain PowerShell line print their exit code; anything unusual stays untouched', () => {
+  const w = withStepCodes('node a.js; npm run test; echo "x;y"');
+  assert.deepEqual(w.steps, ['node a.js']);
+  assert.match(w.command, /node a\.js; Write-Host .*npm run test; echo "x;y"$/);
+  for (const same of ['npm test', 'node a.js; echo $LASTEXITCODE', 'node a.js; if ($?) { npm test }', 'for ($i=0;$i -lt 3;$i++) { node a.js }', 'node a.js && node b.js; ls', "@'\nnode a.js; x\n'@ | node", 'node -e "a \\"b; c\\""; npm test', 'node "a.js; ls'])
+    assert.equal(withStepCodes(same).command, same, same);
+});
+
+test('the printed codes are the real ones, and the exit code of the line stays', { skip: process.platform !== 'win32', timeout: 60_000 }, async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), tools = require('../src/main/tools');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-steps-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'ok.js'), 'console.log("fine")'); fs.writeFileSync(path.join(root, 'bad.js'), 'process.exit(3)');
+  const ctx = { root, readFiles: new Map(), procs: {} };
+  const run = async (command) => (await tools.prepare(ctx, 'shell', { command })).run(() => {});
+  const r = await run('node ok.js; node bad.js; node ok.js');
+  assert.deepEqual(r.steps.map((x) => x.code), [0, 3]);
+  assert.equal(r.isError, false);
+  assert.equal((await run('node ok.js; node bad.js')).isError, true);
+  // A program that is not there must not inherit the 0 of the one before it.
+  const none = await run('node ok.js; pytest x; echo end');
+  assert.deepEqual(none.steps.filter((x) => /pytest/.test(x.text) && x.code === 0), []);
+  const line = 'node bad.js; npm run test; echo done';
+  const v = verdict({ command: line, output: '# tests 0', isError: false, empty: true, isCheck: (p) => /^node/.test(p), steps: [{ text: 'node bad.js', code: 3 }] });
+  assert.equal(v.passed, false);
+  assert.equal(verdict({ command: line, output: '# tests 0', isError: false, empty: true, isCheck: (p) => /^node/.test(p), steps: [{ text: 'node bad.js', code: 0 }] }).passed, true);
+  assert.deepEqual(stepCodes(['node a.js'], 'x\n[step 1: exit code 0]\r\ny'), [{ text: 'node a.js', code: 0 }]);
 });

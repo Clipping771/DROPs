@@ -45,14 +45,51 @@ function commandParts(command) {
 const tidy = (part) => part.replace(/\s+\d?>(?:&\d|\s*\S+)/g, '').split(/\s\|\s/)[0].replace(/\\/g, '/').replace(/\s+/g, ' ').trim().toLowerCase()
   .replace(/^(npm|pnpm|yarn|bun) (?:run )?(?:test|t)\b/, '$1 run test');
 
+const PROGRAM = /^(?:node|npm|npx|pnpm|yarn|bun|deno|python3?|py|pytest|cargo|go|dotnet|php|ruby|tsc|tsx|vitest|jest)(?:\.cmd|\.exe)?\s/i;
+const SHOWS_CODE = /^(?:echo|write-(?:host|output)|\$LASTEXITCODE\b)/i;
+const STEP_CODE = /^\[step (\d+): exit code (-?\d+)\]\s*$/gm;
+
+/**
+ * "node check.js; npm test" in PowerShell: only the last exit code comes back, so nobody knows whether the first part passed.
+ * Each program in the middle of a plain line prints its own code. Lines with anything unusual stay as they are.
+ * @returns {{ command: string, steps: string[] }}
+ */
+function withStepCodes(command) {
+  const same = { command, steps: [] }, s = String(command || '');
+  if (/[\n\r`#]|\$\?|@['"({]|<<|--%/.test(s)) return same;
+  const parts = []; let quote = '', depth = 0, from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; else if (c === '\\' && s[i + 1] === quote) return same; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if ('({['.includes(c)) depth++;
+    else if (')}]'.includes(c)) depth--;
+    else if (c === ';' && depth === 0) { parts.push(s.slice(from, i)); from = i + 1; }
+  }
+  if (quote || depth) return same;
+  parts.push(s.slice(from));
+  const steps = [];
+  const out = parts.map((p, i) => {
+    if (i === parts.length - 1 || !PROGRAM.test(p.trim()) || /&&|\|\|/.test(p) || SHOWS_CODE.test(parts[i + 1].trim())) return p;
+    steps.push(p.trim());
+    // Set back first: a program that is not there leaves the old code behind.
+    return ` $global:LASTEXITCODE=$null;${p}; Write-Host ('[step ${steps.length}: exit code ' + $LASTEXITCODE + ']')`;
+  });
+  return steps.length ? { command: out.join(';').trim(), steps } : same;
+}
+
+/** The codes those steps printed: [{ text, code }] */
+const stepCodes = (steps, output) => [...plain(output).matchAll(STEP_CODE)].map((m) => ({ text: steps[Number(m[1]) - 1], code: Number(m[2]) })).filter((x) => x.text);
+
 /** The exit codes a line printed itself ("npm test; echo exit:$LASTEXITCODE"): part index -> code of the part before it. */
 function printedCodes(parts, output) {
   const text = plain(output), out = new Map(); let from = 0;
   parts.forEach((p, i) => {
-    const m = i > 0 && /^(?:echo|write-(?:host|output))\s+(.*)$/i.exec(p.text);
-    if (!m || !/\$(?:LASTEXITCODE|\?)/i.test(m[1])) return;
-    const shown = m[1].replace(/["']/g, '').replace(/\$\(?(?:LASTEXITCODE|\?)\)?/i, '\u0000');
-    const re = new RegExp(`^${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+').replace('\u0000', '(-?\\d+)').split('$')[0]}`, 'm');
+    const m = i > 0 && /^(?:(?:echo|write-(?:host|output))\s+(.*)|(\$LASTEXITCODE))$/i.exec(p.text);
+    const said = m ? m[1] || m[2] : '';
+    if (!/\$(?:LASTEXITCODE|\?)/i.test(said)) return;
+    const shown = said.replace(/["']/g, '').replace(/\$\(?(?:LASTEXITCODE|\?)\)?/i, '\u0000');
+    const re = new RegExp(`^${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+').replace('\u0000', '(-?\\d+)').split('$')[0]}${/\u0000$/.test(shown.trim()) ? '\\s*$' : '(?!\\d)'}`, 'm');
     const hit = re.exec(text.slice(from));
     if (hit) { from += hit.index + hit[0].length; out.set(i - 1, Number(hit[1])); }
   });
@@ -61,15 +98,15 @@ function printedCodes(parts, output) {
 
 /**
  * The verdict on a finished check command.
- * @param {{ command: string, output: string, isError: boolean, empty?: boolean, isCheck: (part: string) => boolean }} run
+ * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], isCheck: (part: string) => boolean }} run
  *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
  * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean }}
  *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
  */
-function verdict({ command, output, isError, isCheck, empty = false }) {
+function verdict({ command, output, isError, isCheck, empty = false, steps = [] }) {
   const counts = testCounts(output);
   const parts = commandParts(command), codes = printedCodes(parts, output);
-  const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), code: codes.get(i),
+  const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), code: codes.get(i) ?? steps.find((x) => x.text === p.text)?.code,
     chainedToEnd: parts.slice(i, -1).every((x) => x.chained) })).filter((p) => p.runner || isCheck(p.text));
   if (empty) {
     const others = checks.filter((p) => !p.runner);
@@ -97,4 +134,4 @@ function settledBy(failed, passed) {
   return failed.every((f) => passed.includes(f) || (whole && TEST_RUNNER.test(f)));
 }
 
-module.exports = { testCounts, commandParts, verdict, settledBy };
+module.exports = { withStepCodes, stepCodes, testCounts, commandParts, verdict, settledBy };

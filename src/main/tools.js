@@ -1793,12 +1793,14 @@ async function prepare(ctx, name, input) {
         run: async (onChunk) => {
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
-          const r = await shell.run(input.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          const { withStepCodes, stepCodes } = require('./check-verdict');
+          const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
+          const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           let out = stripAnsi(r.output).trim();
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
           if (r.killed === 'aborted') head = `[command stopped by user]\n`;
-          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0 };
+          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0, ...(plan.steps.length ? { steps: stepCodes(plan.steps, r.output) } : {}) };
         },
       };
     }

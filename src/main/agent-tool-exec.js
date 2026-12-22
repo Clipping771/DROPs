@@ -459,13 +459,14 @@ async function execute(session, call, prep) {
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
   const exitError = typeof res === 'object' && !!res.isError;
   // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
-  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite,
+  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite, steps: typeof res === 'object' ? res.steps : undefined,
     isCheck: (part) => guards.isVerificationCommand(part, run.verify, [...run.editedFiles]) }) : null;
   // No tests in the project: nothing failed when another check has passed since the last change.
   const stillProven = emptySuite && !exitError && !outcome?.hiddenFail && (outcome?.passed || (run.verifiedAfterEdit && run.lastVerify === 'pass'));
   const isError = exitError || !!outcome?.hiddenFail || (emptySuite && !stillProven);
   if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
-  if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.' : ''}`;
+  if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.'
+    : outcome?.checks.length > 1 ? ' So this line proved nothing: run your own check once more alone, so that its exit code is seen. That is enough; do not run the empty test command again.' : ''}`;
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);
