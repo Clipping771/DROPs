@@ -713,7 +713,7 @@ class AgentSession {
     if (plan.verification) mdSections.push(`## Verification\n\`\`\`bash\n${plan.verification}\n\`\`\``);
     plan.markdown = mdSections.join('\n\n') + '\n';
     try {
-      const planDir = path.join(brand.dataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
+      const planDir = path.join(brand.appDataDir(), 'plans', String(this.data.id || 'default').replace(/[^a-z0-9_-]/gi, '_'));
       fs.mkdirSync(planDir, { recursive: true });
       const planPath = path.join(planDir, 'implementation_plan.md');
       fs.writeFileSync(planPath, plan.markdown, 'utf8');

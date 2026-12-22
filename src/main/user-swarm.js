@@ -76,12 +76,12 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
       return { ok: false, consoleErrors: [], failedRequests: [], detail: 'Playwright browser unavailable' };
     }
     if (action.kind === 'open') {
-      const out = await browser.run(projectDir || process.cwd(), { action: 'open', url: u });
+      const out = await browser.act(projectDir || process.cwd(), { action: 'open', url: u }).then((r) => (typeof r === 'string' ? r : JSON.stringify(r)));
       const errMatch = String(out || '').match(/Console errors?:\s*(.+)/i);
       return { ok: !/Could not open/i.test(String(out)), consoleErrors: errMatch ? [errMatch[1]] : [], failedRequests: [] };
     }
     if (action.kind === 'press') {
-      await browser.run(projectDir || process.cwd(), { action: 'press', key: action.key || 'Tab' });
+      await browser.act(projectDir || process.cwd(), { action: 'press', key: action.key || 'Tab' });
       return { ok: true, consoleErrors: [], failedRequests: [] };
     }
     return { ok: true, consoleErrors: [], failedRequests: [] };
