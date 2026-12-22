@@ -296,10 +296,10 @@ const SHIP_CHECK_DEF = {
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['check', 'comments', 'reply'], description: 'check (default), comments (read PR review comments), or reply (post reply after approval)' },
+      action: { type: 'string', enum: ['check', 'comments', 'reply', 'watch', 'unwatch'], description: 'check (default), comments (read PR review comments), reply (post reply after approval), watch (only when the user asks: DROPs starts you again in this chat when a CI check of `pr` fails, it conflicts, or a project member comments; at most 3 times), unwatch' },
       base: { type: 'string', description: 'Optional base git ref to compare against (default: origin/main or main)' },
       include_ci: { type: 'boolean', description: 'Check open GitHub PR and CI status via `gh` (default true)' },
-      pr: { type: 'number', description: 'Optional PR number for comments/reply' },
+      pr: { type: 'number', description: 'PR number for comments/reply (optional) and watch/unwatch (required)' },
       comment_id: { type: 'number', description: 'Inline review comment ID for reply' },
       reply_body: { type: 'string', description: 'Reply text for reply' },
     },

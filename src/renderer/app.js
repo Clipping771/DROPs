@@ -58,11 +58,12 @@ const S = { info: null, settings: null, theme: 'dark', lens: 'default', project:
 const INTERRUPTED = '[Request interrupted by user]';
 const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
 // Notes DROPs writes to the model travel as user messages. Older chats hold a few without the [DROPs…] mark.
-const WAKE_NOTE = '[DROPs background command]';
+// DROPs started these turns by itself: no message of the user.
+const WAKE_NOTE = /^\[DROPs (?:background command|pull request watch)\]/;
 const INTERNAL_NOTE = /^(?:\[DROPs|\[Untrusted hook output|Plan graph error: |Your previous tool call had malformed JSON|<mentioned_)/;
 /** The texts of a saved user message that the user really wrote: their prompt (always the first) and mid-run messages. */
 function ownTexts(texts, turnStart, toolResult) {
-  return texts.filter((t, i) => !t.text.startsWith(WAKE_NOTE) && (t.text.startsWith('[User steering] ') || (!toolResult && i === 0 && (turnStart || !INTERNAL_NOTE.test(t.text)))));
+  return texts.filter((t, i) => !WAKE_NOTE.test(t.text) && (t.text.startsWith('[User steering] ') || (!toolResult && i === 0 && (turnStart || !INTERNAL_NOTE.test(t.text)))));
 }
 const DROPS_NOTES = { plan: 'DROPs gave the agent the requirement checklist', 'evidence check': 'Evidence check: some requirements still need proof', 'completion guard': 'Completion guard: the task list still has open items', 'completion audit': 'Completion audit: a reviewer found missing work' };
 const SUMMARY_PREFIX = '[Context summary of the earlier conversation';
@@ -1375,11 +1376,11 @@ function renderHistory(v) {
         if (m._summary) { group = null; return; }
         const own = ownTexts(texts, live && turnAt.has(start + mi), toolResult);
         // DROPs went on by itself after a background command: a new turn, and the answer before it stands.
-        if (!toolResult && texts[0]?.text.startsWith(WAKE_NOTE)) {
+        if (!toolResult && WAKE_NOTE.test(texts[0]?.text)) {
           footer();
           turnIndex = live ? turnAt.get(start + mi) : undefined;
           prompt = null;
-          place(v, noticeEl('info', 'A background command ended; DROPs went on'));
+          place(v, noticeEl('info', texts[0].text.startsWith('[DROPs pull') ? 'The watched pull request needed work; DROPs went on' : 'A background command ended; DROPs went on'));
           group = null;
           return;
         }

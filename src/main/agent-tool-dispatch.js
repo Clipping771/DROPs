@@ -164,6 +164,23 @@ async function shipCheck(session, call) {
     const summary = u.input?.pr ? `PR #${u.input.pr} comments` : 'PR review comments';
     return reportTool(session, call, summary, () => require('./ship').prCommentsReport(session.data.projectDir, { prNumber: u.input?.pr }), 'Could not read PR comments');
   }
+  if (action === 'watch' || action === 'unwatch') {
+    const pr = Number(u.input?.pr), watcher = require('./pr-watch');
+    if (!Number.isInteger(pr) || pr <= 0) return fail(`ship_check ${action} needs the number of the pull request in \`pr\`.`);
+    if (action === 'unwatch') return reportTool(session, call, `Stop watching PR #${pr}`, async () => (watcher.stopWatch(session.data.projectDir, pr) ? `Stopped watching PR #${pr}.` : `PR #${pr} was not watched.`), 'Could not stop watching');
+    if (isPlanMode(session.data.mode) || isReviewMode(session.data.mode)) return fail('This read-only mode cannot watch a pull request: watching leads to commits.');
+    if (!session.deps.resend) return fail('Watching a pull request works in the DROPs app only.');
+    const summary = `Watch PR #${pr}`;
+    const r = await session.askPermission(u, { kind: 'schedule', summary: `Watch pull request #${pr} and go on in this chat by itself when it needs work (at most ${watcher.DEFAULT_MAX_TRIES} times)` }, session.data.mode === 'yolo', 'DROPs works on it later without a new message from you');
+    if (r.decision === 'deny') return fail(`The user does not want this pull request watched.${r.feedback ? ` Their words: ${r.feedback}` : ''}`);
+    return reportTool(session, call, summary, async () => {
+      const state = await require('./ship').inspectPrWatchState(session.data.projectDir, pr);
+      if (!state.hasPr) throw new Error(state.unknown ? 'GitHub did not answer (is `gh` installed and signed in?).' : `There is no pull request #${pr}.`);
+      if (state.pr?.state !== 'OPEN') throw new Error(`Pull request #${pr} is ${String(state.pr?.state).toLowerCase()}.`);
+      watcher.watchFor(session, pr);
+      return `Watching PR #${pr} until it is merged or closed, while DROPs is open. Do not poll it: end your turn when nothing else is left. DROPs starts you again when it needs work.`;
+    }, 'Could not watch the pull request');
+  }
   if (action === 'reply') {
     const mode = session.data.mode;
     if (isPlanMode(mode) || isReviewMode(mode)) {
