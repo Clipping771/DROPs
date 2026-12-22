@@ -1827,3 +1827,37 @@ test('browser: multiple tabs isolate pop-up badge/limit, reuse blank tab, report
     fs.rmSync(proj, { recursive: true, force: true });
   }
 });
+
+test('browser: the text that is named exactly is used, not a button that only contains it', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>x</title><ul><li>
+    <span ondblclick="this.textContent='editing'">Buy milk</span><button aria-label="Delete: Buy milk" onclick="this.closest('li').remove()">x</button></li></ul>
+    <button onclick="this.textContent='sent'">Send the order</button>`));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const key = `exact-${process.pid}`;
+  t.after(() => { srv.close(); return browser.act(key, { action: 'close' }); });
+  try { await browser.act(key, { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/` }); } catch (e) { if (/No browser/.test(e.message)) return t.skip(e.message); throw e; }
+  const r = await browser.act(key, { action: 'double_click', target: 'Buy milk' });
+  assert.match(r.text, /editing/, 'the item was double-clicked, not deleted');
+  assert.doesNotMatch(r.text, /was not found by that exact name/);
+  const send = await browser.act(key, { action: 'click', target: 'order' });
+  assert.match(send.text, /sent/);
+  assert.match(send.text, /"order" was not found by that exact name; the control "send the order" was used/);
+  assert.doesNotMatch((await browser.act(key, { action: 'read' })).text, /was not found by that exact name/);
+});
+
+test('browser: the live preview leaves a page the agent opened itself where it is', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  let loads = 0;
+  const own = http.createServer((req, res) => { if (req.url === '/') loads++; res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>own</title>own'); });
+  const preview = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>preview</title>preview'));
+  for (const s of [own, preview]) await new Promise((r) => s.listen(0, '127.0.0.1', () => r()));
+  const url = (s) => `http://127.0.0.1:${/** @type {any} */ (s.address()).port}/`, key = `preview-${process.pid}`;
+  t.after(() => { own.close(); preview.close(); return browser.act(key, { action: 'close' }); });
+  try { await browser.previewSync(key, url(preview)); await browser.act(key, { action: 'read' }); } catch (e) { if (/No browser/.test(e.message)) return t.skip(e.message); throw e; }
+  assert.match((await browser.act(key, { action: 'read' })).text, /preview/, 'an empty browser shows the preview');
+  await browser.act(key, { action: 'open', url: url(own) });
+  await browser.previewSync(key, url(preview), { reload: true });
+  assert.equal((await browser.act(key, { action: 'read' })).url, url(own));
+  assert.equal(loads, 2, 'it was loaded again to show the edit');
+});
