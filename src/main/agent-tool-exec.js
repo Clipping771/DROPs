@@ -487,6 +487,7 @@ async function execute(session, call, prep) {
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
   if (prep.kind === 'shell' && isError) text += session.debugFailure(run, u.input.command, text);
+  if (run.failCounts?.size && prep.kind === 'edit' && !isError) for (const file of editedPaths) (run.fixedFiles ||= new Set()).add(file);
   if (run.debugMode && prep.kind === 'edit') {
     for (const file of editedPaths) {
       if (/(^|[/\\])(tests?|__tests__|spec)[/\\]|\.(test|spec)\.[a-z]+$|_test\.(py|go)$|(^|[/\\])test_.*\.py$/i.test(file)) {

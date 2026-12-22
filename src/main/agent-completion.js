@@ -131,7 +131,7 @@ async function verificationFindings(session, t, replyText, findings) {
       session.emit('notice', { internal: true, message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
     }
-  } else if (run.debugMode && !run.debugTestNudged && run.lastVerify !== 'fail' && !(run.debugTestFiles?.size)) {
+  } else if (run.debugMode && !run.debugTestNudged && run.lastVerify !== 'fail' && !(run.debugTestFiles?.size) && fixedProjectCode(session, run)) {
     // A failure that needed real debugging must not come back: ask for a regression test once.
     run.debugTestNudged = true;
     findings.push('[DROPs debug] You fixed a failure that took several tries. Add a regression test that fails without your fix (or say in one line why a test is not possible here), run it, and in your final answer name the root cause in one sentence.');
@@ -682,6 +682,12 @@ function capLabels(session, t, message) {
 // Sent back for one detail, a small model ends with a reply about that detail alone; the user asked for a shop page
 // and reads "fixed the header overlap".
 const WHOLE_ANSWER = '\n\n[DROPs] The user does not see the reply you just wrote: your next one replaces it. When this is settled, write the final answer about the whole task (what you made or changed, how to open or use it, what you checked), not only about this point.';
+
+/** Whether the project's code was changed after a check failed; a mistake in the agent's own check script needs no regression test. */
+function fixedProjectCode(session, run) {
+  const commands = [...(run.failCounts?.keys() || [])].join(' ');
+  return !run.failCounts?.size || [...(run.fixedFiles || [])].some((f) => fs.existsSync(path.resolve(session.data.projectDir, f)) && !commands.includes(path.basename(f)));
+}
 
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
 const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;

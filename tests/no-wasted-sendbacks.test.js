@@ -196,3 +196,14 @@ test('a reported bug that was shown and checked with own scripts, removed by a c
   assert.deepEqual(sent.filter((x) => /verification guard|behavior check/i.test(x)), []);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => /repro/.test(f)), []);
 });
+
+test('a check script that was wrong twice asks for no regression test; code that was wrong twice does', { timeout: 90_000 }, async (t) => {
+  const run = (command) => ({ name: 'shell', input: { command } });
+  const check = (n) => ({ name: 'write_file', input: { path: 'verify.js', content: `if (require('./add')(2, 3) !== ${n}) throw new Error('not ${n}');\nconsole.log('ok');\n` } });
+  const code = (op) => ({ name: 'write_file', input: { path: 'add.js', content: `module.exports = (a, b) => a ${op} b;\n` } });
+  const files = { 'package.json': '{"name":"x"}', 'add.js': '' };
+  const own = await play(t, temp(t, files), [{ name: 'read_file', input: { path: 'add.js' } }, code('+'), check(6), run('node verify.js'), check(7), run('node verify.js'), check(5), run('node verify.js'), 'Done.'], {}, 'write add.js, a function that adds two numbers');
+  assert.deepEqual(own.filter((x) => /regression test/i.test(x)), []);
+  const real = await play(t, temp(t, files), [{ name: 'read_file', input: { path: 'add.js' } }, code('-'), check(5), run('node verify.js'), code('*'), run('node verify.js'), code('+'), run('node verify.js'), 'Done.'], {}, 'write add.js, a function that adds two numbers');
+  assert.ok(real.some((x) => /Add a regression test/.test(x)), JSON.stringify(real));
+});
