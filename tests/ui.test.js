@@ -2700,6 +2700,27 @@ test('desktop notifications open the originating session and send its quick repl
   }
 });
 
+test('a panel opened from the home screen is seen, whichever menu it was opened from', async () => {
+  const project = path.join(tmp, 'proj-home-panels');
+  fs.mkdirSync(project);
+  const home = async () => {
+    await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
+    await win.locator('#homeDock').waitFor();
+    assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
+  };
+  await home();
+  await win.click('#moreMenuBtn');
+  await win.click('#stageMapBtn');
+  await win.locator('#mapBody').waitFor();
+  for (const [button, body] of [['#sideBrowserBtn', '#browserBody'], ['#sideTerminalBtn', '#termBody']]) {
+    await home();
+    await win.click('#menuBtn');
+    if (await win.locator('#sideMore').isHidden()) await win.click('#sideMoreBtn');
+    await win.click(button);
+    await win.locator(body).waitFor({ timeout: 5000 });
+  }
+});
+
 test('the terminal runs commands and keeps each shell tab output separate', async () => {
   const project = path.join(tmp, 'proj-terminal-layout');
   fs.mkdirSync(project);

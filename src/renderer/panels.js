@@ -1124,6 +1124,9 @@ const Panels = (() => {
       if (!opts.auto) {
         S.stageUserClickedAt = Date.now();
         S.userInspLock = true;
+        // The home screen covers the panels: a panel the user opens must be seen, wherever it was opened from.
+        document.body.classList.remove('is-home');
+        if ($('#hero')) $('#hero').hidden = true;
       } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
         return;
       }
@@ -2461,17 +2464,13 @@ const Panels = (() => {
     renderHomeContinue();
     const hd = $('#homeDock');
     if (hd && !hd.childElementCount && UI?.IconButton) {
-      const openStageFromHome = (tab) => {
-        document.body.classList.remove('is-home');
-        if ($('#hero')) $('#hero').hidden = true;
-        switchTab(tab, { auto: false });
-      };
       hd.append(
-        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => openStageFromHome('map') }),
-        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => openStageFromHome('browser') }),
-        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => openStageFromHome('terminal') }),
+        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => switchTab('map') }),
+        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => switchTab('browser') }),
+        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => switchTab('terminal') }),
         UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
       );
+      for (const b of hd.children) b.appendChild(h('span', 'dock-name', b.getAttribute('aria-label')));
     }
     const hm = $('#homeModelBtn');
     if (hm) {
