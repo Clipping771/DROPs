@@ -44,6 +44,7 @@ async function play(t, dir, steps, settings = {}, request = 'make the button cou
   let i = 0;
   providers.callModel = async () => {
     const s = steps[Math.min(i++, steps.length - 1)];
+    if (s instanceof Error) throw s;
     return { content: typeof s === 'string' ? [{ type: 'text', text: s }] : [{ type: 'tool_use', id: `t${i}`, ...s }], model: 'fake', stop_reason: typeof s === 'string' ? 'end_turn' : 'tool_use', usage: {} };
   };
   const data = { id: `sendback-${Math.random()}`, title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
@@ -217,4 +218,20 @@ test('a plan update sent alone is answered with how to save the step; the last o
   assert.match(await say(plan('in_progress')), /same message as the next edit/);
   assert.equal(await say(plan('completed')), 'Plan updated.');
   assert.equal(await say(plan('in_progress'), { id: 'r1', name: 'read_file', input: { path: 'a.txt' } }), 'Plan updated.');
+});
+
+test('a long task survives several short server faults; a server that stays away still ends it', { timeout: 60_000 }, async (t) => {
+  const gone = () => Object.assign(new Error('Provider timed out (inter-chunk after 45s).'), { status: 408, code: 'ESTREAMSTALL', partialStream: true });
+  const read = { name: 'read_file', input: { path: 'a.txt' } }, list = { name: 'list_dir', input: { path: '.' } };
+  const errors = [];
+  const run = async (steps) => {
+    const dir = temp(t, { 'a.txt': 'hello' }), orig = AgentSession.prototype.emit;
+    AgentSession.prototype.emit = function (type, p) { if (type === 'error') errors.push(p.message); return orig.call(this, type, p); };
+    try { return await play(t, dir, steps, {}, 'what does a.txt say?'); } finally { AgentSession.prototype.emit = orig; }
+  };
+  await run([gone(), read, gone(), list, gone(), read, gone(), list, gone(), 'It says hello.']);
+  assert.deepEqual(errors, [], 'five faults, each followed by an answer');
+  await run([gone()]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /timed out/);
 });

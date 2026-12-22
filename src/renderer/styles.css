@@ -9201,7 +9201,9 @@ body:not(.is-home) .composer-overlays > .approval-dock,
 body:not(.is-home) .composer-overlays > .verification-status,
 body:not(.is-home) .composer-overlays > .queue-bar,
 body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-width: var(--thread-w); margin-inline: auto; }
-#sessionList .row.session .t2 { color: var(--text-3); }
+#sessionList .row.session .t2 { color: #8f8f99; opacity: 1; }
+[data-theme="light"] #sessionList .row.session .t2 { color: var(--text-3); }
+[data-theme="light"] .md-file-ref { color: #0757b8 !important; }
 .task-row.cancelled .task-error { color: var(--text-3); }
 
 /* The search row of the command menu keeps its height when the list is long. */

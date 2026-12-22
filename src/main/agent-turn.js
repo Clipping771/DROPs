@@ -566,6 +566,7 @@ async function requestStep(session, t) {
       session.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
     }
     t.jsonRetries = 0;
+    run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (err) {
     if (signal.aborted) throw err;

@@ -4499,6 +4499,13 @@ test('Settings: list boxes show their arrow in both themes, every page fits, and
     const wide = await win.evaluate(() => { const s = document.querySelector('.set-scroll'); return s.scrollWidth - s.clientWidth; });
     assert.ok(wide <= 1, `${page} does not scroll sideways (${wide}px)`);
   }
+  await resizeWindow(800, 600);
+  for (const page of [pages.at(-1), pages[4], pages[0]]) {
+    await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
+    const seen = await win.evaluate(() => { const r = document.querySelector('.settings-page [data-nav].on').getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; });
+    assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);
+  }
+  await resizeWindow(1280, 720);
   assert.ok(await win.$eval('#setSearch', (e) => e.getBoundingClientRect().height) >= 28, 'the search field is not squeezed');
   await win.click('.settings-page [data-nav="context"]');
   await win.fill('#setInstr', 'Use pnpm.');
