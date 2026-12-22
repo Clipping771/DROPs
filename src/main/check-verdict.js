@@ -21,6 +21,10 @@ function testCounts(output) {
 const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|-m\s+(?:pytest|unittest)\b/i;
 const NAMED_TEST = /[\w./\\*-]*(?:test|spec)[\w./\\*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/gi;
 
+// Commands that only look at something or tidy up: when one of these fails behind the tests, the tests still passed.
+// Anything else (a script, a deploy, "exit 1") may mean the failure, so it counts.
+const LOOKS_ONLY = /^(?:git\s+(?:status|diff|log|show|ls-files|rev-parse|branch)|echo|write-(?:host|output)|findstr|grep|rg|select-string|ls|dir|cat|type|head|tail|get-(?:content|childitem|item)|test-path|rm|del|remove-item)\b/i;
+
 /** The commands of one shell line without quotes being split: [{ text, chained }], chained when "&&" follows. */
 function commandParts(command) {
   const out = []; let quote = '', text = '';
@@ -76,8 +80,9 @@ function verdict({ command, output, isError, isCheck, empty = false }) {
   const testsFine = !!counts && counts.fail === 0 && counts.pass > 0;
   const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
   const codeFail = checks.some((p) => p.code);
-  // The tests are fine and some other part of the line failed after them (git, echo, findstr).
-  const otherFailed = isError && testsFine && onlyTests && !checks.at(-1)?.last;
+  // The tests are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
+  const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text)).lastIndexOf(true) + 1);
+  const otherFailed = isError && testsFine && onlyTests && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
   const passed = !testsFail && !codeFail && (!isError || otherFailed);
   // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
   const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);

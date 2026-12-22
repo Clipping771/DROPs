@@ -39,6 +39,8 @@ test('passed tests stay passed when another command of the line fails', () => {
   assert.strictEqual(run('npm run test; git show HEAD:nope.js', TAP(4, 0) + 'fatal: bad path', true).passed, true);
   assert.strictEqual(run('npm run test; npm run build', TAP(4, 0) + 'build error', true).passed, false, 'the build is a check too');
   assert.strictEqual(run('npm run test', TAP(4, 0) + 'crash after the tests', true).passed, false);
+  for (const rest of ['exit 1', './deploy.sh', 'node migrate.js', 'git push', 'git status; exit 1'])
+    assert.strictEqual(run(`npm run test; ${rest}`, TAP(4, 0), true).passed, false, `${rest} may be the failure`);
 });
 
 test('a failed check is settled by a later pass of the same check, not by another one', () => {
