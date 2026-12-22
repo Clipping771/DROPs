@@ -382,7 +382,7 @@ test('the palette opens the Lessons window, which shows an empty list on a fresh
 test('Ctrl+, opens Settings, each section can be shown, and the Independent QA agent switch saves', async () => {
   await win.keyboard.press('Control+,');
   await win.waitForSelector('.settings-page', { state: 'visible' });
-  for (const sec of ['general', 'providers', 'models', 'agent', 'tools', 'safety', 'appearance', 'shortcuts', 'about']) {
+  for (const sec of ['general', 'appearance', 'shortcuts', 'providers', 'models', 'agent', 'context', 'tools', 'safety', 'privacy', 'advanced', 'about']) {
     await win.click(`.settings-page [data-nav="${sec}"]`);
     assert.ok(await win.isVisible(`.settings-page [data-sp="${sec}"]`), `${sec} section is shown`);
   }
@@ -4479,4 +4479,37 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
   await win.keyboard.press('Escape');
   await win.evaluate(() => document.body.classList.remove('menu-open'));
   await resizeWindow(1440, 900);
+});
+
+test('Settings: list boxes show their arrow in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
+  await resizeWindow(1280, 720);
+  const theme = await win.evaluate(() => document.documentElement.dataset.theme);
+  await win.evaluate(() => Panels.openSettings());
+  for (const t of ['dark', 'light']) {
+    const bad = await win.evaluate((name) => {
+      document.documentElement.dataset.theme = name;
+      return [...document.querySelectorAll('.settings-page select.select')].filter((el) => !getComputedStyle(el).backgroundImage.includes('svg')).map((el) => el.id);
+    }, t);
+    assert.deepEqual(bad, [], `${t}: a list box looks like a text field without its arrow`);
+  }
+  await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+  const pages = await win.$$eval('.settings-page [data-nav]', (l) => l.map((b) => b.dataset.nav));
+  for (const page of pages) {
+    await win.click(`.settings-page [data-nav="${page}"]`);
+    const wide = await win.evaluate(() => { const s = document.querySelector('.set-scroll'); return s.scrollWidth - s.clientWidth; });
+    assert.ok(wide <= 1, `${page} does not scroll sideways (${wide}px)`);
+  }
+  assert.ok(await win.$eval('#setSearch', (e) => e.getBoundingClientRect().height) >= 28, 'the search field is not squeezed');
+  await win.click('.settings-page [data-nav="context"]');
+  await win.fill('#setInstr', 'Use pnpm.');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.overlay', { state: 'visible' });
+  assert.match(await win.textContent('.overlay'), /Discard unsaved settings/);
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.overlay', { state: 'detached' });
+  assert.equal(await win.inputValue('#setInstr'), 'Use pnpm.', 'the text is still there');
+  await win.fill('#setInstr', '');
+  await win.click('#closeSettingsTop');
+  await win.locator('.overlay button.primary, .overlay button.danger').first().click();
+  await win.waitForSelector('.settings-page', { state: 'detached' });
 });

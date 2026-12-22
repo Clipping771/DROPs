@@ -1990,8 +1990,8 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
     border-bottom: 1px solid var(--hairline);
   }
   .settings-page .set-nav h1,
-  .settings-page .set-nav #setSearch,
   .settings-page .set-nav .ver { display: none; }
+  .settings-page .set-nav #setSearch { flex: 0 0 150px; width: 150px; margin: 0 6px 0 0; }
   .settings-page .set-nav .nav { flex: 0 0 auto; white-space: nowrap; }
   .set-scroll { padding: 16px; }
   .set-item { flex-wrap: wrap; }
@@ -5740,7 +5740,12 @@ body.details-open .inspector {
   background: rgba(255, 255, 255, 0.06) !important;
   border: 1px solid var(--hairline) !important;
 }
+.settings-page .set-nav > * { flex-shrink: 0; }
+.settings-page .set-nav .nav { height: 32px; }
+.settings-page .set-nav .nav.group { margin-top: 10px; }
+@media (max-width: 900px) { .settings-page .set-nav .nav.group { margin-top: 0; } }
 .settings-page .set-scroll {
+  scrollbar-gutter: stable;
   padding: 28px 34px 36px !important;
 }
 .settings-page .set-foot {
@@ -5852,7 +5857,7 @@ body.details-open .inspector {
 }
 .settings-page .input,
 .settings-page .select {
-  background: #121216 !important;
+  background-color: #121216 !important; /* only the colour: the list boxes keep their arrow */
   border: 1px solid var(--hairline) !important;
   border-radius: 10px !important;
   color: var(--text) !important;
@@ -8744,7 +8749,7 @@ body:not(.is-home) #body.browser-wide .chat {
 [data-theme="light"] .settings-page select,
 [data-theme="light"] .settings-page textarea,
 [data-theme="light"] .settings-page .set-search {
-  background: #ffffff !important;
+  background-color: #ffffff !important;
   border-color: var(--hairline-2) !important;
   color: var(--text) !important;
 }
@@ -9186,3 +9191,7 @@ button.rc-check:focus-visible { outline: 2px solid var(--focus, var(--text)); ou
 /* A created document is normal news, not a status: no colour, no second pill next to Open. */
 .doc-art-badge { padding: 0; border: 0; background: none; color: var(--dim); }
 .doc-art-ic { color: var(--text-2); }
+
+/* Settings in the light theme: the open section is marked, and cards lie flat like in the dark theme. */
+[data-theme="light"] .settings-page .set-nav button.on { background: var(--fill-2) !important; }
+[data-theme="light"] .settings-page .set-card { box-shadow: 0 1px 2px rgba(15, 23, 42, .06) !important; }
