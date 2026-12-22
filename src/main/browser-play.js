@@ -5,8 +5,11 @@
 const wait = require('node:timers/promises').setTimeout;
 
 const MAX_STEPS = 40, MAX_READS = 8, SAMPLES = 5, MAX_MS = 90_000;
-const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "wait <seconds>", "reload".';
+const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "wait <seconds>", "run <JavaScript>" (once, in the page: set a state, fill localStorage), "reload".';
 const cut = (v, n) => { const s = String(v).replace(/\s+/g, ' '); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+
+// A statement written without "run": `game.lives = 1`, `localStorage.setItem(...)`.
+const SCRIPT = /^[\w$]+(?:\.[\w$]+|\[[^\]]*\])*\s*(?:\(|[-+*/]?=(?!=)|\+\+|--)/;
 
 /** One step in words as an action, or an error that says how steps are written. */
 function parseStep(step) {
@@ -21,9 +24,13 @@ function parseStep(step) {
     case 'press': if (rest) return { text, kind: 'press', key: rest }; break;
     case 'hold': if ((m = rest.match(/^(.+?)\s+(\d*\.?\d+)\s*s?$/))) return { text, kind: 'hold', key: m[1], ms: seconds(m[2], 10) }; break;
     case 'fill': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'fill', target: m[1], value: m[2] }; break;
-    case 'wait': if ((m = rest.match(/^(\d*\.?\d+)\s*s?$/))) return { text, kind: 'wait', ms: seconds(m[1], 15) }; break;
+    // Nobody waits 500 seconds for a page: a number that high was meant in milliseconds.
+    case 'wait': if ((m = rest.match(/^(\d*\.?\d+)\s*(ms|s)?$/))) return { text, kind: 'wait', ms: seconds(m[2] === 'ms' || (!m[2] && Number(m[1]) >= 50) ? Number(m[1]) / 1000 : m[1], 15) }; break;
     case 'reload': if (!rest) return { text, kind: 'reload' }; break;
+    case 'run': case 'eval': if (rest) return { text, kind: 'run', code: rest }; break;
+    case 'read': throw new Error(`"${cut(text, 80)}" is not a step: what to read goes into the list "read" next to "steps", and is read after every step.`);
   }
+  if (SCRIPT.test(text)) return { text, kind: 'run', code: text };
   throw new Error(`"${cut(text, 80)}" is not a step. ${HELP}`);
 }
 
@@ -59,6 +66,9 @@ async function play(page, { steps, read, locate, signal }) {
   if (!todo.length) throw new Error(`play needs steps. ${HELP}`);
   if (todo.length > MAX_STEPS) throw new Error(`play takes at most ${MAX_STEPS} steps in one call.`);
   const list = todo.map(parseStep), reads = (Array.isArray(read) ? read : read ? [read] : []).map(String).slice(0, MAX_READS);
+  // It would be set again at every reading, and the numbers would show the reading instead of the app.
+  const writes = reads.find((r) => /(?:^|[(;,])\s*[\w$.[\]]+\s*[-+*/]?=(?![=>])/.test(r) || /\.(?:setItem|removeItem|click)\(/.test(r));
+  if (writes) throw new Error(`"${cut(writes, 80)}" changes the page, and read is done many times. Put it into steps as "run ${cut(writes, 60)}" and let read only look.`);
   const from = Date.now(), rows = [], errors = new Map();
   const sample = async (label) => {
     const at = (Date.now() - from) / 1000, got = reads.length ? await page.evaluate(readAll, reads) : [];
@@ -76,7 +86,7 @@ async function play(page, { steps, read, locate, signal }) {
     }
   };
   await sample('(start)');
-  let failed = null;
+  let failed = null, done = 0;
   for (const s of list) {
     signal?.throwIfAborted();
     if (Date.now() - from > MAX_MS) { failed = `Stopped before "${cut(s.text, 60)}": the steps took longer than ${MAX_MS / 1000} seconds.`; break; }
@@ -87,19 +97,23 @@ async function play(page, { steps, read, locate, signal }) {
       else if (s.kind === 'fill') await (await locate(page, s.target, 'fill')).fill(s.value, { timeout: 5000 });
       else if (s.kind === 'press') await page.keyboard.press(s.key, { delay: 40 }); // a game that reads keys once per frame misses a shorter one
       else if (s.kind === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
-      else if (s.kind === 'hold') {
+      else if (s.kind === 'run') {
+        await page.evaluate((code) => { (0, eval)(code); }, s.code).catch((e) => { if (!/context was destroyed|navigation/i.test(e.message)) throw e; });
+        await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }); // the script may have opened the page again
+      } else if (s.kind === 'hold') {
         await page.keyboard.down(s.key);
         try { await during(label, s.ms); } finally { await page.keyboard.up(s.key).catch(() => {}); }
       } else await during(label, s.ms);
       if (s.kind !== 'wait') await wait(s.kind === 'hold' ? 30 : 120, undefined, { signal }); // the app answers in its next frames
       await sample(label);
+      done++;
     } catch (e) {
       if (signal?.aborted) throw e;
       failed = `The step "${cut(s.text, 60)}" could not be done: ${cut(String(e.message || e).split('\n')[0], 200)}. The steps after it did not run.`;
       break;
     }
   }
-  const out = [`Played ${failed ? rows.filter((r) => !r.label.endsWith('…')).length - 1 : list.length} of ${list.length} steps in ${((Date.now() - from) / 1000).toFixed(1)} s.`];
+  const out = [`Played ${done} of ${list.length} steps in ${((Date.now() - from) / 1000).toFixed(1)} s.`];
   if (failed) out.push(failed);
   if (reads.length) {
     out.push('', ['step', 'seconds', ...reads.map((r) => cut(r, 60))].join(' | '), ...rows.map((r) => [r.label, r.at.toFixed(2), ...r.values.map((v) => (v === null ? '(not readable)' : cut(v, 80)))].join(' | ')), '');

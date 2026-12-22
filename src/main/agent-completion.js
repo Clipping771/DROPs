@@ -265,14 +265,19 @@ function uiAndPlanFindings(session, t, replyText, findings) {
 async function selfCheckFindings(session, t, findings, images) {
   const { s, run } = t;
   t.selfChecked = false;
-  if (!run.uiDirty || s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
+  if (s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
   const isStatic = !!session.isStaticSite?.();
+  // The model used the page itself, at desktop width: DROPs still looks at the phone width, and speaks only of a problem.
+  const quiet = !run.uiDirty;
+  if (quiet && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
   // Running a project's dev server executes its scripts: only where the UI check is on, and outside full auto only
   // after the user says yes to starting it (lookAtDevApp asks, with "always" for that command).
   if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
   let look = null;
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
+  run.phoneDue = false;
+  if (quiet && !look.issue) return;
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;
   run.uiDirty = false;

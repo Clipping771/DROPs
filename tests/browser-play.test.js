@@ -21,7 +21,13 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
   assert.equal(parseStep('fill #name = Ana = B').value, 'Ana = B');
   assert.equal(parseStep('click 120, 80').kind, 'point');
   assert.equal(parseStep('click Save, then close').target, 'Save, then close');
-  assert.equal(parseStep('wait 99').ms, 15000, 'no step waits for ever');
+  assert.equal(parseStep('wait 30').ms, 15000, 'no step waits for ever');
+  assert.equal(parseStep('wait 500').ms, 500, 'milliseconds were meant');
+  assert.equal(parseStep('wait 300ms').ms, 300);
+  // What Muse wrote in 8 of 10 runs, and got an error for.
+  assert.deepEqual(parseStep('run game.lives = 1'), { text: 'run game.lives = 1', kind: 'run', code: 'game.lives = 1' });
+  for (const js of ["localStorage.setItem('cart', '[]'); location.reload();", 'game.player.x=240; game.player.y=120', "addCard('todo', 'Paint')", 'game.coins[0].taken = true']) assert.equal(parseStep(js).code, js);
+  assert.throws(() => parseStep('read window.game'), /goes into the list "read"/);
   for (const bad of ['', 'jump', 'hold ArrowUp', 'wait soon', 'reload now', null]) assert.throws(() => parseStep(bad), /is not a step\. Steps:/, String(bad));
 });
 
@@ -51,6 +57,12 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.match(again.issue, /could not be done/);
     assert.equal(x(again.text, 'reload'), 10, 'the same list starts from a clean page');
     await assert.rejects(browser.act(k, { action: 'play', steps: [] }), /play needs steps/);
+    const set = await browser.act(k, { action: 'play', steps: ['player.x = 77; localStorage.setItem("a", "1")', 'click Start', 'hold ArrowRight 0.3', 'run location.reload()', 'run nope()', 'press a'], read: ['player.x', "localStorage.getItem('a') === '1'"] });
+    assert.ok(x(set.text, 'hold ArrowRight 0.3') > 77, 'a state is set once and the app goes on from it: ' + set.text);
+    assert.equal(x(set.text, 'run location.reload()'), 10);
+    assert.match(set.text, /Played 4 of 6 steps/);
+    assert.match(set.issue, /"run nope\(\)" could not be done: .*nope is not defined/);
+    for (const w of ['player.x = 5', '(player.x=5, player.x)', "localStorage.setItem('a', '2')"]) await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 0.1'], read: [w] }), /changes the page, and read is done many times/, w);
     const stop = new AbortController(); setTimeout(() => stop.abort(), 200);
     await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 10'] }, { signal: stop.signal }), 'Stop ends it');
   } finally { await browser.closeKey(k); web.close(); }
@@ -61,4 +73,22 @@ test('play: never runs on a page that is not on this computer', { timeout: 60_00
   const k = `play-out-${process.pid}`;
   try { await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 0.1'], read: ['document.cookie'] }), /only on the app you are building|No browser could be started/); }
   finally { await browser.closeKey(k); }
+});
+
+test('the page of the app being built: a value that never became text is a problem, a page about code is not', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const pages = { '/bad': '<ul><li>Tea <button>-</button> [object HTMLSpanElement] <button>+</button></li></ul><p>Total NaN €</p>', '/good': '<p>Tea 2</p><code>x === undefined</code><p hidden>NaN</p><p>In the lesson of today we explain what the word undefined means in JavaScript.</p>' };
+  const web = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(`<!doctype html><title>Shop</title>${pages[q.url] || ''}`); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const k = `broken-${process.pid}`, at = `http://127.0.0.1:${web.address().port}`;
+  try {
+    let bad;
+    try { bad = await browser.act(k, { action: 'open', url: `${at}/bad` }); }
+    catch (e) { if (/No browser could be started/.test(e.message)) return t.skip(e.message); throw e; }
+    assert.match(bad.issue, /Broken text: the page shows "\[object HTMLSpanElement\]" in "Tea/);
+    assert.match(bad.text, /"NaN" in "Total NaN €"/);
+    const good = await browser.act(k, { action: 'open', url: `${at}/good` });
+    assert.equal(good.issue, null);
+    assert.ok(!good.text.includes('Broken text'), good.text);
+  } finally { await browser.closeKey(k); web.close(); }
 });

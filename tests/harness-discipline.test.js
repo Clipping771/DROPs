@@ -119,6 +119,30 @@ test('finishing after a static page changed: DROPs looks itself and hands the mo
   } finally { discipline.lookAtStaticSite = real; agent.dispose({ save: false }); }
 });
 
+test('the model used the page itself: DROPs still looks at the phone width once and speaks only of a problem', async () => {
+  const { agent, dir } = session();
+  const real = discipline.lookAtStaticSite;
+  try {
+    fs.writeFileSync(path.join(dir, 'index.html'), '<h1>Shop</h1>');
+    let looks = 0, issue = null;
+    discipline.lookAtStaticSite = async () => { looks++; return { url: 'http://127.0.0.1:1/', issue, errors: [], text: 'Shop', images: [] }; };
+    const ask = async (run) => { const out = []; await selfCheckFindings(agent, { s: {}, run, opts: { model: 'ollama:qwen3:4b' } }, out, []); return out; };
+    const run = { uiDirty: false, phoneDue: true };
+    assert.deepEqual(await ask(run), [], 'a page that is fine costs no extra turn');
+    assert.deepEqual([looks, run.phoneDue], [1, false]);
+    await ask(run);
+    assert.equal(looks, 1, 'not again until the page changes');
+    issue = 'design: on a phone (375px): the page scrolls sideways on a phone';
+    const bad = { uiDirty: false, phoneDue: true };
+    assert.match((await ask(bad))[0], /scrolls sideways on a phone/);
+    assert.equal(bad.uiIssue, issue);
+    looks = 0;
+    await ask({ uiDirty: false, phoneDue: true, uiIssue: 'console error' });
+    await ask({ uiDirty: false, phoneDue: true, isSubagent: true });
+    assert.equal(looks, 0, 'a known problem comes first');
+  } finally { discipline.lookAtStaticSite = real; agent.dispose({ save: false }); }
+});
+
 test('design second opinion: a model that can see reviews the screenshot, also for a small local worker', async () => {
   const { agent, dir } = session();
   const real = discipline.lookAtStaticSite;
