@@ -100,3 +100,18 @@ test('a schedule can go on in one chat, with the limits of a scheduled run only 
   await agent.send('thanks, now do this', opts);
   assert.equal(data.scheduleId, undefined);
 });
+
+test('process_output can wait for a text, and says when it never came', async (t) => {
+  const tools = require('../src/main/tools');
+  const { agent, data } = chat(t, []);
+  fs.writeFileSync(path.join(data.projectDir, 'server.js'), "setTimeout(() => console.log('server is ready'), 700); setTimeout(() => {}, 60000);\n");
+  const p = await agent.procs.start('node server.js', 'server');
+  const ctx = { root: data.projectDir, procs: agent.procs, readFiles: new Map(), signal: new AbortController().signal };
+  const read = async (input) => (await tools.prepare(ctx, 'process_output', { id: p.id, ...input })).run();
+  assert.match(await read({ wait_for: 'is ready', wait_seconds: 20 }), /^\[found "is ready"\] \[running\][\s\S]*server is ready/);
+  const from = Date.now();
+  assert.match(await read({ wait_for: 'never', wait_seconds: 1 }), /^\[no "never" yet\] \[running\]/);
+  assert.ok(Date.now() - from < 5000);
+  agent.procs.stop(p.id);
+  assert.match(await read({ wait_for: 'never', wait_seconds: 20 }), /^\[no "never" before it ended\] \[exited/);
+});

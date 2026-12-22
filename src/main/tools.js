@@ -210,8 +210,8 @@ const TOOL_DEFS = [
   },
   {
     name: 'process_output',
-    description: 'Read recent output of a background process started with start_process, and whether it is still running.',
-    input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' } }, required: ['id'] },
+    description: 'Read recent output of a background process started with start_process, and whether it is still running. With wait_for it waits until the output contains that text or the process ends, instead of asking again and again.',
+    input_schema: { type: 'object', properties: { id: { type: 'string' }, lines: { type: 'integer', description: 'Last N lines (default 80)' }, wait_for: { type: 'string', description: 'Exact text to wait for, e.g. "ready"' }, wait_seconds: { type: 'integer', description: 'Longest wait for wait_for (default 30, max 60)' } }, required: ['id'] },
   },
   {
     name: 'search_tools',
@@ -1367,9 +1367,17 @@ async function prepare(ctx, name, input) {
         run: async () => {
           const p = ctx.procs.get(input.id);
           if (!p) throw new Error(`No process ${input.id}. Known: ${ctx.procs.list().map((x) => x.id).join(', ') || 'none'}`);
+          const want = String(input.wait_for || '');
+          let seen = '';
+          if (want) {
+            const until = Date.now() + Math.min(Math.max(Number(input.wait_seconds) || 30, 1), 60) * 1000;
+            const has = () => { p.redactor?.flush?.(); return stripAnsi(p.output).includes(want); };
+            while (p.running && !has() && Date.now() < until && !ctx.signal?.aborted) await new Promise((r) => setTimeout(r, 200));
+            seen = has() ? `[found "${want.slice(0, 80)}"] ` : `[no "${want.slice(0, 80)}" ${p.running ? 'yet' : 'before it ended'}] `;
+          }
           const lines = stripAnsi(p.output).split('\n');
           const n = Math.min(Math.max(1, input.lines || 80), 1000);
-          return `[${p.running ? 'running' : `exited, code ${p.code}`}] ${p.command}\n` + trunc(lines.slice(-n).join('\n'));
+          return `${seen}[${p.running ? 'running' : `exited, code ${p.code}`}] ${p.command}\n` + trunc(lines.slice(-n).join('\n'));
         },
       };
     }
