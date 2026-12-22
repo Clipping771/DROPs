@@ -462,6 +462,19 @@ button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#1d
   }
 });
 
+test('last check: comes with the ticked plan, before the final answer is written', () => {
+  const { earlyLastCheck, lastCheck } = require('../src/main/agent-completion');
+  const session = { data: { mode: 'yolo', requirements: [], verificationChecks: [{ display: 'npm run test', failure: null, checkedAt: 5 }] }, emit: () => {} };
+  const turn = (s = {}) => ({ text: 'every name must work', s, run: { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', startedAt: 1, editedFiles: new Set(['src/a.js']) } });
+  const plan = (...status) => [{ name: 'todo_write', input: { todos: status.map((x) => ({ content: x, status: x })) } }];
+  assert.equal(earlyLastCheck(session, turn(), plan('completed', 'in_progress')), null, 'still working');
+  assert.equal(earlyLastCheck(session, turn(), [{ name: 'shell', input: {} }]), null);
+  assert.equal(earlyLastCheck(session, turn({ autoVerify: false }), plan('completed')), null, 'checks are switched off');
+  const t = turn();
+  assert.match(earlyLastCheck(session, t, plan('completed', 'completed')) || '', /DROPs last check/);
+  assert.equal(lastCheck(session, t), null, 'not a second time after the answer');
+});
+
 test('last check: once per run, after passing tests, for a rule that covers more than the tests', () => {
   const { lastCheck } = require('../src/main/agent-completion');
   const notices = [];

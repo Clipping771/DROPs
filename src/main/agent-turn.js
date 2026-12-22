@@ -746,7 +746,8 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
-  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...(readingNote ? [{ type: 'text', text: readingNote }] : [])] });
+  const lastCheck = signal.aborted ? null : require('./agent-completion').earlyLastCheck(session, t, uses);
+  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
   if (signal.aborted) throw new Error('aborted');
   const loopStop = run.guard?.exactStopReason?.();
   if (loopStop && !session.steerQueue.length) {

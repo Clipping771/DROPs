@@ -718,6 +718,14 @@ ${scopeNote} Take the rule in the request that covers the most (words like "ever
 Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
 }
 
+/** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
+function earlyLastCheck(session, t, uses) {
+  if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
+  const plan = uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
+  if (!Array.isArray(plan) || !plan.length || !plan.every((x) => x.status === 'completed')) return null;
+  return lastCheck(session, t);
+}
+
 /**
  * Runs every completion guard on a final answer. Returns 'continue' when the agent was sent back
  * with a nudge, 'break' when a gate escalation ended the turn, or null when the answer stands.
@@ -766,4 +774,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { lastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
