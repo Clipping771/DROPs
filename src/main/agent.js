@@ -1250,6 +1250,9 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
+    const late = require('./harness-discipline').planLateNote(run, uses);
+    const written = late ? results.find((r, i) => uses[i].name === 'write_file' && r && !r.is_error && typeof r.content === 'string') : null;
+    if (written) written.content += late;
     // A plan update on its own costs a whole model step: say so where the model reads it next.
     if (uses.length === 1 && uses[0].name === 'todo_write' && !results[0]?.is_error && typeof results[0]?.content === 'string'
       && uses[0].input?.todos?.some((x) => x.status === 'pending' || x.status === 'in_progress')) {

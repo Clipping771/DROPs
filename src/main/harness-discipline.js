@@ -53,6 +53,19 @@ function isEditCall(toolName, input) {
 /** Whether a message asks to go on with the plan that is already there. */
 const goesOn = (text) => /\b(?:continue|resume|proceed|remaining|the rest|unfinished|plan|baki|chaliye)\b|বাকি|চালিয়ে/i.test(String(text || ''));
 
+function isNewFile(projectDir, file) {
+  if (!projectDir || !file || typeof file !== 'string') return false;
+  try { return !fs.existsSync(require('./tools').resolveInRoot(projectDir, file)); } catch { return false; }
+}
+
+/** The request for a plan that goes with the first new file of a multi-part request, once; '' when there is nothing to say. */
+function planLateNote(run, uses) {
+  if (run?.planLate !== 'ask') return '';
+  run.planLate = 'told';
+  return uses.some((u) => u.name === 'todo_write') ? ''
+    : '\n[DROPs] The file is saved. This request has several parts: send `todo_write` (3-8 concrete steps, what is done marked completed, the last one checks the result the way the user would) in the same message as your next edit or command.';
+}
+
 /** Refuses the first edit of a multi-part request until there is a plan. Returns the refusal text or null. */
 function planGate(session, run, toolName, input) {
   if (!run?.planRequired || !isEditCall(toolName, input) || run.edited) return null;
@@ -65,6 +78,9 @@ function planGate(session, run, toolName, input) {
   // Edits sent together with the refused one are refused with it.
   const sameStep = run.steps !== undefined && run.planBlockStep === run.steps;
   if (plannedNow || planOpen || ((run.planBlocks || 0) >= 1 && !sameStep)) return null;
+  // A whole new file changes nothing of the user's. Refusing it threw the work away: the model wrote the same file again
+  // after its plan. It stays, and the plan for the rest is asked for with the next call (planLateNote).
+  if (toolName === 'write_file' && !run.planBlocks && isNewFile(session.data.projectDir, input?.path)) { run.planLate ||= 'ask'; return null; }
   run.planBlocks = (run.planBlocks || 0) + 1;
   run.planBlockStep = run.steps;
   session.emit?.('notice', { internal: true, message: 'Plan first: this request has several parts; DROPs asked the agent for a plan before its first edit.' });
@@ -590,4 +606,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, pickMcpLook, mcpLookMessage, isLookTool, screenStats, designFindings, needsPlan, goesOn, planGate, planLateNote, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

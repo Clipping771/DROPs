@@ -409,6 +409,20 @@ test('agent: a multi-part request gets a plan before its first edit, then the ed
   t.agent.dispose();
 });
 
+test('agent: a new file written before the plan is kept, and the plan is asked for with the next call', async () => {
+  const t = scriptedAgent([
+    { tool: 'write_file', input: { path: 'board.js', content: 'module.exports = 8;\n' } },
+    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+    { text: 'Done.' },
+  ]);
+  await t.agent.send('create a 3D chess game with better lighting', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  const results = t.data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content)).flatMap((m) => m.content).filter((b) => b.type === 'tool_result');
+  assert.equal(fs.readFileSync(path.join(t.dir, 'board.js'), 'utf8'), 'module.exports = 8;\n');
+  assert.match(results[0].content, /The file is saved[\s\S]*todo_write/);
+  assert.doesNotMatch(results[1].content, /The file is saved/, 'asked once');
+  t.agent.dispose();
+});
+
 test('agent: a model that never plans cannot pass off a refused edit as done (the real chess session, replayed)', async () => {
   // What the small model did in a real session: rewrite the game script, check only its syntax, claim AAA quality,
   // and keep claiming it. Its edit is refused (no plan), so nothing changes, and DROPs must not stay quiet.
