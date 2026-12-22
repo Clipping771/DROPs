@@ -19,6 +19,7 @@ const CRITICAL_PATHS = [
   'src/renderer/index.html',
   'node_modules/@xterm/xterm',
   'node_modules/node-pty',
+  'node_modules/monaco-editor/min/vs/loader.js',
   'node_modules/typescript',
   'build/entitlements.mac.plist',
   'scripts/notarize.js',
@@ -52,6 +53,12 @@ function verifyPackagingConfig(root = ROOT) {
       errors.push(`build.files is missing "${glob}"`);
     }
   }
+
+  // The editor loads only monaco's `min` folder. The other two copies and the source maps are over 100 MB.
+  for (const glob of ['!node_modules/monaco-editor/dev/**', '!node_modules/monaco-editor/esm/**', '!node_modules/**/*.map']) {
+    if (!files.includes(glob)) errors.push(`build.files must leave out "${glob.slice(1)}"`);
+  }
+  if (files.some((glob) => /^!.*monaco-editor\/(?:min|\*)/.test(glob))) errors.push('build.files leaves out the editor itself (monaco-editor/min)');
 
   for (const rel of CRITICAL_PATHS) {
     if (!fs.existsSync(path.join(root, rel))) {
