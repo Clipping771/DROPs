@@ -32,7 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
-const { noteLater, goalText } = require('./user-goal');
+const { noteLater, goalText, fullRequest } = require('./user-goal');
 const longWork = require('./long-work');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
@@ -57,7 +57,7 @@ function noteUserRequest(session, t) {
   if (!continuation && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
     const asks = require('./plan-quality').requestAsks(text);
-    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), at: Date.now(), ...(asks.length ? { asks } : {}) };
+    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}) };
   }
   if (userBugReport && Array.isArray(session.data.unresolvedIssues) && session.data.unresolvedIssues.length) {
     session.data.unresolvedIssues = [];

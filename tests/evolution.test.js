@@ -499,7 +499,22 @@ test('a plan step check is run only when it is a command, not a sentence about t
     ['`npm run build` succeeds with no errors', 'npm run build'], ['npx tsc --noEmit exits with 0', 'npx tsc --noEmit'], ['make build', 'make build'],
     ['go test ./...', 'go test ./...'], ['go run .', 'go run .'], ['bun run build', 'bun run build'], ['test -f dist/index.html', 'test -f dist/index.html'],
     ['Test-Path dist/index.html', 'Test-Path dist/index.html'], ['./gradlew test', './gradlew test'], ['node -e "process.exit(0)"', 'node -e "process.exit(0)"'],
-    ['npm run build && npm test', 'npm run build && npm test']]) assert.equal(acceptanceCommand(text), command, text);
+    ['npm run build && npm test', 'npm run build && npm test'],
+    ['node --test test/repair.test.js passes, including a second repair reporting lost 0', 'node --test test/repair.test.js'],
+    ['node --test test/store.test.js passes with segment-first, fsynced, atomic-index appends', 'node --test test/store.test.js'],
+    ['node cli.js list succeeds and a second node cli.js repair prints lost 0', 'node cli.js list'],
+    ['node -e "console.log(\'it passes, fine\')"', 'node -e "console.log(\'it passes, fine\')"']]) assert.equal(acceptanceCommand(text), command, text);
+});
+
+test('a helper reads the user\'s own words, not only the summary of the lead', () => {
+  const { fullRequest, requestForHelper, noteLater } = require('../src/main/user-goal');
+  const request = `Write a repair command.${' More about the files.'.repeat(40)} It prints "recovered N, lost M".`;
+  const data = { lastUserGoal: { text: request.slice(0, 500), full: fullRequest(request) } };
+  noteLater(data, 'also print the date');
+  assert.ok(requestForHelper(data).includes(request) && requestForHelper(data).includes('also print the date'));
+  const long = fullRequest(`START ${'x'.repeat(9000)} END`);
+  assert.ok(long.length < 6100 && long.startsWith('START') && long.endsWith(' END'));
+  assert.equal(requestForHelper({}), '');
 });
 
 test('Phase 1: runTaskAcceptance runs shell acceptance and verify-plan via verify.js', async () => {
@@ -580,6 +595,7 @@ test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecut
   providers.callModel = async ({ system, messages }) => {
     if (String(system).includes('You are an edit sub-agent')) {
       const taskId = messages.at(-1).content[0].text.match(/# Planned Task: (\w+)/)?.[1];
+      assert.match(messages.at(-1).content[0].text, /word for word[\s\S]*Run parallel plan, print "n of m"[\s\S]*# Planned Task/);
       histories.set(taskId, messages.slice(0, -1).map((message) => message.content[0].text));
       activeWorkers++;
       if (activeWorkers > maxConcurrentWorkers) maxConcurrentWorkers = activeWorkers;
@@ -618,7 +634,7 @@ test('Phase 2: selectExecutableBatch enforces disjoint files and drivePlanExecut
     getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}),
   });
   try {
-    await agent.send('Run parallel plan', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
+    await agent.send('Run parallel plan, print "n of m"', { model: 'claude-haiku-5-5', effort: 'low', mode: 'yolo' });
     assert.ok(maxConcurrentWorkers >= 2, `Expected >= 2 concurrent workers, got ${maxConcurrentWorkers}`);
     assert.ok(data.todos.every((t) => t.status === 'completed'), 'All DAG tasks should complete');
     assert.deepEqual(histories.get('t1'), []);

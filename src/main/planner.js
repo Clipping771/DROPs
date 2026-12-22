@@ -50,8 +50,9 @@ function looksLikeCommand(text) {
  */
 function acceptanceCommand(acceptance) {
   const text = String(acceptance || '').trim();
+  // "node --test a.test.js passes, including a second run": what follows is about the result, not an argument.
   const direct = text.replace(/^(?:run|execute)\s+/i, '').replace(/^`([^`]+)`$/, '$1')
-    .replace(/\s+(?:passes|succeeds|works|completes|exits (?:with )?(?:code )?0)(?:\s+(?:with|without)\s[^"'|&;]*)?\.?$/i, '');
+    .replace(/^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+(?:pass(?:es)?|succeeds?|works|completes|exits (?:with )?(?:code )?0)(?:\.?$|,\s[\s\S]*|\s+(?:with|without|and|after|on|for|including|when)\s[^|&;]*$)/i, '$1');
   if (!direct.includes('`') && looksLikeCommand(direct)) return direct;
   return [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim()).find((code) => /\s/.test(code) && looksLikeCommand(code)) || null;
 }

@@ -2006,7 +2006,7 @@ class AgentSession {
     ]);
     const system = `${this.systemPrompt(opts.model, prompt, planContext)}\n\n# You are an edit sub-agent\nA lead agent gave you the latest brief below as one part of a larger change; other sub-agents may be editing other files at the same time. Any earlier DROPs plan records describe accepted work. Do exactly the latest part: change only the files it needs, never revert or reformat other code, and do not start unrelated work. Read files before editing them; if an edit fails because the file changed, read it again. Verify your part with the narrowest real check (a focused test, type-check or running the file). You cannot ask the user questions: if you are blocked, stop and say why. Finish with a short report: files changed (path:line), how you verified, anything left undone.`;
     const taskContext = planContext ? prefetchMentionedFiles(this.data.projectDir, prompt) : '';
-    const messages = [...(planContext?.history || []), { role: 'user', content: [{ type: 'text', text: [prompt, taskContext].filter(Boolean).join('\n\n') }] }];
+    const messages = [...(planContext?.history || []), { role: 'user', content: [{ type: 'text', text: [require('./user-goal').requestForHelper(this.data), prompt, taskContext].filter(Boolean).join('\n\n') }] }];
     const allowedFiles = Array.isArray(u.input.allowedFiles) && u.input.allowedFiles.length
       ? new Set(u.input.allowedFiles.map((p) => {
         const abs = path.resolve(this.data.projectDir, String(p));

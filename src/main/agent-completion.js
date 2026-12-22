@@ -719,6 +719,7 @@ function fixedProjectCode(session, run) {
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
 const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
 // Situations a normal test never meets, and the bullet that makes the throwaway script meet them.
+/** @type {[RegExp, string][]} */
 const SITUATIONS = [
   [/\b(?:two|both|several|multiple|many|duita|duto|koyekta)\s+(?:\w+\s+)?(?:windows?|tabs|process(?:es)?|instances|users|clients|workers|requests|threads)\b|\b(?:at once|at the same (?:time|moment)|concurren\w*|(?:in|run\w*) parallel|simultaneous\w*|race conditions?|eksathe|ek ?shathe)\b|একসাথে/i,
     '- really runs at the same time what the request says can happen at the same time: start 2 real processes (or send the requests together, not one after another), each making 30 changes, then count that all 60 are there;'],
