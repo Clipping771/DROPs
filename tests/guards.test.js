@@ -1362,3 +1362,25 @@ test('LoopGuard detects interleaved read/shell no-edit cycles and resets after a
   g.record('edit_file', { path: 'a.js', old_string: '1', new_string: '2' }, true, 'edited');
   assert.equal(g.check('shell', { command: 'node --test' }), null);
 });
+
+test('loop guard: a check that fails with something new after each fix goes on; the same failure again stops', () => {
+  const step = (g, n, output) => {
+    const edit = { path: 'a.js', old_string: `x${n}`, new_string: `y${n}` }, cmd = { command: 'node check.js' };
+    const blocked = g.check('edit_file', edit); g.record('edit_file', edit, true);
+    const stopped = g.check('shell', cmd); g.record('shell', cmd, false, output);
+    return blocked || stopped || g.exactStopReason();
+  };
+  const g = new LoopGuard(3);
+  for (let i = 0; i < 7; i++) assert.equal(step(g, i, `AssertionError at check.js:${35 + i * 20} duration_ms ${i}`), null, `fault ${i} is a new one`);
+  let stopped = null;
+  for (let i = 7; i < 11; i++) stopped ||= step(g, i, `AssertionError at check.js:155 duration_ms ${i}`);
+  assert.match(stopped, /failed 3 times with the same arguments/);
+  // Outputs that always differ (random numbers) cannot keep it going for ever.
+  const r = new LoopGuard(3); let end = 0;
+  while (end < 30 && !step(r, end, `value ${end * 7919}`)) end++;
+  assert.ok(end >= 8 && end <= 14, `stopped after ${end}`);
+  // Without an edit in between, another output is no progress.
+  const q = new LoopGuard(3), cmd = { command: 'node check.js' };
+  for (let i = 0; i < 3; i++) { q.check('shell', cmd); q.record('shell', cmd, false, `value ${i * 13}`); }
+  assert.ok(q.exactStopReason());
+});
