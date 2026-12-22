@@ -494,6 +494,8 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.doesNotMatch(together, /letters outside English|goes past each number/, 'only what the request is about');
   assert.match(lastCheck(session, turn('The list is empty after the program crashed while saving.')) || '', /leave half of it in the file/);
   assert.match(lastCheck(session, turn('The list page gets slower every day.')) || '', /40,000 items/);
+  assert.match(lastCheck(session, turn(`Build a small tool. ${'It has a command with its own output. '.repeat(30)}`)) || '', /from its first sentence to its last/);
+  assert.doesNotMatch(lastCheck(session, turn('Every name must work')) || '', /from its first sentence/);
   const past = lastCheck(session, turn('Lock the account after 5 wrong passwords, for every user.')) || '';
   assert.match(past, /goes past each number/);
   assert.match(past, /letters outside English/, 'and the covering rule as before');

@@ -732,6 +732,9 @@ const SITUATIONS = [
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
+// A long request has many points, and the one that is broken is seldom the one the model thinks of first.
+const LONG_REQUEST = 900;
+const POINT_LINE = '- goes through the request from its first sentence to its last: for each thing it asks for, one real use of the finished work from a clean start, in the order a user would do it (make, save, change, go back, combine), printing the point with OK or FAIL;';
 const INPUT_LINES = [
   '- samples at most 8 representative inputs produced by the real code (not from your memory) and feeds them through what you changed;',
   '- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;',
@@ -748,6 +751,7 @@ function lastCheck(session, t) {
   const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const covering = COVERING_RULE.test(request);
   const situations = SITUATIONS.filter(([when]) => when.test(request)).map(([, line]) => line);
+  if (String(t.text || '').length >= LONG_REQUEST) situations.unshift(POINT_LINE);
   if ((!covering && !situations.length) || !changedCode.length) return null;
   const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
@@ -756,7 +760,7 @@ function lastCheck(session, t) {
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
   return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
-${scopeNote} ${covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
