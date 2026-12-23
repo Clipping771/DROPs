@@ -94,7 +94,7 @@ const SETTINGS_I18N = {
     setNav_agent: 'এজেন্ট',
     setNav_context: 'কনটেক্সট ও মেমরি',
     setNav_advanced: 'অ্যাডভান্সড',
-    setNav_tools: 'টুলস ও MCP',
+    setNav_tools: 'টুলস',
     setNav_safety: 'নিরাপত্তা ও স্যান্ডবক্স',
     setNav_appearance: 'চেহারা ও থিম',
     setNav_shortcuts: 'কীবোর্ড শর্টকাট',
@@ -140,9 +140,31 @@ for (const [index, locale] of UI_LOCALES.entries()) {
   UI_STRINGS[locale] = Object.fromEntries(Object.entries(UI_LABELS).map(([key, values]) => [key, values[index]]));
 }
 
+// The words that are always on screen, by their English text. What is missing here stays English.
+const BANGLA = {
+  'Good morning.': 'সুপ্রভাত।', 'Good afternoon.': 'শুভ অপরাহ্ন।', 'Good evening.': 'শুভ সন্ধ্যা।', 'What shall we build?': 'আজ কী বানাব?',
+  Sessions: 'সেশন', Files: 'ফাইল', Search: 'খুঁজুন', Git: 'গিট', Projects: 'প্রজেক্ট',
+  'New Conversation': 'নতুন আলাপ', 'Find anything': 'সবকিছু খুঁজুন', Automations: 'অটোমেশন', Plugins: 'প্লাগইন', More: 'আরও', Settings: 'সেটিংস',
+  'Worktree Session': 'আলাদা ওয়ার্কট্রি সেশন', 'Two chats side by side': 'পাশাপাশি দুটি চ্যাট', Browser: 'ব্রাউজার', Terminal: 'টার্মিনাল',
+  'Lessons learned': 'শেখা বিষয়', 'Morning brief': 'সকালের সারাংশ', 'Import a chat': 'চ্যাট আনুন',
+  'Code Map': 'কোড ম্যাপ', 'Live Browser': 'ব্রাউজার', 'Git Worktree': 'গিট ওয়ার্কট্রি',
+  Done: 'শেষ', Stopped: 'থামানো', Stopping: 'থামছে', Error: 'সমস্যা', Idle: 'প্রস্তুত', Working: 'কাজ চলছে', Writing: 'লিখছে', Planning: 'প্ল্যান করছে',
+  Connecting: 'সংযোগ হচ্ছে', Retrying: 'আবার চেষ্টা করছে', 'Waiting for model': 'মডেলের অপেক্ষায়', 'Needs approval': 'অনুমতি দরকার',
+};
+const uiText = (text) => (document.documentElement.lang === 'bn' && Object.hasOwn(BANGLA, text) ? BANGLA[text] : text);
+/** Sets those words again: after a change of the language, and when the home screen is drawn. */
+function translateChrome() {
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.sdt-lbl, #newSessionBtn .grow, .side-nav-btn > span:last-child, .side-sec-head > .grow, #homeDock .dock-name, .hero-greet-1, .hero-greet-2'))) {
+    el.dataset.en ||= el.textContent.trim();
+    const text = uiText(el.dataset.en);
+    if (el.textContent !== text) el.textContent = text;
+  }
+}
+
 function applyI18n(lang) {
   const dict = UI_STRINGS[lang] || UI_STRINGS.en;
   document.documentElement.lang = Object.hasOwn(UI_STRINGS, lang) ? lang : 'en';
+  translateChrome();
   const setText = (sel, txt) => { const el = document.querySelector(sel); if (el && txt) el.textContent = txt; };
   const setAttr = (sel, attr, txt) => { const el = document.querySelector(sel); if (el && txt) el.setAttribute(attr, txt); };
   setText('[data-side="sessions"] .pane-head .grow', dict.sessions);
@@ -214,3 +236,5 @@ function applyI18n(lang) {
 
 window.UI_STRINGS = UI_STRINGS;
 window.applyI18n = applyI18n;
+window.uiText = uiText;
+window.translateChrome = translateChrome;

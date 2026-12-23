@@ -176,7 +176,7 @@ window.SettingsUI = (() => {
             ${setItem('Plugins', 'Connect services such as Notion or Linear, install plugins and see your skills. Also in the side menu.', '<button type="button" class="btn sm" id="openPluginsBtn">Open Plugins</button>')}
           </div>
           <div class="set-card"><div class="set-sub">This computer</div>
-            ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse.', tgl('setComputer'))}
+            ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse. In Full auto it does not ask.', tgl('setComputer'))}
           </div>
           <div class="set-card"><div class="set-sub">Skills</div>
             ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
@@ -795,7 +795,7 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
       $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
       $('#addCustomContext', m).closest('.add-prov-row').hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
-      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => Number(n));
+      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => (Date.now() - Number(n?.at) < 24 * 3600_000 ? Number(n.size) : 0)).filter((n) => n > 0);
       $('#addCustomContext', m).value = cp.context ? String(cp.context) : '';
       $('#addCustomContext', m).placeholder = found.length ? `Automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Save Changes';

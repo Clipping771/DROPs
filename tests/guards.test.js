@@ -1158,6 +1158,10 @@ test('continuation, stale-QA invalidation, fatigue-refusal, and anti-repetition 
 
   assert.equal(isFatigueOrRefusal('Kintu ekhon ami khub e klanto. Shubho ratri!'), true);
   assert.equal(isFatigueOrRefusal('Fixed steering in main.ts and verified.'), false);
+  assert.equal(isFatigueOrRefusal("I'm exhausted, let's stop here."), true);
+  assert.equal(isFatigueOrRefusal('Honestly I am completely exhausted.'), true);
+  assert.equal(isFatigueOrRefusal('undo() returns true, then false once exhausted.'), false, 'a list that is used up is not a tired agent');
+  assert.equal(isFatigueOrRefusal('The mail is sent again until the retries are exhausted.'), false);
 
   const canned = 'Server active at http://localhost:5173/ — QA 44/44 checks passed, build exit 0, no chunk warning.';
   assert.equal(isRepeatedAssistantReply(canned, canned), true);

@@ -361,25 +361,27 @@ const criticSelectionFor = (workerModel, settings = {}, skip = /** @type {{ has:
 const criticModelFor = (workerModel, settings = {}) => criticSelectionFor(workerModel, settings).model || workerModel;
 // The limit a server named when it refused a request as too long. It is the server's real setting (an own Ollama or
 // llama.cpp often runs with far less than the model supports), so it beats every guess below.
-const learnedContext = new Map(); // model id -> tokens
+// It counts for a day: the owner may give the server more, and learning it again costs one request.
+const learnedContext = new Map(); // model id -> { size, at }
+const LEARNED_FOR = 24 * 3600_000;
+const stillKnown = (entry) => (Number(entry?.size) > 0 && Date.now() - Number(entry.at) < LEARNED_FOR ? Number(entry.size) : 0);
 function contextLimitFrom(message) {
   const text = String(message || '');
   const hit = text.match(/context (?:size|length|window|limit)\D{0,24}(\d[\d,]{2,})/i) || text.match(/>\s*(\d[\d,]{2,})\s*(?:tokens\s*)?maximum/i);
   const limit = hit ? Number(hit[1].replace(/,/g, '')) : 0;
   return limit >= 1024 && limit <= 10_000_000 ? limit : 0;
 }
-function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, limit); }
+function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, { size: limit, at: Date.now() }); }
 function forgetContextWindows(match) {
   for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id);
-  const { statedContext, askedForSizes } = require('./oai');
-  for (const id of statedContext.keys()) if (match(id)) { statedContext.delete(id); askedForSizes.delete(id.split(':')[0]); }
+  require('./oai').forgetStated(match);
 }
 /** Tokens the model can take: what the user set for its provider, or a default, but never more than its server allows. */
 const contextWindow = (model, settings = {}) => {
   const id = String(model || '');
   const own = (settings?.customProviders || []).find((p) => p?.id && id.startsWith(`${p.id}:`));
   const window = Number(own?.context) > 0 ? Number(own.context) : defaultContextWindow(model, settings);
-  const learned = learnedContext.get(id) || Number(settings?.learnedContext?.[id]) || 0;
+  const learned = stillKnown(learnedContext.get(id)) || stillKnown(settings?.learnedContext?.[id]);
   return learned ? Math.min(window, learned) : window;
 };
 const defaultContextWindow = (model, settings) => {
@@ -645,18 +647,34 @@ function isTransientError(e) {
 }
 /**
  * Detects degenerate token repetition loops in streamed output (e.g. a 35–450 char block
- * repeated 4+ times consecutively at the tail). Returns { repeated: true, prefixLen } or null.
+ * repeated 4+ times consecutively at the tail; 8+ times in thinking, which may go over a thing more often). Returns { repeated: true, prefixLen } or null.
  */
-function detectRepetitionLoop(text) {
+function detectRepetitionLoop(text, times = 4) {
   const s = String(text || '');
   if (s.length < 160) return null;
-  const tail = s.slice(-2400);
-  const offset = s.length - tail.length;
-  const m = tail.match(/([\s\S]{35,450}?)\1{3,}$/);
-  if (!m) return null;
-  // Keep one copy of the repeated unit so the message stays readable, strip the rest.
-  const keepUpTo = offset + (m.index ?? 0) + m[1].length;
-  return { repeated: true, keepUpTo };
+  const from = Math.max(0, s.length - 2400), size = s.length - from;
+  // For each length of a unit: how far back does the text equal itself, shifted by that length? Almost always the first
+  // comparison ends it. This runs for every piece of a streamed answer; as a regular expression it took 10 ms each time.
+  for (let unit = 35; unit <= 450 && unit * times <= size; unit++) {
+    let same = 0;
+    while (s.length - 1 - same - unit >= from && s.charCodeAt(s.length - 1 - same) === s.charCodeAt(s.length - 1 - same - unit)) same++;
+    if (same < unit * (times - 1)) continue;
+    // A long line of dashes in a drawing is no loop of thoughts.
+    if (times > 4 && !/\p{L}/u.test(s.slice(-unit))) return null;
+    // Keep one copy of the repeated unit so the message stays readable, strip the rest.
+    const copies = Math.floor(same / unit) + 1;
+    return { repeated: true, keepUpTo: s.length - (copies - 1) * unit };
+  }
+  return null;
+}
+
+/**
+ * The server itself could not read the tool call its model wrote ("500 parse Glimmer call to write_file: ...", Ollama's
+ * "error parsing tool call"). The server is well and the model wrote badly: waiting helps nothing, saying so does.
+ */
+function unreadableCall(e) {
+  if (e?.status && e.status < 500) return false;
+  return /\b(?:pars(?:e|ing)|unmarshal\w*|malformed|invalid)\b[^\n]{0,60}\b(?:tool|function)[ _-]?calls?\b|\bparse \w+ call to \w+/i.test(String(e?.message || ''));
 }
 
 async function callWithRetry(opts) {
@@ -671,6 +689,7 @@ async function callWithRetry(opts) {
     let streamed = false;
     let streamText = '';
     let loopHit = null;
+    let thought = '', thoughtSeen = 0;
     const attemptStart = Date.now();
     const loopAc = new AbortController();
     const onParentAbort = () => loopAc.abort();
@@ -693,6 +712,20 @@ async function callWithRetry(opts) {
           return;
         }
       }
+      if (type === 'thinking-delta' && p?.text) {
+        // Nobody sees where a model that thinks in circles stops: without this it goes on up to the output limit.
+        thought = (thought + p.text).slice(-2400);
+        thoughtSeen += p.text.length;
+        if (thoughtSeen >= 400) {
+          thoughtSeen = 0;
+          if (detectRepetitionLoop(thought, 8)) {
+            loopHit = { repeated: true, keepUpTo: streamText.length };
+            opts.emit?.('notice', { internal: true, message: `Stopped runaway repetition in the thinking of ${opts.model}.` });
+            loopAc.abort();
+            return;
+          }
+        }
+      }
       opts.emit?.(type, p);
     };
     try {
@@ -710,7 +743,8 @@ async function callWithRetry(opts) {
       if (loopHit && !opts.signal?.aborted) {
         const clean = streamText.slice(0, loopHit.keepUpTo).trimEnd();
         return {
-          content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]` }],
+          content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]`.trim() }],
+          looped: true,
           model: opts.model,
           stop_reason: 'end_turn',
           usage: {},
@@ -733,7 +767,7 @@ async function callWithRetry(opts) {
       // unless another model is ready to take over or the caller set its own limits.
       const tryOnceMore = attempt === 0 && e?.noReply && elapsed < 100_000 && !explicitDelays && !opts.hasFallback
         && opts.maxRetryBudgetMs == null && st.retryBudgetMs == null;
-      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || !(offline || isTransientError(e))
+      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || unreadableCall(e) || !(offline || isTransientError(e))
         || (!tryOnceMore && (remainingBudget <= 0 || rawWait > remainingBudget))) {
         throw e;
       }
@@ -816,7 +850,7 @@ async function callWithFallback(opts) {
       return res;
     } catch (e) {
       // Never fall back after partial content or tool_use blocks were already streamed to the caller
-      if (opts.signal?.aborted || e?.partialStream || !isCapacityError(e) || last) throw e;
+      if (opts.signal?.aborted || e?.partialStream || unreadableCall(e) || !isCapacityError(e) || last) throw e;
       lastErr = e;
       if (e?.code !== 'ESTREAMSTALL') exhaustedUntil.set(model, Date.now() + cooldownMs(e));
       opts.emit?.('notice', { message: `${model}: ${String(e.message).split('\n')[0].slice(0, 120)} — falling back to ${chain[i + 1]}.` });
@@ -922,4 +956,4 @@ function friendlyError(err, model, settings = undefined) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

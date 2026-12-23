@@ -5,7 +5,7 @@
 const wait = require('node:timers/promises').setTimeout;
 
 const MAX_STEPS = 40, MAX_READS = 8, SAMPLES = 5, MAX_MS = 90_000;
-const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "wait <seconds>", "run <JavaScript>" (once, in the page: set a state, fill localStorage), "reload".';
+const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "select <target> = <choice>", "check <target>", "wait <seconds>", "run <JavaScript>" (once, in the page: set a state, fill localStorage), "reload".';
 const cut = (v, n) => { const s = String(v).replace(/\s+/g, ' '); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 // A statement written without "run": `game.lives = 1`, `localStorage.setItem(...)`.
@@ -26,6 +26,8 @@ function parseStep(step) {
     case 'fill': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'fill', target: m[1], value: m[2] };
       if ((m = rest.match(/^([#.[]\S+)\s+(["']?)([\s\S]*)\2$/))) return { text, kind: 'fill', target: m[1], value: m[3] }; // "fill #code TEN"
       break;
+    case 'select': case 'choose': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'select', target: m[1], value: m[2] }; break;
+    case 'check': case 'tick': if (rest) return { text, kind: 'check', target: rest }; break;
     // Nobody waits 500 seconds for a page: a number that high was meant in milliseconds.
     case 'wait': if ((m = rest.match(/^(\d*\.?\d+)\s*(ms|s)?$/))) return { text, kind: 'wait', ms: seconds(m[2] === 'ms' || (!m[2] && Number(m[1]) >= 50) ? Number(m[1]) / 1000 : m[1], 15) }; break;
     case 'reload': if (!rest) return { text, kind: 'reload' }; break;
@@ -100,6 +102,8 @@ async function play(page, { steps, read, locate, signal }) {
       if (s.kind === 'point') await page.mouse.click(s.x, s.y);
       else if (s.kind === 'click') await (await locate(page, s.target, 'click')).click({ timeout: 5000 });
       else if (s.kind === 'fill') await (await locate(page, s.target, 'fill')).fill(s.value, { timeout: 5000 });
+      else if (s.kind === 'select') await (await locate(page, s.target, 'fill')).selectOption(s.value, { timeout: 5000 });
+      else if (s.kind === 'check') await (await locate(page, s.target, 'fill')).check({ timeout: 5000 });
       else if (s.kind === 'press') await page.keyboard.press(s.key, { delay: 40 }); // a game that reads keys once per frame misses a shorter one
       else if (s.kind === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
       else if (s.kind === 'run') {

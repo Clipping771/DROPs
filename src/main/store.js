@@ -101,7 +101,7 @@ const DEFAULTS = {
   // OpenAI-compatible providers
   providerKeysEnc: {},
   customProviders: [],
-  learnedContext: {}, // model id -> context size its server reported when a request was too long
+  learnedContext: {}, // model id -> { size, at }: context size its server showed when a request was too long
   customBaseUrl: '',
   customLabel: 'Custom',
   lmstudioEnabled: false,

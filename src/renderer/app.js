@@ -1124,7 +1124,9 @@ function resultCard(v, r, box = null, live = false) {
     } else line(kind, [h('span', '', label)]);
   }
   if (r.looked) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
-  for (const open of r.open || []) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
+  // "Not tested" already says that no check ran: the same thing is not said again under it.
+  const said = (x) => r.state === 'untested' && /^no test, build or type-check passed after the last change/i.test(x);
+  for (const open of (r.open || []).filter((x) => !said(x))) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
   if (r.findings) {
     const b = h('button', 'rc-check', say(`${r.findings} possible security or code problem${r.findings === 1 ? '' : 's'}`, `${r.findings}টি সম্ভাব্য নিরাপত্তা বা কোডের সমস্যা`));
     b.type = 'button'; b.title = 'Open Problems'; b.onclick = () => Panels.switchTab?.('problems');
@@ -2006,7 +2008,7 @@ const MODES = {
   plan: { label: 'Read only', icon: 'eye', desc: 'Looks and plans, changes nothing', detail: 'Inspect files and plan.' },
   sandbox: { label: 'Sandbox', icon: 'box', desc: 'Runs in Docker, asks you first', detail: 'Run commands in Docker with approval prompts.' },
   'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Runs safe Docker checks, blocks risky', detail: 'Approve routine Docker checks. Block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edits and runs, asks only for desktop', detail: 'Edit and run routine commands automatically. Desktop access asks first.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edits, runs and uses apps without asking', detail: 'Edit, run commands and use apps on this computer without asking.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',

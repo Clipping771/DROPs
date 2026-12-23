@@ -16,6 +16,12 @@ go.onclick = () => { running = true; }; c.onclick = () => { score.textContent = 
 (function f() { if (running && keys.ArrowRight) player.x += 2; requestAnimationFrame(f); })();</script>
 <script type="module">let hidden = 1;</script>`;
 
+test('asking whether the browser is there does not load it: the first message does not wait for that', () => {
+  const code = `const b = require('./src/main/browser'); const there = b.available(); console.log(there, Object.keys(require.cache).some((f) => f.includes('playwright-core')));`;
+  const out = require('node:child_process').execFileSync(process.execPath, ['-e', code], { cwd: require('node:path').join(__dirname, '..'), encoding: 'utf8' });
+  assert.equal(out.trim(), `${browser.available()} false`);
+});
+
 test('play: a step in words is one action, and a wrong one says how steps are written', () => {
   assert.deepEqual(parseStep('hold ArrowRight 0.5'), { text: 'hold ArrowRight 0.5', kind: 'hold', key: 'ArrowRight', ms: 500 });
   assert.equal(parseStep('fill #name = Ana = B').value, 'Ana = B');
@@ -70,6 +76,13 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.match(asStep.text, /Played 2 of 2 steps/);
     assert.match(asStep.text, /#score'\)\.textContent: stayed 0 the whole time/);
     for (const w of ['player.x = 5', '(player.x=5, player.x)', "localStorage.setItem('a', '2')"]) await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 0.1'], read: [w] }), /changes the page, and read is done many times/, w);
+    // One click at a time: the second one says how the rest goes in one call, once for each opened page.
+    const one = [];
+    for (const input of [{ action: 'open', url: `http://127.0.0.1:${web.address().port}/` }, { action: 'click', target: 'Start' }, { action: 'fill', target: 'Name', value: 'Ana' }, { action: 'click', target: 'Start' }]) one.push(/in ONE call: action "play"/.test((await browser.act(k, input)).text));
+    assert.deepEqual(one, [false, false, true, false]);
+    const form = await browser.act(k, { action: 'play', steps: ["run document.body.insertAdjacentHTML('afterbegin', '<select id=size aria-label=Size><option>Small<option>Large</select><label><input type=checkbox id=gift>Gift</label>')", 'select Size = Large', 'check Gift', 'read size.value', 'read gift.checked'] });
+    assert.match(form.text, /size\.value: from .*to Large/);
+    assert.match(form.text, /gift\.checked: from .*to true/);
     const stop = new AbortController(); setTimeout(() => stop.abort(), 200);
     await assert.rejects(browser.act(k, { action: 'play', steps: ['wait 10'] }, { signal: stop.signal }), 'Stop ends it');
   } finally { await browser.closeKey(k); web.close(); }

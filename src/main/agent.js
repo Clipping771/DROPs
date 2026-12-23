@@ -450,6 +450,8 @@ class AgentSession {
     const last = msgs[msgs.length - 1];
     // The previous turn ended with no answer (the app closed or crashed): say so, never "interrupted by user".
     if (last && last.role === 'user') msgs.push({ role: 'assistant', content: [{ type: 'text', text: NO_REPLY }] });
+    // It ended while a tool ran: every call needs a result, or the next request is refused.
+    else if (Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_use')) this.sealTranscript(NO_REPLY);
     msgs.push({ role: 'user', content });
   }
   /** Leaves the transcript valid after a turn ends early. `note` says why: the user's stop (default) or an error. */
@@ -1153,9 +1155,10 @@ class AgentSession {
     }), signal);
   }
 
-  accountUsage(u, model) { this.accountSubUsage(u, model, true); }
+  /** `guess`: how many tokens the chat has, for a server that does not say it (many local ones). */
+  accountUsage(u, model, guess = () => 0) { this.accountSubUsage(u, model, true, guess); }
 
-  accountSubUsage(u = {}, model, reportContext = false) {
+  accountSubUsage(u = {}, model, reportContext = false, guess = () => 0) {
     const t = this.data.usage;
     t.input += u.input_tokens || 0;
     t.output += u.output_tokens || 0;
@@ -1164,7 +1167,7 @@ class AgentSession {
     const c = providers.costOf(model, u);
     if (c === null) t.costUnknown = true; else t.cost += c;
     const tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-    if (reportContext) t.context = tokens;
+    if (reportContext) t.context = tokens || guess();
     if (!tokens && !(c > 0)) t.unmeteredRequests = (t.unmeteredRequests || 0) + 1;
     t.requests = (t.requests || 0) + 1;
     this.emit('usage', { usage: t });
@@ -1680,8 +1683,8 @@ class AgentSession {
     const rel = (abs) => path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
     const runIt = async () => { const r = await shell.run(cmd, { cwd: this.data.projectDir, sandbox: this.procs.sandbox, hostSandbox: this.procs.hostSandbox, signal: ctx.signal, timeoutMs: 150000 }); return r.code === 0; };
     const now = new Map();
-    for (const [abs] of changed) now.set(abs, fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null);
-    const put = (abs, content) => { if (content === null) fs.rmSync(abs, { force: true }); else { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, content, 'utf8'); } };
+    for (const [abs] of changed) now.set(abs, fs.existsSync(abs) ? keepBytes(fs.readFileSync(abs)) : null);
+    const put = (abs, content) => { if (content === null) fs.rmSync(abs, { force: true }); else { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, bytesOf(content)); } };
     const culprits = [];
     let before = null, nowOk = null;
     try {

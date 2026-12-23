@@ -186,7 +186,10 @@ const TEST_FILE = /(?:^|[\\/])(?:tests?|__tests__|spec)[\\/]|\.(?:test|spec)\.|_
  */
 function tickPassedCheck(session, run, uses) {
   if (!run?.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass' || run.diagErrors?.size) return '';
-  if (!uses.some((u) => ['shell', 'powershell', 'verify_build'].includes(u.name)) || uses.some((u) => u.name === 'todo_write' || isEditCall(u.name, u.input))) return '';
+  // The check must be in this step: a command that only looks ("netstat") says nothing, also when the tests passed before it.
+  const checked = (u) => u.name === 'verify_build' || (['shell', 'powershell'].includes(u.name)
+    && require('./guards').isVerificationCommand(u.input?.command, run.verify, [...(run.editedFiles || [])]));
+  if (!uses.some(checked) || uses.some((u) => u.name === 'todo_write' || isEditCall(u.name, u.input))) return '';
   const todos = session.data.todos || [], open = todos.filter((t) => t.status !== 'completed');
   const step = open[0], text = String(step?.content || '');
   if (open.length !== 1 || todos.length < 2 || isUserFollowUp(step) || step.status !== 'in_progress' || !CHECK_STEP.test(text) || SEEN_STEP.test(text)) return '';

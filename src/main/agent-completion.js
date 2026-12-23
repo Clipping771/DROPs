@@ -177,6 +177,12 @@ async function verificationFindings(session, t, replyText, findings) {
 
 const CLAIMS_FIXED = /\b(fixed|perfect|already|thik|ready|resolved|verified)\b/i;
 
+// The answer says it is done, but the turn changed no file and ran no command: nothing can have changed.
+const CLAIMS_DONE = /\b(?:done|created|added|fixed|updated|changed|implemented|written|renamed|removed|deleted|installed|finished|completed?|now (?:has|holds|contains|works|uses|shows))\b/i;
+const ORDER = /^(?:(?:please|now|then|ok(?:ay)?|and|also|can you|could you)[\s,]+)*(?:add|create|make|build|implement|write|update|edit|change|fix|refactor|rewrite|improve|replace|move|rename|remove|delete)\b/im;
+const claimsWithoutWork = (run, asked, reply) => !run.work && !run.edited && !run.editRefused && ORDER.test(String(asked || '').trim())
+  && CLAIMS_DONE.test(reply) && !/\?\s*$/.test(reply) && !/```|\balready\b/.test(reply) && !admitsUnfinished(reply) && !CANNOT.test(reply);
+
 /** Guards about the final answer: admitted unfinished work, refusals, repetition, unfixed reported bugs. */
 function answerFindings(session, t, replyText, findings) {
   const { run } = t;
@@ -189,7 +195,11 @@ function answerFindings(session, t, replyText, findings) {
     session.emit('notice', { internal: true, message: `Completion guard: the agent said work is still remaining ("${admitsUnfinished(replyText)}"); sending it back to finish.` });
     session.autoLesson('Do not end with a progress report while parts of the task remain: keep working until every requirement is implemented and verified, then give one final answer.', 'completion-guard');
   }
-  if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
+  if ((run.claimNudges || 0) < 2 && claimsWithoutWork(run, t.text, replyText)) {
+    run.claimNudges = (run.claimNudges || 0) + 1;
+    findings.push('[DROPs completion guard] Your answer says it is done, but you changed no file and ran no command in this turn, so nothing in the project has changed. Do the work now with your tools and check it. If nothing had to change, say so plainly.');
+    session.emit('notice', { internal: true, message: 'Completion guard: the agent said "done" without doing anything; sending it back to do the work.' });
+  } else if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
     run.refusalNudges = (run.refusalNudges || 0) + 1;
     findings.push('[DROPs focus guard] Never claim to be tired, tell the user to sleep, or give up with canned status summaries. Inspect the actual code for the user\'s reported issue, make the concrete fix, and verify it.');
     session.emit('notice', { internal: true, message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
@@ -681,6 +691,7 @@ function givenUpFindings(session, t, replyText) {
   if (run.userReportedBug && !run.edited && run.bugNudges && CLAIMS_FIXED.test(replyText)) {
     out.push('the reported bug: no file was changed, so the fix described above was not made');
   }
+  if (run.claimNudges && !out.length && claimsWithoutWork(run, t.text, replyText)) out.push('no file was changed and no command ran in this turn');
   if (run.edited && run.lastVerify === 'fail' && run.failNudged) {
     out.push('the last check failed and was not passed again after a fix (any claim that it was already failing was not proven)');
   } else if (run.edited && !run.verifiedAfterEdit && run.verifyNudges) {
@@ -772,11 +783,13 @@ const SITUATIONS = [
   [/\b(?:two|both|several|multiple|many|duita|duto|koyekta)\s+(?:\w+\s+)?(?:windows?|tabs|process(?:es)?|instances|users|clients|workers|requests|threads)\b|\b(?:at once|at the same (?:time|moment)|concurren\w*|(?:in|run\w*) parallel|simultaneous\w*|race conditions?|eksathe|ek ?shathe)\b|একসাথে/i,
     '- really runs at the same time what the request says can happen at the same time: start 2 real processes (or send the requests together, not one after another), each making 30 changes, then count that all 60 are there;'],
   [/\b(?:crash\w*|power (?:cut|loss|failure)|battery|half[- ](?:written|finished)|(?:is|gets|was) killed|dies|interrupted)\b/i,
-    '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files, and look that nothing older is lost;'],
+    '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files and look that nothing older is lost, then go on working there, start once more, and look that the old and the new work are both there;'],
   [/\b(?:more|less|fewer|longer|larger|bigger|older|higher|lower|greater) than \d|\b(?:at most|at least|up to|no more than|max(?:imum)?(?: of)?|limit(?: of)?|after|within|every)\s+\d/i,
     '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
     '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
+  [/\b(?:refactor\w*|restructur\w*|clean(?:ing)? up the code|backwards?[- ]compatib\w*|(?:keeps?|must|should|still) (?:on )?work(?:ing|s)? (?:the same|as before|exactly|unchanged)|keep(?:s|ing)? (?:\w+ ){0,4}working|(?:without|not) (?:changing|breaking|break|change) (?:\w+ ){0,4}(?:behaviou?rs?|callers?|results?|outputs?|api)|same (?:behaviou?r|results?|outputs?) (?:as|like) (?:before|now|today)|(?:old|existing|other) callers?|ager moto(?:i)?)\b|আগের মত/i,
+    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one as tmp-check-old with the same ending; DROPs removes it) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
@@ -812,7 +825,33 @@ ${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only 
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
-Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
+Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Only if something fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
+}
+
+/**
+ * Removes the last check's script, so that the model does not spend a request on it. Only a file of that name in the
+ * project that this turn made. With `passed`, only after its last run was good: a failed one must stay in the
+ * way of "done" until the answer stands.
+ */
+async function removeLastCheck(session, t, passed = false) {
+  const root = session.data.projectDir;
+  if (!t.run.lastChecked || !t.ctx || !root) return;
+  const ran = (session.data.verificationChecks || []).filter((c) => (c.checkedAt || 0) >= (t.run.startedAt || 0) && /\btmp-check\./.test(c.display || '')).at(-1);
+  if (passed && (!ran || ran.failure)) return;
+  // The script lies in the project folder, a copy of the old code next to the file that was changed.
+  const folders = new Set([root, ...[...t.run.editedFiles].map((f) => path.dirname(path.resolve(root, f)))]);
+  const names = [...folders].flatMap((dir) => { try { return fs.readdirSync(dir).map((n) => path.relative(root, path.join(dir, n))); } catch { return []; } });
+  // Its age alone does not prove that the agent made a file: it must also have named it in a call of this turn.
+  const calls = session.data.messages.slice(t.ctx.turn?.msgIndex || 0).filter((m) => m.role === 'assistant' && Array.isArray(m.content))
+    .flatMap((m) => m.content).filter((b) => b.type === 'tool_use').map((b) => JSON.stringify(b.input || {})).join('\n');
+  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n)) && calls.includes(path.basename(n))))) {
+    try {
+      const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
+      if (!prep.madeHere) continue;
+      await prep.run();
+      require('./agent-tool-exec').trackEdit(session, { u: { name: 'delete_file', input: { path: name } }, run: t.run }, prep, [name], false, '');
+    } catch { /* the file stays: that is no reason to stop the answer */ }
+  }
 }
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
@@ -833,6 +872,7 @@ async function verifyCompletion(session, t, message) {
   // Sent back as often as allowed: the reply stands, but what is still wrong is said in it, never silently passed.
   if (run.nudges >= MAX_NUDGES) { capLabels(session, t, message); return null; }
   const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  await removeLastCheck(session, t, true);
   const findings = [];
   await verificationFindings(session, t, replyText, findings);
   answerFindings(session, t, replyText, findings);
@@ -872,4 +912,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { integrationFindings, lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

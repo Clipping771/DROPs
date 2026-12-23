@@ -1739,6 +1739,13 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
   transform: translateX(15px);
   background: var(--btn-primary-ink);
 }
+/* These look small on purpose; the area that takes a click is at least 24px high. */
+.done-changes, .err-details-btn, button.tool-verb, #brandHomeBtn { position: relative; }
+.toggle::before, .done-changes::before, .err-details-btn::before, button.tool-verb::before, #brandHomeBtn::before {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
+}
 .theme-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .theme-pick button {
   border: 1px solid var(--line-2);
@@ -7870,7 +7877,7 @@ body:not(.is-home) #body.browser-wide .chat {
   border: 1px solid var(--hairline);
 }
 .mm-search:focus-within {
-  border-color: var(--hairline-2);
+  border-color: var(--accent);
   background: var(--fill-2);
 }
 .mm-search-ic {
@@ -7886,6 +7893,8 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 13px;
   outline: none;
 }
+/* The box around it shows the focus. */
+.mm-search-input:focus-visible { outline: none; }
 .mm-search-input::placeholder {
   color: var(--text-3);
 }

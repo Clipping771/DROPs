@@ -164,7 +164,7 @@ const deps = {
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
   rememberContextWindow: (model, limit) => {
-    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: limit };
+    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: { size: limit, at: Date.now() } };
     store.setSettings({ learnedContext }, {}, { internal: true });
   },
   getApiKey: () => store.getApiKey(),
@@ -588,6 +588,8 @@ function createWindow({ reveal = false } = {}) {
   };
   win.once('ready-to-show', revealWindow);
   setTimeout(revealWindow, 1200).unref?.();
+  // The libraries for the first model request take 0.4 s to load: done while nobody waits, one at a time.
+  if (!isSmokeTest) ['undici', 'openai'].forEach((name, i) => setTimeout(() => { try { require(name); } catch { /* the request says so */ } }, 4000 + i * 1500).unref?.());
   trackBounds(win);
   // With scheduled tasks, closing the window keeps DROPs running in the tray so they still run.
   // Looking at DROPs answers its notifications; and an open card must not keep the app alive after its window.

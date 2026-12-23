@@ -189,7 +189,11 @@ function setColorScheme(mode) {
   }
 }
 
-const available = () => !!pwLoad();
+// Whether it is there, without loading it: the first message of every session asks, and loading held the app for 0.4 s.
+const available = () => {
+  if (_pwTried) return !!pw;
+  try { require.resolve('playwright-core'); return true; } catch { return false; }
+};
 
 // A headless browser draws WebGL on the CPU unless told otherwise: an open 3D page took 7 to 10 cores at 11 frames a
 // second, and 0.2 cores at 60 on the graphics card.
@@ -1917,12 +1921,21 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     : played?.failed ? played.failed.slice(0, 220)
     : layoutLine ? `${layoutLine.slice(0, 180)} on ${new URL(activePage.url()).pathname}` : null;
   const usedOther = s.usedOther || ''; s.usedOther = '';
+  // A form filled one call at a time costs a model request per field. Said once per page that was opened.
+  if (action === 'open' || played) { s.singles = 0; if (action === 'open') s.playHinted = false; }
+  else if (['click', 'fill', 'select', 'check', 'press'].includes(action)) s.singles = (s.singles || 0) + 1;
+  let together = '';
+  if (s.singles >= 2 && !s.playHinted && !s.app && isLoopbackHost(new URL(activePage.url()).hostname)) {
+    s.playHinted = true;
+    together = 'Tip: do the rest of this path in ONE call: action "play" with steps such as ["fill Name = Ana", "select Size = Large", "click Save", "read #total"].';
+  }
   const extra = [
     usedOther,
     deviceLine,
     popupLine,
     unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.'
       : still ? 'Note: nothing on the page changed after this step (same address, same text). That is right if this step should do nothing here.' : '',
+    together,
   ].filter(Boolean).join('\n');
   return { ...view, text: `${played ? `${played.text}\n\nThe page now:\n` : ''}${extra ? `${text}\n${extra}` : text}`, issue, still };
 }

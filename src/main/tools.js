@@ -532,7 +532,7 @@ function makeDiff(rel, a, b) {
 
 async function applyEdits(abs, rel, edits) {
   let orig;
-  try { orig = await fsp.readFile(abs, 'utf8'); } catch {
+  try { orig = await readText(abs); } catch {
     throw new Error(`File not found: ${rel}. Use write_file to create a new file.`);
   }
   const crlf = orig.includes('\r\n');
@@ -658,6 +658,22 @@ async function markWritten(ctx, abs) {
   try { ctx.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
   try { require('./codegraph').invalidateGraph(ctx.root); } catch { /* ignore */ }
 }
+/** UTF-16, as Windows PowerShell's ">" and some Windows tools write it: 'le', 'be' or ''. */
+const wideKind = (b) => (b.length < 2 ? '' : b[0] === 0xff && b[1] === 0xfe ? 'le' : b[0] === 0xfe && b[1] === 0xff ? 'be' : '');
+async function readText(abs) {
+  const b = await fsp.readFile(abs);
+  return wideKind(b) ? `\uFEFF${media.decodeTextBuffer(b)}` : b.toString('utf8');
+}
+/** A text goes back in the encoding its file already has. */
+async function encodeLike(abs, text) {
+  const file = await fsp.open(abs, 'r').catch(() => null);
+  if (!file) return text;
+  let kind = '';
+  try { const { buffer, bytesRead } = await file.read(Buffer.alloc(2), 0, 2, 0); kind = wideKind(buffer.subarray(0, bytesRead)); } finally { await file.close(); }
+  if (!kind) return text;
+  const wide = Buffer.from(`\uFEFF${text.replace(/^\uFEFF/, '')}`, 'utf16le');
+  return kind === 'be' ? wide.swap16() : wide;
+}
 const MAX_FS_WRITE_BYTES = 10 * 1024 * 1024;
 async function atomicWrite(abs, content, root) {
   // Re-check right before writing: the link/symlink check in resolveInRoot ran when the tool was
@@ -668,6 +684,7 @@ async function atomicWrite(abs, content, root) {
   if (existing?.isSymbolicLink()) {
     throw new Error(`Refusing to overwrite symbolic link: ${abs}`);
   }
+  if (existing && typeof content === 'string') content = await encodeLike(abs, content);
   const rand = require('crypto').randomBytes(4).toString('hex');
   const tmp = `${abs}.drops-${process.pid}-${Date.now().toString(36)}-${rand}.tmp`;
   try {
@@ -688,6 +705,10 @@ async function atomicWrite(abs, content, root) {
         if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') break;
         await new Promise((r) => setTimeout(r, wait));
       }
+    }
+    // The raw error names a temporary file nobody knows.
+    if (['EPERM', 'EBUSY', 'EACCES'].includes(lastErr?.code)) {
+      throw Object.assign(new Error(`${path.basename(abs)} was not written (${lastErr.code}): another program holds it open, or it is read-only. Its content is unchanged. Trying again at once gives the same result: say so to the user, or go on with other work first.`), { code: lastErr.code });
     }
     throw lastErr;
   } catch (e) {
@@ -834,7 +855,7 @@ function clearBrowserHost(key) { if (key) browserHosts.delete(key); }
 const MAX_EXITED_PROCS = 30;
 const EXITED_OUTPUT_MAX = 100_000;
 class ProcessManager {
-  constructor(root, onEvent) { /** @type {((p: any) => void) | null} */ this.onWake = null; this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; }
+  constructor(root, onEvent) { /** @type {((p: any) => void) | null} */ this.onWake = null; this.root = root; this.onEvent = onEvent || (() => {}); this.procs = new Map(); this.n = 0; this.sandbox = null; this.hostSandbox = null; /** @type {number[][]} when commands of the agent ran */ this.spans = []; }
   _pruneExited() {
     const exited = [];
     for (const [id, p] of this.procs) if (!p.running) exited.push(id);
@@ -872,6 +893,9 @@ class ProcessManager {
     this.onEvent({ id, started: true, name: p.name, command });
     return p;
   }
+  /** Remembers when a command ran: a program born meanwhile is the agent's, also when the command left it behind. */
+  span() { const s = [Date.now(), Infinity]; this.spans.push(s); if (this.spans.length > 400) this.spans.shift(); return () => { s[1] = Date.now(); }; }
+  own() { return { roots: [...this.procs.values()].filter((p) => p.running && p.child?.pid).map((p) => p.child.pid), spans: this.spans }; }
   sendInput(id, text) {
     const p = this.procs.get(id);
     if (!p) throw new Error(`No process ${id}.`);
@@ -1056,7 +1080,7 @@ async function prepare(ctx, name, input) {
           };
           const realPathOf = async (f) => ((await fsp.lstat(f)).isSymbolicLink()
             ? fsp.realpath(resolveInRoot(root, f)) : path.join(await realDir(path.dirname(f)), path.basename(f)));
-          const readText = async (f) => {
+          const searchable = async (f) => {
             try {
                 const real = await realPathOf(f);
                 if (isCredentialFile(f) || isCredentialFile(real)) return null;
@@ -1064,8 +1088,7 @@ async function prepare(ctx, name, input) {
                 const s = await fsp.stat(real);
               if (s.size > 2 * 1024 * 1024) return null;
                 const buf = await fsp.readFile(real);
-              if (buf.subarray(0, 8000).includes(0)) return null;
-              return buf.toString('utf8');
+              return media.decodeTextBuffer(buf); // null for a binary file
             } catch { return null; }
           };
           const BATCH = 32;
@@ -1076,7 +1099,7 @@ async function prepare(ctx, name, input) {
             const f = files[fi];
             if (ctx.signal?.aborted) break;
             if (Date.now() > deadline) { timedOut = true; break; }
-            if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(readText)); }
+            if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(searchable)); }
             const text = batch[fi - batchAt];
             if (text == null || !re.test(text)) continue;
             hitFiles.push(relOf(root, f));
@@ -1127,7 +1150,7 @@ async function prepare(ctx, name, input) {
       const rel = relOf(root, abs);
       if (documents.isDocument(rel)) return prepareDocument(abs, rel, input.content, ctx);
       if (documents.NOT_WRITABLE.test(rel)) throw new Error(`${path.extname(rel)} files cannot be made here: text under that name does not open. Write a .docx, .xlsx, .pptx or .pdf instead.`);
-      const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
+      const orig = await readText(abs).catch(() => null);
       const protectedContent = isCredentialFile(rel);
       if (orig !== null && !protectedContent) checkFresh(ctx, abs, rel, true);
       let content = input.content;
@@ -1138,7 +1161,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
-          const cur = await fsp.readFile(abs, 'utf8').catch(() => null);
+          const cur = await readText(abs).catch(() => null);
           if (cur !== orig) throw new Error(`${rel} changed on disk while waiting for approval — re-read and try again.`);
           await ctx.snapshot(abs);
           await fsp.mkdir(path.dirname(abs), { recursive: true });
@@ -1181,7 +1204,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
-          const now = await fsp.readFile(abs, 'utf8');
+          const now = await readText(abs);
           if (now !== orig) throw new Error(`${rel} changed on disk while waiting for approval. Re-read it and try again.`);
           await ctx.snapshot(abs);
           await atomicWrite(abs, content, ctx.root);
@@ -1207,11 +1230,11 @@ async function prepare(ctx, name, input) {
           prepared.push({ kind: 'add', abs, rel, orig: '', content, preview: makeDiff(rel, '', content) });
         } else if (op.kind === 'delete') {
           if (!fs.existsSync(abs)) throw new Error(`File not found: ${rel}`);
-          const orig = await fsp.readFile(abs, 'utf8');
+          const orig = await readText(abs);
           prepared.push({ kind: 'delete', abs, rel, orig, content: null, preview: makeDiff(rel, orig, '') });
         } else {
           if (!fs.existsSync(abs)) throw new Error(`File not found: ${rel}`);
-          const raw = await fsp.readFile(abs, 'utf8');
+          const raw = await readText(abs);
           const eol = raw.includes('\r\n') ? '\r\n' : '\n';
           const nextNorm = applyPatchHunks(raw.replace(/\r\n/g, '\n'), op.hunks, rel);
           const content = eol === '\r\n' ? nextNorm.replace(/\n/g, '\r\n') : nextNorm;
@@ -1238,7 +1261,7 @@ async function prepare(ctx, name, input) {
           for (const p of prepared) {
             const freshAbs = resolveInRoot(root, p.rel);
             if (p.kind !== 'add') {
-              const cur = await fsp.readFile(freshAbs, 'utf8').catch(() => null);
+              const cur = await readText(freshAbs).catch(() => null);
               if (cur !== p.orig) throw new Error(`${p.rel} changed on disk since patch was prepared. Re-read and retry.`);
             }
           }
@@ -1350,9 +1373,12 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: input.name || input.command.slice(0, 100),
         run: async () => {
+          await refuseForeignProcess(input.command, ctx);
+          const born = ctx.procs.span?.();
           const p = await ctx.procs.start(input.command, input.name, { interactive: !!input.interactive });
           const wait = Math.min(Math.max(input.wait_seconds ?? 5, 0), 60) * 1000;
           await /** @type {Promise<void>} */ (new Promise((r) => { const t = setTimeout(() => r(), wait); p.onExit = () => { clearTimeout(t); r(); }; }));
+          born?.();
           const tail = stripAnsi(p.output.slice(-6000)).trim();
           const urlMatch = tail.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/?/i);
           let healthNote = '';
@@ -1807,11 +1833,14 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'shell', summary: input.description || input.command.split('\n')[0].slice(0, 120),
         run: async (onChunk) => {
+          await refuseForeignProcess(input.command, ctx);
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
           const { withStepCodes, stepCodes } = require('./check-verdict');
           const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
+          const done = ctx.procs?.span?.();
           const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          done?.();
           let out = stripAnsi(r.output).trim();
           let head = '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
@@ -1860,6 +1889,13 @@ function refuseKillByName(command, ctx) {
   if (why) throw new Error(why);
 }
 
+/** Ending a process by its number or port: only one the agent started, unless the user asked for it. */
+async function refuseForeignProcess(command, ctx) {
+  if (ctx.procs?.sandbox || !ctx.procs?.own) return;
+  const why = await require('./process-owner').refuseForeign(command, { ...ctx.procs.own(), userText: ctx.turn?.text });
+  if (why) throw new Error(why);
+}
+
 function applyPatchHunks(orig, hunks, rel) {
   if (!hunks.length) throw new Error(`No hunks found for ${rel}.`);
   const fileLines = orig.endsWith('\n') ? orig.slice(0, -1).split('\n') : orig.split('\n');
@@ -1889,6 +1925,12 @@ function applyPatchHunks(orig, hunks, rel) {
 
 /** A test run that printed its results and then never ended: small models ran it again and waited just as long. */
 function stillOpenNote(command, output) {
+  // The same with a small script of its own: it printed everything, and a socket in it kept it alive, run after run.
+  if (/\b(?:node|deno run|bun|tsx|python3?|py)\s+(?:-\S+\s+)*[\w./\\-]+\.(?:[cm]?[jt]s|py)\b/i.test(command) && !/--test\b|-m\s+pytest\b/.test(command)
+    && output.trim() && !/\blisten(?:ing|s)?\b|https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(output)) {
+    return '[DROPs] The script printed the output below but did not end by itself: most likely a socket, server or timer in it is still open. '
+      + 'Let it end after its last line (`process.exit()`, in Python `sys.exit()`), and give a wait that can fail its own short limit, before you run it again.\n';
+  }
   if (!/\b(?:test|tests|jest|vitest|mocha|pytest)\b/i.test(command) || !/^(?:not )?ok \d|^\s*[✔✖✓✗]|\b(?:passed|failed|PASS|FAIL)\b/m.test(output)) return '';
   return '[DROPs] The tests gave results, but the run did not end: something they opened is still running (a server, a timer, a connection). '
     + 'Close it when the test ends, for example `t.after(() => server.close())`. Running it again without that change waits just as long.\n';

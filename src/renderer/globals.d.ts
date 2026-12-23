@@ -25,6 +25,8 @@ interface Window {
   SettingsUI: { openSettings(...args: any[]): void };
   PluginsUI: { openPlugins(): void };
   UI_STRINGS: typeof UI_STRINGS;
+  uiText: typeof uiText;
+  translateChrome: typeof translateChrome;
   Panels: typeof Panels;
   DiffHunks: typeof import('../shared/diff-hunks');
   MidRunIntent: typeof import('../shared/mid-run-intent');

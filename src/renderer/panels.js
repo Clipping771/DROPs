@@ -2226,7 +2226,7 @@ const Panels = (() => {
           if (requests.every((request) => request.model !== v.data.model)) modelTag += ` → next: ${nextLabel}`;
         }
         const isWorking = working && !waiting;
-        const fullText = stateText + modelTag;
+        const fullText = window.uiText(stateText) + modelTag;
         let indicator = sr.firstElementChild?.classList?.contains('ui-status') ? sr.firstElementChild : null;
         if (!indicator) {
           indicator = window.DROPsUI.StatusText({ working: isWorking, text: fullText });
@@ -2251,7 +2251,7 @@ const Panels = (() => {
             return `${request.activity} · ${phase} · ${source}${route}`;
           });
           const titleText = details.join('\n');
-          const ariaText = [stateText, ...details].join('. ');
+          const ariaText = [window.uiText(stateText), ...details].join('. ');
           if (indicator.title !== titleText) indicator.title = titleText;
           if (indicator.getAttribute('aria-label') !== ariaText) indicator.setAttribute('aria-label', ariaText);
           if (indicator.tabIndex !== 0) indicator.tabIndex = 0;
@@ -2443,6 +2443,7 @@ const Panels = (() => {
     const heading = $('.hero-greet-1', el);
     if (heading) {
       heading.textContent = greeting();
+      delete heading.dataset.en;
     } else {
       if (UI?.DropletOrb) {
         const slot = h('div', 'hero-orb-slot');
@@ -2477,6 +2478,7 @@ const Panels = (() => {
       );
       for (const b of hd.children) b.appendChild(h('span', 'dock-name', b.getAttribute('aria-label')));
     }
+    window.translateChrome?.();
     const hm = $('#homeModelBtn');
     if (hm) {
       const mId = $('#modelSel')?.value || 'auto';

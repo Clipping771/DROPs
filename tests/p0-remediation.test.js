@@ -763,6 +763,10 @@ test('a test run that printed results but never ended says what to look for', ()
   assert.match(stillOpenNote('npm run test', 'TAP version 13\nnot ok 1 - health'), /still running/);
   assert.equal(stillOpenNote('npm run test', 'compiling'), '');
   assert.equal(stillOpenNote('npm run dev', 'ok 1 - x'), '');
+  assert.match(stillOpenNote('node debug.js; echo EXIT:$LASTEXITCODE', 'connect a\ngot frame 1'), /did not end by itself/);
+  assert.equal(stillOpenNote('node server.js', 'Listening on http://localhost:3000'), '', 'a server is meant to stay');
+  assert.equal(stillOpenNote('node build.js', ''), '', 'nothing printed: it may still be working');
+  assert.match(stillOpenNote('node --test a.test.js', 'ok 1 - x'), /The tests gave results/);
 });
 
 test('grep does not follow a linked folder out of the project, and still finds ordinary files', async () => {

@@ -48,6 +48,33 @@ test('find_breaking_change names the one changed file that breaks the check and 
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('find_breaking_change puts a changed picture or UTF-16 file back byte for byte', { timeout: 120_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-recover-'));
+  const before = Buffer.from([0x89, 0x50, 0, 0xff, 0xfe, 1]), after = Buffer.from([0x89, 0x50, 0, 0xc3, 0x28, 0xff, 2]);
+  const wide = Buffer.from('\uFEFFold\r\n', 'utf16le');
+  fs.writeFileSync(path.join(dir, 'check.js'), "if (require('./price.js')() !== 10) process.exit(1);\n");
+  fs.writeFileSync(path.join(dir, 'price.js'), 'module.exports = () => 10;\n');
+  fs.writeFileSync(path.join(dir, 'logo.png'), before);
+  fs.writeFileSync(path.join(dir, 'wide.txt'), wide);
+  const { agent, data } = session(dir, [
+    { tool: 'read_file', input: { path: 'price.js' } },
+    { tool: 'read_file', input: { path: 'wide.txt' } },
+    { tool: 'edit_file', input: { path: 'wide.txt', old_string: 'old', new_string: 'new' } },
+    { tool: 'write_file', input: { path: 'price.js', content: 'module.exports = () => 12;\n' } },
+    { tool: 'find_breaking_change', input: { command: 'node check.js' } },
+    { text: 'Found it.' },
+  ]);
+  // The picture changes as an image tool changes it: the old bytes are kept with the turn first.
+  const make = agent.makeCtx.bind(agent);
+  agent.makeCtx = (...args) => { const ctx = make(...args); const snap = ctx.snapshot; ctx.snapshot = async (abs) => { await snap(path.join(dir, 'logo.png')); fs.writeFileSync(path.join(dir, 'logo.png'), after); return snap(abs); }; return ctx; };
+  try {
+    await agent.send('Change the logo', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    assert.match(resultsOf(data).pop(), /this change is undone: price\.js\./);
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'logo.png')), after);
+    assert.equal(fs.readFileSync(path.join(dir, 'wide.txt')).toString('utf16le'), '\uFEFFnew\r\n', 'edited, and still UTF-16');
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});
+
 test('find_breaking_change says so when the failure was already there before the changes', { timeout: 120_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-recover-'));
   fs.writeFileSync(path.join(dir, 'check.js'), 'process.exit(1);\n');

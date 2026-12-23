@@ -96,11 +96,25 @@ function printedCodes(parts, output) {
   return out;
 }
 
+const OWN_PROGRAM = /^(?:node|deno run|bun|tsx|python3?|py|php|ruby)(?:\.exe)?\s+([\w./\\:$-]+\.(?:[cm]?[jt]s|py|php|rb))\s+\S/i;
+const CHECK_SCRIPT = /check|test|verif|spec|assert|probe|debug|valid|smoke|tmp/i;
+const CRASH = /^\s+at .*:\d+:\d+\)?\s*$|\b(?:Assertion|Type|Reference|Syntax|Range)Error\b|Cannot find module|Traceback \(|\bFAIL(?:ED|URE)?\b|^not ok|[✖✗]/m;
+/**
+ * "node cli.js remove 99" ends with 1 and "No note 99": the program refused that input in its own words. Whether that was
+ * wanted only the model knows. It counted as a failed check: right work was sent back again and again and got a warning.
+ */
+function refusedInput(part, output) {
+  const m = OWN_PROGRAM.exec(part);
+  if (!m || CHECK_SCRIPT.test(m[1].split(/[\\/]/).pop() || '') || CRASH.test(plain(output)) || /^\[command (?:stopped|timed out)/m.test(plain(output))) return false;
+  return plain(output).split('\n').some((l) => /\p{L}{2}/u.test(l) && !/^\s*(?:[#ℹ✔]|ok \d|\[step |>|TAP |duration_ms|type:)|(?:exit|code)\w*\W*\d+\s*$/iu.test(l));
+}
+
 /**
  * The verdict on a finished check command.
  * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], isCheck: (part: string) => boolean }} run
  *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
- * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean }}
+ * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean, shown?: string }}
+ *   shown: a program refused an input and nothing else was proven: neither passed nor failed
  *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
  */
 function verdict({ command, output, isError, isCheck, empty = false, steps = [] }) {
@@ -117,12 +131,16 @@ function verdict({ command, output, isError, isCheck, empty = false, steps = [] 
   const testsFail = !!counts && counts.fail > 0 && checks.some((p) => p.runner);
   // A code the model asked to see counts. One that DROPs added may be meant ("node cli.js remove 99" shows the error for an
   // unknown id): the model sees it, that part is not proven, but it does not undo tests that passed.
-  const codeFail = checks.some((p) => p.asked || (p.code && !testsFine));
+  const refused = checks.filter((p) => !p.runner && (p.code || (isError && p.last)) && refusedInput(p.text, output));
+  const codeFail = checks.some((p) => !refused.includes(p) && (p.asked || (p.code && !testsFine)));
+  const endRefused = isError && refused.some((p) => p.last);
+  const silent = checks.some((p) => p.runner && !counts && p.code !== 0); // a test run that gave no result is no small thing
+  if (refused.length && !silent && !testsFine && !testsFail && !codeFail && (!isError || endRefused)) return { passed: false, counts, checks: [], hiddenFail: false, shown: tidy(refused[0].text) };
   const fine = (p) => (p.runner && counts ? testsFine : p.code === 0);
   // The checks are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
   const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text) || isCheck(p.text)).lastIndexOf(true) + 1);
   const otherFailed = isError && checks.length > 0 && checks.every(fine) && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
-  const passed = !testsFail && !codeFail && (!isError || otherFailed);
+  const passed = !testsFail && !codeFail && (!isError || otherFailed || (endRefused && testsFine));
   // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
   const bad = checks.filter((p) => !fine(p)); // what is known to be fine need not pass again
   const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);

@@ -466,6 +466,7 @@ async function execute(session, call, prep) {
   const stillProven = emptySuite && !exitError && !outcome?.hiddenFail && (outcome?.passed || (run.verifiedAfterEdit && run.lastVerify === 'pass'));
   const isError = exitError || !!outcome?.hiddenFail || (emptySuite && !stillProven);
   if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
+  if (outcome?.shown) text += `\n[DROPs] "${outcome.shown.slice(0, 120)}" ended with an error message of the program itself. If you wanted to see that error, it is fine and needs no other run. If that input should work, it is a fault: fix it.`;
   if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.'
     : outcome?.checks.length > 1 ? ' So this line proved nothing: run your own check once more alone, so that its exit code is seen. That is enough; do not run the empty test command again.' : ''}`;
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
@@ -485,7 +486,7 @@ async function execute(session, call, prep) {
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
-  if (isVerification && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
+  if (isVerification && !outcome?.shown && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
   if (prep.kind === 'shell' && isError) text += session.debugFailure(run, u.input.command, text);
