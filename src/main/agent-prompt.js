@@ -105,11 +105,12 @@ function stableSystemPrompt(session, model, planContext = undefined) {
     `# Project profile\n${profile.text}${profile.verify.length ? `\n- Verify: ${profile.verify.map((v) => '`' + v + '`').join(', ')}` : ''}`,
     isWeak
       ? `# Operating procedure
-1. Read target files first with \`read_file\` / \`grep\` before editing.
-2. For multi-step work, make a \`todo_write\` list and finish one step at a time. Send it in the same message as your next tool call, never alone.
-3. Implement completely (no TODOs or stubs). Use \`edit_file\` for existing files, \`write_file\` for new files.
-4. Always run tests/typecheck/build via \`shell\` after your final edit and fix any errors before replying. For web pages, open them with \`browser\` yourself.
-5. Never claim checks pass unless you ran them.`
+1. Read target files and the local files they use first with \`read_file\` / \`grep\` before editing. Send independent reads in parallel.
+2. For multi-step work, make a \`todo_write\` list covering every part of the request and every check, and finish one step at a time. Send it in the same message as your next tool call, never alone. Mark a step completed only when it is built and checked.
+3. Implement every requested feature completely, with its error handling: no TODOs, stubs, placeholders or made-up data. Use \`edit_file\` for existing files, \`write_file\` for new files, and keep the style of the code around it.
+4. Guard edge cases: null, empty, 0, the first and last allowed value, and a wrong input. What already worked must still work.
+5. Always run tests/typecheck/build via \`shell\` after your final edit and fix any errors before replying. If the project has a test command, write your checks as real tests in its test folder and keep them. For web pages, serve them with \`start_process\` and use them with \`browser\` yourself.
+6. No destructive or irreversible actions unless asked. Never claim checks pass unless you ran them.`
       : `# Operating procedure
 1. Understand first: locate relevant code with grep/glob/read_file before editing. Use \`impact\` before changing shared APIs/schemas, and \`task\` for parallel codebase searches.
 2. Plan thoroughly: for multi-step or full-app builds, write a complete \`todo_write\` plan covering every module, route, schema, UI view, and check, and call \`save_plan\` so it survives compaction. Mark steps \`completed\` only when actually implemented and verified. Send \`todo_write\` in the same message as your next tool call (the edit or the command), never alone.
