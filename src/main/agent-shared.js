@@ -19,7 +19,7 @@ function dropOldToolImages(messages, keep) {
     const c = messages[i].content;
     if (!Array.isArray(c)) continue;
     for (let j = c.length - 1; j >= 0; j--) {
-      if (c[j]?.type === 'image' && c[j]._toolImage && ++seen > Math.max(0, keep)) c[j] = { type: 'text', text: '[an image read earlier was removed to save context; read the file again to see it]', _toolImage: true };
+      if (c[j]?.type === 'image' && c[j]._toolImage && ++seen > Math.max(0, keep)) c[j] = { type: 'text', text: '[an image read earlier was removed to save context; read the file or take the picture again to see it]', _toolImage: true };
     }
   }
 }

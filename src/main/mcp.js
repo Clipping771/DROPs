@@ -228,6 +228,12 @@ function argumentProblem(problem, schema, input) {
     + (extra.length ? ` Not known: ${extra.slice(0, 5).join(', ').slice(0, 200)}.` : '');
 }
 
+/**
+ * Many servers report a failed call as an ordinary answer that starts with "Error ...:" (a Python server that catches
+ * its exceptions, for one). Taken as a success, the model builds on work that never happened.
+ */
+const saysItFailed = (text) => /^\s*(?:(?:error|exception)(?: [\w '-]{1,60})?:|failed to [\w '-]{1,60}:|Traceback \(most recent call last\))/i.test(text);
+
 class McpManager {
   /**
    * @param {{ openAuthUrl?: (name: string, url: URL) => Promise<boolean> | boolean, onChange?: () => void,
@@ -597,6 +603,11 @@ class McpManager {
     return null;
   }
 
+  /** What a server says about its own use (the `instructions` of the MCP handshake); '' when it says nothing. */
+  instructions(name) {
+    return String(this.servers.get(name)?.client?.getInstructions?.() || '').trim().slice(0, 2500);
+  }
+
   resourceServer(name) {
     const entry = this.servers.get(name);
     return entry?.status === 'connected' && entry.client?.getServerCapabilities?.()?.resources ? entry : null;
@@ -726,15 +737,17 @@ class McpManager {
     if (r.structuredContent && !parts.length) parts.push(JSON.stringify(r.structuredContent, null, 2));
     const joined = parts.join('\n') || '(empty result)';
     const text = capText(joined);
+    const stopped = !r.isError && !images.length && saysItFailed(text); // it ran and broke off: part of the work can be done
+    const isError = !!r.isError || stopped;
     require('./connector-policy').recordConnectorAudit({
       tier: 1,
       connector: hit.server.name,
       action: hit.tool.name,
-      outcome: r.isError ? 'error' : 'ok',
+      outcome: isError ? 'error' : 'ok',
       destructive: !!hit.tool.annotations?.destructiveHint,
-      details: r.isError ? text.slice(0, 300) : undefined,
+      details: isError ? text.slice(0, 300) : undefined,
     });
-    return { text, ...(images.length ? { images } : {}), isError: !!r.isError, server: hit.server.name, tool: hit.tool.name };
+    return { text, ...(images.length ? { images } : {}), isError, ...(stopped ? { stopped } : {}), server: hit.server.name, tool: hit.tool.name };
   }
 
   status() {

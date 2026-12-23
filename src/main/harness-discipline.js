@@ -485,16 +485,16 @@ function canLookItself(session) {
  * server is looked at the way a changed page is. The server's own screenshot tool is called at the finish (for a
  * model that cannot see images, its text summary of the scene), and the model compares it with the request.
  */
-const MCP_LOOK_IMAGE = /screenshot|viewport|capture|thumbnail|render.*(?:image|preview)|preview.*image/i;
+const MCP_LOOK_IMAGE = /^look$|screenshot|viewport|capture|thumbnail|render.*(?:image|preview)|preview.*image/i;
 const MCP_LOOK_TEXT = [/scene.*(?:summary|info|state)|objects?_summary|hierarchy/i, /summary|describe|inspect/i];
 // Blender's "screenshot as JSON" lists window panels and their sizes, nothing about the scene: not a look at the result.
 const MCP_LAYOUT = /screenshot.*json/i;
 const isLookTool = (name) => !MCP_LAYOUT.test(name) && (MCP_LOOK_IMAGE.test(name) || MCP_LOOK_TEXT.some((re) => re.test(name)));
 
 /** After an MCP call: a change made through a server needs a look; the model's own look at it settles that. */
-function noteMcpWork(run, server, tool, ok) {
+function noteMcpWork(run, server, tool, ok, picture = false) {
   if (!run || !ok || !server || !tool?.name) return;
-  if (isLookTool(tool.name)) { run.mcpDirty?.delete(server); return; }
+  if (picture || isLookTool(tool.name)) { run.mcpDirty?.delete(server); return; }
   if (tool.annotations?.readOnlyHint || MCP_LAYOUT.test(tool.name)) return;
   (run.mcpDirty ||= new Set()).add(server);
 }
