@@ -277,3 +277,18 @@ test('a material that arrives with a height map brings the word about displaceme
   assert.match(heightNote(run, 'import_asset', got), /displacement_method = 'BUMP'/);
   assert.equal(heightNote(run, 'import_asset', got), '');
 });
+
+test('a server tool is not closed for good after wrong arguments: the corrected call gets through', () => {
+  const { LoopGuard } = require('../src/main/guards');
+  const name = 'mcp__blender__search_assets', g = new LoopGuard();
+  const call = (input, error) => { const stop = g.check(name, input); if (!stop) g.record(name, input, !error, error || 'ok'); return stop; };
+  assert.equal(call({ query: 'wood' }, "must have required property 'source'"), null);
+  assert.equal(call({ query: 'metal' }, "must have required property 'source'"), null);
+  assert.equal(call({ query: 'wood', source: 'p', type: 'texture' }, 'Invalid asset type: texture'), null);
+  assert.equal(call({ query: 'metal', source: 'p', type: 'texture' }, 'Invalid asset type: texture'), null);
+  assert.equal(call({ query: 'wood', source: 'p', type: 'textures' }), null, 'the right one is let through');
+  const h = new LoopGuard();
+  for (let i = 0; i < 3; i++) { h.check(name, { query: 'q' + i }); h.record(name, { query: 'q' + i }, false, 'same fault'); h.record('read_file', { path: 'a' + i }, true, ''); }
+  assert.match(h.check(name, { query: 'q3' }), /failed 3 times/, 'the same fault three times: held back');
+  assert.equal(h.check(name, { query: 'q4' }), null, 'then one more try');
+});

@@ -165,6 +165,9 @@ class LoopGuard {
     const f = this.fails.get(key) || 0;
     if (f >= this.limit) {
       this.metrics.loopBlocks++;
+      // A tool of a server does many different things: hold it back once, then let a changed call through. Blocked for good,
+      // a call that was right at last never got its chance.
+      if (key.startsWith('mcp__')) this.fails.set(key, this.limit - 1);
       const what = key.startsWith('edit:') ? `editing ${input.path} failed ${f} times in a row. Re-read the file with read_file to see its exact current content before editing again`
         : key.startsWith('shell:') ? `\`${key.slice(6)}\` commands failed ${f} times in a row without any code change in between. Read the error output carefully, fix the cause in the code, then run it again — or explain the blocker to the user`
           : `this kind of call failed ${f} times in a row. Change approach`;
@@ -238,6 +241,8 @@ class LoopGuard {
       // not a loop; it was stopped in the middle of the work. A failure seen before counts as before.
       if (key.startsWith('shell:') || key.startsWith('mcp__')) {
         const seen = this.seenFailures.get(key) || new Set(), text = failureText(output);
+        // Another call to the same tool that fails for another reason is a step on, not the same mistake again.
+        if (text && key.startsWith('mcp__') && seen.size && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) this.fails.delete(key);
         if (text && seen.size && (key.startsWith('shell:') ? !this.shellFailsSinceEdit : this.editedSince?.has(sig)) && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) {
           this.exactFails.delete(sig);
           this.totalShellFails.delete(key);
