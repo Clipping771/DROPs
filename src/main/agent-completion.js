@@ -395,7 +395,7 @@ async function designReviewFindings(session, t, look, findings) {
 }
 
 /** Pictures the run saved with the help of an MCP server: DROPs opens them itself, each version once. */
-function savedPictureFindings(session, t, findings, images) {
+async function savedPictureFindings(session, t, findings, images) {
   const { s, run } = t;
   if (!run.mcpWorked || !run.startedAt || s.uiCheck === false || !session.data?.projectDir || (run.pictureChecks || 0) >= 3) return;
   const seen = (run.picturesSeen ||= new Map());
@@ -406,8 +406,9 @@ function savedPictureFindings(session, t, findings, images) {
   if (!bad.length && !shown.length) return;
   run.pictureChecks = (run.pictureChecks || 0) + 1;
   for (const p of shown) images.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(p.abs).toString('base64') } });
+  const faults = shown.length ? await require('./fresh-eyes').freshLook(session, t, shown[0]) : '';
   findings.push(`[DROPs opened the pictures you saved]${bad.map((p) => `\n- ${p.file}: ${p.trouble}. This is what the user will open: repair the scene and save it again.`).join('')}`
-    + (shown.length ? `\n${shown[0].file} is attached. Is everything the user asked for in it, whole, well lit and good to look at? If not, repair it and save it again; if it is, say what you see in it.` : ''));
+    + (faults ? `\n${shown[0].file} is attached. ${require('./fresh-eyes').advice(shown[0].file, faults)}` : shown.length ? `\n${shown[0].file} is attached. Is everything the user asked for in it, whole, well lit and good to look at? If not, repair it and save it again; if it is, say what you see in it.` : ''));
   if (bad.length) session.emit('notice', { internal: true, message: `DROPs opened ${bad[0].file}: ${bad[0].trouble.split(':')[0]}.` });
 }
 
@@ -419,7 +420,7 @@ function savedPictureFindings(session, t, findings, images) {
  */
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
-  savedPictureFindings(session, t, findings, images);
+  await savedPictureFindings(session, t, findings, images);
   if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;
