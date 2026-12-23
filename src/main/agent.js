@@ -2427,11 +2427,14 @@ class AgentSession {
     told.set(server, words);
     if (!look) return news;
     const from = Date.now();
+    const usual = craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers);
+    const args = craft.aim(look.tool, usual, null, (run.mcpShown || 0) % 2 === 1);
     try {
-      const seen = await this.deps.mcp.call(name, craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers), signal);
-      if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0])) return news;
+      const seen = await this.deps.mcp.call(name, args, signal);
+      if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0], args.shading || '')) return news;
       images.push(...seen.images.slice(0, 1).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true })));
-      return craft.SHOWN + news;
+      run.mcpShown = (run.mcpShown || 0) + 1;
+      return craft.SHOWN + (args.shading === 'solid' && usual.shading !== 'solid' ? craft.PLAIN : '') + news;
     } catch (e) {
       if (signal?.aborted) throw e;
       return news;

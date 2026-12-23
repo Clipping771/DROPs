@@ -4,7 +4,7 @@
 const PROGRAM = /blender|unity|unreal|ue5|maya|houdini|cinema.?4d|3ds.?max|godot/i;
 
 const NOTES = `Good 3D work, in this order:
-1. List the parts with their sizes. Rough shapes of ALL parts first, then look; then the right outlines, look; then details, materials, light and camera, look after each. What the picture shows decides, not the numbers you print.
+1. Plan before the first mesh: the real thing's proportions (length, height, width, where the wide and narrow places are, as numbers), then the parts with their sizes and what each one is fastened to. Rough shapes of ALL parts first, then look; then the right outlines, look; then details, materials, light and camera, look after each. What the picture shows decides, not the numbers you print.
 2. One script per part group that first removes its own older objects and orphan data by name (never reset the program: that cuts the connection), then builds them: running it again must never leave things twice. Save the file after every stage.
 3. Outlines: a body that flows (vehicle, creature, person, bottle) is ONE mesh made of cross-sections: rings with the same number of points, placed along its length, bridged with quads, then Mirror and Subdivision Surface. Stuck-together boxes, balls and cylinders look like a toy. Shape the rings by real proportions, and more rings where the form turns.
 4. Edges: nothing real is razor sharp. Bevel (small width, 2 to 3 segments, limited by angle) and smooth shading by angle on hard parts; at least 32 sides on round things one sees closely.
@@ -21,7 +21,7 @@ const NOTES = `Good 3D work, in this order:
 function notesFor(server, tools = []) {
   if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
   const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
-  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself.` : ''}`;
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}`;
 }
 
 const EVERY = 2;
@@ -41,13 +41,14 @@ function blind(run, server, { changed, saw, ms = 0 }) {
 }
 
 /** True when a picture shows the very same as the last one: nothing visible has changed, so it is not sent again. */
-function sameAsLast(run, server, image) {
+function sameAsLast(run, server, image, kind = '') {
   const at = run.mcpBlind?.get(server);
   if (!at) return false;
   const s = require('./harness-discipline').screenStats(image.data);
   const now = require('node:crypto').createHash('sha1').update(s ? `${s.brightness} ${s.colors} ${s.flat}` : image.data).digest('hex');
-  const same = at.last === now;
-  Object.assign(at, { last: now, same });
+  const last = (at.last ||= {}), same = last[kind] === now;
+  last[kind] = now;
+  at.same = same;
   return same;
 }
 
@@ -68,6 +69,7 @@ function took(run, server, ms) {
   if (at) Object.assign(at, { n: 0, every: at.same ? Math.min(at.every * 2, 8) : ms > 15000 ? 5 : EVERY });
 }
 
+const PLAIN = ' It is shown without its materials on purpose: judge only the shape. Does the outline read as the real thing from every side, and does every part sit where it is fastened?';
 const SHOWN = '\n\n[DROPs shows you the scene after your last steps] The picture is attached. Before the next step, name what is wrong in it: missing, floating, sunk, inside-out or doubled parts, wrong proportions, stretched or equal-looking materials. Repair that first. If the object is small in the picture, look at it alone (its names as the target).';
 
 /**
@@ -125,10 +127,13 @@ async function measure(mcp, server, signal, fullAuto = false) {
 }
 
 /** With a huge ground in the scene the object is a speck in every picture: name only the object's own parts to the look tool. */
-function aim(tool, args, m) {
-  const takes = tool.inputSchema?.properties?.target;
-  if (!takes || !m?.ground?.length || !m.names?.length || !/array/.test(JSON.stringify(takes))) return args;
-  return { ...args, target: m.names };
+function aim(tool, args, m, plain = false) {
+  const props = tool.inputSchema?.properties || {};
+  const out = { ...args };
+  if (props.target && m?.ground?.length && m.names?.length && /array/.test(JSON.stringify(props.target))) out.target = m.names;
+  // Colours hide faults of the shape: every other picture shows the bare form.
+  if (plain && props.shading) out.shading = 'solid';
+  return out;
 }
 
 const RESET = /\b(?:read_factory_settings|read_homefile|read_factory_userpref|quit_blender)\b/;
@@ -160,4 +165,4 @@ function resetsProgram(input, projectDir) {
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, NOTES };
+module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

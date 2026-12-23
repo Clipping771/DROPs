@@ -321,6 +321,8 @@ test('DROPs measures the open Blender scene itself: loose parts are named with t
   assert.deepEqual(craft.aim(tool, { mode: 'angles' }, found), { mode: 'angles', target: ['Body', 'Mirror'] });
   assert.deepEqual(craft.aim(tool, { mode: 'angles' }, { ...found, ground: [] }), { mode: 'angles' });
   assert.deepEqual(craft.aim({ inputSchema: {} }, {}, found), {});
+  assert.deepEqual(craft.aim({ inputSchema: { properties: { shading: {} } } }, { mode: 'angles' }, null, true), { mode: 'angles', shading: 'solid' }, 'the bare form');
+  assert.deepEqual(craft.aim({ inputSchema: {} }, {}, null, true), {}, 'a tool without shading keeps its arguments');
   const calls = [];
   const code = { name: 'execute_blender_code', inputSchema: { properties: { code: {} }, required: ['code'] } };
   const mcp = (tools, reply) => ({ servers: new Map([['blender', { tools }]]), call: async (name, input) => { calls.push([name, input]); return reply; } });
