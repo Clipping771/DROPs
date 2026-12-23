@@ -93,8 +93,9 @@ function isOwn(pid, all, { roots = [], spans = [], self = process.pid }) {
     const parent = all.get(at.ppid);
     if (parent && parent.started > at.started + 1000) break; // the number was given out again: not its parent
   }
-  const slack = IS_WIN ? 50 : 1000; // ps tells the age in whole seconds
-  const inSpan = (x) => spans.some(([from, to]) => x.started >= from - slack && x.started <= to + slack);
+  // ps tells the age in whole seconds, rounded down: a start looks up to one second later than it was, never earlier.
+  const late = IS_WIN ? 50 : 1000;
+  const inSpan = (x) => spans.some(([from, to]) => x.started >= from - 50 && x.started < to + late);
   return !!p && !!top && inSpan(p) && inSpan(top);
 }
 

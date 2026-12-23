@@ -29,12 +29,13 @@ test('the processes a command wants to end are found, and looking ends nothing',
 });
 
 test('only what the agent started is its own', () => {
-  const all = new Map([[1, 0, 10], [10, 1, 1000], [20, 10, 2000], [21, 20, 2100], [30, 1, 3500], [40, 1, 5000], [50, 10, 1100], [60, 21, 900]].map(([pid, ppid, started]) => [pid, { pid, ppid, started, name: 'x', command: '' }]));
+  const all = new Map([[1, 0, 10], [10, 1, 1000], [20, 10, 2000], [21, 20, 2100], [30, 1, 3500], [40, 1, 5000], [50, 10, 1100], [60, 21, 900], [70, 1, 2500]].map(([pid, ppid, started]) => [pid, { pid, ppid, started, name: 'x', command: '' }]));
   const own = { roots: [20], spans: [[3000, 4000]], self: 10 };
   assert.ok(owner.isOwn(20, all, own), 'its background process');
   assert.ok(owner.isOwn(21, all, own), 'a child of it');
   assert.ok(owner.isOwn(30, all, own), 'left behind by a command');
   assert.ok(!owner.isOwn(40, all, own), 'started by somebody else');
+  assert.ok(!owner.isOwn(70, all, own), 'started just before the command');
   assert.ok(!owner.isOwn(10, all, own), 'DROPs itself');
   assert.ok(!owner.isOwn(50, all, own), 'a helper of DROPs');
   assert.ok(!owner.isOwn(60, all, own), 'the number of its parent was given out again');
