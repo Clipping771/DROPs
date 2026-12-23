@@ -1,7 +1,7 @@
 // Python that runs inside Blender through a connected server's code tool: it reads the scene and measures, and changes nothing.
 module.exports = `# DROPs reads the scene and measures; it changes nothing. The last line it prints is JSON.
 def _drops_check():
-    import bpy, json, time
+    import bpy, json, re, time
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     end = time.time() + 6
@@ -13,7 +13,7 @@ def _drops_check():
         pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
         lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
         parts.append({'o': o, 'lo': lo, 'hi': hi, 'n': o.name})
-    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': []}
+    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': [], 'flat_uv': [], 'lod': []}
     # A ground or wall: flat, and far wider than all the rest together.
     for p in sorted(parts, key=lambda q: -max(q['hi'] - q['lo'])):
         rest = [q for q in parts if q is not p and q['n'] not in out['ground']]
@@ -35,7 +35,35 @@ def _drops_check():
         if not used: out['no_material'].append(p['n'])
         mats.update(used)
         if not m.uv_layers: out['no_uv'].append(p['n'])
+        elif len(m.polygons) < 50000:
+            uv = m.uv_layers.active.data; flat = 0; seen = 0
+            for f in m.polygons:
+                if f.area < 1e-9: continue
+                q = [uv[i].uv for i in f.loop_indices]; seen += 1
+                if abs(sum(q[i - 1].x * q[i].y - q[i].x * q[i - 1].y for i in range(len(q)))) < 1e-10: flat += 1
+            if flat and flat > 0.02 * seen: out['flat_uv'].append({'part': p['n'], 'faces': flat, 'of': seen})
     out['displaced'] = sorted(m.name for m in mats if getattr(m, 'displacement_method', 'BUMP') != 'BUMP' and m.node_tree and any(n.type == 'DISPLACEMENT' and n.outputs[0].links for n in m.node_tree.nodes))
+    # Lighter versions (…_LOD1, …_LOD2) must have the size of the full one they were made from.
+    def level(name): return re.search(r'[_ .-]?LOD[_ ]?([1-9])', name, re.I)
+    def box(objs):
+        pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
+        return [max(q[i] for q in pts) - min(q[i] for q in pts) for i in range(3)] if pts else None
+    full = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and not level(o.name) and not any(level(c.name) for c in o.users_collection)}
+    pairs = []
+    for c in bpy.data.collections:
+        at = level(c.name)
+        if not at: continue
+        base = bpy.data.collections.get(c.name[:at.start()] + c.name[at.end():]) or bpy.data.collections.get(c.name[:at.start()] + c.name[at.start():at.end()][:-1] + '0')
+        if base: pairs.append((c.name, base.name, [o for o in c.all_objects if o.type == 'MESH'], [o for o in base.all_objects if o.name in full]))
+    if not pairs:
+        for o in bpy.data.objects:
+            at = level(o.name) if o.type == 'MESH' else None
+            base = full.get(o.name[:at.start()] + o.name[at.end():]) if at else None
+            if base: pairs.append((o.name, base.name, [o], [base]))
+    for name, base, a, b in pairs[:60]:
+        x, y = box(a), box(b)
+        if x and y and any(abs(x[i] - y[i]) > max(0.03 * max(y), 0.002) for i in range(3)):
+            out['lod'].append({'name': name, 'size': [round(v, 3) for v in x], 'full': base, 'should': [round(v, 3) for v in y]})
     if len(parts) > 250 or sum(len(p['o'].data.polygons) for p in parts) > 400000:
         out['skipped'] = 'too many parts to measure the gaps'; return out
     for p in parts:
