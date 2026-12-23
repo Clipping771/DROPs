@@ -426,11 +426,13 @@ async function stepPreamble(session, t) {
 
 /** A malformed tool call is retried up to twice with a JSON hint. */
 function retryMalformedToolCall(session, t, err) {
-  if (!((err?.code === 'ETOOLJSON' || /^Malformed tool call JSON/i.test(err?.message || '')) && !err.status && t.jsonRetries++ < 2)) return false;
+  const byServer = providers.unreadableCall(err);
+  if (!((byServer || ((err?.code === 'ETOOLJSON' || /^Malformed tool call JSON/i.test(err?.message || '')) && !err.status)) && t.jsonRetries++ < 2)) return false;
   session.emit('notice', { transient: true, message: 'A tool call arrived malformed; retrying the step.' });
   const msgs = session.data.messages;
   const last = msgs[msgs.length - 1];
-  const hint = '[DROPs retry] Your previous tool call had malformed JSON arguments. Retry the tool call using strictly valid JSON (escape newlines as \\n and double quotes as \\").';
+  const hint = byServer ? '[DROPs retry] Your last tool call did not arrive: its format was broken, so nothing was done. Send it again in the exact tool call format. If it writes a long file, write the first part now and add the rest with the next call.'
+    : '[DROPs retry] Your previous tool call had malformed JSON arguments. Retry the tool call using strictly valid JSON (escape newlines as \\n and double quotes as \\").';
   if (last?.role === 'user' && Array.isArray(last.content)) last.content.push({ type: 'text', text: hint });
   else if (last?.role !== 'user') msgs.push({ role: 'user', content: [{ type: 'text', text: hint }] });
   return true;

@@ -666,6 +666,15 @@ function detectRepetitionLoop(text, times = 4) {
   return null;
 }
 
+/**
+ * The server itself could not read the tool call its model wrote ("500 parse Glimmer call to write_file: ...", Ollama's
+ * "error parsing tool call"). The server is well and the model wrote badly: waiting helps nothing, saying so does.
+ */
+function unreadableCall(e) {
+  if (e?.status && e.status < 500) return false;
+  return /\b(?:pars(?:e|ing)|unmarshal\w*|malformed|invalid)\b[^\n]{0,60}\b(?:tool|function)[ _-]?calls?\b|\bparse \w+ call to \w+/i.test(String(e?.message || ''));
+}
+
 async function callWithRetry(opts) {
   const st = opts.deps?.getSettings?.() || {};
   const explicitDelays = Array.isArray(opts.retryDelays);
@@ -756,7 +765,7 @@ async function callWithRetry(opts) {
       // unless another model is ready to take over or the caller set its own limits.
       const tryOnceMore = attempt === 0 && e?.noReply && elapsed < 100_000 && !explicitDelays && !opts.hasFallback
         && opts.maxRetryBudgetMs == null && st.retryBudgetMs == null;
-      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || !(offline || isTransientError(e))
+      if (opts.signal?.aborted || streamed || e?.partialStream || attempt >= delays.length || unreadableCall(e) || !(offline || isTransientError(e))
         || (!tryOnceMore && (remainingBudget <= 0 || rawWait > remainingBudget))) {
         throw e;
       }
@@ -839,7 +848,7 @@ async function callWithFallback(opts) {
       return res;
     } catch (e) {
       // Never fall back after partial content or tool_use blocks were already streamed to the caller
-      if (opts.signal?.aborted || e?.partialStream || !isCapacityError(e) || last) throw e;
+      if (opts.signal?.aborted || e?.partialStream || unreadableCall(e) || !isCapacityError(e) || last) throw e;
       lastErr = e;
       if (e?.code !== 'ESTREAMSTALL') exhaustedUntil.set(model, Date.now() + cooldownMs(e));
       opts.emit?.('notice', { message: `${model}: ${String(e.message).split('\n')[0].slice(0, 120)} — falling back to ${chain[i + 1]}.` });
@@ -945,4 +954,4 @@ function friendlyError(err, model, settings = undefined) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

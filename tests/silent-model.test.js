@@ -22,6 +22,7 @@ async function run(script, { ask = 'Create hello.txt with the text hello.', mess
   providers.callModel = async ({ tools, messages: m }) => {
     if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
     sent.push(JSON.stringify(m));
+    if (script[i] instanceof Error) throw script[i++];
     return { ...structuredClone(script[i++] || text('It is there.')), model: 'fake', usage: {} };
   };
   const data = { id: 's', title: 'New session', projectDir: dir, messages, archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
@@ -81,6 +82,19 @@ test('the last check leaves no script behind and costs no request for that; a fi
   assert.deepEqual(bad.files, ['a.js', 'a.test.js']);
   const mine = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'), text('Every name works.')], { ask, before: (dir) => fs.writeFileSync(path.join(dir, 'tmp-check.js'), '1;') });
   assert.ok(mine.files.includes('tmp-check.js'));
+});
+
+test('a tool call the server could not read is asked for again, also when part of the answer was shown', async () => {
+  for (const [message, extra] of [['500 parse Glimmer call to write_file: missing ATEM function_calls wrapper', { status: 500, partialStream: true }], ['error parsing tool call: raw=..., err=invalid character', { status: 500 }], ['parse Glimmer call to write_file: x', {}]]) {
+    const r = await run([Object.assign(new Error(message), extra), WRITE]);
+    assert.ok(r.made, message);
+    assert.match(r.sent[1], /Your last tool call did not arrive/);
+  }
+  const never = await run(Array.from({ length: 9 }, () => Object.assign(new Error('500 parse Glimmer call to write_file: x'), { status: 500 })));
+  assert.equal(never.sent.length, 3, 'two more tries, then the error is shown');
+  assert.ok(never.events.some((e) => e.type === 'error'));
+  assert.equal(providers.unreadableCall(Object.assign(new Error('invalid tool calls in messages.3'), { status: 400 })), false, 'a refused request is our mistake');
+  assert.equal(providers.unreadableCall(Object.assign(new Error('Internal server error'), { status: 500 })), false);
 });
 
 test('a chat that ended while a tool ran can go on: the call gets a result', async () => {
