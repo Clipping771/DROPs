@@ -189,7 +189,11 @@ function setColorScheme(mode) {
   }
 }
 
-const available = () => !!pwLoad();
+// Whether it is there, without loading it: the first message of every session asks, and loading held the app for 0.4 s.
+const available = () => {
+  if (_pwTried) return !!pw;
+  try { require.resolve('playwright-core'); return true; } catch { return false; }
+};
 
 // A headless browser draws WebGL on the CPU unless told otherwise: an open 3D page took 7 to 10 cores at 11 frames a
 // second, and 0.2 cores at 60 on the graphics card.

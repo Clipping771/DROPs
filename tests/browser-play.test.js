@@ -16,6 +16,12 @@ go.onclick = () => { running = true; }; c.onclick = () => { score.textContent = 
 (function f() { if (running && keys.ArrowRight) player.x += 2; requestAnimationFrame(f); })();</script>
 <script type="module">let hidden = 1;</script>`;
 
+test('asking whether the browser is there does not load it: the first message does not wait for that', () => {
+  const code = `const b = require('./src/main/browser'); const there = b.available(); console.log(there, Object.keys(require.cache).some((f) => f.includes('playwright-core')));`;
+  const out = require('node:child_process').execFileSync(process.execPath, ['-e', code], { cwd: require('node:path').join(__dirname, '..'), encoding: 'utf8' });
+  assert.equal(out.trim(), `${browser.available()} false`);
+});
+
 test('play: a step in words is one action, and a wrong one says how steps are written', () => {
   assert.deepEqual(parseStep('hold ArrowRight 0.5'), { text: 'hold ArrowRight 0.5', kind: 'hold', key: 'ArrowRight', ms: 500 });
   assert.equal(parseStep('fill #name = Ana = B').value, 'Ana = B');
