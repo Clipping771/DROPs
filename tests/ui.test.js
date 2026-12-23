@@ -4301,6 +4301,10 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
     const bnLang = document.documentElement.lang;
     const bnMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
     const bnMode = document.querySelector('#modeSeg button[data-mode="plan"]')?.textContent || '';
+    const words = () => ['.sdt-lbl', '#newSessionBtn .grow', '#sidePluginsBtn span:last-child'].map((q) => document.querySelector(q)?.textContent.trim());
+    Panels.renderHome?.(); window.translateChrome();
+    const bnWords = words();
+    const bnMenuLater = document.querySelector('#menuSettingsBtn span:last-child')?.textContent;
     const bnNav = document.querySelector('.settings-page .set-nav .nav[data-nav="general"]')?.textContent || '';
     const bnSave = document.querySelector('.settings-page #saveSettings')?.textContent || '';
     document.querySelector('#saveSettings').click();
@@ -4313,12 +4317,15 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
     document.querySelector('#saveSettings').click();
     for (let i = 0; i < 20 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
     const enMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
-    return { bnLang, bnMenu, bnMode, bnNav, bnSave, enMenu };
+    return { bnLang, bnMenu, bnMode, bnNav, bnSave, enMenu, bnMenuLater, bnWords, enWords: words() };
   });
   assert.equal(res.error, undefined);
   assert.equal(res.bnLang, 'bn');
   assert.equal(res.bnMenu, 'সেটিংস');
+  assert.equal(res.bnMenuLater, 'সেটিংস', 'it stays when the home screen is drawn again');
   assert.equal(res.bnMode, 'প্ল্যান');
+  assert.deepEqual(res.bnWords, ['সেশন', 'নতুন আলাপ', 'প্লাগইন']);
+  assert.deepEqual(res.enWords, ['Sessions', 'New Conversation', 'Plugins']);
   assert.equal(res.bnNav, 'সাধারণ');
   assert.equal(res.bnSave, 'পরিবর্তন সংরক্ষণ করুন');
   assert.equal(res.enMenu, 'Settings');
