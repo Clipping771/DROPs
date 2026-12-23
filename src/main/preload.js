@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('drops', {
   writeFile: invoke('fs:write'),
   openPath: invoke('fs:openPath'),
   reveal: invoke('fs:reveal'),
+  saveFiles: invoke('files:save'),
   searchFiles: invoke('fs:search'),
   searchText: invoke('fs:searchText'),
   replaceText: invoke('fs:replaceText'),

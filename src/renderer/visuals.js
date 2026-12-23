@@ -72,3 +72,48 @@ function visualEl(id, title, html, live = false) {
   if (live) frame.src = VISUAL_BOX; else visualsNear.observe(frame);
   return fig;
 }
+
+/** Finished files (show_files): pictures large, below them every file with its size and the buttons to keep it. */
+function filesEl(v, id, { title = '', compare = false, files = [] }) {
+  const root = v.data.projectDir;
+  const box = h('section', 'chat-files');
+  box.dataset.files = id;
+  box.setAttribute('aria-label', title || 'Files');
+  if (title) box.appendChild(h('div', 'chat-files-title', title));
+  const name = (f) => f.path.split('/').at(-1);
+  const pictures = files.filter((f) => f.image);
+  if (pictures.length) {
+    const side = compare && pictures.length === 2;
+    box.appendChild(screenshotGallery(pictures.map((f, i) => ({ caption: f.caption || (side ? ['Before', 'Now'][i] : name(f)), load: () => loadProjectImage(root, f.path) })), { comparison: side }));
+  }
+  const save = async (list, button) => {
+    button.disabled = true;
+    try {
+      const r = await api.saveFiles(root, list.map((f) => f.path));
+      if (r?.error) toast(r.error);
+      else if (r?.saved) toast(r.saved.length === 1 ? `Saved: ${r.saved[0]}` : `${r.saved.length} files saved`);
+    } catch { toast('The file could not be saved.'); }
+    button.disabled = false;
+  };
+  const button = (label, iconName, spoken, run) => {
+    const b = h('button', 'btn ghost sm'); b.type = 'button';
+    b.innerHTML = `${icon(iconName, 'xs')} ${esc(label)}`;
+    b.setAttribute('aria-label', spoken);
+    b.onclick = () => run(b);
+    return b;
+  };
+  const list = h('ul', 'chat-files-list');
+  for (const f of files) {
+    const row = h('li', 'chat-file');
+    const words = h('div', 'chat-file-name');
+    const label = h('span', '', name(f)); label.title = f.path;
+    const size = f.size < 1024 ? `${f.size} B` : f.size < 1048576 ? `${Math.round(f.size / 1024)} KB` : `${(f.size / 1048576).toFixed(1)} MB`;
+    words.append(label, h('small', '', f.image || !f.caption ? size : `${f.caption} · ${size}`));
+    row.append(words, button('Folder', 'folder', `Show ${name(f)} in its folder`, () => api.reveal(root, f.path).catch(() => toast('The folder could not be opened.'))),
+      button('Save', 'download', `Save a copy of ${name(f)}`, (b) => save([f], b)));
+    list.appendChild(row);
+  }
+  box.appendChild(list);
+  if (files.length > 1) { const all = button('Save all', 'download', `Save copies of all ${files.length} files`, (b) => save(files, b)); all.classList.add('chat-files-all'); box.appendChild(all); }
+  return box;
+}

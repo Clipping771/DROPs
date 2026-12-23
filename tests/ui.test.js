@@ -4196,6 +4196,59 @@ test('a drawing in the chat is shown in a closed box: it can offer a choice, and
   } finally { srv.close(); await win.evaluate(() => { document.querySelector('#input').value = ''; }); }
 });
 
+test('finished files stand in the chat as a card: pictures side by side, every file can be saved, and it is there again after a reload', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
+  const project = await win.evaluate(async () => { if (!S.project) await openScratchProject(); await newSession(); return currentView().data.projectDir; });
+  const out = fs.mkdtempSync(path.join(tmp, 'saved-'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const own = (process.env.DROPS_TEST_PICTURES || '').split('|').filter(Boolean);
+  const names = ['card-old.png', 'card-new.png', 'card-model.glb'];
+  names.forEach((n, i) => fs.writeFileSync(path.join(project, n), i < 2 ? (own[i] ? fs.readFileSync(own[i]) : png) : 'model '.repeat(400)));
+  try {
+    const { showFiles } = require('../src/main/show-files');
+    const events = [], meta = {};
+    const session = { data: { projectDir: project }, emit: (type, p) => events.push({ type, ...p }) };
+    const input = { title: 'The car', compare: true, files: [{ path: names[0], caption: 'Before' }, { path: names[1], caption: 'Now' }] };
+    await showFiles(session, { u: { id: 'f1', input }, meta });
+    const meta2 = {};
+    await showFiles(session, { u: { id: 'f2', input: { files: [{ path: names[2], caption: 'For the game engine' }] } }, meta: meta2 });
+    const card = (id) => win.locator(`.thread:not([hidden]) [data-files="${id}"]`);
+    await win.evaluate(({ events, metas, input }) => {
+      const v = currentView();
+      v.data.messages.push({ role: 'user', content: 'make the car' }, { role: 'assistant', content: [{ type: 'tool_use', id: 'f1', name: 'show_files', input }, { type: 'tool_use', id: 'f2', name: 'show_files', input: {} }, { type: 'tool_use', id: 'f3', name: 'show_files', input: {} }] });
+      v.data.turns.push({ msgIndex: v.data.messages.length - 2 });
+      showCurrent();
+      for (const e of events) onEvent({ sessionId: v.id, ...e });
+      v.data.toolMeta.f1 = metas[0]; v.data.toolMeta.f2 = metas[1]; v.data.toolMeta.f3 = { status: 'error' };
+    }, { events, metas: [meta, meta2], input });
+    const loaded = () => win.waitForFunction(() => { const i = [...document.querySelectorAll('.thread:not([hidden]) [data-files="f1"] img')]; return i.length === 2 && i.every((x) => !x.hidden && x.naturalWidth); });
+    await loaded();
+    assert.equal(await card('f1').locator('.is-comparison figcaption').allTextContents().then((x) => x.join()), 'Before,Now');
+    if (dir) for (const theme of ['dark', 'light']) { await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme); await win.waitForTimeout(400); await win.screenshot({ path: path.join(dir, `files-${theme}.png`) }); }
+    await app.evaluate(({ dialog }, d) => { globalThis.realDialogs = [dialog.showSaveDialog, dialog.showOpenDialog]; dialog.showSaveDialog = async () => ({ canceled: false, filePath: d + '/mine.glb' }); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, out);
+    await card('f2').getByRole('button', { name: 'Save a copy of card-model.glb' }).click();
+    await win.waitForFunction(() => /mine\.glb/.test(document.body.innerText));
+    await card('f1').getByRole('button', { name: 'Save copies of all 2 files' }).click();
+    await win.waitForFunction(() => /2 files saved/.test(document.body.innerText));
+    assert.deepEqual(fs.readdirSync(out).sort(), ['card-new.png', 'card-old.png', 'mine.glb']);
+    const again = await win.evaluate(() => { const v = currentView(); renderHistory(v); showCurrent(); return [...v.el.querySelectorAll('[data-files]')].map((el) => el.dataset.files); });
+    assert.deepEqual(again, ['f1', 'f2'], 'both are there again, without the one that failed');
+    await loaded();
+    await card('f1').getByRole('button', { name: 'View Now' }).click();
+    await win.locator('.img-lightbox img').waitFor();
+    await win.keyboard.press('Escape');
+    await resizeWindow(560, 800);
+    const cut = await card('f1').evaluate((el) => [...el.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > innerWidth || b.scrollWidth > b.clientWidth + 1).length + (el.scrollWidth > el.clientWidth + 1 ? 1 : 0));
+    if (dir) await win.screenshot({ path: path.join(dir, 'files-narrow.png') });
+    assert.equal(cut, 0, 'nothing is cut off in a small window');
+  } finally {
+    await app.evaluate(({ dialog }) => { if (globalThis.realDialogs) [dialog.showSaveDialog, dialog.showOpenDialog] = globalThis.realDialogs; });
+    for (const n of names) fs.rmSync(path.join(project, n), { force: true });
+    await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await fitDesktop();
+  }
+});
+
 test('while a plan runs, dew hangs under its current step and the working line keeps the drop', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const shown = await win.evaluate(async () => {

@@ -536,6 +536,7 @@ const TOOL_HANDLERS = Object.assign(Object.create(null), {
   other_chats: otherChats,
   user_terminal: userTerminal,
   show_visual: (s, call) => require('./visual').showVisual(s, call),
+  show_files: (s, call) => require('./show-files').showFiles(s, call),
   find_breaking_change: (s, { u, meta, ctx }) => s.runFindBreak(u, meta, ctx),
   app: (s, { u, meta, ctx, run }) => s.runApp(u, meta, ctx, run),
   computer: (s, { u, meta, ctx, run }) => s.runComputer(u, meta, ctx, run),
