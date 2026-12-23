@@ -1,0 +1,91 @@
+// Python that runs inside Blender through a connected server's code tool: it reads the scene and measures, and changes nothing.
+module.exports = `# DROPs reads the scene and measures; it changes nothing. The last line it prints is JSON.
+def _drops_check():
+    import bpy, json, time
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    end = time.time() + 6
+    dg = bpy.context.evaluated_depsgraph_get()
+    parts = []
+    for o in bpy.context.view_layer.objects:
+        if o.type != 'MESH' or o.hide_render or not o.visible_get() or not o.data.polygons:
+            continue
+        pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
+        lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
+        parts.append({'o': o, 'lo': lo, 'hi': hi, 'n': o.name})
+    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': []}
+    # A ground or wall: flat, and far wider than all the rest together.
+    for p in sorted(parts, key=lambda q: -max(q['hi'] - q['lo'])):
+        rest = [q for q in parts if q is not p and q['n'] not in out['ground']]
+        if not rest: break
+        size = p['hi'] - p['lo']
+        r = [max(q['hi'][i] for q in rest) - min(q['lo'][i] for q in rest) for i in range(3)]
+        if max(size) > 1.4 * max(r) and min(size) < 0.05 * max(size): out['ground'].append(p['n'])
+        else: break
+    parts = [p for p in parts if p['n'] not in out['ground']]
+    out['names'] = [p['n'] for p in parts][:200]
+    if parts:
+        lo = [min(p['lo'][i] for p in parts) for i in range(3)]; hi = [max(p['hi'][i] for p in parts) for i in range(3)]
+        out['size'] = [round(hi[i] - lo[i], 3) for i in range(3)]; out['lowest'] = round(lo[2], 4)
+        whole = max(hi[i] - lo[i] for i in range(3))
+    mats = set()
+    for p in parts:
+        o = p['o']; m = o.data
+        used = [s.material for s in o.material_slots if s.material]
+        if not used: out['no_material'].append(p['n'])
+        mats.update(used)
+        if not m.uv_layers: out['no_uv'].append(p['n'])
+    out['displaced'] = sorted(m.name for m in mats if getattr(m, 'displacement_method', 'BUMP') != 'BUMP' and m.node_tree and any(n.type == 'DISPLACEMENT' and n.outputs[0].links for n in m.node_tree.nodes))
+    if len(parts) > 250 or sum(len(p['o'].data.polygons) for p in parts) > 400000:
+        out['skipped'] = 'too many parts to measure the gaps'; return out
+    for p in parts:
+        if time.time() > end: out['skipped'] = 'time'; return out
+        e = p['o'].evaluated_get(dg); me = e.to_mesh(); mw = p['o'].matrix_world
+        vs = [mw @ v.co for v in me.vertices]; me.calc_loop_triangles(); tris = [tuple(t.vertices) for t in me.loop_triangles]
+        edges = {}
+        for f in me.polygons:
+            for k in f.edge_keys: edges[k] = edges.get(k, 0) + 1
+        if tris and all(c == 2 for c in edges.values()):
+            if sum(vs[a].dot(vs[b].cross(vs[c])) for a, b, c in tris) < 0: out['inside_out'].append(p['n'])
+        p['t'] = BVHTree.FromPolygons(vs, tris) if tris else None
+        step = max(1, len(vs) // 150); p['s'] = vs[::step]
+        e.to_mesh_clear()
+    parts = [p for p in parts if p['t']]
+    near = max(0.002, whole * 0.001)
+    def gap(a, b):
+        if a['t'].overlap(b['t']): return 0.0
+        best = 1e9
+        for x, y in ((a, b), (b, a)):
+            for v in x['s']:
+                d = y['t'].find_nearest(v, best)[3]
+                if d is not None and d < best: best = d
+        return best
+    group = {p['n']: p['n'] for p in parts}
+    def root(n):
+        while group[n] != n: n = group[n]
+        return n
+    for i, a in enumerate(parts):
+        for b in parts[i + 1:]:
+            if time.time() > end: out['skipped'] = 'time'; return out
+            if root(a['n']) == root(b['n']) or any(a['lo'][k] > b['hi'][k] + near or b['lo'][k] > a['hi'][k] + near for k in range(3)): continue
+            if gap(a, b) <= near: group[root(b['n'])] = root(a['n'])
+    groups = {}
+    for p in parts: groups.setdefault(root(p['n']), []).append(p)
+    def bulk(g): return sum(max(1e-9, (p['hi'] - p['lo']).length) for p in g)
+    order = sorted(groups.values(), key=bulk, reverse=True)
+    out['groups'] = len(order)
+    for g in order[1:9]:
+        best, who = 1e9, ''
+        for a in g[:4]:
+            for b in parts:
+                if b in g or time.time() > end: continue
+                d = gap(a, b)
+                if d < best: best, who = d, b['n']
+        out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who})
+    return out
+try:
+    import json as _j
+    print('DROPS_CHECK ' + _j.dumps(_drops_check()))
+except Exception as _e:
+    print('DROPS_CHECK {"error": "' + type(_e).__name__ + '"}')
+`;

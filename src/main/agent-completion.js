@@ -441,7 +441,9 @@ async function mcpLookFindings(session, t, findings, images) {
     run.mcpLooked = (run.mcpLooked || 0) + 1;
     run.mcpDirty.delete(server);
     let res;
-    try { res = await mcp.call(full, canSee ? discipline.mcpLookArgs(hit.tool) : {}, t.signal); } catch (e) {
+    const craft = require('./craft-3d');
+    const numbers = await craft.measure(mcp, server, t.signal, session.data.mode === 'yolo');
+    try { res = await mcp.call(full, canSee ? craft.aim(hit.tool, discipline.mcpLookArgs(hit.tool), numbers) : {}, t.signal); } catch (e) {
       if (t.signal?.aborted) throw e;
       res = { text: String(e?.message || e), isError: true };
     }
@@ -459,7 +461,7 @@ async function mcpLookFindings(session, t, findings, images) {
         logger.quiet('agent', 'mcp-look-list')(e);
       }
     }
-    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)));
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)) + (craft.measured(numbers) ? `\n\n${craft.measured(numbers)}` : ''));
     images.push(...shots);
     session.emit('notice', { internal: true, message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;

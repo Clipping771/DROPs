@@ -307,3 +307,28 @@ test('code that would reset the open program is not run, also when it stands in 
     assert.equal(resetsProgram({ query: 'read_homefile' }, dir), '', 'a search for the word is no call');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('DROPs measures the open Blender scene itself: loose parts are named with their distance, the ground is left out of the picture', async () => {
+  const craft = require('../src/main/craft-3d');
+  const found = { parts: 5, ground: ['Ground'], names: ['Body', 'Mirror'], size: [4.5, 1.9, 1.2], loose: [{ parts: ['Mirror'], more: 0, gap_mm: 126.4, to: 'Body' }], inside_out: ['Glass'], displaced: ['Oak'], no_uv: [], no_material: [] };
+  const words = craft.measured(found);
+  assert.match(words, /Mirror: touches nothing else, 126\.4 mm away from Body/);
+  assert.match(words, /inwards: Glass/);
+  assert.match(words, /'BUMP'\): Oak/);
+  assert.equal(craft.measured({ parts: 3, loose: [], inside_out: [] }), '', 'nothing wrong, nothing said');
+  assert.equal(craft.measured({ error: 'TypeError' }), '');
+  const tool = { inputSchema: { properties: { target: { anyOf: [{ type: 'array' }, { type: 'null' }] } } } };
+  assert.deepEqual(craft.aim(tool, { mode: 'angles' }, found), { mode: 'angles', target: ['Body', 'Mirror'] });
+  assert.deepEqual(craft.aim(tool, { mode: 'angles' }, { ...found, ground: [] }), { mode: 'angles' });
+  assert.deepEqual(craft.aim({ inputSchema: {} }, {}, found), {});
+  const calls = [];
+  const code = { name: 'execute_blender_code', inputSchema: { properties: { code: {} }, required: ['code'] } };
+  const mcp = (tools, reply) => ({ servers: new Map([['blender', { tools }]]), call: async (name, input) => { calls.push([name, input]); return reply; } });
+  const reply = { text: `[Untrusted]\nCode executed successfully: DROPS_CHECK ${JSON.stringify(found)}\n` };
+  assert.equal((await craft.measure(mcp([code], reply), 'blender')).loose[0].gap_mm, 126.4);
+  assert.equal(calls[0][0], 'mcp__blender__execute_blender_code');
+  assert.doesNotMatch(calls[0][1].code, /\.remove\(|bpy\.ops|\.save|open\(/, 'it only reads');
+  assert.equal(await craft.measure(mcp([{ name: 'look' }], reply), 'blender'), null);
+  assert.equal(await craft.measure(mcp([code], { text: 'lost', isError: true }), 'blender'), null);
+  assert.equal(await craft.measure(mcp([{ ...code, annotations: { destructiveHint: true } }], reply), 'blender'), null, 'a tool that always asks is left alone');
+});

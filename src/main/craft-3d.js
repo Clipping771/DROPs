@@ -30,12 +30,13 @@ const EVERY = 2;
  * Counts the changes made through a server since the model last saw a picture of it. True when DROPs should show one.
  * @param {any} run
  */
-function blind(run, server, { changed, saw }) {
+function blind(run, server, { changed, saw, ms = 0 }) {
   const m = (run.mcpBlind ||= new Map());
   const at = m.get(server) || { n: 0, every: EVERY };
   m.set(server, at);
   if (saw) { at.n = 0; return false; }
-  if (changed) at.n++;
+  // A long build does the work of several steps in one call.
+  if (changed) at.n += ms > 5000 ? EVERY : 1;
   return changed && at.n >= at.every;
 }
 
@@ -87,6 +88,49 @@ function hiddenCopy(run, uses, servers) {
   return '';
 }
 
+const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
+
+/** What the measuring found, in words the model can act on; '' when nothing is wrong. */
+function measured(m) {
+  if (!m || m.error) return '';
+  const say = [];
+  for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}`);
+  if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
+  if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
+  if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);
+  if (m.no_uv?.length) say.push(`no UV map: ${list(m.no_uv)}`);
+  return say.length ? `[DROPs measured the open scene (${m.parts} parts${m.size ? `, ${m.size.join(' x ')} m without the ground` : ''})]\n- ${say.join('\n- ')}\nRepair what is not meant to be so: move or lengthen a loose part until it goes 1 to 2 mm into its neighbour.` : '';
+}
+
+/**
+ * Lets a connected Blender measure its own scene with fixed code that changes nothing.
+ * @returns {Promise<any>} null when the server has no such tool or it does not answer
+ */
+async function measure(mcp, server, signal, fullAuto = false) {
+  const tool = (mcp?.servers?.get(server)?.tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
+  if (!tool || !/blender/i.test(server + ' ' + tool.name)) return null;
+  // A tool that asks the user before every call is not used behind the user's back, not even to read.
+  if (tool.annotations?.destructiveHint && !fullAuto) return null;
+  const input = { code: require('./craft-3d-check') };
+  if ((tool.inputSchema.required || []).some((k) => !(k in input))) return null;
+  try {
+    const res = await mcp.call(`mcp__${server}__${tool.name}`, input, signal);
+    const at = String(res?.text || '').lastIndexOf('DROPS_CHECK ');
+    if (res?.isError || at < 0) return null;
+    return JSON.parse(res.text.slice(at + 12).split(/\r?\n/)[0]);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return null;
+  }
+}
+
+/** With a huge ground in the scene the object is a speck in every picture: name only the object's own parts to the look tool. */
+function aim(tool, args, m) {
+  const takes = tool.inputSchema?.properties?.target;
+  if (!takes || !m?.ground?.length || !m.names?.length || !/array/.test(JSON.stringify(takes))) return args;
+  return { ...args, target: m.names };
+}
+
 const RESET = /\b(?:read_factory_settings|read_homefile|read_factory_userpref|quit_blender)\b/;
 
 /**
@@ -116,4 +160,4 @@ function resetsProgram(input, projectDir) {
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, SHOWN, NOTES };
+module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, NOTES };

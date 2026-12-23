@@ -2380,6 +2380,7 @@ class AgentSession {
       const res = await this.withFileLocks(isReadOnlyMcp ? [] : ['*'], ctx.signal,
         () => {
           this.emit('mcp-call-start', { id: u.id, name: hit.tool.name });
+          if (run) run.mcpCallAt = Date.now();
           return this.deps.mcp.call(u.name, u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal) });
         });
       if (isDestructive) {
@@ -2415,21 +2416,25 @@ class AgentSession {
     const discipline = require('./harness-discipline');
     const server = hit.server.name;
     const worked = (!res.isError || !!res.stopped) && !hit.tool.annotations?.readOnlyHint && !discipline.isLookTool(hit.tool.name);
-    if (!craft.blind(run, server, { changed: worked, saw: images.length > 0 }) || res.isError || signal?.aborted) return '';
+    if (!craft.blind(run, server, { changed: worked, saw: images.length > 0, ms: Date.now() - (run.mcpCallAt || Date.now()) }) || res.isError || signal?.aborted) return '';
     if (this.settings?.()?.uiCheck === false || !discipline.canSeeImages(this.data.model || '')) return '';
     if (!hit.server.config?.trust && !this.alwaysAllow?.has('mcp:' + server)) return '';
     const name = discipline.pickMcpLook(this.deps.mcp, server, true);
     const look = name && this.deps.mcp.find(name);
-    if (!look) return '';
+    const numbers = await craft.measure(this.deps.mcp, server, signal, this.data.mode === 'yolo');
+    const words = craft.measured(numbers), told = (run.mcpMeasured ||= new Map());
+    const news = words && told.get(server) !== words ? `\n\n${words}` : '';
+    told.set(server, words);
+    if (!look) return news;
     const from = Date.now();
     try {
-      const seen = await this.deps.mcp.call(name, discipline.mcpLookArgs(look.tool), signal);
-      if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0])) return '';
+      const seen = await this.deps.mcp.call(name, craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers), signal);
+      if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0])) return news;
       images.push(...seen.images.slice(0, 1).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true })));
-      return craft.SHOWN;
+      return craft.SHOWN + news;
     } catch (e) {
       if (signal?.aborted) throw e;
-      return '';
+      return news;
     } finally { craft.took(run, server, Date.now() - from); }
   }
   /** The server's own notes on how to use it, once per run and only when the server is used. */
