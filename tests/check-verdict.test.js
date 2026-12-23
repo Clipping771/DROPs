@@ -186,3 +186,25 @@ test('an error shown on purpose in the middle of a line does not undo tests that
   assert.equal(verdict({ command: 'node check.js; node cli.js list', output: 'boom', isError: false, isCheck, steps: [{ text: 'node check.js', code: 1 }] }).passed, false, 'without tests it is a failure');
   assert.equal(verdict({ command: 'npm test; node a.js; echo $LASTEXITCODE', output: '# pass 2\n# fail 0\n1\n', isError: false, isCheck }).passed, false, 'the model looked at this code itself');
 });
+
+test('a program that refuses a wrong input with its own message is no failed check, and no passed one', () => {
+  const isCheck = (p) => /^node/.test(p);
+  const v = (command, output, x = {}) => { const r = verdict({ command, output, isError: false, isCheck, ...x }); return r.passed ? 'passed' : r.shown ? 'shown' : 'failed'; };
+  assert.equal(v('node cli.js remove 99; echo "exit=$LASTEXITCODE"', 'No note 99\nexit=1\n'), 'shown');
+  assert.equal(v('node cli.js remove 99', 'No note 99\n', { isError: true }), 'shown', 'alone on the line');
+  assert.equal(v('npm test; node cli.js remove 99; echo "exit=$LASTEXITCODE"', '# pass 2\n# fail 0\nNo note 99\nexit=1\n'), 'passed', 'the tests decide');
+  assert.equal(v('npm test; node cli.js remove 99', '# pass 2\n# fail 0\nNo note 99\n', { isError: true }), 'passed');
+  // Everything that may be a real fault stays one.
+  assert.equal(v('npm test; node cli.js remove 99', '# pass 1\n# fail 1\nNo note 99\n', { isError: true }), 'failed', 'a test failed');
+  assert.equal(v('node cli.js remove 99', "cli.js:4\nTypeError: x is not a function\n    at run (C:\\p\\cli.js:4:9)\n", { isError: true }), 'failed', 'it crashed');
+  assert.equal(v('python cli.py x', 'Traceback (most recent call last):\nKeyError: 1', { isError: true, isCheck: () => true }), 'failed');
+  assert.equal(v('node cli.js add milk', '', { isError: true }), 'failed', 'it said nothing');
+  assert.equal(v('node main.js', 'something is wrong', { isError: true }), 'failed', 'no input was given');
+  assert.equal(v('node tmp-check.js all', '2 names are wrong', { isError: true }), 'failed', 'a check script');
+  assert.equal(v('node src/verify.js a', 'bad total', { isError: true }), 'failed');
+  assert.equal(v('node -e "process.exit(1)" x', 'wrong', { isError: true }), 'failed');
+  assert.equal(v('node cli.js run', 'FAIL two of three', { isError: true }), 'failed');
+  assert.equal(v('npm test; node cli.js remove 99', '[command stopped by user]\n> node --test\n', { isError: true }), 'failed', 'stopped in the tests');
+  assert.equal(v('npm test; node cli.js remove 99', 'No note 99\n', { isError: true }), 'failed', 'the tests gave no result');
+  assert.equal(v('node check.js; echo $LASTEXITCODE; node cli.js remove 99; echo $LASTEXITCODE', 'oh\n1\nNo note 99\n1\n'), 'failed', 'a real one beside it');
+});
