@@ -164,3 +164,29 @@ test('the end of a long output, where the error stands, reaches the summary of o
   assert.match(t, /total is 12, expected 10/);
   assert.ok(t.length < 4300, String(t.length));
 });
+
+test('a server that cuts answers off when its context is full, without saying so, is understood', async () => {
+  const model = 'cp_wall:m', LIMIT = 16384, parts = 12, remembered = [];
+  const steps = Array.from({ length: parts }, (_, k) => [use('read_file', { path: `in${k}.txt` }), use('write_file', { path: `out${k}.txt`, content: 'KEEP-ME-77\n' })]).flat();
+  const real = providers.callModel, realComplete = providers.complete;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-'));
+  for (let k = 0; k < parts; k++) fs.writeFileSync(path.join(dir, `in${k}.txt`), `part ${k} has a line with words\n`.repeat(300));
+  let i = 0, cut = 0;
+  providers.complete = async () => 'Goal: write the out files.';
+  providers.callModel = async ({ tools, system, messages }) => {
+    if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
+    const n = Math.min(LIMIT - 18, Math.round((JSON.stringify(messages) + system + JSON.stringify(tools)).length / 3.6));
+    if (n + 600 > LIMIT) { cut++; return { content: [{ type: 'text', text: 'I will now wri' }], stop_reason: 'max_tokens', model: 'fake', usage: { input_tokens: n, output_tokens: LIMIT - n } }; }
+    return { ...structuredClone(steps[i++] || text('Every out file is written.')), model: 'fake', usage: { input_tokens: n, output_tokens: 40 } };
+  };
+  const data = { id: 'w', title: 't', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const set = { evidenceCheck: false, lessons: false, customProviders: [{ id: 'cp_wall', label: 'W', baseURL: 'http://127.0.0.1:9/v1', models: [] }] };
+  const agent = new AgentSession(data, { send() {}, save() {}, getSettings: () => set, getApiKey: () => 'x', getGeminiKey: () => null, getProviderKey: () => 'none', rememberContextWindow: (m, n) => remembered.push([m, n]) });
+  try {
+    await agent.send('For each inN.txt write outN.txt. Every out file holds the mark KEEP-ME-77.', { model, effort: 'low', mode: 'yolo' });
+    assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('out')).length, parts);
+    assert.deepEqual(remembered[0], [model, LIMIT], 'known for the next chat too');
+    assert.ok(cut <= 2, `cut ${cut} times`);
+    assert.doesNotMatch(JSON.stringify(data.messages), /I will now wri/, 'the piece of an answer is not kept');
+  } finally { providers.callModel = real; providers.complete = realComplete; providers.forgetContextWindows((id) => id === model); agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

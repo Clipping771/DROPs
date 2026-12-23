@@ -438,6 +438,33 @@ function retryMalformedToolCall(session, t, err) {
   return true;
 }
 
+function rememberWindow(session, model, limit) {
+  providers.learnContextWindow(model, limit);
+  try { session.deps.rememberContextWindow?.(model, limit); } catch { /* it is still known until DROPs closes */ }
+}
+
+/**
+ * Some servers (Ollama behind its OpenAI address) neither tell their context size nor refuse a request that fills it: the
+ * answer just ends as "too long" after a few words. It shows in the count: what went in and came out is exactly a round
+ * size such as 32,768. Taken for a too long answer, the same full chat was sent again and again and the work ended there.
+ */
+function atSilentWall(session, t, message) {
+  if (message.stop_reason !== 'max_tokens') { t.run.wallHits = 0; return false; }
+  const u = message.usage || {}, total = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
+  const limit = Math.round(total / 1024) * 1024, model = t.opts.model;
+  if (limit < 4096 || Math.abs(total - limit) > 1 || limit > providers.contextWindow(model, t.s) || (u.output_tokens || 0) > limit / 2) return false;
+  if ((t.run.wallHits = (t.run.wallHits || 0) + 1) > 3) return false;
+  rememberWindow(session, model, limit);
+  t.compactAt = t.compactAtFor(model);
+  // Room for the answer at once; the next step also summarizes earlier work if it is still over the mark.
+  const saved = ctxEngine.trimToolResults(session.data.messages, Math.floor(limit * (0.25 + t.run.wallHits * 0.1)));
+  session.data.usage.context = Math.max(0, total - saved);
+  session.emit('answer-superseded', {});
+  session.emit('notice', { transient: true, message: `This server reads ${limit.toLocaleString('en-US')} tokens at once and the chat has filled that; shortening older results.` });
+  session.save();
+  return true;
+}
+
 /**
  * The server refused the request as too long. Its message usually names the real limit: remember it, shorten old tool
  * results to fit, and try again. The next step also summarizes earlier work if it is still over the mark.
@@ -446,10 +473,7 @@ function recoverContextOverflow(session, t, err) {
   if (providers.failureKind(err) !== 'context-overflow' || err?.partialStream) return false;
   const { run } = t, model = t.opts.model, data = session.data;
   const limit = providers.contextLimitFrom(err.message);
-  if (limit) {
-    providers.learnContextWindow(model, limit);
-    try { session.deps.rememberContextWindow?.(model, limit); } catch { /* it is still known until DROPs closes */ }
-  }
+  if (limit) rememberWindow(session, model, limit);
   const window = limit || providers.contextWindow(model, t.s);
   if ((run.contextRetries = (run.contextRetries || 0) + 1) > 3) {
     throw Object.assign(new Error(`This chat no longer fits in the model's context (${window.toLocaleString('en-US')} tokens). Start a new chat, or raise the context size on the model's server.`), { status: 400 });
@@ -623,6 +647,7 @@ function handleResponseLimits(session, t, message, uses) {
     const cat = message.stop_details?.category;
     return stopWithError(session, t, { message: `The model declined to continue${cat ? ` (${cat})` : ''}. Try rephrasing.` });
   }
+  if (atSilentWall(session, t, message)) return CONTINUE;
   if (message.stop_reason !== 'max_tokens') return undefined;
   const hasText = message.content.some((b) => b.type === 'text' && b.text && b.text.trim());
   if ((uses.length || !hasText) && (run.maxTokenRetries || 0) < 2) {
