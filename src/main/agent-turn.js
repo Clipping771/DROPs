@@ -425,10 +425,33 @@ async function stepPreamble(session, t) {
   return undefined;
 }
 
+/**
+ * A tool call the server cannot read is often one that was cut in the middle because the chat fills the server's context:
+ * in every such case on record (Muse, 32,768 tokens) the chat was within a few percent of it. Asking again with the same
+ * chat is cut again. When the size is close under a usual context size, older results are shortened first and earlier
+ * work is summarized sooner in this turn. Once is a suspicion; cut a second time at the same size, it counts as known.
+ */
+function roomForCutCall(session, t) {
+  const fitted = t.run.fitted?.model === t.opts.model ? t.run.fitted.tokens : session.data.usage.context || 0; // the biggest request of this turn that still went through
+  const total = requestTokens(session, t);
+  const stated = require('./oai').statedContext.get(t.opts.model); // what the server says beats a guess
+  const limit = stated || [8192, 16384, 32768, 65536, 131072].find((n) => fitted <= n);
+  if (!fitted || !limit || total < limit * 0.85) return;
+  t.compactAt = Math.min(t.compactAt, Math.floor(limit * 0.75));
+  const saved = ctxEngine.trimToolResults(session.data.messages, Math.floor(limit * 0.35));
+  const cuts = (t.run.cutCalls ||= {});
+  cuts[limit] = (cuts[limit] || 0) + 1;
+  if (cuts[limit] === 2) rememberWindow(session, t.opts.model, Math.min(limit, providers.contextWindow(t.opts.model, t.s)));
+  else if (!saved) return;
+  session.data.usage.context = Math.max(0, total - saved);
+  t.jsonRetries = 0; // the next request is another one, not the same again
+}
+
 /** A malformed tool call is retried up to twice with a JSON hint. */
 function retryMalformedToolCall(session, t, err) {
   const byServer = providers.unreadableCall(err);
   if (!((byServer || ((err?.code === 'ETOOLJSON' || /^Malformed tool call JSON/i.test(err?.message || '')) && !err.status)) && t.jsonRetries++ < 2)) return false;
+  if (byServer) roomForCutCall(session, t);
   session.emit('notice', { transient: true, message: 'A tool call arrived malformed; retrying the step.' });
   const msgs = session.data.messages;
   const last = msgs[msgs.length - 1];
@@ -628,14 +651,19 @@ async function requestStep(session, t) {
   }
 }
 
+/** About how many tokens the next request has: the rules, the tools and the chat. A picture counts as 5,000 characters. */
+function requestTokens(session, t, extra = []) {
+  const chars = JSON.stringify([session.data.messages, session.toolDefs(t.opts.model, t.run.loadedMcp), extra], (k, v) => (k === 'data' && typeof v === 'string' ? v.slice(0, 5000) : v)).length;
+  return Math.ceil((chars + (t.run.systemChars || 0)) / 3.5);
+}
+
 /** Budget exhausted, refusal, and the output-limit recovery. */
 function handleResponseLimits(session, t, message, uses) {
   const { run } = t;
   // Without a count from the server the chat looked empty: it was never summarized, and a long job ended when it was full.
-  session.accountUsage(message.usage, message.model || t.opts.model, () => {
-    const chars = JSON.stringify([session.data.messages, session.toolDefs(t.opts.model, run.loadedMcp), message.content], (k, v) => (k === 'data' && typeof v === 'string' ? v.slice(0, 5000) : v)).length;
-    return Math.ceil((chars + (run.systemChars || 0)) / 3.5);
-  });
+  session.accountUsage(message.usage, message.model || t.opts.model, () => requestTokens(session, t, message.content));
+  const before = run.fitted?.model === t.opts.model ? run.fitted.tokens : 0;
+  run.fitted = { model: t.opts.model, tokens: Math.max(before, session.data.usage.context) };
   const exhausted = t.budgetHit();
   if (exhausted) {
     t.runError = { message: exhausted };
