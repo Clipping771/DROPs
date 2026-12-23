@@ -164,7 +164,7 @@ const deps = {
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
   rememberContextWindow: (model, limit) => {
-    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: limit };
+    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: { size: limit, at: Date.now() } };
     store.setSettings({ learnedContext }, {}, { internal: true });
   },
   getApiKey: () => store.getApiKey(),

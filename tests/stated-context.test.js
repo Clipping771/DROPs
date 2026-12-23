@@ -39,3 +39,18 @@ test('a server that does not answer or refuses the list never holds up or fails 
   await oai.learnStatedContext('cp_no:x', settingsFor('cp_no', refusing.url), () => 'x');
   assert.equal(providers.contextWindow('cp_no:x', {}), 65536);
 });
+
+test('a size learned from a server is asked again after a day, since the owner may have raised it', () => {
+  const providers = require('../src/main/providers');
+  const day = 24 * 3600_000, id = 'cp_aged:m', set = (at) => ({ learnedContext: { [id]: { size: 32768, at } } });
+  assert.equal(providers.contextWindow(id, set(Date.now() - day / 2)), 32768);
+  assert.equal(providers.contextWindow(id, set(Date.now() - day * 2)), 65536);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: 32768 } }), 65536, 'an entry of an older DROPs has no date');
+  const now = Date.now;
+  try {
+    providers.learnContextWindow(id, 32768);
+    assert.equal(providers.contextWindow(id, {}), 32768);
+    Date.now = () => now() + day * 2;
+    assert.equal(providers.contextWindow(id, {}), 65536, 'also while DROPs stays open');
+  } finally { Date.now = now; providers.forgetContextWindows((x) => x === id); }
+});

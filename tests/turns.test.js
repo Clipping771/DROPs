@@ -271,7 +271,7 @@ test('a chat too long for the server: DROPs learns the limit from the refusal, s
     assert.equal(providers.contextWindow(model, { ...settings, customProviders: [{ id: 'cp_small', context: 16384 }] }), 16384, 'a smaller size the user set wins');
     providers.forgetContextWindows((id) => id.startsWith('cp_'));
     assert.equal(providers.contextWindow(model, { customProviders: [{ id: 'cp_small', context: 131072 }] }), 131072);
-    assert.equal(providers.contextWindow(model, { learnedContext: { [model]: LIMIT } }), LIMIT, 'still known after a restart');
+    assert.equal(providers.contextWindow(model, { learnedContext: { [model]: { size: LIMIT, at: Date.now() } } }), LIMIT, 'still known after a restart');
   } finally { agent.dispose(); srv.closeAllConnections(); srv.close(); providers.forgetContextWindows(() => true); }
 });
 

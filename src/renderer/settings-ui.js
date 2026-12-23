@@ -795,7 +795,7 @@ window.SettingsUI = (() => {
       $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
       $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
       $('#addCustomContext', m).closest('.add-prov-row').hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
-      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => Number(n));
+      const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => (Date.now() - Number(n?.at) < 24 * 3600_000 ? Number(n.size) : 0)).filter((n) => n > 0);
       $('#addCustomContext', m).value = cp.context ? String(cp.context) : '';
       $('#addCustomContext', m).placeholder = found.length ? `Automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'Automatic';
       $('#confirmAddCustom', m).textContent = 'Save Changes';
