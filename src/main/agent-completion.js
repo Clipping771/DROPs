@@ -841,7 +841,10 @@ async function removeLastCheck(session, t, passed = false) {
   // The script lies in the project folder, a copy of the old code next to the file that was changed.
   const folders = new Set([root, ...[...t.run.editedFiles].map((f) => path.dirname(path.resolve(root, f)))]);
   const names = [...folders].flatMap((dir) => { try { return fs.readdirSync(dir).map((n) => path.relative(root, path.join(dir, n))); } catch { return []; } });
-  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n))))) {
+  // Its age alone does not prove that the agent made a file: it must also have named it in a call of this turn.
+  const calls = session.data.messages.slice(t.ctx.turn?.msgIndex || 0).filter((m) => m.role === 'assistant' && Array.isArray(m.content))
+    .flatMap((m) => m.content).filter((b) => b.type === 'tool_use').map((b) => JSON.stringify(b.input || {})).join('\n');
+  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n)) && calls.includes(path.basename(n))))) {
     try {
       const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
       if (!prep.madeHere) continue;

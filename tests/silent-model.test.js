@@ -23,7 +23,7 @@ async function run(script, { ask = 'Create hello.txt with the text hello.', mess
     if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
     sent.push(JSON.stringify(m));
     if (script[i] instanceof Error) throw script[i++];
-    return { ...structuredClone(script[i++] || text('It is there.')), model: 'fake', usage: {} };
+    return { ...structuredClone((typeof script[i] === 'function' ? script[i++](dir) : script[i++]) || text('It is there.')), model: 'fake', usage: {} };
   };
   const data = { id: 's', title: 'New session', projectDir: dir, messages, archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
   const agent = new AgentSession(data, { send: (_id, type, p) => events.push({ type, ...p }), save() {}, getSettings: () => ({ evidenceCheck: false, lessons: false }), getApiKey: () => 'x', getGeminiKey: () => null });
@@ -82,6 +82,9 @@ test('the last check leaves no script behind and costs no request for that; a fi
   assert.deepEqual(bad.files, ['a.test.js', 'src', 'src/a.js']);
   const mine = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'), text('Every name works.')], { ask, before: (dir) => fs.writeFileSync(path.join(dir, 'tmp-check.js'), '1;') });
   assert.ok(mine.files.includes('tmp-check.js'));
+  // The time a file was made is not enough: one that appears while the agent works, and that it never named, is not its own.
+  const late = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), (dir) => { fs.writeFileSync(path.join(dir, 'tmp-check.js'), '1;'); return text('Every name works.'); }, text('Every name works.')], { ask });
+  assert.ok(late.files.includes('tmp-check.js'));
 });
 
 test('a tool call the server could not read is asked for again, also when part of the answer was shown', async () => {
