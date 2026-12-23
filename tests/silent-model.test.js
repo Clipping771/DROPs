@@ -126,3 +126,32 @@ test('a model that goes round in circles is stopped and the work goes on', async
   assert.match(r.sent[1], /Your last reply repeated itself and was stopped/);
   assert.equal((await run(Array.from({ length: 9 }, () => LOOPED), { ask: 'What is this?' })).sent.length, 3, 'given up after two more tries');
 });
+
+test('a long job goes on when the server never says how full the context is', async () => {
+  const model = 'cp_quiet:m', LIMIT = 16384, parts = 14;
+  let refused = 0;
+  const size = (m) => Math.round(m.length / 3.6);
+  const steps = Array.from({ length: parts }, (_, k) => [use('read_file', { path: `in${k}.txt` }), use('write_file', { path: `out${k}.txt`, content: 'KEEP-ME-77\n' })]).flat();
+  const real = providers.callModel, realComplete = providers.complete;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-'));
+  for (let k = 0; k < parts; k++) fs.writeFileSync(path.join(dir, `in${k}.txt`), `part ${k} has a line with words\n`.repeat(300));
+  let i = 0, forgot = 0;
+  providers.complete = async () => 'Goal: write the out files.';
+  providers.callModel = async ({ tools, system, messages }) => {
+    if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
+    const sent = JSON.stringify(messages), n = size(sent + system + JSON.stringify(tools));
+    if (n > LIMIT) { refused++; throw Object.assign(new Error(`This model's maximum context length is ${LIMIT} tokens. However, your messages resulted in ${n} tokens.`), { status: 400 }); }
+    if (!sent.includes('KEEP-ME-77')) forgot++;
+    return { ...structuredClone(steps[i++] || text('Every out file is written.')), model: 'fake', usage: {} };
+  };
+  const data = { id: 'q', title: 't', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const set = { evidenceCheck: false, lessons: false, customProviders: [{ id: 'cp_quiet', label: 'Q', baseURL: 'http://127.0.0.1:9/v1', models: [] }] };
+  const agent = new AgentSession(data, { send() {}, save() {}, getSettings: () => set, getApiKey: () => 'x', getGeminiKey: () => null, getProviderKey: () => 'none' });
+  try {
+    await agent.send('For each inN.txt write outN.txt. Every out file holds the mark KEEP-ME-77.', { model, effort: 'low', mode: 'yolo' });
+    assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('out')).length, parts);
+    assert.ok(data.compactions.length > 0, 'older steps were summarized');
+    assert.ok(refused <= 2, `refused ${refused} times`);
+    assert.equal(forgot, 0, 'the wish of the user stays in every request');
+  } finally { providers.callModel = real; providers.complete = realComplete; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

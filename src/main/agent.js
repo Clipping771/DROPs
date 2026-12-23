@@ -1155,9 +1155,10 @@ class AgentSession {
     }), signal);
   }
 
-  accountUsage(u, model) { this.accountSubUsage(u, model, true); }
+  /** `guess`: how many tokens the chat has, for a server that does not say it (many local ones). */
+  accountUsage(u, model, guess = () => 0) { this.accountSubUsage(u, model, true, guess); }
 
-  accountSubUsage(u = {}, model, reportContext = false) {
+  accountSubUsage(u = {}, model, reportContext = false, guess = () => 0) {
     const t = this.data.usage;
     t.input += u.input_tokens || 0;
     t.output += u.output_tokens || 0;
@@ -1166,7 +1167,7 @@ class AgentSession {
     const c = providers.costOf(model, u);
     if (c === null) t.costUnknown = true; else t.cost += c;
     const tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-    if (reportContext) t.context = tokens;
+    if (reportContext) t.context = tokens || guess();
     if (!tokens && !(c > 0)) t.unmeteredRequests = (t.unmeteredRequests || 0) + 1;
     t.requests = (t.requests || 0) + 1;
     this.emit('usage', { usage: t });

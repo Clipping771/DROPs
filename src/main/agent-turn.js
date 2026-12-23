@@ -567,6 +567,7 @@ async function requestStep(session, t) {
     const ledgerBudgetChars = Math.max(400, (run.turnStaticCache.maxChars || 12000) - (run.turnStaticCache.staticWorkspace?.length || 0));
     const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
+    run.systemChars = systemWithState.length;
     const message = await session.requestModel('Response', {
       model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
       executionLedger: {
@@ -588,6 +589,7 @@ async function requestStep(session, t) {
       session.emit('steer-delivered', { count: delivered.length, taskIds: delivered.map((i) => i.taskId) });
     }
     t.jsonRetries = 0;
+    run.contextRetries = 0;
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (err) {
@@ -603,7 +605,11 @@ async function requestStep(session, t) {
 /** Budget exhausted, refusal, and the output-limit recovery. */
 function handleResponseLimits(session, t, message, uses) {
   const { run } = t;
-  session.accountUsage(message.usage, message.model || t.opts.model);
+  // Without a count from the server the chat looked empty: it was never summarized, and a long job ended when it was full.
+  session.accountUsage(message.usage, message.model || t.opts.model, () => {
+    const chars = JSON.stringify([session.data.messages, session.toolDefs(t.opts.model, run.loadedMcp), message.content], (k, v) => (k === 'data' && typeof v === 'string' ? v.slice(0, 5000) : v)).length;
+    return Math.ceil((chars + (run.systemChars || 0)) / 3.5);
+  });
   const exhausted = t.budgetHit();
   if (exhausted) {
     t.runError = { message: exhausted };
