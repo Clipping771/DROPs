@@ -310,10 +310,11 @@ test('code that would reset the open program is not run, also when it stands in 
 
 test('DROPs measures the open Blender scene itself: loose parts are named with their distance, the ground is left out of the picture', async () => {
   const craft = require('../src/main/craft-3d');
-  const found = { parts: 5, ground: ['Ground'], names: ['Body', 'Mirror'], size: [4.5, 1.9, 1.2], loose: [{ parts: ['Mirror'], more: 0, gap_mm: 126.4, to: 'Body', part: 'Mirror', at: [1, 0.9, 0.8], move: [0, -0.126, 0.01] }], inside_out: ['Glass'], displaced: ['Oak'], no_uv: [], no_material: [] };
+  const found = { parts: 5, ground: ['Ground'], names: ['Body', 'Mirror'], size: [4.5, 1.9, 1.2], loose: [{ parts: ['Mirror'], more: 0, gap_mm: 126.4, to: 'Body', part: 'Mirror', at: [1, 0.9, 0.8], move: [0, -0.126, 0.01] }], buried: [{ part: 'Strap', share: 100, by: 'Plank' }], inside_out: ['Glass'], displaced: ['Oak'], no_uv: [], no_material: [] };
   const words = craft.measured(found);
   assert.match(words, /Mirror: touches nothing else, 126\.4 mm away from Body/);
   assert.match(words, /Mirror at world \(1, 0\.9, 0\.8\) must reach \+0, -0\.126, \+0\.01 m further/, 'and which way');
+  assert.match(words, /cannot be seen or flicker.*Strap \(100% covered, by Plank\)/);
   assert.match(words, /inwards: Glass/);
   assert.match(words, /'BUMP'\): Oak/);
   assert.equal(craft.measured({ parts: 3, loose: [], inside_out: [] }), '', 'nothing wrong, nothing said');

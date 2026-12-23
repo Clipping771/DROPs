@@ -97,6 +97,7 @@ function measured(m) {
   if (!m || m.error) return '';
   const say = [];
   for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
+  if (m.buried?.length) say.push(`cannot be seen or flicker, because the outer faces lie in or just under the neighbour (raise them at least 2 mm above it; fine only for what is meant to be hidden, like a body under clothes): ${m.buried.slice(0, 14).map((b) => `${b.part} (${b.share}% covered, by ${b.by})`).join(', ')}${m.buried.length > 14 ? ` and ${m.buried.length - 14} more` : ''}`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
   if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
   if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);

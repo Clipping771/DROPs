@@ -13,7 +13,7 @@ def _drops_check():
         pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
         lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
         parts.append({'o': o, 'lo': lo, 'hi': hi, 'n': o.name})
-    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': []}
+    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': []}
     # A ground or wall: flat, and far wider than all the rest together.
     for p in sorted(parts, key=lambda q: -max(q['hi'] - q['lo'])):
         rest = [q for q in parts if q is not p and q['n'] not in out['ground']]
@@ -49,6 +49,12 @@ def _drops_check():
             if sum(vs[a].dot(vs[b].cross(vs[c])) for a, b, c in tris) < 0: out['inside_out'].append(p['n'])
         p['t'] = BVHTree.FromPolygons(vs, tris) if tris else None
         step = max(1, len(vs) // 150); p['s'] = vs[::step]
+        flip = -1 if p['n'] in out['inside_out'] else 1
+        cen = []
+        for a, b, c in tris[::max(1, len(tris) // 160)]:
+            n = (vs[b] - vs[a]).cross(vs[c] - vs[a]); size = n.length / 2
+            if size > 0: cen.append(((vs[a] + vs[b] + vs[c]) / 3, n.normalized() * flip, size))
+        p['f'] = cen
         e.to_mesh_clear()
     parts = [p for p in parts if p['t']]
     near = max(0.002, whole * 0.001)
@@ -61,6 +67,28 @@ def _drops_check():
                 if hit[3] is not None and hit[3] < best:
                     best = hit[3]; frm, to = (v, hit[0]) if x is a else (hit[0], v)
         return best, frm, to
+    # A strap, plate or lock whose outer faces lie in or just under the neighbour cannot be seen, or flickers.
+    deep = max(0.002, min(0.006, whole * 0.006))
+    for p in parts:
+        if time.time() > end: out['skipped'] = 'time'; return out
+        close = [q for q in parts if q is not p and q['f'] and all(p['lo'][k] <= q['hi'][k] + deep and q['lo'][k] <= p['hi'][k] + deep for k in range(3))]
+        # Three kinds of face: seen (outside every neighbour), just covered (same way up, in or right under
+        # a surface), and deep inside (the back of a strap, the end of a leg: normal, not counted).
+        seen = covered = 0.0; by = {}
+        for c, n, size in p['f']:
+            inside = False; cover = None
+            for q in close:
+                loc, nq, _, far = q['t'].find_nearest(c)
+                if loc is None: continue
+                if q['n'] in out['inside_out']: nq = -nq
+                s = (c - loc).dot(nq)
+                if s < 0.0005 and far <= abs(s) + 0.0005:
+                    inside = True
+                    if -s <= deep and n.dot(nq) > 0.7: cover = q['n']; break
+            if cover: covered += size; by[cover] = by.get(cover, 0) + size
+            elif not inside: seen += size
+        if covered and covered / (covered + seen) > 0.35:
+            out['buried'].append({'part': p['n'], 'share': round(100 * covered / (covered + seen)), 'by': max(by, key=by.get)})
     group = {p['n']: p['n'] for p in parts}
     def root(n):
         while group[n] != n: n = group[n]
