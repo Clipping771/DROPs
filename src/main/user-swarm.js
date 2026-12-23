@@ -84,7 +84,7 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
       await browser.act(projectDir || process.cwd(), { action: 'press', key: action.key || 'Tab' });
       return { ok: true, consoleErrors: [], failedRequests: [] };
     }
-    return { ok: true, consoleErrors: [], failedRequests: [] };
+    return { skipped: true, detail: `Not done: DROPs cannot do "${action.kind}" by itself.` };
   });
 
   const reports = [];
@@ -98,7 +98,9 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
     const pRes = {
       id: persona.id,
       label: persona.label,
+      /** @type {boolean | null} null: nothing went wrong, but not every action was carried out */
       passed: true,
+      skipped: 0,
       consoleErrors: [],
       failedRequests: [],
       deadClicks: 0,
@@ -114,6 +116,7 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
         const fReqs = Array.isArray(r?.failedRequests) ? r.failedRequests : [];
         pRes.consoleErrors.push(...cErrs);
         pRes.failedRequests.push(...fReqs);
+        if (r?.skipped) pRes.skipped += 1;
         if (r?.deadClick) pRes.deadClicks += 1;
         if (r?.keyboardTrap) pRes.keyboardTraps += 1;
         if (r?.xssTriggered) pRes.securityAlerts += 1;
@@ -127,6 +130,7 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
       }
     }
 
+    if (pRes.passed && pRes.skipped) pRes.passed = null;
     totalConsoleErrors += pRes.consoleErrors.length;
     totalFailedRequests += pRes.failedRequests.length;
     totalDeadClicks += pRes.deadClicks;
@@ -139,7 +143,8 @@ async function runUserSwarm(url, { driver = null, personas = null, projectDir = 
     url: targetUrl,
     personasRun: reports.length,
     passedCount: reports.filter((r) => r.passed).length,
-    failedCount: reports.filter((r) => !r.passed).length,
+    failedCount: reports.filter((r) => r.passed === false).length,
+    inconclusiveCount: reports.filter((r) => r.passed === null).length,
     totals: {
       consoleErrors: totalConsoleErrors,
       failedRequests: totalFailedRequests,

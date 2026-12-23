@@ -788,6 +788,8 @@ const SITUATIONS = [
     '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
     '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
+  [/\b(?:refactor\w*|restructur\w*|clean(?:ing)? up the code|backwards?[- ]compatib\w*|(?:keeps?|must|should|still) (?:on )?work(?:ing|s)? (?:the same|as before|exactly|unchanged)|keep(?:s|ing)? (?:\w+ ){0,4}working|(?:without|not) (?:changing|breaking|break|change) (?:\w+ ){0,4}(?:behaviou?rs?|callers?|results?|outputs?|api)|same (?:behaviou?r|results?|outputs?) (?:as|like) (?:before|now|today)|(?:old|existing|other) callers?|ager moto(?:i)?)\b|আগের মত/i,
+    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one under another name) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 

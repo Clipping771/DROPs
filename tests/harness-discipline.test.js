@@ -517,6 +517,10 @@ test('last check: once per run, after passing tests, for a rule that covers more
   assert.match(together, /2 real processes/);
   assert.doesNotMatch(together, /letters outside English|goes past each number/, 'only what the request is about');
   assert.match(lastCheck(session, turn('The list is empty after the program crashed while saving.')) || '', /leave half of it in the file/);
+  for (const text of ['Refactor the date helpers.', 'Add a currency option, and the old callers must not notice.', 'Split it into files without changing the behaviour.', 'ager moto kaj korbe, shudhu code guchao']) {
+    assert.match(lastCheck(session, turn(text)) || '', /the code from before your change/, text);
+  }
+  assert.equal(lastCheck(session, turn('Add a page for old orders')), null, 'an old order is no old caller');
   assert.match(lastCheck(session, turn('The list page gets slower every day.')) || '', /40,000 items/);
   assert.match(lastCheck(session, turn(`Build a small tool. ${'It has a command with its own output. '.repeat(30)}`)) || '', /from its first sentence to its last/);
   assert.doesNotMatch(lastCheck(session, turn('Every name must work')) || '', /from its first sentence/);

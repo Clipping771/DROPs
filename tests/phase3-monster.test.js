@@ -148,6 +148,9 @@ test('Phase 3C (Causal Digital Twin + Self-Healing + Synthetic User Swarm)', asy
   assert.equal(swarm.totals.deadClicks, 1);
   assert.equal(swarm.totals.consoleErrors, 1);
   assert.equal(swarm.failedCount, 1);
+  // An action nobody carried out proves nothing: the persona is neither passed nor failed.
+  const partly = await runUserSwarm('http://127.0.0.1:4173', { driver: async (_p, action) => (action.kind === 'open' || action.kind === 'press' ? { ok: true } : { skipped: true, detail: 'Not done' }) });
+  assert.deepEqual([partly.passedCount, partly.failedCount, partly.inconclusiveCount], [1, 0, 4]);
 });
 
 test('Phase 3D (Visual Time-Machine + Night-Shift Dream Mode)', async () => {
