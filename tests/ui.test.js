@@ -2076,6 +2076,10 @@ test('the result offers one next move and lists the requirements on a click', as
     const label = (r, box = null, live = true) => resultCard(v, { ...base, ...r }, box, live).querySelector('.rc-action')?.textContent || '';
     const labels = [label({ state: 'verified' }), label({ state: 'untested' }), label({ state: 'stopped' }), label({ state: 'unfinished' }),
       label({ state: 'unfinished', left: { done: 0, total: 1, next: 'x' } }), label({ state: 'failed' }, { ask: 'Go on?', options: [] }), label({ state: 'failed' }, null, false)];
+    // A state that says "not tested" is not followed by the same thing in other words; every other open point stays.
+    const open = ['no test, build or type-check passed after the last change (a.js): it was not checked', 'the changed pages were never opened in a browser'];
+    const warns = (state) => resultCard(v, { ...base, state, open }).querySelectorAll('.rc-line.is-warn').length;
+    labels.push(warns('untested'), warns('unfinished'));
     const send = window.doSend; window.sentByCard = [];
     window.doSend = (_v, text) => { window.sentByCard.push(text); };
     window.restoreSend = () => { window.doSend = send; };
@@ -2085,7 +2089,7 @@ test('the result offers one next move and lists the requirements on a click', as
     renderHistory(v); showCurrent();
     return labels;
   }, { dir: project, items });
-  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', '', '', '']);
+  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', '', '', '', 1, 2]);
   try {
     const card = win.locator('.thread:not([hidden]) .result-card').last();
     const toggle = card.getByRole('button', { name: '1 of 3 requirements verified' });
@@ -2194,8 +2198,8 @@ test('permission picker exposes four permission profiles and preserves legacy se
   assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
   assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
   assert.deepEqual(await win.locator('.opts-panel .perm-option:not(.on) .perm-summary').allTextContents(),
-    ['Runs in Docker, asks you first', 'Runs safe Docker checks, blocks risky', 'Edits and runs, asks only for desktop'], 'every mode says what it does, not only the chosen one');
-  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit and run routine commands automatically. Desktop access asks first.');
+    ['Runs in Docker, asks you first', 'Runs safe Docker checks, blocks risky', 'Edits, runs and uses apps without asking'], 'every mode says what it does, not only the chosen one');
+  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit, run commands and use apps on this computer without asking.');
 
   // The description stays available on the effort option without taking up a second heading.
   await win.click('.opts-panel [data-effort="medium"]');

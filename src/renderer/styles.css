@@ -7870,7 +7870,7 @@ body:not(.is-home) #body.browser-wide .chat {
   border: 1px solid var(--hairline);
 }
 .mm-search:focus-within {
-  border-color: var(--hairline-2);
+  border-color: var(--accent);
   background: var(--fill-2);
 }
 .mm-search-ic {
@@ -7886,6 +7886,8 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 13px;
   outline: none;
 }
+/* The box around it shows the focus. */
+.mm-search-input:focus-visible { outline: none; }
 .mm-search-input::placeholder {
   color: var(--text-3);
 }
