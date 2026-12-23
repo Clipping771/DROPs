@@ -4291,6 +4291,26 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
   assert.notEqual(res.themeAfter, res.themeBefore);
 });
 
+test('small controls take a click in an area of at least 24 pixels', async () => {
+  const heights = await win.evaluate(async () => {
+    Panels.openSettings();
+    await new Promise((r) => setTimeout(r, 300));
+    const tall = (el) => {
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect(), x = r.x + r.width / 2;
+      let n = 0;
+      for (let y = Math.floor(r.top) - 12; y < r.bottom + 12; y++) if (el.contains(document.elementFromPoint(x, y))) n++;
+      return n;
+    };
+    const out = [tall([...document.querySelectorAll('.settings-page .toggle')].find((t) => t.checkVisibility()))];
+    document.querySelector('.settings-page [data-close]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    out.push(tall(document.querySelector('#brandHomeBtn')));
+    return out;
+  });
+  assert.ok(heights.every((n) => n >= 24), String(heights));
+});
+
 test('Bangla interface: switching uiLanguage to bn translates menus and Settings labels', async () => {
   const res = await win.evaluate(async () => {
     Panels.openSettings();

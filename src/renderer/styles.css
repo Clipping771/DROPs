@@ -1739,6 +1739,13 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
   transform: translateX(15px);
   background: var(--btn-primary-ink);
 }
+/* These look small on purpose; the area that takes a click is at least 24px high. */
+.done-changes, .err-details-btn, button.tool-verb, #brandHomeBtn { position: relative; }
+.toggle::before, .done-changes::before, .err-details-btn::before, button.tool-verb::before, #brandHomeBtn::before {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
+}
 .theme-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .theme-pick button {
   border: 1px solid var(--line-2);
