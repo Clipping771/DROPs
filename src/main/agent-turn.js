@@ -732,6 +732,7 @@ async function finalAnswerStep(session, t, message) {
   }
   const verdict = await verifyCompletion(session, t, message);
   if (verdict) return verdict;
+  await require('./agent-completion').removeLastCheck(session, t);
   const finalText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   if (await runStopHooks(session, t, finalText)) return CONTINUE;
   // Verification and stop hooks can take long enough for a new direction to arrive.

@@ -825,7 +825,27 @@ ${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only 
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
 
-Run that script now (not the whole test suite) and read the output. If everything passes, delete tmp-check.js and finish. Only if something fails, fix it, add the failing inputs to the test, re-run tmp-check.js and ${retestNote}, then delete tmp-check.js.`;
+Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Only if something fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
+}
+
+/**
+ * Removes the last check's script, so that the model does not spend a request on it. Only a file of that name in the
+ * project folder that this turn made. With `passed`, only after its last run was good: a failed one must stay in the
+ * way of "done" until the answer stands.
+ */
+async function removeLastCheck(session, t, passed = false) {
+  const root = session.data.projectDir;
+  if (!t.run.lastChecked || !t.ctx || !root) return;
+  const ran = (session.data.verificationChecks || []).filter((c) => (c.checkedAt || 0) >= (t.run.startedAt || 0) && /\btmp-check\./.test(c.display || '')).at(-1);
+  if (passed && (!ran || ran.failure)) return;
+  for (const name of fs.readdirSync(root).filter((n) => /^tmp-check\.[a-z]{1,4}$/i.test(n))) {
+    try {
+      const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
+      if (!prep.madeHere) continue;
+      await prep.run();
+      require('./agent-tool-exec').trackEdit(session, { u: { name: 'delete_file', input: { path: name } }, run: t.run }, prep, [name], false, '');
+    } catch { /* the file stays: that is no reason to stop the answer */ }
+  }
 }
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
@@ -846,6 +866,7 @@ async function verifyCompletion(session, t, message) {
   // Sent back as often as allowed: the reply stands, but what is still wrong is said in it, never silently passed.
   if (run.nudges >= MAX_NUDGES) { capLabels(session, t, message); return null; }
   const replyText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  await removeLastCheck(session, t, true);
   const findings = [];
   await verificationFindings(session, t, replyText, findings);
   answerFindings(session, t, replyText, findings);
@@ -885,4 +906,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { integrationFindings, lastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
