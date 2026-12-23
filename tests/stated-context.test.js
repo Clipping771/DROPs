@@ -54,3 +54,38 @@ test('a size learned from a server is asked again after a day, since the owner m
     assert.equal(providers.contextWindow(id, {}), 65536, 'also while DROPs stays open');
   } finally { Date.now = now; providers.forgetContextWindows((x) => x === id); }
 });
+
+test('Ollama behind its OpenAI address: the size the loaded model really runs with is asked before the chat fills it', async (t) => {
+  let running = [], status = 200; const asked = [];
+  const srv = http.createServer((req, res) => {
+    asked.push([req.url, req.headers.authorization]);
+    if (req.url === '/api/ps') return res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ models: running }));
+    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'muse:latest' }] }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(undefined)));
+  t.after(() => { srv.closeAllConnections(); srv.close(); providers.forgetContextWindows((id) => id.startsWith('cp_ps')); });
+  const s = settingsFor('cp_ps', `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/v1`), id = 'cp_ps:muse:latest';
+  const ask = (model = id, set = s) => oai.learnRunningContext(model, set, () => 'k1');
+  await ask();
+  assert.equal(providers.contextWindow(id, s), 65536, 'nothing is loaded yet: still a guess');
+  running = [{ name: 'other', context_length: 4096 }, { name: 'muse:latest', context_length: 32768 }];
+  assert.equal(await ask(), true);
+  assert.equal(providers.contextWindow(id, s), 32768);
+  assert.deepEqual(asked.at(-1), ['/api/ps', 'Bearer k1']);
+  const n = asked.length;
+  await ask();
+  assert.equal(asked.length, n, 'known: not asked on every message');
+  running[1].context_length = 131072;
+  const now = Date.now; Date.now = () => now() + 11 * 60_000;
+  try { await ask(); } finally { Date.now = now; }
+  assert.equal(providers.contextWindow(id, s), 131072, 'the owner gave the server more');
+  status = 404;
+  const other = { customProviders: [{ ...s.customProviders[0], id: 'cp_ps2' }] };
+  await ask('cp_ps2:x', other); const m = asked.length; await ask('cp_ps2:x', other);
+  assert.equal(asked.length, m, 'a server without this page is asked once');
+  status = 200; running = [{ name: 'x', context_length: 16384 }]; Date.now = () => now() + 22 * 60_000;
+  try { assert.equal(await ask('cp_ps2:x', other), true, 'but not given up for good'); } finally { Date.now = now; }
+  const k = asked.length;
+  await ask('openai:gpt-5', s);
+  assert.equal(asked.length, k, 'only servers of the user are asked');
+});

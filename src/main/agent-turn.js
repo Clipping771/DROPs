@@ -413,6 +413,7 @@ async function stepPreamble(session, t) {
   t.onProgress({ step: run.steps, maxSteps: t.maxSteps, percent: t.maxSteps > 0 ? Math.min(100, Math.round((run.steps / t.maxSteps) * 100)) : 0 });
   const over = t.budgetHit();
   if (over) return stopWithError(session, t, { message: over }, { message: `${over} Send "continue" to keep going, or raise the limit in Settings.` });
+  if (await askRunningSize(session, t)) t.compactAt = t.compactAtFor(t.opts.model); // the first request has loaded the model
   await maybeAutoCompact(session, { turn: t.turn, opts: t.opts, signal: t.signal, run, compactAt: t.compactAt });
   session.emit('iteration-start', {});
   const steer = session.takeSteering();
@@ -438,6 +439,7 @@ function retryMalformedToolCall(session, t, err) {
   return true;
 }
 
+const askRunningSize = (session, t) => require('./oai').learnRunningContext(t.opts.model, t.s || session.settings(), (id) => session.deps.getProviderKey?.(id));
 function rememberWindow(session, model, limit) {
   providers.learnContextWindow(model, limit);
   try { session.deps.rememberContextWindow?.(model, limit); } catch { /* it is still known until DROPs closes */ }
@@ -966,6 +968,7 @@ async function runTurn(session, t, text, images, extra) {
   await createTurnContext(session, t);
   // Before the prompt and the summary limit are sized: how much this model can take, if its server says so.
   await require('./oai').learnStatedContext(t.opts.model, t.s || session.settings(), (id) => session.deps.getProviderKey?.(id));
+  await askRunningSize(session, t);
   createRunState(session, t);
   createBudget(session, t);
   const sandboxError = await ensureSandbox(session, t);

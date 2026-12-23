@@ -374,8 +374,7 @@ function contextLimitFrom(message) {
 function learnContextWindow(model, limit) { if (model && limit > 0) learnedContext.set(model, { size: limit, at: Date.now() }); }
 function forgetContextWindows(match) {
   for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id);
-  const { statedContext, askedForSizes } = require('./oai');
-  for (const id of statedContext.keys()) if (match(id)) { statedContext.delete(id); askedForSizes.delete(id.split(':')[0]); }
+  require('./oai').forgetStated(match);
 }
 /** Tokens the model can take: what the user set for its provider, or a default, but never more than its server allows. */
 const contextWindow = (model, settings = {}) => {

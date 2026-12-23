@@ -57,6 +57,33 @@ async function learnStatedContext(model, settings, getKey, { waitMs = 3000, list
   ]);
   clearTimeout(timer);
 }
+// Ollama's OpenAI address does not state the size, and its model card names what the model could take. What the loaded
+// model really runs with stands in /api/ps. Asked before the first request, again once the model is loaded, and every
+// ten minutes, since the owner may restart the server with another size.
+const runningSince = new Map(); // model id -> when it was read
+const noRunningList = new Map(); // provider id -> when its server gave no such page (tried again after ten minutes)
+async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = {}) {
+  const pid = providerId(model);
+  if (!isOai(model) || !resolveProvider(pid, settings)?.custom || Date.now() - (noRunningList.get(pid) || 0) < 600_000) return false;
+  const readAt = runningSince.get(model);
+  if (readAt ? Date.now() - readAt < 600_000 : statedContext.has(model)) return false;
+  const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
+  if (!baseURL) return false;
+  try {
+    const response = await fetch(`${baseURL.replace(/\/v\d+$/, '')}/api/ps`, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal: AbortSignal.timeout(waitMs), redirect: 'error' });
+    const list = response.ok ? (await response.json())?.models : null;
+    if (!Array.isArray(list)) { noRunningList.set(pid, Date.now()); return false; }
+    const size = statedSize(list.find((m) => m?.name === bare(model) || m?.model === bare(model)));
+    if (!size) return false;
+    runningSince.set(model, Date.now()); statedContext.set(model, size);
+    return true;
+  } catch { noRunningList.set(pid, Date.now()); return false; }
+}
+function forgetStated(match) {
+  for (const id of statedContext.keys()) if (match(id)) { statedContext.delete(id); askedForSizes.delete(providerId(id)); }
+  for (const id of runningSince.keys()) if (match(id)) runningSince.delete(id);
+  for (const pid of noRunningList.keys()) if (match(`${pid}:`)) noRunningList.delete(pid);
+}
 async function listModels(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);
   const manual = Array.isArray(p?.models) ? p.models.filter(Boolean).map((id) => ({ id })) : [];
@@ -365,4 +392,4 @@ function friendly(err, model, settings) {
   return null;
 }
 
-module.exports = { statedContext, askedForSizes, learnStatedContext, PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, tunnelOffline, endpoint };
+module.exports = { statedContext, learnStatedContext, learnRunningContext, forgetStated, PROVIDERS, providerId, resolveProvider, isOai, listModels, streamTurn, streamOnce, friendly, tunnelOffline, endpoint };
