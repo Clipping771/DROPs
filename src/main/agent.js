@@ -450,6 +450,8 @@ class AgentSession {
     const last = msgs[msgs.length - 1];
     // The previous turn ended with no answer (the app closed or crashed): say so, never "interrupted by user".
     if (last && last.role === 'user') msgs.push({ role: 'assistant', content: [{ type: 'text', text: NO_REPLY }] });
+    // It ended while a tool ran: every call needs a result, or the next request is refused.
+    else if (Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_use')) this.sealTranscript(NO_REPLY);
     msgs.push({ role: 'user', content });
   }
   /** Leaves the transcript valid after a turn ends early. `note` says why: the user's stop (default) or an error. */

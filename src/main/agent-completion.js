@@ -177,6 +177,12 @@ async function verificationFindings(session, t, replyText, findings) {
 
 const CLAIMS_FIXED = /\b(fixed|perfect|already|thik|ready|resolved|verified)\b/i;
 
+// The answer says it is done, but the turn changed no file and ran no command: nothing can have changed.
+const CLAIMS_DONE = /\b(?:done|created|added|fixed|updated|changed|implemented|written|renamed|removed|deleted|installed|finished|completed?|now (?:has|holds|contains|works|uses|shows))\b/i;
+const ORDER = /^(?:(?:please|now|then|ok(?:ay)?|and|also|can you|could you)[\s,]+)*(?:add|create|make|build|implement|write|update|edit|change|fix|refactor|rewrite|improve|replace|move|rename|remove|delete)\b/im;
+const claimsWithoutWork = (run, asked, reply) => !run.work && !run.edited && !run.editRefused && ORDER.test(String(asked || '').trim())
+  && CLAIMS_DONE.test(reply) && !/\?\s*$/.test(reply) && !/```|\balready\b/.test(reply) && !admitsUnfinished(reply) && !CANNOT.test(reply);
+
 /** Guards about the final answer: admitted unfinished work, refusals, repetition, unfixed reported bugs. */
 function answerFindings(session, t, replyText, findings) {
   const { run } = t;
@@ -189,7 +195,11 @@ function answerFindings(session, t, replyText, findings) {
     session.emit('notice', { internal: true, message: `Completion guard: the agent said work is still remaining ("${admitsUnfinished(replyText)}"); sending it back to finish.` });
     session.autoLesson('Do not end with a progress report while parts of the task remain: keep working until every requirement is implemented and verified, then give one final answer.', 'completion-guard');
   }
-  if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
+  if ((run.claimNudges || 0) < 2 && claimsWithoutWork(run, t.text, replyText)) {
+    run.claimNudges = (run.claimNudges || 0) + 1;
+    findings.push('[DROPs completion guard] Your answer says it is done, but you changed no file and ran no command in this turn, so nothing in the project has changed. Do the work now with your tools and check it. If nothing had to change, say so plainly.');
+    session.emit('notice', { internal: true, message: 'Completion guard: the agent said "done" without doing anything; sending it back to do the work.' });
+  } else if ((run.refusalNudges || 0) < 2 && isFatigueOrRefusal(replyText)) {
     run.refusalNudges = (run.refusalNudges || 0) + 1;
     findings.push('[DROPs focus guard] Never claim to be tired, tell the user to sleep, or give up with canned status summaries. Inspect the actual code for the user\'s reported issue, make the concrete fix, and verify it.');
     session.emit('notice', { internal: true, message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
@@ -681,6 +691,7 @@ function givenUpFindings(session, t, replyText) {
   if (run.userReportedBug && !run.edited && run.bugNudges && CLAIMS_FIXED.test(replyText)) {
     out.push('the reported bug: no file was changed, so the fix described above was not made');
   }
+  if (run.claimNudges && !out.length && claimsWithoutWork(run, t.text, replyText)) out.push('no file was changed and no command ran in this turn');
   if (run.edited && run.lastVerify === 'fail' && run.failNudged) {
     out.push('the last check failed and was not passed again after a fix (any claim that it was already failing was not proven)');
   } else if (run.edited && !run.verifiedAfterEdit && run.verifyNudges) {

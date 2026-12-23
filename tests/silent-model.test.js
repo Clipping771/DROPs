@@ -1,0 +1,72 @@
+// A model that says nothing, or says "done" without doing anything, does not end the work.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.APPDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-test-'));
+const providers = require('../src/main/providers');
+const { AgentSession } = require('../src/main/agent');
+
+const text = (t) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn' });
+const use = (name, input) => ({ content: [{ type: 'tool_use', id: `t${Math.random()}`, name, input }], stop_reason: 'tool_use' });
+const EMPTY = { content: [], stop_reason: 'end_turn' }, THINKS = { content: [{ type: 'thinking', thinking: 'I should write the file.' }], stop_reason: 'end_turn' };
+const WRITE = use('write_file', { path: 'hello.txt', content: 'hello\n' });
+
+/** Runs one request against a scripted model. */
+async function run(script, { ask = 'Create hello.txt with the text hello.', messages = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-')), sent = [], events = [], real = providers.callModel;
+  let i = 0;
+  providers.callModel = async ({ tools, messages: m }) => {
+    if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
+    sent.push(JSON.stringify(m));
+    return { ...structuredClone(script[i++] || text('It is there.')), model: 'fake', usage: {} };
+  };
+  const data = { id: 's', title: 'New session', projectDir: dir, messages, archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send: (_id, type, p) => events.push({ type, ...p }), save() {}, getSettings: () => ({ evidenceCheck: false, lessons: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+  try {
+    await agent.send(ask, { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    return { data, sent, events, made: fs.existsSync(path.join(dir, 'hello.txt')), last: JSON.stringify(data.messages.at(-1).content), done: events.find((e) => e.type === 'done') };
+  } finally { providers.callModel = real; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('an empty answer, or one that only thinks, is asked again and the work gets done', async () => {
+  for (const silent of [EMPTY, THINKS]) {
+    const r = await run([silent, WRITE]);
+    assert.ok(r.made, 'the file was written');
+    assert.match(r.sent[1], /\[DROPs report\] Your last reply was empty/);
+    assert.doesNotMatch(JSON.stringify(r.data.messages), /no response/);
+  }
+  const middle = await run([WRITE, EMPTY, THINKS, text('It is there.')]);
+  assert.match(middle.sent[2], /If work is left, do the next step now/, 'in the middle of the work it may go on, not only report');
+  const roles = middle.data.messages.map((m) => m.role);
+  assert.ok(roles.every((x, i) => x !== roles[i - 1]), `user and assistant take turns: ${roles}`);
+});
+
+test('a model that stays silent is given up after a few tries, and the chat says so', async () => {
+  const r = await run(Array.from({ length: 30 }, () => THINKS));
+  assert.equal(r.sent.length, 4);
+  assert.match(r.last, /\(no response\)/);
+  assert.equal(r.done.emptyResponse, true, 'the window shows the button to try again');
+});
+
+test('"done" without any work is sent back; when it stays so, the answer carries a label', async () => {
+  const back = await run([text('Done: hello.txt was created.'), WRITE]);
+  assert.ok(back.made);
+  assert.match(back.sent[1], /you changed no file and ran no command/);
+  const never = await run(Array.from({ length: 9 }, () => text('Done: hello.txt was created.')));
+  assert.equal(never.sent.length, 3);
+  assert.match(never.last, /no file was changed and no command ran/);
+  for (const [ask, reply] of [['What does this project do?', 'It was created to test things.'], ['Fix the date.', 'Which date do you mean: the one that was added in the list?'],
+    ['Create hello.txt', 'hello.txt is already there, so nothing was changed.'], ['Write a short poem about rain', 'Rain on the roof,\nthe street is a river.']]) {
+    assert.equal((await run([text(reply)], { ask })).sent.length, 1, ask);
+  }
+});
+
+test('a chat that ended while a tool ran can go on: the call gets a result', async () => {
+  const r = await run([WRITE], { ask: 'continue', messages: [{ role: 'user', content: 'Create hello.txt' }, { role: 'assistant', content: [{ type: 'tool_use', id: 'dead', name: 'write_file', input: { path: 'hello.txt', content: 'x' } }] }] });
+  const first = JSON.parse(r.sent[0]);
+  assert.deepEqual([first[2].role, first[2].content[0].type, first[2].content[0].tool_use_id], ['user', 'tool_result', 'dead']);
+  assert.ok(r.made);
+});

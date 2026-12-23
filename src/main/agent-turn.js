@@ -641,6 +641,35 @@ function handleResponseLimits(session, t, message, uses) {
   return undefined;
 }
 
+const EMPTY_RETRIES = 3;
+
+/**
+ * An answer without a word and without a tool call (often only thinking, sometimes a server hiccup) is no answer: the
+ * turn used to end there with nothing done. The model is asked again, a few times in a row at most. After that the
+ * chat shows that no response came, with a button to try again.
+ */
+function askAgainWhenEmpty(session, t, message, uses) {
+  const { run } = t;
+  if (uses.length || message.stop_reason === 'pause_turn' || message.content.some((b) => b.type === 'text' ? b.text?.trim() : b.type !== 'thinking' && b.type !== 'redacted_thinking')) {
+    run.emptyReplies = 0;
+    return undefined;
+  }
+  if (session.steerQueue.length) return CONTINUE; // a new message of the user goes out with the next request anyway
+  run.emptyReplies = (run.emptyReplies || 0) + 1;
+  if (run.emptyReplies > EMPTY_RETRIES) { message.content = []; return undefined; }
+  session.emit('notice', { internal: true, message: `The model sent an empty answer; asking again (${run.emptyReplies}/${EMPTY_RETRIES}).` });
+  if (run.emptyReplies === 1) {
+    const note = { type: 'text', text: run.toolCalls > 0
+      ? '[DROPs report] Your last reply was empty: no text and no tool call. If work is left, do the next step now with a tool. If everything is done, write your final answer: the outcome in one or two plain sentences, what changed, how it was checked, and anything not done.'
+      : '[DROPs report] Your last reply was empty: no text and no tool call. Answer the user, or start the work now with a tool.' };
+    const last = session.data.messages.at(-1);
+    if (last?.role === 'user') last.content = [...(typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content), note];
+    else session.data.messages.push({ role: 'user', content: [note] });
+  }
+  session.save();
+  return CONTINUE;
+}
+
 /** Appends the model's message to the transcript (Gemini keeps its raw parts and actual model). */
 function recordAssistant(session, t, message) {
   const assistantMsg = { role: 'assistant', content: message.content.length ? message.content : [{ type: 'text', text: '(no response)' }] };
@@ -670,7 +699,7 @@ async function runStopHooks(session, t, finalText) {
 
 /** The model answered without tool calls: decide whether the turn is really finished. */
 async function finalAnswerStep(session, t, message) {
-  const { run, s, signal } = t;
+  const { run, s } = t;
   // Steering that arrived while the model was writing its final answer.
   if (session.steerQueue.length) return CONTINUE;
   if (run.followUpNudged === false) {
@@ -703,14 +732,7 @@ async function finalAnswerStep(session, t, message) {
   }
   const verdict = await verifyCompletion(session, t, message);
   if (verdict) return verdict;
-  // Some models (thinking-heavy ones especially) finish without writing anything to the user.
-  // After real work, ask once for the final answer so the user is never left with only tool calls.
   const finalText = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-  if (run.toolCalls > 0 && !finalText && !run.reportNudged && !signal.aborted) {
-    run.reportNudged = true;
-    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs report] You finished without writing anything to the user. Write your final answer now, without calling tools: start with the outcome in one or two plain sentences (what is now true), then short bullets for what changed (path:line) and how it was verified, and anything not done.' }] });
-    return CONTINUE;
-  }
   if (await runStopHooks(session, t, finalText)) return CONTINUE;
   // Verification and stop hooks can take long enough for a new direction to arrive.
   if (session.steerQueue.length) return CONTINUE;
@@ -810,6 +832,8 @@ async function step(session, t) {
   const uses = message.content.filter((b) => b.type === 'tool_use');
   const limited = handleResponseLimits(session, t, message, uses);
   if (limited) return limited;
+  const again = askAgainWhenEmpty(session, t, message, uses);
+  if (again) return again;
   recordAssistant(session, t, message);
   if (message.stop_reason === 'pause_turn') return CONTINUE;
   if (!uses.length) return finalAnswerStep(session, t, message);
