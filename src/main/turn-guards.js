@@ -19,7 +19,7 @@ function isUserBugReport(text) {
 /** Detect unhelpful AI fatigue, sleep, or giving-up filler instead of actually debugging. */
 function isFatigueOrRefusal(text) {
   const s = String(text || '');
-  return /\b(khub e klanto|khub klanto|i(?:'m| am) (?:very |too )?tired|exhausted|ghumiye jan|ghumiye por|go to sleep|beshi kichu korte parchi na|cannot do anything more|ar parchi na)\b/i.test(s);
+  return /\b(khub e klanto|khub klanto|i(?:['’]m| am) (?:(?:very|too|so|completely|really) )?(?:tired|exhausted)|ghumiye jan|ghumiye por|go to sleep|beshi kichu korte parchi na|cannot do anything more|ar parchi na)\b/i.test(s);
 }
 
 /** Detect when an assistant reply repeats the immediately preceding assistant reply without progress. */
