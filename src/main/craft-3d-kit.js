@@ -171,6 +171,82 @@ def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, cells=0, **
         b.to_mesh(o.data); b.free(); shade(o, 30); unwrap(o)
     return o
 
+def _soft(limb, steps=4):
+    # A flowing line through the stations instead of straight pieces with corners.
+    a = np.array([[*s[:4], s[4] if len(s) > 4 else s[3]] for s in limb], dtype=float); e = np.vstack([2 * a[0] - a[1], a, 2 * a[-1] - a[-2]]); out = []
+    for i in range(1, len(e) - 2):
+        p, q, r, s = e[i - 1:i + 3]
+        for t in np.arange(steps) / steps: c = 0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t * t + (3 * q - p - 3 * r + s) * t ** 3); c[3:] = np.maximum(c[3:], np.minimum(q, r)[3:] * 0.9); out.append(tuple(c))
+    return out + [tuple(a[-1])]
+def body(name, limbs, at=(0, 0, 0), detail=0.006, faces=16000, soften=6, **k):
+    """ONE skin around limbs that grow into each other (person, animal, plant, root, organic handle). limbs = lists of stations (x, y, z, r) or (x, y, z, r_side, r_depth), each limb a chain that starts INSIDE the part it grows from: torso, neck and head, arm to palm, every finger, leg, foot. More stations where the form swells (shoulder, calf, jaw). detail = smallest thing kept, in metres."""
+    b = bmesh.new(); n = 20
+    for i, limb in enumerate(limbs):
+        if len(limb) < 2: raise ValueError(f'{name}: limb {i} needs at least 2 stations')
+        limb = _soft(limb); pts = [_v(s[:3]) for s in limb]; rr = [(s[3], s[4] if len(s) > 4 else s[3]) for s in limb]
+        # Round ends: two more small rings beyond the first and the last station.
+        d0 = (pts[0] - pts[1]).normalized(); d1 = (pts[-1] - pts[-2]).normalized(); r0, r1 = min(rr[0]), min(rr[-1])
+        P = [pts[0] + d0 * r0 * 0.9, pts[0] + d0 * r0 * 0.55] + pts + [pts[-1] + d1 * r1 * 0.55, pts[-1] + d1 * r1 * 0.9]; Q = [(a * 0.42, c * 0.42) for a, c in rr[:1]] + [(a * 0.83, c * 0.83) for a, c in rr[:1]] + rr + [(a * 0.83, c * 0.83) for a, c in rr[-1:]] + [(a * 0.42, c * 0.42) for a, c in rr[-1:]]
+        rows = []
+        for j, (p, (ra, rb)) in enumerate(zip(P, Q)):
+            t = (P[min(j + 1, len(P) - 1)] - P[max(j - 1, 0)]).normalized(); s = Vector((0, 1, 0)).cross(t)
+            if s.length < 0.15: s = Vector((1, 0, 0)) - t * t.x
+            s.normalize(); u = t.cross(s); rows.append([b.verts.new(p + s * ra * math.cos(2 * math.pi * q / n) + u * rb * math.sin(2 * math.pi * q / n)) for q in range(n)])
+        for x, y in zip(rows, rows[1:]):
+            for q in range(n): b.faces.new((x[q], x[(q + 1) % n], y[(q + 1) % n], y[q]))
+        b.faces.new(rows[0][::-1]); b.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); m = bpy.data.meshes.new(name); b.to_mesh(m); b.free(); p = [tuple(v.co) for v in m.vertices]; f = [tuple(x.vertices) for x in m.polygons]; bpy.data.meshes.remove(m)
+    o = mesh(name, p, f, at, **k); q = o.modifiers.new('One', 'REMESH'); q.mode = 'VOXEL'; q.voxel_size = detail; q.use_smooth_shade = True; bake(o)
+    if soften: q = o.modifiers.new('Soft', 'SMOOTH'); q.factor = 0.5; q.iterations = soften; bake(o)
+    if len(o.data.polygons) > faces: q = o.modifiers.new('Less', 'DECIMATE'); q.ratio = faces / len(o.data.polygons) / 2; q.use_symmetry = False; bake(o)
+    b = bmesh.new(); b.from_mesh(o.data); left = set(b.verts); bits = []
+    while left:
+        st = [left.pop()]; g = [st[0]]
+        while st:
+            for e in st.pop().link_edges:
+                for v in e.verts:
+                    if v in left: left.remove(v); st.append(v); g.append(v)
+        bits.append(g)
+    b.free()
+    if k.get('material'): paint(o, k['material'])
+    shade(o, 60); unwrap(o)
+    if len(bits) > 1: print(f'{name}: {len(bits)} separate pieces. A limb does not start inside the part it should grow from.')
+    return o
+def cover(o, name, where, thick=0.008, into=None, material=None, ease=0.004):
+    """Clothing, armour, bark or fur shell that fits: copies the faces of a skin for which where(x, y, z) is True (world metres), moves them out by ease and gives them thickness. Make several with different where: shirt, trousers, boots, hair."""
+    old = bpy.data.objects.get(name)
+    if old: bpy.data.objects.remove(old)
+    w = _world(o); b = bmesh.new(); b.from_mesh(o.data); out = [f for f in b.faces if not where(*(w @ f.calc_center_median()))]
+    if len(out) == len(b.faces): b.free(); lo, hi, _ = size(o); raise ValueError(f'{name}: nothing of {o.name} is there; it reaches from {lo} to {hi}')
+    bmesh.ops.delete(b, geom=out, context='FACES')
+    for _ in range(25): # an even hem instead of a saw edge
+        e = [v for v in b.verts if any(x.is_boundary for x in v.link_edges)]; new = {v: sum(((x.other_vert(v)).co for x in v.link_edges if x.is_boundary), Vector()) / max(1, sum(x.is_boundary for x in v.link_edges)) for v in e}
+        for v, c in new.items(): v.co = v.co.lerp(c, 0.5)
+    b.normal_update(); go = {v: v.normal.copy() for v in b.verts}
+    for v, d in go.items(): v.co += d * ease
+    m = bpy.data.meshes.new(name); b.to_mesh(m); b.free(); m.materials.clear(); c = bpy.data.objects.new(name, m); (_coll(into) if into else o.users_collection[0]).objects.link(c); c.matrix_basis = w
+    q = c.modifiers.new('Thick', 'SOLIDIFY'); q.thickness = thick; q.offset = 1; q.use_even_offset = False; q.use_quality_normals = True; bake(c); shade(c, 50); unwrap(c)
+    if material: paint(c, material)
+    return c
+def rig(objects, bones, name='Rig'):
+    """Bones that move the model. bones = {'Name': (head, tail, 'Parent' or None), ...} in world metres. Every object follows the nearest bones with soft weights."""
+    wipe(name); obs = [o for o in _objs(objects) if o.type == 'MESH']; a = bpy.data.armatures.new(name); r = bpy.data.objects.new(name, a); obs[0].users_collection[0].objects.link(r); vl = bpy.context.view_layer; vl.objects.active = r; bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        for n, (h, t, p) in bones.items(): e = a.edit_bones.new(n); e.head = _v(h); e.tail = _v(t)
+        for n, (h, t, p) in bones.items():
+            if p: a.edit_bones[n].parent = a.edit_bones[p]
+    finally: bpy.ops.object.mode_set(mode='OBJECT')
+    H = np.array([bones[n][0] for n in bones], dtype=float); D = np.array([bones[n][1] for n in bones], dtype=float) - H; L = (D * D).sum(1)
+    for o in obs:
+        w = np.array(_world(o)); c = np.array([v.co[:] for v in o.data.vertices]) @ w[:3, :3].T + w[:3, 3]; d = np.empty((len(c), len(H)))
+        for i in range(len(H)): s = np.clip(((c - H[i]) @ D[i]) / max(L[i], 1e-9), 0, 1); d[:, i] = np.linalg.norm(c - H[i] - s[:, None] * D[i], axis=1)
+        near = d.min(1, keepdims=True); g = 1 / (d / (near + 0.004)) ** 6; g[g < 0.05] = 0; top = np.argsort(-g, 1)[:, :4]; keep = np.zeros_like(g); np.put_along_axis(keep, top, np.take_along_axis(g, top, 1), 1); keep /= keep.sum(1, keepdims=True); o.vertex_groups.clear()
+        for i, n in enumerate(bones):
+            vg = o.vertex_groups.new(name=n); q = np.round(keep[:, i], 2)
+            for x in np.unique(q[q > 0]): vg.add([int(j) for j in np.nonzero(q == x)[0]], float(x), 'REPLACE')
+        for q in [q for q in o.modifiers if q.type == 'ARMATURE']: o.modifiers.remove(q)
+        q = o.modifiers.new('Rig', 'ARMATURE'); q.object = r; hang([o], r)
+    bpy.context.view_layer.update(); return r
 def _tree(o):
     from mathutils.bvhtree import BVHTree
     w = _world(o); return BVHTree.FromPolygons([w @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons])
@@ -319,7 +395,8 @@ def lods(collection, ratios=(0.5, 0.2)):
                 if k.data != d: x = k.data; k.data = d; bpy.data.meshes.remove(x)
                 if tris([k]) < 24: continue
                 lo = [min(v.co[i] for v in d.vertices) for i in range(3)]; hi = [max(v.co[i] for v in d.vertices) for i in range(3)]
-                q = k.modifiers.new('Lighter', 'DECIMATE'); q.ratio = max(0.02, min(1, r)); dg = bpy.context.evaluated_depsgraph_get(); dg.update(); m = bpy.data.meshes.new_from_object(k.evaluated_get(dg)); k.modifiers.clear(); k.data = m
+                arm = [(q.name, q.object) for q in k.modifiers if q.type == 'ARMATURE']; k.modifiers.clear(); q = k.modifiers.new('Lighter', 'DECIMATE'); q.ratio = max(0.02, min(1, r)); dg = bpy.context.evaluated_depsgraph_get(); dg.update(); m = bpy.data.meshes.new_from_object(k.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); k.modifiers.clear(); k.data = m
+                for an, ao in arm: q = k.modifiers.new(an, 'ARMATURE'); q.object = new.get(ao, ao)
                 for v in m.vertices: v.co = [min(max(v.co[i], lo[i]), hi[i]) for i in range(3)]
             got = tris(c)
             if abs(got - want) < want * 0.06: break
