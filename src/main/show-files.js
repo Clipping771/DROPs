@@ -1,0 +1,99 @@
+'use strict';
+// Files as a card in the chat (show_files): the model names finished files of the project; the user sees the pictures
+// large, and can save a copy of any file or open its folder. Nothing leaves the computer and nothing is changed.
+const fs = require('node:fs');
+const path = require('node:path');
+
+const MAX_FILES = 12;
+const SHOW_FILES_DEF = {
+  name: 'show_files',
+  description: 'Show finished files of this project to the user as a card in the chat: pictures appear large, and every file gets a button to save a copy. Use it for what the user asked for or would want to look at now: a picture, render, document, 3D model, archive, report. Send a real result as soon as it is there, also in the middle of long work, but not working files, logs or source code you are still editing. '
+    + 'Two pictures with compare: true stand side by side (first = before, second = now). A card shows the file as it is now, so keep an earlier version under another name when you want to compare.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      files: {
+        type: 'array', minItems: 1, maxItems: MAX_FILES,
+        items: { type: 'object', properties: { path: { type: 'string', description: 'Path in the project' }, caption: { type: 'string', description: 'A few words, in the user\'s language' } }, required: ['path'] },
+      },
+      title: { type: 'string', description: 'What these files are, in a few words, in the user\'s language' },
+      compare: { type: 'boolean', description: 'Exactly two pictures: before and now' },
+    },
+    required: ['files'],
+  },
+};
+
+/** The real place of a project file the user may get, or an error in words. */
+async function projectFile(root, rel) {
+  const tools = require('./tools');
+  const target = tools.resolveInRoot(root, String(rel || ''));
+  let abs;
+  try { abs = tools.resolveInRoot(await fs.promises.realpath(root), await fs.promises.realpath(target)); }
+  catch (e) { throw e?.code === 'ENOENT' ? new Error('it does not exist') : e; }
+  if (tools.isSensitiveFile(target) || tools.isSensitiveFile(abs)) throw new Error('it can hold secrets');
+  const stat = await fs.promises.stat(abs);
+  if (!stat.isFile()) throw new Error('it is a folder, not a file');
+  if (!stat.size) throw new Error('it is empty');
+  return { abs, rel: path.relative(path.resolve(root), target).replace(/\\/g, '/'), size: stat.size };
+}
+
+async function showFiles(session, { u, meta }) {
+  const end = (problem, text) => {
+    meta.status = problem ? 'error' : 'done'; meta.output = text;
+    return { type: 'tool_result', tool_use_id: u.id, ...(problem ? { is_error: true } : {}), content: text };
+  };
+  const asked = (Array.isArray(u.input.files) ? u.input.files : []).map((f) => (typeof f === 'string' ? { path: f } : f || {}));
+  meta.summary = String(u.input.title || '').trim().slice(0, 120) || asked.map((f) => path.basename(String(f.path || ''))).join(', ').slice(0, 120);
+  if (!asked.length) return end(true, 'Not shown: files is empty.');
+  if (asked.length > MAX_FILES) return end(true, `Not shown: ${asked.length} files, the limit is ${MAX_FILES}. Show the ones the user needs.`);
+  const media = require('./media');
+  const files = [], missing = [];
+  for (const f of asked) {
+    try {
+      const { abs, rel, size } = await projectFile(session.data.projectDir, f.path);
+      if (files.some((x) => x.path === rel)) continue;
+      files.push({ path: rel, caption: String(f.caption || '').replace(/\s+/g, ' ').trim().slice(0, 160), size, image: !!media.imageType(abs) && size <= media.MAX_IMAGE_BYTES });
+    } catch (e) { missing.push(`${String(f.path || '(no path)').slice(0, 200)}: ${e.message}`); }
+  }
+  const left = missing.length ? ` Not shown: ${missing.join('; ')}.` : '';
+  if (!files.length) return end(true, `Nothing was shown.${left}`);
+  const compare = !!u.input.compare && files.length === 2 && files.every((f) => f.image);
+  meta.shown = { title: String(u.input.title || '').trim().slice(0, 120), compare, files };
+  session.emit('files', { id: u.id, ...meta.shown });
+  return end(false, `Shown in the chat: ${files.map((f) => f.path).join(', ')}.${u.input.compare && !compare ? ' Not side by side: that needs exactly two pictures under 5 MB.' : ''}${left} The user sees them; do not list them again.`);
+}
+
+/** Copies into a folder without ever writing over something: "car.png" becomes "car (2).png". */
+async function copyInto(dir, abs) {
+  const { name, ext } = path.parse(abs);
+  for (let n = 1; n < 1000; n++) {
+    const to = path.join(dir, n === 1 ? name + ext : `${name} (${n})${ext}`);
+    try { await fs.promises.copyFile(abs, to, fs.constants.COPYFILE_EXCL); return to; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  throw new Error('There are too many files of this name in that folder.');
+}
+
+/** The user pressed "Save": one file asks for its name and place, several ask for a folder. */
+async function saveCopies(root, rels, { dialog, win, downloads }) {
+  const files = [];
+  for (const rel of (Array.isArray(rels) ? rels : []).slice(0, MAX_FILES)) {
+    try { files.push(await projectFile(root, rel)); } catch (e) { return { error: `${path.basename(String(rel))}: ${e.message}.` }; }
+  }
+  if (!files.length) return { error: 'There is no file to save.' };
+  try {
+    if (files.length === 1) {
+      const [{ abs }] = files;
+      const r = await dialog.showSaveDialog(win, { title: 'Save a copy', defaultPath: path.join(downloads, path.basename(abs)) });
+      if (r.canceled || !r.filePath) return { canceled: true };
+      if (path.relative(path.resolve(r.filePath), abs) !== '') await fs.promises.copyFile(abs, r.filePath);
+      return { saved: [r.filePath] };
+    }
+    const r = await dialog.showOpenDialog(win, { title: 'Save copies in this folder', defaultPath: downloads, properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
+    const saved = [];
+    for (const { abs } of files) saved.push(await copyInto(r.filePaths[0], abs));
+    return { saved };
+  } catch (e) { return { error: e.message || 'The file could not be saved.' }; }
+}
+
+module.exports = { SHOW_FILES_DEF, MAX_FILES, showFiles, saveCopies, copyInto, projectFile };

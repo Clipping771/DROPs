@@ -6678,6 +6678,17 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   overflow-wrap: anywhere;
 }
 
+.chat-files { width: 100%; margin: 12px 0; }
+.chat-files-title { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
+.chat-files-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--hairline); border-radius: 10px; background: var(--fill-1); }
+.chat-file { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 12px; }
+.chat-file + .chat-file { border-top: 1px solid var(--hairline); }
+.chat-file-name { flex: 1; min-width: 0; }
+.chat-file-name span, .chat-file-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-file-name small { color: var(--text-2); font-size: 12px; }
+.chat-file .btn { flex: none; }
+.chat-files-all { margin-top: 8px; }
+
 .tb-bit-menu:disabled { opacity: .55; cursor: default; }
 .tb-bit-menu:is(.on, .armed, .err)::after {
   content: '';
