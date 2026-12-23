@@ -53,13 +53,14 @@ def _drops_check():
     parts = [p for p in parts if p['t']]
     near = max(0.002, whole * 0.001)
     def gap(a, b):
-        if a['t'].overlap(b['t']): return 0.0
-        best = 1e9
+        if a['t'].overlap(b['t']): return 0.0, None, None
+        best, frm, to = 1e9, None, None
         for x, y in ((a, b), (b, a)):
             for v in x['s']:
-                d = y['t'].find_nearest(v, best)[3]
-                if d is not None and d < best: best = d
-        return best
+                hit = y['t'].find_nearest(v, best)
+                if hit[3] is not None and hit[3] < best:
+                    best = hit[3]; frm, to = (v, hit[0]) if x is a else (hit[0], v)
+        return best, frm, to
     group = {p['n']: p['n'] for p in parts}
     def root(n):
         while group[n] != n: n = group[n]
@@ -68,20 +69,21 @@ def _drops_check():
         for b in parts[i + 1:]:
             if time.time() > end: out['skipped'] = 'time'; return out
             if root(a['n']) == root(b['n']) or any(a['lo'][k] > b['hi'][k] + near or b['lo'][k] > a['hi'][k] + near for k in range(3)): continue
-            if gap(a, b) <= near: group[root(b['n'])] = root(a['n'])
+            if gap(a, b)[0] <= near: group[root(b['n'])] = root(a['n'])
     groups = {}
     for p in parts: groups.setdefault(root(p['n']), []).append(p)
     def bulk(g): return sum(max(1e-9, (p['hi'] - p['lo']).length) for p in g)
     order = sorted(groups.values(), key=bulk, reverse=True)
     out['groups'] = len(order)
     for g in order[1:9]:
-        best, who = 1e9, ''
+        best, who, frm, to, mine = 1e9, '', None, None, ''
         for a in g[:4]:
             for b in parts:
                 if b in g or time.time() > end: continue
-                d = gap(a, b)
-                if d < best: best, who = d, b['n']
-        out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who})
+                d, f, t = gap(a, b)
+                if d < best: best, who, frm, to, mine = d, b['n'], f, t, a['n']
+        out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who, 'part': mine,
+            'at': [round(c, 3) for c in frm] if frm else None, 'move': [round(c, 3) for c in (to - frm)] if frm else None})
     return out
 try:
     import json as _j

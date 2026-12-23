@@ -96,7 +96,7 @@ const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and
 function measured(m) {
   if (!m || m.error) return '';
   const say = [];
-  for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}`);
+  for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
   if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
   if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);
