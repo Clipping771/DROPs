@@ -61,10 +61,11 @@ async function learnStatedContext(model, settings, getKey, { waitMs = 3000, list
 // model really runs with stands in /api/ps. Asked before the first request, again once the model is loaded, and every
 // ten minutes, since the owner may restart the server with another size.
 const runningSince = new Map(); // model id -> when it was read
-const noRunningList = new Map(); // provider id -> when its server gave no such page (tried again after ten minutes)
+const noRunningList = new Map(); // provider or model id -> when its server said nothing useful (tried again after ten minutes)
+const notListed = new Map(); // model id -> how often the list came without it
 async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = {}) {
   const pid = providerId(model);
-  if (!isOai(model) || !resolveProvider(pid, settings)?.custom || Date.now() - (noRunningList.get(pid) || 0) < 600_000) return false;
+  if (!isOai(model) || !resolveProvider(pid, settings)?.custom || [pid, model].some((id) => Date.now() - (noRunningList.get(id) || 0) < 600_000)) return false;
   const readAt = runningSince.get(model);
   if (readAt ? Date.now() - readAt < 600_000 : statedContext.has(model)) return false;
   const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
@@ -73,8 +74,13 @@ async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = 
     const response = await fetch(`${baseURL.replace(/\/v\d+$/, '')}/api/ps`, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal: AbortSignal.timeout(waitMs), redirect: 'error' });
     const list = response.ok ? (await response.json())?.models : null;
     if (!Array.isArray(list)) { noRunningList.set(pid, Date.now()); return false; }
-    const size = statedSize(list.find((m) => m?.name === bare(model) || m?.model === bare(model)));
-    if (!size) return false;
+    const size = statedSize(list.find((m) => [bare(model), `${bare(model)}:latest`].some((id) => m?.name === id || m?.model === id)));
+    if (!size) { // not loaded yet, or the server calls it something else
+      const misses = (notListed.get(model) || 0) + 1;
+      notListed.set(model, misses % 3);
+      if (misses === 3) noRunningList.set(model, Date.now());
+      return false;
+    }
     runningSince.set(model, Date.now()); statedContext.set(model, size);
     return true;
   } catch { noRunningList.set(pid, Date.now()); return false; }
@@ -82,7 +88,7 @@ async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = 
 function forgetStated(match) {
   for (const id of statedContext.keys()) if (match(id)) { statedContext.delete(id); askedForSizes.delete(providerId(id)); }
   for (const id of runningSince.keys()) if (match(id)) runningSince.delete(id);
-  for (const pid of noRunningList.keys()) if (match(`${pid}:`)) noRunningList.delete(pid);
+  for (const id of noRunningList.keys()) if (match(id) || match(`${id}:`)) noRunningList.delete(id);
 }
 async function listModels(pid, settings, getKey) {
   const p = resolveProvider(pid, settings);

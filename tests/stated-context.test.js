@@ -89,3 +89,16 @@ test('Ollama behind its OpenAI address: the size the loaded model really runs wi
   await ask('openai:gpt-5', s);
   assert.equal(asked.length, k, 'only servers of the user are asked');
 });
+
+test('a loaded model is found under its full name too, and one the list never shows is not asked for at every step', async (t) => {
+  let asked = 0;
+  const srv = http.createServer((req, res) => { asked++; res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [{ name: 'muse:latest', context_length: 32768 }] })); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(undefined)));
+  t.after(() => { srv.closeAllConnections(); srv.close(); providers.forgetContextWindows((id) => id.startsWith('cp_name')); });
+  const s = settingsFor('cp_name', `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/v1`);
+  assert.equal(await oai.learnRunningContext('cp_name:muse', s, () => 'k'), true);
+  assert.equal(providers.contextWindow('cp_name:muse', s), 32768);
+  asked = 0;
+  for (let i = 0; i < 20; i++) await oai.learnRunningContext('cp_name:alias', s, () => 'k');
+  assert.ok(asked <= 3, `asked ${asked} times`);
+});
