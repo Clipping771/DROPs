@@ -32,7 +32,7 @@ function session(mcp) {
     { save: () => {}, send: (_id, type, e) => events.push({ type, ...e }), mcp, getSettings: () => ({}), getApiKey: () => 'k', getGeminiKey: () => null });
   const run = { guard: { record() {} } };
   const call = (tool) => s.runMcp({ id: 'c' + events.length, name: 'mcp__paint__' + tool, input: {} }, {}, { signal: new AbortController().signal }, run, (m) => ({ type: 'tool_result', is_error: true, content: m }));
-  return { call, run, events, end: async () => { s.dispose(); await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { call, run, events, data: s.data, end: async () => { s.dispose(); await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
@@ -185,4 +185,42 @@ test('an empty, black or burnt-out picture the agent saved is found by its numbe
     t.run = { startedAt: 1 };
     assert.equal((await look()).findings.length, 0, 'no work through a server: not looked at');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a model that does not look is shown the scene after two changes, and gets the craft notes once', async () => {
+  const picture = { content: [{ type: 'image', mimeType: 'image/png', data: PNG }] };
+  const mcp = await connected({ look: picture, execute_blender_code: text('Code executed successfully'), get_scene_info: text('1 mesh') });
+  const t = session(mcp);
+  const { AgentSession } = require('../src/main/agent');
+  assert.ok(AgentSession.prototype.showMcpScene);
+  try {
+    t.data.model = 'claude-opus-5-5';
+    const first = await t.call('execute_blender_code');
+    assert.match(first.content, /how to get a finished look/);
+    assert.equal(first._images, undefined);
+    const second = await t.call('execute_blender_code');
+    assert.doesNotMatch(second.content, /finished look/);
+    assert.match(second.content, /DROPs shows you the scene/);
+    assert.equal(second._images.length, 1);
+    await t.call('execute_blender_code');
+    await t.call('look');
+    assert.equal((await t.call('execute_blender_code'))._images, undefined, 'the model looked itself: counting starts anew');
+    assert.equal((await t.call('get_scene_info'))._images, undefined, 'reading is no change');
+    t.data.model = 'ollama:tiny';
+    await t.call('execute_blender_code');
+    assert.equal((await t.call('execute_blender_code'))._images, undefined, 'a model that cannot see gets no picture');
+  } finally { await t.end(); }
+});
+
+test('a closed program behind the server is named; other servers get no 3D notes', async () => {
+  const craft = require('../src/main/craft-3d');
+  assert.equal(craft.notesFor('tracker', [{ name: 'get_ticket' }]), '');
+  assert.match(craft.notesFor('my3d', [{ name: 'execute_blender_code' }]), /cross-sections/);
+  assert.match(craft.gone('Error executing code: Not connected to Blender'), /open the last saved file/);
+  assert.equal(craft.gone('Error executing code: no such operator'), '');
+  const run = {};
+  craft.blind(run, 'b', { changed: true });
+  craft.took(run, 'b', 20000);
+  const due = [1, 2, 3, 4, 5].map(() => craft.blind(run, 'b', { changed: true }));
+  assert.deepEqual(due, [false, false, false, false, true], 'a slow picture is taken less often');
 });
