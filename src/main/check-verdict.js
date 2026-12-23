@@ -140,7 +140,7 @@ function verdict({ command, output, isError, isCheck, empty = false, steps = [] 
   // The checks are fine and a part behind them that only looks or tidies up failed (git show, findstr, del).
   const behind = parts.slice(parts.map((p) => TEST_RUNNER.test(p.text) || isCheck(p.text)).lastIndexOf(true) + 1);
   const otherFailed = isError && checks.length > 0 && checks.every(fine) && behind.length > 0 && behind.every((p) => LOOKS_ONLY.test(p.text));
-  const passed = !testsFail && !codeFail && (!isError || otherFailed || endRefused);
+  const passed = !testsFail && !codeFail && (!isError || otherFailed || (endRefused && testsFine));
   // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
   const bad = checks.filter((p) => !fine(p)); // what is known to be fine need not pass again
   const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);
