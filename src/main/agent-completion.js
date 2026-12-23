@@ -394,6 +394,23 @@ async function designReviewFindings(session, t, look, findings) {
   session.emit('notice', { internal: true, message: `Design review: ${reviewer} saw ${defects.length} visible defect(s) in the page; sending the agent back.` });
 }
 
+/** Pictures the run saved with the help of an MCP server: DROPs opens them itself, each version once. */
+function savedPictureFindings(session, t, findings, images) {
+  const { s, run } = t;
+  if (!run.mcpWorked || !run.startedAt || s.uiCheck === false || !session.data?.projectDir || (run.pictureChecks || 0) >= 3) return;
+  const seen = (run.picturesSeen ||= new Map());
+  const fresh = discipline.savedPictures(session.data.projectDir, run.startedAt).filter((p) => seen.get(p.abs) !== p.mtime);
+  for (const p of fresh) seen.set(p.abs, p.mtime);
+  const bad = fresh.filter((p) => p.trouble);
+  const shown = discipline.canSeeImages(t.opts?.model) ? (bad.length ? bad : fresh).filter((p) => p.size < 3e6).slice(0, 1) : [];
+  if (!bad.length && !shown.length) return;
+  run.pictureChecks = (run.pictureChecks || 0) + 1;
+  for (const p of shown) images.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(p.abs).toString('base64') } });
+  findings.push(`[DROPs opened the pictures you saved]${bad.map((p) => `\n- ${p.file}: ${p.trouble}. This is what the user will open: repair the scene and save it again.`).join('')}`
+    + (shown.length ? `\n${shown[0].file} is attached. Is everything the user asked for in it, whole, well lit and good to look at? If not, repair it and save it again; if it is, say what you see in it.` : ''));
+  if (bad.length) session.emit('notice', { internal: true, message: `DROPs opened ${bad[0].file}: ${bad[0].trouble.split(':')[0]}.` });
+}
+
 /**
  * MCP self-check: after the model changed something through an MCP server (Blender, Unity, UE5, ...) and did not
  * look at it itself, DROPs calls the server's screenshot tool (or, for a model that cannot see, its text summary)
@@ -402,6 +419,7 @@ async function designReviewFindings(session, t, look, findings) {
  */
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
+  savedPictureFindings(session, t, findings, images);
   if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;

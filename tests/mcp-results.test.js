@@ -145,3 +145,44 @@ test('a server that ends during a call comes back with the next one, every time,
     assert.equal(mcp.toolDefs().length, 0, 'switched off by the user: gone');
   } finally { await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+/** An 8-bit RGB picture made of rows from `at(x, y)`. */
+function png(w, h, at) {
+  const zlib = require('node:zlib');
+  const raw = Buffer.alloc(h * (w * 3 + 1));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) at(x, y).forEach((v, i) => { raw[y * (w * 3 + 1) + 1 + x * 3 + i] = v; });
+  const chunk = (kind, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(kind, 4, 'latin1'); data.copy(b, 8); return b; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('an empty, black or burnt-out picture the agent saved is found by its numbers; a good one and a texture are not blamed', async () => {
+  const { mcpLookFindings } = require('../src/main/agent-completion');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-pic-'));
+  try {
+    const shape = (x, y) => (Math.hypot(x - 60, y - 45) < 30 ? [180, 60, 40 + y] : [90, 100, 110]);
+    const put = (name, at) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), png(120, 90, at)); };
+    put('empty.png', () => [180, 180, 180]); put('black.png', (x) => [x % 9, 2, 3]); put('good.png', shape);
+    put('wood_normal.png', () => [128, 128, 255]); put('textures/oak.png', () => [90, 60, 30]);
+    const by = Object.fromEntries(H.savedPictures(dir, 0).map((p) => [p.file, p.trouble]));
+    assert.deepEqual(Object.keys(by).sort(), ['black.png', 'empty.png', 'good.png']);
+    assert.match(by['empty.png'], /one flat colour/);
+    assert.match(by['black.png'], /almost black/);
+    assert.equal(by['good.png'], '');
+    assert.deepEqual(H.savedPictures(dir, Date.now() + 60000), [], 'pictures from before the run are not its work');
+
+    fs.rmSync(path.join(dir, 'black.png'));
+    const t = { s: {}, run: { startedAt: 1, mcpWorked: true }, opts: { model: 'claude-opus-5-5' }, signal: new AbortController().signal };
+    const agent = { deps: {}, data: { mode: 'yolo', messages: [], projectDir: dir }, emit() {} };
+    const look = async () => { const findings = [], images = []; await mcpLookFindings(agent, t, findings, images); return { findings, images }; };
+    const first = await look();
+    assert.match(first.findings[0], /empty\.png: .*repair the scene and save it again/);
+    assert.equal(first.images.length, 1, 'the bad one is shown');
+    assert.equal((await look()).findings.length, 0, 'the same picture is not reported twice');
+    put('empty.png', shape);
+    fs.utimesSync(path.join(dir, 'empty.png'), new Date(), new Date(Date.now() + 5000));
+    assert.doesNotMatch((await look()).findings[0], /flat colour/, 'the repaired one is shown, not blamed');
+    t.run = { startedAt: 1 };
+    assert.equal((await look()).findings.length, 0, 'no work through a server: not looked at');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
