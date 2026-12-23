@@ -292,3 +292,18 @@ test('a server tool is not closed for good after wrong arguments: the corrected 
   assert.match(h.check(name, { query: 'q3' }), /failed 3 times/, 'the same fault three times: held back');
   assert.equal(h.check(name, { query: 'q4' }), null, 'then one more try');
 });
+
+test('code that would reset the open program is not run, also when it stands in a script of the project', () => {
+  const { resetsProgram } = require('../src/main/craft-3d');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-reset-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'build.py'), 'import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\n');
+    fs.writeFileSync(path.join(dir, 'fine.py'), 'import bpy\n# never read_factory_settings here\nbpy.data.objects.new("a", None)\n');
+    assert.match(resetsProgram({ code: 'import bpy\nbpy.ops.wm.read_homefile()' }, dir), /Not run: This code.*read_homefile/);
+    assert.match(resetsProgram({ code: `exec(open(r"${path.join(dir, 'build.py')}").read())` }, dir), /Not run: build\.py.*read_factory_settings/);
+    assert.match(resetsProgram({ code: "import runpy; runpy.run_path('build.py')" }, dir), /build\.py/);
+    assert.equal(resetsProgram({ code: "import runpy; runpy.run_path('fine.py')" }, dir), '');
+    assert.equal(resetsProgram({ code: "import runpy; runpy.run_path('gone.py')" }, dir), '');
+    assert.equal(resetsProgram({ query: 'read_homefile' }, dir), '', 'a search for the word is no call');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

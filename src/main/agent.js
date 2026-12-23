@@ -2338,6 +2338,8 @@ class AgentSession {
     meta.summary = label;
     this.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: label, mcp: true });
     if (!hit) return fail(`MCP tool ${u.name} is not available — its server is not connected.`);
+    const resets = require('./craft-3d').resetsProgram(u.input, this.data.projectDir);
+    if (resets) return fail(resets);
     const trusted = !!hit.server.config.trust;
     const mode = this.data.mode;
     if (mode === 'yolo' && !trusted) return fail('Full auto cannot call an untrusted MCP server.');

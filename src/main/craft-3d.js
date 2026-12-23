@@ -5,7 +5,7 @@ const PROGRAM = /blender|unity|unreal|ue5|maya|houdini|cinema.?4d|3ds.?max|godot
 
 const NOTES = `Good 3D work, in this order:
 1. List the parts with their sizes. Rough shapes of ALL parts first, then look; then the right outlines, look; then details, materials, light and camera, look after each. What the picture shows decides, not the numbers you print.
-2. One script per part group that first removes its own older objects and orphan data, then builds them: running it again must never leave things twice. Save the file after every stage.
+2. One script per part group that first removes its own older objects and orphan data by name (never reset the program: that cuts the connection), then builds them: running it again must never leave things twice. Save the file after every stage.
 3. Outlines: a body that flows (vehicle, creature, person, bottle) is ONE mesh made of cross-sections: rings with the same number of points, placed along its length, bridged with quads, then Mirror and Subdivision Surface. Stuck-together boxes, balls and cylinders look like a toy. Shape the rings by real proportions, and more rings where the form turns.
 4. Edges: nothing real is razor sharp. Bevel (small width, 2 to 3 segments, limited by angle) and smooth shading by angle on hard parts; at least 32 sides on round things one sees closely.
 5. Parts lying on others need thickness and stand at least 2 mm proud; faces in the same plane flicker, sunk parts vanish. A strip on a curve uses the same curve with a larger radius.
@@ -87,8 +87,33 @@ function hiddenCopy(run, uses, servers) {
   return '';
 }
 
+const RESET = /\b(?:read_factory_settings|read_homefile|read_factory_userpref|quit_blender)\b/;
+
+/**
+ * Code that resets or ends the open program through its server: it throws away what the user has open there and cuts the
+ * server's own connection, so nothing works afterwards. Looks at the code and at the project's scripts it runs.
+ * @returns {string} why the call is not made, '' when it is fine
+ */
+function resetsProgram(input, projectDir) {
+  const code = Object.values(input || {}).filter((v) => typeof v === 'string').join('\n');
+  if (!/\bbpy\b|\.py\b/.test(code)) return '';
+  const fs = require('node:fs'), path = require('node:path');
+  // A line that is only a comment does nothing.
+  const find = (text) => text.split(/\r?\n/).find((l) => RESET.test(l.replace(/^\s*#.*/, '')));
+  let line = find(code), where = 'This code';
+  for (const [, file] of line || !projectDir ? [] : code.matchAll(/["']([^"'\n]{1,300}\.py)["']/g)) {
+    try {
+      const abs = path.resolve(projectDir, file.replace(/\\\\/g, '\\')), rel = path.relative(projectDir, abs);
+      if (rel.startsWith('..') || path.isAbsolute(rel) || fs.statSync(abs).size > 1e6) continue;
+      line = find(fs.readFileSync(abs, 'utf8'));
+      if (line) { where = rel; break; }
+    } catch { /* not there: the program says so itself */ }
+  }
+  return line ? `Not run: ${where} resets or ends the open Blender (${RESET.exec(line)[0]}). That would throw away what is open there and cut this connection for good. Take the line out and remove only what you made or the untouched start objects, by name (bpy.data.objects.remove), then run it again.` : '';
+}
+
 /** The program behind the server is closed or crashed: the server still answers, but nothing can work. */
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, SHOWN, NOTES };
+module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, SHOWN, NOTES };
