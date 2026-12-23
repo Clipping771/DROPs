@@ -136,6 +136,7 @@ test('OpenAI-compatible providers: streamed tool call + answer through the agent
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       if (req.url.endsWith('/models')) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-coder', object: 'model', created: 1 }, { id: 'text-embedding-x', object: 'model', created: 2 }] })); }
+      if (req.url.endsWith('/api/ps')) return res.writeHead(404).end(); // only Ollama has this page
       const j = JSON.parse(body);
       calls.push(j);
       res.setHeader('content-type', 'text/event-stream');
@@ -664,6 +665,7 @@ test('CLI Auto can use a configured compatible provider without Claude, Gemini o
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
+    if (request.url.endsWith('/api/ps')) return response.writeHead(404).end(); // only Ollama has this page
     observed.push({ url: request.url, model: JSON.parse(Buffer.concat(chunks)).model });
     response.setHeader('Content-Type', 'text/event-stream');
     const reply = { model: 'fixture-chat', choices: [{ delta: { content: 'Compatible provider reply.' }, finish_reason: 'stop' }] };
