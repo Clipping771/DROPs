@@ -4292,6 +4292,7 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
 });
 
 test('small controls take a click in an area of at least 24 pixels', async () => {
+  await win.waitForFunction(() => !document.querySelector('.settings-page')); // the test before may still be saving
   const heights = await win.evaluate(async () => {
     Panels.openSettings();
     await new Promise((r) => setTimeout(r, 300));
