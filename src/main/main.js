@@ -1420,6 +1420,7 @@ handle('fs:openPath', (root, rel) => {
   if (EXEC_EXT.test(target.replace(/[. ]+$/, ''))) { shell.showItemInFolder(target); return ''; }
   return shell.openPath(target);
 });
+handle('files:save', (root, rels) => require('./show-files').saveCopies(projectRoot(root), rels, { dialog, win, downloads: app.getPath('downloads') }));
 handle('fs:reveal', (root, rel) => shell.showItemInFolder(resolveInRoot(projectRoot(root), rel || '.')));
 // Ctrl+K searches as you type: the project's file list is listed once and reused for a few seconds.
 let fileListCache = null; // { root, at, files }

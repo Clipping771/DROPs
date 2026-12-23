@@ -772,6 +772,13 @@ test('budget-model P0: compact toolDefs, shell log compression, and accurate con
     assert.ok(!compactDefs.some((d) => d.name === 'computer' || d.name === 'generate_image'));
     assert.ok(JSON.stringify(compactDefs).length < JSON.stringify(fullDefs).length * 0.65, 'compact schemas cut token overhead');
 
+    // Finished files as a card: a small model has the tool at hand, a large one finds it with search_tools, a terminal has no chat.
+    const has = (defs) => defs.some((d) => d.name === 'show_files');
+    assert.deepEqual([has(compactDefs), has(fullDefs), has(t.agent.searchableBuiltinDefs())], [true, false, true]);
+    t.agent.deps.noChat = true;
+    assert.deepEqual([has(t.agent.toolDefs('ollama:qwen3:8b')), has(t.agent.searchableBuiltinDefs())], [false, false]);
+    delete t.agent.deps.noChat;
+
     const noisyLines = Array.from({ length: 220 }, (_, i) => `ok ${i + 1} - passing test case number ${i + 1} with extra padding text`).join('\n');
     const errLog = `${noisyLines}\nnot ok 221 - login fails\nAssertionError: expected 200 to equal 401\n    at tests/auth.test.js:42:5\n[exit code 1]`;
     const compressed = tools.compressShellOutput(errLog, true);

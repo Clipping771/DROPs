@@ -1425,6 +1425,11 @@ function renderHistory(v) {
           group = null;
           continue;
         }
+        if (b.type === 'tool_use' && b.name === 'show_files') {
+          const shown = d.toolMeta[b.id]?.shown;
+          if (shown) { place(v, filesEl(v, b.id, shown)); group = null; }
+          continue;
+        }
         if (b.type === 'text') {
           if (b.text === INTERRUPTED) { place(v, noticeEl('info', 'Stopped by you')); continue; }
           if (b.text.startsWith('[DROPs] The previous turn ended without an answer')) { place(v, noticeEl('info', 'The previous turn ended without an answer')); continue; }
