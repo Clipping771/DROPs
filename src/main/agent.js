@@ -2422,7 +2422,7 @@ class AgentSession {
     const from = Date.now();
     try {
       const seen = await this.deps.mcp.call(name, discipline.mcpLookArgs(look.tool), signal);
-      if (seen.isError || !seen.images?.length) return '';
+      if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0])) return '';
       images.push(...seen.images.slice(0, 1).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true })));
       return craft.SHOWN;
     } catch (e) {

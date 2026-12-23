@@ -9,14 +9,20 @@ const NOTES = `Good 3D work, in this order:
 3. Outlines: a body that flows (vehicle, creature, person, bottle) is ONE mesh made of cross-sections: rings with the same number of points, placed along its length, bridged with quads, then Mirror and Subdivision Surface. Stuck-together boxes, balls and cylinders look like a toy. Shape the rings by real proportions, and more rings where the form turns.
 4. Edges: nothing real is razor sharp. Bevel (small width, 2 to 3 segments, limited by angle) and smooth shading by angle on hard parts; at least 32 sides on round things one sees closely.
 5. Parts lying on others need thickness and stand at least 2 mm proud; faces in the same plane flicker, sunk parts vanish. A strip on a curve uses the same curve with a larger radius.
-6. After building a mesh: merge doubles, recalculate normals outside, no loose points. Parent with the inverse matrix kept, so nothing jumps.
+6. A face may only name points that exist (0 to count - 1, never -1): a wrong number closes the whole program at the next step. After making a mesh from lists of points and faces call its check at once (Blender: mesh.validate()) before any modifier or operator. Then merge doubles, recalculate normals outside, no loose points. Parent with the inverse matrix kept, so nothing jumps.
 7. Small repeated parts (rivets, spokes, bolts) go into one object per group: a short scene list stays readable.
-8. Materials: every kind of matter its own, clearly different in brightness, colour and roughness (metal: metallic 1). Unwrap each part, and give the texture the same real-world scale on all parts, grain along the length: a stretched texture ruins the best shape. Roughness and normal maps are non-colour data.
-9. Picture: compute the camera distance from the bounding box so that the whole object fills 60 to 80 percent; a three-quarter view a little above; a strong key light, a weak fill, a light from behind, a plain ground. Neither burnt out nor dark.
-10. Lighter versions, export and cleaning only when the full model looks right.`;
+8. Materials: every kind of matter its own, clearly different in brightness, colour and roughness (metal: metallic 1). Unwrap each part, and give the texture the same real-world scale on all parts, grain along the length: a stretched texture ruins the best shape. Roughness and normal maps are non-colour data. A texture painted in code must be packed, or saved as a PNG and loaded from there, right after its pixels are written: otherwise it can turn black later.
+9. Work in the running program through its tools, not in a second hidden copy started from the shell: only there you and the user see the scene. A long build goes in as several calls, so that one mistake does not cost everything.
+10. Picture: compute the camera distance from the bounding box so that the whole object fills 60 to 80 percent; a three-quarter view a little above; a strong key light, a weak fill, a light from behind, a plain ground. Neither burnt out nor dark.
+11. Something small that fails twice (a texture, a file setting): take another way instead of a third test. What the user sees comes first.
+12. Lighter versions, export and cleaning only when the full model looks right.`;
 
 /** The craft notes for a server that drives a 3D program; '' for any other. */
-const notesFor = (server, tools = []) => (PROGRAM.test(server) || tools.some((t) => PROGRAM.test(t.name)) ? `\n\n[DROPs: how to get a finished look]\n${NOTES}` : '');
+function notesFor(server, tools = []) {
+  if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
+  const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself.` : ''}`;
+}
 
 const EVERY = 2;
 
@@ -33,16 +39,45 @@ function blind(run, server, { changed, saw }) {
   return changed && at.n >= at.every;
 }
 
-/** A slow picture (a heavy scene) is taken less often. */
+/** True when a picture shows the very same as the last one: nothing visible has changed, so it is not sent again. */
+function sameAsLast(run, server, image) {
+  const at = run.mcpBlind?.get(server);
+  if (!at) return false;
+  const s = require('./harness-discipline').screenStats(image.data);
+  const now = require('node:crypto').createHash('sha1').update(s ? `${s.brightness} ${s.colors} ${s.flat}` : image.data).digest('hex');
+  const same = at.last === now;
+  Object.assign(at, { last: now, same });
+  return same;
+}
+
+/** A slow picture (a heavy scene) and one that shows nothing new are taken less often. */
 function took(run, server, ms) {
   const at = run.mcpBlind?.get(server);
-  if (at) Object.assign(at, { n: 0, every: ms > 15000 ? 5 : EVERY });
+  if (at) Object.assign(at, { n: 0, every: at.same ? Math.min(at.every * 2, 8) : ms > 15000 ? 5 : EVERY });
 }
 
 const SHOWN = '\n\n[DROPs shows you the scene after your last steps] The picture is attached. Before the next step, name what is wrong in it: missing, floating, sunk, inside-out or doubled parts, wrong proportions, stretched or equal-looking materials. Repair that first. If the object is small in the picture, look at it alone (its names as the target).';
 
+/**
+ * A step that starts a second, hidden copy of the program a connected server already drives. Said once per run:
+ * nobody sees that work, neither the model nor the user, and the open scene stays old.
+ */
+function hiddenCopy(run, uses, servers) {
+  if (!run || run.hiddenCopyTold || !run.mcpWorked) return '';
+  for (const u of uses) {
+    const cmd = /^(?:shell|powershell|start_process)$/.test(u.name) ? String(u.input?.command || '') : '';
+    const program = /\b(blender|unity|unreal|maya|houdini|godot)\b/i.exec(cmd)?.[1]?.toLowerCase();
+    if (!program || !/(?:^|\s)(?:-b|--background|-batchmode|--headless|-batch)(?=\s|$)/i.test(cmd)) continue;
+    const server = [...servers].find(([name, s]) => s?.status === 'connected' && (name.toLowerCase().includes(program) || (s.tools || []).some((t) => t.name.toLowerCase().includes(program))));
+    if (!server) continue;
+    run.hiddenCopyTold = true;
+    return `[DROPs] That ran in a second, hidden ${program}. The open one, connected as "${server[0]}", does not have this work, and no picture of it is shown to you. Go on in the open one through its tools (it can open the saved file), and look there.`;
+  }
+  return '';
+}
+
 /** The program behind the server is closed or crashed: the server still answers, but nothing can work. */
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
-  ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Leave out the step that ran when it closed, or do it another way. If it stays away, say so plainly, and what could not be checked.' : '');
+  ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, SHOWN, NOTES };
+module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, SHOWN, NOTES };

@@ -224,3 +224,47 @@ test('a closed program behind the server is named; other servers get no 3D notes
   const due = [1, 2, 3, 4, 5].map(() => craft.blind(run, 'b', { changed: true }));
   assert.deepEqual(due, [false, false, false, false, true], 'a slow picture is taken less often');
 });
+
+test('work in a second, hidden copy of a connected 3D program is named, once', () => {
+  const { hiddenCopy } = require('../src/main/craft-3d');
+  const servers = new Map([['blender', { status: 'connected', tools: [{ name: 'execute_blender_code' }] }]]);
+  const use = [{ name: 'shell', input: { command: '& "C:\\Program Files\\Blender\\blender.exe" --background --python build.py' } }];
+  const run = { mcpWorked: true };
+  assert.equal(hiddenCopy({}, use, servers), '', 'nothing done through the server yet');
+  assert.equal(hiddenCopy(run, use, new Map()), '', 'no server: the shell is the only way');
+  assert.equal(hiddenCopy(run, [{ name: 'shell', input: { command: 'dir blender' } }], servers), '');
+  assert.match(hiddenCopy(run, use, servers), /hidden blender.*connected as "blender"/);
+  assert.equal(hiddenCopy(run, use, servers), '');
+});
+
+test('running a repaired script again through a server is no loop; the same failure without a repair still is', () => {
+  const { LoopGuard } = require('../src/main/guards');
+  const name = 'mcp__blender__execute_blender_code', input = { code: 'run(build.py)' };
+  const fail = (g, text) => { g.check(name, input); g.record(name, input, false, text); };
+  const edit = (g, n) => g.record('edit_file', { path: 'build.py', old_string: `a${n}`, new_string: `b${n}` }, true, 'ok');
+  const g = new LoopGuard();
+  fail(g, 'TypeError: item.attr'); edit(g, 1);
+  fail(g, 'Connection to Blender lost'); g.record('shell', { command: 'dir' }, true, '');
+  fail(g, 'Connection to Blender lost');
+  assert.equal(g.exactStopReason(), null, 'two different faults, one of them seen twice');
+  fail(g, 'Connection to Blender lost');
+  assert.match(g.exactStopReason(), /failed 3 times/);
+  const same = new LoopGuard();
+  for (let i = 0; i < 3; i++) { fail(same, 'TypeError: item.attr'); edit(same, i); }
+  assert.match(same.exactStopReason(), /failed 3 times/, 'edits that change nothing in the failure are no progress');
+});
+
+test('a scene that looks the same is not shown again and is looked at less often; a texture tool is named', () => {
+  const craft = require('../src/main/craft-3d'), run = {};
+  const shot = (c) => ({ data: png(60, 40, (x) => (x > 30 ? c : [90, 90, 90])).toString('base64') });
+  const change = () => craft.blind(run, 'b', { changed: true });
+  change(); assert.equal(change(), true);
+  assert.equal(craft.sameAsLast(run, 'b', shot([200, 0, 0])), false); craft.took(run, 'b', 10);
+  change(); assert.equal(change(), true);
+  assert.equal(craft.sameAsLast(run, 'b', shot([200, 0, 0])), true); craft.took(run, 'b', 10);
+  assert.deepEqual([change(), change(), change(), change()], [false, false, false, true]);
+  assert.equal(craft.sameAsLast(run, 'b', shot([0, 0, 200])), false); craft.took(run, 'b', 10);
+  assert.deepEqual([change(), change()], [false, true], 'something new: back to the usual rhythm');
+  const notes = craft.notesFor('blender', [{ name: 'search_assets' }, { name: 'import_asset' }, { name: 'generate_3d' }, { name: 'look' }]);
+  assert.match(notes, /own tools: mcp__blender__search_assets, mcp__blender__import_asset\. Use/);
+});
