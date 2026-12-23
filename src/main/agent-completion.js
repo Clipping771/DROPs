@@ -397,12 +397,12 @@ async function designReviewFindings(session, t, look, findings) {
 /**
  * MCP self-check: after the model changed something through an MCP server (Blender, Unity, UE5, ...) and did not
  * look at it itself, DROPs calls the server's screenshot tool (or, for a model that cannot see, its text summary)
- * and hands the model the result to compare with the request. Once per run; the same permission rules as any MCP
+ * and hands the model the result to compare with the request. Again after a repair, three times at most; the same permission rules as any MCP
  * call (full auto never calls an untrusted server; other modes ask unless the server is trusted or always allowed).
  */
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
-  if (!run.mcpDirty?.size || run.mcpLooked || s.uiCheck === false) return;
+  if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;
   const canSee = discipline.canSeeImages(t.opts?.model);
@@ -420,10 +420,10 @@ async function mcpLookFindings(session, t, findings, images) {
       if (r?.decision === 'deny') continue;
       if (r?.decision === 'always') session.alwaysAllow?.add(permKey);
     }
-    run.mcpLooked = true;
+    run.mcpLooked = (run.mcpLooked || 0) + 1;
     run.mcpDirty.delete(server);
     let res;
-    try { res = await mcp.call(full, {}, t.signal); } catch (e) {
+    try { res = await mcp.call(full, canSee ? discipline.mcpLookArgs(hit.tool) : {}, t.signal); } catch (e) {
       if (t.signal?.aborted) throw e;
       res = { text: String(e?.message || e), isError: true };
     }

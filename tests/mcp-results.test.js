@@ -87,3 +87,61 @@ test('a tool named "look" is the look at the result', () => {
   assert.equal(H.pickMcpLook(mcp, 'b', true), 'mcp__b__look');
   assert.equal(H.pickMcpLook(mcp, 'b', 'text'), 'mcp__b__get_scene_info');
 });
+
+test('a look tool that can show several sides is asked for them, and the picture comes with what to watch for', () => {
+  assert.deepEqual(H.mcpLookArgs({ description: '- mode: viewport, camera, angles (from several sides)', inputSchema: { properties: { mode: {} } } }), { mode: 'angles' });
+  assert.deepEqual(H.mcpLookArgs({ description: 'Measures angles', inputSchema: { properties: {} } }), {});
+  const seen = H.mcpLookMessage({ server: 'b', tool: 'look', text: '', withImage: true }, 'a mug');
+  assert.match(seen, /strict customer/);
+  assert.doesNotMatch(H.mcpLookMessage({ server: 'b', tool: 'info', text: 'Cube', withImage: false }, 'a mug'), /strict customer/);
+});
+
+test('DROPs looks again after a repair, three times at most', async () => {
+  const { mcpLookFindings } = require('../src/main/agent-completion');
+  let calls = 0;
+  const defs = [{ name: 'mcp__b__look', _mcp: { server: 'b', tool: 'look' } }];
+  const mcp = { toolDefs: () => defs, find: () => ({ server: { config: { trust: true } }, tool: { name: 'look', inputSchema: {} } }), call: async () => { calls++; return { text: 'x', images: [{ type: 'image', media_type: 'image/png', data: PNG }] }; } };
+  const t = { s: {}, run: {}, opts: { model: 'claude-opus-5-5' }, signal: new AbortController().signal };
+  const agent = { deps: { mcp }, data: { mode: 'yolo', messages: [] }, emit() {} };
+  for (let i = 0; i < 5; i++) {
+    t.run.mcpDirty = new Set(['b']);
+    await mcpLookFindings(agent, t, [], []);
+    await mcpLookFindings(agent, t, [], []);
+  }
+  assert.equal(calls, 3, 'not again without a change, and not for ever');
+});
+
+test('searching with the words of two tools finds both', () => {
+  const { EARLY_TOOL_HANDLERS } = require('../src/main/agent-tool-dispatch');
+  const defs = ['get_scene_info', 'execute_blender_code', 'generate_image'].map((n) => ({ name: 'mcp__blender__' + n, description: n }));
+  const run = { guard: { record() {} } };
+  const find = (query) => EARLY_TOOL_HANDLERS.search_tools({ emit() {}, deps: { mcp: { toolDefs: () => defs } } }, { u: { id: 'q', name: 'search_tools', input: { query } }, meta: {}, run, fail: assert.fail }).content;
+  assert.match(find('blender execute code scene info'), /execute_blender_code/);
+  assert.match(find('blender execute code scene info'), /get_scene_info/);
+  assert.match(find('quarterly tax report'), /No built-in/);
+});
+
+test('a server that ends during a call comes back with the next one, every time, and keeps its tools listed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-die-'));
+  const file = path.join(dir, 'server.js');
+  const from = (m) => JSON.stringify(require.resolve(`@modelcontextprotocol/sdk/${m}`));
+  fs.writeFileSync(file, `const { Server } = require(${from('server/index.js')}), { StdioServerTransport } = require(${from('server/stdio.js')}), t = require(${from('types.js')});
+    const s = new Server({ name: 'd', version: '1' }, { capabilities: { tools: {} } });
+    s.setRequestHandler(t.ListToolsRequestSchema, async () => ({ tools: ['die', 'ok'].map((name) => ({ name, inputSchema: { type: 'object', properties: {} } })) }));
+    s.setRequestHandler(t.CallToolRequestSchema, async (r) => { if (r.params.name === 'die' || require('fs').existsSync(${JSON.stringify(path.join(dir, 'stop'))})) process.exit(1); return { content: [{ type: 'text', text: 'fine' }] }; });
+    if (require('fs').existsSync(${JSON.stringify(path.join(dir, 'gone'))})) process.exit(1); s.connect(new StdioServerTransport());`);
+  const mcp = new McpManager();
+  try {
+    await mcp.sync({ d: { command: process.execPath, args: [file], trust: true } });
+    for (let i = 0; i < 5; i++) {
+      await assert.rejects(mcp.call('mcp__d__die', {}), /ended during this call; part of the work may be done/);
+      assert.equal(mcp.toolDefs().length, 2, 'the model still sees them');
+      assert.equal((await mcp.call('mcp__d__ok', {})).text, 'fine', `after end ${i + 1}`);
+    }
+    fs.writeFileSync(path.join(dir, 'gone'), '');
+    await assert.rejects(mcp.call('mcp__d__die', {}), /ended during this call/);
+    await assert.rejects(mcp.call('mcp__d__ok', {}), /could not be made again[\s\S]*Nothing ran/);
+    await mcp.disconnect('d');
+    assert.equal(mcp.toolDefs().length, 0, 'switched off by the user: gone');
+  } finally { await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

@@ -244,6 +244,10 @@ class McpManager {
   constructor(options = {}) {
     this.servers = new Map();
     this._reconnectAttempts = new Map();
+    /** Servers whose connection broke: their tools stay listed and the next call brings the server back. */
+    this._lost = new Map();
+    /** @type {Map<string, Promise<any>>} */
+    this._restoring = new Map();
     this.options = options;
     /** OAuth keys whose sign-in the user declined: not asked again until resetSignIn(). */
     this._authDeclined = new Set();
@@ -278,23 +282,40 @@ class McpManager {
     client.setNotificationHandler(PromptListChangedNotificationSchema, () => {
       if (this.servers.get(name) === entry && entry.status === 'connected') this._loadPrompts(entry).catch(() => {});
     });
+    // Closed by DROPs itself is no broken connection.
+    let closedHere = false;
+    const close = client.close.bind(client);
+    client.close = () => { closedHere = true; return close(); };
     client.onclose = () => {
       if (this.servers.get(name) !== entry || entry.authorizing || entry.client !== client && entry.status === 'connected') return;
+      const known = { name, config: cfg, allowLocal, tools: entry.tools, definitions: entry.definitions };
       Object.assign(entry, { client: null, status: 'error', error: 'MCP connection closed.', tools: [], prompts: [], definitions: undefined });
+      if (!closedHere && !entry.closing && !injected && known.tools.length) this._lost.set(name, known);
       this._reconnectAttempts ||= new Map();
+      // Three tries for a server that cannot stay up; one that ran for a minute starts counting anew.
+      if (entry.connectedAt && Date.now() - entry.connectedAt > 60000) this._reconnectAttempts.delete(name);
       const attempt = this._reconnectAttempts.get(name) || 0;
       if (!entry.closing && !injected && attempt < 3) {
         this._reconnectAttempts.set(name, attempt + 1);
         const delay = 1500 * (2 ** attempt);
         const timer = setTimeout(() => {
           if (this.servers.get(name) !== entry || entry.closing) return;
-          this.connect(name, cfg, allowLocal).catch(require('./logger').quiet('mcp', `reconnect ${name}`));
+          this._restore(name, cfg, allowLocal).catch(require('./logger').quiet('mcp', `reconnect ${name}`));
         }, delay);
         timer.unref?.();
       }
     };
     return client;
   }
+
+  /** One new connection at a time, whether the timer or a waiting call asks for it. */
+  _restore(name, cfg, allowLocal) {
+    if (!this._restoring.has(name)) this._restoring.set(name, this.connect(name, cfg, allowLocal).finally(() => this._restoring.delete(name)));
+    return this._restoring.get(name);
+  }
+
+  /** The server entry, or what is known of a server whose connection broke. */
+  _known(entry) { return entry.status === 'connected' ? entry : this._lost.get(entry.name) || null; }
 
   /** The OAuth provider for an HTTP server, or undefined when OAuth is off or the user sends their own Authorization header. */
   async _oauthProvider(name, cfg, url, allowLocal) {
@@ -428,7 +449,8 @@ class McpManager {
       }
       if (this.servers.get(name) !== entry || entry.status === 'error') throw new Error('MCP connection closed while discovering tools.');
       if (tools.length > 500) tools.length = 500;
-      Object.assign(entry, { client, tools, status: 'connected' });
+      Object.assign(entry, { client, tools, status: 'connected', connectedAt: Date.now() });
+      this._lost.delete(name);
       await this._loadPrompts(entry).catch(() => { entry.prompts = []; });
     } catch (e) {
       oauth?.closeListener();
@@ -448,6 +470,7 @@ class McpManager {
   async disconnect(name) {
     const s = this.servers.get(name);
     this.servers.delete(name);
+    this._lost.delete(name);
     if (s) s.closing = true;
     s?.oauth?.closeListener();
     try { await s?.client?.close(); } catch { /* ignore */ }
@@ -565,8 +588,9 @@ class McpManager {
 
   toolDefs(loaded) {
     const defs = [];
-    for (const s of this.servers.values()) {
-      if (s.status !== 'connected') continue;
+    for (const entry of this.servers.values()) {
+      const s = this._known(entry);
+      if (!s) continue;
       if (!s.definitions) s.definitions = s.tools.filter((tool) => toolAllowed(tool.name, s.config)).map((t) => {
         const schema = t.inputSchema && typeof t.inputSchema === 'object' ? { ...t.inputSchema } : { type: 'object', properties: {} };
         if (schema.type !== 'object') { schema.type = 'object'; schema.properties ||= {}; }
@@ -596,8 +620,9 @@ class McpManager {
   }
 
   find(fullName) {
-    for (const s of this.servers.values()) {
-      if (s.status !== 'connected') continue;
+    for (const entry of this.servers.values()) {
+      const s = this._known(entry);
+      if (!s) continue;
       for (const t of s.tools) if (toolAllowed(t.name, s.config) && toolName(s.name, t.name) === fullName) return { server: s, tool: t };
     }
     return null;
@@ -680,7 +705,13 @@ class McpManager {
    *   elicit: answers the server's elicitation requests while this call runs (omit to decline them).
    */
   async call(fullName, args, signal, options = {}) {
-    const hit = this.find(fullName);
+    let hit = this.find(fullName);
+    if (hit && !hit.server.client) {
+      const { name, config, allowLocal } = hit.server;
+      await this._restore(name, config, allowLocal);
+      if (this.servers.get(name)?.status !== 'connected') throw new Error(`The connection to ${name} broke and could not be made again: ${this.servers.get(name)?.error || 'unknown reason'}. Nothing ran. Go on with what does not need ${name}, or say what is missing.`);
+      hit = this.find(fullName);
+    }
     if (!hit) throw new Error(`MCP tool ${fullName} is not available (server disconnected?).`);
     const input = args ?? {};
     if (!input || typeof input !== 'object' || Array.isArray(input) || Buffer.byteLength(JSON.stringify(input)) > 64 * 1024) {
@@ -708,6 +739,7 @@ class McpManager {
         destructive: !!hit.tool.annotations?.destructiveHint,
         details: err?.message || 'MCP call failed',
       });
+      if (/connection closed/i.test(err?.message || '')) throw new Error(`${err.message}. The server ${hit.server.name} ended during this call; part of the work may be done. It is started again with the next call: check the present state first.`);
       throw err;
     } finally {
       if (elicit) elicitors.splice(elicitors.indexOf(elicit), 1);
