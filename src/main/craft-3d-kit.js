@@ -158,12 +158,74 @@ def strip(name, points, across, width, thick, out=(0, 0, 1), bevel=0.001, **k):
         if n.dot(o) < 0: n = -n
         o = n; rings.append([tuple(p - w - n * 0.001), tuple(p + w - n * 0.001), tuple(p + w + n * thick), tuple(p - w + n * thick)])
     return loft(name, rings, subdiv=0, bevel=bevel, **k)
-def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, **k):
+def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, cells=0, **k):
     """A plate of any outline [(a, b), ...]. axis = the thin direction; the outline lies in the other two, in the order Z: (x, y), Y: (x, z), X: (y, z)."""
     f = {'Z': lambda a, b, h: (a, b, h), 'Y': lambda a, b, h: (a, h, b), 'X': lambda a, b, h: (h, a, b)}[axis.upper()]; n = len(outline)
     p = [f(a, b, h) for h in (-thick / 2, thick / 2) for a, b in outline]
-    return mesh(name, p, [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], at, bevel=min(bevel, thick * 0.3), **k)
+    o = mesh(name, p, [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], at, bevel=min(bevel, thick * 0.3), **k)
+    if cells:
+        b = bmesh.new(); b.from_mesh(o.data); lo = [min(v.co[i] for v in b.verts) for i in range(3)]; hi = [max(v.co[i] for v in b.verts) for i in range(3)]; thin = 'XYZ'.index(axis.upper())
+        for i in range(3):
+            if i == thin: continue
+            for c in range(1, cells): bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], dist=1e-6, plane_co=[lo[j] + (hi[j] - lo[j]) * c / cells if j == i else 0 for j in range(3)], plane_no=[float(j == i) for j in range(3)])
+        b.to_mesh(o.data); b.free(); shade(o, 30); unwrap(o)
+    return o
 
+def _tree(o):
+    from mathutils.bvhtree import BVHTree
+    w = _world(o); return BVHTree.FromPolygons([w @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons])
+def cut(o, tools, keep=False):
+    """Take the shape of other objects out of o: wheel arches (a lathe), openings, and joints between panels (a thin panel or strip that goes a few mm into the skin). The tools are removed afterwards. The cut faces get the tool's material when it has one."""
+    for t in _objs(tools):
+        before = o.data.copy(); q = o.modifiers.new('Cut', 'BOOLEAN'); q.operation = 'DIFFERENCE'; q.solver = 'EXACT'; q.object = t; bpy.context.view_layer.update(); bake(o)
+        if len(o.data.polygons) < 4: old = o.data; o.data = before; bpy.data.meshes.remove(old); raise ValueError(f'{t.name} took everything away from {o.name}: it is too big or stands wrong. Nothing was changed.')
+        bpy.data.meshes.remove(before)
+        if not keep: d = t.data; bpy.data.objects.remove(t); (bpy.data.meshes.remove(d) if not d.users else None)
+    shade(o, 30); unwrap(o); return o
+def _outline(b, w, line, axis, side):
+    h = 'XYZ'.index(axis.upper()); u, v = [i for i in range(3) if i != h]; line = [(float(p), float(q)) for p, q in line]; inv = w.inverted(); lo = [min(p[i] for p in line) for i in (0, 1)]; hi = [max(p[i] for p in line) for i in (0, 1)]
+    def faces():
+        for f in b.faces:
+            c = [w @ x.co for x in f.verts]; n = (w.to_3x3() @ f.normal)[h]
+            if (side == '+' and n <= 0) or (side == '-' and n >= 0) or abs(n) < 1e-3: continue
+            if min(p[u] for p in c) < hi[0] and max(p[u] for p in c) > lo[0] and min(p[v] for p in c) < hi[1] and max(p[v] for p in c) > lo[1]: yield f
+    for p, q in zip(line, line[1:] + line[:1]):
+        n = Vector((0, 0, 0)); n[u] = -(q[1] - p[1]); n[v] = q[0] - p[0]
+        if n.length < 1e-9: continue
+        c = Vector((0, 0, 0)); c[u], c[v] = p; g = []
+        for f in faces():
+            # Only faces this edge of the outline runs through, so the rest of the skin stays as it is.
+            s = [(((w @ x.co)[u] - p[0]) * (q[0] - p[0]) + ((w @ x.co)[v] - p[1]) * (q[1] - p[1])) / ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) for x in f.verts]
+            if max(s) > 0 and min(s) < 1: g.append(f)
+        geo = list({e for f in g for e in f.edges}) + list({x for f in g for x in f.verts}) + g
+        if g: bmesh.ops.bisect_plane(b, geom=geo, dist=1e-6, plane_co=inv @ c, plane_no=(inv.to_3x3() @ n).normalized())
+    def inside(x, y):
+        r = False
+        for (a, c), (d, e) in zip(line, line[1:] + line[:1]):
+            if (c > y) != (e > y) and x < (d - a) * (y - c) / (e - c) + a: r = not r
+        return r
+    return lambda x, y, z, nx, ny, nz: inside((x, y, z)[u], (x, y, z)[v]) and abs((nx, ny, nz)[h]) > 0.05 and (side == 'both' or ((nx, ny, nz)[h] > 0) == (side == '+'))
+def region(o, where, material, sink=0.0, frame=0.0, axis='Y', side='both'):
+    """Give a part of ONE skin another material: windows in a cabin, a stripe, a sole. where = outline [(a, b), ...] in world metres seen along axis (Y: (x, z), X: (y, z), Z: (x, y)), cut in with clean edges on side '+', '-' or 'both'; or a function (x, y, z, nx, ny, nz) -> True that picks whole faces. frame leaves a border of the old material, sink pushes the area inwards (0.004 looks like glass set in a frame)."""
+    m = o.data; w = _world(o); r = w.to_3x3(); material = bpy.data.materials[material] if isinstance(material, str) else material
+    if material.name not in m.materials: m.materials.append(material)
+    k = m.materials.find(material.name); b = bmesh.new(); b.from_mesh(m)
+    if not callable(where): where = _outline(b, w, where, axis, side)
+    b.faces.ensure_lookup_table(); f = [x for x in b.faces if where(*(w @ x.calc_center_median()), *(r @ x.normal).normalized())]
+    if not f: b.free(); lo, hi, _ = size(o); raise ValueError(f'no face of {o.name} is in that region; it reaches from {lo} to {hi}. Use subdiv=2 for a finer skin.')
+    if sink or frame: bmesh.ops.inset_region(b, faces=f, thickness=max(frame, 0.002), depth=-sink, use_even_offset=True, use_boundary=True)
+    for x in f: x.material_index = k
+    n = len(f); b.to_mesh(m); b.free(); shade(o, 30); unwrap(o); return n
+def wrap(o, onto, axis='Y', lift=0.0):
+    """Bend a flat part onto a curved skin (lamp, badge, door skin, pocket): every point keeps its thickness and moves along the axis until the part lies on the surface. Give it enough points first (kit.panel(..., cells=8))."""
+    t = _tree(onto); w = _world(o); inv = w.inverted(); k = 'XYZ'.index(axis.upper()); pts = [w @ v.co for v in o.data.vertices]; mid = (_v(size(onto)[0]) + _v(size(onto)[1])) / 2; here = sum(p[k] for p in pts) / len(pts); side = 1 if here >= mid[k] else -1; base = min(p[k] * side for p in pts); new = []; missed = 0
+    for p in pts:
+        s = p.copy(); s[k] = side * 1e3; d = Vector([-side if i == k else 0 for i in range(3)]); h = t.ray_cast(s, d)[0]
+        if h is None: h = t.find_nearest(p)[0]; missed += 1
+        q = p.copy(); q[k] = h[k] + side * (p[k] * side - base + lift); new.append(q)
+    if missed == len(pts): raise ValueError(f'{o.name} does not lie in front of {onto.name} along {axis}')
+    for v, q in zip(o.data.vertices, new): v.co = inv @ q
+    o.data.update(); shade(o, 30); unwrap(o); return o
 def around(o, count, axis='Y', centre=(0, 0, 0)):
     """Repeat an object count times around a world axis line through centre, as ONE object (spokes, bolts, petals)."""
     w = _world(o); c = Matrix.Translation(_v(centre)); return _many(o, [c @ Matrix.Rotation(2 * math.pi * i / count, 4, axis.upper()) @ c.inverted() @ w for i in range(count)])
@@ -233,6 +295,11 @@ def glass(name, colour=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.03):
     if hasattr(m, 'surface_render_method'): m.surface_render_method = 'BLENDED'
     m.diffuse_color = (*colour[:3], alpha); return m
 
+def help(name=None):
+    """help('loft') prints how a tool is called and what it does; help() lists all."""
+    import inspect
+    for n, f in list(globals().items()):
+        if inspect.isfunction(f) and not n.startswith('_') and f.__module__ == __name__ and name in (None, n, f): print(f'kit.{n}{inspect.signature(f)}: {(f.__doc__ or "").strip()}')
 def tris(what):
     return sum(len(p.vertices) - 2 for o in _objs(what) if o.type == 'MESH' for p in o.data.polygons)
 def lods(collection, ratios=(0.5, 0.2)):

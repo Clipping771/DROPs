@@ -21,10 +21,11 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.box(name, (x,y,z), at) | kit.panel(name, outline2D, thick, at, axis) plate of any outline | kit.lathe(name, [(radius, height),...], at, axis, sides=48, closed=False) anything round; closed=True for tyres and rings
 - kit.loft(name, rings, at, subdiv=1, mirror='') flowing body; kit.ring(centre, width, height, axis='X', points=16, power=2.5) makes one cross-section (or give your own lists of points)
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
+- kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
 - kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.glass(name) | kit.paint(obj, material)
 - At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection). kit.size(what) gives (low, high, size).
-A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
+kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
 /** The craft notes for a server that drives a 3D program; '' for any other. */
 function notesFor(server, tools = []) {
