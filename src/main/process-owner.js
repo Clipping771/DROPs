@@ -75,22 +75,27 @@ async function listeners(port) {
 
 /**
  * Started by the agent: a child of one of its background processes, or born while one of its commands ran (a server
- * that a command left behind has lost its parent). DROPs itself and its own helpers are never the agent's.
+ * that a command left behind has lost its parent). DROPs itself and its own helpers are never the agent's, nor is
+ * what the user started meanwhile: above it stands a terminal or desktop that was there before the command.
  * @param {number} pid @param {Awaited<ReturnType<typeof processTable>>} all
  * @param {{ roots?: number[], spans?: number[][], self?: number }} own
  */
 function isOwn(pid, all, { roots = [], spans = [], self = process.pid }) {
   const p = all.get(pid);
   const seen = new Set();
+  let top = p;
   for (let at = p; at && !seen.has(at.pid); at = all.get(at.ppid)) {
     if (roots.includes(at.pid)) return true;
     if (at.pid === self) return false;
     seen.add(at.pid);
+    // On Linux and macOS the system's first process takes over what lost its parent.
+    if (at === p || !(at.pid <= 1 || /^(?:systemd|init|launchd)$/.test(at.name))) top = at;
     const parent = all.get(at.ppid);
     if (parent && parent.started > at.started + 1000) break; // the number was given out again: not its parent
   }
   const slack = IS_WIN ? 50 : 1000; // ps tells the age in whole seconds
-  return !!p && spans.some(([from, to]) => p.started >= from - slack && p.started <= to + slack);
+  const inSpan = (x) => spans.some(([from, to]) => x.started >= from - slack && x.started <= to + slack);
+  return !!p && !!top && inSpan(p) && inSpan(top);
 }
 
 const ASKED = /\b(?:kill|stop|end|close|quit|terminate|shut\s*down|free(?:\s+up)?|restart|bondho|band[ho]*)\b|বন্ধ/i;

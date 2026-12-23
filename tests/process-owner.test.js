@@ -72,3 +72,15 @@ test('the shell leaves a foreign server alone and ends its own', { timeout: 9000
     await died;
   } finally { child.kill('SIGKILL'); procs.stopAll(); }
 });
+
+test('a program the user starts while a command of the agent runs is the user\'s', () => {
+  const { isOwn } = require('../src/main/process-owner');
+  const p = (pid, ppid, name, started) => [pid, { pid, ppid, name, command: name, started }];
+  const all = new Map([p(4, 1, process.platform === 'win32' ? 'explorer.exe' : 'systemd', 1000), p(10, 4, 'terminal', 2000), p(11, 10, 'node', 50000),
+    p(20, 999, 'node', 50000), p(21, 20, 'node', 51000), p(30, 4, 'editor', 50000)]);
+  const own = { spans: [[49000, 60000]], self: 77 };
+  assert.equal(isOwn(11, all, own), false, 'started in the terminal of the user, which was open before');
+  assert.equal(isOwn(20, all, own), true, 'left behind by a command of the agent: its parent is gone');
+  assert.equal(isOwn(21, all, own), true, 'the child of such a program');
+  if (process.platform === 'win32') assert.equal(isOwn(30, all, own), false, 'opened from the desktop');
+});
