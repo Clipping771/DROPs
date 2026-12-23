@@ -1682,8 +1682,8 @@ class AgentSession {
     const rel = (abs) => path.relative(this.data.projectDir, abs).replace(/\\/g, '/');
     const runIt = async () => { const r = await shell.run(cmd, { cwd: this.data.projectDir, sandbox: this.procs.sandbox, hostSandbox: this.procs.hostSandbox, signal: ctx.signal, timeoutMs: 150000 }); return r.code === 0; };
     const now = new Map();
-    for (const [abs] of changed) now.set(abs, fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null);
-    const put = (abs, content) => { if (content === null) fs.rmSync(abs, { force: true }); else { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, content, 'utf8'); } };
+    for (const [abs] of changed) now.set(abs, fs.existsSync(abs) ? keepBytes(fs.readFileSync(abs)) : null);
+    const put = (abs, content) => { if (content === null) fs.rmSync(abs, { force: true }); else { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, bytesOf(content)); } };
     const culprits = [];
     let before = null, nowOk = null;
     try {

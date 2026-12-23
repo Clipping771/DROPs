@@ -532,7 +532,7 @@ function makeDiff(rel, a, b) {
 
 async function applyEdits(abs, rel, edits) {
   let orig;
-  try { orig = await fsp.readFile(abs, 'utf8'); } catch {
+  try { orig = await readText(abs); } catch {
     throw new Error(`File not found: ${rel}. Use write_file to create a new file.`);
   }
   const crlf = orig.includes('\r\n');
@@ -658,6 +658,22 @@ async function markWritten(ctx, abs) {
   try { ctx.readFiles.set(abs, (await fsp.stat(abs)).mtimeMs); } catch { /* ignore */ }
   try { require('./codegraph').invalidateGraph(ctx.root); } catch { /* ignore */ }
 }
+/** UTF-16, as Windows PowerShell's ">" and some Windows tools write it: 'le', 'be' or ''. */
+const wideKind = (b) => (b.length < 2 ? '' : b[0] === 0xff && b[1] === 0xfe ? 'le' : b[0] === 0xfe && b[1] === 0xff ? 'be' : '');
+async function readText(abs) {
+  const b = await fsp.readFile(abs);
+  return wideKind(b) ? `\uFEFF${media.decodeTextBuffer(b)}` : b.toString('utf8');
+}
+/** A text goes back in the encoding its file already has. */
+async function encodeLike(abs, text) {
+  const file = await fsp.open(abs, 'r').catch(() => null);
+  if (!file) return text;
+  let kind = '';
+  try { const { buffer, bytesRead } = await file.read(Buffer.alloc(2), 0, 2, 0); kind = wideKind(buffer.subarray(0, bytesRead)); } finally { await file.close(); }
+  if (!kind) return text;
+  const wide = Buffer.from(`\uFEFF${text.replace(/^\uFEFF/, '')}`, 'utf16le');
+  return kind === 'be' ? wide.swap16() : wide;
+}
 const MAX_FS_WRITE_BYTES = 10 * 1024 * 1024;
 async function atomicWrite(abs, content, root) {
   // Re-check right before writing: the link/symlink check in resolveInRoot ran when the tool was
@@ -668,6 +684,7 @@ async function atomicWrite(abs, content, root) {
   if (existing?.isSymbolicLink()) {
     throw new Error(`Refusing to overwrite symbolic link: ${abs}`);
   }
+  if (existing && typeof content === 'string') content = await encodeLike(abs, content);
   const rand = require('crypto').randomBytes(4).toString('hex');
   const tmp = `${abs}.drops-${process.pid}-${Date.now().toString(36)}-${rand}.tmp`;
   try {
@@ -688,6 +705,10 @@ async function atomicWrite(abs, content, root) {
         if (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES') break;
         await new Promise((r) => setTimeout(r, wait));
       }
+    }
+    // The raw error names a temporary file nobody knows.
+    if (['EPERM', 'EBUSY', 'EACCES'].includes(lastErr?.code)) {
+      throw Object.assign(new Error(`${path.basename(abs)} was not written (${lastErr.code}): another program holds it open, or it is read-only. Its content is unchanged. Trying again at once gives the same result: say so to the user, or go on with other work first.`), { code: lastErr.code });
     }
     throw lastErr;
   } catch (e) {
@@ -1059,7 +1080,7 @@ async function prepare(ctx, name, input) {
           };
           const realPathOf = async (f) => ((await fsp.lstat(f)).isSymbolicLink()
             ? fsp.realpath(resolveInRoot(root, f)) : path.join(await realDir(path.dirname(f)), path.basename(f)));
-          const readText = async (f) => {
+          const searchable = async (f) => {
             try {
                 const real = await realPathOf(f);
                 if (isCredentialFile(f) || isCredentialFile(real)) return null;
@@ -1067,8 +1088,7 @@ async function prepare(ctx, name, input) {
                 const s = await fsp.stat(real);
               if (s.size > 2 * 1024 * 1024) return null;
                 const buf = await fsp.readFile(real);
-              if (buf.subarray(0, 8000).includes(0)) return null;
-              return buf.toString('utf8');
+              return media.decodeTextBuffer(buf); // null for a binary file
             } catch { return null; }
           };
           const BATCH = 32;
@@ -1079,7 +1099,7 @@ async function prepare(ctx, name, input) {
             const f = files[fi];
             if (ctx.signal?.aborted) break;
             if (Date.now() > deadline) { timedOut = true; break; }
-            if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(readText)); }
+            if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(searchable)); }
             const text = batch[fi - batchAt];
             if (text == null || !re.test(text)) continue;
             hitFiles.push(relOf(root, f));
@@ -1130,7 +1150,7 @@ async function prepare(ctx, name, input) {
       const rel = relOf(root, abs);
       if (documents.isDocument(rel)) return prepareDocument(abs, rel, input.content, ctx);
       if (documents.NOT_WRITABLE.test(rel)) throw new Error(`${path.extname(rel)} files cannot be made here: text under that name does not open. Write a .docx, .xlsx, .pptx or .pdf instead.`);
-      const orig = await fsp.readFile(abs, 'utf8').catch(() => null);
+      const orig = await readText(abs).catch(() => null);
       const protectedContent = isCredentialFile(rel);
       if (orig !== null && !protectedContent) checkFresh(ctx, abs, rel, true);
       let content = input.content;
@@ -1141,7 +1161,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
-          const cur = await fsp.readFile(abs, 'utf8').catch(() => null);
+          const cur = await readText(abs).catch(() => null);
           if (cur !== orig) throw new Error(`${rel} changed on disk while waiting for approval — re-read and try again.`);
           await ctx.snapshot(abs);
           await fsp.mkdir(path.dirname(abs), { recursive: true });
@@ -1184,7 +1204,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'edit', summary: rel, preview, abs,
         run: async () => {
-          const now = await fsp.readFile(abs, 'utf8');
+          const now = await readText(abs);
           if (now !== orig) throw new Error(`${rel} changed on disk while waiting for approval. Re-read it and try again.`);
           await ctx.snapshot(abs);
           await atomicWrite(abs, content, ctx.root);
@@ -1210,11 +1230,11 @@ async function prepare(ctx, name, input) {
           prepared.push({ kind: 'add', abs, rel, orig: '', content, preview: makeDiff(rel, '', content) });
         } else if (op.kind === 'delete') {
           if (!fs.existsSync(abs)) throw new Error(`File not found: ${rel}`);
-          const orig = await fsp.readFile(abs, 'utf8');
+          const orig = await readText(abs);
           prepared.push({ kind: 'delete', abs, rel, orig, content: null, preview: makeDiff(rel, orig, '') });
         } else {
           if (!fs.existsSync(abs)) throw new Error(`File not found: ${rel}`);
-          const raw = await fsp.readFile(abs, 'utf8');
+          const raw = await readText(abs);
           const eol = raw.includes('\r\n') ? '\r\n' : '\n';
           const nextNorm = applyPatchHunks(raw.replace(/\r\n/g, '\n'), op.hunks, rel);
           const content = eol === '\r\n' ? nextNorm.replace(/\n/g, '\r\n') : nextNorm;
@@ -1241,7 +1261,7 @@ async function prepare(ctx, name, input) {
           for (const p of prepared) {
             const freshAbs = resolveInRoot(root, p.rel);
             if (p.kind !== 'add') {
-              const cur = await fsp.readFile(freshAbs, 'utf8').catch(() => null);
+              const cur = await readText(freshAbs).catch(() => null);
               if (cur !== p.orig) throw new Error(`${p.rel} changed on disk since patch was prepared. Re-read and retry.`);
             }
           }
