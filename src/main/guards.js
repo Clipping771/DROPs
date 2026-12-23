@@ -410,7 +410,7 @@ function formatActionableToolError(name, input, rawMsg) {
   if (/EACCES|EPERM|permission denied|access is denied/i.test(base)) {
     return `${base} (Next step: check file permissions or whether another process holds a lock.)`;
   }
-  if (/ETIMEDOUT|timed out|timeout/i.test(base)) {
+  if (/ETIMEDOUT|timed out|timeout/i.test(base) && !base.includes('[DROPs]')) {
     return `${base} (Next step: narrow the scope, increase timeout, or use start_process for long-running servers.)`;
   }
   if (name === 'edit_file' && /not found|no match|did not match/i.test(base)) {

@@ -24,6 +24,7 @@ def _drops_check():
         else: break
     parts = [p for p in parts if p['n'] not in out['ground']]
     out['names'] = [p['n'] for p in parts][:200]
+    out['unsaved'] = len(parts) > 3 and not bpy.data.filepath
     if parts:
         lo = [min(p['lo'][i] for p in parts) for i in range(3)]; hi = [max(p['hi'][i] for p in parts) for i in range(3)]
         out['size'] = [round(hi[i] - lo[i], 3) for i in range(3)]; out['lowest'] = round(lo[2], 4)

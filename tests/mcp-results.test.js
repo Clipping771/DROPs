@@ -358,3 +358,27 @@ test('through the whole path: a script repaired between runs is not stopped, the
     for (let n = 0; n < 4; n++) assert.equal((await t.call('search_assets'))._images, undefined, 'searching changes nothing in the scene');
   } finally { mcp.call = real; await t.end(); }
 });
+
+test('a loop over single pixels is not sent to Blender, the fast ways are', () => {
+  const { resetsProgram } = require('../src/main/craft-3d');
+  const slow = (code) => /^Not run: This code reads or writes picture pixels/.test(resetsProgram({ code: 'import bpy\nimg = bpy.data.images["a"]\n' + code }));
+  assert.ok(slow('px = img.pixels\nn = sum(1 for i in range(0, len(px), 4) if px[i] > 0.01)'));
+  assert.ok(slow('for i in range(10):\n    if i:\n        img.pixels[i * 4] = 1.0'));
+  assert.ok(slow('for y in range(h):\n    for x in range(w):\n        r = img.pixels[(y * w + x) * 4]'));
+  assert.ok(!slow('px = list(img.pixels)\nn = sum(1 for i in range(0, len(px), 4) if px[i] > 0.01)'));
+  assert.ok(!slow('px = img.pixels[:]\nfor i in range(9):\n    print(px[i])'));
+  assert.ok(!slow('px = img.pixels\nfor k in range(3):\n    pass\nc = 8\nprint(px[c], px[0], px[c:c+4])'));
+  assert.ok(!slow('a = np.empty(len(img.pixels), dtype=np.float32)\nimg.pixels.foreach_get(a)\nfor i in range(4):\n    print(a[i])'));
+});
+
+test('after a call that ran out of time the model hears that the program is busy, and to wait', async () => {
+  const { busy, measured } = require('../src/main/craft-3d');
+  const { formatActionableToolError } = require('../src/main/guards');
+  const m = 'MCP call failed: MCP error -32001: Request timed out';
+  assert.equal(busy('files', m), '', 'only for a program that is driven');
+  assert.equal(busy('blender', 'no such tool'), '');
+  const said = formatActionableToolError('mcp__blender__execute_blender_code', {}, m + busy('blender', m));
+  assert.match(said, /still working on that script/);
+  assert.doesNotMatch(said, /start_process/);
+  assert.match(measured({ parts: 5, size: [1, 1, 1], unsaved: true }), /nothing of this is saved/);
+});

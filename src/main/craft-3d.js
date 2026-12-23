@@ -98,6 +98,7 @@ function measured(m) {
   const say = [];
   for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
   if (m.buried?.length) say.push(`cannot be seen or flicker, because the outer faces lie in or just under the neighbour (raise them at least 2 mm above it; fine only for what is meant to be hidden, like a body under clothes): ${m.buried.slice(0, 14).map((b) => `${b.part} (${b.share}% covered, by ${b.by})`).join(', ')}${m.buried.length > 14 ? ` and ${m.buried.length - 14} more` : ''}`);
+  if (m.unsaved) say.push('nothing of this is saved in a file yet: save it now, and again after every stage, or a crash takes all of it');
   if (m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
   if (m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
@@ -139,6 +140,22 @@ function aim(tool, args, m, plain = false) {
   return out;
 }
 
+/** The line that goes through img.pixels one by one inside a loop, '' when there is none. A copy (list(img.pixels), img.pixels[:]) is fast and fine. */
+function slowPixels(text) {
+  if (!/\.pixels\b/.test(text) || !/\b(?:for|while)\b/.test(text)) return '';
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*#.*/, ''));
+  const names = lines.map((l) => /^\s*(\w+)\s*=\s*[^#=()]*\.pixels\s*(?:#.*)?$/.exec(l)?.[1]).filter(Boolean);
+  // One item picked by a variable; a slice or a fixed number is a single read.
+  const one = new RegExp(`(?:\\.pixels${names.map((n) => `|(?<![\\w.])${n}`).join('')})\\[(?=[^\\]:]*[A-Za-z_])[^\\]:]*\\]`);
+  const at = lines.findIndex((l) => one.test(l));
+  if (at < 0) return '';
+  // In a comprehension on the line itself, or indented under a loop.
+  const deep = (l) => /^\s*/.exec(l)[0].length;
+  if (/\bfor\b/.test(lines[at])) return lines[at];
+  for (let i = at - 1, d = deep(lines[at]); i >= 0 && d > 0; i--) if (lines[i].trim() && deep(lines[i]) < d) { d = deep(lines[i]); if (/^\s*(?:for|while)\b/.test(lines[i])) return lines[at]; }
+  return '';
+}
+
 const RESET = /\b(?:read_factory_settings|read_homefile|read_factory_userpref|quit_blender)\b/;
 
 /**
@@ -151,7 +168,7 @@ function resetsProgram(input, projectDir) {
   if (!/\bbpy\b|\.py\b/.test(code)) return '';
   const fs = require('node:fs'), path = require('node:path');
   // A line that is only a comment does nothing.
-  const find = (text) => text.split(/\r?\n/).find((l) => RESET.test(l.replace(/^\s*#.*/, '')));
+  const find = (text) => text.split(/\r?\n/).find((l) => RESET.test(l.replace(/^\s*#.*/, ''))) || slowPixels(text);
   let line = find(code), where = 'This code';
   for (const [, file] of line || !projectDir ? [] : code.matchAll(/["']([^"'\n]{1,300}\.py)["']/g)) {
     try {
@@ -161,11 +178,16 @@ function resetsProgram(input, projectDir) {
       if (line) { where = rel; break; }
     } catch { /* not there: the program says so itself */ }
   }
+  if (line && !RESET.test(line)) return `Not run: ${where} reads or writes picture pixels one at a time in a loop (${line.trim().slice(0, 100)}). Blender copies the whole picture for every single one: a 1024 px picture takes half an hour, and the program hangs until then. Take all at once: import numpy as np; a = np.empty(len(img.pixels), dtype=np.float32); img.pixels.foreach_get(a); a = a.reshape(-1, 4), then work on a, and write back with img.pixels.foreach_set(a.ravel()); img.update().`;
   return line ? `Not run: ${where} resets or ends the open Blender (${RESET.exec(line)[0]}). That would throw away what is open there and cut this connection for good. Take the line out and remove only what you made or the untouched start objects, by name (bpy.data.objects.remove), then run it again.` : '';
 }
+
+/** A call that ran out of time: the program works on, and everything sent now waits behind it. */
+const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.test(message)
+  ? ' [DROPs] The program is still working on that script and answers nothing until it is done: more calls only wait behind it. Wait 1 to 2 minutes, then make ONE small reading call. When it is back, save the file first. Then find out why the script was slow (a loop over single pixels, points or operators; do it with numpy or on the data in one go) and never send it again unchanged.' : '');
 
 /** The program behind the server is closed or crashed: the server still answers, but nothing can work. */
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
