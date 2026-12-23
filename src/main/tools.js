@@ -1905,6 +1905,12 @@ function applyPatchHunks(orig, hunks, rel) {
 
 /** A test run that printed its results and then never ended: small models ran it again and waited just as long. */
 function stillOpenNote(command, output) {
+  // The same with a small script of its own: it printed everything, and a socket in it kept it alive, run after run.
+  if (/\b(?:node|deno run|bun|tsx|python3?|py)\s+(?:-\S+\s+)*[\w./\\-]+\.(?:[cm]?[jt]s|py)\b/i.test(command) && !/--test\b|-m\s+pytest\b/.test(command)
+    && output.trim() && !/\blisten(?:ing|s)?\b|https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(output)) {
+    return '[DROPs] The script printed the output below but did not end by itself: most likely a socket, server or timer in it is still open. '
+      + 'Let it end after its last line (`process.exit()`, in Python `sys.exit()`), and give a wait that can fail its own short limit, before you run it again.\n';
+  }
   if (!/\b(?:test|tests|jest|vitest|mocha|pytest)\b/i.test(command) || !/^(?:not )?ok \d|^\s*[✔✖✓✗]|\b(?:passed|failed|PASS|FAIL)\b/m.test(output)) return '';
   return '[DROPs] The tests gave results, but the run did not end: something they opened is still running (a server, a timer, a connection). '
     + 'Close it when the test ends, for example `t.after(() => server.close())`. Running it again without that change waits just as long.\n';
