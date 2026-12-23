@@ -253,7 +253,7 @@ function transcriptText(messages, limit = 400_000) {
       else if (b.type === 'tool_use') parts.push(`ASSISTANT called ${b.name}(${redact(JSON.stringify(b.input).slice(0, 2400)).text})`);
       else if (b.type === 'tool_result') {
         const t = typeof b.content === 'string' ? b.content : (b.content || []).map((c) => c.text || '').join('\n');
-        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${redact(t.slice(0, 4000)).text}`);
+        parts.push(`TOOL RESULT${b.is_error ? ' (error)' : ''}: ${redact(t.length > 4000 ? `${t.slice(0, 2000)}\n…\n${t.slice(-2000)}` : t).text}`); // errors stand at the end
       } else if (b.type === 'image') parts.push(`${m.role.toUpperCase()}: [image]`);
     }
   }

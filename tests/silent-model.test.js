@@ -155,3 +155,12 @@ test('a long job goes on when the server never says how full the context is', as
     assert.equal(forgot, 0, 'the wish of the user stays in every request');
   } finally { providers.callModel = real; providers.complete = realComplete; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the end of a long output, where the error stands, reaches the summary of older steps', () => {
+  const { transcriptText } = require('../src/main/context');
+  const out = `> npm test\n${'ok a test that passed\n'.repeat(600)}not ok 601 - total is 12, expected 10`;
+  const t = transcriptText([{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: out }] }]);
+  assert.match(t, /> npm test/);
+  assert.match(t, /total is 12, expected 10/);
+  assert.ok(t.length < 4300, String(t.length));
+});
