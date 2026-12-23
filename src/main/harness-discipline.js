@@ -320,8 +320,8 @@ function savedPictures(dir, since) {
   scan(dir, true);
   return found.sort((a, b) => b.mtime - a.mtime).slice(0, 4).map((f) => {
     const s = screenStats(fs.readFileSync(f.abs));
-    const trouble = !s ? '' : s.flat >= 0.985 ? `${Math.round(s.flat * 100)}% of it is one flat colour: nothing of the work can be seen in it (is the camera pointed at it, near enough, and not inside or behind something?)`
-      : s.brightness < 12 ? `it is almost black (average brightness ${s.brightness} of 255): the scene is not lit`
+    const trouble = !s ? '' : s.brightness < 12 ? `it is almost black (average brightness ${s.brightness} of 255): the scene is not lit`
+      : s.flat >= 0.985 ? `${Math.round(s.flat * 100)}% of it is one flat colour: nothing of the work can be seen in it (is the camera pointed at it, near enough, and not inside or behind something?)`
         : s.brightness > 243 ? `it is burnt out (average brightness ${s.brightness} of 255): too much light or a white background swallows the shapes` : '';
     return { ...f, trouble };
   });
