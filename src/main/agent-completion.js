@@ -783,7 +783,7 @@ const SITUATIONS = [
   [/\b(?:two|both|several|multiple|many|duita|duto|koyekta)\s+(?:\w+\s+)?(?:windows?|tabs|process(?:es)?|instances|users|clients|workers|requests|threads)\b|\b(?:at once|at the same (?:time|moment)|concurren\w*|(?:in|run\w*) parallel|simultaneous\w*|race conditions?|eksathe|ek ?shathe)\b|একসাথে/i,
     '- really runs at the same time what the request says can happen at the same time: start 2 real processes (or send the requests together, not one after another), each making 30 changes, then count that all 60 are there;'],
   [/\b(?:crash\w*|power (?:cut|loss|failure)|battery|half[- ](?:written|finished)|(?:is|gets|was) killed|dies|interrupted)\b/i,
-    '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files, and look that nothing older is lost;'],
+    '- stops the work in the middle: make a write fail or leave half of it in the file, start again on the same files and look that nothing older is lost, then go on working there, start once more, and look that the old and the new work are both there;'],
   [/\b(?:more|less|fewer|longer|larger|bigger|older|higher|lower|greater) than \d|\b(?:at most|at least|up to|no more than|max(?:imum)?(?: of)?|limit(?: of)?|after|within|every)\s+\d/i,
     '- goes past each number the request names (one below, exactly on it, far beyond it), reached by each kind of action that counts towards it, not only the usual one;'],
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,

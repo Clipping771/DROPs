@@ -70,3 +70,23 @@ test('a chat that ended while a tool ran can go on: the call gets a result', asy
   assert.deepEqual([first[2].role, first[2].content[0].type, first[2].content[0].tool_use_id], ['user', 'tool_result', 'dead']);
   assert.ok(r.made);
 });
+
+test('a model that goes round in circles is stopped and the work goes on', async () => {
+  const { detectRepetitionLoop, callWithRetry } = providers;
+  const unit = 'Wait, maybe the file has to be written first. Let me think again. ';
+  assert.equal(detectRepetitionLoop(unit.repeat(6), 8), null, 'thinking may go over a thing a few times');
+  assert.ok(detectRepetitionLoop(unit.repeat(8), 8));
+  assert.equal(detectRepetitionLoop('-'.repeat(900), 8), null, 'a drawing');
+  let sentOut = 0;
+  const res = await callWithRetry({ model: 'm', maxRetryBudgetMs: 0, emit() {}, _callOne: async ({ emit, signal }) => {
+    for (let i = 0; i < 5000; i++) { signal.throwIfAborted(); emit('thinking-delta', { index: 0, text: unit }); sentOut = i; }
+    return { content: [{ type: 'text', text: 'late' }], usage: {} };
+  } });
+  assert.ok(sentOut < 40, `stopped after ${sentOut} pieces`);
+  assert.equal(res.looped, true);
+  const LOOPED = { ...text('Round and round.\n\n[DROPs stopped a model repetition loop.]'), looped: true };
+  const r = await run([LOOPED, WRITE]);
+  assert.ok(r.made);
+  assert.match(r.sent[1], /Your last reply repeated itself and was stopped/);
+  assert.equal((await run(Array.from({ length: 9 }, () => LOOPED), { ask: 'What is this?' })).sent.length, 3, 'given up after two more tries');
+});

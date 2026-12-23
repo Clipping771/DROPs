@@ -836,6 +836,15 @@ async function step(session, t) {
   if (again) return again;
   recordAssistant(session, t, message);
   if (message.stop_reason === 'pause_turn') return CONTINUE;
+  // Stopped while it repeated itself: that is not the end of the work.
+  if (message.looped && (t.run.loopRetries || 0) < 2) {
+    t.run.loopRetries = (t.run.loopRetries || 0) + 1;
+    t.opts = { ...t.opts, effort: t.run.loopRetries >= 2 ? 'low' : 'medium' };
+    session.emit('answer-superseded', {});
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] Your last reply repeated itself and was stopped. Do not start it again. If work is left, do the next single step now with a tool. If everything is done, give the final answer in a few sentences.' }] });
+    session.save();
+    return CONTINUE;
+  }
   if (!uses.length) return finalAnswerStep(session, t, message);
   return toolBatchStep(session, t, uses);
 }

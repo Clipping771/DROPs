@@ -645,18 +645,25 @@ function isTransientError(e) {
 }
 /**
  * Detects degenerate token repetition loops in streamed output (e.g. a 35–450 char block
- * repeated 4+ times consecutively at the tail). Returns { repeated: true, prefixLen } or null.
+ * repeated 4+ times consecutively at the tail; 8+ times in thinking, which may go over a thing more often). Returns { repeated: true, prefixLen } or null.
  */
-function detectRepetitionLoop(text) {
+function detectRepetitionLoop(text, times = 4) {
   const s = String(text || '');
   if (s.length < 160) return null;
-  const tail = s.slice(-2400);
-  const offset = s.length - tail.length;
-  const m = tail.match(/([\s\S]{35,450}?)\1{3,}$/);
-  if (!m) return null;
-  // Keep one copy of the repeated unit so the message stays readable, strip the rest.
-  const keepUpTo = offset + (m.index ?? 0) + m[1].length;
-  return { repeated: true, keepUpTo };
+  const from = Math.max(0, s.length - 2400), size = s.length - from;
+  // For each length of a unit: how far back does the text equal itself, shifted by that length? Almost always the first
+  // comparison ends it. This runs for every piece of a streamed answer; as a regular expression it took 10 ms each time.
+  for (let unit = 35; unit <= 450 && unit * times <= size; unit++) {
+    let same = 0;
+    while (s.length - 1 - same - unit >= from && s.charCodeAt(s.length - 1 - same) === s.charCodeAt(s.length - 1 - same - unit)) same++;
+    if (same < unit * (times - 1)) continue;
+    // A long line of dashes in a drawing is no loop of thoughts.
+    if (times > 4 && !/\p{L}/u.test(s.slice(-unit))) return null;
+    // Keep one copy of the repeated unit so the message stays readable, strip the rest.
+    const copies = Math.floor(same / unit) + 1;
+    return { repeated: true, keepUpTo: s.length - (copies - 1) * unit };
+  }
+  return null;
 }
 
 async function callWithRetry(opts) {
@@ -671,6 +678,7 @@ async function callWithRetry(opts) {
     let streamed = false;
     let streamText = '';
     let loopHit = null;
+    let thought = '', thoughtSeen = 0;
     const attemptStart = Date.now();
     const loopAc = new AbortController();
     const onParentAbort = () => loopAc.abort();
@@ -693,6 +701,20 @@ async function callWithRetry(opts) {
           return;
         }
       }
+      if (type === 'thinking-delta' && p?.text) {
+        // Nobody sees where a model that thinks in circles stops: without this it goes on up to the output limit.
+        thought = (thought + p.text).slice(-2400);
+        thoughtSeen += p.text.length;
+        if (thoughtSeen >= 400) {
+          thoughtSeen = 0;
+          if (detectRepetitionLoop(thought, 8)) {
+            loopHit = { repeated: true, keepUpTo: streamText.length };
+            opts.emit?.('notice', { internal: true, message: `Stopped runaway repetition in the thinking of ${opts.model}.` });
+            loopAc.abort();
+            return;
+          }
+        }
+      }
       opts.emit?.(type, p);
     };
     try {
@@ -710,7 +732,8 @@ async function callWithRetry(opts) {
       if (loopHit && !opts.signal?.aborted) {
         const clean = streamText.slice(0, loopHit.keepUpTo).trimEnd();
         return {
-          content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]` }],
+          content: [{ type: 'text', text: `${clean}\n\n[DROPs stopped a model repetition loop.]`.trim() }],
+          looped: true,
           model: opts.model,
           stop_reason: 'end_turn',
           usage: {},
