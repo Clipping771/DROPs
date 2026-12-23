@@ -268,3 +268,12 @@ test('a scene that looks the same is not shown again and is looked at less often
   const notes = craft.notesFor('blender', [{ name: 'search_assets' }, { name: 'import_asset' }, { name: 'generate_3d' }, { name: 'look' }]);
   assert.match(notes, /own tools: mcp__blender__search_assets, mcp__blender__import_asset\. Use/);
 });
+
+test('a material that arrives with a height map brings the word about displacement, once; a search does not', () => {
+  const { heightNote } = require('../src/main/craft-3d'), run = {};
+  const got = "Texture planks imported as material. Created material 'planks' with maps: Diffuse, Rough, Displacement, nor_gl.";
+  assert.equal(heightNote(run, 'import_asset', "Created material 'planks' with maps: Diffuse, Rough"), '');
+  assert.equal(heightNote(run, 'execute_blender_code', got), '', 'only for a call that brings something in');
+  assert.match(heightNote(run, 'import_asset', got), /displacement_method = 'BUMP'/);
+  assert.equal(heightNote(run, 'import_asset', got), '');
+});

@@ -11,9 +11,9 @@ const NOTES = `Good 3D work, in this order:
 5. Parts lying on others need thickness and stand at least 2 mm proud; faces in the same plane flicker, sunk parts vanish. A strip on a curve uses the same curve with a larger radius.
 6. A face may only name points that exist (0 to count - 1, never -1): a wrong number closes the whole program at the next step. After making a mesh from lists of points and faces call its check at once (Blender: mesh.validate()) before any modifier or operator. Then merge doubles, recalculate normals outside, no loose points. Parent with the inverse matrix kept, so nothing jumps.
 7. Small repeated parts (rivets, spokes, bolts) go into one object per group: a short scene list stays readable.
-8. Materials: every kind of matter its own, clearly different in brightness, colour and roughness (metal: metallic 1). Unwrap each part, and give the texture the same real-world scale on all parts, grain along the length: a stretched texture ruins the best shape. Roughness and normal maps are non-colour data. A texture painted in code must be packed, or saved as a PNG and loaded from there, right after its pixels are written: otherwise it can turn black later.
+8. Materials: every kind of matter its own, clearly different in brightness, colour and roughness (metal: metallic 1). Unwrap each part, and give the texture the same real-world scale on all parts, grain along the length: a stretched texture ruins the best shape. Roughness and normal maps are non-colour data. A texture painted in code must be packed, or saved as a PNG and loaded from there, right after its pixels are written: otherwise it can turn black later. A height map only as bump: real displacement on a game model tears edges and swallows thin parts.
 9. Work in the running program through its tools, not in a second hidden copy started from the shell: only there you and the user see the scene. A long build goes in as several calls, so that one mistake does not cost everything.
-10. Picture: compute the camera distance from the bounding box so that the whole object fills 60 to 80 percent; a three-quarter view a little above; a strong key light, a weak fill, a light from behind, a plain ground. Neither burnt out nor dark.
+10. Picture: compute the camera distance from the bounding box so that the whole object fills 60 to 80 percent; a three-quarter view a little above; a strong key light, a weak fill, a light from behind, a plain ground. Neither burnt out nor dark. Make the ground last and at most 5 times as wide as the object: a huge one turns the object into a speck in every picture. Use the fast renderer while building.
 11. Something small that fails twice (a texture, a file setting): take another way instead of a third test. What the user sees comes first.
 12. Lighter versions, export and cleaning only when the full model looks right.`;
 
@@ -50,6 +50,17 @@ function sameAsLast(run, server, image) {
   return same;
 }
 
+/**
+ * A ready material with a height map often arrives with real displacement switched on (up to centimetres). On a model with
+ * few points that pushes whole faces out: straps, locks and rings disappear inside the wood and edges look torn, and the
+ * numbers of the objects show nothing of it. Said with the call that brought such a material.
+ */
+function heightNote(run, tool, text) {
+  if (!run || run.heightTold || !/import|download|texture|material|asset/i.test(tool) || !/\b(?:displacement|height)\b/i.test(text) || !/\bmaterial\b/i.test(text)) return '';
+  run.heightTold = true;
+  return `\n\n[DROPs] This material brings a height map, and real displacement is often switched on with it. On a game model it pushes whole faces out: thin parts vanish inside the neighbour and edges look torn. Switch it to bump only for every such material now, before you go on (Blender: for m in bpy.data.materials: m.displacement_method = 'BUMP'), again after each further import.`;
+}
+
 /** A slow picture (a heavy scene) and one that shows nothing new are taken less often. */
 function took(run, server, ms) {
   const at = run.mcpBlind?.get(server);
@@ -80,4 +91,4 @@ function hiddenCopy(run, uses, servers) {
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, SHOWN, NOTES };
+module.exports = { notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, SHOWN, NOTES };
