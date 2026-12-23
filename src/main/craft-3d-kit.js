@@ -1,0 +1,302 @@
+// Building tools that DROPs puts into the open Blender as the module drops_kit: every step small models get wrong by hand
+// (origins, applied scale, parents, UVs, lighter versions, camera distance) is done here once and right. It changes nothing by itself.
+module.exports = String.raw`import bpy, bmesh, math, os
+import numpy as np
+from mathutils import Vector, Matrix, Euler
+
+def _v(p): return Vector([float(c) for c in p])
+def _coll(name):
+    if hasattr(name, 'all_objects'): return name
+    c = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    if c.name not in bpy.context.scene.collection.children and not any(c.name in k.children for k in bpy.data.collections): bpy.context.scene.collection.children.link(c)
+    return c
+def _objs(what):
+    if isinstance(what, str): what = bpy.data.collections.get(what) or bpy.data.objects.get(what)
+    if what is None: raise ValueError('no collection or object of this name')
+    if hasattr(what, 'all_objects'): return [o for o in what.all_objects]
+    return [what] if hasattr(what, 'matrix_world') else [bpy.data.objects[o] if isinstance(o, str) else o for o in what]
+def _world(o):
+    # Worked out from the parents, so it is right for hidden and just moved objects too.
+    m = o.matrix_basis.copy()
+    return _world(o.parent) @ o.matrix_parent_inverse @ m if o.parent else m
+
+def wipe(*names):
+    """Remove these collections or objects (by name) and everything in them. Other things stay."""
+    n = 0
+    for name in names:
+        c = bpy.data.collections.get(name); one = bpy.data.objects.get(name)
+        for o in (list(c.all_objects) if c else []) + ([one] if one else []):
+            d = o.data; bpy.data.objects.remove(o); n += 1
+            if isinstance(d, bpy.types.Mesh) and not d.users: bpy.data.meshes.remove(d)
+        if c: bpy.data.collections.remove(c)
+    return n
+
+def size(what):
+    """True world bounds from the points of the finished meshes: (low, high, size)."""
+    dg = bpy.context.evaluated_depsgraph_get(); lo = np.full(3, 1e9); hi = -lo
+    for o in _objs(what):
+        if o.type != 'MESH': continue
+        m = o.evaluated_get(dg).data if o.modifiers else o.data; n = len(m.vertices)
+        if not n: continue
+        a = np.empty(n * 3, dtype=np.float32); m.vertices.foreach_get('co', a); w = np.array(_world(o)); a = a.reshape(-1, 3) @ w[:3, :3].T + w[:3, 3]
+        lo = np.minimum(lo, a.min(0)); hi = np.maximum(hi, a.max(0))
+    if lo[0] > hi[0]: raise ValueError('nothing with a shape in it')
+    r = lambda x: tuple(round(float(c), 4) for c in x)
+    return r(lo), r(hi), r(hi - lo)
+
+def unwrap(o, scale=1.0):
+    """UVs in metres from the side each face looks to: same grain size everywhere, never squeezed. The long axis of the object runs along U."""
+    m = o.data; uv = (m.uv_layers.active or m.uv_layers.new(name='UVMap')).data
+    n = len(m.vertices); a = np.empty(n * 3, dtype=np.float32); m.vertices.foreach_get('co', a); a = a.reshape(-1, 3)
+    long = int(np.argmax(a.max(0) - a.min(0))) if n else 0; out = np.empty(len(m.loops) * 2, dtype=np.float32)
+    for f in m.polygons:
+        k = max(range(3), key=lambda i: abs(f.normal[i])); u, v = [i for i in range(3) if i != k]
+        if v == long: u, v = v, u
+        for l, i in zip(f.loop_indices, f.vertices): out[2 * l] = a[i][u] / scale; out[2 * l + 1] = a[i][v] / scale
+    uv.foreach_set('uv', out); m.update(); return o
+
+def mesh(name, points, faces, at=(0, 0, 0), into='Model', material=None, bevel=0, smooth=30, rot=(0, 0, 0), subdiv=0, solid=0, mirror=''):
+    """The base of all: points are LOCAL (around the object's own origin), at is where the origin goes, rot in degrees. Everything is applied."""
+    old = bpy.data.objects.get(name)
+    if old: d = old.data; bpy.data.objects.remove(old); (bpy.data.meshes.remove(d) if isinstance(d, bpy.types.Mesh) and not d.users else None)
+    bad = [f for f in faces if any(i < 0 or i >= len(points) for i in f)]
+    if bad: raise ValueError(f'{name}: face {list(bad[0])[:8]} names a point that does not exist (0 to {len(points) - 1})')
+    m = bpy.data.meshes.new(name); m.from_pydata([_v(p) for p in points], [], [list(f) for f in faces]); m.validate(); o = bpy.data.objects.new(name, m); _coll(into).objects.link(o)
+    b = bmesh.new(); b.from_mesh(m)
+    if mirror:
+        k = 'XYZ'.index(mirror.upper()); n = Vector([float(i == k) for i in range(3)])
+        side = sum(v.co[k] for v in b.verts) >= 0
+        bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], dist=1e-5, plane_co=(0, 0, 0), plane_no=n, clear_inner=side, clear_outer=not side)
+        bmesh.ops.mirror(b, geom=b.verts[:] + b.edges[:] + b.faces[:], matrix=Matrix.Identity(4), merge_dist=1e-4, axis=mirror.upper())
+    bmesh.ops.remove_doubles(b, verts=b.verts[:], dist=1e-5); bmesh.ops.dissolve_degenerate(b, edges=b.edges[:], dist=1e-6)
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); b.to_mesh(m); b.free()
+    for kind, on in (('SUBSURF', subdiv), ('SOLIDIFY', solid), ('BEVEL', bevel)):
+        if not on: continue
+        q = o.modifiers.new(kind.title(), kind)
+        if kind == 'SUBSURF': q.levels = q.render_levels = int(on)
+        elif kind == 'SOLIDIFY': q.thickness = on; q.offset = 0
+        else: q.width = on; q.segments = 2; q.limit_method = 'ANGLE'; q.angle_limit = math.radians(35); q.use_clamp_overlap = True
+    if o.modifiers: bake(o)
+    m = o.data; r = Euler([math.radians(x) for x in rot]).to_matrix().to_4x4()
+    if any(rot): m.transform(r)
+    o.location = _v(at); shade(o, smooth); unwrap(o)
+    if material: paint(o, material)
+    return o
+
+def bake(o):
+    """Apply all modifiers without operators or selection."""
+    dg = bpy.context.evaluated_depsgraph_get(); dg.update(); new = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); old = o.data; name = old.name
+    o.modifiers.clear(); o.data = new
+    if not old.users: bpy.data.meshes.remove(old)
+    new.name = name; return o
+
+def shade(o, angle=30):
+    m = o.data; m.polygons.foreach_set('use_smooth', [bool(angle)] * len(m.polygons))
+    if angle: m.set_sharp_from_angle(angle=math.radians(angle))
+    m.update(); return o
+
+def paint(o, material):
+    material = bpy.data.materials[material] if isinstance(material, str) else material
+    for x in _objs(o) if not hasattr(o, 'data') else [o]: x.data.materials.clear(); x.data.materials.append(material)
+    return o
+
+def box(name, dims, at=(0, 0, 0), bevel=0.004, **k):
+    """A block of dims (x, y, z) in metres, its middle at 'at'."""
+    x, y, z = [d / 2 for d in dims]; p = [(a, b, c) for c in (-z, z) for a, b in ((-x, -y), (x, -y), (x, y), (-x, y))]
+    return mesh(name, p, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], at, bevel=min(bevel, min(dims) * 0.3), **k)
+
+_AX = {'Z': lambda a, b, c: (a, b, c), 'Y': lambda a, b, c: (b, c, a), 'X': lambda a, b, c: (c, a, b)}
+def lathe(name, profile, at=(0, 0, 0), axis='Z', sides=48, closed=False, **k):
+    """Anything round: profile = [(radius, along the axis), ...] turned around the axis. closed=True joins last to first (a tyre, a ring)."""
+    f = _AX[axis.upper()]; p, rows = [], []
+    for r, h in profile:
+        if r < 1e-6: rows.append([len(p)]); p.append(f(0, 0, h)); continue
+        rows.append(list(range(len(p), len(p) + sides))); p += [f(r * math.cos(2 * math.pi * i / sides), r * math.sin(2 * math.pi * i / sides), h) for i in range(sides)]
+    q = []
+    for a, b in zip(rows, rows[1:] + ([rows[0]] if closed else [])):
+        for i in range(sides):
+            j = (i + 1) % sides; t = [a[i % len(a)], a[j % len(a)], b[j % len(b)], b[i % len(b)]]; t = list(dict.fromkeys(t))
+            if len(t) > 2: q.append(t)
+    if not closed:
+        for r in (rows[0], rows[-1]):
+            if len(r) > 1: q.append(r)
+    return mesh(name, p, q, at, **k)
+
+def loft(name, rings, at=(0, 0, 0), subdiv=1, caps=True, **k):
+    """One flowing skin through rings of 3D points. Every ring has the same number of points, starting at the same place and going the same way round."""
+    n = len(rings[0])
+    if any(len(r) != n for r in rings): raise ValueError(f'{name}: rings have {sorted(set(len(r) for r in rings))} points, they must all have the same number')
+    p = [c for r in rings for c in r]; q = [(a * n + i, a * n + (i + 1) % n, a * n + n + (i + 1) % n, a * n + n + i) for a in range(len(rings) - 1) for i in range(n)]
+    if caps: q += [tuple(range(n)), tuple((len(rings) - 1) * n + i for i in range(n))]
+    return mesh(name, p, q, at, subdiv=subdiv, **k)
+
+def ring(centre, width, height, axis='X', points=16, power=2.5):
+    """A cross-section for loft: width x height around the centre, across the axis. power 2 = ellipse, 4 = rounded box."""
+    c = _v(centre); out = []
+    for i in range(points):
+        t = 2 * math.pi * i / points; a, b = math.cos(t), math.sin(t)
+        a = math.copysign(abs(a) ** (2 / power), a) * width / 2; b = math.copysign(abs(b) ** (2 / power), b) * height / 2
+        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[axis.upper()])))
+    return out
+
+def _frames(pts, up):
+    out, last = [], None
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized(); s = t.cross(last[1] if last else up)
+        if s.length < 1e-4: s = t.cross(Vector((1, 0, 0)) if abs(t.x) < 0.9 else Vector((0, 1, 0)))
+        s.normalize(); last = (s, s.cross(t).normalized()); out.append(last)
+    return out
+def tube(name, points, radius, sides=16, **k):
+    """A pipe, cable, handle or stalk along points; radius is one number or one per point."""
+    pts = [_v(p) for p in points]; rr = radius if hasattr(radius, '__len__') else [radius] * len(pts)
+    return loft(name, [[tuple(p + (s * math.cos(2 * math.pi * i / sides) + u * math.sin(2 * math.pi * i / sides)) * r) for i in range(sides)] for p, r, (s, u) in zip(pts, rr, _frames(pts, Vector((0, 0, 1))))], subdiv=0, **k)
+def strip(name, points, across, width, thick, out=(0, 0, 1), bevel=0.001, **k):
+    """A flat band (strap, trim, belt) lying along points ON a surface: across = direction of its width, out = side it stands out to. It grows outwards by thick."""
+    pts = [_v(p) for p in points]; w = _v(across).normalized() * width / 2; rings = []; o = _v(out)
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized(); n = t.cross(w).normalized()
+        if n.dot(o) < 0: n = -n
+        o = n; rings.append([tuple(p - w - n * 0.001), tuple(p + w - n * 0.001), tuple(p + w + n * thick), tuple(p - w + n * thick)])
+    return loft(name, rings, subdiv=0, bevel=bevel, **k)
+def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, **k):
+    """A plate of any outline [(a, b), ...]. axis = the thin direction; the outline lies in the other two, in the order Z: (x, y), Y: (x, z), X: (y, z)."""
+    f = {'Z': lambda a, b, h: (a, b, h), 'Y': lambda a, b, h: (a, h, b), 'X': lambda a, b, h: (h, a, b)}[axis.upper()]; n = len(outline)
+    p = [f(a, b, h) for h in (-thick / 2, thick / 2) for a, b in outline]
+    return mesh(name, p, [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], at, bevel=min(bevel, thick * 0.3), **k)
+
+def around(o, count, axis='Y', centre=(0, 0, 0)):
+    """Repeat an object count times around a world axis line through centre, as ONE object (spokes, bolts, petals)."""
+    w = _world(o); c = Matrix.Translation(_v(centre)); return _many(o, [c @ Matrix.Rotation(2 * math.pi * i / count, 4, axis.upper()) @ c.inverted() @ w for i in range(count)])
+def copies(o, places):
+    """Repeat an object at these world places as ONE object (rivets, bolts, studs)."""
+    w = _world(o); return _many(o, [Matrix.Translation(_v(p)) @ w.to_3x3().to_4x4() for p in places])
+def _many(o, mats):
+    inv = _world(o).inverted(); b = bmesh.new()
+    for m in mats:
+        t = o.data.copy(); t.transform(inv @ m); b.from_mesh(t); bpy.data.meshes.remove(t)
+    b.to_mesh(o.data); b.free(); o.data.update(); return o
+def twin(o, name, axis='Y'):
+    """A mirrored copy on the other side of the middle (left and right door, mirror, lamp)."""
+    old = bpy.data.objects.get(name)
+    if old: bpy.data.objects.remove(old)
+    k = 'XYZ'.index(axis.upper()); s = Matrix.Diagonal([-1 if i == k else 1 for i in range(3)] + [1]); n = o.copy(); n.data = o.data.copy(); n.name = n.data.name = name; w = _world(o)
+    at = w.translation.copy(); at[k] *= -1; n.parent = None; n.matrix_parent_inverse.identity(); n.data.transform(Matrix.Translation(-at) @ s @ w); n.data.flip_normals(); n.matrix_basis = Matrix.Translation(at)
+    for c in o.users_collection: c.objects.link(n)
+    return n
+def hang(child, parent):
+    """Parent without a jump: the child stays where it is and follows the parent from now on."""
+    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w
+    return child
+def move(what, by):
+    """Move by this much, once. Children go with their parent."""
+    obs = _objs(what)
+    for o in obs:
+        if o.parent in obs: continue
+        w = _world(o); w.translation += _v(by); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
+    bpy.context.view_layer.update()
+def fit(what, dims=None, ground=True, centre=True):
+    """Scale the whole model to dims (x, y, z; None = keep), stand it on z = 0 and centre it. Scale stays applied."""
+    obs = _objs(what); lo, hi, s = size(obs); k = [d / c if d and c else 1 for d, c in zip(dims or (None,) * 3, s)]
+    b = [-(l + h) / 2 * f if centre else 0 for l, h, f in zip(lo, hi, k)]; b[2] = -lo[2] * k[2] if ground else 0
+    S = Matrix.Translation(b) @ Matrix.Diagonal(k + [1]); w = {o: _world(o) for o in obs}
+    for o in sorted(obs, key=lambda o: len(_up(o))):
+        t = Matrix.Translation(S @ w[o].translation); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ t if o.parent else t
+        if o.type == 'MESH':
+            if o.data.users > 1: o.data = o.data.copy()
+            o.data.transform(t.inverted() @ S @ w[o]); o.data.update()
+    bpy.context.view_layer.update(); return size(obs)
+def _up(o): return [o] + _up(o.parent) if o.parent else []
+
+def surface(name, colour, metallic=0.0, roughness=0.5, wear=0.08, bumps=0.15, grain='even', px=1024, metres=1.0):
+    """A material with three real packed pictures (colour, roughness, normal) that tile: wear = how much colour and roughness vary, bumps = depth, grain 'even', 'brushed' or 'fine'."""
+    rng = np.random.default_rng(sum(map(ord, name)))
+    def noise(fx, fy):
+        f = np.fft.fft2(rng.standard_normal((px, px))); y, x = np.meshgrid(np.fft.fftfreq(px) * px, np.fft.fftfreq(px) * px, indexing='ij'); a = np.fft.ifft2(f * np.exp(-(x / fx) ** 2 - (y / fy) ** 2)).real; return a / (abs(a).max() + 1e-9)
+    big = noise(5, 5); small = {'brushed': lambda: noise(4, 260), 'fine': lambda: noise(300, 300)}.get(grain, lambda: noise(60, 60))(); mix = 0.6 * big + 0.4 * small
+    h = small * bumps; gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 4; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 4; z = 1 / np.sqrt(gx * gx + gy * gy + 1)
+    rgb = np.array([c / 12.92 if c < 0 else (1.055 * c ** (1 / 2.4) - 0.055 if c > 0.0031308 else c * 12.92) for c in colour[:3]])
+    pics = {'colour': np.clip(rgb * (1 + wear * mix[..., None]), 0, 1), 'roughness': np.clip(roughness + wear * mix, 0.02, 1)[..., None].repeat(3, 2), 'normal': np.stack([-gx * z, -gy * z, z], 2) * 0.5 + 0.5}
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
+    out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0]); s.inputs['Metallic'].default_value = metallic
+    uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0])
+    for key, a in pics.items():
+        n = f'{name}_{key}'; old = bpy.data.images.get(n)
+        if old: bpy.data.images.remove(old)
+        i = bpy.data.images.new(n, px, px); i.colorspace_settings.name = 'sRGB' if key == 'colour' else 'Non-Color'; full = np.ones((px, px, 4), dtype=np.float32); full[..., :3] = a; i.pixels.foreach_set(full.ravel()); i.update(); i.pack()
+        x = t.nodes.new('ShaderNodeTexImage'); x.image = i; t.links.new(mp.outputs[0], x.inputs[0])
+        if key == 'normal': nm = t.nodes.new('ShaderNodeNormalMap'); t.links.new(x.outputs[0], nm.inputs['Color']); t.links.new(nm.outputs[0], s.inputs['Normal'])
+        else: t.links.new(x.outputs[0], s.inputs['Base Color' if key == 'colour' else 'Roughness'])
+    m.diffuse_color = (*colour[:3], 1); return m
+def glass(name, colour=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.03):
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; s = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    s.inputs['Base Color'].default_value = (*colour[:3], 1); s.inputs['Alpha'].default_value = alpha; s.inputs['Roughness'].default_value = roughness
+    if hasattr(m, 'surface_render_method'): m.surface_render_method = 'BLENDED'
+    m.diffuse_color = (*colour[:3], alpha); return m
+
+def tris(what):
+    return sum(len(p.vertices) - 2 for o in _objs(what) if o.type == 'MESH' for p in o.data.polygons)
+def lods(collection, ratios=(0.5, 0.2)):
+    """Lighter versions <collection>_LOD1, _LOD2 ... from the finished model: same size, same places, hidden from the picture. Run again after every later change."""
+    src = _objs(collection); name = collection if isinstance(collection, str) else collection.name; report = {}
+    for n, ratio in enumerate(ratios, 1):
+        cn = f'{name}_LOD{n}'; wipe(cn); c = _coll(cn); new = {}
+        for o in src:
+            k = o.copy(); k.name = f'{o.name}_LOD{n}'; c.objects.link(k); new[o] = k
+            if o.type != 'MESH': continue
+            k.data = o.data.copy(); k.data.name = k.name
+        for o, k in new.items():
+            if o.parent in new: k.parent = new[o.parent]; k.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+        want = tris(src) * ratio; full = {k: k.data for o, k in new.items() if o.type == 'MESH'}; r = ratio
+        for _ in range(4):
+            for k, d in full.items():
+                if k.data != d: x = k.data; k.data = d; bpy.data.meshes.remove(x)
+                if tris([k]) < 24: continue
+                lo = [min(v.co[i] for v in d.vertices) for i in range(3)]; hi = [max(v.co[i] for v in d.vertices) for i in range(3)]
+                q = k.modifiers.new('Lighter', 'DECIMATE'); q.ratio = max(0.02, min(1, r)); dg = bpy.context.evaluated_depsgraph_get(); dg.update(); m = bpy.data.meshes.new_from_object(k.evaluated_get(dg)); k.modifiers.clear(); k.data = m
+                for v in m.vertices: v.co = [min(max(v.co[i], lo[i]), hi[i]) for i in range(3)]
+            got = tris(c)
+            if abs(got - want) < want * 0.06: break
+            r *= want / max(got, 1)
+        for k, d in full.items():
+            if k.data != d and not d.users: d_name = d.name; bpy.data.meshes.remove(d); k.data.name = d_name
+        for k in new.values(): k.hide_render = True; k.hide_set(True)
+        report[cn] = (tris(c), size(c)[2])
+    return report
+
+def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
+    """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
+    wipe('Studio'); c = _coll('Studio'); lo, hi, s = size(what); mid = (_v(lo) + _v(hi)) / 2; r = _v(s).length / 2; sc = bpy.context.scene
+    cam = bpy.data.objects.new('Studio_Camera', bpy.data.cameras.new('Studio_Camera')); c.objects.link(cam); cam.data.lens = 60; d = _v(view).normalized(); q = (-d).to_track_quat('-Z', 'Y'); cam.rotation_euler = q.to_euler(); sc.camera = cam
+    sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ax = q @ Vector((1, 0, 0)); ay = q @ Vector((0, 1, 0)); tx = 18 / cam.data.lens * fill; ty = tx * res[1] / res[0]; tx, ty = (tx, ty) if res[0] >= res[1] else (tx * res[0] / res[1], tx)
+    pts = [Vector((x, y, z)) - mid for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]; dist = max(max(abs(p.dot(ax)) / tx, abs(p.dot(ay)) / ty) + p.dot(d) for p in pts); cam.location = mid + d * dist; cam.data.clip_end = dist * 20; cam.data.clip_start = dist / 500
+    for n, side, up, power, wide in (('Key', -0.9, 1.3, 55, 1.2), ('Fill', 1.4, 0.5, 14, 2.5), ('Back', 0.3, 1.5, 45, 1.0)):
+        l = bpy.data.lights.new('Studio_' + n, 'AREA'); l.energy = power * r * r * 5; l.size = wide * r * 1.5; o = bpy.data.objects.new('Studio_' + n, l); c.objects.link(o); flat = Vector((d.x, d.y, 0)).normalized() if abs(d.x) + abs(d.y) > 1e-3 else Vector((0, -1, 0)); o.location = mid + ((flat if n != 'Back' else -flat) + ax * side + Vector((0, 0, up))) * r * 2.2; o.rotation_euler = (mid - o.location).to_track_quat('-Z', 'Y').to_euler()
+    g = lathe('Studio_Ground', [(0, 0), (r * 5, 0), (r * 5, -r * 0.01), (0, -r * 0.01)], (mid.x, mid.y, lo[2]), into='Studio', sides=96); gm = bpy.data.materials.get('Studio_Ground') or bpy.data.materials.new('Studio_Ground'); gm.use_nodes = True; b = next(n for n in gm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); b.inputs['Base Color'].default_value = (*ground, 1); b.inputs['Roughness'].default_value = 0.8; paint(g, gm)
+    w = sc.world or bpy.data.worlds.new('Studio'); sc.world = w; w.use_nodes = True; bg = next((n for n in w.node_tree.nodes if n.type == 'BACKGROUND'), None)
+    if bg: bg.inputs[0].default_value = (0.55, 0.62, 0.7, 1); bg.inputs[1].default_value = 0.45
+    inside = set(_objs(what)); keep = {o: o.hide_render for o in bpy.data.objects}
+    for o in bpy.data.objects:
+        if o.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'LIGHT'} and o not in inside and o.name not in c.objects: o.hide_render = True
+    ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
+    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = os.path.abspath(path); bpy.context.view_layer.update()
+    try: bpy.ops.render.render(write_still=True)
+    finally:
+        for o, h in keep.items(): o.hide_render = h
+    return sc.render.filepath
+
+def save(blend=None, glb=None, collection=None):
+    """Pack the pictures and save the .blend; write only this collection (no lights, camera, ground, LODs) to the .glb."""
+    out = {}
+    if glb:
+        vl = bpy.context.view_layer; obs = _objs(collection); was = [o for o in vl.objects if o.select_get()]
+        for o in vl.objects: o.select_set(o in obs)
+        try: bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format='GLB', use_selection=True, export_apply=True)
+        finally:
+            for o in vl.objects: o.select_set(o in was)
+        out['glb'] = os.path.getsize(glb)
+    if blend:
+        for i in bpy.data.images:
+            if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend)); out['blend'] = os.path.getsize(blend)
+    return out
+`;

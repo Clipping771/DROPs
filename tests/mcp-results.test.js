@@ -382,3 +382,23 @@ test('after a call that ran out of time the model hears that the program is busy
   assert.doesNotMatch(said, /start_process/);
   assert.match(measured({ parts: 5, size: [1, 1, 1], unsaved: true }), /nothing of this is saved/);
 });
+
+test('the building tools are in the program before the first code, once, and come back after a restart; small faults wait for the end', async () => {
+  const craft = require('../src/main/craft-3d');
+  const sent = [], tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
+  const mcp = { servers: new Map([['blender', { tools: [tool] }], ['notes', { tools: [{ name: 'execute_code', inputSchema: tool.inputSchema }] }]]), call: async (name, input) => { sent.push(input.code); return { text: 'DROPS_KIT ready' }; } };
+  const run = {}, name = 'mcp__blender__execute_blender_code';
+  assert.equal(await craft.giveKit(run, mcp, 'blender', name), true);
+  assert.equal(await craft.giveKit(run, mcp, 'blender', name), false);
+  assert.equal(await craft.giveKit(run, mcp, 'notes', 'mcp__notes__execute_code'), false, 'only for Blender');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /def loft\(/);
+  assert.equal(craft.noKit("ModuleNotFoundError: No module named 'drops_kit'"), true);
+  assert.equal(await craft.giveKit(run, mcp, 'blender', name, undefined, true), true);
+  for (const [, f] of craft.KIT.matchAll(/kit\.(\w+)\(/g)) assert.ok(sent[0].includes(`def ${f}(`), `kit.${f} exists`);
+  assert.match(craft.notesFor('blender', [tool]), /import drops_kit as kit/);
+  assert.doesNotMatch(craft.notesFor('blender', []), /drops_kit/, 'no code tool, no kit');
+  const m = { parts: 5, size: [1, 1, 1], flat_uv: [{ part: 'Cap', faces: 9, of: 12 }], lod: [{ name: 'A_LOD1', size: [1, 2, 1], full: 'A', should: [1, 1, 1] }] };
+  assert.doesNotMatch(craft.measured(m, false), /Cap|A_LOD1/);
+  assert.match(craft.measured(m), /A_LOD1[\s\S]*Cap/);
+});

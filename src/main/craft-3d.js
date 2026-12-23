@@ -17,11 +17,20 @@ const NOTES = `Good 3D work, in this order:
 11. Something small that fails twice (a texture, a file setting): take another way instead of a third test. What the user sees comes first.
 12. Lighter versions, export and cleaning only when the full model looks right.`;
 
+const KIT = `Ready building tools (tested, use them instead of writing these steps yourself): import drops_kit as kit. Metres and degrees. 'at' is the world place of the part's own origin; all other points are measured from there. Every tool applies scale, sets normals, smooth shading and UVs, and replaces an older object of the same name. Options for all shapes: into='Collection', material=, rot=(x,y,z), bevel=.
+- kit.box(name, (x,y,z), at) | kit.panel(name, outline2D, thick, at, axis) plate of any outline | kit.lathe(name, [(radius, height),...], at, axis, sides=48, closed=False) anything round; closed=True for tyres and rings
+- kit.loft(name, rings, at, subdiv=1, mirror='') flowing body; kit.ring(centre, width, height, axis='X', points=16, power=2.5) makes one cross-section (or give your own lists of points)
+- kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
+- kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
+- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.glass(name) | kit.paint(obj, material)
+- At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection). kit.size(what) gives (low, high, size).
+A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
+
 /** The craft notes for a server that drives a 3D program; '' for any other. */
 function notesFor(server, tools = []) {
   if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
   const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
-  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}`;
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
 }
 
 const EVERY = 2;
@@ -93,14 +102,15 @@ function hiddenCopy(run, uses, servers) {
 const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
 
 /** What the measuring found, in words the model can act on; '' when nothing is wrong. */
-function measured(m) {
+function measured(m, last = true) {
   if (!m || m.error) return '';
   const say = [];
   for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
   if (m.buried?.length) say.push(`cannot be seen or flicker, because the outer faces lie in or just under the neighbour (raise them at least 2 mm above it; fine only for what is meant to be hidden, like a body under clothes): ${m.buried.slice(0, 14).map((b) => `${b.part} (${b.share}% covered, by ${b.by})`).join(', ')}${m.buried.length > 14 ? ` and ${m.buried.length - 14} more` : ''}`);
   if (m.unsaved) say.push('nothing of this is saved in a file yet: save it now, and again after every stage, or a crash takes all of it');
-  if (m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
-  if (m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
+  // Small things only at the end: named in the middle of the work they draw a small model away from a shape that is still bad.
+  if (last && m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
+  if (last && m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
   if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
   if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);
@@ -113,8 +123,8 @@ function measured(m) {
  * @returns {Promise<any>} null when the server has no such tool or it does not answer
  */
 async function measure(mcp, server, signal, fullAuto = false) {
-  const tool = (mcp?.servers?.get(server)?.tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
-  if (!tool || !/blender/i.test(server + ' ' + tool.name)) return null;
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool) return null;
   // A tool that asks the user before every call is not used behind the user's back, not even to read.
   if (tool.annotations?.destructiveHint && !fullAuto) return null;
   const input = { code: require('./craft-3d-check') };
@@ -129,6 +139,23 @@ async function measure(mcp, server, signal, fullAuto = false) {
     return null;
   }
 }
+
+/** The tool that runs Python in the open Blender, when this server has one. */
+function codeTool(tools, server) {
+  const tool = (tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
+  return tool && /blender/i.test(server + ' ' + tool.name) ? tool : null;
+}
+
+/** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
+async function giveKit(run, mcp, server, name, signal, again = false) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
+  (run.mcpKit ||= new Set()).add(server);
+  const code = `import sys, types\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\nsys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
+  catch (e) { if (signal?.aborted) throw e; return false; }
+}
+const noKit = (text) => /No module named ['"]drops_kit/.test(text);
 
 /** With a huge ground in the scene the object is a speck in every picture: name only the object's own parts to the look tool. */
 function aim(tool, args, m, plain = false) {
@@ -190,4 +217,4 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
