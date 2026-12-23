@@ -334,3 +334,23 @@ test('DROPs measures the open Blender scene itself: loose parts are named with t
   assert.equal(await craft.measure(mcp([code], { text: 'lost', isError: true }), 'blender'), null);
   assert.equal(await craft.measure(mcp([{ ...code, annotations: { destructiveHint: true } }], reply), 'blender'), null, 'a tool that always asks is left alone');
 });
+
+test('through the whole path: a script repaired between runs is not stopped, the same fault again and again is', async () => {
+  const { LoopGuard } = require('../src/main/guards');
+  const mcp = await connected({ execute_blender_code: text('ok'), search_assets: text('8 found'), look: { content: [{ type: 'image', mimeType: 'image/png', data: PNG }] } });
+  const t = session(mcp), real = mcp.call;
+  const faults = ['TypeError: cannot unpack', 'IndexError: index 300 out of range', "AttributeError: no attribute 'polygon_index'"];
+  const run = async (fault) => { mcp.call = async () => ({ text: `Error executing code: ${fault}`, isError: true, images: [] }); await t.call('execute_blender_code'); };
+  const edit = (n) => t.run.guard.record('edit_file', { path: 'build.py', old_string: 'a' + n, new_string: 'b' + n }, true);
+  try {
+    t.run.guard = new LoopGuard();
+    for (const [n, fault] of faults.entries()) { await run(fault); edit(n); }
+    assert.equal(t.run.guard.exactStopReason(), null, 'three different faults, each repaired');
+    t.run.guard = new LoopGuard();
+    for (let n = 0; n < 3; n++) { await run(faults[0]); edit(n); }
+    assert.match(t.run.guard.exactStopReason(), /failed 3 times/);
+    mcp.call = real;
+    t.data.model = 'claude-opus-5-5';
+    for (let n = 0; n < 4; n++) assert.equal((await t.call('search_assets'))._images, undefined, 'searching changes nothing in the scene');
+  } finally { mcp.call = real; await t.end(); }
+});

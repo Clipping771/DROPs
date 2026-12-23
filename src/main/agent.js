@@ -2396,7 +2396,8 @@ class AgentSession {
       }
       const red = shell.redact(res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
-      run.guard.record(u.name, u.input, !res.isError);
+      // With the text: only so the guard sees that a repaired script now fails for another reason (progress, not a loop).
+      run.guard.record(u.name, u.input, !res.isError, text);
       // A change made through a server (Blender, Unity, ...) gets looked at by DROPs at the finish.
       const images = (res.images || []).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true }));
       require('./harness-discipline').noteMcpWork(run, hit.server.name, hit.tool, !res.isError || !!res.stopped, !res.isError && images.length > 0);
@@ -2415,7 +2416,7 @@ class AgentSession {
     const craft = require('./craft-3d');
     const discipline = require('./harness-discipline');
     const server = hit.server.name;
-    const worked = (!res.isError || !!res.stopped) && !hit.tool.annotations?.readOnlyHint && !discipline.isLookTool(hit.tool.name);
+    const worked = (!res.isError || !!res.stopped) && !hit.tool.annotations?.readOnlyHint && !discipline.isLookTool(hit.tool.name) && !/^(?:search|list|get|find|browse|describe|read)_/i.test(hit.tool.name);
     if (!craft.blind(run, server, { changed: worked, saw: images.length > 0, ms: Date.now() - (run.mcpCallAt || Date.now()) }) || res.isError || signal?.aborted) return '';
     if (this.settings?.()?.uiCheck === false || !discipline.canSeeImages(this.data.model || '')) return '';
     if (!hit.server.config?.trust && !this.alwaysAllow?.has('mcp:' + server)) return '';
@@ -2428,7 +2429,10 @@ class AgentSession {
     if (!look) return news;
     const from = Date.now();
     const usual = craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers);
-    const args = craft.aim(look.tool, usual, null, (run.mcpShown || 0) % 2 === 1);
+    // The bare form only when the shapes have changed since the last picture.
+    const form = JSON.stringify(numbers), sameForm = !!numbers && run.mcpForm === form;
+    run.mcpForm = form;
+    const args = craft.aim(look.tool, usual, null, !sameForm && (run.mcpShown || 0) % 2 === 1);
     try {
       const seen = await this.deps.mcp.call(name, args, signal);
       if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0], args.shading || '')) return news;
