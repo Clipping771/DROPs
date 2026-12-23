@@ -789,7 +789,7 @@ const SITUATIONS = [
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
     '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
   [/\b(?:refactor\w*|restructur\w*|clean(?:ing)? up the code|backwards?[- ]compatib\w*|(?:keeps?|must|should|still) (?:on )?work(?:ing|s)? (?:the same|as before|exactly|unchanged)|keep(?:s|ing)? (?:\w+ ){0,4}working|(?:without|not) (?:changing|breaking|break|change) (?:\w+ ){0,4}(?:behaviou?rs?|callers?|results?|outputs?|api)|same (?:behaviou?r|results?|outputs?) (?:as|like) (?:before|now|today)|(?:old|existing|other) callers?|ager moto(?:i)?)\b|আগের মত/i,
-    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one under another name) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too;'],
+    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one as tmp-check-old with the same ending; DROPs removes it) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
@@ -830,7 +830,7 @@ Run that script now (not the whole test suite) and read the output. If everythin
 
 /**
  * Removes the last check's script, so that the model does not spend a request on it. Only a file of that name in the
- * project folder that this turn made. With `passed`, only after its last run was good: a failed one must stay in the
+ * project that this turn made. With `passed`, only after its last run was good: a failed one must stay in the
  * way of "done" until the answer stands.
  */
 async function removeLastCheck(session, t, passed = false) {
@@ -838,7 +838,10 @@ async function removeLastCheck(session, t, passed = false) {
   if (!t.run.lastChecked || !t.ctx || !root) return;
   const ran = (session.data.verificationChecks || []).filter((c) => (c.checkedAt || 0) >= (t.run.startedAt || 0) && /\btmp-check\./.test(c.display || '')).at(-1);
   if (passed && (!ran || ran.failure)) return;
-  for (const name of fs.readdirSync(root).filter((n) => /^tmp-check\.[a-z]{1,4}$/i.test(n))) {
+  // The script lies in the project folder, a copy of the old code next to the file that was changed.
+  const folders = new Set([root, ...[...t.run.editedFiles].map((f) => path.dirname(path.resolve(root, f)))]);
+  const names = [...folders].flatMap((dir) => { try { return fs.readdirSync(dir).map((n) => path.relative(root, path.join(dir, n))); } catch { return []; } });
+  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n))))) {
     try {
       const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
       if (!prep.madeHere) continue;

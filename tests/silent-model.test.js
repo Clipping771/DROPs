@@ -29,7 +29,7 @@ async function run(script, { ask = 'Create hello.txt with the text hello.', mess
   const agent = new AgentSession(data, { send: (_id, type, p) => events.push({ type, ...p }), save() {}, getSettings: () => ({ evidenceCheck: false, lessons: false }), getApiKey: () => 'x', getGeminiKey: () => null });
   try {
     await agent.send(ask, { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    return { data, sent, events, files: fs.readdirSync(dir).filter((f) => !f.startsWith('.')).sort(), made: fs.existsSync(path.join(dir, 'hello.txt')), last: JSON.stringify(data.messages.at(-1).content), done: events.find((e) => e.type === 'done') };
+    return { data, sent, events, files: fs.readdirSync(dir, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')).filter((f) => !f.startsWith('.')).sort(), made: fs.existsSync(path.join(dir, 'hello.txt')), last: JSON.stringify(data.messages.at(-1).content), done: events.find((e) => e.type === 'done') };
   } finally { providers.callModel = real; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -67,19 +67,19 @@ test('"done" without any work is sent back; when it stays so, the answer carries
 });
 
 test('the last check leaves no script behind and costs no request for that; a file of the user with that name stays', async () => {
-  const SRC = use('write_file', { path: 'a.js', content: 'exports.up = (s) => String(s).toUpperCase();\n' });
-  const TST = use('write_file', { path: 'a.test.js', content: "require('node:test')('up', () => require('node:assert').equal(require('./a').up('x'), 'X'));\n" });
-  const script = (body) => [SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'), use('write_file', { path: 'tmp-check.js', content: body }), use('shell', { command: 'node tmp-check.js' })];
+  const SRC = use('write_file', { path: 'src/a.js', content: 'exports.up = (s) => String(s).toUpperCase();\n' });
+  const TST = use('write_file', { path: 'a.test.js', content: "require('node:test')('up', () => require('node:assert').equal(require('./src/a').up('x'), 'X'));\n" });
+  const script = (body) => [SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'), use('write_file', { path: 'tmp-check.js', content: body }), use('shell', { command: "node -e \"require('fs').copyFileSync('src/a.js','src/tmp-check-old.js')\"; node tmp-check.js" })];
   const ask = 'Write a.js with up(name) that works for every name, and a test.';
-  const good = await run([...script("console.log('ok', require('./a').up('b'));\n"), text('a.js works for every name; the test passes.')], { ask });
+  const good = await run([...script("console.log('ok', require('./src/a').up('b'));\n"), text('a.js works for every name; the test passes.')], { ask });
   assert.match(good.sent.at(-2) + good.sent.at(-3), /DROPs last check/);
   assert.equal(good.sent.length, 7, 'no request more than the script gave');
-  assert.deepEqual(good.files, ['a.js', 'a.test.js']);
+  assert.deepEqual(good.files, ['a.test.js', 'src', 'src/a.js']);
   assert.equal(good.done.result?.state, 'verified');
   const bad = await run([...script("console.log('FAIL'); process.exit(1);\n"), ...Array.from({ length: 12 }, () => text('Everything works.'))], { ask });
   assert.ok(bad.sent.length > 7, 'a script that fails is not passed over');
   assert.notEqual(bad.done.result?.state, 'verified');
-  assert.deepEqual(bad.files, ['a.js', 'a.test.js']);
+  assert.deepEqual(bad.files, ['a.test.js', 'src', 'src/a.js']);
   const mine = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'), text('Every name works.')], { ask, before: (dir) => fs.writeFileSync(path.join(dir, 'tmp-check.js'), '1;') });
   assert.ok(mine.files.includes('tmp-check.js'));
 });
