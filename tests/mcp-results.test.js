@@ -51,6 +51,17 @@ test('a picture a server sends reaches the model and the chat', async () => {
   } finally { await t.end(); }
 });
 
+test('Full auto does not use a server the user has not allowed, and says how to allow it', async () => {
+  const mcp = await connected({ draw: text('drawn') });
+  mcp.servers.get('paint').config.trust = false;
+  const t = session(mcp);
+  try {
+    const r = await t.call('draw');
+    assert.equal(r.is_error, true);
+    assert.match(r.content, /"paint" is not allowed yet\. Nothing ran\..*open Plugins, press "Asks first" beside paint, then "Let it"/);
+  } finally { await t.end(); }
+});
+
 test('an answer that says it failed is a failure, and what ran before the error is looked at', async () => {
   const t = session(await connected({
     a: text('Error executing code: Communication error: no such operator'), b: text('Error: not found'), c: text('Traceback (most recent call last):\n  File "x"'),

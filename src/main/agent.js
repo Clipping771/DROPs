@@ -73,6 +73,10 @@ const { isContinuationPrompt, isUserBugReport, isFatigueOrRefusal, isRepeatedAss
 // Goes with a message that is neither clearly a request nor clearly a question.
 const UNSURE_NOTE = '[DROPs] This message is not in the plan. If it is a question, answer it now in one or two sentences, in the user\'s language, then go on with your work. If it asks for a change, add it to the plan with todo_write under a short title and do it.';
 
+/** A block the user can lift in two clicks has to say which clicks. */
+const untrustedInFullAuto = (server) => `Full auto asks nothing, so it uses only the MCP servers the user allowed, and "${server}" is not allowed yet. Nothing ran. `
+  + `Tell the user: open Plugins, press "Asks first" beside ${server}, then "Let it"; or switch from Full auto to Ask first. Do not call this server again before that.`;
+
 class AgentSession {
   isSpecLocked() {
     const mode = this.data?.mode;
@@ -2313,7 +2317,7 @@ class AgentSession {
     if (!server.config.trust) {
       if (this.data.mode === 'yolo') {
         require('./connector-policy').recordConnectorAudit({ tier: 1, connector: name, action, outcome: 'denied', approvedBy: 'denied', sessionId });
-        return fail('Full auto cannot call an untrusted MCP server.', true, true);
+        return fail(untrustedInFullAuto(name), true, true);
       }
       meta.status = 'waiting';
       const permission = await this.askPermission(u, { kind: 'mcp', summary: meta.summary }, false);
@@ -2345,7 +2349,7 @@ class AgentSession {
     if (resets) return fail(resets);
     const trusted = !!hit.server.config.trust;
     const mode = this.data.mode;
-    if (mode === 'yolo' && !trusted) return fail('Full auto cannot call an untrusted MCP server.');
+    if (mode === 'yolo' && !trusted) return fail(untrustedInFullAuto(hit.server.name));
     const specLocked = this.isSpecLocked();
     const allowRo = Array.isArray(hit.server.config.readOnlyTools) ? hit.server.config.readOnlyTools : null;
     const isReadOnlyMcp = !!(allowRo && allowRo.includes(hit.tool?.name) && hit.tool.annotations?.readOnlyHint && !hit.tool.annotations?.destructiveHint);
