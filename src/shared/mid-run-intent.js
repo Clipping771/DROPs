@@ -85,6 +85,9 @@ function isWorkRequest(prompt) {
 
 const isYes = (prompt) => yes.test(prompt.trim());
 
+/** "Yes", "hae", "ok thanks": an answer or a kind word by itself. It names no work, so it can be no step of a plan. */
+const isBareReply = (prompt) => isYes(prompt) || smallTalk.test(normalizeQuestion(prompt));
+
 // Recognize explicit positional plan edits without confusing them with project-file deletion.
 function planRemovalCount(prompt) {
   const text = normalizeQuestion(prompt).replace(/\s+/g, ' ');
@@ -103,5 +106,5 @@ function midRunAction(prompt) {
   return isWorkRequest(prompt) ? 'steer' : 'inline';
 }
 
-return { planRemovalCount, isStandaloneQuestion, isClearRequest, isTimeQuestion, isWorkRequest, isYes, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
+return { planRemovalCount, isStandaloneQuestion, isClearRequest, isTimeQuestion, isWorkRequest, isYes, isBareReply, midRunAction, statusQuestionLanguage, nextStepQuestionLanguage, testResultQuestionLanguage };
 });

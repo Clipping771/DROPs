@@ -1351,7 +1351,7 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     assert.equal(await taskCard.locator('.tci-row.completed .tm-done').count(), 1, 'done: a filled circle with a tick');
     const activeRow = taskCard.locator('.tci-row.in_progress');
     assert.equal(await activeRow.textContent(), 'Explain it');
-    assert.equal(await activeRow.locator('.plan-dew i').first().evaluate((el) => getComputedStyle(el).animationName), 'plan-dew');
+    assert.equal(await activeRow.locator('.tci-t').evaluate((el) => getComputedStyle(el).animationName), 'step-shimmer');
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -2028,7 +2028,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
-    await followUp.locator('.plan-dew').waitFor({ state: 'attached' });
+    await win.locator('.thread:not([hidden]) .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
@@ -4347,7 +4347,7 @@ test('finished files stand in the chat as a card: pictures side by side, every f
   }
 });
 
-test('while a plan runs, dew hangs under its current step and the working line keeps the drop', async () => {
+test('while a plan runs, a light runs over the words of its current step and the working line keeps the drop', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const shown = await win.evaluate(async () => {
     if (!S.project) await openScratchProject(); // without one, a new session waits for a folder picker
@@ -4365,15 +4365,20 @@ test('while a plan runs, dew hangs under its current step and the working line k
     const moving = row.querySelector('.tm-now').getAnimations({ subtree: true }).length; // three dots, and the slow turn
     const ring = row.querySelector('.tm-now').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
     const tops = [...v.el.querySelectorAll('.tci-t')].map((el) => el.getBoundingClientRect().top);
-    return { dew: v.el.querySelectorAll('.plan-dew').length, inRow: !!row.querySelector('.plan-dew'), pastText: row.querySelector('.plan-dew').getBoundingClientRect().right > row.querySelector('.tci-t').getBoundingClientRect().right + 1, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, drop: !!v.working.querySelector('.water-drop'), dewOnLine: !!v.working.querySelector('.plan-dew'),
+    const shimmering = [...v.el.querySelectorAll('.tci-t')].filter((el) => getComputedStyle(el).animationName === 'step-shimmer').map((el) => el.textContent);
+    return { shimmering, clipped: getComputedStyle(row.querySelector('.tci-t')).webkitBackgroundClip, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, drop: !!v.working.querySelector('.water-drop'),
       offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
       textLefts: new Set([...v.el.querySelectorAll('.tci-t')].map(left)).size, moving };
   });
   if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') });
     const at = await win.evaluate(() => { const b = document.querySelector('.tci-row.in_progress').getBoundingClientRect(); return { x: b.x - 8, y: b.y - 14, width: 260, height: b.height + 28 }; });
-    for (const ms of [1800, 2250, 2700, 3150]) { await win.evaluate((ms) => document.querySelector('.plan-dew').getAnimations({ subtree: true }).forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `dots-${ms}.png`), clip: at }); } }
+    for (const ms of [500, 900, 1300, 1700]) { await win.evaluate((ms) => document.querySelector('.tci-row.in_progress .tci-t').getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `shimmer-${ms}.png`), clip: at }); } }
+  await win.emulateMedia({ reducedMotion: 'reduce' });
+  const calm = await win.evaluate(() => { const s = getComputedStyle(document.querySelector('.thread:not([hidden]) .tci-row.in_progress .tci-t')); return [s.animationName, s.color === 'rgba(0, 0, 0, 0)', s.backgroundImage]; });
+  await win.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.deepEqual(calm, ['none', false, 'none'], 'without motion the words are plain and readable');
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
-  assert.deepEqual(shown, { dew: 1, inRow: true, pastText: false, evenSteps: true, drop: true, dewOnLine: false, offCentre: [0, 0], textLefts: 1, moving: 4 });
+  assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
 
 test('diff line comment: clicking a line in a change diff opens a note box and sends the fix request to chat', async () => {
