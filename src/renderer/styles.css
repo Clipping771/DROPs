@@ -5269,6 +5269,7 @@ svg.i.xs { width: 13px; height: 13px; }
   .titlebar .tb-status-right {
     display: none;
   }
+  .tb-title-wrap { padding-right: 12px; } /* no status here: the title may use its room */
 }
 body:not(.is-home) #homeSettingsBtn {
   display: none;

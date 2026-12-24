@@ -3291,6 +3291,42 @@ test('title bar tracks the live model and the provider-reported version', async 
   }
 });
 
+test('a snapped window: DROPs may be 600 px wide, and at that width nothing is cut off', async (t) => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.ok(+source.match(/minWidth: (\d+)/)[1] <= 612, 'fits the 40% part of a 1920 px screen at 125% (768 px, borders included)');
+  const dir = process.env.DROPS_PICTURE_DIR;
+  const platform = await win.evaluate(() => document.documentElement.dataset.platform);
+  const hidden = await win.evaluate(() => document.body.classList.contains('stage-hidden'));
+  t.after(async () => {
+    await win.evaluate(({ p, h }) => { document.documentElement.dataset.platform = p; document.body.classList.toggle('stage-hidden', h); }, { p: platform, h: hidden });
+    await fitDesktop();
+  });
+  const project = path.join(tmp, 'proj-snapped');
+  fs.mkdirSync(project);
+  await win.evaluate(async (project) => {
+    await window.drops.setSettings({ recentProjects: [project] });
+    await setProject(project);
+    await newSession();
+    document.body.classList.remove('is-home');
+    document.querySelector('#sessionTitle').textContent = 'A very long title of a session that would need the whole bar for itself';
+  }, project);
+  await resizeWindow(600, 800);
+  for (const as of ['win32', 'darwin']) for (const stage of [false, true]) {
+    await win.evaluate(({ as, stage }) => { document.documentElement.dataset.platform = as; document.body.classList.toggle('stage-hidden', !stage); }, { as, stage });
+    await win.waitForTimeout(400);
+    const at = await win.evaluate(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      const title = box('#sessionTitle'), icons = box('#paletteBtn'), more = box('#moreMenuBtn'), send = box('#sendBtn'), input = box('#input');
+      return { w: innerWidth, scroll: document.documentElement.scrollWidth, titleW: title.width, titleGap: icons.left - title.right, more: more.right, send: send.right, input: input.width, inputLeft: input.left };
+    });
+    const where = `${as}, panel ${stage ? 'open' : 'closed'}: ${JSON.stringify(at)}`;
+    if (dir) await win.screenshot({ path: path.join(dir, `snap-${as}-${stage ? 'panel' : 'chat'}.png`) });
+    assert.ok(at.scroll <= at.w, `no sideways scrolling: ${where}`);
+    assert.ok(at.titleW >= 120 && at.titleGap >= 0, `the title can be read and runs into nothing: ${where}`);
+    assert.ok(at.more <= at.w && at.send <= at.w && at.inputLeft >= 0 && at.input >= 200, `the buttons and the message box are inside the window: ${where}`);
+  }
+});
+
 test('live chat follows large streamed updates, pauses while reading, and resumes with Live', async (t) => {
   const http = require('node:http');
   let stream;
