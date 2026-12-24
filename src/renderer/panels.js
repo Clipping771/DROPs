@@ -11,11 +11,13 @@ const Panels = (() => {
     return !!sb && getComputedStyle(sb).display !== 'none' && sb.getBoundingClientRect().width > 20;
   }
   let activeSideView;
-  function showSide(view) {
+  /** Shows a view of the side menu. Only its own button in the rail closes it again (toggle): a command, such as
+   *  Generate in Git, that asks for the view already open keeps it open. */
+  function showSide(view, toggle = false) {
     const body = $('#body');
     const active = $(`.rail button[data-view="${view}"]`);
     const wasVisible = isSideVisible();
-    if (active?.classList.contains('on') && wasVisible && view === activeSideView) {
+    if (toggle && active?.classList.contains('on') && wasVisible && view === activeSideView) {
       document.body.classList.remove('menu-open');
       body.classList.remove('force-side');
       body.classList.add('no-side');
@@ -41,7 +43,8 @@ const Panels = (() => {
     if (view === 'explorer') loadTree();
     else if (view === 'scm') refreshGit();
     else if (view === 'sessions') renderSessions(false);
-    else if (view === 'search') setTimeout(() => $('#searchQuery')?.focus(), 20);
+    // At once: with a delay the first letters and Enter went to the Search button that was just clicked.
+    else if (view === 'search') $('#searchQuery')?.focus();
   }
   if (!window.__dropsFocusTreeWired) {
     window.__dropsFocusTreeWired = true;

@@ -4875,3 +4875,41 @@ test('A rule DROPs keeps shows as one line in the chat, and its button opens the
   await win.locator('.lessons-body').waitFor({ state: 'detached' });
   await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'done', aborted: false, quiet: false }));
 });
+
+test('the side menu stays open while it searches or writes a commit message, and a file opened from Home is in sight', async () => {
+  const project = path.join(tmp, 'side-stays');
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, 'cart.js'), 'const total = 1;\nmodule.exports = total;\n');
+  await win.evaluate(async (p) => { await window.drops.setSettings({ recentProjects: [p] }); await setProject(p); Panels.closeSide(); document.querySelector('#searchQuery').value = ''; document.querySelector('#homeBtn').click(); }, project);
+  await win.waitForFunction(() => document.body.classList.contains('is-home'));
+  await win.click('#menuBtn');
+  // Typing starts at once after the click: the text and Enter belong to the search box, not to the clicked button.
+  assert.equal(await win.evaluate(() => { document.querySelector('[data-side-tab="search"]').click(); return document.activeElement.id; }), 'searchQuery');
+  await win.keyboard.type('total'); await win.keyboard.press('Enter');
+  await win.locator('#searchResults .search-match').first().waitFor({ state: 'visible' });
+  // A command that asks for the view already open keeps the menu open.
+  await win.evaluate(() => { Panels.showSide('scm'); Panels.showSide('scm'); });
+  assert.ok(await win.locator('#scm').isVisible(), 'the Git view is still open');
+  await win.click('[data-side-tab="explorer"]');
+  await win.locator('#tree').getByText('cart.js', { exact: true }).click();
+  await win.locator('#editorPane .view-lines').getByText('module').first().waitFor({ state: 'visible', timeout: 20000 });
+  await win.evaluate(() => Panels.closeSide());
+  try {
+    for (const [width, height] of [[1440, 900], [1000, 700], [640, 700]]) {
+      await resizeWindow(width, height);
+      await win.waitForTimeout(200);
+      const at = await win.evaluate(() => {
+        const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+        return { w: innerWidth, h: innerHeight, home: document.body.classList.contains('is-home'), file: box('#edHost'), input: box('.composer') };
+      });
+      const seen = JSON.stringify(at);
+      assert.ok(at.home, seen);
+      assert.ok(at.file.b - at.file.t >= 120 && at.file.b <= at.h && at.file.r <= at.w + 1, `the file is in sight: ${seen}`);
+      assert.ok(at.input.t >= 0 && at.input.b <= at.h, `the message box too: ${seen}`);
+      assert.ok(at.input.r <= at.file.l + 1 || at.input.b <= at.file.t + 1, `they do not cover each other: ${seen}`);
+    }
+  } finally {
+    await win.evaluate(() => Editor.closeAll(true));
+    await fitDesktop();
+  }
+});

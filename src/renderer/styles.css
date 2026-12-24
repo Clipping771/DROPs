@@ -9348,3 +9348,15 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
   .settings-page.plugins-page .set-scroll { padding-top: 52px !important; }
   .settings-page .set-foot { padding: 10px 18px !important; }
 }
+
+/* A file opened from the Home page stands beside it. It was laid out under the page, out of sight. */
+body.is-home .body.has-editor { display: flex; gap: 24px; padding: 0 28px 64px; }
+body.is-home .body.has-editor .chat { flex: 1 1 0; min-width: 0; height: auto; padding: 0; justify-content: safe center; overflow-y: auto; }
+body.is-home .body.has-editor .editor-pane { flex: 1 1 0; min-width: 0; }
+/* Narrow window: the open file is below the chat and takes half of the height (it had only its two bars). */
+@media (max-width: 900px) {
+  body .body.has-editor .editor-pane { flex: 1 1 0; min-height: 0; border-left: 0; }
+  body.is-home .body.has-editor { flex-direction: column; gap: 8px; padding: 0 8px 64px; }
+  body.is-home .body.has-editor .chat { width: 100%; }
+  body.is-home .body.has-editor .hero { display: none; }
+}
