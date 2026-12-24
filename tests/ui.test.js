@@ -3267,22 +3267,26 @@ test('title bar tracks the live model and the provider-reported version', async 
   // It stands in the middle of the title bar, whatever the length of the title, and runs into nothing.
   const dir = process.env.DROPS_PICTURE_DIR;
   t.after(() => fitDesktop());
-  for (const width of [1440, 1000, 760]) {
-    if (width !== 1440) await resizeWindow(width, 800);
+  const platform = await win.evaluate(() => document.documentElement.dataset.platform);
+  t.after(() => win.evaluate((p) => { document.documentElement.dataset.platform = p; }, platform));
+  for (const [width, as] of [1440, 1000, 965, 900, 825, 760].flatMap((w) => [[w, 'win32'], [w, 'darwin']])) {
+    if (width !== 1440 && as === 'win32') await resizeWindow(width, 800);
+    await win.evaluate((p) => { document.documentElement.dataset.platform = p; }, as);
     for (const title of ['Short', 'A very long title of a session that would need the whole bar for itself and then some more of it']) {
       const at = await win.evaluate((text) => {
         document.querySelector('#sessionTitle').textContent = text;
         const box = (s) => document.querySelector(s).getBoundingClientRect();
         const s = box('#statusRight'), title = box('#sessionTitle'), icons = box('#paletteBtn');
         const shown = (id) => getComputedStyle(document.querySelector(id));
-        return { off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), titleGap: s.left - title.right, iconGap: icons.left - s.right,
+        return { off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), titleGap: s.left - title.right, titleWidth: title.width, iconGap: icons.left - s.right,
           marked: ['#paletteBtn', '#moreMenuBtn', '#rightPanelToggleBtn'].filter((id) => shown(id).display !== 'none' && shown(id).backgroundColor !== 'rgba(0, 0, 0, 0)').length };
       }, title);
-      const where = `${width} px, ${title.slice(0, 11)}: ${JSON.stringify(at)}`;
+      const where = `${as}, ${width} px, ${title.slice(0, 11)}: ${JSON.stringify(at)}`;
       assert.ok(at.off <= 1.5, `in the middle: ${where}`);
       assert.ok(at.titleGap >= 0 && at.iconGap >= 0, `runs into nothing: ${where}`);
+      assert.ok(at.titleWidth >= 30, `the title can still be read: ${where}`);
       assert.equal(at.marked, 3, `the three buttons stand out: ${where}`);
-      if (dir) await win.screenshot({ path: path.join(dir, `bar-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
+      if (dir) await win.screenshot({ path: path.join(dir, `bar-${as}-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
     }
   }
 });

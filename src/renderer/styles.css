@@ -5258,6 +5258,14 @@ svg.i.xs { width: 13px; height: 13px; }
 .tb-menu-lens { cursor: default; }
 .tb-menu-lens-btns { display: inline-flex; gap: 2px; }
 .tb-menu-sep { height: 1px; background: var(--hairline); margin: 4px 6px; }
+/* The title keeps room before the status in the middle; the window buttons of a Mac take some of it on the left. */
+@media (max-width: 1100px) {
+  .titlebar .tb-proj { max-width: 90px; }
+}
+@media (max-width: 960px) {
+  [data-platform="darwin"] .titlebar .tb-proj,
+  [data-platform="darwin"] .titlebar .tb-slash { display: none; }
+}
 @media (max-width: 820px) {
   .titlebar .tb-proj,
   .titlebar .tb-slash {
