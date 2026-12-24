@@ -402,3 +402,43 @@ test('the building tools are in the program before the first code, once, and com
   assert.doesNotMatch(craft.measured(m, false), /Cap|A_LOD1/);
   assert.match(craft.measured(m), /A_LOD1[\s\S]*Cap/);
 });
+
+test('an address without its end is looked up at /mcp on the same server, and nowhere else', async () => {
+  const http = require('node:http');
+  const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+  const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+  const hits = []; let place = '/mcp', other = 404;
+  const srv = http.createServer(async (req, res) => {
+    hits.push(req.url);
+    if (req.url !== place) return res.writeHead(other).end('no');
+    const server = new McpServer({ name: 'local', version: '1.0.0' });
+    server.registerTool('ping', { description: 'x' }, async () => ({ content: [{ type: 'text', text: 'pong' }] }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => { transport.close(); server.close(); });
+    await server.connect(transport);
+    return transport.handleRequest(req, res);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const mcp = new McpManager();
+  const go = async (url, local = true) => { hits.length = 0; await mcp.connect('u', { url }, local); const s = mcp.servers.get('u'); const r = { status: s.status, error: s.error || '', url: s.config.url }; return { ...r, hits: [...new Set(hits)] }; };
+  try {
+    for (other of [404, 405]) {
+      const found = await go(base);
+      assert.deepEqual([found.status, found.url], ['connected', base], 'the saved address stays as the user wrote it');
+      assert.equal((await mcp.call('mcp__u__ping', {})).text, 'pong');
+      await mcp.disconnect('u');
+    }
+    const wrong = await go(`${base}/other`);
+    assert.equal(wrong.status, 'error');
+    assert.deepEqual(wrong.hits, ['/other'], 'an address with an end is taken as written');
+    assert.match(wrong.error, /no MCP at .*\/other\. Check the end/);
+    place = '/elsewhere';
+    assert.match((await go(base)).error, /no MCP at .* or at \/mcp\./);
+    other = 500;
+    assert.deepEqual((await go(base)).hits, ['/'], 'a broken server is no wrong address');
+    const blocked = await go(base, false);
+    assert.match(blocked.error, /private network address/);
+    assert.deepEqual(blocked.hits, [], 'this PC stays closed without the user\'s yes');
+  } finally { await mcp.closeAll(); srv.closeAllConnections(); await new Promise((r) => srv.close(r)); }
+});
