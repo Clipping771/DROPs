@@ -546,7 +546,8 @@ function createWindow({ reveal = false } = {}) {
     winIcon = resolveWindowIcon();
   } catch (e) { console.error('Window icon setup failed:', e); }
   win = new BrowserWindow({
-    width: 1560, height: 960, ...bounds.rect, minWidth: 640, minHeight: 520,
+    // 600: beside a program that needs a wide window, DROPs still fits the 40% part of a Windows snap layout.
+    width: 1560, height: 960, ...bounds.rect, minWidth: 600, minHeight: 520,
     backgroundColor: OVERLAY[t].color,
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
