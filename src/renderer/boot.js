@@ -617,7 +617,7 @@ async function init() {
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
-  $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view)));
+  $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view, true)));
   $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
   const detailsTabs = window.DROPsUI.SegmentedControl({
     items: [
