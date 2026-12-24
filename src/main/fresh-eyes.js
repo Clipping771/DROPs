@@ -16,7 +16,7 @@ function lookPrompt(goal) {
     + 'First say in one line what you would take it for if nobody had told you.\n'
     + 'Then compare it with the real thing, part by part: is each part there, in the right place, joined to its neighbour, of the right shape and size? '
     + '(For a chart, a page or a text: is it right, complete and readable?) Name only what you can see in the picture and what matters to the customer, '
-    + 'the worst first, at most 5, one line each: part, what is wrong, how it should be. Do not ask for more than was ordered.\n'
+    + 'the worst first, at most 5, one line each: part, what is wrong, how it should be. Leave out what a picture cannot show: sizes in numbers, names, files, moving parts, the far side. Do not ask for more than was ordered.\n'
     + 'Last line: DELIVER or FIX.';
 }
 

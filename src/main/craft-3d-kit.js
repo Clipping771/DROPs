@@ -302,6 +302,95 @@ def wrap(o, onto, axis='Y', lift=0.0):
     if missed == len(pts): raise ValueError(f'{o.name} does not lie in front of {onto.name} along {axis}')
     for v, q in zip(o.data.vertices, new): v.co = inv @ q
     o.data.update(); shade(o, 30); unwrap(o); return o
+def _between(xs, ys, x):
+    """Through all given values without overshooting (monotone cubic)."""
+    if x <= xs[0]: return ys[0]
+    if x >= xs[-1]: return ys[-1]
+    i = next(i for i in range(len(xs) - 1) if x <= xs[i + 1]); h = xs[i + 1] - xs[i]
+    d = [(ys[k + 1] - ys[k]) / (xs[k + 1] - xs[k]) for k in range(len(xs) - 1)]
+    m = [0.0 if a * b <= 0 else 2 * a * b / (a + b) for a, b in zip(d, d[1:])]; m = [d[0]] + m + [d[-1]]
+    t = (x - xs[i]) / h; s = 1 - t
+    return ys[i] * (1 + 2 * t) * s * s + m[i] * h * t * s * s + ys[i + 1] * t * t * (3 - 2 * t) - m[i + 1] * h * t * t * s
+
+def hull(name, stations, wheels=(), windows=(), screens=(), doors=(), material=None, glass_material=None, dark=None, into='Model', well=0.3, lip=0.012, step=0.07):
+    """The body of a car, van, bus, truck cab or train as ONE closed skin, its length along X. stations, from one end to the other, 7 or more: (x, half_width, bottom, belt, top, roof_half_width).
+    belt = the line under the windows; top = highest point there (hood, screen, roof or boot); roof_half_width is a little less than half_width. wheels: (x, z, opening_radius), cut on both sides, with wells and lips.
+    windows: (x_from, x_to) of each side window, pillars stay between them. screens: (x_from, x_to) where the top climbs or falls between hood and roof. doors: (x_from, x_to), joints on both sides below the windows. Glass becomes the object <name>_Glass, the lips <name>_Lips, the joints <name>_Joints. Lamps, grille, mirrors, handles and seats are parts of their own."""
+    st = sorted([tuple(float(c) for c in s) for s in stations])
+    if len(st) < 4 or any(len(s) != 6 for s in st): raise ValueError('stations: at least 4 of (x, half_width, bottom, belt, top, roof_half_width)')
+    for s in st:
+        if not s[2] < s[3] <= s[4] or s[1] <= 0 or s[5] <= 0: raise ValueError(f'station at x={s[0]}: bottom < belt <= top, and widths above 0, please')
+    X = [s[0] for s in st]; at = lambda x: [_between(X, [s[i] for s in st], x) for i in range(1, 6)]
+    a, b = X[0], X[-1]; soft = min(0.05, (b - a) * 0.02)
+    for x0, x1 in list(windows) + list(screens):
+        if not a < min(x0, x1) < max(x0, x1) < b: raise ValueError(f'opening {x0}..{x1} is not inside the body {a}..{b}')
+    for x, z, r in wheels:
+        belt = min(at(x + k * r)[2] for k in (-0.5, 0, 0.5))
+        if z + r > belt - 0.03: raise ValueError(f'the wheel opening at x={x} reaches z={z + r:.2f}, but the belt there is at {belt:.2f}: put the belt of the stations near it at {z + r + 0.05:.2f} or higher, or make the opening smaller')
+    fixed = sorted({a, b, a + soft, b - soft} | {float(x) for w in list(windows) + list(screens) for x in w}); xs = []
+    for p, q in zip(fixed, fixed[1:]): n = max(1, round((q - p) / step)); xs += [p + (q - p) * i / n for i in range(n)]
+    xs.append(b)
+    def half(x, tuck=1.0):
+        w, lo, belt, top, r = at(x); h = belt - lo; e = 0.95 * w; up = top - belt; r = min(r, e)
+        mid = (lo + top) / 2; line = [(0, lo), (0.5 * w, lo), (0.92 * w, lo), (0.985 * w, lo + 0.1 * h), (w, lo + 0.35 * h), (w, lo + 0.68 * h), (0.985 * w, belt - 0.05 * h), (e, belt), (e + (r - e) * 0.1, belt + 0.1 * up), (e + (r - e) * 0.86, belt + 0.86 * up), (r * 0.9, belt + 0.97 * up), (r * 0.5, top), (0, top)]
+        return [(y * tuck, mid + (z - mid) * tuck) for y, z in line]
+    pts, faces, kind = [], [], []; R = 24; J = lambda i: i if i <= 12 else 24 - i
+    for x in xs:
+        line = half(x, 0.93 if x in (a, b) else 1.0); pts += [(x, line[J(i)][0] * (1 if i <= 12 else -1), line[J(i)][1]) for i in range(R)]
+    inside = lambda x, spans: any(min(s) < x < max(s) for s in spans)
+    for c in range(len(xs) - 1):
+        m = (xs[c] + xs[c + 1]) / 2
+        for i in range(R):
+            lo = min(J(i), J((i + 1) % R)); faces.append((c * R + i, c * R + (i + 1) % R, (c + 1) * R + (i + 1) % R, (c + 1) * R + i))
+            kind.append(1 if (lo == 8 and inside(m, windows)) or (lo >= 10 and inside(m, screens)) else 0)
+    for c in (0, len(xs) - 1):
+        for j in range(12):
+            q = [c * R + j, c * R + j + 1, c * R + (24 - j - 1) % R, c * R + (24 - j) % R]; faces.append(tuple(dict.fromkeys(q))); kind.append(0)
+    wipe(name + '_Glass', name + '_Lips', name + '_Joints'); o = mesh(name, pts, faces, into=into, smooth=40)
+    paintwork = material or surface(name + '_Paint', (0.6, 0.05, 0.05), 0.3, 0.3, wear=0.02, bumps=0.02); pane = glass_material or glass(name + '_Window', (0.25, 0.3, 0.34), 0.45); black = dark or surface(name + '_Well', (0.02, 0.02, 0.02), 0, 0.8)
+    o.data.materials.clear(); [o.data.materials.append(m) for m in (paintwork, pane, black)]
+    from mathutils.kdtree import KDTree
+    near = KDTree(len(faces))
+    for i, f in enumerate(faces): near.insert(sum((Vector(pts[v]) for v in f), Vector()) / len(f), i)
+    near.balance()
+    for f in o.data.polygons: f.material_index = kind[near.find(sum((o.data.vertices[v].co for v in f.vertices), Vector()) / len(f.vertices))[1]]
+    rims = []; seams = []
+    def on_side(x, z, s):
+        line = half(x)[2:8]; return (x, s * next((p[0] + (q[0] - p[0]) * (z - p[1]) / max(q[1] - p[1], 1e-6) for p, q in zip(line, line[1:]) if p[1] <= z <= q[1]), at(x)[0]), z)
+    for x, z, r in wheels:
+        w = at(x)[0]
+        for s in (1, -1):
+            t = lathe('Tool', [(0, 0), (r, 0), (r, well + 0.2), (0, well + 0.2)], (x, s * (w - well) if s > 0 else -(w + 0.2), z), axis='Y', sides=64, into=into, material=black); cut(o, t)
+            arc = []
+            for i in range(49):
+                g = math.radians(-60 + 300 * i / 48); px, pz = x + r * math.cos(g), z + r * math.sin(g); low, belt = at(px)[1:3]
+                if pz < low + 0.01 or pz > belt - 0.005: continue
+                arc.append(on_side(px, pz, s))
+            if lip and len(arc) > 3: rims.append(tube(f'Lip{len(rims)}', arc, lip, sides=8, into=into, material=paintwork))
+    for d0, d1 in doors:
+        for s in (1, -1):
+            way = [(d0, k) for k in range(8, -1, -1)] + [(d0 + (d1 - d0) * k / 12, 0) for k in range(1, 12)] + [(d1, k) for k in range(9)]; line = []
+            for x, k in way:
+                low, belt = at(x)[1:3]; z = low + (belt - low) * (0.16 + 0.8 * k / 8)
+                if all((x - wx) ** 2 + (z - wz) ** 2 > (r + lip) ** 2 for wx, wz, r in wheels): line.append(on_side(x, z, s))
+            if len(line) > 3: seams.append(tube(f'Joint{len(seams)}', line, 0.004, sides=6, into=into, material=black))
+    me = bmesh.new(); me.from_mesh(o.data); panes = [f for f in me.faces if f.material_index == 1]
+    if panes:
+        bmesh.ops.inset_region(me, faces=panes, thickness=0.012, depth=-0.008, use_even_offset=True); panes = [f for f in me.faces if f.material_index == 1 and f in set(panes)]
+        g = bmesh.new(); seen = {}
+        for f in panes: g.faces.new([seen.setdefault(v, None) or seen.__setitem__(v, g.verts.new(v.co)) or seen[v] for v in f.verts])
+        for f in me.faces:
+            if f.material_index == 1 and f not in set(panes): f.material_index = 2
+        bmesh.ops.delete(me, geom=panes, context='FACES'); d = bpy.data.meshes.new(name + '_Glass'); g.to_mesh(d); g.free(); d.materials.append(pane)
+        p = bpy.data.objects.new(name + '_Glass', d); _coll(into).objects.link(p); shade(p, 40); unwrap(p); hang(p, o)
+    me.to_mesh(o.data); me.free()
+    for part, some, m0 in (('_Lips', rims, paintwork), ('_Joints', seams, black)):
+        if not some: continue
+        d = bmesh.new()
+        for t in some: w = _world(t); n = len(d.verts); d.from_mesh(t.data); d.verts.ensure_lookup_table(); [setattr(v, 'co', w @ v.co) for v in d.verts[n:]]
+        m = bpy.data.meshes.new(name + part); d.to_mesh(m); d.free(); m.materials.append(m0); wipe(*[t.name for t in some]); l = bpy.data.objects.new(name + part, m); _coll(into).objects.link(l); shade(l, 40); unwrap(l); hang(l, o)
+    shade(o, 40); unwrap(o); return o
+
 def around(o, count, axis='Y', centre=(0, 0, 0)):
     """Repeat an object count times around a world axis line through centre, as ONE object (spokes, bolts, petals)."""
     w = _world(o); c = Matrix.Translation(_v(centre)); return _many(o, [c @ Matrix.Rotation(2 * math.pi * i / count, 4, axis.upper()) @ c.inverted() @ w for i in range(count)])
