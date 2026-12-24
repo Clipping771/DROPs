@@ -107,8 +107,15 @@ function searchTools(session, { u, meta, run, fail }) {
   const defs = [...(session.searchableBuiltinDefs?.() || []), ...(session.deps.mcp?.toolDefs?.(new Set()) || [])];
   const exact = defs.find((def) => def.name.toLowerCase() === query);
   const terms = query.match(/[\p{L}\p{N}]+/gu) || [];
-  const names = exact ? [exact.name] : defs.filter(({ name, description }) => terms.length &&
+  const found = (list) => list.filter(({ name, description }) => terms.length &&
     terms.every((term) => `${name} ${description}`.toLowerCase().includes(term))).slice(0, 5).map(({ name }) => name);
+  let names = exact ? [exact.name] : found(defs);
+  // "blender execute code scene info" names two tools at once: no tool has all of the words. Then the tools whose own
+  // name holds the most of them, at least two.
+  if (!names.length) {
+    const score = (def) => terms.filter((term) => term.length > 2 && def.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(term)).length;
+    names = defs.map((def) => [score(def), def.name]).filter(([n]) => n >= 2).sort((a, b) => b[0] - a[0]).slice(0, 5).map(([, name]) => name);
+  }
   for (const name of names) loadMcpSchema(run, name);
   const text = names.length ? `Tools available on the next call: ${names.join(', ')}` : 'No built-in or connected MCP tools match that query.';
   run.guard.record(u.name, u.input, true);

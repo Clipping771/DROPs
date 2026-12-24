@@ -394,15 +394,34 @@ async function designReviewFindings(session, t, look, findings) {
   session.emit('notice', { internal: true, message: `Design review: ${reviewer} saw ${defects.length} visible defect(s) in the page; sending the agent back.` });
 }
 
+/** Pictures the run saved with the help of an MCP server: DROPs opens them itself, each version once. */
+async function savedPictureFindings(session, t, findings, images) {
+  const { s, run } = t;
+  if (!run.mcpWorked || !run.startedAt || s.uiCheck === false || !session.data?.projectDir || (run.pictureChecks || 0) >= 3) return;
+  const seen = (run.picturesSeen ||= new Map());
+  const fresh = discipline.savedPictures(session.data.projectDir, run.startedAt).filter((p) => seen.get(p.abs) !== p.mtime);
+  for (const p of fresh) seen.set(p.abs, p.mtime);
+  const bad = fresh.filter((p) => p.trouble);
+  const shown = discipline.canSeeImages(t.opts?.model) ? (bad.length ? bad : fresh).filter((p) => p.size < 3e6).slice(0, 1) : [];
+  if (!bad.length && !shown.length) return;
+  run.pictureChecks = (run.pictureChecks || 0) + 1;
+  for (const p of shown) images.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(p.abs).toString('base64') } });
+  const faults = shown.length ? await require('./fresh-eyes').freshLook(session, t, shown[0]) : '';
+  findings.push(`[DROPs opened the pictures you saved]${bad.map((p) => `\n- ${p.file}: ${p.trouble}. This is what the user will open: repair the scene and save it again.`).join('')}`
+    + (faults ? `\n${shown[0].file} is attached. ${require('./fresh-eyes').advice(shown[0].file, faults)}` : shown.length ? `\n${shown[0].file} is attached. Is everything the user asked for in it, whole, well lit and good to look at? If not, repair it and save it again; if it is, say what you see in it.` : ''));
+  if (bad.length) session.emit('notice', { internal: true, message: `DROPs opened ${bad[0].file}: ${bad[0].trouble.split(':')[0]}.` });
+}
+
 /**
  * MCP self-check: after the model changed something through an MCP server (Blender, Unity, UE5, ...) and did not
  * look at it itself, DROPs calls the server's screenshot tool (or, for a model that cannot see, its text summary)
- * and hands the model the result to compare with the request. Once per run; the same permission rules as any MCP
+ * and hands the model the result to compare with the request. Again after a repair, three times at most; the same permission rules as any MCP
  * call (full auto never calls an untrusted server; other modes ask unless the server is trusted or always allowed).
  */
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
-  if (!run.mcpDirty?.size || run.mcpLooked || s.uiCheck === false) return;
+  await savedPictureFindings(session, t, findings, images);
+  if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;
   const canSee = discipline.canSeeImages(t.opts?.model);
@@ -420,10 +439,12 @@ async function mcpLookFindings(session, t, findings, images) {
       if (r?.decision === 'deny') continue;
       if (r?.decision === 'always') session.alwaysAllow?.add(permKey);
     }
-    run.mcpLooked = true;
+    run.mcpLooked = (run.mcpLooked || 0) + 1;
     run.mcpDirty.delete(server);
     let res;
-    try { res = await mcp.call(full, {}, t.signal); } catch (e) {
+    const craft = require('./craft-3d');
+    const numbers = await craft.measure(mcp, server, t.signal, session.data.mode === 'yolo');
+    try { res = await mcp.call(full, canSee ? craft.aim(hit.tool, discipline.mcpLookArgs(hit.tool), numbers) : {}, t.signal); } catch (e) {
       if (t.signal?.aborted) throw e;
       res = { text: String(e?.message || e), isError: true };
     }
@@ -441,7 +462,7 @@ async function mcpLookFindings(session, t, findings, images) {
         logger.quiet('agent', 'mcp-look-list')(e);
       }
     }
-    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)));
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)) + (craft.measured(numbers) ? `\n\n${craft.measured(numbers)}` : ''));
     images.push(...shots);
     session.emit('notice', { internal: true, message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;

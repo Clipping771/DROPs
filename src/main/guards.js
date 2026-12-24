@@ -165,6 +165,9 @@ class LoopGuard {
     const f = this.fails.get(key) || 0;
     if (f >= this.limit) {
       this.metrics.loopBlocks++;
+      // A tool of a server does many different things: hold it back once, then let a changed call through. Blocked for good,
+      // a call that was right at last never got its chance.
+      if (key.startsWith('mcp__')) this.fails.set(key, this.limit - 1);
       const what = key.startsWith('edit:') ? `editing ${input.path} failed ${f} times in a row. Re-read the file with read_file to see its exact current content before editing again`
         : key.startsWith('shell:') ? `\`${key.slice(6)}\` commands failed ${f} times in a row without any code change in between. Read the error output carefully, fix the cause in the code, then run it again — or explain the blocker to the user`
           : `this kind of call failed ${f} times in a row. Change approach`;
@@ -219,6 +222,7 @@ class LoopGuard {
           this.recentEditSigs.delete(key);
         }
         this.shellFailsSinceEdit = false;
+        this.editedSince = new Set(this.exactFails.keys());
         this.sigCountsSinceEdit.clear();
       } else if (name === 'delete_file') {
         this.sigCountsSinceEdit.clear();
@@ -235,17 +239,21 @@ class LoopGuard {
       this.metrics.toolErrors++;
       // The same check fails with something new after an edit: one fault is fixed and the next one shows. That is progress,
       // not a loop; it was stopped in the middle of the work. A failure seen before counts as before.
-      if (key.startsWith('shell:')) {
+      if (key.startsWith('shell:') || key.startsWith('mcp__')) {
         const seen = this.seenFailures.get(key) || new Set(), text = failureText(output);
-        if (text && seen.size && !this.shellFailsSinceEdit && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) {
+        // Another call to the same tool that fails for another reason is a step on, not the same mistake again.
+        if (text && key.startsWith('mcp__') && seen.size && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) this.fails.delete(key);
+        if (text && seen.size && (key.startsWith('shell:') ? !this.shellFailsSinceEdit : this.editedSince?.has(sig)) && !seen.has(text) && seen.size <= MAX_NEW_FAILURES) {
           this.exactFails.delete(sig);
           this.totalShellFails.delete(key);
+          if (!key.startsWith('shell:')) this.fails.delete(key);
         }
         if (text) this.seenFailures.set(key, seen.add(text));
       }
       this.fails.set(key, (this.fails.get(key) || 0) + 1);
       const ef = (this.exactFails.get(sig) || 0) + 1;
       this.exactFails.set(sig, ef);
+      this.editedSince?.delete(sig);
       const snippet = String(output || '').replace(/\s+/g, ' ').trim().slice(0, 240);
       if (snippet) this.lastExactErr.set(sig, snippet);
       if (ef >= this.limit) {
@@ -402,7 +410,7 @@ function formatActionableToolError(name, input, rawMsg) {
   if (/EACCES|EPERM|permission denied|access is denied/i.test(base)) {
     return `${base} (Next step: check file permissions or whether another process holds a lock.)`;
   }
-  if (/ETIMEDOUT|timed out|timeout/i.test(base)) {
+  if (/ETIMEDOUT|timed out|timeout/i.test(base) && !base.includes('[DROPs]')) {
     return `${base} (Next step: narrow the scope, increase timeout, or use start_process for long-running servers.)`;
   }
   if (name === 'edit_file' && /not found|no match|did not match/i.test(base)) {

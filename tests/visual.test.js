@@ -68,3 +68,43 @@ test('finished files are shown from the project only, never secrets, and a copy 
     assert.equal(fs.existsSync(path.join(out, 'x')), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a picture made in this run is seen by somebody who did not make it before the user gets it', async () => {
+  const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+  const { showFiles } = require('../src/main/show-files');
+  const eyes = require('../src/main/fresh-eyes');
+  assert.equal(eyes.readJudgement('An apple.\nDELIVER'), '');
+  assert.equal(eyes.readJudgement('**FIX**'), null, 'a verdict without a reason is none');
+  for (const none of ['', 'It looks fine to me.', undefined]) assert.equal(eyes.readJudgement(none), null);
+  assert.equal(eyes.readJudgement('A heart.\n1. Stem: floats.\n**FIX**'), 'A heart.\n- Stem: floats.');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-eyes-'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const save = (f, at) => { fs.writeFileSync(path.join(root, f), png); fs.utimesSync(path.join(root, f), new Date(at), new Date(at)); };
+  const now = Date.now(), asked = [], events = [];
+  let reply = 'A red heart.\n- Stem: floats above the fruit.\nFIX', settings = {};
+  const session = { data: { projectDir: root, model: 'cp_x:some-30b', lastUserGoal: { text: 'draw an apple' } }, settings: () => settings, deps: {}, emit: (type) => events.push(type),
+    requestModel: async (_what, o) => { asked.push(o); if (reply instanceof Error) throw reply; return { content: [{ type: 'text', text: reply }], usage: {} }; } };
+  const show = (run, files, more = {}) => showFiles(session, { u: { id: 'f', input: { files: files.map((p) => ({ path: p })), ...more } }, meta: {}, run, opts: { model: 'cp_x:some-30b' }, ctx: {} });
+  const count = () => { const n = events.filter((e) => e === 'files').length; events.length = 0; return n; };
+  try {
+    save('apple.png', now); save('photo.png', now - 60_000);
+    let run = { startedAt: now - 1000 };
+    const first = await show(run, ['apple.png']);
+    assert.match(first.content, /Not shown to the user yet[\s\S]*floats above the fruit/);
+    assert.deepEqual([first.is_error, count(), asked.length], [true, 0, 1]);
+    assert.match(asked[0].messages[0].content[1].text, /draw an apple/);
+    assert.equal(asked[0].messages.length, 1, 'no history: it is judged as somebody else\'s work');
+    assert.ok(!(await show(run, ['apple.png'])).is_error, 'the same picture is not held back twice');
+    assert.deepEqual([count(), asked.length], [1, 1]);
+    for (let i = 1; i < 6; i++) { save('apple.png', now + i * 1000); await show(run, ['apple.png']); }
+    assert.deepEqual([asked.length, count()], [eyes.MAX_LOOKS, 3], 'never for ever: after three looks the user gets it');
+    asked.length = 0; run = { startedAt: now - 1000 };
+    assert.ok(!(await show(run, ['photo.png'])).is_error);
+    assert.equal(asked.length, 0, 'the user\'s own picture is not judged');
+    save('new.png', now); await show(run, ['photo.png', 'new.png'], { compare: true });
+    assert.equal(asked.length, 1); count();
+    for (const other of ['An apple.\nDELIVER', '', new Error('offline')]) { reply = other; assert.ok(!(await show({ startedAt: now - 1000 }, ['new.png'])).is_error); assert.equal(count(), 1); }
+    asked.length = 0; settings = { designReview: false }; await show({ startedAt: now - 1000 }, ['new.png']);
+    assert.equal(asked.length, 0, 'it can be switched off');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -1,0 +1,541 @@
+// Building tools that DROPs puts into the open Blender as the module drops_kit: every step small models get wrong by hand
+// (origins, applied scale, parents, UVs, lighter versions, camera distance) is done here once and right. It changes nothing by itself.
+module.exports = String.raw`import bpy, bmesh, math, os
+import numpy as np
+from mathutils import Vector, Matrix, Euler
+
+def _v(p): return Vector([float(c) for c in p])
+def _coll(name):
+    if hasattr(name, 'all_objects'): return name
+    c = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    if c.name not in bpy.context.scene.collection.children and not any(c.name in k.children for k in bpy.data.collections): bpy.context.scene.collection.children.link(c)
+    return c
+def _objs(what):
+    if isinstance(what, str): what = bpy.data.collections.get(what) or bpy.data.objects.get(what)
+    if what is None: raise ValueError('no collection or object of this name')
+    if hasattr(what, 'all_objects'): return [o for o in what.all_objects]
+    return [what] if hasattr(what, 'matrix_world') else [bpy.data.objects[o] if isinstance(o, str) else o for o in what]
+def _world(o):
+    # Worked out from the parents, so it is right for hidden and just moved objects too.
+    m = o.matrix_basis.copy()
+    return _world(o.parent) @ o.matrix_parent_inverse @ m if o.parent else m
+
+def wipe(*names):
+    """Remove these collections or objects (by name) and everything in them. Other things stay."""
+    n = 0
+    for name in names:
+        c = bpy.data.collections.get(name); one = bpy.data.objects.get(name)
+        for o in (list(c.all_objects) if c else []) + ([one] if one else []):
+            d = o.data; bpy.data.objects.remove(o); n += 1
+            if isinstance(d, bpy.types.Mesh) and not d.users: bpy.data.meshes.remove(d)
+        if c: bpy.data.collections.remove(c)
+    return n
+
+def size(what):
+    """True world bounds from the points of the finished meshes: (low, high, size)."""
+    dg = bpy.context.evaluated_depsgraph_get(); lo = np.full(3, 1e9); hi = -lo
+    for o in _objs(what):
+        if o.type != 'MESH': continue
+        m = o.evaluated_get(dg).data if o.modifiers else o.data; n = len(m.vertices)
+        if not n: continue
+        a = np.empty(n * 3, dtype=np.float32); m.vertices.foreach_get('co', a); w = np.array(_world(o)); a = a.reshape(-1, 3) @ w[:3, :3].T + w[:3, 3]
+        lo = np.minimum(lo, a.min(0)); hi = np.maximum(hi, a.max(0))
+    if lo[0] > hi[0]: raise ValueError('nothing with a shape in it')
+    r = lambda x: tuple(round(float(c), 4) for c in x)
+    return r(lo), r(hi), r(hi - lo)
+
+def unwrap(o, scale=1.0):
+    """UVs in metres from the side each face looks to: same grain size everywhere, never squeezed. The long axis of the object runs along U."""
+    m = o.data; uv = (m.uv_layers.active or m.uv_layers.new(name='UVMap')).data
+    n = len(m.vertices); a = np.empty(n * 3, dtype=np.float32); m.vertices.foreach_get('co', a); a = a.reshape(-1, 3)
+    long = int(np.argmax(a.max(0) - a.min(0))) if n else 0; out = np.empty(len(m.loops) * 2, dtype=np.float32)
+    for f in m.polygons:
+        k = max(range(3), key=lambda i: abs(f.normal[i])); u, v = [i for i in range(3) if i != k]
+        if v == long: u, v = v, u
+        for l, i in zip(f.loop_indices, f.vertices): out[2 * l] = a[i][u] / scale; out[2 * l + 1] = a[i][v] / scale
+    uv.foreach_set('uv', out); m.update(); return o
+
+def mesh(name, points, faces, at=(0, 0, 0), into='Model', material=None, bevel=0, smooth=30, rot=(0, 0, 0), subdiv=0, solid=0, mirror=''):
+    """The base of all: points are LOCAL (around the object's own origin), at is where the origin goes, rot in degrees. Everything is applied."""
+    old = bpy.data.objects.get(name)
+    if old: d = old.data; bpy.data.objects.remove(old); (bpy.data.meshes.remove(d) if isinstance(d, bpy.types.Mesh) and not d.users else None)
+    bad = [f for f in faces if any(i < 0 or i >= len(points) for i in f)]
+    if bad: raise ValueError(f'{name}: face {list(bad[0])[:8]} names a point that does not exist (0 to {len(points) - 1})')
+    m = bpy.data.meshes.new(name); m.from_pydata([_v(p) for p in points], [], [list(f) for f in faces]); m.validate(); o = bpy.data.objects.new(name, m); _coll(into).objects.link(o)
+    b = bmesh.new(); b.from_mesh(m)
+    if mirror:
+        k = 'XYZ'.index(mirror.upper()); n = Vector([float(i == k) for i in range(3)])
+        side = sum(v.co[k] for v in b.verts) >= 0
+        bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], dist=1e-5, plane_co=(0, 0, 0), plane_no=n, clear_inner=side, clear_outer=not side)
+        bmesh.ops.mirror(b, geom=b.verts[:] + b.edges[:] + b.faces[:], matrix=Matrix.Identity(4), merge_dist=1e-4, axis=mirror.upper())
+    bmesh.ops.remove_doubles(b, verts=b.verts[:], dist=1e-5); bmesh.ops.dissolve_degenerate(b, edges=b.edges[:], dist=1e-6)
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); b.to_mesh(m); b.free()
+    for kind, on in (('SUBSURF', subdiv), ('SOLIDIFY', solid), ('BEVEL', bevel)):
+        if not on: continue
+        q = o.modifiers.new(kind.title(), kind)
+        if kind == 'SUBSURF': q.levels = q.render_levels = int(on)
+        elif kind == 'SOLIDIFY': q.thickness = on; q.offset = 0
+        else: q.width = on; q.segments = 2; q.limit_method = 'ANGLE'; q.angle_limit = math.radians(35); q.use_clamp_overlap = True
+    if o.modifiers: bake(o)
+    m = o.data; r = Euler([math.radians(x) for x in rot]).to_matrix().to_4x4()
+    if any(rot): m.transform(r)
+    o.location = _v(at); shade(o, smooth); unwrap(o)
+    if material: paint(o, material)
+    return o
+
+def bake(o):
+    """Apply all modifiers without operators or selection."""
+    dg = bpy.context.evaluated_depsgraph_get(); dg.update(); new = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); old = o.data; name = old.name
+    o.modifiers.clear(); o.data = new
+    if not old.users: bpy.data.meshes.remove(old)
+    new.name = name; return o
+
+def shade(o, angle=30):
+    m = o.data; m.polygons.foreach_set('use_smooth', [bool(angle)] * len(m.polygons))
+    if angle: m.set_sharp_from_angle(angle=math.radians(angle))
+    m.update(); return o
+
+def paint(o, material):
+    material = bpy.data.materials[material] if isinstance(material, str) else material
+    for x in _objs(o) if not hasattr(o, 'data') else [o]: x.data.materials.clear(); x.data.materials.append(material)
+    return o
+
+def box(name, dims, at=(0, 0, 0), bevel=0.004, **k):
+    """A block of dims (x, y, z) in metres, its middle at 'at'."""
+    x, y, z = [d / 2 for d in dims]; p = [(a, b, c) for c in (-z, z) for a, b in ((-x, -y), (x, -y), (x, y), (-x, y))]
+    return mesh(name, p, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], at, bevel=min(bevel, min(dims) * 0.3), **k)
+
+_AX = {'Z': lambda a, b, c: (a, b, c), 'Y': lambda a, b, c: (b, c, a), 'X': lambda a, b, c: (c, a, b)}
+def lathe(name, profile, at=(0, 0, 0), axis='Z', sides=48, closed=False, **k):
+    """Anything round: profile = [(radius, along the axis), ...] turned around the axis. closed=True joins last to first (a tyre, a ring)."""
+    f = _AX[axis.upper()]; p, rows = [], []
+    for r, h in profile:
+        if r < 1e-6: rows.append([len(p)]); p.append(f(0, 0, h)); continue
+        rows.append(list(range(len(p), len(p) + sides))); p += [f(r * math.cos(2 * math.pi * i / sides), r * math.sin(2 * math.pi * i / sides), h) for i in range(sides)]
+    q = []
+    for a, b in zip(rows, rows[1:] + ([rows[0]] if closed else [])):
+        for i in range(sides):
+            j = (i + 1) % sides; t = [a[i % len(a)], a[j % len(a)], b[j % len(b)], b[i % len(b)]]; t = list(dict.fromkeys(t))
+            if len(t) > 2: q.append(t)
+    if not closed:
+        for r in (rows[0], rows[-1]):
+            if len(r) > 1: q.append(r)
+    return mesh(name, p, q, at, **k)
+
+def loft(name, rings, at=(0, 0, 0), subdiv=1, caps=True, **k):
+    """One flowing skin through rings of 3D points. Every ring has the same number of points, starting at the same place and going the same way round."""
+    n = len(rings[0])
+    if any(len(r) != n for r in rings): raise ValueError(f'{name}: rings have {sorted(set(len(r) for r in rings))} points, they must all have the same number')
+    p = [c for r in rings for c in r]; q = [(a * n + i, a * n + (i + 1) % n, a * n + n + (i + 1) % n, a * n + n + i) for a in range(len(rings) - 1) for i in range(n)]
+    if caps: q += [tuple(range(n)), tuple((len(rings) - 1) * n + i for i in range(n))]
+    return mesh(name, p, q, at, subdiv=subdiv, **k)
+
+def ring(centre, width, height, axis='X', points=16, power=2.5):
+    """A cross-section for loft: width x height around the centre, across the axis. power 2 = ellipse, 4 = rounded box."""
+    c = _v(centre); out = []
+    for i in range(points):
+        t = 2 * math.pi * i / points; a, b = math.cos(t), math.sin(t)
+        a = math.copysign(abs(a) ** (2 / power), a) * width / 2; b = math.copysign(abs(b) ** (2 / power), b) * height / 2
+        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[axis.upper()])))
+    return out
+
+def _frames(pts, up):
+    out, last = [], None
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized(); s = t.cross(last[1] if last else up)
+        if s.length < 1e-4: s = t.cross(Vector((1, 0, 0)) if abs(t.x) < 0.9 else Vector((0, 1, 0)))
+        s.normalize(); last = (s, s.cross(t).normalized()); out.append(last)
+    return out
+def tube(name, points, radius, sides=16, **k):
+    """A pipe, cable, handle or stalk along points; radius is one number or one per point."""
+    pts = [_v(p) for p in points]; rr = radius if hasattr(radius, '__len__') else [radius] * len(pts)
+    return loft(name, [[tuple(p + (s * math.cos(2 * math.pi * i / sides) + u * math.sin(2 * math.pi * i / sides)) * r) for i in range(sides)] for p, r, (s, u) in zip(pts, rr, _frames(pts, Vector((0, 0, 1))))], subdiv=0, **k)
+def strip(name, points, across, width, thick, out=(0, 0, 1), bevel=0.001, **k):
+    """A flat band (strap, trim, belt) lying along points ON a surface: across = direction of its width, out = side it stands out to. It grows outwards by thick."""
+    pts = [_v(p) for p in points]; w = _v(across).normalized() * width / 2; rings = []; o = _v(out)
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized(); n = t.cross(w).normalized()
+        if n.dot(o) < 0: n = -n
+        o = n; rings.append([tuple(p - w - n * 0.001), tuple(p + w - n * 0.001), tuple(p + w + n * thick), tuple(p - w + n * thick)])
+    return loft(name, rings, subdiv=0, bevel=bevel, **k)
+def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, cells=0, **k):
+    """A plate of any outline [(a, b), ...]. axis = the thin direction; the outline lies in the other two, in the order Z: (x, y), Y: (x, z), X: (y, z)."""
+    f = {'Z': lambda a, b, h: (a, b, h), 'Y': lambda a, b, h: (a, h, b), 'X': lambda a, b, h: (h, a, b)}[axis.upper()]; n = len(outline)
+    p = [f(a, b, h) for h in (-thick / 2, thick / 2) for a, b in outline]
+    o = mesh(name, p, [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], at, bevel=min(bevel, thick * 0.3), **k)
+    if cells:
+        b = bmesh.new(); b.from_mesh(o.data); lo = [min(v.co[i] for v in b.verts) for i in range(3)]; hi = [max(v.co[i] for v in b.verts) for i in range(3)]; thin = 'XYZ'.index(axis.upper())
+        for i in range(3):
+            if i == thin: continue
+            for c in range(1, cells): bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], dist=1e-6, plane_co=[lo[j] + (hi[j] - lo[j]) * c / cells if j == i else 0 for j in range(3)], plane_no=[float(j == i) for j in range(3)])
+        b.to_mesh(o.data); b.free(); shade(o, 30); unwrap(o)
+    return o
+
+def _soft(limb, steps=4):
+    # A flowing line through the stations instead of straight pieces with corners.
+    a = np.array([[*s[:4], s[4] if len(s) > 4 else s[3]] for s in limb], dtype=float); e = np.vstack([2 * a[0] - a[1], a, 2 * a[-1] - a[-2]]); out = []
+    for i in range(1, len(e) - 2):
+        p, q, r, s = e[i - 1:i + 3]
+        for t in np.arange(steps) / steps: c = 0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t * t + (3 * q - p - 3 * r + s) * t ** 3); c[3:] = np.maximum(c[3:], np.minimum(q, r)[3:] * 0.9); out.append(tuple(c))
+    return out + [tuple(a[-1])]
+def body(name, limbs, at=(0, 0, 0), detail=0.006, faces=16000, soften=6, **k):
+    """ONE skin around limbs that grow into each other (person, animal, plant, root, organic handle). limbs = lists of stations (x, y, z, r) or (x, y, z, r_side, r_depth), each limb a chain that starts INSIDE the part it grows from: torso, neck and head, arm to palm, every finger, leg, foot. More stations where the form swells (shoulder, calf, jaw). detail = smallest thing kept, in metres."""
+    b = bmesh.new(); n = 20
+    for i, limb in enumerate(limbs):
+        if len(limb) < 2: raise ValueError(f'{name}: limb {i} needs at least 2 stations')
+        limb = _soft(limb); pts = [_v(s[:3]) for s in limb]; rr = [(s[3], s[4] if len(s) > 4 else s[3]) for s in limb]
+        # Round ends: two more small rings beyond the first and the last station.
+        d0 = (pts[0] - pts[1]).normalized(); d1 = (pts[-1] - pts[-2]).normalized(); r0, r1 = min(rr[0]), min(rr[-1])
+        P = [pts[0] + d0 * r0 * 0.9, pts[0] + d0 * r0 * 0.55] + pts + [pts[-1] + d1 * r1 * 0.55, pts[-1] + d1 * r1 * 0.9]; Q = [(a * 0.42, c * 0.42) for a, c in rr[:1]] + [(a * 0.83, c * 0.83) for a, c in rr[:1]] + rr + [(a * 0.83, c * 0.83) for a, c in rr[-1:]] + [(a * 0.42, c * 0.42) for a, c in rr[-1:]]
+        rows = []
+        for j, (p, (ra, rb)) in enumerate(zip(P, Q)):
+            t = (P[min(j + 1, len(P) - 1)] - P[max(j - 1, 0)]).normalized(); s = Vector((0, 1, 0)).cross(t)
+            if s.length < 0.15: s = Vector((1, 0, 0)) - t * t.x
+            s.normalize(); u = t.cross(s); rows.append([b.verts.new(p + s * ra * math.cos(2 * math.pi * q / n) + u * rb * math.sin(2 * math.pi * q / n)) for q in range(n)])
+        for x, y in zip(rows, rows[1:]):
+            for q in range(n): b.faces.new((x[q], x[(q + 1) % n], y[(q + 1) % n], y[q]))
+        b.faces.new(rows[0][::-1]); b.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); m = bpy.data.meshes.new(name); b.to_mesh(m); b.free(); p = [tuple(v.co) for v in m.vertices]; f = [tuple(x.vertices) for x in m.polygons]; bpy.data.meshes.remove(m)
+    o = mesh(name, p, f, at, **k); q = o.modifiers.new('One', 'REMESH'); q.mode = 'VOXEL'; q.voxel_size = detail; q.use_smooth_shade = True; bake(o)
+    if soften: q = o.modifiers.new('Soft', 'SMOOTH'); q.factor = 0.5; q.iterations = soften; bake(o)
+    if len(o.data.polygons) > faces: q = o.modifiers.new('Less', 'DECIMATE'); q.ratio = faces / len(o.data.polygons) / 2; q.use_symmetry = False; bake(o)
+    b = bmesh.new(); b.from_mesh(o.data); left = set(b.verts); bits = []
+    while left:
+        st = [left.pop()]; g = [st[0]]
+        while st:
+            for e in st.pop().link_edges:
+                for v in e.verts:
+                    if v in left: left.remove(v); st.append(v); g.append(v)
+        bits.append(g)
+    b.free()
+    if k.get('material'): paint(o, k['material'])
+    shade(o, 60); unwrap(o)
+    if len(bits) > 1: print(f'{name}: {len(bits)} separate pieces. A limb does not start inside the part it should grow from.')
+    return o
+def cover(o, name, where, thick=0.008, into=None, material=None, ease=0.004):
+    """Clothing, armour, bark or fur shell that fits: copies the faces of a skin for which where(x, y, z) is True (world metres), moves them out by ease and gives them thickness. Make several with different where: shirt, trousers, boots, hair."""
+    old = bpy.data.objects.get(name)
+    if old: bpy.data.objects.remove(old)
+    w = _world(o); b = bmesh.new(); b.from_mesh(o.data); out = [f for f in b.faces if not where(*(w @ f.calc_center_median()))]
+    if len(out) == len(b.faces): b.free(); lo, hi, _ = size(o); raise ValueError(f'{name}: nothing of {o.name} is there; it reaches from {lo} to {hi}')
+    bmesh.ops.delete(b, geom=out, context='FACES')
+    for _ in range(25): # an even hem instead of a saw edge
+        e = [v for v in b.verts if any(x.is_boundary for x in v.link_edges)]; new = {v: sum(((x.other_vert(v)).co for x in v.link_edges if x.is_boundary), Vector()) / max(1, sum(x.is_boundary for x in v.link_edges)) for v in e}
+        for v, c in new.items(): v.co = v.co.lerp(c, 0.5)
+    b.normal_update(); go = {v: v.normal.copy() for v in b.verts}
+    for v, d in go.items(): v.co += d * ease
+    m = bpy.data.meshes.new(name); b.to_mesh(m); b.free(); m.materials.clear(); c = bpy.data.objects.new(name, m); (_coll(into) if into else o.users_collection[0]).objects.link(c); c.matrix_basis = w
+    q = c.modifiers.new('Thick', 'SOLIDIFY'); q.thickness = thick; q.offset = 1; q.use_even_offset = False; q.use_quality_normals = True; bake(c); shade(c, 50); unwrap(c)
+    if material: paint(c, material)
+    return c
+def rig(objects, bones, name='Rig'):
+    """Bones that move the model. bones = {'Name': (head, tail, 'Parent' or None), ...} in world metres. Every object follows the nearest bones with soft weights."""
+    wipe(name); obs = [o for o in _objs(objects) if o.type == 'MESH']; a = bpy.data.armatures.new(name); r = bpy.data.objects.new(name, a); obs[0].users_collection[0].objects.link(r); vl = bpy.context.view_layer; vl.objects.active = r; bpy.ops.object.mode_set(mode='EDIT')
+    try:
+        for n, (h, t, p) in bones.items(): e = a.edit_bones.new(n); e.head = _v(h); e.tail = _v(t)
+        for n, (h, t, p) in bones.items():
+            if p: a.edit_bones[n].parent = a.edit_bones[p]
+    finally: bpy.ops.object.mode_set(mode='OBJECT')
+    H = np.array([bones[n][0] for n in bones], dtype=float); D = np.array([bones[n][1] for n in bones], dtype=float) - H; L = (D * D).sum(1)
+    for o in obs:
+        w = np.array(_world(o)); c = np.array([v.co[:] for v in o.data.vertices]) @ w[:3, :3].T + w[:3, 3]; d = np.empty((len(c), len(H)))
+        for i in range(len(H)): s = np.clip(((c - H[i]) @ D[i]) / max(L[i], 1e-9), 0, 1); d[:, i] = np.linalg.norm(c - H[i] - s[:, None] * D[i], axis=1)
+        near = d.min(1, keepdims=True); g = 1 / (d / (near + 0.004)) ** 6; g[g < 0.05] = 0; top = np.argsort(-g, 1)[:, :4]; keep = np.zeros_like(g); np.put_along_axis(keep, top, np.take_along_axis(g, top, 1), 1); keep /= keep.sum(1, keepdims=True); o.vertex_groups.clear()
+        for i, n in enumerate(bones):
+            vg = o.vertex_groups.new(name=n); q = np.round(keep[:, i], 2)
+            for x in np.unique(q[q > 0]): vg.add([int(j) for j in np.nonzero(q == x)[0]], float(x), 'REPLACE')
+        for q in [q for q in o.modifiers if q.type == 'ARMATURE']: o.modifiers.remove(q)
+        q = o.modifiers.new('Rig', 'ARMATURE'); q.object = r; hang([o], r)
+    bpy.context.view_layer.update(); return r
+def _tree(o):
+    from mathutils.bvhtree import BVHTree
+    w = _world(o); return BVHTree.FromPolygons([w @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons])
+def cut(o, tools, keep=False):
+    """Take the shape of other objects out of o: wheel arches (a lathe), openings, and joints between panels (a thin panel or strip that goes a few mm into the skin). The tools are removed afterwards. The cut faces get the tool's material when it has one."""
+    for t in _objs(tools):
+        before = o.data.copy(); q = o.modifiers.new('Cut', 'BOOLEAN'); q.operation = 'DIFFERENCE'; q.solver = 'EXACT'; q.object = t; bpy.context.view_layer.update(); bake(o)
+        if len(o.data.polygons) < 4: old = o.data; o.data = before; bpy.data.meshes.remove(old); raise ValueError(f'{t.name} took everything away from {o.name}: it is too big or stands wrong. Nothing was changed.')
+        bpy.data.meshes.remove(before)
+        if not keep: d = t.data; bpy.data.objects.remove(t); (bpy.data.meshes.remove(d) if not d.users else None)
+    shade(o, 30); unwrap(o); return o
+def _outline(b, w, line, axis, side):
+    h = 'XYZ'.index(axis.upper()); u, v = [i for i in range(3) if i != h]; line = [(float(p), float(q)) for p, q in line]; inv = w.inverted(); lo = [min(p[i] for p in line) for i in (0, 1)]; hi = [max(p[i] for p in line) for i in (0, 1)]
+    def faces():
+        for f in b.faces:
+            c = [w @ x.co for x in f.verts]; n = (w.to_3x3() @ f.normal)[h]
+            if (side == '+' and n <= 0) or (side == '-' and n >= 0) or abs(n) < 1e-3: continue
+            if min(p[u] for p in c) < hi[0] and max(p[u] for p in c) > lo[0] and min(p[v] for p in c) < hi[1] and max(p[v] for p in c) > lo[1]: yield f
+    for p, q in zip(line, line[1:] + line[:1]):
+        n = Vector((0, 0, 0)); n[u] = -(q[1] - p[1]); n[v] = q[0] - p[0]
+        if n.length < 1e-9: continue
+        c = Vector((0, 0, 0)); c[u], c[v] = p; g = []
+        for f in faces():
+            # Only faces this edge of the outline runs through, so the rest of the skin stays as it is.
+            s = [(((w @ x.co)[u] - p[0]) * (q[0] - p[0]) + ((w @ x.co)[v] - p[1]) * (q[1] - p[1])) / ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) for x in f.verts]
+            if max(s) > 0 and min(s) < 1: g.append(f)
+        geo = list({e for f in g for e in f.edges}) + list({x for f in g for x in f.verts}) + g
+        if g: bmesh.ops.bisect_plane(b, geom=geo, dist=1e-6, plane_co=inv @ c, plane_no=(inv.to_3x3() @ n).normalized())
+    def inside(x, y):
+        r = False
+        for (a, c), (d, e) in zip(line, line[1:] + line[:1]):
+            if (c > y) != (e > y) and x < (d - a) * (y - c) / (e - c) + a: r = not r
+        return r
+    return lambda x, y, z, nx, ny, nz: inside((x, y, z)[u], (x, y, z)[v]) and abs((nx, ny, nz)[h]) > 0.05 and (side == 'both' or ((nx, ny, nz)[h] > 0) == (side == '+'))
+def region(o, where, material, sink=0.0, frame=0.0, axis='Y', side='both'):
+    """Give a part of ONE skin another material: windows in a cabin, a stripe, a sole. where = outline [(a, b), ...] in world metres seen along axis (Y: (x, z), X: (y, z), Z: (x, y)), cut in with clean edges on side '+', '-' or 'both'; or a function (x, y, z, nx, ny, nz) -> True that picks whole faces. frame leaves a border of the old material, sink pushes the area inwards (0.004 looks like glass set in a frame)."""
+    m = o.data; w = _world(o); r = w.to_3x3(); material = bpy.data.materials[material] if isinstance(material, str) else material
+    if material.name not in m.materials: m.materials.append(material)
+    k = m.materials.find(material.name); b = bmesh.new(); b.from_mesh(m)
+    if not callable(where): where = _outline(b, w, where, axis, side)
+    b.faces.ensure_lookup_table(); f = [x for x in b.faces if where(*(w @ x.calc_center_median()), *(r @ x.normal).normalized())]
+    if not f: b.free(); lo, hi, _ = size(o); raise ValueError(f'no face of {o.name} is in that region; it reaches from {lo} to {hi}. Use subdiv=2 for a finer skin.')
+    if sink or frame: bmesh.ops.inset_region(b, faces=f, thickness=max(frame, 0.002), depth=-sink, use_even_offset=True, use_boundary=True)
+    for x in f: x.material_index = k
+    n = len(f); b.to_mesh(m); b.free(); shade(o, 30); unwrap(o); return n
+def wrap(o, onto, axis='Y', lift=0.0):
+    """Bend a flat part onto a curved skin (lamp, badge, door skin, pocket): every point keeps its thickness and moves along the axis until the part lies on the surface. Give it enough points first (kit.panel(..., cells=8))."""
+    t = _tree(onto); w = _world(o); inv = w.inverted(); k = 'XYZ'.index(axis.upper()); pts = [w @ v.co for v in o.data.vertices]; mid = (_v(size(onto)[0]) + _v(size(onto)[1])) / 2; here = sum(p[k] for p in pts) / len(pts); side = 1 if here >= mid[k] else -1; base = min(p[k] * side for p in pts); new = []; missed = 0
+    for p in pts:
+        s = p.copy(); s[k] = side * 1e3; d = Vector([-side if i == k else 0 for i in range(3)]); h = t.ray_cast(s, d)[0]
+        if h is None: h = t.find_nearest(p)[0]; missed += 1
+        q = p.copy(); q[k] = h[k] + side * (p[k] * side - base + lift); new.append(q)
+    if missed == len(pts): raise ValueError(f'{o.name} does not lie in front of {onto.name} along {axis}')
+    for v, q in zip(o.data.vertices, new): v.co = inv @ q
+    o.data.update(); shade(o, 30); unwrap(o); return o
+def _between(xs, ys, x):
+    """Through all given values without overshooting (monotone cubic)."""
+    if x <= xs[0]: return ys[0]
+    if x >= xs[-1]: return ys[-1]
+    i = next(i for i in range(len(xs) - 1) if x <= xs[i + 1]); h = xs[i + 1] - xs[i]
+    d = [(ys[k + 1] - ys[k]) / (xs[k + 1] - xs[k]) for k in range(len(xs) - 1)]
+    m = [0.0 if a * b <= 0 else 2 * a * b / (a + b) for a, b in zip(d, d[1:])]; m = [d[0]] + m + [d[-1]]
+    t = (x - xs[i]) / h; s = 1 - t
+    return ys[i] * (1 + 2 * t) * s * s + m[i] * h * t * s * s + ys[i + 1] * t * t * (3 - 2 * t) - m[i + 1] * h * t * t * s
+
+def hull(name, stations, wheels=(), windows=(), screens=(), doors=(), material=None, glass_material=None, dark=None, into='Model', well=0.3, lip=0.012, step=0.07):
+    """The body of a car, van, bus, truck cab or train as ONE closed skin, its length along X. stations, from one end to the other, 7 or more: (x, half_width, bottom, belt, top, roof_half_width).
+    belt = the line under the windows; top = highest point there (hood, screen, roof or boot); roof_half_width is a little less than half_width. wheels: (x, z, opening_radius), cut on both sides, with wells and lips.
+    windows: (x_from, x_to) of each side window, pillars stay between them. screens: (x_from, x_to) where the top climbs or falls between hood and roof. doors: (x_from, x_to), joints on both sides below the windows. Glass becomes the object <name>_Glass, the lips <name>_Lips, the joints <name>_Joints. Lamps, grille, mirrors, handles and seats are parts of their own."""
+    st = sorted([tuple(float(c) for c in s) for s in stations])
+    if len(st) < 4 or any(len(s) != 6 for s in st): raise ValueError('stations: at least 4 of (x, half_width, bottom, belt, top, roof_half_width)')
+    for s in st:
+        if not s[2] < s[3] <= s[4] or s[1] <= 0 or s[5] <= 0: raise ValueError(f'station at x={s[0]}: bottom < belt <= top, and widths above 0, please')
+    X = [s[0] for s in st]; at = lambda x: [_between(X, [s[i] for s in st], x) for i in range(1, 6)]
+    a, b = X[0], X[-1]; soft = min(0.05, (b - a) * 0.02)
+    for x0, x1 in list(windows) + list(screens):
+        if not a < min(x0, x1) < max(x0, x1) < b: raise ValueError(f'opening {x0}..{x1} is not inside the body {a}..{b}')
+    for x, z, r in wheels:
+        belt = min(at(x + k * r)[2] for k in (-0.5, 0, 0.5))
+        if z + r > belt - 0.03: raise ValueError(f'the wheel opening at x={x} reaches z={z + r:.2f}, but the belt there is at {belt:.2f}: put the belt of the stations near it at {z + r + 0.05:.2f} or higher, or make the opening smaller')
+    fixed = sorted({a, b, a + soft, b - soft} | {float(x) for w in list(windows) + list(screens) for x in w}); xs = []
+    for p, q in zip(fixed, fixed[1:]): n = max(1, round((q - p) / step)); xs += [p + (q - p) * i / n for i in range(n)]
+    xs.append(b)
+    def half(x, tuck=1.0):
+        w, lo, belt, top, r = at(x); h = belt - lo; e = 0.95 * w; up = top - belt; r = min(r, e)
+        mid = (lo + top) / 2; line = [(0, lo), (0.5 * w, lo), (0.92 * w, lo), (0.985 * w, lo + 0.1 * h), (w, lo + 0.35 * h), (w, lo + 0.68 * h), (0.985 * w, belt - 0.05 * h), (e, belt), (e + (r - e) * 0.1, belt + 0.1 * up), (e + (r - e) * 0.86, belt + 0.86 * up), (r * 0.9, belt + 0.97 * up), (r * 0.5, top), (0, top)]
+        return [(y * tuck, mid + (z - mid) * tuck) for y, z in line]
+    pts, faces, kind = [], [], []; R = 24; J = lambda i: i if i <= 12 else 24 - i
+    for x in xs:
+        line = half(x, 0.93 if x in (a, b) else 1.0); pts += [(x, line[J(i)][0] * (1 if i <= 12 else -1), line[J(i)][1]) for i in range(R)]
+    inside = lambda x, spans: any(min(s) < x < max(s) for s in spans)
+    for c in range(len(xs) - 1):
+        m = (xs[c] + xs[c + 1]) / 2
+        for i in range(R):
+            lo = min(J(i), J((i + 1) % R)); faces.append((c * R + i, c * R + (i + 1) % R, (c + 1) * R + (i + 1) % R, (c + 1) * R + i))
+            kind.append(1 if (lo == 8 and inside(m, windows)) or (lo >= 10 and inside(m, screens)) else 0)
+    for c in (0, len(xs) - 1):
+        for j in range(12):
+            q = [c * R + j, c * R + j + 1, c * R + (24 - j - 1) % R, c * R + (24 - j) % R]; faces.append(tuple(dict.fromkeys(q))); kind.append(0)
+    wipe(name + '_Glass', name + '_Lips', name + '_Joints'); o = mesh(name, pts, faces, into=into, smooth=40)
+    paintwork = material or surface(name + '_Paint', (0.6, 0.05, 0.05), 0.3, 0.3, wear=0.02, bumps=0.02); pane = glass_material or glass(name + '_Window', (0.25, 0.3, 0.34), 0.45); black = dark or surface(name + '_Well', (0.02, 0.02, 0.02), 0, 0.8)
+    o.data.materials.clear(); [o.data.materials.append(m) for m in (paintwork, pane, black)]
+    from mathutils.kdtree import KDTree
+    near = KDTree(len(faces))
+    for i, f in enumerate(faces): near.insert(sum((Vector(pts[v]) for v in f), Vector()) / len(f), i)
+    near.balance()
+    for f in o.data.polygons: f.material_index = kind[near.find(sum((o.data.vertices[v].co for v in f.vertices), Vector()) / len(f.vertices))[1]]
+    rims = []; seams = []
+    def on_side(x, z, s):
+        line = half(x)[2:8]; return (x, s * next((p[0] + (q[0] - p[0]) * (z - p[1]) / max(q[1] - p[1], 1e-6) for p, q in zip(line, line[1:]) if p[1] <= z <= q[1]), at(x)[0]), z)
+    for x, z, r in wheels:
+        w = at(x)[0]
+        for s in (1, -1):
+            t = lathe('Tool', [(0, 0), (r, 0), (r, well + 0.2), (0, well + 0.2)], (x, s * (w - well) if s > 0 else -(w + 0.2), z), axis='Y', sides=64, into=into, material=black); cut(o, t)
+            arc = []
+            for i in range(49):
+                g = math.radians(-60 + 300 * i / 48); px, pz = x + r * math.cos(g), z + r * math.sin(g); low, belt = at(px)[1:3]
+                if pz < low + 0.01 or pz > belt - 0.005: continue
+                arc.append(on_side(px, pz, s))
+            if lip and len(arc) > 3: rims.append(tube(f'Lip{len(rims)}', arc, lip, sides=8, into=into, material=paintwork))
+    for d0, d1 in doors:
+        for s in (1, -1):
+            way = [(d0, k) for k in range(8, -1, -1)] + [(d0 + (d1 - d0) * k / 12, 0) for k in range(1, 12)] + [(d1, k) for k in range(9)]; line = []
+            for x, k in way:
+                low, belt = at(x)[1:3]; z = low + (belt - low) * (0.16 + 0.8 * k / 8)
+                if all((x - wx) ** 2 + (z - wz) ** 2 > (r + lip) ** 2 for wx, wz, r in wheels): line.append(on_side(x, z, s))
+            if len(line) > 3: seams.append(tube(f'Joint{len(seams)}', line, 0.004, sides=6, into=into, material=black))
+    me = bmesh.new(); me.from_mesh(o.data); panes = [f for f in me.faces if f.material_index == 1]
+    if panes:
+        bmesh.ops.inset_region(me, faces=panes, thickness=0.012, depth=-0.008, use_even_offset=True); panes = [f for f in me.faces if f.material_index == 1 and f in set(panes)]
+        g = bmesh.new(); seen = {}
+        for f in panes: g.faces.new([seen.setdefault(v, None) or seen.__setitem__(v, g.verts.new(v.co)) or seen[v] for v in f.verts])
+        for f in me.faces:
+            if f.material_index == 1 and f not in set(panes): f.material_index = 2
+        bmesh.ops.delete(me, geom=panes, context='FACES'); d = bpy.data.meshes.new(name + '_Glass'); g.to_mesh(d); g.free(); d.materials.append(pane)
+        p = bpy.data.objects.new(name + '_Glass', d); _coll(into).objects.link(p); shade(p, 40); unwrap(p); hang(p, o)
+    me.to_mesh(o.data); me.free()
+    for part, some, m0 in (('_Lips', rims, paintwork), ('_Joints', seams, black)):
+        if not some: continue
+        d = bmesh.new()
+        for t in some: w = _world(t); n = len(d.verts); d.from_mesh(t.data); d.verts.ensure_lookup_table(); [setattr(v, 'co', w @ v.co) for v in d.verts[n:]]
+        m = bpy.data.meshes.new(name + part); d.to_mesh(m); d.free(); m.materials.append(m0); wipe(*[t.name for t in some]); l = bpy.data.objects.new(name + part, m); _coll(into).objects.link(l); shade(l, 40); unwrap(l); hang(l, o)
+    shade(o, 40); unwrap(o); return o
+
+def around(o, count, axis='Y', centre=(0, 0, 0)):
+    """Repeat an object count times around a world axis line through centre, as ONE object (spokes, bolts, petals)."""
+    w = _world(o); c = Matrix.Translation(_v(centre)); return _many(o, [c @ Matrix.Rotation(2 * math.pi * i / count, 4, axis.upper()) @ c.inverted() @ w for i in range(count)])
+def copies(o, places):
+    """Repeat an object at these world places as ONE object (rivets, bolts, studs)."""
+    w = _world(o); return _many(o, [Matrix.Translation(_v(p)) @ w.to_3x3().to_4x4() for p in places])
+def _many(o, mats):
+    inv = _world(o).inverted(); b = bmesh.new()
+    for m in mats:
+        t = o.data.copy(); t.transform(inv @ m); b.from_mesh(t); bpy.data.meshes.remove(t)
+    b.to_mesh(o.data); b.free(); o.data.update(); return o
+def twin(o, name, axis='Y'):
+    """A mirrored copy on the other side of the middle (left and right door, mirror, lamp)."""
+    old = bpy.data.objects.get(name)
+    if old: bpy.data.objects.remove(old)
+    k = 'XYZ'.index(axis.upper()); s = Matrix.Diagonal([-1 if i == k else 1 for i in range(3)] + [1]); n = o.copy(); n.data = o.data.copy(); n.name = n.data.name = name; w = _world(o)
+    at = w.translation.copy(); at[k] *= -1; n.parent = None; n.matrix_parent_inverse.identity(); n.data.transform(Matrix.Translation(-at) @ s @ w); n.data.flip_normals(); n.matrix_basis = Matrix.Translation(at)
+    for c in o.users_collection: c.objects.link(n)
+    return n
+def hang(child, parent):
+    """Parent without a jump: the child stays where it is and follows the parent from now on."""
+    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w
+    return child
+def move(what, by):
+    """Move by this much, once. Children go with their parent."""
+    obs = _objs(what)
+    for o in obs:
+        if o.parent in obs: continue
+        w = _world(o); w.translation += _v(by); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
+    bpy.context.view_layer.update()
+def fit(what, dims=None, ground=True, centre=True):
+    """Scale the whole model to dims (x, y, z; None = keep), stand it on z = 0 and centre it. Scale stays applied."""
+    obs = _objs(what); lo, hi, s = size(obs); k = [d / c if d and c else 1 for d, c in zip(dims or (None,) * 3, s)]
+    b = [-(l + h) / 2 * f if centre else 0 for l, h, f in zip(lo, hi, k)]; b[2] = -lo[2] * k[2] if ground else 0
+    S = Matrix.Translation(b) @ Matrix.Diagonal(k + [1]); w = {o: _world(o) for o in obs}
+    for o in sorted(obs, key=lambda o: len(_up(o))):
+        t = Matrix.Translation(S @ w[o].translation); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ t if o.parent else t
+        if o.type == 'MESH':
+            if o.data.users > 1: o.data = o.data.copy()
+            o.data.transform(t.inverted() @ S @ w[o]); o.data.update()
+    bpy.context.view_layer.update(); return size(obs)
+def _up(o): return [o] + _up(o.parent) if o.parent else []
+
+def surface(name, colour, metallic=0.0, roughness=0.5, wear=0.08, bumps=0.15, grain='even', px=1024, metres=1.0):
+    """A material with three real packed pictures (colour, roughness, normal) that tile: wear = how much colour and roughness vary, bumps = depth, grain 'even', 'brushed' or 'fine'."""
+    rng = np.random.default_rng(sum(map(ord, name)))
+    def noise(fx, fy):
+        f = np.fft.fft2(rng.standard_normal((px, px))); y, x = np.meshgrid(np.fft.fftfreq(px) * px, np.fft.fftfreq(px) * px, indexing='ij'); a = np.fft.ifft2(f * np.exp(-(x / fx) ** 2 - (y / fy) ** 2)).real; return a / (abs(a).max() + 1e-9)
+    big = noise(5, 5); small = {'brushed': lambda: noise(4, 260), 'fine': lambda: noise(300, 300)}.get(grain, lambda: noise(60, 60))(); mix = 0.6 * big + 0.4 * small
+    h = small * bumps; gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 4; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 4; z = 1 / np.sqrt(gx * gx + gy * gy + 1)
+    rgb = np.array([c / 12.92 if c < 0 else (1.055 * c ** (1 / 2.4) - 0.055 if c > 0.0031308 else c * 12.92) for c in colour[:3]])
+    pics = {'colour': np.clip(rgb * (1 + wear * mix[..., None]), 0, 1), 'roughness': np.clip(roughness + wear * mix, 0.02, 1)[..., None].repeat(3, 2), 'normal': np.stack([-gx * z, -gy * z, z], 2) * 0.5 + 0.5}
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
+    out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0]); s.inputs['Metallic'].default_value = metallic
+    uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0])
+    for key, a in pics.items():
+        n = f'{name}_{key}'; old = bpy.data.images.get(n)
+        if old: bpy.data.images.remove(old)
+        i = bpy.data.images.new(n, px, px); i.colorspace_settings.name = 'sRGB' if key == 'colour' else 'Non-Color'; full = np.ones((px, px, 4), dtype=np.float32); full[..., :3] = a; i.pixels.foreach_set(full.ravel()); i.update(); i.pack()
+        x = t.nodes.new('ShaderNodeTexImage'); x.image = i; t.links.new(mp.outputs[0], x.inputs[0])
+        if key == 'normal': nm = t.nodes.new('ShaderNodeNormalMap'); t.links.new(x.outputs[0], nm.inputs['Color']); t.links.new(nm.outputs[0], s.inputs['Normal'])
+        else: t.links.new(x.outputs[0], s.inputs['Base Color' if key == 'colour' else 'Roughness'])
+    m.diffuse_color = (*colour[:3], 1); return m
+def glass(name, colour=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.03):
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; s = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    s.inputs['Base Color'].default_value = (*colour[:3], 1); s.inputs['Alpha'].default_value = alpha; s.inputs['Roughness'].default_value = roughness
+    if hasattr(m, 'surface_render_method'): m.surface_render_method = 'BLENDED'
+    m.diffuse_color = (*colour[:3], alpha); return m
+
+def help(name=None):
+    """help('loft') prints how a tool is called and what it does; help() lists all."""
+    import inspect
+    for n, f in list(globals().items()):
+        if inspect.isfunction(f) and not n.startswith('_') and f.__module__ == __name__ and name in (None, n, f): print(f'kit.{n}{inspect.signature(f)}: {(f.__doc__ or "").strip()}')
+def tris(what):
+    return sum(len(p.vertices) - 2 for o in _objs(what) if o.type == 'MESH' for p in o.data.polygons)
+def lods(collection, ratios=(0.5, 0.2)):
+    """Lighter versions <collection>_LOD1, _LOD2 ... from the finished model: same size, same places, hidden from the picture. Run again after every later change."""
+    src = _objs(collection); name = collection if isinstance(collection, str) else collection.name; report = {}
+    for n, ratio in enumerate(ratios, 1):
+        cn = f'{name}_LOD{n}'; wipe(cn); c = _coll(cn); new = {}
+        for o in src:
+            k = o.copy(); k.name = f'{o.name}_LOD{n}'; c.objects.link(k); new[o] = k
+            if o.type != 'MESH': continue
+            k.data = o.data.copy(); k.data.name = k.name
+        for o, k in new.items():
+            if o.parent in new: k.parent = new[o.parent]; k.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+        want = tris(src) * ratio; full = {k: k.data for o, k in new.items() if o.type == 'MESH'}; r = ratio
+        for _ in range(4):
+            for k, d in full.items():
+                if k.data != d: x = k.data; k.data = d; bpy.data.meshes.remove(x)
+                if tris([k]) < 24: continue
+                lo = [min(v.co[i] for v in d.vertices) for i in range(3)]; hi = [max(v.co[i] for v in d.vertices) for i in range(3)]
+                arm = [(q.name, q.object) for q in k.modifiers if q.type == 'ARMATURE']; k.modifiers.clear(); q = k.modifiers.new('Lighter', 'DECIMATE'); q.ratio = max(0.02, min(1, r)); dg = bpy.context.evaluated_depsgraph_get(); dg.update(); m = bpy.data.meshes.new_from_object(k.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); k.modifiers.clear(); k.data = m
+                for an, ao in arm: q = k.modifiers.new(an, 'ARMATURE'); q.object = new.get(ao, ao)
+                for v in m.vertices: v.co = [min(max(v.co[i], lo[i]), hi[i]) for i in range(3)]
+            got = tris(c)
+            if abs(got - want) < want * 0.06: break
+            r *= want / max(got, 1)
+        for k, d in full.items():
+            if k.data != d and not d.users: d_name = d.name; bpy.data.meshes.remove(d); k.data.name = d_name
+        for k in new.values(): k.hide_render = True; k.hide_set(True)
+        c['made_from_tris'] = tris(src); report[cn] = (tris(c), size(c)[2])
+    return report
+
+def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
+    """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
+    wipe('Studio'); c = _coll('Studio'); lo, hi, s = size(what); mid = (_v(lo) + _v(hi)) / 2; r = _v(s).length / 2; sc = bpy.context.scene
+    cam = bpy.data.objects.new('Studio_Camera', bpy.data.cameras.new('Studio_Camera')); c.objects.link(cam); cam.data.lens = 60; d = _v(view).normalized(); q = (-d).to_track_quat('-Z', 'Y'); cam.rotation_euler = q.to_euler(); sc.camera = cam
+    sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ax = q @ Vector((1, 0, 0)); ay = q @ Vector((0, 1, 0)); tx = 18 / cam.data.lens * fill; ty = tx * res[1] / res[0]; tx, ty = (tx, ty) if res[0] >= res[1] else (tx * res[0] / res[1], tx)
+    pts = [Vector((x, y, z)) - mid for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]; dist = max(max(abs(p.dot(ax)) / tx, abs(p.dot(ay)) / ty) + p.dot(d) for p in pts); cam.location = mid + d * dist; cam.data.clip_end = dist * 20; cam.data.clip_start = dist / 500
+    for n, side, up, power, wide in (('Key', -0.9, 1.3, 55, 1.2), ('Fill', 1.4, 0.5, 14, 2.5), ('Back', 0.3, 1.5, 45, 1.0)):
+        l = bpy.data.lights.new('Studio_' + n, 'AREA'); l.energy = power * r * r * 5; l.size = wide * r * 1.5; o = bpy.data.objects.new('Studio_' + n, l); c.objects.link(o); flat = Vector((d.x, d.y, 0)).normalized() if abs(d.x) + abs(d.y) > 1e-3 else Vector((0, -1, 0)); o.location = mid + ((flat if n != 'Back' else -flat) + ax * side + Vector((0, 0, up))) * r * 2.2; o.rotation_euler = (mid - o.location).to_track_quat('-Z', 'Y').to_euler()
+    g = lathe('Studio_Ground', [(0, 0), (r * 5, 0), (r * 5, -r * 0.01), (0, -r * 0.01)], (mid.x, mid.y, lo[2]), into='Studio', sides=96); gm = bpy.data.materials.get('Studio_Ground') or bpy.data.materials.new('Studio_Ground'); gm.use_nodes = True; b = next(n for n in gm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); b.inputs['Base Color'].default_value = (*ground, 1); b.inputs['Roughness'].default_value = 0.8; paint(g, gm)
+    w = sc.world or bpy.data.worlds.new('Studio'); sc.world = w; w.use_nodes = True; bg = next((n for n in w.node_tree.nodes if n.type == 'BACKGROUND'), None)
+    if bg: bg.inputs[0].default_value = (0.55, 0.62, 0.7, 1); bg.inputs[1].default_value = 0.45
+    inside = set(_objs(what)); keep = {o: o.hide_render for o in bpy.data.objects}
+    for o in bpy.data.objects:
+        if o.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'LIGHT'} and o not in inside and o.name not in c.objects: o.hide_render = True
+    ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
+    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = os.path.abspath(path); bpy.context.view_layer.update()
+    try: bpy.ops.render.render(write_still=True)
+    finally:
+        for o, h in keep.items(): o.hide_render = h
+    return sc.render.filepath
+
+def save(blend=None, glb=None, collection=None):
+    """Pack the pictures and save the .blend; write only this collection to the .glb. Lights, camera, ground and LODs never get into the .glb: leave them in the scene."""
+    out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
+    if blend and not bpy.context.scene.camera: notes.append('the scene has no camera any more: run kit.picture again and leave Studio in place, it is not written to the .glb')
+    if name:
+        now = tris(_objs(collection))
+        old = [c.name for c in bpy.data.collections if c.name.startswith(name + '_LOD') and c.get('made_from_tris') not in (None, now)]
+        if old: notes.append(', '.join(old) + ' were made before the last change of ' + name + ': run kit.lods again, then save again')
+    if notes: out['to_do'] = notes
+    if glb:
+        vl = bpy.context.view_layer; obs = _objs(collection); was = [o for o in vl.objects if o.select_get()]
+        for o in vl.objects: o.select_set(o in obs)
+        try: bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format='GLB', use_selection=True, export_apply=True)
+        finally:
+            for o in vl.objects: o.select_set(o in was)
+        out['glb'] = os.path.getsize(glb)
+    if blend:
+        for i in bpy.data.images:
+            if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend)); out['blend'] = os.path.getsize(blend)
+    return out
+`;

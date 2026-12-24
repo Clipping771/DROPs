@@ -37,7 +37,8 @@ async function projectFile(root, rel) {
   return { abs, rel: path.relative(path.resolve(root), target).replace(/\\/g, '/'), size: stat.size };
 }
 
-async function showFiles(session, { u, meta }) {
+async function showFiles(session, call) {
+  const { u, meta } = call;
   const end = (problem, text) => {
     meta.status = problem ? 'error' : 'done'; meta.output = text;
     return { type: 'tool_result', tool_use_id: u.id, ...(problem ? { is_error: true } : {}), content: text };
@@ -47,17 +48,21 @@ async function showFiles(session, { u, meta }) {
   if (!asked.length) return end(true, 'Not shown: files is empty.');
   if (asked.length > MAX_FILES) return end(true, `Not shown: ${asked.length} files, the limit is ${MAX_FILES}. Show the ones the user needs.`);
   const media = require('./media');
-  const files = [], missing = [];
+  const files = [], missing = [], places = [];
   for (const f of asked) {
     try {
       const { abs, rel, size } = await projectFile(session.data.projectDir, f.path);
       if (files.some((x) => x.path === rel)) continue;
       files.push({ path: rel, caption: String(f.caption || '').replace(/\s+/g, ' ').trim().slice(0, 160), size, image: !!media.imageType(abs) && size <= media.MAX_IMAGE_BYTES });
+      places.push({ ...files.at(-1), abs });
     } catch (e) { missing.push(`${String(f.path || '(no path)').slice(0, 200)}: ${e.message}`); }
   }
   const left = missing.length ? ` Not shown: ${missing.join('; ')}.` : '';
   if (!files.length) return end(true, `Nothing was shown.${left}`);
   const compare = !!u.input.compare && files.length === 2 && files.every((f) => f.image);
+  // A picture made in this run is seen once by somebody who did not make it, before the user sees it.
+  const faults = await require('./fresh-eyes').beforeCard(session, call, u.input.compare ? places.slice(-1) : places);
+  if (faults) return end(true, `Not shown to the user yet. ${faults}\nThen call show_files again; it is shown then.`);
   meta.shown = { title: String(u.input.title || '').trim().slice(0, 120), compare, files };
   session.emit('files', { id: u.id, ...meta.shown });
   return end(false, `Shown in the chat: ${files.map((f) => f.path).join(', ')}.${u.input.compare && !compare ? ' Not side by side: that needs exactly two pictures under 5 MB.' : ''}${left} The user sees them; do not list them again.`);

@@ -1,0 +1,224 @@
+// Know-how for work in a 3D program reached over MCP (Blender, Unity, Unreal, Maya, ...), and DROPs' eyes during it.
+// A small model can write the code but builds blind for many steps and forgets the craft that makes a model look finished.
+
+const PROGRAM = /blender|unity|unreal|ue5|maya|houdini|cinema.?4d|3ds.?max|godot/i;
+
+const NOTES = `Good 3D work, in this order:
+1. Plan before the first mesh: the real thing's proportions (length, height, width, where the wide and narrow places are, as numbers), then the parts with their sizes and what each one is fastened to. Rough shapes of ALL parts first, then look; then the right outlines, look; then details, materials, light and camera, look after each. What the picture shows decides, not the numbers you print.
+2. One script per part group that first removes its own older objects and orphan data by name (never reset the program: that cuts the connection), then builds them: running it again must never leave things twice. Save the file after every stage.
+3. Outlines: a body that flows (vehicle, creature, person, bottle) is ONE mesh made of cross-sections: rings with the same number of points, placed along its length, bridged with quads, then Mirror and Subdivision Surface. Stuck-together boxes, balls and cylinders look like a toy. Shape the rings by real proportions, and more rings where the form turns.
+4. Edges: nothing real is razor sharp. Bevel (small width, 2 to 3 segments, limited by angle) and smooth shading by angle on hard parts; at least 32 sides on round things one sees closely.
+5. Parts lying on others need thickness and stand at least 2 mm proud; faces in the same plane flicker, sunk parts vanish. A strip on a curve uses the same curve with a larger radius. A curved cover (lid, roof, hood, canopy) is open at both ends until it gets end walls: make them together with it, and look at it from the side.
+6. A face may only name points that exist (0 to count - 1, never -1): a wrong number closes the whole program at the next step. After making a mesh from lists of points and faces call its check at once (Blender: mesh.validate()) before any modifier or operator. Then merge doubles, recalculate normals outside, no loose points. Parent with the inverse matrix kept, so nothing jumps.
+7. Small repeated parts (rivets, spokes, bolts) go into one object per group: a short scene list stays readable.
+8. Materials: every kind of matter its own, clearly different in brightness, colour and roughness (metal: metallic 1). Unwrap each part, and give the texture the same real-world scale on all parts, grain along the length: a stretched texture ruins the best shape. Roughness and normal maps are non-colour data. A texture painted in code must be packed, or saved as a PNG and loaded from there, right after its pixels are written: otherwise it can turn black later. A height map only as bump: real displacement on a game model tears edges and swallows thin parts.
+9. Work in the running program through its tools, not in a second hidden copy started from the shell: only there you and the user see the scene. A long build goes in as several calls, so that one mistake does not cost everything.
+10. Picture: compute the camera distance from the bounding box so that the whole object fills 60 to 80 percent; a three-quarter view a little above; a strong key light, a weak fill, a light from behind, a plain ground. Neither burnt out nor dark. Make the ground last and at most 5 times as wide as the object: a huge one turns the object into a speck in every picture. Use the fast renderer while building.
+11. Something small that fails twice (a texture, a file setting): take another way instead of a third test. What the user sees comes first.
+12. Lighter versions, export and cleaning only when the full model looks right.`;
+
+const KIT = `Ready building tools (tested, use them instead of writing these steps yourself): import drops_kit as kit. Metres and degrees. 'at' is the world place of the part's own origin; all other points are measured from there. Every tool applies scale, sets normals, smooth shading and UVs, and replaces an older object of the same name. Options for all shapes: into='Collection', material=, rot=(x,y,z), bevel=.
+- kit.box(name, (x,y,z), at) | kit.panel(name, outline2D, thick, at, axis) plate of any outline | kit.lathe(name, [(radius, height),...], at, axis, sides=48, closed=False) anything round; closed=True for tyres and rings
+- kit.loft(name, rings, at, subdiv=1, mirror='') flowing body; kit.ring(centre, width, height, axis='X', points=16, power=2.5) makes one cross-section (or give your own lists of points)
+- kit.body(name, limbs, detail=.006) ONE skin for a person, animal, plant: limbs are chains of (x,y,z,r) or (x,y,z,r_side,r_depth), each starting inside the part it grows from, 6 or more stations for a torso, 5 for an arm or leg, one chain per finger | kit.cover(body, name, where=lambda x,y,z: ..., thick, material=) clothes, hair, armour that fit the skin | kit.rig(collection, {'Bone': (head, tail, 'Parent'), ...}) bones with weights
+- kit.hull(name, stations, wheels=[(x, z, opening_radius)], windows=[(x0, x1), ...], screens=[(x0, x1), ...], doors=[(x0, x1), ...], material=) the whole body of a car, van, bus, truck cab or train as one skin along X, with wheel openings, real windows and pillars; stations = 7 or more of (x, half_width, bottom, belt, top, roof_half_width) from the real side view. Do not cut or stack a vehicle body yourself. Example, a small van 4 m long, front at +x: stations [(-2,.8,.4,1.05,1.7,.7),(-1.9,.86,.3,1.05,1.85,.74),(-1,.88,.24,1.05,1.9,.76),(.3,.88,.24,1.03,1.88,.74),(.8,.88,.24,1,1.7,.7),(1.4,.87,.25,.95,1.08,.7),(1.9,.82,.3,.85,.92,.66),(2,.76,.36,.78,.84,.6)], wheels [(1.3,.32,.38),(-1.25,.32,.38)], windows [(-1.7,-.6),(-.5,.35),(.43,1)], screens [(.55,1.3)], doors [(-.55,.4)]
+- kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
+- kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
+- End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
+- kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
+- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.glass(name) | kit.paint(obj, material)
+- At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection); the Studio stays in the scene, it is never in the .glb. kit.size(what) gives (low, high, size).
+kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
+
+/** The craft notes for a server that drives a 3D program; '' for any other. */
+function notesFor(server, tools = []) {
+  if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
+  const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
+}
+
+const EVERY = 2;
+
+/**
+ * Counts the changes made through a server since the model last saw a picture of it. True when DROPs should show one.
+ * @param {any} run
+ */
+function blind(run, server, { changed, saw, ms = 0 }) {
+  const m = (run.mcpBlind ||= new Map());
+  const at = m.get(server) || { n: 0, every: EVERY };
+  m.set(server, at);
+  if (saw) { at.n = 0; return false; }
+  // A long build does the work of several steps in one call.
+  if (changed) at.n += ms > 5000 ? EVERY : 1;
+  return changed && at.n >= at.every;
+}
+
+/** True when a picture shows the very same as the last one: nothing visible has changed, so it is not sent again. */
+function sameAsLast(run, server, image, kind = '') {
+  const at = run.mcpBlind?.get(server);
+  if (!at) return false;
+  const s = require('./harness-discipline').screenStats(image.data);
+  const now = require('node:crypto').createHash('sha1').update(s ? `${s.brightness} ${s.colors} ${s.flat}` : image.data).digest('hex');
+  const last = (at.last ||= {}), same = last[kind] === now;
+  last[kind] = now;
+  at.same = same;
+  return same;
+}
+
+/**
+ * A ready material with a height map often arrives with real displacement switched on (up to centimetres). On a model with
+ * few points that pushes whole faces out: straps, locks and rings disappear inside the wood and edges look torn, and the
+ * numbers of the objects show nothing of it. Said with the call that brought such a material.
+ */
+function heightNote(run, tool, text) {
+  if (!run || run.heightTold || !/import|download|texture|material|asset/i.test(tool) || !/\b(?:displacement|height)\b/i.test(text) || !/\bmaterial\b/i.test(text)) return '';
+  run.heightTold = true;
+  return `\n\n[DROPs] This material brings a height map, and real displacement is often switched on with it. On a game model it pushes whole faces out: thin parts vanish inside the neighbour and edges look torn. Switch it to bump only for every such material now, before you go on (Blender: for m in bpy.data.materials: m.displacement_method = 'BUMP'), again after each further import.`;
+}
+
+/** A slow picture (a heavy scene) and one that shows nothing new are taken less often. */
+function took(run, server, ms) {
+  const at = run.mcpBlind?.get(server);
+  if (at) Object.assign(at, { n: 0, every: at.same ? Math.min(at.every * 2, 8) : ms > 15000 ? 5 : EVERY });
+}
+
+const PLAIN = ' It is shown without its materials on purpose: judge only the shape. Does the outline read as the real thing from every side, and does every part sit where it is fastened?';
+const SHOWN = '\n\n[DROPs shows you the scene after your last steps] The picture is attached. Before the next step, name what is wrong in it: missing, floating, sunk, inside-out or doubled parts, wrong proportions, stretched or equal-looking materials. Repair that first. If the object is small in the picture, look at it alone (its names as the target).';
+
+/**
+ * A step that starts a second, hidden copy of the program a connected server already drives. Said once per run:
+ * nobody sees that work, neither the model nor the user, and the open scene stays old.
+ */
+function hiddenCopy(run, uses, servers) {
+  if (!run || run.hiddenCopyTold || !run.mcpWorked) return '';
+  for (const u of uses) {
+    const cmd = /^(?:shell|powershell|start_process)$/.test(u.name) ? String(u.input?.command || '') : '';
+    const program = /\b(blender|unity|unreal|maya|houdini|godot)\b/i.exec(cmd)?.[1]?.toLowerCase();
+    if (!program || !/(?:^|\s)(?:-b|--background|-batchmode|--headless|-batch)(?=\s|$)/i.test(cmd)) continue;
+    const server = [...servers].find(([name, s]) => s?.status === 'connected' && (name.toLowerCase().includes(program) || (s.tools || []).some((t) => t.name.toLowerCase().includes(program))));
+    if (!server) continue;
+    run.hiddenCopyTold = true;
+    return `[DROPs] That ran in a second, hidden ${program}. The open one, connected as "${server[0]}", does not have this work, and no picture of it is shown to you. Go on in the open one through its tools (it can open the saved file), and look there.`;
+  }
+  return '';
+}
+
+const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
+
+/** What the measuring found, in words the model can act on; '' when nothing is wrong. */
+function measured(m, last = true) {
+  if (!m || m.error) return '';
+  const say = [];
+  for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
+  if (m.buried?.length) say.push(`cannot be seen or flicker, because the outer faces lie in or just under the neighbour (raise them at least 2 mm above it; fine only for what is meant to be hidden, like a body under clothes): ${m.buried.slice(0, 14).map((b) => `${b.part} (${b.share}% covered, by ${b.by})`).join(', ')}${m.buried.length > 14 ? ` and ${m.buried.length - 14} more` : ''}`);
+  if (m.unsaved) say.push('nothing of this is saved in a file yet: save it now, and again after every stage, or a crash takes all of it');
+  // Small things only at the end: named in the middle of the work they draw a small model away from a shape that is still bad.
+  if (last && m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
+  if (last && m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
+  if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
+  if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
+  if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);
+  if (m.no_uv?.length) say.push(`no UV map: ${list(m.no_uv)}`);
+  return say.length ? `[DROPs measured the open scene (${m.parts} parts${m.size ? `, ${m.size.join(' x ')} m without the ground` : ''})]\n- ${say.join('\n- ')}\nRepair what is not meant to be so: move or lengthen a loose part until it goes 1 to 2 mm into its neighbour.` : '';
+}
+
+/**
+ * Lets a connected Blender measure its own scene with fixed code that changes nothing.
+ * @returns {Promise<any>} null when the server has no such tool or it does not answer
+ */
+async function measure(mcp, server, signal, fullAuto = false) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool) return null;
+  // A tool that asks the user before every call is not used behind the user's back, not even to read.
+  if (tool.annotations?.destructiveHint && !fullAuto) return null;
+  const input = { code: require('./craft-3d-check') };
+  if ((tool.inputSchema.required || []).some((k) => !(k in input))) return null;
+  try {
+    const res = await mcp.call(`mcp__${server}__${tool.name}`, input, signal);
+    const at = String(res?.text || '').lastIndexOf('DROPS_CHECK ');
+    if (res?.isError || at < 0) return null;
+    return JSON.parse(res.text.slice(at + 12).split(/\r?\n/)[0]);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return null;
+  }
+}
+
+/** The tool that runs Python in the open Blender, when this server has one. */
+function codeTool(tools, server) {
+  const tool = (tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
+  return tool && /blender/i.test(server + ' ' + tool.name) ? tool : null;
+}
+
+/** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
+async function giveKit(run, mcp, server, name, signal, again = false) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
+  (run.mcpKit ||= new Set()).add(server);
+  const code = `import sys, types\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\nsys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
+  catch (e) { if (signal?.aborted) throw e; return false; }
+}
+const noKit = (text) => /No module named ['"]drops_kit/.test(text);
+
+/** With a huge ground in the scene the object is a speck in every picture: name only the object's own parts to the look tool. */
+function aim(tool, args, m, plain = false) {
+  const props = tool.inputSchema?.properties || {};
+  const out = { ...args };
+  if (props.target && m?.ground?.length && m.names?.length && /array/.test(JSON.stringify(props.target))) out.target = m.names;
+  // Colours hide faults of the shape: every other picture shows the bare form.
+  if (plain && props.shading) out.shading = 'solid';
+  return out;
+}
+
+/** The line that goes through img.pixels one by one inside a loop, '' when there is none. A copy (list(img.pixels), img.pixels[:]) is fast and fine. */
+function slowPixels(text) {
+  if (!/\.pixels\b/.test(text) || !/\b(?:for|while)\b/.test(text)) return '';
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*#.*/, ''));
+  const names = lines.map((l) => /^\s*(\w+)\s*=\s*[^#=()]*\.pixels\s*(?:#.*)?$/.exec(l)?.[1]).filter(Boolean);
+  // One item picked by a variable; a slice or a fixed number is a single read.
+  const one = new RegExp(`(?:\\.pixels${names.map((n) => `|(?<![\\w.])${n}`).join('')})\\[(?=[^\\]:]*[A-Za-z_])[^\\]:]*\\]`);
+  const at = lines.findIndex((l) => one.test(l));
+  if (at < 0) return '';
+  // In a comprehension on the line itself, or indented under a loop.
+  const deep = (l) => /^\s*/.exec(l)[0].length;
+  if (/\bfor\b/.test(lines[at])) return lines[at];
+  for (let i = at - 1, d = deep(lines[at]); i >= 0 && d > 0; i--) if (lines[i].trim() && deep(lines[i]) < d) { d = deep(lines[i]); if (/^\s*(?:for|while)\b/.test(lines[i])) return lines[at]; }
+  return '';
+}
+
+const RESET = /\b(?:read_factory_settings|read_homefile|read_factory_userpref|quit_blender)\b/;
+
+/**
+ * Code that resets or ends the open program through its server: it throws away what the user has open there and cuts the
+ * server's own connection, so nothing works afterwards. Looks at the code and at the project's scripts it runs.
+ * @returns {string} why the call is not made, '' when it is fine
+ */
+function resetsProgram(input, projectDir) {
+  const code = Object.values(input || {}).filter((v) => typeof v === 'string').join('\n');
+  if (!/\bbpy\b|\.py\b/.test(code)) return '';
+  const fs = require('node:fs'), path = require('node:path');
+  // A line that is only a comment does nothing.
+  const find = (text) => text.split(/\r?\n/).find((l) => RESET.test(l.replace(/^\s*#.*/, ''))) || slowPixels(text);
+  let line = find(code), where = 'This code';
+  for (const [, file] of line || !projectDir ? [] : code.matchAll(/["']([^"'\n]{1,300}\.py)["']/g)) {
+    try {
+      const abs = path.resolve(projectDir, file.replace(/\\\\/g, '\\')), rel = path.relative(projectDir, abs);
+      if (rel.startsWith('..') || path.isAbsolute(rel) || fs.statSync(abs).size > 1e6) continue;
+      line = find(fs.readFileSync(abs, 'utf8'));
+      if (line) { where = rel; break; }
+    } catch { /* not there: the program says so itself */ }
+  }
+  if (line && !RESET.test(line)) return `Not run: ${where} reads or writes picture pixels one at a time in a loop (${line.trim().slice(0, 100)}). Blender copies the whole picture for every single one: a 1024 px picture takes half an hour, and the program hangs until then. Take all at once: import numpy as np; a = np.empty(len(img.pixels), dtype=np.float32); img.pixels.foreach_get(a); a = a.reshape(-1, 4), then work on a, and write back with img.pixels.foreach_set(a.ravel()); img.update().`;
+  return line ? `Not run: ${where} resets or ends the open Blender (${RESET.exec(line)[0]}). That would throw away what is open there and cut this connection for good. Take the line out and remove only what you made or the untouched start objects, by name (bpy.data.objects.remove), then run it again.` : '';
+}
+
+/** A call that ran out of time: the program works on, and everything sent now waits behind it. */
+const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.test(message)
+  ? ' [DROPs] The program is still working on that script and answers nothing until it is done: more calls only wait behind it. Wait 1 to 2 minutes, then make ONE small reading call. When it is back, save the file first. Then find out why the script was slow (a loop over single pixels, points or operators; do it with numpy or on the data in one go) and never send it again unchanged.' : '');
+
+/** The program behind the server is closed or crashed: the server still answers, but nothing can work. */
+const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
+  ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
+
+module.exports = { giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
