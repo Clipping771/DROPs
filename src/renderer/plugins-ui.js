@@ -106,7 +106,7 @@ window.PluginsUI = (() => {
     };
     const toggleTrust = async (id, name) => {
       const cfg = servers()[id], on = cfg.trust === true;
-      if (!on && !(await confirmBox(`Let DROPs use ${name} without asking?`, 'DROPs may then read and change things there by itself, in every mode, also in Full auto. Without this, Full auto does not use it and the other modes ask first.', 'Let it'))) return;
+      if (!on && !(await confirmBox(`Let DROPs use ${name} without asking?`, 'In Full auto, DROPs then does everything there by itself. That includes deleting and overwriting, and DROPs cannot undo it: keep a backup of your work.\n\nThe other modes still ask before anything the server marks as risky. Without this, Full auto does not use the server at all.', 'Let it'))) return;
       const next = { ...cfg }; if (on) delete next.trust; else next.trust = true;
       if (mayAdd()) await saveServers({ ...servers(), [id]: next });
     };
