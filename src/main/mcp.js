@@ -376,8 +376,9 @@ class McpManager {
    * @param {any} cfg
    * @param {boolean} [allowLocal]
    * @param {import('@modelcontextprotocol/sdk/shared/transport.js').Transport} [injectedTransport] an in-process transport (tests)
+   * @param {string} [endpoint] where on the same server to look instead of the bare address in `cfg`
    */
-  async connect(name, cfg, allowLocal = false, injectedTransport = undefined) {
+  async connect(name, cfg, allowLocal = false, injectedTransport = undefined, endpoint = undefined) {
     const entry = { name, config: cfg, allowLocal, client: null, tools: [], prompts: [], status: 'connecting', error: null, elicitors: [] };
     this.servers.set(name, entry);
     let client = null;
@@ -395,7 +396,7 @@ class McpManager {
       if (injectedTransport) {
         transport = injectedTransport;
       } else if (cfg.url) {
-        const url = new URL(cfg.url);
+        const url = new URL(endpoint || cfg.url);
         if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('MCP server URL must use http or https.');
         const localOrigin = allowLocal && isLoopback(url.hostname) ? url.origin : undefined;
         if (!localOrigin) await require('./tools').assertPublicUrl(url.href);
@@ -456,10 +457,20 @@ class McpManager {
       oauth?.closeListener();
       try { await client?.close?.(); } catch { /* ignore */ }
       try { await transport?.close?.(); } catch { /* ignore */ }
+      const nothingThere = cfg.url && !injectedTransport && cfg.transport !== 'sse' && (e?.code === 404 || e?.code === 405);
+      if (nothingThere && !endpoint && this.servers.get(name) === entry && !entry.closing) {
+        // Programs often show their address without its end ("http://127.0.0.1:8080"): the usual place on the same server is tried.
+        const url = new URL(cfg.url);
+        if (url.pathname === '/' && !url.search) {
+          this._reconnectAttempts?.delete(name);
+          return this.connect(name, cfg, allowLocal, undefined, new URL('/mcp', url).href);
+        }
+      }
       if (docker && !transport) await docker.cleanup().catch(() => {});
       const detail = e instanceof UnauthorizedError
         ? 'This server needs you to sign in (OAuth). Press Reconnect to sign in.'
-        : e.message || String(e);
+        : nothingThere ? `The server answers, but there is no MCP at ${cfg.url}${endpoint ? ' or at /mcp' : ''}. Check the end of the address in the program's own settings.`
+          : e.message || String(e);
       if (this.servers.get(name) === entry) {
         Object.assign(entry, { status: 'error', error: cfg.command && cfg.sandbox === true ? `Isolated MCP launch failed. ${detail}` : detail });
       }
