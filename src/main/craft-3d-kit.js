@@ -404,7 +404,7 @@ def lods(collection, ratios=(0.5, 0.2)):
         for k, d in full.items():
             if k.data != d and not d.users: d_name = d.name; bpy.data.meshes.remove(d); k.data.name = d_name
         for k in new.values(): k.hide_render = True; k.hide_set(True)
-        report[cn] = (tris(c), size(c)[2])
+        c['made_from_tris'] = tris(src); report[cn] = (tris(c), size(c)[2])
     return report
 
 def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
@@ -429,8 +429,14 @@ def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), groun
     return sc.render.filepath
 
 def save(blend=None, glb=None, collection=None):
-    """Pack the pictures and save the .blend; write only this collection (no lights, camera, ground, LODs) to the .glb."""
-    out = {}
+    """Pack the pictures and save the .blend; write only this collection to the .glb. Lights, camera, ground and LODs never get into the .glb: leave them in the scene."""
+    out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
+    if blend and not bpy.context.scene.camera: notes.append('the scene has no camera any more: run kit.picture again and leave Studio in place, it is not written to the .glb')
+    if name:
+        now = tris(_objs(collection))
+        old = [c.name for c in bpy.data.collections if c.name.startswith(name + '_LOD') and c.get('made_from_tris') not in (None, now)]
+        if old: notes.append(', '.join(old) + ' were made before the last change of ' + name + ': run kit.lods again, then save again')
+    if notes: out['to_do'] = notes
     if glb:
         vl = bpy.context.view_layer; obs = _objs(collection); was = [o for o in vl.objects if o.select_get()]
         for o in vl.objects: o.select_set(o in obs)
