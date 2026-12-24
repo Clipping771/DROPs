@@ -3264,6 +3264,31 @@ test('title bar tracks the live model and the provider-reported version', async 
   finish();
   await status.getByText('Done · ollama:fake:runtime-2026', { exact: true }).waitFor();
   assert.match(await status.getAttribute('title'), /Last completed/);
+  // It stands in the middle of the title bar, whatever the length of the title, and runs into nothing.
+  const dir = process.env.DROPS_PICTURE_DIR;
+  t.after(() => fitDesktop());
+  const platform = await win.evaluate(() => document.documentElement.dataset.platform);
+  t.after(() => win.evaluate((p) => { document.documentElement.dataset.platform = p; }, platform));
+  for (const [width, as] of [1440, 1000, 965, 900, 825, 760].flatMap((w) => [[w, 'win32'], [w, 'darwin']])) {
+    if (width !== 1440 && as === 'win32') await resizeWindow(width, 800);
+    await win.evaluate((p) => { document.documentElement.dataset.platform = p; }, as);
+    for (const title of ['Short', 'A very long title of a session that would need the whole bar for itself and then some more of it']) {
+      const at = await win.evaluate((text) => {
+        document.querySelector('#sessionTitle').textContent = text;
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const s = box('#statusRight'), title = box('#sessionTitle'), icons = box('#paletteBtn');
+        const shown = (id) => getComputedStyle(document.querySelector(id));
+        return { off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), titleGap: s.left - title.right, titleWidth: title.width, iconGap: icons.left - s.right,
+          marked: ['#paletteBtn', '#moreMenuBtn', '#rightPanelToggleBtn'].filter((id) => shown(id).display !== 'none' && shown(id).backgroundColor !== 'rgba(0, 0, 0, 0)').length };
+      }, title);
+      const where = `${as}, ${width} px, ${title.slice(0, 11)}: ${JSON.stringify(at)}`;
+      assert.ok(at.off <= 1.5, `in the middle: ${where}`);
+      assert.ok(at.titleGap >= 0 && at.iconGap >= 0, `runs into nothing: ${where}`);
+      assert.ok(at.titleWidth >= 30, `the title can still be read: ${where}`);
+      assert.equal(at.marked, 3, `the three buttons stand out: ${where}`);
+      if (dir) await win.screenshot({ path: path.join(dir, `bar-${as}-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
+    }
+  }
 });
 
 test('live chat follows large streamed updates, pauses while reading, and resumes with Live', async (t) => {
@@ -4184,6 +4209,37 @@ test('pictures DROPs took of a page change show under the answer, side by side, 
   const pair = { pairs: 1, captions: ['Before — Home', 'After — Home'] };
   assert.deepEqual(shown, { live: pair, reloaded: pair });
   if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
+});
+
+test('while an answer is typed out, its Show all button covers no text, and shows the whole answer', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR;
+  const text = 'I help with programming and building apps: I can write code, fix bugs, build websites, edit files and run tests. '.repeat(6).trim();
+  await win.evaluate(async (text) => {
+    if (!S.project) await openScratchProject();
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    v.data.messages.push({ role: 'user', content: 'how are you' });
+    v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    ev('turn-start', { turnIndex: 0, title: 'Typing' });
+    ev('status', { busy: true });
+    ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text });
+  }, text);
+  const button = win.locator('.thread:not([hidden]) .tw-stop-btn');
+  const body = '.thread:not([hidden]) .tw-body';
+  await win.waitForFunction((s) => (document.querySelector(s)?.textContent || '').length > 200, body, { timeout: 20000 });
+  const covered = await win.evaluate((s) => {
+    const b = document.querySelector('.thread:not([hidden]) .tw-stop-btn').getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(document.querySelector(s));
+    return [...range.getClientRects()].filter((r) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top).length;
+  }, body);
+  if (dir) await win.screenshot({ path: path.join(dir, 'show-all.png') });
+  assert.equal(covered, 0, 'the button lies on no line of the answer');
+  await button.click();
+  await win.waitForFunction(({ s, n }) => document.querySelector(s)?.textContent.trim().length === n, { s: body, n: text.length }, { timeout: 5000 });
+  assert.equal(await button.isVisible(), false);
+  await win.evaluate(() => { const v = currentView(); for (const [type, extra] of [['block-stop', { index: 0 }], ['done', { title: 'Typing', usage: v.data.usage }], ['status', { busy: false }]]) onEvent({ sessionId: v.id, type, ...extra }); });
 });
 
 test('a drawing in the chat is shown in a closed box: it can offer a choice, and cannot reach the network, DROPs or another page', async () => {
