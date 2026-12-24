@@ -6624,13 +6624,12 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   0%, 49% { opacity: 0.9; }
   50%, 100% { opacity: 0; }
 }
+/* Under the text, in a line of its own: a full line of the answer reaches the right edge. */
 .tw-stop-btn {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 2;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  width: fit-content;
+  margin-top: 8px;
   padding: 2px 9px;
   font-size: 12px;
   color: var(--text-2);
@@ -6643,6 +6642,7 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .tw-stop-btn::after {
   content: 'Show all';
 }
+.tw-stop-btn[hidden] { display: none; }
 .tw-stop-btn:hover {
   color: var(--text);
   background: var(--fill-2);

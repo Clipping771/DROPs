@@ -4165,6 +4165,37 @@ test('pictures DROPs took of a page change show under the answer, side by side, 
   if (dir) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(dir, 'chat.png') }); }
 });
 
+test('while an answer is typed out, its Show all button covers no text, and shows the whole answer', async () => {
+  const dir = process.env.DROPS_PICTURE_DIR;
+  const text = 'I help with programming and building apps: I can write code, fix bugs, build websites, edit files and run tests. '.repeat(6).trim();
+  await win.evaluate(async (text) => {
+    if (!S.project) await openScratchProject();
+    await newSession();
+    const v = currentView();
+    const ev = (type, extra = {}) => onEvent({ sessionId: v.id, type, ...extra });
+    v.data.messages.push({ role: 'user', content: 'how are you' });
+    v.data.turns.push({ msgIndex: 0 });
+    showCurrent();
+    ev('turn-start', { turnIndex: 0, title: 'Typing' });
+    ev('status', { busy: true });
+    ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text });
+  }, text);
+  const button = win.locator('.thread:not([hidden]) .tw-stop-btn');
+  const body = '.thread:not([hidden]) .tw-body';
+  await win.waitForFunction((s) => (document.querySelector(s)?.textContent || '').length > 200, body, { timeout: 20000 });
+  const covered = await win.evaluate((s) => {
+    const b = document.querySelector('.thread:not([hidden]) .tw-stop-btn').getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(document.querySelector(s));
+    return [...range.getClientRects()].filter((r) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top).length;
+  }, body);
+  if (dir) await win.screenshot({ path: path.join(dir, 'show-all.png') });
+  assert.equal(covered, 0, 'the button lies on no line of the answer');
+  await button.click();
+  await win.waitForFunction(({ s, n }) => document.querySelector(s)?.textContent.trim().length === n, { s: body, n: text.length }, { timeout: 5000 });
+  assert.equal(await button.isVisible(), false);
+  await win.evaluate(() => { const v = currentView(); for (const [type, extra] of [['block-stop', { index: 0 }], ['done', { title: 'Typing', usage: v.data.usage }], ['status', { busy: false }]]) onEvent({ sessionId: v.id, type, ...extra }); });
+});
+
 test('a drawing in the chat is shown in a closed box: it can offer a choice, and cannot reach the network, DROPs or another page', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const hits = [];
