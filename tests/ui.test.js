@@ -4111,6 +4111,48 @@ test('a service is connected, signed in to and disconnected with a button, and o
   }
 });
 
+test('a server on this computer is added by its address after a question, and other private addresses stay blocked', async () => {
+  const http = require('node:http');
+  const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+  const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+  const srv = http.createServer(async (req, res) => {
+    const server = new McpServer({ name: 'local', version: '1.0.0' });
+    server.registerTool('ping', { description: 'x' }, async () => ({ content: [{ type: 'text', text: 'pong' }] }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => { transport.close(); server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const saved = () => win.evaluate(async () => (await window.drops.getSettings()).mcpServers || {});
+  const add = async (name, target) => {
+    await win.locator('#plugForm').waitFor({ state: 'hidden' }); // the form empties and closes itself once the last server is saved
+    await win.click('#plugServer');
+    await win.fill('#plugName', name); await win.fill('#plugTarget', target);
+    await win.locator('#plugForm').getByRole('button', { name: 'Add' }).click();
+  };
+  const row = (name) => win.locator(`.plug-row[data-id="${name}"]`);
+  try {
+    await win.evaluate(() => window.PluginsUI.openPlugins());
+    const url = `http://127.0.0.1:${srv.address().port}/mcp`;
+    await add('here', url);
+    await win.getByText('Connect to a program on this computer?').waitFor();
+    assert.deepEqual(await saved(), {}, 'nothing is saved before the answer');
+    await win.locator('.overlay').getByRole('button', { name: 'Connect', exact: true }).click();
+    await row('here').getByText('Connected · 1 tool').waitFor({ timeout: 20000 });
+    assert.deepEqual((await saved()).here, { url, allowLocal: true });
+    await row('here').getByRole('button', { name: 'Asks first: here' }).waitFor(); // still asks before it is used
+    await add('router', 'http://192.168.0.1/mcp');
+    await win.waitForFunction(() => /^MCP server "router" url must use https/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 10000 });
+    assert.deepEqual(Object.keys(await saved()), ['here'], 'another machine in the network is not saved');
+  } finally {
+    await win.keyboard.press('Escape');
+    await win.waitForSelector('.plugins-page', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await win.evaluate(async () => { S.settings = await window.drops.setSettings({ mcpServers: {} }); });
+    srv.closeAllConnections(); await new Promise((r) => srv.close(r));
+  }
+});
+
 test('pictures DROPs took of a page change show under the answer, side by side, live and after a reload', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // real captures, to look at the result by eye
   const png = (name) => (dir ? fs.readFileSync(path.join(dir, `${name}.png`)).toString('base64') : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
