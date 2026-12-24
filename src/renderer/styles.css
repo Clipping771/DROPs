@@ -1853,7 +1853,7 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
   font-size: 13px;
 }
 .wt-card small { color: var(--muted); }
-[data-platform="darwin"] .titlebar { padding: 0 12px 0 84px; }
+[data-platform="darwin"] .titlebar { padding: 0 12px 0 84px; --tb-end: 120px; }
 .pill select option.status-opt { font-style: italic; color: var(--muted); }
 
 /* providers & downloads */
@@ -5044,6 +5044,8 @@ svg.i.xs { width: 13px; height: 13px; }
 
 /* Titlebar (§5 & §6) */
 .titlebar {
+  --tb-status-half: min(140px, 12vw); /* the status stands in the middle of the window; the title ends before it */
+  --tb-end: 256px; /* window buttons and the three buttons beside them */
   position: fixed;
   top: 0;
   left: 0;
@@ -5105,6 +5107,7 @@ svg.i.xs { width: 13px; height: 13px; }
   min-width: 0;
   overflow: hidden;
   margin-right: 0;
+  padding-right: max(0px, calc(50vw - var(--tb-end) + var(--tb-status-half) + 12px));
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -5132,19 +5135,20 @@ svg.i.xs { width: 13px; height: 13px; }
   flex: 0 0 auto;
 }
 .tb-status-right {
-  flex: 0 1 auto;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   min-width: 0;
-  max-width: min(320px, 25vw);
+  max-width: calc(2 * var(--tb-status-half));
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   contain: layout style;
-  margin-left: auto;
-  margin-right: 6px;
   transition: opacity var(--dur-ui) var(--ease);
 }
 .tb-status-right .ui-status { max-width: 100%; }
@@ -5173,20 +5177,35 @@ svg.i.xs { width: 13px; height: 13px; }
   background: transparent;
   flex: 0 0 32px;
 }
+.titlebar #paletteBtn,
+.titlebar #homeSettingsBtn,
+.titlebar #moreMenuBtn,
+.titlebar #rightPanelToggleBtn {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+}
+[data-theme="light"] .titlebar #paletteBtn,
+[data-theme="light"] .titlebar #homeSettingsBtn,
+[data-theme="light"] .titlebar #moreMenuBtn,
+[data-theme="light"] .titlebar #rightPanelToggleBtn {
+  background: rgba(0, 0, 0, 0.06);
+}
+.titlebar :is(#paletteBtn, #homeSettingsBtn, #moreMenuBtn, #rightPanelToggleBtn) svg { opacity: 1; }
+.titlebar #menuBtn:hover { background: rgba(255, 255, 255, 0.08); }
 .titlebar #moreMenuBtn[aria-expanded="true"],
-.titlebar #menuBtn:hover,
 .titlebar #homeSettingsBtn:hover,
 .titlebar #rightPanelToggleBtn:hover,
 .titlebar #moreMenuBtn:hover,
 .titlebar #paletteBtn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.18);
 }
+[data-theme="light"] .titlebar #menuBtn:hover { background: rgba(0, 0, 0, 0.06); }
 [data-theme="light"] .titlebar #moreMenuBtn[aria-expanded="true"],
-[data-theme="light"] .titlebar #menuBtn:hover,
 [data-theme="light"] .titlebar #homeSettingsBtn:hover,
+[data-theme="light"] .titlebar #rightPanelToggleBtn:hover,
 [data-theme="light"] .titlebar #moreMenuBtn:hover,
 [data-theme="light"] .titlebar #paletteBtn:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(0, 0, 0, 0.12);
 }
 .tb-more-menu {
   position: fixed;
