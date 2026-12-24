@@ -32,7 +32,7 @@ function session(mcp) {
     { save: () => {}, send: (_id, type, e) => events.push({ type, ...e }), mcp, getSettings: () => ({}), getApiKey: () => 'k', getGeminiKey: () => null });
   const run = { guard: { record() {} } };
   const call = (tool) => s.runMcp({ id: 'c' + events.length, name: 'mcp__paint__' + tool, input: {} }, {}, { signal: new AbortController().signal }, run, (m) => ({ type: 'tool_result', is_error: true, content: m }));
-  return { call, run, events, data: s.data, end: async () => { s.dispose(); await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { call, run, events, data: s.data, session: s, end: async () => { s.dispose(); await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
@@ -59,6 +59,29 @@ test('Full auto does not use a server the user has not allowed, and says how to 
     const r = await t.call('draw');
     assert.equal(r.is_error, true);
     assert.match(r.content, /"paint" is not allowed yet\. Nothing ran\..*open Plugins, press "Asks first" beside paint, then "Let it"/);
+  } finally { await t.end(); }
+});
+
+test('a risky tool of an allowed server runs in Full auto; other modes ask, and a scheduled run leaves it alone', async () => {
+  const mcp = await connected({ wipe: text('wiped') });
+  const { server, tool } = mcp.find('mcp__paint__wipe');
+  tool.annotations = { destructiveHint: true };
+  let ran = 0; const real = mcp.call.bind(mcp); mcp.call = (...a) => { ran++; return real(...a); };
+  const t = session(mcp);
+  const asked = [];
+  t.session.askPermission = async (_u, prep) => { asked.push(prep.destructive); return { decision: 'deny', feedback: 'no' }; };
+  try {
+    assert.match((await t.call('wipe')).content, /wiped/);
+    assert.deepEqual([ran, asked.length], [1, 0]);
+    for (const mode of ['ask', 'auto-edit']) { t.data.mode = mode; assert.match((await t.call('wipe')).content, /The user denied/); }
+    assert.deepEqual([ran, asked], [1, [true, true]]);
+    t.data.mode = 'yolo';
+    server.config.trust = false;
+    assert.match((await t.call('wipe')).content, /not allowed yet/);
+    server.config.trust = true; t.data.scheduleId = 's1'; delete t.session.askPermission;
+    const r = await t.call('wipe');
+    assert.match(r.content, /scheduled run.*Nothing ran, and the user was not asked/);
+    assert.equal(ran, 1);
   } finally { await t.end(); }
 });
 

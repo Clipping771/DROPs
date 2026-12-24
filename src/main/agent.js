@@ -2359,7 +2359,10 @@ class AgentSession {
     const isDestructive = !!hit.tool.annotations?.destructiveHint;
     const permKey = 'mcp:' + hit.server.name;
     let approvedBy = trusted ? 'trusted' : mode === 'yolo' ? 'yolo' : 'session';
-    if (isDestructive || (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey))) {
+    // Full auto has nobody to ask. The user allowed this server there, and the box they pressed says that this includes deleting.
+    // A scheduled run starts by itself: what a server calls destructive stays out of it.
+    const allowedInFullAuto = mode === 'yolo' && trusted && !this.data.scheduleId;
+    if ((isDestructive && !allowedInFullAuto) || (mode !== 'yolo' && !trusted && !this.alwaysAllow.has(permKey))) {
       meta.status = 'waiting';
       const r = await this.askPermission(u, { kind: 'mcp', summary: label, destructive: isDestructive }, false);
       if (r.decision === 'deny') {
@@ -2374,7 +2377,8 @@ class AgentSession {
           sessionId: this.data?.id,
           details: r.feedback || 'User denied MCP call',
         });
-        const msg = `The user denied this MCP call.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
+        const msg = r.feedback === FULL_AUTO_SKIP ? `[DROPs] A scheduled run in Full auto does not use ${label}: the server marks it as able to delete or overwrite. Nothing ran, and the user was not asked. Say so in your answer.`
+          : `The user denied this MCP call.${r.feedback ? ` Their instructions: ${r.feedback}` : ''}`;
         this.emit('tool-end', { id: u.id, ok: false, denied: true, output: msg });
         return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
       }
