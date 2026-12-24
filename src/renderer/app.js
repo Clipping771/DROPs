@@ -764,9 +764,6 @@ function waveGridSVG(size = 16) {
   const s = Math.max(9, Math.round(size * 0.68));
   return `<span class="wave-grid" style="width:${s}px;height:${s}px" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 }
-// Dew under the text of the plan step that is running: each drop gathers slowly, then lets go. [from the left, size, seconds, already gone]
-const DEW = [[2, 4.5, 4.6, .4], [15, 6.5, 5.8, 3.4], [30, 5, 5.1, 1.6], [44, 6, 6.3, 4.6], [60, 4.5, 4.8, 2.6], [74, 6.5, 5.5, .9], [90, 5, 6, 3.9]];
-const planDew = () => `<span class="plan-dew" aria-hidden="true">${DEW.map(([x, size, time, gone]) => `<i style="left:${x}%;width:${size}px;animation-duration:${time}s;animation-delay:-${gone}s"></i>`).join('')}</span>`;
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';

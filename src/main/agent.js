@@ -9,7 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const brand = require('./brand');
 const { resolveSessionTitle } = require('./session-title');
-const { isClearRequest, isTimeQuestion, isWorkRequest } = require('../shared/mid-run-intent');
+const { isBareReply, isClearRequest, isTimeQuestion, isWorkRequest } = require('../shared/mid-run-intent');
 const { followUpTitle, followUpRequestKey } = require('./follow-up-title');
 const tools = require('./tools');
 const providers = require('./providers');
@@ -482,7 +482,8 @@ class AgentSession {
     // Only what clearly asks for something becomes a plan step. Anything else goes to the model as it is: it may be
     // a question in words DROPs does not know, and a question in the plan can never be finished.
     const unsure = !amend && !work && isWorkRequest(said) && !isClearRequest(said);
-    if (!amend && (work || isClearRequest(said))) {
+    // Also when a model took it for new work: "Yes" stood in the checklist as a task of its own.
+    if (!amend && !isBareReply(said) && (work || isClearRequest(said))) {
       const safeText = shell.redact(said).text;
       const requestKey = followUpRequestKey(safeText);
       const existing = (this.data.todos || []).find((task) => String(task.id || '').startsWith('follow-up-') &&

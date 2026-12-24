@@ -1299,7 +1299,7 @@ function wrapUpCard(v, box, live) {
 }
 
 /** The task list under the latest message, updated live while the agent works. */
-/** The task state mark: a dashed circle (to do), a dot (now, with dew under the text), a filled circle with a tick (done). */
+/** The task state mark: a dashed circle (to do), three dots around each other (now), a filled circle with a tick (done). */
 function taskMark(status) {
   if (status === 'completed') return '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="tm-done"/><path d="M4.8 8.2l2.1 2.1 4.3-4.6" fill="none" class="tm-tick" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   if (status === 'in_progress') return '<i class="tm-now"><b></b><b></b><b></b></i>';
@@ -1370,12 +1370,7 @@ function renderTaskCard(v) {
       const rawText = t.status === 'in_progress' && t.activeForm && !isUserFollowUp(t) ? t.activeForm : t.content;
       const main = h('span', 'tci-t', rawText);
       if (rawText && String(rawText).length > 80) main.title = String(rawText);
-      if (visualStatus === 'in_progress') {
-        const now = h('span', 'tci-now'); // as wide as the text, so the dew ends where the text ends
-        now.appendChild(main);
-        now.insertAdjacentHTML('beforeend', planDew());
-        body.appendChild(now);
-      } else body.appendChild(main);
+      body.appendChild(main);
       // Only a problem gets a second line; the order of the steps already says what waits for what.
       if (mixed) body.appendChild(h('span', 'tci-meta', executionIds.has(t.id) ? 'Execution step' : isUserFollowUp(t) ? 'Follow-up request' : 'Checklist item'));
       if (t.blocker) body.appendChild(h('span', 'tci-meta err-text', `Blocked: ${t.blocker}`));

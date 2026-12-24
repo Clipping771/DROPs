@@ -423,6 +423,17 @@ test('instant amendments reach the model without making the plan jump to a new r
   assert.match(blocks.at(-1).text, /amends the current deliverable/);
 });
 
+test('a bare yes or thanks is never a step of the plan, also when a model took it for new work', () => {
+  const steer = (text, work) => {
+    const session = Object.assign(Object.create(AgentSession.prototype), { data: { todos: [{ id: 'a', content: 'Create a cube', status: 'in_progress' }] }, busy: true, pending: new Map(), steerQueue: [], emit() {}, save() {}, settings() { return {}; } });
+    session.steer(text, [], null, true, work);
+    assert.equal(session.steerQueue.at(-1).text, text, 'the agent still reads it');
+    return session.data.todos.length;
+  };
+  for (const text of ['Yes', 'hae', 'ok, thanks', 'go ahead', 'হ্যাঁ', 'no', 'koro']) for (const work of [true, false]) assert.equal(steer(text, work), 1, `${text} ${work}`);
+  for (const text of ['Yes, make it red', 'hae, ar ekta sphere banao', 'a second cube']) assert.equal(steer(text, true), 2, text);
+});
+
 test('explicit removal updates the visible plan and rejects stale follow-up rows', () => {
   const { planRemovalCount } = require('../src/shared/mid-run-intent');
   const prompt = 'last tinta plan baad dao ogula ager plan';
