@@ -55,7 +55,7 @@ window.PluginsUI = (() => {
           <div class="plug-row"><span class="plug-logo" aria-hidden="true">${icon('terminal')}</span><div class="plug-text"><b>Your own server</b><span class="muted">An MCP server: a web address, or a command that starts it.</span></div><button type="button" class="btn sm" id="plugServer" aria-expanded="false" aria-controls="plugForm">Add server</button></div>
           <form id="plugForm" class="plug-form" hidden>
             <label>Name<input class="input" id="plugName" required maxlength="40" pattern="[A-Za-z0-9_\\-]+" title="Letters, numbers, - and _" autocomplete="off"></label>
-            <label>Address or command<input class="input" id="plugTarget" required placeholder="https://example.com/mcp  or  npx -y some-mcp-server" autocomplete="off" spellcheck="false"></label>
+            <label>Address or command<input class="input" id="plugTarget" required placeholder="https://example.com/mcp, http://127.0.0.1:8080/mcp  or  npx -y some-mcp-server" autocomplete="off" spellcheck="false"></label>
             <button class="btn sm primary">Add</button>
           </form></div></section>
         <p class="muted" id="plugNone" hidden>Nothing found.</p>
@@ -73,9 +73,10 @@ window.PluginsUI = (() => {
     const servers = () => S.settings?.mcpServers || {};
     const saveServers = async (next) => { S.settings = await api.setSettings({ mcpServers: next }); };
 
+    const plain = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     const button = (label, name, run, cls = 'btn sm') => {
       const b = h('button', cls, label); b.type = 'button'; b.setAttribute('aria-label', `${label}: ${name}`);
-      b.onclick = async () => { b.disabled = true; try { await run(); } catch (e) { toast(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } finally { b.disabled = false; } await refresh(); };
+      b.onclick = async () => { b.disabled = true; try { await run(); } catch (e) { toast(plain(e)); } finally { b.disabled = false; } await refresh(); };
       return b;
     };
     const line = (type, id, name, what, state = '', tone = 'muted', actions = []) => {
@@ -169,7 +170,10 @@ window.PluginsUI = (() => {
       if (servers()[id]) return toast(`"${id}" exists already. Choose another name.`);
       const web = /^https?:\/\//i.test(target), words = [...target.matchAll(/"([^"]*)"|(\S+)/g)].map((x) => x[1] ?? x[2]);
       if (!web && !(await confirmBox('Start this program?', `It runs on your computer with your permissions every time DROPs starts:\n\n${target}\n\nAdd it only when you trust its maker.`, 'Add and start'))) return;
-      try { await addServer(id, web ? { url: target } : { command: words[0], args: words.slice(1) }); if (servers()[id]) { e.target.reset(); e.target.hidden = true; } } catch (err) { toast(String(err?.message || err)); }
+      // A program on this PC (Unity, Blender, a server of your own) is reached only when the user says so; every other private address stays blocked.
+      const local = web && /^(localhost|127(\.\d+){3}|\[::1\])$/i.test(URL.parse(target)?.hostname || '');
+      if (local && !(await confirmBox('Connect to a program on this computer?', `DROPs may then talk to:\n\n${target}\n\nThe program has to be running. Add it only when you know what it is.`, 'Connect'))) return;
+      try { await addServer(id, web ? { url: target, ...(local ? { allowLocal: true } : {}) } : { command: words[0], args: words.slice(1) }); if (servers()[id]) { e.target.reset(); e.target.hidden = true; } } catch (err) { toast(plain(err)); }
       await refresh();
     };
     $('#plugFolder', o).onclick = async () => {
