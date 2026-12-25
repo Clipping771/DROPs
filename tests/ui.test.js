@@ -2090,12 +2090,18 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.waitForFunction(async (text) => (await window.drops.taskQueued(currentView().id))
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
+    // Watched from before it begins: the answer is short, and is written within a second.
+    await win.evaluate(() => {
+      const whole = 'Long background task finished cleanly.', watch = new MutationObserver(() => {
+        window.__sawPart ||= [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => { const text = el.textContent.trim(); return text.length > 0 && text !== whole && whole.startsWith(text); });
+        if (window.__sawPart) watch.disconnect();
+      });
+      window.__sawPart = false;
+      watch.observe(document.querySelector('#threads'), { subtree: true, childList: true, characterData: true });
+    });
     releaseMain();
     await win.locator('.task-card-inline .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
-    await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
-      const text = el.textContent.trim();
-      return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
-    }));
+    await win.waitForFunction(() => window.__sawPart);
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await reveal(win.getByText('I addressed the hover report in the current task.'));
     await win.getByText('I addressed the hover report in the current task.').waitFor();
@@ -2795,12 +2801,16 @@ test('desktop notifications open the originating session and send its quick repl
   }
 });
 
+/** Home is measured once its drop has risen out of the water: until then it is small and lower. */
+const dropRests = () => win.waitForFunction(() => { const slot = document.querySelector('#hero .hero-orb-slot'); return slot && slot.getAnimations().every((a) => a.playState === 'finished'); }, null, { timeout: 10000 });
+
 test('a panel opened from the home screen is seen, whichever menu it was opened from', async () => {
   const project = path.join(tmp, 'proj-home-panels');
   fs.mkdirSync(project);
   const home = async () => {
     await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
     await win.locator('#homeDock').waitFor();
+    await dropRests();
     const place = await win.evaluate(() => {
       const box = (q) => document.querySelector(q).getBoundingClientRect(), chat = box('.chat'), water = chat.top + parseFloat(document.querySelector('.chat').style.getPropertyValue('--level'));
       const tools = [...document.querySelectorAll('#homeDock .ui-icon-btn')].map((b) => { const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, l: r.left, r: r.right, b: r.bottom }; });
@@ -3102,6 +3112,7 @@ test('Home keeps the composer and controls visible in a short window', async () 
   await win.getByRole('button', { name: 'DROPs', exact: true }).click();
   assert.equal(await win.locator('#homeFooter').getByText('Idle · $0.00', { exact: true }).count(), 0);
   const orb = win.locator('#heroOrb');
+  await dropRests();
   const fullSize = (await orb.boundingBox()).height;
   try {
     await app.evaluate(({ BrowserWindow }) => {
@@ -3601,7 +3612,7 @@ test('a saved provider loads every catalog page, including a slow first response
   });
   await win.waitForFunction(() => innerHeight < 600);
   await win.locator('#homeModelBtn').click({ timeout: 5000 });
-  const picker = win.locator('.model-sheet');
+  const picker = win.locator('.model-sheet[role="dialog"]'); // one that is closing fades beside it
   const bounds = await picker.evaluate((menu) => {
     const list = menu.querySelector('.mm-list');
     const frame = menu.getBoundingClientRect();
@@ -5088,6 +5099,7 @@ test('Settings: words that can be changed are marked in both themes, every page 
   await resizeWindow(1280, 720);
   assert.ok(await win.$eval('#setSearch', (e) => e.getBoundingClientRect().height) >= 28, 'the search field is not squeezed');
   await win.click('.settings-page [data-nav="context"]');
+  const instructions = await win.inputValue('#setInstr');
   await win.fill('#setInstr', 'Use pnpm.');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.overlay', { state: 'visible' });
@@ -5095,7 +5107,7 @@ test('Settings: words that can be changed are marked in both themes, every page 
   await win.keyboard.press('Escape');
   await win.waitForSelector('.overlay', { state: 'detached' });
   assert.equal(await win.inputValue('#setInstr'), 'Use pnpm.', 'the text is still there');
-  await win.fill('#setInstr', '');
+  await win.fill('#setInstr', instructions);
   assert.equal(await win.textContent('#setDirty'), '', 'as it was: nothing to lose');
   await win.fill('#setInstr', 'Use npm.');
   await win.click('#closeSettingsTop');
@@ -5423,6 +5435,9 @@ test('the wheel of models turns to the provider that is chosen on the line', asy
   await sheet.waitFor();
   const stops = sheet.locator('.sheet-providers button'), at = () => sheet.locator('.sheet-wheel').evaluate((el) => el.scrollTop);
   assert.ok(await stops.count() >= 2);
+  // An earlier test may have left a model of the last provider chosen: the way starts at the first one.
+  await stops.first().click();
+  await win.waitForTimeout(800);
   const model = await win.evaluate(() => currentOpts().model), from = await at();
   await stops.last().click();
   await win.waitForFunction((from) => document.querySelector('.model-sheet[role="dialog"] .sheet-wheel').scrollTop > from, from);
