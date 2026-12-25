@@ -1,0 +1,87 @@
+/* DROPs — Home as still water, and the message box that opens itself (mode, thinking, model). */
+
+/* ---------- the message box opens itself ---------- */
+.box-sheet { order: -2; flex: 0 0 100%; min-width: 0; display: grid; grid-template-rows: 0fr; opacity: 0; container: sheet / inline-size; transition: grid-template-rows .42s var(--f-ease), opacity .25s; }
+.sheet-on > .box-sheet { grid-template-rows: 1fr; opacity: 1; }
+.box-sheet > div { min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.box-sheet[inert] > div { overflow: hidden; }
+.composer-wrap:has(.box-sheet) { display: flex; flex-direction: column; justify-content: flex-end; z-index: 30; }
+.composer-wrap:has(.box-sheet) > .composer { position: relative; z-index: 21; flex: none; }
+.composer.sheet-on > .flow-work { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+:is(.flow-deck, .hero-orb-slot, #homeSea, .home-dock) { transition: opacity .3s; }
+body.sheet-open :is(.flow-deck, .hero-orb-slot, #homeSea, .home-dock) { opacity: .34; }
+.sheet-in { padding: 15px 17px 0; font: var(--f-w) 14px/22px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; color: var(--f-low); animation: sheet-in .4s .06s both; }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(10px); } }
+.sheet-in button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sheet-top { min-height: 58px; } .sheet-top h3 { margin: 0; font: 500 23px/30px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.025em; color: var(--f-hi); } .sheet-top p { margin: 2px 0 0; }
+
+/* four drops that fill: what DROPs may do */
+.sheet-can { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 18px 0 8px; } .sheet-can > div { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.sheet-can svg { flex: none; width: 27px; height: 34px; } .sheet-can .rim { fill: none; stroke: var(--f-low); stroke-width: 1.3; } .sheet-can .water { fill: var(--f-hi); transition: transform .7s cubic-bezier(.3, 1.25, .5, 1); }
+.sheet-can b { display: block; font: 400 14px/19px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; color: var(--f-hi); } .sheet-can span { display: block; font-size: 12.5px; line-height: 17px; }
+
+/* a line with a drop to drag */
+.sheet-line { position: relative; display: flex; height: 74px; margin: 6px -9px 0; touch-action: none; cursor: ew-resize; user-select: none; }
+.sheet-line::before, .sheet-line .fill { content: ""; position: absolute; top: 25px; left: calc(50% / var(--n)); right: calc(50% / var(--n)); height: 2px; border-radius: 1px; background: var(--f-3); }
+.sheet-line .fill { right: auto; width: calc((100% / var(--n)) * var(--at)); background: var(--f-low); transition: width .42s var(--f-ease); }
+.sheet-line button { position: relative; flex: 1; min-width: 0; height: 74px; padding: 40px 4px 14px; font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .25s; }
+.sheet-line button::before { content: ""; position: absolute; left: 50%; top: 22px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--f-low); box-shadow: 0 0 0 5px var(--sheet, var(--f-2)); }
+[data-theme="light"] .box-sheet { --sheet: #fff; }
+.sheet-line button:is(:hover, [aria-checked="true"]) { color: var(--f-hi); } .sheet-line button:focus-visible { outline: 0; color: var(--f-hi); text-decoration: underline; text-underline-offset: 5px; }
+.sheet-drop { position: absolute; z-index: 2; top: 6px; left: calc((100% / var(--n)) * (var(--at) + .5)); width: 24px; height: 30px; margin-left: -12px; pointer-events: none; transition: left .42s var(--f-ease); filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .45)); } .sheet-drop path { fill: var(--f-hi); stroke: var(--sheet, var(--f-2)); stroke-width: 2; }
+.sheet-line.drag :is(.sheet-drop, .fill) { transition-duration: .12s; } .sheet-line.none :is(.sheet-drop, .fill) { display: none; }
+.sheet-think { display: flex; align-items: center; gap: 16px; min-height: 58px; border-top: 1px solid var(--f-line); } .effort-current { flex: 1; min-width: 0; } .effort-current b { font-weight: 500; color: var(--f-hi); }
+.sheet-bars { display: flex; align-items: flex-end; } .sheet-bars button { position: relative; width: 26px; height: 42px; padding: 0; border-radius: 8px; }
+.sheet-bars button::before { content: ""; position: absolute; left: 8px; bottom: 8px; width: 10px; height: var(--h); border-radius: 5px; background: var(--f-3); transition: background .25s, transform .25s; transform-origin: 50% 100%; } .sheet-bars button.in::before { background: var(--f-hi); } .sheet-bars button:hover::before { transform: scaleY(1.14); }
+
+/* the wheel of models */
+.sheet-find { display: flex; align-items: center; gap: 6px; height: 42px; } .sheet-find > svg { flex: none; width: 19px; height: 19px; margin-right: 6px; }
+.sheet-find input[type="text"] { flex: 1; min-width: 0; height: 42px; padding: 0; border: 0 !important; outline: 0 !important; box-shadow: none !important; background: none !important; color: var(--f-hi); font: var(--f-w) 17px/26px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.012em; } .sheet-find input::placeholder { color: var(--f-low); opacity: 1; }
+.sheet-find button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 50%; } .sheet-find button:hover { background: var(--f-3); color: var(--f-hi); } .sheet-find button svg { width: 19px; height: 19px; } .mm-refresh[aria-busy="true"] svg { animation: sheet-turn .8s linear infinite; } @keyframes sheet-turn { to { transform: rotate(360deg); } }
+.sheet-wheel { position: relative; height: var(--wheel, 214px); margin: 6px -17px 0; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 34%, #000 66%, transparent); mask-image: linear-gradient(transparent, #000 34%, #000 66%, transparent); }
+.sheet-wheel[hidden], .sheet-none[hidden] { display: none; } .sheet-wheel::-webkit-scrollbar { display: none; }
+.sheet-wheel::before, .sheet-wheel::after { content: ""; display: block; height: calc((var(--wheel, 214px) - 46px) / 2); }
+.sheet-wheel button { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 46px; padding: 0 26px; scroll-snap-align: center; color: var(--f-hi); font: 400 21px/46px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.022em; white-space: nowrap; transform: scale(var(--s, .68)); opacity: var(--o, .32); }
+.sheet-wheel button svg { width: 18px; height: 18px; color: var(--f-ok); } .sheet-wheel button:hover:not(:disabled) { opacity: 1; } .sheet-wheel button.note, .sheet-wheel button:disabled { font-size: 15px; color: var(--f-low); } .sheet-wheel button:disabled { cursor: default; }
+.sheet-none { display: grid; place-content: center; height: var(--wheel, 214px); margin: 6px 0 0; font-size: 15px; }
+@container sheet (max-width: 560px) { .sheet-can { grid-template-columns: repeat(2, 1fr); gap: 14px 8px; } .sheet-line button { font-size: 12px; padding-inline: 2px; } .sheet-wheel button { font-size: 18px; } }
+
+/* ---------- Home ---------- */
+body.is-home #app { grid-template-rows: 58px minmax(0, 1fr); background: var(--bg); }
+body.is-home .chat { max-width: none; padding: 0; justify-content: flex-start; overflow: hidden; }
+#homeSea { display: none; } body.is-home #homeSea { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+body.is-home :is(.flow-deck, .flow-card) { position: static; }
+body.is-home .thread-wrap { position: absolute; inset: 0; pointer-events: none; }
+body.is-home .hero:not([hidden]) { position: absolute; inset: 0; display: block; max-width: none; margin: 0; pointer-events: none; }
+.hero :is(.hero-greet-1, .hero-greet-2) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); } /* the message field says it */
+.hero-orb-slot { position: absolute; z-index: 1; left: 0; right: 0; top: var(--sky, 210px); height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; } .hero-orb-slot .droplet-orb.is-hero { zoom: var(--orb, 1); }
+.hero-orb-slot .droplet-svg { animation: orb-float 6s ease-in-out infinite; } @keyframes orb-float { 50% { transform: translateY(-5px); } }
+.is-hero .droplet-glow { -webkit-mask-image: linear-gradient(transparent 14%, #000 48%); mask-image: linear-gradient(transparent 14%, #000 48%); } /* the light ends before the title bar would cut it */
+.no-orb .hero-orb-slot { display: none; }
+body.is-home .hero-connect-btn { position: absolute; z-index: 4; left: 50%; top: calc(var(--level, 420px) + 74px); margin: 0; transform: translateX(-50%); pointer-events: auto; }
+/* the words lie on the water, the controls just under it */
+body.is-home .composer-wrap { position: absolute; z-index: 5; left: 0; right: 0; bottom: var(--isle, 280px); width: min(760px, calc(100% - 40px)); max-width: none; margin: 0 auto; padding: 0; }
+body.is-home #composer { width: 100%; max-width: none; min-height: 0; padding: 0 9px 8px !important; gap: 16px 4px; align-items: center; justify-content: center; border: 0 !important; border-radius: 30px !important; background: none !important; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none !important; transition: background .2s; }
+body.is-home #composer:has(.box-sheet) { background: var(--f-2) !important; box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px var(--f-line), 0 16px 44px var(--f-shade) !important; } [data-theme="light"] body.is-home #composer:has(.box-sheet) { background: #fff !important; }
+body.is-home #composer .composer-input-wrap { order: -1; flex: 1 0 100%; min-height: 0; padding: 0; } body.is-home #composer > :is(.attachments, .ctx-mentions) { order: -1; justify-content: center; padding: 0; }
+body.is-home #input { box-sizing: border-box; min-height: 58px; max-height: 146px; padding: 6px 10px; text-align: center; font: 200 37px/46px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.038em; color: var(--f-hi); }
+[data-theme="light"] body.is-home #input { font-weight: 300; }
+body.is-home :is(#input.long, .sheet-on #input) { font-size: 23px; line-height: 34px; letter-spacing: -.025em; } body.is-home .sheet-on #input { min-height: 50px; padding-top: 8px; }
+body.is-home #input::placeholder { color: var(--f-hi); opacity: .82; } body.is-home #input:placeholder-shown { height: 58px !important; caret-color: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } body.is-home .sheet-on #input:placeholder-shown { height: 50px !important; }
+body.is-home #composer .plus-wrap { order: 1; min-height: 0; } body.is-home #composer .home-pickers { flex: 0 1 auto; max-width: 70%; } body.is-home #composer :is(.plus-btn, #micBtn) { display: grid; place-items: center; width: 42px; height: 42px; min-height: 0; border: 0; border-radius: 50%; background: none; color: var(--f-low); } body.is-home #composer :is(.plus-btn, #micBtn):hover { background: var(--f-3); color: var(--f-hi); }
+body.is-home #composer #sendBtn { width: 42px; height: 42px; border: 0; border-radius: 50%; background: var(--f-hi); color: var(--f-1); box-shadow: none; } body.is-home #composer #sendBtn:disabled { background: none !important; color: var(--f-low) !important; opacity: 1; }
+
+/* the tools float beside you; in a narrow window they stand in a row */
+body.is-home .home-footer { height: 64px; padding: 0; display: block; z-index: 4; pointer-events: none; } .home-dock { height: 56px; } .home-dock .ui-icon-btn { pointer-events: auto; }
+.home-dock .ui-icon-btn { position: fixed; left: 0; top: 0; display: block; width: 104px; height: 84px; margin: -42px 0 0 -52px; padding: 0; border-radius: 0; background: none !important; color: var(--f-low); will-change: transform; transition: color .2s; }
+.home-dock .ui-icon-btn svg { position: absolute; left: 40px; top: 8px; width: 24px; height: 24px; stroke-width: 1.4; } .home-dock .ui-icon-btn > .dock-name { position: absolute; left: 0; right: 0; top: 51px; margin: 0; font: var(--f-w) 12.5px/18px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: center; white-space: nowrap; }
+.home-dock .ui-icon-btn:is(:hover, :focus-visible) { color: var(--f-hi); } .home-dock .ui-icon-btn:focus-visible { outline: 0; text-decoration: underline; text-underline-offset: 4px; }
+.home-dock.low { display: grid; grid-template-columns: repeat(4, minmax(0, 150px)); justify-content: center; padding: 0 12px; } .home-dock.low .ui-icon-btn { position: relative; width: auto; height: 56px; margin: 0; } .home-dock.low .ui-icon-btn svg { left: calc(50% - 11px); top: 4px; width: 22px; height: 22px; } .home-dock.low .ui-icon-btn > .dock-name { top: 31px; }
+body.is-home .body.has-editor { padding-bottom: 72px; }
+@media (max-width: 760px) { body.is-home #input:not(.long) { font-size: 29px; } body:not(.is-home) .composer .home-pickers { max-width: 32%; } }
+
+/* a message falls in, over the chat that is already opening */
+.water-cast { position: fixed; z-index: 60; overflow: hidden; background: var(--bg); pointer-events: none; } [data-theme="light"] .water-cast { background: #f5f5f7; }
+.water-cast canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .water-cast .droplet-svg { animation: none; }
+.water-cast p { position: absolute; left: 50%; bottom: calc(100% - var(--level) + 6px); width: min(740px, calc(100% - 60px)); max-height: 146px; margin: 0; transform: translateX(-50%); overflow: hidden; text-align: center; font: 200 37px/46px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.038em; color: var(--f-hi); } .water-cast p.long { font-size: 23px; line-height: 34px; letter-spacing: -.025em; }
+@media (prefers-reduced-motion: reduce) { .hero-orb-slot *, .box-sheet, .box-sheet * { animation: none !important; transition: none !important; } }

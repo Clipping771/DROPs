@@ -362,7 +362,9 @@ window.Flow = (() => {
   const holds = (el) => !!el && list.contains(el);
   /** The message box grows while DROPs works: what it does now, how far the list is, and the list itself on a click. */
   function drawWork(v) {
-    const busy = on && !!v?.busy;
+    // Until there is a first step the card's three dots say it all: one animation, no words.
+    const quiet = !!v && v.el.classList.contains('flow-think') && !v.el.classList.contains('flow-stage') && !v.data.todos?.length && !v.stopping;
+    const busy = on && !!v?.busy && !quiet;
     mark(work.parentElement, 'flow-working', busy);
     if (!busy) { now.setAttribute('aria-expanded', 'false'); mark(list, 'open', false); release(); return; }
     const todos = v.data.todos || [], at = todos.findIndex((t) => t.status === 'in_progress'), doing = todos[at];
@@ -386,20 +388,16 @@ window.Flow = (() => {
     if (should !== on) {
       on = should;
       document.body.classList.toggle('flow', on);
-      // The model and mode sit inside the message box here, and below it on Home.
-      const pickers = $('#homePickers');
-      if (on) $('#micBtn').before(pickers); else $('#composer').after(pickers);
       if (!on) { peek.replaceChildren(); delete peek.dataset.key; rail.hidden = true; film.hidden = true; }
     }
-    drawWork(v);
-    if (!on) return;
-    const turns = turnsOf(v), i = where(v, turns);
-    if (i < 0) return;
+    const turns = on ? turnsOf(v) : [], i = on ? where(v, turns) : -1;
+    if (i < 0) { drawWork(v); return; }
     const head = turns[i].head;
     if (drawnView === v && drawnTurn && head && drawnTurn !== head && !spot(v).head && i === turns.length - 1 && v.busy) slide(1);
     drawnView = v; drawnTurn = head;
     drawStage(v, turns, i);
     drawDeck(v, turns, i);
+    drawWork(v);
   }
   function refresh() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); }
 

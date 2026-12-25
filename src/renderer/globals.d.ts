@@ -23,8 +23,10 @@ interface Window {
   drops: Record<string, (...args: any[]) => any>;
   DROPsUI: Record<string, (...args: any[]) => any>;
   SettingsUI: { openSettings(...args: any[]): void };
+  SettingsView: { pick(id: string, name: string, opts?: any[]): string; flip(id: string, name: string, on: string, off: string): string; field(id: string, name: string, attrs?: string): string; say(text: string, more?: string, extra?: { acts?: string; below?: string; find?: string }): string; mount(page: any, onSection: (section: string) => void): { paint(): void; go(section: string, smooth?: boolean): void; shut(focus?: boolean): boolean; back(): boolean; stop(): void } };
   Shell: Record<string, (...args: any[]) => any>;
   Flow: Record<string, any>;
+  Water: Record<string, any>;
   PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;
   uiText: typeof uiText;

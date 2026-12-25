@@ -1,4 +1,4 @@
-/* DROPs Settings modal (tabbed section architecture with live cross-section search). */
+/* DROPs Settings: the words of every page, and how each setting is read and saved. How it looks and moves is in settings-view.js. */
 'use strict';
 
 window.SettingsUI = (() => {
@@ -16,9 +16,103 @@ window.SettingsUI = (() => {
     ['New line in a message', 'Shift Enter'], ['Stop the agent', 'Esc'], ['While the agent works: queue a message for later (Enter sends now)', 'Ctrl Enter'],
   ];
 
-  const setItem = (label, desc, ctrl, cls = '') => `<div class="set-item ${cls}"><div class="set-label">${label}${desc ? `<small>${desc}</small>` : ''}</div><div class="set-ctrl">${ctrl}</div></div>`;
-  const tgl = (id) => `<button type="button" class="toggle" id="${esc(id)}" role="switch" aria-checked="false"></button>`;
-  const selectOf = (id, opts) => `<select class="select" id="${esc(id)}">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
+  /** The words of every page: what is saved, what it is called, and what it means. */
+  function pages() {
+    const { pick, flip, field, say } = window.SettingsView;
+    const langs = LANGS.filter(([code]) => code !== 'auto');
+    const act = (id, text, cls = '') => `<button type="button" id="${esc(id)}" class="${cls}">${text}</button>`;
+    const area = (id, name, rows, placeholder) => `<textarea id="${esc(id)}" rows="${rows}" spellcheck="false" aria-label="${esc(name)}" placeholder="${esc(placeholder)}"></textarea>`;
+    const status = (id) => `<span class="set-say" id="${id}" role="status"></span>`;
+    return {
+      general: ['How new chats start, and how DROPs behaves on this computer.', `<h3>New chats</h3>
+        ${say(`A new chat starts with ${pick('setModel', 'Default model')}.`, 'Auto picks the cheapest model that fits each request.')}
+        ${say(`It thinks with ${pick('setEffort', 'Default reasoning effort', S.info.efforts.map((e) => [e, e]))} effort.`, 'Higher effort thinks longer: better on hard problems, slower and more expensive.')}
+        ${say(`It works in ${pick('setMode', 'Default permission profile', [['plan', 'Read only'], ['sandbox', 'Sandbox'], ['auto-review', 'Auto review'], ['yolo', 'Full auto']])}.`, 'How DROPs handles project edits and commands.', { find: 'permission mode' })}
+        <h3>While you work</h3>
+        ${say(`When DROPs starts, it ${flip('setRestore', 'Open the last project on startup', 'opens your last project', 'opens without a project')}.`, 'The folder you worked in last time.')}
+        ${say(`When it needs you or is done, it ${flip('setNotify', 'Desktop notifications', 'shows a notification', 'stays quiet')}.`, 'Only while DROPs is in the background.')}
+        ${say(`A message is sent with ${pick('setSendKey', 'Send messages with', [['enter', 'Enter'], ['ctrl-enter', 'Ctrl + Enter']])}.`, 'While a task runs, Enter replies, Ctrl+Enter queues, and Alt+Enter steers.')}
+        ${say(`While DROPs works, this computer ${flip('setKeepAwake', 'Keep the computer awake while DROPs works', 'stays awake', 'may go to sleep')}.`, 'Only while it is plugged in. The screen may turn off, and closing the lid still puts it to sleep.')}
+        ${say(`With scheduled tasks, closing the window ${flip('setBackground', 'Keep running for scheduled tasks', 'keeps DROPs in the tray', 'closes DROPs')}.`, 'Quit from the tray icon.')}
+        ${say(`Once a day DROPs ${flip('setUpdateCheck', 'Check for updates', 'looks for a newer version', 'does not look for updates')}.`, 'It asks GitHub and tells you. It never downloads or installs anything by itself. Crash reports stay on this computer.')}
+        <h3>Language</h3>
+        ${say(`The buttons and menus are in ${pick('setUiLang', 'Interface language', langs)}.`)}
+        ${say(`DROPs explains its work in ${pick('setLang', 'Explanations language', [['auto', 'the language you write in'], ...langs])}.`, 'Code stays as it is.')}
+        ${say(`While working, it ${flip('setExplain', 'Teaching mode', 'teaches the idea behind every change', 'only says what it did')}.`, 'Useful when learning.')}`],
+      appearance: ['You see every change at once.', `
+        ${say(`DROPs looks ${pick('setTheme', 'Theme', [['system', 'like the system'], ['light', 'light'], ['dark', 'dark']])}.`)}
+        ${say(`Messages are ${pick('setChatSize', 'Message text size', [['small', 'small'], ['default', 'normal'], ['large', 'large']])}.`, 'Chat messages and the message box.')}
+        ${say(`Tool steps appear in ${pick('setChatActivity', 'Tool activity', [['inspector', 'the details only'], ['inline', 'the chat and the details']])}.`, 'Where to review tool calls and results.')}
+        ${say(`The conversation is ${pick('setChatWidth', 'Conversation width', [['default', 'standard'], ['wide', 'wide']])}.`, 'Wide uses more of large screens.')}
+        ${say(`Lists are ${pick('setDensity', 'Density', [['default', 'comfortable'], ['compact', 'compact']])}.`, 'Compact fits more rows in lists and tool output.')}
+        ${say(`Buttons and tabs are highlighted in ${pick('setAccent', 'Accent color', [['mono', 'black and white'], ['ocean', 'ocean blue'], ['emerald', 'emerald'], ['violet', 'violet'], ['amber', 'amber']])}.`)}
+        <div class="set-show" id="setShow" role="img" aria-label="Preview"><div><b>Add a cart to the shop</b><p>The cart is ready. You can add, change and remove products, and the total follows.</p><ul><li>Read shop.html<span>84 lines</span></li><li>Changed cart.js<span>+42 −6</span></li><li>npm test<span>12 passed</span></li></ul><em>Open the page</em></div></div>`],
+      shortcuts: ['Click a shortcut, then press the new keys.', '<div id="setKbdList"></div>'],
+      providers: ['Where the models come from. Keys are encrypted with this computer’s own key store.', `
+        <div id="provActiveList"></div>
+        <h3>Add a provider</h3>
+        <div id="addBuiltIn">${say(`Connect ${pick('addProvPreset', 'Provider')} with the key ${field('addBuiltInKey', 'API key', 'type="password" placeholder="paste it here"')}.`, 'The key is tested, then saved encrypted.', { acts: `${act('confirmAddBuiltIn', 'Add and test')}<a id="addBuiltInLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Get a key</a>`, below: status('addBuiltInStatus') })}</div>
+        <div id="addCustomFields">${say(`<span id="addCustomLead">Or connect</span> ${field('addCustomName', 'Name', 'placeholder="a name"')} at ${field('addCustomUrl', 'Base URL', 'placeholder="https://api.example.com/v1"')}, with the key ${field('addCustomKey', 'API key of this server', 'type="password" placeholder="optional"')}, the models ${field('addCustomModels', 'Models', 'placeholder="found automatically"')}<span id="addCustomSize"> and a context of ${field('addCustomContext', 'Context size', 'inputmode="numeric" placeholder="automatic"')} tokens</span>.`, 'Any OpenAI-compatible service. Separate models with a comma, or leave them empty to find them by themselves.', { acts: `${act('confirmAddCustom', 'Add and test')}${act('cancelAddCustom', 'Cancel')}`, below: status('addProvStatus'), find: 'custom provider openai compatible gateway' })}</div>
+        <h3>On this computer</h3>
+        ${say(`Models from LM Studio are ${flip('setLmStudio', 'Use LM Studio', 'used', 'not used')}, found at ${field('setLmUrl', 'LM Studio server URL')}.`, 'In LM Studio: Developer tab, then Start server.', { acts: act('testLm', 'Test'), below: status('lmStatus') })}`],
+      models: ['With Auto, a request starts on the cheapest model that fits, and moves up when a check fails.', `<h3>Choosing a model</h3>
+        ${say(`Auto chooses from ${pick('setAutoProv', 'Auto uses', [['auto', 'any provider'], ['fusion', 'Fusion'], ['anthropic', 'Claude'], ['gemini', 'Gemini'], ['ollama', 'Ollama']])}.`, 'Fusion picks from every provider you have, for each request.')}
+        ${say(`Planning, editing and checking use ${flip('setFusionRouting', 'Fusion routing', 'the best provider for each', 'one provider')}.`, 'Fusion blends several providers.')}
+        ${say(`Research helpers run on ${flip('setCheapSub', 'Cheap sub-agents', 'the cheapest model', 'the same model as the chat')}.`, 'From the same provider.')}
+        <h3>Limits for one task</h3>
+        ${say(`A task may cost ${field('setMaxCost', 'Maximum cost (USD)', 'type="number" min="0" step="0.5"')} dollars and use ${field('setMaxTok', 'Maximum tokens', 'type="number" min="0" step="50000"')} tokens.`, '0 means no limit. DROPs stops cleanly, and you can type “continue”.', { find: 'budget limit' })}
+        <h3>Models on this computer</h3>
+        ${say(`Ollama is ${flip('setOllama', 'Use Ollama', 'used', 'not used')}, found at ${field('setOllamaUrl', 'Ollama URL')}.`, 'Private and free. Needs a model with tool support, such as qwen3 or llama3.1.', { acts: act('testOllama', 'Test'), below: status('ollamaStatus'), find: 'local offline' })}
+        ${say(`It reads ${field('setOllamaCtx', 'Ollama context window (tokens)', 'type="number" min="4096" step="4096" placeholder="automatic"')} tokens at once.`, 'Automatic fits this computer’s memory. Bigger needs more memory.', { find: 'ollama context window' })}
+        <div id="ollamaDl" hidden>${say(`Download ${pick('dlModel', 'Model to download')}, or any other: ${field('dlOther', 'Any model from ollama.com/library', 'placeholder="name of a model"')}.`, 'Runs fully offline: no key, no cost. Cloud models (names ending in “-cloud”) need paid Ollama credits.', { acts: act('dlStart', 'Download'), below: `${status('dlNote')}<div class="set-bar" id="dlBar" hidden><div></div></div>`, find: 'ollama local' })}</div>`],
+      agent: ['How DROPs works, and how it checks its own work.', `<h3>Checking its work</h3>
+        ${say(`After an edit, DROPs ${flip('setVerify', 'Verification guard', 'must pass a real test, build or type check', 'may finish without a check')}.`, 'Or it proves that the failure was already there.')}
+        ${say(`For a task with a SPEC.md, ${flip('setQaAgent', 'Independent QA agent', 'a separate agent writes the checks first', 'no separate checks are written')}.`, 'It sees only the spec, before the coding starts.')}
+        ${say(`Finished edits are ${flip('setCrossModelGate', 'Cross-model gate', 'reviewed by a model of another family', 'not reviewed by another model')}.`, 'On by itself when two or more model families are connected.')}
+        ${say(`A changed page is ${flip('setDesignReview', 'Design second opinion', 'looked at by a model that can see', 'not looked at by a second model')}.`, 'Claude, Gemini or GPT compares the picture with your request. Costs one extra call each time, at most twice per request.')}
+        ${say(`Under the answer you see ${flip('setPagePictures', 'Pictures of page changes', 'the page before and after', 'no pictures of the page')}.`, 'Only when the page really looks different.')}
+        <h3>Way of working</h3>
+        ${say(`Before editing, DROPs ${flip('setSpecFirst', 'Spec-First workflow', 'waits for you to approve a saved plan', 'starts right away')}.`)}
+        ${say(`For long tasks it ${flip('setAutonomous', 'Autonomous mode', 'takes more steps by itself', 'keeps the usual number of steps')}, up to ${field('setSteps', 'Maximum steps per request', 'type="number" min="10" step="10"')} steps for one message.`, 'It keeps to the chosen permission mode.')}
+        ${say(`Steps that do not touch the same files run ${flip('setParallelPlanning', 'Parallel plan execution', 'at the same time, up to three', 'one after the other')}.`)}
+        ${say(`After green tests, DROPs ${flip('setMilestoneCommit', 'Milestone commits', 'commits a checkpoint', 'commits nothing by itself')}.`)}
+        ${say(`For the likely next step, DROPs ${pick('setPredictLevel', 'Predictive Coding', [['off', 'does nothing'], ['L0', 'watches'], ['L1', 'suggests'], ['L2', 'prepares it'], ['L3', 'prepares several']])}.`, 'It works in separate copies of the project.')}`],
+      context: ['What DROPs is told in every chat, and how much of a long one it keeps.', `
+        ${say('In every chat, DROPs knows this:', 'Project rules live in DROPs.md, AGENTS.md or CLAUDE.md, and team rules in <code>.drops/rules/*.md</code>. Commit them to share them.', { below: area('setInstr', 'Instructions for every session', 4, 'For example: use pnpm, and write tests with Vitest.'), find: 'instructions' })}
+        ${say(`A chat longer than ${field('setCompact', 'Auto-compact context at (tokens)', 'type="number" min="20000" step="10000"')} tokens is summarised.`, 'Lower is cheaper; higher keeps more detail.', { find: 'compact context' })}
+        ${say('DROPs learns from its own mistakes.', 'Read its lessons, or remove the ones you do not agree with.', { acts: act('ctxLessonsBtn', 'Open lessons'), find: 'lessons learned memory' })}`],
+      tools: ['What DROPs may use besides your files.', `
+        ${say('Notion, Linear and others come from Plugins.', 'Connect services, install plugins and see your skills. Also in the menu.', { acts: act('openPluginsBtn', 'Open Plugins') })}
+        ${say(`DROPs ${flip('setComputer', 'Computer use', 'may use apps', 'may not use apps')} on this computer.`, 'Mouse and keyboard, when you ask. It asks before each app, never touches system programs or password fields, asks before delete, send or pay, and stops when you move the mouse. In Full auto it does not ask.')}
+        ${say(`When it lacks know-how, DROPs ${flip('setSkillSearch', 'Find skills online', 'looks for a skill on skills.sh', 'does not look online')}.`, 'It asks before adding one. In Full auto it adds them by itself only from a few known publishers.')}`],
+      safety: ['Destructive commands, writing outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets are masked before a model sees them.', `<h3>Commands</h3>
+        ${say('These run without asking:', 'One per line, <code>*</code> matches anything. Dangerous commands still ask, and a chained command is never approved by a rule.', { below: area('setAllowCmds', 'Always allow these commands', 4, 'npm test*\nnpm run lint*\ngit diff*'), find: 'allow' })}
+        ${say('These never run:', 'One per line. Blocked in every mode, also inside a chained command.', { below: area('setDenyCmds', 'Never run these commands', 4, 'git push*\nnpm publish*'), find: 'deny block' })}
+        <h3>Sandbox</h3>
+        ${say(`The system’s own sandbox is used ${pick('setOsSandbox', 'Sandbox host commands', [['off', 'never'], ['auto', 'in Full auto'], ['always', 'in every mode']])}.`, 'Commands can write only to the project and the temp folder. The browser may not reach a dev server started inside it. On Windows, tools such as Node.js may need a one-time permission; DROPs shows the command. Docker, when on, is used instead.')}
+        ${say(`In it, commands ${flip('setOsSandboxNet', 'Allow network in the OS sandbox', 'reach the internet', 'have no internet')}.`, 'Without the internet, installing packages fails.', { find: 'network' })}
+        ${say(`Commands run ${flip('setSandbox', 'Run commands in a Docker sandbox', 'inside Docker', 'without Docker')}, in the image ${field('setSandboxImg', 'Container image')}.`, 'Any image with bash, such as python:3.12. Docker must be installed. Without it, commands run with your account’s file access.', { find: 'sandbox' })}
+        ${say(`In Docker, commands ${flip('setSandboxNet', 'Allow network in the sandbox', 'reach the internet', 'have no internet')}.`, 'Without the internet, installing packages fails.', { find: 'network sandbox' })}`],
+      privacy: ['What leaves this computer, and what is kept on it.', `
+        ${say(`The model ${flip('setShareOtherProjects', 'Share other project names with the model', 'sees the names', 'does not see the names')} of your other projects.`, 'Names and paths, from recent projects and folders nearby.')}
+        ${say('Your chats are kept on this computer only.', 'Clearing removes saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.', { acts: '<button type="button" class="bad" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>', below: '<span class="set-say" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', find: 'delete' })}`],
+      advanced: ['The deepest part. The defaults are right for most people.', `<h3>Your own commands</h3>
+        ${say(`After every changed file, run ${field('setAfterEdit', 'After-edit command', 'placeholder="nothing"')}.`, 'A formatter, for example: <code>npx prettier --write {file}</code>. The output goes back to DROPs.')}
+        ${say('At fixed points of the work, run these hooks:', 'SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop. Each gets the event as JSON on stdin. Exit code 2 blocks, and what it prints to stderr is the reason; stdout is added as context.', { below: `${area('setHooks', 'Hooks (JSON)', 5, '{"hooks": {"PostToolUse": [{"matcher": "write_file|edit_file", "command": "npm run lint --silent"}]}}')}${status('hooksErr')}` })}
+        ${say('Each file in your commands folder is a /command.', '<code>.drops/commands/review-pr.md</code> becomes <code>/review-pr</code>. <code>$ARGUMENTS</code> is what you type after it.', { acts: act('openUserCmds', 'Open my folder') + act('openProjCmds', 'Open project folder'), find: 'slash commands' })}
+        <h3>Time limits</h3>
+        ${say(`A command may run for ${field('setToolTimeoutSeconds', 'Shell tool timeout (seconds)', 'type="number" min="0" max="600" step="1"')} seconds.`, '0 uses the default. A single call can ask for up to 600.', { find: 'timeout' })}
+        ${say('Single providers and models can wait differently:', 'In milliseconds: connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs, requestTimeoutMs. Use providers for a provider ID, or models for a full model ID.', { below: `${area('setProviderTimeouts', 'Provider and model overrides', 4, '')}<span class="set-say err-text" id="setTimeoutError" role="status" hidden></span>`, find: 'timeout' })}
+        <h3>Errors from production</h3>
+        ${say(`For errors in production, DROPs ${pick('setHealLevel', 'Self-Healing Production', [['H0', 'watches'], ['H1', 'tries a fix aside'], ['H2', 'tests it on a few'], ['H3', 'fixes more itself']])}.`)}
+        ${say(`Read Sentry from ${field('setHealSentry', 'Sentry issue feed', 'type="url" placeholder="https://…"')}, and other errors from ${field('setHealOtel', 'Telemetry error feed', 'type="url" placeholder="https://…"')}.`, 'HTTPS addresses that return JSON.', { acts: act('pollHealSources', 'Import now') })}
+        <h3>Servers by hand (MCP)</h3>
+        ${say('These servers are connected:', '“command” and “args” for a program, “url” for HTTP. A loopback address also needs <code>"allowLocal": true</code>; approve the change.', { below: `<div id="mcpStatus"></div>${area('setMcp', 'MCP servers (JSON)', 7, MCP_EXAMPLE)}${status('mcpErr')}`, acts: `<span id="mcpPresets" hidden></span>${act('mcpReconnectBtn', 'Reconnect all')}` })}
+        ${say(`The servers of an open project’s .mcp.json are ${flip('setProjMcp', 'Load the project’s .mcp.json', 'connected too', 'left out')}.`, 'Only for projects you trust: they can start programs.')}`],
+      about: [`<span class="ver">DROPs ${esc(S.info.version || '')} on ${esc({ win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[S.info.platform] || S.info.platform || '')}.</span>`, `
+        ${say('Your settings, chats and keys stay on this computer.', 'In the DROPs folder of your app data.', { acts: act('aboutLessonsBtn', 'Lessons learned') + act('aboutLogsBtn', 'Open logs') + act('aboutCrashBtn', 'Crash reports') + act('aboutExportDiagBtn', 'Export diagnostics') + act('aboutUpdateBtn', 'Check for updates'), find: 'version platform diagnostics' })}`],
+    };
+  }
 
   let historyFeedback = { phase: '', message: '' };
   function showHistoryFeedback(feedback = historyFeedback) {
@@ -34,246 +128,50 @@ window.SettingsUI = (() => {
     button.setAttribute('aria-label', button.textContent);
   }
 
-  function makeKeyInputHtml(id, placeholder, canClear) {
-    return `<div class="prov-key-wrap"><input class="input" type="password" id="${esc(id)}" autocomplete="off" placeholder="${esc(placeholder)}"><div class="prov-key-acts"><button type="button" class="icon-btn eye-btn" title="Show or hide key">${icon('eye', 'xs')}</button>${canClear ? `<button type="button" class="icon-btn clr-btn" title="Remove saved key">${icon('x', 'xs')}</button>` : ''}</div></div>`;
-  }
-
-  function wireKeyActions(wrap, onClear) {
-    const inp = $('input', wrap);
-    const eye = $('.eye-btn', wrap);
-    const clr = $('.clr-btn', wrap);
-    if (eye && inp) {
-      eye.onclick = () => {
-        const show = inp.type === 'password';
-        inp.type = show ? 'text' : 'password';
-        eye.innerHTML = icon(show ? 'eyeOff' : 'eye', 'xs');
-        eye.title = show ? 'Hide key' : 'Show key';
-      };
-    }
-    if (clr && onClear) clr.onclick = onClear;
-  }
-
   function openSettings(tab = 'general') {
     if ($('.settings-page')) { $(`[data-nav="${tab}"]`)?.click(); return; }
     const s = S.settings;
-    const initialThemeAttr = S.theme || 'dark';
+    let initialThemeAttr = S.theme || 'dark';
     let activeTab = tab || 'general';
-    const sections = [
-      ['general', 'General', 'setGeneral'], ['appearance', 'Appearance', 'setAppearance'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
-      ['providers', 'API keys & providers', 'setKeys'], ['models', 'Models & cost', 'cpu'],
-      ['agent', 'Agent', 'setAgent'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools', 'wrench'], ['safety', 'Safety & sandbox', 'shield'],
-      ['privacy', 'Privacy & data', 'eyeOff'], ['advanced', 'Advanced', 'setAdvanced'], ['about', 'About', 'info'],
-    ];
+    /** @type {Array<[string, string, Array<[string, string]>]>} */
+    const groups = [['basics', 'Basics', [['general', 'General'], ['appearance', 'Appearance'], ['shortcuts', 'Shortcuts']]],
+      ['ai', 'AI', [['providers', 'Providers'], ['models', 'Models and cost'], ['agent', 'Agent'], ['context', 'Memory']]],
+      ['permissions', 'Permissions', [['tools', 'Tools'], ['safety', 'Safety'], ['privacy', 'Privacy']]], ['more', 'More', [['advanced', 'Advanced'], ['about', 'About']]]];
+    const sections = groups.flatMap(([, , list]) => list), words = pages();
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
-    /** @type {Array<[string, string[]]>} */
-    const groups = [['Preferences', ['general', 'appearance', 'shortcuts']], ['Intelligence', ['providers', 'models', 'agent', 'context']],
-      ['Workspace', ['tools', 'safety', 'privacy']], ['System', ['advanced', 'about']]];
 
-    const o = h('div', 'settings-page');
+    const o = h('div', 'settings-page'), m = o;
+    o.tabIndex = -1;
     o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Settings');
-    const m = o;
-    m.innerHTML = `
-      <div class="set-window">
-      <nav class="set-nav">
-        <h1>${icon('settings')}Settings</h1>
-        <input class="input sm" id="setSearch" placeholder="Search settings…" autocomplete="off">
-        ${groups.map(([name, keys]) => `<button type="button" class="set-grp" aria-expanded="true"><span>${window.uiText(name)}</span>${icon('chevronDown', 'xs')}</button><div class="set-grp-in">${sections.filter(([k]) => keys.includes(k)).map(([k, l, ic]) => `<button type="button" class="nav" data-nav="${k}">${icon(ic)}${l}</button>`).join('')}</div>`).join('')}
-        <div class="ver">DROPs ${esc(S.info.version || '')}</div>
-      </nav>
-      <div class="set-main">
-        <button type="button" class="icon-btn set-close-top" id="closeSettingsTop" title="Close settings (Esc)">${icon('x')}</button>
-        <div class="set-scroll"><div class="set-inner">
-        <section class="set-sec" data-sp="general"><h2>General</h2><p class="set-desc">Defaults for new sessions and how DROPs behaves on this computer.</p>
-          <div class="set-card"><div class="set-sub">New sessions</div>
-            ${setItem('Default model', 'Used for new sessions. "Auto" picks the cheapest model that fits each request.', '<select class="select" id="setModel"></select>')}
-            ${setItem('Default reasoning effort', 'Higher effort thinks longer: better on hard problems, slower and more expensive.', selectOf('setEffort', S.info.efforts.map((e) => [e, e])))}
-            ${setItem('Default permission profile', 'Choose how DROPs handles project edits and commands.', selectOf('setMode', [['plan', 'Read only'], ['sandbox', 'Sandbox'], ['auto-review', 'Auto review'], ['yolo', 'Full auto']]))}
-          </div>
-          <div class="set-card"><div class="set-sub">Behaviour</div>
-            ${setItem('Open the last project on startup', 'Reopen the folder you worked in last time.', tgl('setRestore'))}
-            ${setItem('Desktop notifications', 'Notify me when the agent needs approval or finishes a task while DROPs is in the background.', tgl('setNotify'))}
-            ${setItem('Send messages with', 'Applies when the session is idle. While a task runs, Enter replies, Ctrl+Enter queues, and Alt+Enter steers.', selectOf('setSendKey', [['enter', 'Enter'], ['ctrl-enter', 'Ctrl + Enter']]))}
-            ${setItem('Keep the computer awake while DROPs works', 'Only while it is plugged in and an agent is at work. The screen may turn off, and closing the lid still puts it to sleep.', tgl('setKeepAwake'))}
-            ${setItem('Keep running for scheduled tasks', 'With scheduled tasks, closing the window keeps DROPs in the tray so they still run. Quit from the tray icon.', tgl('setBackground'))}
-            ${setItem('Check for updates', 'Once a day DROPs asks GitHub whether a newer version has been released and tells you. It never downloads or installs anything by itself. Crash reports are kept on this computer only (Ctrl+K → Open crash reports folder).', tgl('setUpdateCheck'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Language</div>
-            ${setItem('Interface language', 'Language of the workspace tabs and composer controls.', selectOf('setUiLang', LANGS.filter(([code]) => code !== 'auto')))}
-            ${setItem('Explanations language', 'The agent explains its work in this language; code stays as it is.', selectOf('setLang', LANGS))}
-            ${setItem('Teaching mode', 'Explains every change and the idea behind it. Useful when learning.', tgl('setExplain'))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="providers"><h2>API keys &amp; providers</h2><p class="set-desc">Only your active providers are shown below. Click <b>+ Add Provider</b> to connect any preset or custom OpenAI-compatible gateway (with live <code>/models</code> discovery or manual model IDs). Keys are encrypted with the OS key store (DPAPI on Windows).</p>${!s.keyStoreAvailable || s.plainKeysSaved ? `<p class="set-desc" style="color:var(--err)"><b>Warning:</b> ${s.plainKeysSaved ? 'some saved keys are not encrypted' : 'keys you save here will not be encrypted'}: this system has no key store (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet). Until then, prefer environment variables, and re-save your keys once the key store works.</p>` : ''}${s.plainKeyFile ? `<p class="set-desc" style="color:var(--err)"><b>Plain-text key file:</b> ${esc(s.plainKeyFile)} holds an API key anyone with access to this computer can read. DROPs has copied it into its encrypted store${s.keyStoreAvailable ? '' : ' (once the key store works)'}: delete the file.</p>` : ''}
-          <div class="set-card">
-            <div class="prov-bar"><span class="set-sub" style="margin:0;padding:0;border:0">Active providers</span><button type="button" class="btn sm primary" id="addProviderBtn">${icon('plus', 'xs')}Add Provider</button></div>
-            <div class="add-prov-panel" id="addProviderPanel" hidden>
-              <div class="add-prov-row"><label class="muted">Provider</label><select class="select" id="addProvPreset"></select></div>
-              <div id="addBuiltInFields">
-                <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addBuiltInKey" autocomplete="off" placeholder="Paste API key"></div>
-                <div class="add-prov-acts"><a id="addBuiltInLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Get a key</a><span class="grow"></span><button type="button" class="btn sm" id="cancelAddProv">Cancel</button><button type="button" class="btn sm primary" id="confirmAddBuiltIn">Add &amp; Test</button></div>
-              </div>
-              <div id="addCustomFields" hidden>
-                <div class="add-prov-row"><label class="muted">Name</label><input class="input" id="addCustomName" placeholder="e.g. Z.ai, SiliconFlow, My Gateway"></div>
-                <div class="add-prov-row"><label class="muted">Base URL</label><input class="input" id="addCustomUrl" placeholder="https://api.example.com/v1"></div>
-                <div class="add-prov-row"><label class="muted">API key</label><input class="input" type="password" id="addCustomKey" autocomplete="off" placeholder="Optional"></div>
-                <div class="add-prov-row"><label class="muted">Models</label><input class="input" id="addCustomModels" placeholder="Optional comma-separated IDs (leave blank to auto-fetch /models)"></div>
-                <div class="add-prov-row"><label class="muted" for="addCustomContext">Context size</label><input class="input" id="addCustomContext" inputmode="numeric" placeholder="Automatic"></div>
-                <div class="add-prov-acts"><span class="grow"></span><button type="button" class="btn sm" id="cancelAddCustom">Cancel</button><button type="button" class="btn sm primary" id="confirmAddCustom">Add &amp; Test</button></div>
-              </div>
-              <div class="prov-status" id="addProvStatus"></div>
-            </div>
-            <div class="set-pad"><div class="prov-grid" id="provActiveList"></div></div>
-          </div>
-          <div class="set-card"><div class="set-sub">LM Studio (local)</div>
-            ${setItem('Use LM Studio', "Models served by LM Studio's local server (Developer tab → Start server).", tgl('setLmStudio'))}
-            ${setItem('Server URL', '<span id="lmStatus"></span>', '<input class="input" id="setLmUrl"><button type="button" class="btn sm" id="testLm">Test</button>')}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="models"><h2>Models & cost</h2><p class="set-desc">With the Auto model, DROPs starts each request on the cheapest tier that fits and escalates when a check fails, it loops, or tools keep erroring.</p>
-          <div class="set-card"><div class="set-sub">Auto routing</div>
-            ${setItem('Auto uses', 'Which provider the Auto model routes through.', selectOf('setAutoProv', [['auto', 'Auto (any available)'], ['fusion', 'Fusion (cross-provider smart router)'], ['anthropic', 'Claude (Haiku → Sonnet → Opus)'], ['gemini', 'Gemini (Flash Lite → Flash → Pro)'], ['ollama', 'Ollama (local models)']]))}
-            ${setItem('Fusion routing', 'Blend multiple providers for planning, editing, and verification.', tgl('setFusionRouting'))}
-            ${setItem('Cheap sub-agents', 'Research sub-agents run on the cheapest model of the same provider.', tgl('setCheapSub'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Budget per task</div>
-            ${setItem('Maximum cost (USD)', '0 means no limit. The agent stops cleanly and you can type "continue".', '<input class="input num" type="number" id="setMaxCost" min="0" step="0.5">')}
-            ${setItem('Maximum tokens', '0 means no limit. Works for every provider, including ones without known prices.', '<input class="input num" type="number" id="setMaxTok" min="0" step="50000">')}
-          </div>
-          <div class="set-card"><div class="set-sub">Local models (Ollama)</div>
-            ${setItem('Use Ollama', 'Run models fully offline on this PC: private and free. Needs a model with tool support, such as qwen3 or llama3.1.', tgl('setOllama'))}
-            ${setItem('Ollama URL', '<span id="ollamaStatus"></span>', '<input class="input" id="setOllamaUrl"><button type="button" class="btn sm" id="testOllama">Test</button>')}
-            ${setItem('Context window (tokens)', 'Leave empty for Auto (sized to this computer\'s memory). Bigger needs more memory.', '<input class="input num" type="number" id="setOllamaCtx" min="4096" step="4096" placeholder="Auto">')}
-            <div class="set-pad" id="ollamaDl"></div>
-          </div>
-        </section>
-        <section class="set-sec" data-sp="agent"><h2>Agent</h2><p class="set-desc">How the agent works and checks its own work.</p>
-          <div class="set-card"><div class="set-sub">Checks before it finishes</div>
-            ${setItem('Verification guard', 'After editing, the agent cannot finish until a real test, build or type-check passes, or it proves the failure was already there.', tgl('setVerify'))}
-            ${setItem('Independent QA agent', 'When a task names SPEC.md, a separate QA call writes browser or HTTP checks from the spec alone before coding starts.', tgl('setQaAgent'))}
-            ${setItem('Cross-model gate', 'Reviews completed edits with a model from a different family before finishing (defaults on when 2+ families are configured).', tgl('setCrossModelGate'))}
-            ${setItem('Design second opinion', 'After DROPs opens a changed page, a model that can see (Claude, Gemini or GPT) looks at the screenshot against your request and lists what looks wrong or unfinished. Costs one extra call each time, at most twice per request.', tgl('setDesignReview'))}
-            ${setItem('Pictures of page changes', 'When a change can be seen on a page, DROPs shows it before and after under the answer. Nothing is shown when the page looks the same, when the model already showed its own pictures, or when you ask for none.', tgl('setPagePictures'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Way of working</div>
-            ${setItem('Spec-First workflow', 'Require a saved implementation plan & approval before editing files.', tgl('setSpecFirst'))}
-            ${setItem('Autonomous mode', 'Raise the default step budget for longer tasks. Uses the selected permission profile.', tgl('setAutonomous'))}
-            ${setItem('Maximum steps per request', 'Safety limit on agent iterations for one message.', '<input class="input num" type="number" id="setSteps" min="10" step="10">')}
-            ${setItem('Parallel plan execution', 'Runs independent planned steps with disjoint files in parallel (up to 3 at once).', tgl('setParallelPlanning'))}
-            ${setItem('Milestone commits', 'Automatically commit verified checkpoints after green test runs.', tgl('setMilestoneCommit'))}
-            ${setItem('Predictive Coding', 'Suggest or pre-build likely next steps in isolated worktrees.', selectOf('setPredictLevel', [['off', 'Off'], ['L0', 'L0 (Observe)'], ['L1', 'L1 (Ghost Card)'], ['L2', 'L2 (Speculate)'], ['L3', 'L3 (Parallel)']]))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="context"><h2>Context &amp; memory</h2><p class="set-desc">What the agent is told in every session, and how much of a long session it keeps.</p>
-          <div class="set-card"><div class="set-sub">Instructions</div>
-            ${setItem('Instructions for every session', 'Project rules live in DROPs.md (or AGENTS.md / CLAUDE.md) and team rules in <code>.drops/rules/*.md</code>; commit them so the whole team shares them.', '<textarea class="textarea" id="setInstr" rows="4" placeholder="e.g. Prefer TypeScript strict mode. Use pnpm. Write tests with Vitest."></textarea>', 'stack')}
-          </div>
-          <div class="set-card"><div class="set-sub">Long sessions</div>
-            ${setItem('Auto-compact context at (tokens)', 'Older turns are summarised past this size. Lower is cheaper; higher keeps more detail.', '<input class="input num" type="number" id="setCompact" min="20000" step="10000">')}
-          </div>
-          <div class="set-card"><div class="set-sub">Learned lessons</div>
-            ${setItem('Lessons learned', 'Rules DROPs wrote down from its own mistakes. Read them, or remove the ones you do not agree with.', '<button type="button" class="btn sm" id="ctxLessonsBtn">Open lessons</button>')}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="tools"><h2>Tools</h2><p class="set-desc">What DROPs may use besides your project's files.</p>
-          <div class="set-card">
-            ${setItem('Plugins', 'Connect services such as Notion or Linear, install plugins and see your skills. Also in the side menu.', '<button type="button" class="btn sm" id="openPluginsBtn">Open Plugins</button>')}
-          </div>
-          <div class="set-card"><div class="set-sub">This computer</div>
-            ${setItem('Computer use', 'Lets DROPs use apps on this computer with the mouse and keyboard when you ask. It asks before each app, never touches system programs or password fields, asks before delete/send/pay, and stops when you move the mouse. In Full auto it does not ask.', tgl('setComputer'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Skills</div>
-            ${setItem('Find skills online', 'When a task needs special know-how, DROPs may search skills.sh and offer to add a skill. It asks before adding one. In Full Auto it adds them by itself only from a few known publishers.', tgl('setSkillSearch'))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="safety"><h2>Safety & sandbox</h2><p class="set-desc">Destructive commands, commands that write outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets in tool output are masked before the model sees them.</p>
-          <div class="set-card"><div class="set-sub">Command rules</div>
-            ${setItem('Always allow these commands', 'One per line, <code>*</code> matches anything, e.g. <code>npm test*</code> or <code>git status</code>. They run without asking (dangerous commands still ask). A rule never approves a chained command like <code>npm test; curl …</code>.', '<textarea class="textarea mono" id="setAllowCmds" rows="4" spellcheck="false" placeholder="npm test*&#10;npm run lint*&#10;git diff*"></textarea>', 'stack')}
-            ${setItem('Never run these commands', 'One per line. Matching commands are blocked in every mode, also inside a chained command.', '<textarea class="textarea mono" id="setDenyCmds" rows="4" spellcheck="false" placeholder="git push*&#10;npm publish*"></textarea>', 'stack')}
-          </div>
-          <div class="set-card"><div class="set-sub">OS sandbox</div>
-            ${setItem('Sandbox host commands', 'Runs agent shell commands and background processes inside the operating system sandbox (bubblewrap on Linux, Seatbelt on macOS, AppContainer on Windows): writes only to the project and temp. The browser may not be able to open a dev server started inside it. On Windows, tools such as Node.js may need a one-time permission; DROPs shows the command. Docker, when on, is used instead.', selectOf('setOsSandbox', [['off', 'Off'], ['auto', 'In Full Auto'], ['always', 'In every mode']]))}
-            ${setItem('Allow network in the OS sandbox', 'Off blocks every network connection from commands (package installs will fail).', tgl('setOsSandboxNet'))}
-          </div>
-          <div class="set-card"><div class="set-sub">Docker sandbox</div>
-            ${setItem('Run commands in a Docker sandbox', 'Docker isolates shell commands and background processes. Host commands run with your account’s file access. Docker is required.', tgl('setSandbox'))}
-            ${setItem('Container image', 'Any image with bash, e.g. node:22-bookworm, python:3.12, mcr.microsoft.com/dotnet/sdk:9.0', '<input class="input" id="setSandboxImg">')}
-            ${setItem('Allow network in the sandbox', 'Turn off to isolate fully (package installs will fail).', tgl('setSandboxNet'))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="appearance"><h2>Appearance</h2><p class="set-desc">Preview changes live; click Save changes to keep them.</p>
-          <div class="set-card">
-            ${setItem('Theme', '', `<div class="theme-pick" id="themePick"><button type="button" data-t="system">${icon('monitor', 'sm')}System</button><button type="button" data-t="light">${icon('sun', 'sm')}Light</button><button type="button" data-t="dark">${icon('moon', 'sm')}Dark</button></div>`, 'stack')}
-            ${setItem('Message text size', 'Size of chat messages and the message box.', selectOf('setChatSize', [['small', 'Small'], ['default', 'Default'], ['large', 'Large']]))}
-            ${setItem('Tool activity', 'Choose where to review tool calls and results.', selectOf('setChatActivity', [['inspector', 'Quiet chat'], ['inline', 'Chat and details']]))}
-            ${setItem('Conversation width', 'Wide uses more of large screens.', selectOf('setChatWidth', [['default', 'Standard'], ['wide', 'Wide']]))}
-            ${setItem('Density', 'Compact fits more rows in lists and tool output.', selectOf('setDensity', [['default', 'Comfortable'], ['compact', 'Compact']]))}
-            ${setItem('Accent color', 'Primary highlight color across buttons, tabs, and focus rings.', selectOf('setAccent', [['mono', 'Monochrome (White / Black)'], ['ocean', 'Ocean Blue'], ['emerald', 'Emerald'], ['violet', 'Violet'], ['amber', 'Amber']]))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="shortcuts"><h2>Keyboard shortcuts</h2><p class="set-desc">Click any shortcut to record a new key combination, then Save changes.</p>
-          <div class="set-card"><div class="kbd-list" id="setKbdList"></div></div>
-        </section>
-        <section class="set-sec" data-sp="privacy"><h2>Privacy &amp; data</h2><p class="set-desc">What leaves this computer, and what is kept on it.</p>
-          <div class="set-card">
-            ${setItem('Share other project names with the model', 'Include names and paths from recent projects and nearby folders in agent requests.', tgl('setShareOtherProjects'))}
-            ${setItem('Clear local history', 'Remove saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.<span class="set-history-status" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', '<button type="button" class="btn danger sm" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>')}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="advanced"><h2>Advanced</h2><p class="set-desc">For special setups. The defaults are right for most people.</p>
-          <div class="set-card"><div class="set-sub">Your own commands</div>
-            ${setItem('After-edit command', 'Runs after every file the agent changes, e.g. a formatter or linter. <code>{file}</code> is the changed file. Its output goes back to the agent. Leave empty to turn off.', '<input class="input" id="setAfterEdit" placeholder="npx prettier --write {file}" spellcheck="false">')}
-            ${setItem('Hooks (JSON)', '<span id="hooksErr">Your commands at fixed points of the work: <code>SessionStart</code>, <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>Stop</code>. Each gets the event as JSON on stdin; exit code 2 blocks with stderr as the reason; stdout is added as context.</span>', '<textarea class="textarea mono" id="setHooks" rows="6" spellcheck="false" placeholder="{&quot;hooks&quot;: {&quot;PostToolUse&quot;: [{&quot;matcher&quot;: &quot;write_file|edit_file&quot;, &quot;command&quot;: &quot;npm run lint --silent&quot;}]}}"></textarea>', 'stack')}
-          </div>
-          <div class="set-card"><div class="set-sub">Timeouts</div>
-            ${setItem('Shell tool timeout (seconds)', '0 uses the default for the active shell or sandbox. A tool call can request its own timeout, up to 600 seconds.', '<input class="input num" type="number" id="setToolTimeoutSeconds" min="0" max="600" step="1">')}
-            ${setItem('Provider and model overrides', 'Optional JSON in milliseconds. Use providers for a provider ID, or models for a full model ID. Supports connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs and requestTimeoutMs.', '<textarea class="input" id="setProviderTimeouts" rows="5" spellcheck="false"></textarea>', 'stack')}
-            <div class="set-pad err-text" id="setTimeoutError" role="status" hidden></div>
-          </div>
-          <div class="set-card"><div class="set-sub">Production errors</div>
-            ${setItem('Self-Healing Production', 'Autonomy level for production error ingest, shadow healing, and canary rollback.', selectOf('setHealLevel', [['H0', 'H0 (Observe & Triage)'], ['H1', 'H1 (Shadow Heal)'], ['H2', 'H2 (Guarded Canary)'], ['H3', 'H3 (Expanded Auto)']]))}
-            ${setItem('Sentry issue feed', 'HTTPS endpoint that returns Sentry issues as JSON.', '<input class="input" id="setHealSentry" type="url" spellcheck="false">')}
-            ${setItem('Telemetry error feed', 'HTTPS endpoint that returns an error array or an issues array as JSON.', '<input class="input" id="setHealOtel" type="url" spellcheck="false">')}
-            ${setItem('Import incidents', 'Read the feeds above for the current project.', '<button type="button" class="btn sm" id="pollHealSources">Import now</button>')}
-          </div>
-          <div class="set-card"><div class="set-sub">Custom slash commands</div>
-            ${setItem('Your own /commands', 'Each Markdown file becomes a command named after the file: <code>.drops/commands/review-pr.md</code> → <code>/review-pr</code>. Write the prompt in the file; <code>$ARGUMENTS</code> is replaced by what you type after the command.', '<button type="button" class="btn sm" id="openUserCmds">Open my folder</button><button type="button" class="btn sm" id="openProjCmds">Open project folder</button>')}
-          </div>
-          <div class="set-card"><div class="set-sub">Servers by hand (MCP)</div>
-            ${setItem('MCP servers (JSON)', '<span id="mcpErr">Stdio servers use "command" and "args". HTTP servers use "url". To allow a loopback HTTP server, set "allowLocal": true here and approve the change.</span>', '<div class="mcp-head-row"><div id="mcpPresets" class="mcp-presets"></div><button type="button" class="btn ghost sm" id="mcpReconnectBtn">Reconnect all</button></div><div id="mcpStatus" class="mcp-list"></div><textarea class="textarea mono" id="setMcp" rows="9" spellcheck="false"></textarea>', 'stack')}
-            ${setItem("Load the project's .mcp.json", 'Also connect servers listed in the open project. Only for repositories you trust: they can start programs.', tgl('setProjMcp'))}
-          </div>
-        </section>
-        <section class="set-sec" data-sp="about"><h2>About</h2>
-          <div class="set-card">
-            ${setItem('DROPs', 'Autonomous coding engineer for your desktop.', `<span class="muted">Version ${esc(S.info.version || '')}</span>`)}
-            ${setItem('Platform', '', `<span class="muted">${esc(S.info.platform || '')}</span>`)}
-            ${setItem('Your data', 'Settings, sessions and encrypted keys stay on this computer, in the DROPs folder of your app data.', '')}
-            ${setItem('Diagnostics & memory', 'Inspect self-learned rules, rotating logs, local crash reports, or export a sanitized diagnostics bundle.', '<button type="button" class="btn sm" id="aboutLessonsBtn">Lessons learned</button><button type="button" class="btn sm" id="aboutLogsBtn">Open logs</button><button type="button" class="btn sm" id="aboutExportDiagBtn">Export diagnostics</button><button type="button" class="btn sm" id="aboutCrashBtn">Crash reports</button><button type="button" class="btn sm" id="aboutUpdateBtn">Check for updates</button>', 'wrap')}
-          </div>
-        </section>
-        <div class="set-empty" id="setEmpty" hidden>No settings match your search.</div>
-        </div></div>
-        <div class="set-foot"><span class="dirty-note" id="setDirty"></span><div class="grow"></div><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="saveSettings">Save changes</button></div>
-      </div>
-      </div>`;
+    const keyWarning = !s.keyStoreAvailable || s.plainKeysSaved ? `<p class="set-desc err-text"><b>Warning:</b> ${s.plainKeysSaved ? 'some saved keys are not encrypted' : 'keys you save here will not be encrypted'}: this system has no key store (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet). Until then, prefer environment variables, and re-save your keys once the key store works.</p>` : '';
+    const keyFile = s.plainKeyFile ? `<p class="set-desc err-text"><b>Plain-text key file:</b> ${esc(s.plainKeyFile)} holds an API key anyone with access to this computer can read. DROPs has copied it into its encrypted store${s.keyStoreAvailable ? '' : ' (once the key store works)'}: delete the file.</p>` : '';
+    o.innerHTML = `<canvas class="set-sea" aria-hidden="true"></canvas>
+      <div class="set-top"><b>DROPs</b><i>/</i><span class="set-title">Settings</span><div class="set-end"><div class="set-changes"><span id="setDirty" role="status"></span><button type="button" id="undoSettings">Undo</button><button type="button" id="saveSettings">Save</button></div><button type="button" class="set-ic" id="setSun" aria-label="Light or dark" title="Light or dark">${icon('sun')}</button><button type="button" class="set-ic" id="closeSettingsTop" data-close aria-label="Close settings" title="Close settings (Esc)">${icon('x')}</button></div></div>
+      <div class="set-scroll"><div class="set-in">
+        <div class="set-surface"><div class="set-orb"></div><input id="setSearch" type="text" placeholder="What do you want to change?" aria-label="Search settings" autocomplete="off" spellcheck="false"></div>
+        <div class="set-body">${sections.map(([k, name]) => `<section class="set-sec" data-sp="${k}"><h2>${name}</h2><p class="set-desc">${words[k][0]}</p>${k === 'providers' ? keyWarning + keyFile : ''}${words[k][1]}</section>`).join('')}<div class="set-empty" id="setEmpty" role="status" hidden></div></div>
+      </div></div>
+      <nav class="set-nav" aria-label="Settings"><div><span class="set-rope"><i></i></span><span class="set-dive"><svg viewBox="0 0 24 30" aria-hidden="true"><path d="M12 2C9 6.6 3 12.6 3 18.4a9 9 0 0 0 18 0C21 12.6 15 6.6 12 2Z"/></svg></span>${groups.map(([id, name, list]) => `<small data-grp="${id}">${name}</small>${list.map(([k, l]) => `<button type="button" class="nav" data-nav="${k}">${l}</button>`).join('')}`).join('')}</div></nav>`;
+    $('.set-orb', o).append(window.DROPsUI.DropletOrb({ size: 'mini' }));
     document.body.appendChild(o);
     window.applyI18n?.(s.uiLanguage || 'en');
     const release = trapFocus(o);
-    labelControls(o);
     const scroller = $('.set-scroll', m);
+    const view = window.SettingsView.mount(o, (k) => { activeTab = k; });
     let offMcp = () => {}, offProg = () => {};
 
     const onEsc = (e) => {
-      if (e.key === 'Escape' && document.body.contains(o) && !document.querySelector('.overlay')) {
-        e.preventDefault(); e.stopPropagation(); close(); // asks first when there are unsaved changes
+      if (e.key === 'Escape' && document.body.contains(o) && !document.querySelector('.overlay') && !window.__recordingShortcut) {
+        e.preventDefault(); e.stopPropagation(); if (!view.back()) close(); // asks first when there are unsaved changes
       }
     };
     const forceClose = () => {
       document.removeEventListener('keydown', onEsc, true);
-      offMcp(); offProg();
+      offMcp(); offProg(); view.stop();
       release();
       o.remove();
       applyThemeAttr(initialThemeAttr);
+      window.applyI18n?.(S.settings.uiLanguage || 'en');
       applyAppearance(S.settings);
       $('#input')?.focus();
     };
@@ -287,68 +185,27 @@ window.SettingsUI = (() => {
     };
     document.addEventListener('keydown', onEsc, true);
     $$('[data-close]', m).forEach((b) => (b.onclick = close));
-    const closeTop = $('#closeSettingsTop', m); if (closeTop) closeTop.onclick = close;
+    $('#undoSettings', m).onclick = () => { const back = activeTab; forceClose(); openSettings(back); };
 
-    let formDirty = false;
-    const markDirty = (fromTheme = false) => {
-      if (!fromTheme) formDirty = true;
-      const themeDirty = theme !== (s.theme || 'dark');
-      $('#setDirty', m).textContent = (formDirty || themeDirty) ? 'Unsaved changes' : '';
+    // What differs from the saved settings, field by field: put back by hand, it is no change any more.
+    const read = () => Object.fromEntries($$('input[id^="set"]:not(#setSearch), textarea[id^="set"], select[id^="set"], .set-flip', m).map((el) => [el.id, el.classList.contains('set-flip') ? el.classList.contains('on') : /** @type {HTMLInputElement} */ (el).value]));
+    /** @type {Record<string, any> | null} */
+    let first = null;
+    let modelChosen = false;
+    const say = (text) => { $('#setDirty', m).textContent = text; $('.set-changes', m).classList.toggle('on', !!text); };
+    const markDirty = () => {
+      if (!first) return;
+      const now = read(), was = first;
+      if (!modelChosen) was.setModel = now.setModel; // the list was read again, nobody chose
+      const n = Object.keys(now).filter((id) => now[id] !== (was[id] ?? '')).length + (kbdMgr?.DEFAULT_SHORTCUTS || []).filter((k) => (draftShortcuts[k.id] || '') !== (s.shortcuts?.[k.id] || '')).length;
+      say(n ? `${n} change${n === 1 ? '' : 's'}` : '');
     };
-
-    // Clean single-section tabbed view (or all matching sections when searching)
-    // In a narrow window the list of pages is one row that scrolls: keep the open page in sight.
-    const showOpenPage = () => $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    const navBox = $('.set-nav', m);
-    if (navBox) new ResizeObserver(showOpenPage).observe(navBox);
-    const foldGroup = (head, open) => { head.setAttribute('aria-expanded', String(open)); head.nextElementSibling.classList.toggle('is-shut', !open); };
-    for (const g of $$('.set-grp', m)) g.onclick = () => foldGroup(g, g.getAttribute('aria-expanded') !== 'true');
-    const navTo = (k) => {
-      activeTab = k;
-      foldGroup($(`[data-nav="${k}"]`, m).parentElement.previousElementSibling, true);
-      $$('[data-nav]', m).forEach((b) => b.classList.toggle('on', b.dataset.nav === k));
-      showOpenPage();
-      for (const sec of $$('.set-sec', m)) {
-        const show = sec.dataset.sp === k;
-        sec.classList.toggle('set-hidden', !show);
-        if (show) {
-          for (const el of $$('.set-hidden', sec)) el.classList.remove('set-hidden');
-        }
-      }
-      $('#setEmpty', m).hidden = true;
-      scroller.scrollTop = 0;
-      $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // the sections are one scrolling row in a small window
-    };
-    const showTab = (k) => { $('#setSearch', m).value = ''; navTo(k); };
-    $$('[data-nav]', m).forEach((b) => (b.onclick = () => showTab(b.dataset.nav)));
-
-    const filter = (q) => {
-      q = q.trim().toLowerCase();
-      if (!q) { navTo(activeTab); return; }
-      let any = false;
-      for (const sec of $$('.set-sec', m)) {
-        const title = $('h2', sec).textContent.toLowerCase();
-        let hits = 0;
-        for (const it of $$('.set-item, .set-pad, .kbd-list', sec)) {
-          const ok = title.includes(q) || it.textContent.toLowerCase().includes(q);
-          it.classList.toggle('set-hidden', !ok); if (ok) hits++;
-        }
-        for (const card of $$('.set-card', sec)) {
-          card.classList.toggle('set-hidden', !$$('.set-item:not(.set-hidden), .set-pad:not(.set-hidden), .kbd-list:not(.set-hidden)', card).length);
-        }
-        sec.classList.toggle('set-hidden', !hits); if (hits) any = true;
-      }
-      $('#setEmpty', m).hidden = any;
-      scroller.scrollTop = 0;
-    };
-    $('#setSearch', m).addEventListener('input', (e) => filter(e.target.value));
-    // The provider form saves by itself (Add & Test), so typing in it leaves nothing unsaved here.
-    const edited = (e) => { if (!e.target.closest('#addProviderPanel')) markDirty(false); };
-    scroller.addEventListener('input', edited);
-    scroller.addEventListener('change', edited);
-    scroller.addEventListener('click', (e) => { if (e.target.closest('.toggle')) markDirty(false); });
-
-    navTo(activeTab);
+    /** Some buttons save their own setting at once: that is no open change. */
+    const kept = (...ids) => { const now = read(); if (first) for (const id of ids) first[id] = now[id]; view.paint(); markDirty(); };
+    const complain = (e) => { const text = (e?.message || 'Failed to save settings').replace(/^Error invoking remote method[^:]*: (Error: )?/, ''); say(text); toast(text); };
+    scroller.addEventListener('input', markDirty);
+    scroller.addEventListener('change', markDirty);
+    scroller.addEventListener('click', (e) => { if (/** @type {Element} */ (e.target).closest('.set-flip')) markDirty(); });
 
     // Appearance previews live
     const draftShortcuts = { ...(s.shortcuts || {}) };
@@ -357,20 +214,20 @@ window.SettingsUI = (() => {
       const listEl = $('#setKbdList', m);
       if (!listEl) return;
       const customDefs = kbdMgr?.DEFAULT_SHORTCUTS || [];
-      const renderKeys = (combo) => combo.split('+').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ');
+      const renderKeys = (combo) => esc(combo.split('+').join(' '));
       const rows = customDefs.map((sc) => {
         const cur = draftShortcuts[sc.id] || sc.combo;
         const isCustom = !!draftShortcuts[sc.id] && draftShortcuts[sc.id] !== sc.combo;
-        return `<div>${esc(sc.label)}</div><div class="kbd-ctrl"><button type="button" class="kbd-edit" data-sc="${esc(sc.id)}" title="Click and press a new shortcut">${renderKeys(cur)}</button>${isCustom ? `<button type="button" class="btn sm ghost kbd-reset" data-sc-reset="${esc(sc.id)}" title="Reset to ${esc(sc.combo)}">Reset</button>` : ''}</div>`;
+        return `<div class="set-key"><div>${esc(sc.label)}</div><div>${isCustom ? `<button type="button" class="kbd-reset" data-sc-reset="${esc(sc.id)}" title="Reset to ${esc(sc.combo)}">Reset</button>` : ''}<button type="button" class="kbd-edit set-word" data-sc="${esc(sc.id)}" aria-label="${esc(`${sc.label}: ${cur}`)}" title="Click and press a new shortcut">${renderKeys(cur)}</button></div></div>`;
       });
-      const ro = SHORTCUTS.slice(12).map(([d, k]) => `<div>${esc(d)}</div><div>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</div>`);
+      const ro = SHORTCUTS.slice(12).map(([d, k]) => `<div class="set-key"><div>${esc(d)}</div><div>${esc(k)}</div></div>`);
       listEl.innerHTML = [...rows, ...ro].join('');
       for (const btn of $$('.kbd-edit', listEl)) {
         btn.onclick = () => {
           const id = btn.dataset.sc;
           window.__recordingShortcut = true;
           btn.classList.add('recording');
-          btn.textContent = 'Press keys…';
+          btn.textContent = 'Press the keys';
           const onKey = (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
@@ -399,11 +256,22 @@ window.SettingsUI = (() => {
     };
     renderKbdList();
 
-    const appear = () => applyAppearance({ chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, chatActivity: $('#setChatActivity', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value });
+    const appear = () => {
+      const look = { chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, chatActivity: $('#setChatActivity', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value };
+      applyAppearance(look);
+      paintShow(look);
+    };
+    const paintShow = (look) => {
+      const show = $('#setShow', m), small = look.density === 'compact';
+      for (const [name, value] of [['--t', { small: '13.5px', large: '17.5px' }[look.chatSize] || '15px'], ['--wide', look.chatWidth === 'wide' ? '620px' : '440px'], ['--pad', small ? '3px' : '8px'], ['--gap', small ? '8px' : '14px']]) show.style.setProperty(name, value);
+      show.classList.toggle('quiet', look.chatActivity !== 'inline');
+    };
+    paintShow(s);
     ['#setChatSize', '#setChatWidth', '#setChatActivity', '#setDensity', '#setAccent'].forEach((id) => $(id, m).addEventListener('change', appear));
 
     const sel = $('#setModel', m);
     fillModelSelect(sel);
+    sel.addEventListener('change', () => { modelChosen = true; });
     sel.value = usableModel(s.defaultModel);
     // A value the list does not offer (from an older version) would leave the box empty: the first choice is shown.
     const val = (id, v) => { const el = $(id, m); el.value = v ?? ''; if (el.tagName === 'SELECT' && el.selectedIndex < 0) el.selectedIndex = 0; };
@@ -416,9 +284,9 @@ window.SettingsUI = (() => {
     }
     val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en');
-    $('#setUiLang', m).onchange = () => { markDirty(); window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
+    $('#setUiLang', m).onchange = () => { window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
     const timeoutField = $('#setProviderTimeouts', m);
-    timeoutField.placeholder = '{"models":{"custom:muse-glimmer":{"firstTokenTimeoutMs":300000}}}';
+    timeoutField.placeholder = '{"models":{"custom:my-model":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
     val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || 0);
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || ''); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm'); val('#setOsSandbox', s.osSandbox || 'off');
@@ -448,7 +316,6 @@ window.SettingsUI = (() => {
     val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'mono');
     val('#setChatActivity', s.chatActivity === 'inline' ? 'inline' : 'inspector');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
-    $('#setMcp', m).placeholder = MCP_EXAMPLE;
 
     // Only packages their makers still look after: npx runs whatever is published under the name.
     const PRESETS = {
@@ -456,23 +323,19 @@ window.SettingsUI = (() => {
       github: { url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer YOUR_TOKEN' } },
       playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
     };
-    const pBar = $('#mcpPresets', m);
-    if (pBar) {
-      pBar.innerHTML = '<span class="muted" style="font-size:12px">Quick add:</span>';
-      for (const [k, cfg] of Object.entries(PRESETS)) {
-        const b = h('button', 'btn ghost sm', `+ ${k}`);
-        b.type = 'button';
-        b.onclick = () => {
-          let cur = {};
-          try { const raw = $('#setMcp', m).value.trim(); if (raw) cur = JSON.parse(raw); } catch { cur = {}; }
-          if (cur.mcpServers) cur = cur.mcpServers;
-          cur[k] = cfg;
-          $('#setMcp', m).value = JSON.stringify(cur, null, 2);
-          markDirty();
-          toast(`Added ${k} MCP preset (click Save changes to connect)`);
-        };
-        pBar.appendChild(b);
-      }
+    for (const [k, cfg] of Object.entries(PRESETS)) {
+      const b = h('button', '', `Add ${k}`);
+      b.type = 'button';
+      b.onclick = () => {
+        let cur = {};
+        try { const raw = $('#setMcp', m).value.trim(); if (raw) cur = JSON.parse(raw); } catch { cur = {}; }
+        if (cur.mcpServers) cur = cur.mcpServers;
+        cur[k] = cfg;
+        $('#setMcp', m).value = JSON.stringify(cur, null, 2);
+        markDirty();
+        toast(`Added ${k}. Save to connect it.`);
+      };
+      $('#mcpPresets', m).before(b);
     }
 
     const syncToggleA11y = (t) => t.setAttribute('aria-checked', t.classList.contains('on') ? 'true' : 'false');
@@ -515,24 +378,17 @@ window.SettingsUI = (() => {
       if (steps.value === (enabled ? '250' : '2500')) steps.value = enabled ? '2500' : '250';
     };
 
-    let theme = s.theme || 'dark';
-    const paintTheme = () => $$('#themePick button', m).forEach((b) => b.classList.toggle('on', b.dataset.t === theme));
-    $$('#themePick button', m).forEach((b) => (b.onclick = () => {
-      theme = b.dataset.t;
-      paintTheme();
-      markDirty(true);
-      const preview = theme === 'system' ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
-      applyThemeAttr(preview);
-    }));
-    paintTheme();
+    const themeBox = $('#setTheme', m);
+    val('#setTheme', s.theme || 'dark');
+    themeBox.addEventListener('change', () => applyThemeAttr(themeBox.value === 'system' ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : themeBox.value));
+    $('#setSun', m).onclick = () => { themeBox.value = S.theme === 'light' ? 'dark' : 'light'; themeBox.dispatchEvent(new Event('change', { bubbles: true })); };
 
-    // Dynamic providers & + Add Provider panel are wired in the providers section below.
     $('#testOllama', m).onclick = async () => {
       S.settings = await api.setSettings({ ollamaUrl: $('#setOllamaUrl', m).value.trim(), ollamaEnabled: true });
-      T.ollama.classList.add('on'); syncToggleA11y(T.ollama);
-      const st = $('#ollamaStatus', m); st.className = ''; st.textContent = 'Connecting…';
+      T.ollama.classList.add('on'); syncToggleA11y(T.ollama); kept('setOllama', 'setOllamaUrl');
+      const st = $('#ollamaStatus', m); st.className = 'set-say'; st.textContent = 'Connecting…';
       const r = await api.ollamaTest();
-      st.className = r.ok ? 'ok-text' : 'err-text'; st.textContent = r.ok ? r.detail : r.error;
+      st.className = `set-say ${r.ok ? 'ok-text' : 'err-text'}`; st.textContent = r.ok ? r.detail : r.error;
       if (r.ok) await reloadModels();
     };
 
@@ -540,19 +396,19 @@ window.SettingsUI = (() => {
       const box = $('#mcpStatus', m); if (!box) return;
       box.innerHTML = '';
       for (const x of list || []) {
-        const r = h('div', 'mcp-row');
+        const r = h('div', 'set-server');
         r.innerHTML = `<span class="state ${x.status === 'connected' ? 'on' : x.status === 'error' ? 'bad' : ''}"></span><b></b><span class="muted"></span>`;
         $('b', r).textContent = x.name;
         $('.muted', r).textContent = x.status === 'connected' ? `${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}${x.trusted ? ' · trusted' : ''}` : x.status === 'error' || x.status === 'approval required' ? x.error : x.status;
         r.title = x.untrusted ? x.command : (x.tools || []).join(', ');
         if (x.signIn) {
           $('.muted', r).textContent = `${x.error} Opens ${x.signIn} in your browser.`;
-          const b = h('button', 'btn sm', 'Sign in'); b.type = 'button';
+          const b = h('button', '', 'Sign in'); b.type = 'button';
           b.onclick = async () => { b.disabled = true; paintMcp(await api.mcpSignIn(x.name, x.signIn)); };
           r.appendChild(b);
         }
         if (x.untrusted) {
-          const b = h('button', 'btn sm'); b.type = 'button'; b.innerHTML = icon('shield', 'xs') + 'Review and trust';
+          const b = h('button', '', 'Review and trust'); b.type = 'button';
           b.onclick = async () => {
             const cmds = (list || []).filter((y) => y.untrusted).map((y) => {
               const warns = y.policy?.warnings?.length ? `\n  Warnings: ${y.policy.warnings.join(' | ')}` : '';
@@ -564,16 +420,11 @@ window.SettingsUI = (() => {
           r.appendChild(b);
         }
         if (x.policy?.warnings?.length) {
-          const warnEl = h('span', 'mcp-tool-chip muted', `⚠ ${x.policy.warnings[0]}`);
+          const warnEl = h('small', '', `⚠ ${x.policy.warnings[0]}`);
           warnEl.title = x.policy.warnings.join('\n');
           r.appendChild(warnEl);
         }
-        if (x.status === 'connected' && x.tools?.length) {
-          const toolsWrap = h('div', 'mcp-tools');
-          for (const tn of x.tools.slice(0, 18)) toolsWrap.appendChild(h('span', 'mcp-tool-chip', tn));
-          if (x.tools.length > 18) toolsWrap.appendChild(h('span', 'mcp-tool-chip muted', `+${x.tools.length - 18} more`));
-          r.appendChild(toolsWrap);
-        }
+        if (x.status === 'connected' && x.tools?.length) r.appendChild(h('small', '', x.tools.slice(0, 18).join(', ') + (x.tools.length > 18 ? ` and ${x.tools.length - 18} more` : '')));
         box.appendChild(r);
       }
     };
@@ -593,16 +444,19 @@ window.SettingsUI = (() => {
 
     // ----- providers tab (dynamic active list + Add Provider) -----
     let provInputs = {};
+    /** @type {Record<string, any>} */
+    const sdkInputs = {};
+    const GEMINI_KEYS = 'https://aistudio.google.com/apikey';
     let providerCatalog = [];
     const testSdkKey = async (provider, inp, st) => {
       const k = inp?.value.trim();
       const prevHas = provider === 'gemini' ? !!S.settings?.hasGemini : !!S.settings?.hasAnthropic;
       if (k) S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: k } : { apiKey: k });
-      st.className = 'prov-status'; st.textContent = 'Testing…';
+      st.className = 'set-say'; st.textContent = 'Testing…';
       const r = await api.testKey(provider);
-      st.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
+      st.className = `set-say ${r.ok ? 'ok-text' : 'err-text'}`;
       st.textContent = r.ok ? `Connected — ${r.detail}.` : r.error;
-      if (r.ok) { if (inp) { inp.value = ''; inp.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
+      if (r.ok) { if (inp) { inp.value = ''; inp.placeholder = KEY_SAVED; } await reloadModels(); }
       else if (k && !prevHas) { S.settings = await api.setSettings(provider === 'gemini' ? { geminiKey: '' } : { apiKey: '' }); }
     };
     const testProvider = async (pid, input, status, extra = {}) => {
@@ -612,232 +466,115 @@ window.SettingsUI = (() => {
       const patch = { ...extra };
       if (k) patch.providerKeys = { [pid]: k };
       if (Object.keys(patch).length) S.settings = await api.setSettings(patch);
-      status.className = 'prov-status'; status.textContent = 'Testing…';
+      status.className = 'set-say'; status.textContent = 'Testing…';
       const r = await api.providerTest(pid);
-      status.className = 'prov-status ' + (r.ok ? 'ok-text' : 'err-text');
+      status.className = `set-say ${r.ok ? 'ok-text' : 'err-text'}`;
       status.textContent = r.ok ? `Connected — ${r.detail}` : r.error;
-      if (r.ok) { if (input) { input.value = ''; input.placeholder = '•••••••• saved — paste to replace'; } await reloadModels(); }
+      if (r.ok) { if (input) { input.value = ''; input.placeholder = KEY_SAVED; } await reloadModels(); }
       else if (k && !prevHas) { S.settings = await api.setSettings({ providerKeys: { [pid]: '' } }); }
+    };
+
+    const KEY_SAVED = 'saved: paste a new one to replace it';
+    /**
+     * One connected provider, as a sentence with its actions.
+     * @param {{ id: string, name: string, from?: string, more?: string, env?: string, keyUrl?: string, hasKey?: boolean, test: (input: any, status: any) => any, edit?: () => void, remove: () => any }} p
+     */
+    const providerRow = (p) => {
+      const row = h('div'), { field, say } = window.SettingsView, id = `setProv_${p.id}`;
+      row.innerHTML = say(p.env ? '<b></b> is connected.' : `<b></b> is connected, with the key ${field(id, `Key of ${p.name}`, `type="password" placeholder="${p.hasKey ? KEY_SAVED : 'optional'}"`)}.`, '<span class="prov-more"></span>', { below: '<span class="set-say prov-status" role="status"></span>', acts: `<button type="button" class="prov-test">Test</button><a target="_blank" hidden>Get a key</a>${p.edit ? '<button type="button" class="prov-edit">Change</button>' : ''}<button type="button" class="bad prov-rm">Remove</button>` });
+      row.className = 'prov-row';
+      $('b', row).textContent = p.name;
+      $('.prov-more', row).textContent = p.env ? `The key comes from ${p.env} on this computer.` : p.more || 'The key is saved encrypted.';
+      const input = $('input', row), status = $('.prov-status', row), a = /** @type {HTMLAnchorElement} */ ($('a', row)), gone = $('.prov-rm', row);
+      if (p.keyUrl && /^https?:\/\//i.test(p.keyUrl)) { a.href = p.keyUrl; a.rel = 'noopener noreferrer'; a.hidden = false; }
+      $('.prov-test', row).onclick = () => p.test(input, status);
+      if (p.edit) $('.prov-edit', row).onclick = p.edit;
+      gone.hidden = !!p.env; // a key from the environment cannot be removed here
+      gone.onclick = async () => {
+        gone.disabled = true;
+        try { await p.remove(); renderDynamicProviders(); toast(`Removed ${p.name}`); reloadModels().catch(() => {}); }
+        catch (err) { gone.disabled = false; toast(err?.message || `Could not remove ${p.name}`); }
+      };
+      $('#provActiveList', m)?.append(row);
+      return input;
     };
 
     const renderDynamicProviders = async () => {
       providerCatalog = await api.providerList();
-      const cur = S.settings || s;
-      const box = $('#provActiveList', m);
-      if (!box) return;
-      box.innerHTML = '';
+      const cur = S.settings || s, box = $('#provActiveList', m), known = providerCatalog.filter((x) => !x.local && !x.dynamic && x.id !== 'custom');
+      box.replaceChildren();
       provInputs = {};
-
-      const anyConfigured = !!(cur.hasAnthropic || cur.hasGemini || cur.customBaseUrl || (cur.customProviders || []).length || Object.entries(cur.providers || {}).some(([id, st]) => id !== 'lmstudio' && st.hasKey));
-      const starterIds = new Set(['openai', 'openrouter']);
-
-      const appendAnthropicRow = () => {
-        const row = h('div', 'prov-row'); row.id = 'rowAnthropic';
-        const ph = cur.hasAnthropic ? (cur.keyFromEnv ? 'Using ANTHROPIC_API_KEY' : '•••••••• saved — paste to replace') : 'sk-ant-…';
-        row.innerHTML = `<div class="prov-name"><b>Anthropic</b><small>Claude models</small></div>${makeKeyInputHtml('setAnthropic', ph, cur.hasAnthropic && !cur.keyFromEnv)}<button type="button" class="btn sm" id="testAnthropic">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status ${cur.hasAnthropic ? 'ok-text' : ''}" id="anthropicStatus">${cur.hasAnthropic ? (cur.keyFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small>`;
-        const inp = $('#setAnthropic', row), st = $('#anthropicStatus', row);
-        wireKeyActions($('.prov-key-wrap', row), async () => { S.settings = await api.setSettings({ apiKey: '' }); await reloadModels(); renderDynamicProviders(); });
-        $('#testAnthropic', row).onclick = () => testSdkKey('anthropic', inp, st);
-        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ apiKey: '' }); await reloadModels(); renderDynamicProviders(); };
-        box.appendChild(row);
-      };
-      const appendGeminiRow = () => {
-        const row = h('div', 'prov-row'); row.id = 'rowGemini';
-        const ph = cur.hasGemini ? (cur.geminiFromEnv ? 'Using GEMINI_API_KEY' : '•••••••• saved — paste to replace') : 'Paste your key';
-        row.innerHTML = `<div class="prov-name"><b>Google Gemini</b><small><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key</a></small></div>${makeKeyInputHtml('setGemini', ph, cur.hasGemini && !cur.geminiFromEnv)}<button type="button" class="btn sm" id="testGemini">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status ${cur.hasGemini ? 'ok-text' : ''}" id="geminiStatus">${cur.hasGemini ? (cur.geminiFromEnv ? 'Loaded from environment' : 'Key saved') : ''}</small>`;
-        const inp = $('#setGemini', row), st = $('#geminiStatus', row);
-        wireKeyActions($('.prov-key-wrap', row), async () => { S.settings = await api.setSettings({ geminiKey: '' }); await reloadModels(); renderDynamicProviders(); });
-        $('#testGemini', row).onclick = () => testSdkKey('gemini', inp, st);
-        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ geminiKey: '' }); await reloadModels(); renderDynamicProviders(); };
-        box.appendChild(row);
-      };
-
-      if (cur.hasAnthropic || !anyConfigured) appendAnthropicRow();
-      if (cur.hasGemini || !anyConfigured) appendGeminiRow();
-
-      for (const p of providerCatalog.filter((x) => !x.local && !x.dynamic && x.id !== 'custom')) {
+      if (cur.hasAnthropic) sdkInputs.anthropic = providerRow({ id: 'anthropic', name: 'Anthropic (Claude)', hasKey: true, env: cur.keyFromEnv ? 'ANTHROPIC_API_KEY' : '', test: (i, st) => testSdkKey('anthropic', i, st), remove: async () => { S.settings = await api.setSettings({ apiKey: '' }); } });
+      if (cur.hasGemini) sdkInputs.gemini = providerRow({ id: 'gemini', name: 'Google Gemini', hasKey: true, env: cur.geminiFromEnv ? 'GEMINI_API_KEY' : '', keyUrl: GEMINI_KEYS, test: (i, st) => testSdkKey('gemini', i, st), remove: async () => { S.settings = await api.setSettings({ geminiKey: '' }); } });
+      for (const p of known) {
         const st = cur.providers?.[p.id] || {};
-        if (!st.hasKey && (anyConfigured || !starterIds.has(p.id))) continue;
-        const row = h('div', 'prov-row');
-        const ph = st.hasKey ? (st.fromEnv ? `Using ${p.env}` : '•••••••• saved — paste to replace') : 'Paste API key';
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${p.id}`, ph, st.hasKey && !st.fromEnv)}<button type="button" class="btn sm">Test</button><button type="button" class="icon-btn prov-rm" title="Remove provider">${icon('x', 'xs')}</button><small class="prov-status"></small>`;
-        $('b', row).textContent = p.label;
-        const sm = $('.prov-name small', row);
-        if (p.keyUrl && /^https?:\/\//i.test(p.keyUrl)) { const a = h('a', '', 'Get a key'); a.href = p.keyUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; sm.appendChild(a); }
-        const inp = $('input', row);
-        provInputs[p.id] = inp;
-        const status = $('.prov-status', row);
-        if (st.hasKey) { status.textContent = st.fromEnv ? 'Loaded from environment' : 'Key saved'; status.className = 'prov-status ok-text'; }
-        wireKeyActions($('.prov-key-wrap', row), async () => {
-          S.settings = await api.setSettings({ providerKeys: { [p.id]: '' } });
-          await reloadModels(); renderDynamicProviders();
-        });
-        $('.btn', row).onclick = () => testProvider(p.id, inp, status);
-        $('.prov-rm', row).onclick = async () => { S.settings = await api.setSettings({ providerKeys: { [p.id]: '' } }); await reloadModels(); renderDynamicProviders(); };
-        box.appendChild(row);
+        if (st.hasKey) provInputs[p.id] = providerRow({ id: p.id, name: p.label, hasKey: true, env: st.fromEnv ? p.env : '', keyUrl: p.keyUrl, test: (i, el) => testProvider(p.id, i, el), remove: async () => { S.settings = await api.setSettings({ providerKeys: { [p.id]: '' } }); } });
       }
-
-      if (cur.customBaseUrl) {
-        const st = cur.providers?.custom || {};
-        const row = h('div', 'prov-row');
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml('setLegacyCustomKey', st.hasKey ? '•••••••• saved' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm prov-test">Test</button><div class="prov-row-acts" style="display:flex;align-items:center;gap:2px;"><button type="button" class="icon-btn prov-edit" title="Edit custom endpoint">${icon('pencil', 'xs')}</button><button type="button" class="icon-btn prov-rm" title="Remove custom endpoint">${icon('x', 'xs')}</button></div><small class="prov-status ${st.hasKey ? 'ok-text' : ''}">${st.hasKey ? 'Custom endpoint active' : 'No key'}</small>`;
-        $('b', row).textContent = cur.customLabel || 'Custom';
-        $('.prov-name small', row).textContent = cur.customBaseUrl;
-        const inp = $('input', row), status = $('.prov-status', row);
-        provInputs.custom = inp;
-        $('.prov-test', row).onclick = () => testProvider('custom', inp, status);
-        $('.prov-edit', row).onclick = () => openEditCustomPanel({
-          id: '__legacy_custom__',
-          label: cur.customLabel || 'Custom',
-          baseURL: cur.customBaseUrl || '',
-          models: [],
-        });
-        $('.prov-rm', row).onclick = async () => {
-          const rmBtn = $('.prov-rm', row);
-          if (rmBtn) rmBtn.disabled = true;
-          try {
-            S.settings = await api.setSettings({ customBaseUrl: '', providerKeys: { custom: '' } });
-            renderDynamicProviders();
-            toast('Custom endpoint removed');
-            reloadModels().catch(() => {});
-          } catch (err) {
-            if (rmBtn) rmBtn.disabled = false;
-            toast(err?.message || 'Could not remove custom endpoint');
-          }
-        };
-        box.appendChild(row);
-      }
-
+      if (cur.customBaseUrl) provInputs.custom = providerRow({ id: 'custom', name: cur.customLabel || 'Custom', more: cur.customBaseUrl, hasKey: !!cur.providers?.custom?.hasKey, test: (i, st) => testProvider('custom', i, st), edit: () => openEditCustomPanel({ id: '__legacy_custom__', label: cur.customLabel || 'Custom', baseURL: cur.customBaseUrl || '', models: [] }), remove: async () => { S.settings = await api.setSettings({ customBaseUrl: '', providerKeys: { custom: '' } }); } });
       for (const cp of cur.customProviders || []) {
-        const st = cur.providers?.[cp.id] || {};
-        const row = h('div', 'prov-row');
-        row.innerHTML = `<div class="prov-name"><b></b><small></small></div>${makeKeyInputHtml(`setProv_${cp.id}`, st.hasKey ? '•••••••• saved — paste to replace' : 'Optional API key', st.hasKey)}<button type="button" class="btn sm prov-test">Test</button><div class="prov-row-acts" style="display:flex;align-items:center;gap:2px;"><button type="button" class="icon-btn prov-edit" title="Edit provider (Name, Base URL, Models)">${icon('pencil', 'xs')}</button><button type="button" class="icon-btn prov-rm" title="Delete custom provider">${icon('x', 'xs')}</button></div><small class="prov-status ok-text"></small>`;
-        $('b', row).textContent = cp.label || 'Custom';
-        $('.prov-name small', row).textContent = cp.baseURL || '';
-        const inp = $('input', row), status = $('.prov-status', row);
-        status.textContent = cp.models?.length ? `${cp.models.length} manual model${cp.models.length === 1 ? '' : 's'}` : (st.hasKey ? 'Key saved' : 'Custom endpoint');
-        provInputs[cp.id] = inp;
-        wireKeyActions($('.prov-key-wrap', row), async () => {
-          S.settings = await api.setSettings({ providerKeys: { [cp.id]: '' } });
-          await reloadModels(); renderDynamicProviders();
-        });
-        $('.prov-test', row).onclick = () => testProvider(cp.id, inp, status);
-        $('.prov-edit', row).onclick = () => openEditCustomPanel(cp);
-        $('.prov-rm', row).onclick = async () => {
-          const rmBtn = $('.prov-rm', row);
-          if (rmBtn) rmBtn.disabled = true;
-          try {
-            const next = (S.settings.customProviders || []).filter((x) => x.id !== cp.id);
-            S.settings = await api.setSettings({ customProviders: next, providerKeys: { [cp.id]: '' } });
-            renderDynamicProviders();
-            toast(`Removed ${cp.label || 'provider'}`);
-            reloadModels().catch(() => {});
-          } catch (err) {
-            if (rmBtn) rmBtn.disabled = false;
-            toast(err?.message || 'Could not delete provider');
-          }
-        };
-        box.appendChild(row);
+        const n = cp.models?.length;
+        provInputs[cp.id] = providerRow({ id: cp.id, name: cp.label || 'Custom', more: `${cp.baseURL || ''}${n ? `, with ${n} model${n === 1 ? '' : 's'} set by hand` : ''}`, hasKey: !!cur.providers?.[cp.id]?.hasKey, test: (i, st) => testProvider(cp.id, i, st), edit: () => openEditCustomPanel(cp), remove: async () => { S.settings = await api.setSettings({ customProviders: (S.settings.customProviders || []).filter((x) => x.id !== cp.id), providerKeys: { [cp.id]: '' } }); } });
       }
+      if (!box.children.length) box.innerHTML = window.SettingsView.say('No provider is connected yet. Add one below.');
 
-      const selPreset = $('#addProvPreset', m);
-      if (selPreset) {
-        const opts = [];
-        if (!cur.hasAnthropic) opts.push({ id: 'anthropic', label: 'Anthropic (Claude)' });
-        if (!cur.hasGemini) opts.push({ id: 'gemini', label: 'Google Gemini', keyUrl: 'https://aistudio.google.com/apikey' });
-        for (const p of providerCatalog.filter((x) => !x.local && !x.dynamic && x.id !== 'custom')) {
-          if (!cur.providers?.[p.id]?.hasKey) opts.push(p);
-        }
-        opts.push({ id: '__custom__', label: '+ Custom OpenAI-compatible provider…' });
-        selPreset.innerHTML = opts.map((o2) => `<option value="${esc(o2.id)}">${esc(o2.label)}</option>`).join('');
-        const syncAddForm = () => {
-          const v = selPreset.value;
-          const isCustom = v === '__custom__';
-          $('#addBuiltInFields', m).hidden = isCustom;
-          $('#addCustomFields', m).hidden = !isCustom;
-          const meta = opts.find((o2) => o2.id === v);
-          const link = $('#addBuiltInLink', m);
-          if (link) {
-            if (meta?.keyUrl) { link.href = meta.keyUrl; link.hidden = false; }
-            else link.hidden = true;
-          }
-          $('#addProvStatus', m).textContent = '';
-        };
-        selPreset.onchange = syncAddForm;
-        syncAddForm();
-      }
+      const preset = $('#addProvPreset', m), opts = [];
+      if (!cur.hasAnthropic) opts.push({ id: 'anthropic', label: 'Anthropic (Claude)' });
+      if (!cur.hasGemini) opts.push({ id: 'gemini', label: 'Google Gemini', keyUrl: GEMINI_KEYS });
+      opts.push(...known.filter((p) => !cur.providers?.[p.id]?.hasKey));
+      $('#addBuiltIn', m).hidden = !opts.length;
+      preset.innerHTML = opts.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
+      preset.onchange = () => {
+        const url = opts.find((p) => p.id === preset.value)?.keyUrl, link = $('#addBuiltInLink', m);
+        link.hidden = !url;
+        if (url) link.href = url;
+        $('#addBuiltInStatus', m).textContent = '';
+      };
+      preset.onchange();
+      markDirty();
     };
 
-    const addPanel = $('#addProviderPanel', m);
     let editingProvId = null;
     const resetAddCustomForm = () => {
       editingProvId = null;
-      $('#addCustomName', m).value = '';
-      $('#addCustomUrl', m).value = '';
-      $('#addCustomKey', m).value = '';
-      $('#addCustomKey', m).placeholder = 'sk-... (optional for local servers)';
-      $('#addCustomModels', m).value = '';
-      $('#addCustomContext', m).value = '';
-      $('#addCustomContext', m).closest('.add-prov-row').hidden = false;
-      $('#addCustomContext', m).placeholder = 'Automatic';
-      $('#confirmAddCustom', m).textContent = 'Add Provider';
+      for (const id of ['#addCustomName', '#addCustomUrl', '#addCustomKey', '#addCustomModels', '#addCustomContext']) $(id, m).value = '';
+      $('#addCustomKey', m).placeholder = 'optional';
+      $('#addCustomContext', m).placeholder = 'automatic';
+      $('#addCustomSize', m).hidden = false;
+      $('#addCustomLead', m).textContent = 'Or connect';
+      $('#confirmAddCustom', m).textContent = 'Add and test';
+      $('#cancelAddCustom', m).hidden = true;
       $('#addProvStatus', m).textContent = '';
-      const sel = $('#addProvPreset', m);
-      if (sel) sel.disabled = false;
     };
     const openEditCustomPanel = (cp) => {
+      resetAddCustomForm();
       editingProvId = cp.id;
-      const sel = $('#addProvPreset', m);
-      if (sel) {
-        sel.value = '__custom__';
-        sel.onchange?.();
-        sel.disabled = true;
-      }
-      $('#addBuiltInFields', m).hidden = true;
-      $('#addCustomFields', m).hidden = false;
+      $('#addCustomLead', m).textContent = 'Change';
       $('#addCustomName', m).value = cp.label || '';
       $('#addCustomUrl', m).value = cp.baseURL || '';
-      $('#addCustomKey', m).value = '';
-      $('#addCustomKey', m).placeholder = 'Leave blank to keep existing key';
+      $('#addCustomKey', m).placeholder = 'unchanged';
       $('#addCustomModels', m).value = Array.isArray(cp.models) ? cp.models.join(', ') : '';
-      $('#addCustomContext', m).closest('.add-prov-row').hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
+      $('#addCustomSize', m).hidden = cp.id === '__legacy_custom__'; // the old single endpoint has no own record
       const found = Object.entries(S.settings.learnedContext || {}).filter(([id]) => id.startsWith(`${cp.id}:`)).map(([, n]) => (Date.now() - Number(n?.at) < 24 * 3600_000 ? Number(n.size) : 0)).filter((n) => n > 0);
       $('#addCustomContext', m).value = cp.context ? String(cp.context) : '';
-      $('#addCustomContext', m).placeholder = found.length ? `Automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'Automatic';
-      $('#confirmAddCustom', m).textContent = 'Save Changes';
-      $('#addProvStatus', m).textContent = '';
-      addPanel.hidden = false;
-      addPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      $('#addCustomName', m)?.focus();
+      $('#addCustomContext', m).placeholder = found.length ? `automatic (the server allows ${Math.min(...found).toLocaleString('en-US')})` : 'automatic';
+      $('#confirmAddCustom', m).textContent = 'Save this provider';
+      $('#cancelAddCustom', m).hidden = false;
+      $('#addCustomName', m).focus({ preventScroll: true });
+      $('#addCustomFields', m).scrollIntoView({ behavior: reducedChatMotion.matches ? 'instant' : 'smooth', block: 'center' });
     };
-    $('#addProviderBtn', m).onclick = () => {
-      if (editingProvId) {
-        resetAddCustomForm();
-        addPanel.hidden = false;
-      } else {
-        addPanel.hidden = !addPanel.hidden;
-      }
-      if (!addPanel.hidden) ($('#addBuiltInFields', m).hidden ? $('#addCustomName', m) : $('#addBuiltInKey', m))?.focus();
-    };
-    $('#cancelAddProv', m).onclick = () => { resetAddCustomForm(); addPanel.hidden = true; };
-    $('#cancelAddCustom', m).onclick = () => { resetAddCustomForm(); addPanel.hidden = true; };
+    $('#cancelAddCustom', m).onclick = resetAddCustomForm;
+    resetAddCustomForm();
     $('#confirmAddBuiltIn', m).onclick = async () => {
       const pid = $('#addProvPreset', m).value;
       const k = $('#addBuiltInKey', m).value.trim();
-      const st = $('#addProvStatus', m);
-      if (!k) { st.className = 'prov-status err-text'; st.textContent = 'Paste an API key first.'; return; }
-      st.className = 'prov-status'; st.textContent = 'Testing…';
-      if (pid === 'anthropic' || pid === 'gemini') {
-        S.settings = await api.setSettings(pid === 'gemini' ? { geminiKey: k } : { apiKey: k });
-        const r = await api.testKey(pid);
-        if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
-      } else {
-        S.settings = await api.setSettings({ providerKeys: { [pid]: k } });
-        const r = await api.providerTest(pid);
-        if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
-      }
+      const st = $('#addBuiltInStatus', m);
+      if (!k) { st.className = 'set-say err-text'; st.textContent = 'Paste an API key first.'; return; }
+      st.className = 'set-say'; st.textContent = 'Testing…';
+      const own = pid === 'anthropic' || pid === 'gemini';
+      S.settings = await api.setSettings(own ? (pid === 'gemini' ? { geminiKey: k } : { apiKey: k }) : { providerKeys: { [pid]: k } });
+      const r = await (own ? api.testKey(pid) : api.providerTest(pid));
+      if (!r.ok) { st.className = 'set-say err-text'; st.textContent = r.error; return; }
       $('#addBuiltInKey', m).value = '';
-      addPanel.hidden = true;
       await reloadModels();
       await renderDynamicProviders();
     };
@@ -847,11 +584,11 @@ window.SettingsUI = (() => {
       const apiKey = $('#addCustomKey', m).value.trim();
       const models = $('#addCustomModels', m).value.split(',').map((x) => x.trim()).filter(Boolean);
       const st = $('#addProvStatus', m);
-      if (!baseURL) { st.className = 'prov-status err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
+      if (!baseURL) { st.className = 'set-say err-text'; st.textContent = 'Enter a Base URL (e.g. https://api.example.com/v1).'; return; }
       // "32768", "32,768" and "32k" all work; empty means DROPs finds out by itself.
       const typed = $('#addCustomContext', m).value.trim().replace(/[,\s]/g, '');
       const size = typed.match(/^(\d+)(k?)$/i);
-      if (typed && !size) { st.className = 'prov-status err-text'; st.textContent = 'Enter the context size in tokens, for example 32768, or leave it empty.'; return; }
+      if (typed && !size) { st.className = 'set-say err-text'; st.textContent = 'Enter the context size in tokens, for example 32768, or leave it empty.'; return; }
       const context = size ? Number(size[1]) * (size[2] ? 1024 : 1) : undefined;
       const isEdit = Boolean(editingProvId);
       const id = editingProvId === '__legacy_custom__' ? 'custom' : (editingProvId || `cp_${Date.now().toString(36)}`);
@@ -871,24 +608,20 @@ window.SettingsUI = (() => {
       try {
         S.settings = await api.setSettings(patch);
       } catch (e) {
-        const msg = (e?.message || 'Failed to save settings').replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
-        $('#setDirty', m).textContent = msg;
-        toast(msg);
+        complain(e);
         return;
       }
       if (isEdit) {
         resetAddCustomForm();
-        addPanel.hidden = true;
         renderDynamicProviders();
         toast(`Updated ${label}`);
         reloadModels().catch(() => {});
         return;
       }
-      st.className = 'prov-status'; st.textContent = 'Testing…';
+      st.className = 'set-say'; st.textContent = 'Testing…';
       const r = await api.providerTest(id);
-      if (!r.ok) { st.className = 'prov-status err-text'; st.textContent = r.error; return; }
+      if (!r.ok) { st.className = 'set-say err-text'; st.textContent = r.error; return; }
       resetAddCustomForm();
-      addPanel.hidden = true;
       await reloadModels();
       await renderDynamicProviders();
     };
@@ -897,45 +630,36 @@ window.SettingsUI = (() => {
 
     const lmTog = tog('#setLmStudio', s.lmstudioEnabled);
     val('#setLmUrl', s.lmstudioUrl || 'http://127.0.0.1:1234/v1');
-    $('#testLm', m).onclick = () => { lmTog.classList.add('on'); syncToggleA11y(lmTog); testProvider('lmstudio', null, $('#lmStatus', m), { lmstudioEnabled: true, lmstudioUrl: $('#setLmUrl', m).value.trim() }); };
+    $('#testLm', m).onclick = () => { lmTog.classList.add('on'); syncToggleA11y(lmTog); kept('setLmStudio', 'setLmUrl'); testProvider('lmstudio', null, $('#lmStatus', m), { lmstudioEnabled: true, lmstudioUrl: $('#setLmUrl', m).value.trim() }); };
 
     // ----- Ollama downloads -----
-    const dl = $('#ollamaDl', m);
+    const dlModel = $('#dlModel', m), dlOther = $('#dlOther', m), dlStart = $('#dlStart', m);
     api.ollamaRecommended().then(({ models, ramGb }) => {
-      if (!dl) return;
-      dl.innerHTML = `<div class="section-title">Download a free local model</div><p class="hint-p">This PC has <b>${Number(ramGb) || 0} GB</b> RAM. Models run 100% offline — no key, no cost. Cloud models (names ending in "-cloud") need paid Ollama credits.</p>`;
-      const list = h('div', 'dl-list');
-      for (const r of models) {
-        const fits = ramGb >= r.ram;
-        const row = h('div', 'dl-row');
-        row.innerHTML = `<div class="grow"><b></b> <span class="muted"></span><div class="dl-note"></div><div class="dl-bar" hidden><div></div></div></div><button type="button" class="btn sm">${icon('download', 'xs')}Download</button>`;
-        $('b', row).textContent = r.name; $('.muted', row).textContent = r.size; $('.dl-note', row).textContent = r.note + (fits ? (r === models.find((x) => ramGb >= x.ram) ? ' · recommended for this PC' : '') : ` · needs ~${r.ram} GB RAM`);
-        if (!fits) row.classList.add('dim');
-        $('button', row).onclick = () => startPull(r.name, row);
-        list.appendChild(row);
-      }
-      const custom = h('div', 'dl-row');
-      custom.innerHTML = `<input class="input grow" placeholder="Any model from ollama.com/library, e.g. llama3.2:3b"><button type="button" class="btn sm">${icon('download', 'xs')}Download</button><div class="dl-bar" hidden><div></div></div>`;
-      $('button', custom).onclick = () => { const n = $('input', custom).value.trim(); if (n) startPull(n, custom); };
-      list.appendChild(custom);
-      dl.appendChild(list);
+      const best = models.find((x) => ramGb >= x.ram);
+      dlModel.innerHTML = models.map((r) => `<option value="${esc(r.name)}">${esc(`${r.name} · ${r.size}${r === best ? ' · recommended for this PC' : ramGb >= r.ram ? '' : ` · needs about ${r.ram} GB RAM`}`)}</option>`).join('');
+      const tell = () => { $('#dlNote', m).className = 'set-say'; $('#dlNote', m).textContent = models.find((r) => r.name === dlModel.value)?.note || ''; };
+      if (best) dlModel.value = best.name;
+      dlModel.onchange = tell;
+      if (!dlStart.disabled) tell();
+      $('#ollamaDl .set-more', m).prepend(`This PC has ${Number(ramGb) || 0} GB of memory. `);
+      $('#ollamaDl', m).hidden = false;
     });
-    const startPull = async (name, row) => {
-      const btn = $('button', row), bar = $('.dl-bar', row), fill = $('.dl-bar div', row);
-      const note = $('.dl-note', row) || h('div', 'dl-note');
-      if (!note.parentElement) row.appendChild(note);
-      btn.disabled = true; bar.hidden = false; note.textContent = 'Starting…';
+    dlStart.onclick = async () => {
+      const name = dlOther.value.trim() || dlModel.value, bar = $('#dlBar', m), fill = $('div', bar), note = $('#dlNote', m);
+      if (!name) return;
+      dlStart.disabled = true; bar.hidden = false; fill.style.width = '0'; note.className = 'set-say'; note.textContent = 'Starting…';
       offProg(); offProg = api.onOllamaProgress((p) => {
         if (p.name !== name) return;
         const pct = p.total ? Math.round((p.completed / p.total) * 100) : 0;
         fill.style.width = (p.total ? pct : 5) + '%';
-        note.textContent = p.total ? `${p.status} — ${pct}% of ${(p.total / 1e9).toFixed(1)} GB` : p.status;
+        note.textContent = p.total ? `${p.status}: ${pct}% of ${(p.total / 1e9).toFixed(1)} GB` : p.status;
       });
       let r = await api.ollamaPull(name);
       if (r.needsConfirm && await confirmBox('Download this Ollama model?', r.needsConfirm, 'Download')) r = await api.ollamaPull(name, true);
-      btn.disabled = false;
-      if (r.ok) { fill.style.width = '100%'; note.textContent = `Downloaded — pick "${name}" in the model menu.`; note.className = 'dl-note ok-text'; await reloadModels(); }
-      else { note.textContent = r.error; note.className = 'dl-note err-text'; bar.hidden = true; }
+      dlStart.disabled = false;
+      note.className = `set-say ${r.ok ? 'ok-text' : 'err-text'}`;
+      if (r.ok) { fill.style.width = '100%'; note.textContent = `Downloaded. Pick “${name}” in the model menu.`; await reloadModels(); }
+      else { note.textContent = r.error || 'Not downloaded.'; bar.hidden = true; }
     };
 
     const shareOtherProjects = tog('#setShareOtherProjects', s.shareOtherProjectNames !== false);
@@ -968,7 +692,7 @@ window.SettingsUI = (() => {
         Panels.renderTasks?.();
         const projectSharing = $('#setShareOtherProjects');
         projectSharing?.classList.remove('on');
-        if (projectSharing) syncToggleA11y(projectSharing);
+        if (projectSharing) { syncToggleA11y(projectSharing); if (projectSharing.closest('.settings-page') === o) kept('setShareOtherProjects'); }
         showHistoryFeedback({ phase: 'done', message: 'Local history cleared.' });
       } catch (error) {
         const detail = error.message.replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
@@ -992,26 +716,27 @@ window.SettingsUI = (() => {
       timeoutError.hidden = true;
       try { providerTimeouts = JSON.parse(timeoutField.value.trim() || '{}'); }
       catch {
-        showTab('models');
+        view.go('advanced'); timeoutField.focus();
         timeoutError.hidden = false;
         timeoutError.textContent = 'Provider timeout overrides must be valid JSON.';
         return;
       }
+      for (const id of ['#mcpErr', '#hooksErr']) $(id, m).textContent = '';
       let mcpServers = {};
       const raw = $('#setMcp', m).value.trim();
       if (raw) {
         try { mcpServers = JSON.parse(raw); if (mcpServers.mcpServers) mcpServers = mcpServers.mcpServers; if (typeof mcpServers !== 'object' || Array.isArray(mcpServers)) throw new Error('must be an object of servers'); }
-        catch (e) { showTab('advanced'); $('#mcpErr', m).className = 'err-text'; $('#mcpErr', m).textContent = 'Invalid JSON: ' + e.message; return; }
+        catch (e) { view.go('advanced'); $('#setMcp', m).focus(); $('#mcpErr', m).className = 'set-say err-text'; $('#mcpErr', m).textContent = 'Invalid JSON: ' + e.message; return; }
       }
       const rawHooks = $('#setHooks', m).value.trim();
       if (rawHooks) {
         try { const parsedHooks = JSON.parse(rawHooks); if (!parsedHooks || typeof parsedHooks !== 'object' || Array.isArray(parsedHooks)) throw new Error('must be a JSON object'); }
-        catch (e) { showTab('agent'); $('#hooksErr', m).className = 'err-text'; $('#hooksErr', m).textContent = 'Invalid Hooks JSON: ' + e.message; return; }
+        catch (e) { view.go('advanced'); $('#setHooks', m).focus(); $('#hooksErr', m).className = 'set-say err-text'; $('#hooksErr', m).textContent = 'Invalid Hooks JSON: ' + e.message; return; }
       }
       const num = (id, d, min = 0) => Math.max(min, Number($(id, m).value) || d);
       /** @type {Record<string, any>} */
       const patch = {
-        theme,
+        theme: themeBox.value,
         providerTimeouts, toolTimeoutSeconds: Number($('#setToolTimeoutSeconds', m).value),
         shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
@@ -1048,34 +773,33 @@ window.SettingsUI = (() => {
       for (const [pid, inp] of Object.entries(provInputs)) { const k = inp?.value.trim(); if (k) provKeys[pid] = k; }
       if (Object.keys(provKeys).length) patch.providerKeys = provKeys;
       patch.lmstudioEnabled = lmTog.classList.contains('on'); patch.lmstudioUrl = $('#setLmUrl', m).value.trim() || 'http://127.0.0.1:1234/v1';
-      const a = $('#setAnthropic', m)?.value.trim(); if (a) patch.apiKey = a;
-      const g = $('#setGemini', m)?.value.trim(); if (g) patch.geminiKey = g;
+      const a = sdkInputs.anthropic?.value.trim(); if (a) patch.apiKey = a;
+      const g = sdkInputs.gemini?.value.trim(); if (g) patch.geminiKey = g;
       try {
         S.settings = await api.setSettings(patch);
       } catch (e) {
-        const msg = (e?.message || 'Failed to save settings').replace(/^Error invoking remote method[^:]*: (Error: )?/, '');
-        $('#setDirty', m).textContent = msg;
-        toast(msg);
+        complain(e);
         return;
       }
-      await setTheme(theme);
+      // Settings stay open: from here on, this is what is saved.
+      Object.assign(s, S.settings);
+      for (const [id, v] of Object.entries({ setCompact: patch.compactAt, setSteps: patch.maxSteps, setMaxCost: patch.maxCostPerTask, setMaxTok: patch.maxTokensPerTask, setOllamaUrl: patch.ollamaUrl, setOllamaCtx: patch.ollamaCtx || '', setLmUrl: patch.lmstudioUrl, setSandboxImg: patch.sandboxImage })) val(`#${id}`, v);
+      for (const input of [...Object.values(provInputs), ...Object.values(sdkInputs)]) if (input) input.value = '';
+      first = read(); modelChosen = false; markDirty();
+      await setTheme(patch.theme);
       applyAppearance(S.settings); applySendKey(); loadCustomCommands(); window.applyI18n?.(S.settings.uiLanguage || 'en');
       await reloadModels();
       if (!currentView()) { $('#modelSel').value = usableModel(S.settings.defaultModel); syncPills(); }
       if (!$('#hero').hidden) Panels.renderHero();
       updateCtx(); Panels.renderUsage(); Panels.renderStatus();
-      document.removeEventListener('keydown', onEsc, true);
-      offMcp(); offProg();
-      release();
-      o.remove();
-      $('#input')?.focus();
+      initialThemeAttr = S.theme;
+      if (patch.providerKeys || patch.apiKey || patch.geminiKey) await renderDynamicProviders();
       toast('Settings saved');
     };
-    setTimeout(() => {
-      const f = activeTab === 'providers' ? ($('#setAnthropic', m) || $('#addProviderBtn', m)) : $('#setSearch', m);
-      if (f && f.offsetParent) f.focus({ preventScroll: true });
-      else { o.tabIndex = -1; o.focus({ preventScroll: true }); }
-    }, 60);
+    first = read();
+    view.paint();
+    view.go(activeTab, false);
+    o.focus({ preventScroll: true });
   }
   return { openSettings };
 })();

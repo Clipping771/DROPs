@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="shell.css" />
   <link rel="stylesheet" href="flow.css" />
+  <link rel="stylesheet" href="water.css" />
+  <link rel="stylesheet" href="settings.css" />
 </head>
 <body class="is-home">
   <div id="app">
@@ -146,6 +148,7 @@
       </aside>
 
       <main class="chat">
+        <canvas id="homeSea" aria-hidden="true"></canvas>
         <div class="trust-bar" id="trustBar" role="status" hidden></div>
         <div class="mission-bar" id="missionBar" hidden></div>
         <section class="mission-deck" id="missionDeck" hidden></section>
@@ -211,17 +214,17 @@
               <select id="effortSel" hidden></select><span id="effortLabel" hidden></span>
               <div class="grow"></div>
               <div class="ctx-ring" id="ctxRing" title="Context window used" hidden><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" id="ctxArc"/></svg><span id="ctxText" hidden></span></div>
+              <div class="home-pickers" id="homePickers">
+                <button type="button" class="ui-text-btn" id="homeModelBtn" aria-haspopup="dialog" aria-expanded="false">Auto · cost-optimized</button>
+                <span class="hp-dot" aria-hidden="true">·</span>
+                <button type="button" class="ui-text-btn" id="homeModeBtn" aria-haspopup="menu" aria-expanded="false">Ask · high</button>
+                <span class="hp-dot" aria-hidden="true" hidden>·</span>
+                <span class="ctx-meter" id="ctxMeter" hidden></span>
+              </div>
               <button type="button" class="icon-btn" id="micBtn" title="Voice input" aria-label="Voice input"><span data-icon="mic"></span></button>
               <button class="send" id="sendBtn" title="Send (Enter)"><span data-icon="arrowUp"></span></button>
               <button class="stop" id="stopBtn" title="Stop (Esc)" hidden><span data-icon="square" class="sm"></span></button>
             </div>
-          </div>
-          <div class="home-pickers" id="homePickers">
-            <button type="button" class="ui-text-btn" id="homeModelBtn" aria-haspopup="dialog" aria-expanded="false">Auto · cost-optimized</button>
-            <span class="hp-dot" aria-hidden="true">·</span>
-            <button type="button" class="ui-text-btn" id="homeModeBtn" aria-haspopup="menu" aria-expanded="false">Ask · high</button>
-            <span class="hp-dot" aria-hidden="true" hidden>·</span>
-            <span class="ctx-meter" id="ctxMeter" hidden></span>
           </div>
           <div class="hint" id="hint">@ mention files · / commands · Enter to send · Shift+Enter new line · messages sent while the agent works steer it live</div>
         </div>
@@ -282,8 +285,7 @@
     </div>
 
     <footer class="home-footer" id="homeFooter">
-      <div class="hf-center" id="homeContinue"></div>
-      <div class="hf-right glass home-dock" id="homeDock" aria-label="Workbench tools"></div>
+      <div class="home-dock" id="homeDock" aria-label="Workbench tools"></div>
     </footer>
     <footer class="statusbar" id="statusbar" hidden></footer>
   </div>
@@ -309,6 +311,7 @@
   <script defer src="visuals.js"></script>
   <script defer src="composer.js"></script>
   <script defer src="browser-pane.js"></script>
+  <script defer src="settings-view.js"></script>
   <script defer src="settings-ui.js"></script>
   <script defer src="plugins-ui.js"></script>
   <script defer src="project-map.js"></script>
@@ -319,6 +322,8 @@
   <script defer src="editor.js"></script>
   <script defer src="shell.js"></script>
   <script defer src="flow.js"></script>
+  <script defer src="sheets.js"></script>
+  <script defer src="water.js"></script>
   <script defer src="boot.js"></script>
 </body>
 </html>

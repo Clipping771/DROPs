@@ -554,6 +554,7 @@ async function init() {
   document.body.classList.add('stage-hidden');
   window.Shell.init();
   window.Flow.init();
+  window.Water.init();
   $('#detailsCloseBtn').onclick = () => {
     document.body.classList.remove('details-open');
     $('#moreMenuBtn').focus();
