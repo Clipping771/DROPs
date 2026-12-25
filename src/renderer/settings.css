@@ -23,7 +23,7 @@ body:has(> .settings-page) .titlebar { visibility: hidden; }
 .set-orb::before { content: ""; position: absolute; width: 210px; height: 210px; border-radius: 50%; background: radial-gradient(circle, rgba(47, 102, 204, .34), rgba(47, 102, 204, .1) 42%, transparent 68%); } [data-theme="light"] .set-orb::before { opacity: .4; } .set-orb .droplet-orb { width: 40px; height: 47px; margin: 0; } .set-orb .droplet-svg-wrap, .set-orb .droplet-svg { width: 100%; height: 100%; }
 .set-orb .droplet-svg { animation: orb-float 6s ease-in-out infinite; }
 .settings-page #setSearch { position: absolute; z-index: 2; left: 50%; bottom: 4px; width: min(760px, calc(100% - 40px)); height: 46px; padding: 0; transform: translateX(-50%); border: 0; outline: 0; box-shadow: none; background: none; text-align: center; font: 200 32px/46px var(--sans); letter-spacing: -.038em; color: var(--ink); } [data-theme="light"] .settings-page #setSearch { font-weight: 300; }
-.settings-page #setSearch::placeholder { color: var(--ink); opacity: .82; } .settings-page #setSearch:placeholder-shown { caret-color: transparent; } .set-empty { padding: 60px 0; text-align: center; color: var(--mid); }
+.settings-page #setSearch::placeholder { color: var(--ink); opacity: .82; } .settings-page #setSearch.writing::placeholder { opacity: 0; } .settings-page #setSearch:placeholder-shown:not(.writing) { caret-color: transparent; } .set-empty { padding: 60px 0; text-align: center; color: var(--mid); }
 
 /* how deep you are */
 .set-nav { position: absolute; z-index: 4; left: max(24px, calc(50vw - 640px)); top: 58px; bottom: 0; width: 226px; display: flex; flex-direction: column; justify-content: safe center; pointer-events: none; } .set-nav > div { position: relative; pointer-events: auto; }

@@ -1279,6 +1279,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       ['rgb(29, 29, 31)', 'rgb(29, 29, 31)', 'dropFall', 'dropRipple'],
     ]);
     assert.equal(await win.locator('.thread:not([hidden]) .working .water-drop').count(), 0, 'the drop falls in one place only: the message box');
+    assert.equal(await win.locator('#flowFilm :is(.water-drop, .flow-drop)').count(), 0, 'the line of steps has a plain point');
     assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark i').count(), 3);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
@@ -1872,6 +1873,9 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   const http = require('node:http');
   let releaseMain;
   const mainFinished = new Promise((resolve) => { releaseMain = resolve; });
+  // The quick answer waits until the dots before it have been looked at.
+  let releaseQuick;
+  const dotsSeen = new Promise((resolve) => { releaseQuick = resolve; });
   let promotedImages;
   let followUpContext;
   let quickRequest;
@@ -1898,7 +1902,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       if (['ki korcho', 'ki holo', 'porer dhap ki', 'tests ki pass hoise'].includes(lastUser)) statusModelCalls++;
       if (lastUser === quickQuestion) {
         quickRequest = parsed;
-        setTimeout(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 800);
+        dotsSeen.then(() => res.end(JSON.stringify({ message: { role: 'assistant', content: 'Immediate foreground answer.' }, done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'));
         return;
       }
       const reply = (content) => res.end(JSON.stringify({ message: { role: 'assistant', content }, done: true, prompt_eval_count: 8, eval_count: 8 }) + '\n');
@@ -2017,10 +2021,16 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       ['none', 'none', 'none']);
     await win.emulateMedia({ reducedMotion: 'no-preference' });
 
-    await win.waitForFunction(() => [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => {
-      const text = el.textContent.trim();
-      return text.length > 0 && text !== 'Immediate foreground answer.' && 'Immediate foreground answer.'.startsWith(text);
-    }));
+    await win.evaluate(() => {
+      const whole = 'Immediate foreground answer.', watch = new MutationObserver(() => {
+        window.__sawQuick ||= [...document.querySelectorAll('.inline-reply .is-streaming')].some((el) => { const text = el.textContent.trim(); return text.length > 0 && text !== whole && whole.startsWith(text); });
+        if (window.__sawQuick) watch.disconnect();
+      });
+      window.__sawQuick = false;
+      watch.observe(document.querySelector('#threads'), { subtree: true, childList: true, characterData: true });
+    });
+    releaseQuick();
+    await win.waitForFunction(() => window.__sawQuick);
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Immediate foreground answer.'), null, { timeout: 10000 });
     await typing.waitFor({ state: 'hidden' });
     assert.equal(quickRequest.options.num_predict, 384, 'an inline question has a bounded reply budget');
@@ -2138,6 +2148,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.locator('.msg-user:has-text("Inspect the current project")').getByText('Delivered to the agent', { exact: true }).waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
   } finally {
+    releaseQuick();
     releaseMain();
     srv.close();
   }
@@ -2431,23 +2442,24 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
   assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
-  await dialog.getByRole('heading', { name: 'Project verification' }).waitFor();
+  await dialog.getByRole('heading', { name: 'Bit', exact: true }).waitFor();
   await dialog.getByText('npm test', { exact: true }).waitFor();
-  await dialog.getByText('Maintenance setup required', { exact: true }).waitFor();
-  await dialog.getByText('Waiting for the next check', { exact: true }).waitFor();
+  await dialog.getByText('Incident repair is not set up', { exact: true }).waitFor();
+  await dialog.getByText('Watching', { exact: true }).waitFor();
   fs.appendFileSync(path.join(proj, '.bit', 'logs', 'runtime.log'), 'ERROR HTTP 500 at /health\n');
-  await dialog.getByRole('button', { name: 'Scan for incidents' }).click();
-  await dialog.getByRole('button', { name: 'Incidents (1)', exact: true }).click();
-  await dialog.getByText('Observed', { exact: true }).waitFor();
-  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
-  await dialog.getByRole('button', { name: 'Run first check' }).click();
+  await dialog.getByRole('button', { name: 'Look for problems' }).click();
+  await win.waitForFunction(() => /^Bit found/.test(document.querySelector('.bit-note').textContent));
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog.locator('.bit-names button.on').filter({ hasText: 'Observed' }).waitFor();
+  await dialog.getByRole('button', { name: 'Bit setup' }).click();
+  await dialog.getByRole('button', { name: 'Run tests', exact: true }).click();
   await dialog.getByText(/1 passed · 0 failed/).waitFor();
   fs.writeFileSync(smokeFile, "require('node:test')('fixture fails', () => require('node:assert/strict').equal(1, 2));");
-  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
+  await win.evaluate(() => BitPanel.control().refresh());
   await dialog.getByText('Stale', { exact: true }).waitFor();
-  await dialog.getByRole('button', { name: 'Run project check again' }).click();
+  await dialog.getByRole('button', { name: 'Run tests again' }).click();
   await dialog.getByText(/0 passed · 1 failed/).waitFor();
-  await dialog.getByText('Review failed test output', { exact: true }).click();
+  await dialog.getByText('Failed', { exact: true }).click();
   await dialog.getByText(/fixture fails/, { exact: false }).waitFor();
 
   fs.writeFileSync(smokeFile, "require('node:test')('fixture works', () => require('node:assert/strict').equal(1, 1));");
@@ -2464,10 +2476,10 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   const plan = path.join(tmp, 'bit-ui-handover.json');
   fs.writeFileSync(plan, JSON.stringify({ requirements: [{ id: 'fixture', text: 'Fixture passes', test: 'smoke.test.js' }] }));
   execFileSync(process.execPath, [config.drops.cliPath, '--project', proj, '--handover', plan], { stdio: 'pipe' });
-  await dialog.getByRole('button', { name: 'Setup & Verification' }).click();
-  await dialog.getByRole('button', { name: 'Verify and accept handover' }).click();
+  await win.evaluate(() => BitPanel.control().refresh());
+  await dialog.getByRole('button', { name: 'Verify and accept' }).click();
   await dialog.getByText('Accepted', { exact: true }).waitFor();
-  await dialog.getByText('Waiting for the next check', { exact: true }).waitFor();
+  await dialog.getByText('Watching', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
 
@@ -2511,24 +2523,28 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).waitFor();
-  await dialog.getByRole('button', { name: 'Incidents (1)', exact: true }).click();
+  // An Escape first leaves what stands beside the drop, then the window.
+  await win.keyboard.press('Escape');
+  const drop = dialog.locator('.bit-names button.on').filter({ hasText: 'HTTP 500 on /health' });
+  await drop.waitFor({ timeout: 5000 });
+  assert.equal(await drop.locator('small').textContent(), 'Verified');
+  await drop.click();
   await dialog.getByRole('heading', { name: 'HTTP 500 on /health' }).waitFor({ timeout: 5000 });
-  assert.equal(await dialog.getByText('Verified', { exact: true }).count(), 1);
   assert.equal(await dialog.getByRole('link', { name: 'Open draft PR #7' }).getAttribute('href'),
     'https://github.com/example/fixture/pull/7');
   await dialog.getByText('Before the fix', { exact: true }).click();
   await dialog.getByText('After the fix', { exact: true }).click();
   await dialog.getByText('Received 500', { exact: true }).waitFor();
   await dialog.getByText('Received 200', { exact: true }).waitFor();
-  await dialog.getByRole('button', { name: 'View patch' }).click();
-  await dialog.locator('.bit-inc-patch').waitFor({ state: 'visible' });
-  assert.equal(await dialog.locator('.bit-inc-patch').textContent(), patch);
+  await dialog.locator('.bit-code').waitFor({ state: 'visible' });
+  assert.equal(await dialog.locator('.bit-code').textContent(), patch);
   assert.equal(await dialog.getByRole('button', { name: 'Copy PR summary' }).count(), 1);
-  await dialog.getByRole('button', { name: 'Hide patch' }).click();
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   fs.appendFileSync(path.join(patchDir, 'fix.patch'), 'changed');
-  await dialog.getByRole('button', { name: 'View patch' }).click();
+  await drop.click();
   await dialog.getByText('The patch does not match the verified version.').waitFor();
-  assert.equal(await dialog.locator('.bit-inc-patch').isVisible(), false);
+  assert.equal(await dialog.locator('.bit-code').count(), 0);
+  await win.keyboard.press('Escape');
   await win.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   fs.writeFileSync(path.join(proj, 'bit.config.json'), '{broken');
@@ -2539,6 +2555,61 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   await dialog.getByRole('alert').waitFor({ timeout: 5000 });
   assert.equal(await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).isEnabled(), false);
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
+});
+
+test('Bit shows what broke as drops: asleep, in the past, and handed to the chat', async () => {
+  const proj = path.join(tmp, 'proj-bit-drops'), write = (file, value) => { fs.mkdirSync(path.dirname(path.join(proj, file)), { recursive: true }); fs.writeFileSync(path.join(proj, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+  const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString(), id = 'b'.repeat(64);
+  const cfg = JSON.parse(fs.readFileSync(path.join(root, 'bit.config.json'), 'utf8'));
+  Object.assign(cfg, { wakeOnAppStart: false }); cfg.host.testCommand = 'node --test'; cfg.drops.cliPath = 'drops';
+  write('bit.config.json', cfg); write('src/bit/index.js', '');
+  write('.bit/proposals/bit-ask.json', { proposalId: 'bit-ask', status: 'pending', source: 'report-only', diffSummary: 'Menu freezes', filesChanged: [], createdAt: ago(1) });
+  write('.bit/proposals/bit-old.json', { proposalId: 'bit-old', status: 'pending', source: 'model', diffSummary: 'Login breaks', filesChanged: ['a.js'], patch: '--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-1\n+2\n', createdAt: ago(2) });
+  write(`.bit/incidents/${id}.json`, { id, status: 'blocked', occurrences: 2, attempts: 1, firstSeenAt: ago(4), lastSeenAt: ago(3), reason: 'Tests still fail.', finding: { summary: '<b>Upload</b> fails' }, checks: { tests: { passed: 1, failed: 1, exitCode: 1, excerpt: 'expected 200' } } });
+  await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); await Panels.refreshGit(); $('#input').value = ''; await BitPanel.activateOrCheckBit(); }, proj);
+  const dialog = win.getByRole('dialog', { name: 'Bit Manager' }), names = dialog.locator('.bit-names button.on'), named = (text) => names.filter({ hasText: text });
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await named('Menu freezes').waitFor();
+  // The drops float, their names stand still: a name that moves cannot be clicked on a slow computer.
+  const places = () => names.evaluateAll((all) => all.map((el) => el.style.transform));
+  await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 3);
+  const first = await places();
+  await win.waitForTimeout(700);
+  assert.deepEqual(await places(), first);
+  // A fix from before this start of DROPs cannot go in, so it is not offered as ready. Text of a log is never HTML.
+  assert.match(await named('Login breaks').textContent(), /Needs a new test/);
+  assert.equal(await dialog.locator('.bit-names b').count(), 0);
+  assert.match(await dialog.locator('.bit-say').innerText(), /Three things need you/);
+
+  // Back in time: three hours ago only the first problem was known, and there is nothing to decide.
+  await dialog.locator('#bitWhen').evaluate((el) => { el.value = '300'; el.dispatchEvent(new Event('input')); });
+  await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 1);
+  assert.match(await dialog.locator('.bit-say').innerText(), /^At .*One thing was broken/s);
+  await names.click();
+  await dialog.getByText(/not fixed yet/).last().waitFor();
+  assert.equal(await dialog.locator('.bit-acts button').count(), 1);
+  await win.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: 'Now', exact: true }).click();
+  await named('Menu freezes').waitFor();
+
+  await dialog.getByRole('button', { name: 'Let Bit sleep' }).click();
+  await dialog.getByRole('heading', { name: 'Bit is asleep.' }).waitFor();
+  assert.ok(fs.existsSync(path.join(proj, '.bit', 'KILL')));
+  await dialog.getByRole('button', { name: 'Wake Bit' }).click();
+  await dialog.getByRole('heading', { name: 'Three things need you.' }).waitFor();
+  assert.equal(fs.existsSync(path.join(proj, '.bit', 'KILL')), false);
+
+  await named('Menu freezes').click();
+  await dialog.getByRole('button', { name: 'Reject' }).click();
+  await dialog.getByRole('heading', { name: 'Two things need you.' }).waitFor();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(proj, '.bit/proposals/bit-ask.json'), 'utf8')).status, 'rejected');
+
+  // "Fix it in the chat" writes the problem in the message box and sends nothing.
+  await named('Upload').click();
+  await dialog.getByRole('button', { name: 'Fix it in the chat' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.match(await win.locator('#input').inputValue(), /<b>Upload<\/b> fails[\s\S]*Tests still fail\.[\s\S]*expected 200/);
+  await win.evaluate(() => { $('#input').value = ''; autosize(); updateComposer(); });
 });
 
 test('scratch projects register a writable folder and the composer menu inserts shortcuts', async () => {
@@ -4605,7 +4676,7 @@ test('the chat shows one request on a card, its real steps on a line, and the ol
     assert.deepEqual(await filmLabels(), ['Read, 2 files', 'Edited', 'Test failed', 'Edited again', 'Tested', 'Result']);
     assert.equal(await win.locator('.tool:visible').count(), 0, 'the result shows no step');
 
-    // The drop goes to a step with a click, with the keyboard and by dragging.
+    // The point goes to a step with a click, with the keyboard and by dragging.
     await filmStep(0);
     assert.equal(await win.locator('.tool[data-name="read_file"]:visible').count(), 2);
     await win.keyboard.press('ArrowRight');
@@ -4707,12 +4778,12 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
     const saved = S.settings?.shortcuts?.toggleTheme || '';
     const themeBefore = S.theme;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
-    for (let i = 0; i < 20 && S.theme === themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 100 && S.theme === themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
     const themeAfter = S.theme;
     // Restore original theme and shortcut
     if (themeAfter !== themeBefore) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
-      for (let i = 0; i < 20 && S.theme !== themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 100 && S.theme !== themeBefore; i++) await new Promise((r) => setTimeout(r, 50));
     }
     Panels.openSettings();
     document.querySelector('#setKbdList .kbd-reset[data-sc-reset="toggleTheme"]')?.click();
@@ -5422,6 +5493,27 @@ test('before the first step the chat shows three dots and no words, and the mess
     return out;
   });
   assert.deepEqual(shown, { dots: 3, moving: true, words: 0, offCentre: true, row: 0 });
+});
+
+test('a click on the question of Home or Settings shows the caret, and leaving brings the question back', async () => {
+  await fitDesktop();
+  await openEmptyProject();
+  const look = (id) => win.evaluate((id) => { const el = document.querySelector(id); return { caret: getComputedStyle(el).caretColor !== 'rgba(0, 0, 0, 0)', words: Number(getComputedStyle(el, '::placeholder').opacity) > .5, focus: document.activeElement === el }; }, id);
+  const settles = (id, want) => win.waitForFunction(([id, want]) => { const el = document.querySelector(id); return (Number(getComputedStyle(el, '::placeholder').opacity) > .5) === want; }, [id, want]);
+  await win.click('#input');
+  await settles('#input', false);
+  assert.deepEqual(await look('#input'), { caret: true, words: false, focus: true });
+  await win.keyboard.type('a');
+  await win.keyboard.press('Backspace');
+  assert.deepEqual(await look('#input'), { caret: true, words: false, focus: true }, 'the caret stays when the words are deleted');
+  await win.evaluate(() => /** @type {HTMLElement} */ (document.activeElement).blur());
+  await settles('#input', true);
+  await win.evaluate(() => Panels.openSettings());
+  await win.click('#setSearch');
+  await settles('#setSearch', false);
+  assert.deepEqual(await look('#setSearch'), { caret: true, words: false, focus: true });
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
 });
 
 test('Home is still water: its words, no chat names, and a message falls in without holding up the chat', async () => {

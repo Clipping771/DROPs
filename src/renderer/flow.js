@@ -20,7 +20,6 @@ window.Flow = (() => {
   const bn = () => S.settings?.uiLanguage === 'bn';
   const word = (key) => WORDS[key][bn() ? 1 : 0];
   const calm = () => reducedChatMotion.matches;
-  const DROP = '<svg class="flow-drop" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 2C9 6.6 3 12.6 3 18.4a9 9 0 0 0 18 0C21 12.6 15 6.6 12 2Z"/></svg>';
   let deck, card, wrap, peek, film, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null;
 
   // ---------- which elements belong to which request ----------
@@ -292,10 +291,10 @@ window.Flow = (() => {
     let at = items.findIndex((x) => x.i === (shown < 0 ? null : shown));
     if (at < 0) at = items.length - 1;
     const head = items.length - 1, live = busy && at === head;
-    if (!film.querySelector('.fill')) film.innerHTML = `<span class="fill"></span>${DROP}${waterOrbSVG(34)}`;
-    const drop = film.querySelector('.flow-drop'), tabs = [...film.querySelectorAll('button')];
+    if (!film.querySelector('.fill')) film.innerHTML = `<span class="fill"></span><span class="flow-here"></span>`;
+    const here = film.querySelector('.flow-here'), tabs = [...film.querySelectorAll('button')];
     while (tabs.length > items.length) tabs.pop().remove();
-    while (tabs.length < items.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); drop.before(b); tabs.push(b); }
+    while (tabs.length < items.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); here.before(b); tabs.push(b); }
     film.style.setProperty('--n', String(items.length)); film.style.setProperty('--at', String(at));
     mark(film, 'live', live);
     // On a narrow line only the names that fit are written; every stop keeps its dot and its tooltip.
