@@ -2570,6 +2570,12 @@ test('Bit shows what broke as drops: asleep, in the past, and handed to the chat
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' }), names = dialog.locator('.bit-names button.on'), named = (text) => names.filter({ hasText: text });
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await named('Menu freezes').waitFor();
+  // The drops float, their names stand still: a name that moves cannot be clicked on a slow computer.
+  const places = () => names.evaluateAll((all) => all.map((el) => el.style.transform));
+  await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 3);
+  const first = await places();
+  await win.waitForTimeout(700);
+  assert.deepEqual(await places(), first);
   // A fix from before this start of DROPs cannot go in, so it is not offered as ready. Text of a log is never HTML.
   assert.match(await named('Login breaks').textContent(), /Needs a new test/);
   assert.equal(await dialog.locator('.bit-names b').count(), 0);

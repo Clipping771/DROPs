@@ -106,7 +106,8 @@ void main() { vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y); float R = 
       if (d.held) return { x: main.x + Math.cos(a) * main.r * 1.22, y: main.y + Math.sin(a) * main.r * .7, r: R * .26 };
       if (picked === d) return small ? { x: m.x + m.r * 2.1, y: m.y - m.r * .2, r: R * .34 } : { x: m.x + m.r * 1.72, y: m.y - m.r * .62, r: R * .42 };
       const r = m.r * (aside ? 1.62 : small ? 2.5 : 2.45);
-      return { x: m.x + Math.cos(a) * r * (small && !aside ? 1.02 : 1.12) + Math.sin(t / 1900 + a * 3) * 7 * sway, y: m.y - m.r * .15 + Math.sin(a) * r * .95 + Math.cos(t / 1500 + a * 5) * 8 * sway, r: R * (aside ? .14 : .26) };
+      const nx = m.x + Math.cos(a) * r * (small && !aside ? 1.02 : 1.12), ny = m.y - m.r * .15 + Math.sin(a) * r * .95;
+      return { nx, ny, x: nx + Math.sin(t / 1900 + a * 3) * 7 * sway, y: ny + Math.cos(t / 1500 + a * 5) * 8 * sway, r: R * (aside ? .14 : .26) };
     }
     function pull(o, x, y, s, f, dt) {
       if (calm()) { o.x = x; o.y = y; o.vx = o.vy = 0; return; }
@@ -139,9 +140,10 @@ void main() { vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y); float R = 
       if (grab) pull(d, hand.x, hand.y, .11, .6, dt); else pull(d, s.x, s.y, .0085, .9, dt);
       d.r = ease(d.r, s.r * (1 + .05 * beat) * (over === d ? 1.09 : 1), .1, dt);
       d.heat = ease(d.heat, over === d || picked === d || d.held ? 1 : d.tone === 2 ? .35 + .35 * beat : 0, .12, dt);
-      const left = Math.cos(PLACES[d.slot]) < 0, clear = Math.hypot(d.x - main.x, d.y - main.y) > main.r * 1.7, shown = !aside && !d.held && clear;
+      // Only the drop floats. Its name stands still, so it can be read and clicked, and shows once the drop has come to it.
+      const left = Math.cos(PLACES[d.slot]) < 0, shown = !aside && !d.held && !grab && Math.hypot(d.x - s.nx, d.y - s.ny) < 40;
       d.el.className = `${shown ? 'on' : ''}${left ? ' l' : ''}${d.tone === 3 ? ' bad' : ''}`; d.el.tabIndex = shown ? 0 : -1;
-      d.el.style.transform = small ? `translate(${d.x.toFixed(1)}px, ${(d.y + d.r + 10).toFixed(1)}px) translateX(-50%)` : `translate(${(d.x + (left ? -1 : 1) * (d.r + 18)).toFixed(1)}px, ${d.y.toFixed(1)}px) translate(${left ? '-100%' : '0'}, -50%)`;
+      if (shown) d.el.style.transform = small ? `translate(${s.nx.toFixed(1)}px, ${(s.ny + R * .26 + 16).toFixed(1)}px) translateX(-50%)` : `translate(${(s.nx + (left ? -1 : 1) * (R * .26 + 22)).toFixed(1)}px, ${s.ny.toFixed(1)}px) translate(${left ? '-100%' : '0'}, -50%)`;
     }
     function run(t) {
       frame = 0;
