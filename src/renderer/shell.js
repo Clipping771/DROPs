@@ -79,7 +79,7 @@ window.Shell = (() => {
   const frameSrc = (f) => (f.data.startsWith('data:') ? f.data : `data:image/jpeg;base64,${f.data}`);
 
   // ---------- live panel ----------
-  let liveUser = store.get('drops.live'); // '0' hidden by the user, '1' wanted, null: shown when there is something
+  const liveUser = () => store.get('drops.live'); // '0' hidden by the user, '1' wanted, null: shown when there is something
   const folds = { plan: true, files: false, checks: false, cost: false };
   let liveSig = '';
   const liveFacts = (v) => ({
@@ -89,8 +89,7 @@ window.Shell = (() => {
   const hasLive = (v) => { const f = liveFacts(v); return !!(f.todos.length || f.files.length || f.checks.length || f.frame); };
   const liveOpen = () => body.classList.contains('live-open');
   function setLive(on) {
-    liveUser = on ? '1' : '0';
-    if (window.innerWidth >= LIVE_FROM) store.set('drops.live', liveUser);
+    if (window.innerWidth >= LIVE_FROM) store.set('drops.live', on ? '1' : '0');
     overLive = on;
     if (on && !body.classList.contains('stage-hidden')) window.setStageHidden?.(true, true);
     sync();
@@ -526,7 +525,7 @@ window.Shell = (() => {
     const home = body.classList.contains('is-home'), v = currentView(), wideShown = !body.classList.contains('stage-hidden');
     const wide = window.innerWidth >= LIVE_FROM;
     const plain = !home && !page && !S.split && (S.lens || 'default') === 'default';
-    const on = plain && !wideShown && !body.classList.contains('details-open') && !!v && (wide ? (liveUser === '1' || (liveUser !== '0' && hasLive(v))) : overLive);
+    const on = plain && !wideShown && !body.classList.contains('details-open') && !!v && (wide ? (liveUser() === '1' || (liveUser() !== '0' && hasLive(v))) : overLive);
     body.classList.toggle('live-open', on);
     if (wideShown && !page) overLive = false;
     // Beside the wide panel the chat list is a narrow row of pictures; Files and Git keep their width.
@@ -580,7 +579,7 @@ window.Shell = (() => {
       };
       box.addEventListener('click', (e) => {
         const b = /** @type {Element} */ (e.target).closest('button');
-        if (b && !b.matches('.tb-fold, #chatOptionsBtn, #chatOptionsBack')) setTimeout(shut, 0);
+        if (b && !b.matches('.tb-fold, #chatOptionsBtn, #chatOptionsBack')) shut(); // the button itself has run by now
       });
       box.addEventListener('keydown', (e) => {
         if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;

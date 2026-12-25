@@ -65,7 +65,7 @@ body.is-home .tb-nav, body.is-home #tuneBtn, body.page-open #tuneBtn { display: 
 .tb-nav .tb-count { position: absolute; top: -5px; right: -3px; }
 .tb-count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--sh-mark); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
 .titlebar .tb-group { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--sh-edge); border-radius: 14px; background: var(--sh-hov); -webkit-app-region: no-drag; }
-.titlebar .tb-group .ui-icon-btn { position: relative; display: inline-grid; place-items: center; width: 36px; min-width: 36px; height: 34px; flex: none; margin: 0 !important; padding: 0; border: 0; border-radius: 11px; background: transparent !important; color: var(--text); }
+.titlebar .tb-group .ui-icon-btn { position: relative; display: inline-grid; place-items: center; width: 36px !important; min-width: 36px !important; height: 34px !important; flex: none; margin: 0 !important; padding: 0; border: 0; border-radius: 11px; background: transparent !important; color: var(--text); }
 .titlebar .tb-group .ui-icon-btn:is(:hover, [aria-expanded="true"]) { background: var(--sh-hov) !important; }
 .titlebar .tb-group svg, #tuneBtn svg { width: 19px; height: 19px; }
 .tb-group .tb-count { position: absolute; top: -4px; right: -2px; }
