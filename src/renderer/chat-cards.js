@@ -35,6 +35,7 @@ function renderToc(v) {
     it.querySelector('.toc-t').textContent = c.title;
     it.onclick = () => {
       if (chatScrollView === v) setChatFollow(v, false);
+      window.Flow.show(c.element());
       c.element()?.scrollIntoView({ behavior: c.virtual || reducedChatMotion.matches ? 'instant' : 'smooth', block: 'start' });
       list.hidden = true;
     };

@@ -599,7 +599,7 @@ function paintResponse(v, el, text, final = false) {
       renderSanitized: (target, mdText) => renderMd(target, mdText, false, v.data.projectDir),
       renderIncremental: (target, _safeText, streamState) => renderDraftMarkdown(target, streamState),
       isReducedMotion: () => reducedChatMotion.matches || v.el.hidden || document.hidden,
-      onProgress: () => autoScroll(v),
+      onProgress: () => { if (v.el.matches('.flow-stage, .flow-think')) window.Flow.refresh(); autoScroll(v); },
       onComplete: (fullText) => {
         renderMd(tw.bodyEl || el, fullText, true, v.data.projectDir, true);
         el.classList.remove('is-streaming');
@@ -670,7 +670,7 @@ function syncChatScroll(v) {
 function autoScroll(v, force = false) {
   if (v !== chatScrollView || S.current !== v.id) return;
   const wrap = $('#threadWrap');
-  if (force) setChatFollow(v, true);
+  if (force) { window.Flow.latest(v); setChatFollow(v, true); }
   if (!v.scroll.following) return;
   const bottom = chatBottom(wrap);
   const immediateRemaining = bottom - wrap.scrollTop;
@@ -780,6 +780,7 @@ function setWorking(v, on, label = 'Working') {
     tickWorking(v);
     if (!v.workTimer) v.workTimer = setInterval(() => tickWorking(v), 1000);
     v.el.appendChild(v.working);
+    window.Flow.refresh();
     autoScroll(v);
   } else {
     v.activeMcpCall = null;
@@ -791,6 +792,7 @@ function setWorking(v, on, label = 'Working') {
   }
   v.latestOrb?.setState?.(on ? 'working' : 'idle');
   if (S.current === v.id) {
+    window.Flow.refresh();
     renderMissionBar(v);
     Panels.renderStatus?.();
     updateFloatIsland();
@@ -808,6 +810,7 @@ function tickWorking(v) {
   const steps = v.turnSteps || 0;
   v.working.querySelector('.wl-meta').textContent = call
     ? `${fmtElapsed(now - call.started)} call · ${turnElapsed} total` : turnElapsed + (steps ? ` · ${steps} step${steps > 1 ? 's' : ''}` : '');
+  if (S.current === v.id) window.Flow.drawWork();
   if (out) v.working.title = `${v.workLabel || 'Working'}… · ${fmtTok(out)} tokens`;
   if (S.current === v.id && !$('#floatIsland')?.hidden) updateFloatIsland();
 }
@@ -920,7 +923,7 @@ function updateFloatIsland() {
   const v = currentView();
   const w = $('#threadWrap');
   if (!v || !w || S.lens === 'mission' || !$('#hero')?.hidden) { box.hidden = true; return; }
-  box.hidden = v.scroll.following || chatBottom(w) - w.scrollTop <= 2;
+  box.hidden = !window.Flow.away(v) && (v.scroll.following || chatBottom(w) - w.scrollTop <= 2);
   if (box.hidden) return;
   // Preserve the jump button and its focus when the task finishes.
   if (!box.firstElementChild) {
@@ -1019,6 +1022,7 @@ function turnEvidenceChips(v, { changes = 0 } = {}) {
       const group = card.el.closest('.step-group');
       group?._g?.open(true);
       card.collapse(false);
+      window.Flow.show(card.el);
       if (chatScrollView === v) setChatFollow(v, false);
       card.el.scrollIntoView({ block: 'nearest' });
     };
@@ -1157,6 +1161,7 @@ function resultCard(v, r, box = null, live = false) {
 function focusToolCard(v, card) {
   card.el.closest('.step-group')?._g?.open(true);
   card.collapse(false);
+  window.Flow.show(card.el);
   setChatFollow(v, false);
   card.el.scrollIntoView({ block: 'nearest' });
 }
@@ -1307,6 +1312,7 @@ function renderHistory(v) {
     observedHistoryPages.delete(page);
   }
   v.historyPages = [];
+  v.flow = null;
   v.el.innerHTML = '';
   v.latestOrb = null;
   v.inlineReplies?.clear();
@@ -1592,6 +1598,7 @@ function findInConversation(v) {
     if (!element) return;
     const long = element.closest('.msg-user.is-long:not(.is-open)');
     if (long) $('.msg-more', long).click();
+    window.Flow.show(element);
     setChatFollow(v, false);
     markChatMatch(element, needle);
     element.scrollIntoView({ block: 'center' });
@@ -1881,6 +1888,7 @@ function showCurrent() {
   else Panels.renderProblemEvidence();
   if (S.lens === 'mission') Panels.renderMissionDeck?.();
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
+  window.Flow.draw();
   syncChatScroll(v);
 }
 

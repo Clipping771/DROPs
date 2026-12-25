@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="shell.css" />
+  <link rel="stylesheet" href="flow.css" />
 </head>
 <body class="is-home">
   <div id="app">
@@ -148,9 +149,16 @@
         <div class="trust-bar" id="trustBar" role="status" hidden></div>
         <div class="mission-bar" id="missionBar" hidden></div>
         <section class="mission-deck" id="missionDeck" hidden></section>
+        <div class="flow-deck" id="flowDeck">
+        <div class="flow-peeks" id="flowPeek"></div>
+        <div class="flow-card" id="flowCard">
         <div class="thread-wrap" id="threadWrap" tabindex="0" role="region" aria-label="Chat messages">
           <div id="threads"></div>
           <section class="hero" id="hero"></section>
+        </div>
+        <div class="flow-film" id="flowFilm" role="tablist" hidden></div>
+        </div>
+        <nav class="flow-rail" id="flowRail" hidden></nav>
         </div>
         <div class="sr-only" id="chatAnnouncement" role="status" aria-live="polite" aria-atomic="true"></div>
         <div class="sr-only" id="verificationAnnouncement" role="status" aria-atomic="true"></div>
@@ -168,6 +176,11 @@
             <div class="quiet-status-strip" id="quietStatusStrip" role="status" aria-live="polite" hidden></div>
           </div>
           <div class="composer" id="composer">
+            <div class="flow-work" id="flowWork"><div>
+              <button type="button" class="flow-nowrow" aria-expanded="false"><span class="tci-row in_progress"><span class="tci-t"></span></span><span class="flow-count"></span></button>
+              <div class="flow-list"><div></div></div>
+              <div class="flow-rule"></div>
+            </div></div>
             <div class="attachments" id="attachments" hidden></div>
             <div class="ctx-mentions" id="ctxMentions" aria-label="Context added to this message" hidden></div>
             <div class="composer-input-wrap">
@@ -305,6 +318,7 @@
   <script defer src="theme-utils.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="shell.js"></script>
+  <script defer src="flow.js"></script>
   <script defer src="boot.js"></script>
 </body>
 </html>

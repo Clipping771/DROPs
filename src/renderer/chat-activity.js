@@ -110,6 +110,7 @@ function stepsGroup(parent) {
       el.classList.toggle('waiting', waiting);
       if (waiting && !el.classList.contains('open')) { g.autoOpened = true; g.open(true); }
       else if (!waiting && g.autoOpened && !g.userToggled) { g.autoOpened = false; g.open(false); }
+      window.Flow.refresh();
     },
   };
   head.onclick = () => { g.userToggled = true; g.autoOpened = false; g.open(!el.classList.contains('open')); };
@@ -1392,5 +1393,7 @@ function renderTaskCard(v) {
     }
     v.taskCard.appendChild(list);
   }
-  if (v.busy) place(v, v.taskCard);
+  // Flow keeps the list of running work in the message box; everywhere else it is a card in the chat.
+  if (v.busy ? !window.Flow.holds(v.taskCard) : !v.el.contains(v.taskCard)) place(v, v.taskCard);
+  if (S.current === v.id) window.Flow.refresh();
 }

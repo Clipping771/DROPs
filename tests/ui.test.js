@@ -504,10 +504,11 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.equal(await win.getAttribute('html', 'data-chat-activity'), 'inspector');
     assert.equal(await activityNote.count(), 1);
     await activityNote.waitFor({ state: 'hidden' });
-    const stepsLine = win.locator('#threads .steps-head').filter({ hasText: '1 step' });
-    await stepsLine.click();
+    assert.deepEqual(await filmLabels(), ['Read', 'Result']);
+    await filmStep(0);
     await activityNote.waitFor({ state: 'visible' });
-    await stepsLine.click();
+    await filmResult();
+    await activityNote.waitFor({ state: 'hidden' });
     await activityNote.locator('xpath=ancestor::div[contains(@class,"step-group")]//div[contains(concat(" ",normalize-space(@class)," ")," tool ")]').waitFor({ state: 'hidden' });
     await win.locator('#threads .turn-footer').getByRole('button', { name: 'Activity', exact: true }).click();
     await win.locator('#activityBody').getByText(/hello\.txt/).waitFor();
@@ -539,7 +540,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     await formatted.getByRole('heading', { name: 'Details' }).waitFor();
     assert.equal(await activityNote.count(), 1);
     await activityNote.waitFor({ state: 'hidden' }); // folded, as before it was reopened
-    await stepsLine.waitFor({ state: 'visible' });
+    assert.deepEqual(await filmLabels(), ['Read', 'Result']);
     assert.equal(await win.textContent('#sessionTitle'), 'What is in hello.txt?');
     assert.match(await win.textContent('#sessionList .row.session.on .tt'), /What is in hello\.txt\?/);
     const title = await win.evaluate(async () => (await window.drops.loadSession(S.current)).title);
@@ -564,6 +565,13 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     srv.close();
   }
 });
+
+/** The chat shows one request on a card, its steps on a line: these go to a step, to the result, and open the checklist in the message box. */
+const filmStep = (nth) => win.locator('#flowFilm button').nth(nth).click();
+const filmResult = () => win.locator('#flowFilm button').last().click();
+const filmLabels = () => win.locator('#flowFilm button').allInnerTexts();
+const reveal = (locator) => locator.first().evaluate((el) => window.Flow.show(el)); // brings the request it belongs to in front
+const openPlan = () => win.locator('#flowWork .flow-nowrow').evaluate((b) => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); });
 
 test('a web tool and its final answer can share a model response without hiding the answer', async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'chat-server-tools-'));
@@ -598,6 +606,7 @@ test('a web tool and its final answer can share a model response without hiding 
   const narration = win.locator('.thread:not([hidden]) .step-note').getByText(notes, { exact: true });
   await final.waitFor();
   assert.equal(await narration.count(), 1);
+  await filmStep(0); // the remark stands with its step
   await narration.waitFor({ state: 'visible' });
   await win.evaluate(() => renderHistory(currentView()));
   await final.waitFor();
@@ -662,8 +671,13 @@ test('the result card shows each state live and after reopening, with one place 
     const folded = [...v.el.querySelectorAll('.result-card')].at(-1);
     folded.querySelector('.rc-reqs-toggle').click();
     out.opened = folded.querySelector('.rc-reqs').innerText.replace(/\s*\n\s*/g, ' | ');
-    out.savedNotes = v.el.innerText.split('never opened in a browser').length - 1;
-    out.wide = [...v.el.querySelectorAll('.result-card')].some((c) => c.scrollWidth > c.clientWidth);
+    // One request is on the card at a time: go through all of them.
+    out.savedNotes = 0; out.wide = false;
+    for (let i = 0; i < turns.length; i++) {
+      window.Flow.openTurn(v, i);
+      out.savedNotes += v.el.innerText.split('never opened in a browser').length - 1;
+      out.wide ||= [...v.el.querySelectorAll('.result-card')].some((c) => c.scrollWidth > c.clientWidth);
+    }
     return out;
   }, project);
   assert.equal(shown.live.length, 1);
@@ -758,10 +772,13 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   }, project);
   const thread = win.locator('.thread:not([hidden])');
   await thread.locator('.working .wl-label').getByText('Read f4.js…').waitFor();
-  assert.equal(await thread.locator('.tool:visible').count(), 0, 'no card per file in the chat');
+  assert.deepEqual(await thread.locator('.tool:visible').evaluateAll((els) => els.map((el) => el.dataset.name)), ['task'], 'the sub-agent, and no card per file in the chat');
   assert.equal(await thread.locator(':scope > .tool').count(), 0);
-  const list = thread.locator('.task-card-inline');
-  assert.match(await list.innerText(), /^Execution plan\s+0\/2\s+First part\s+Second part$/);
+  const list = win.locator('.task-card-inline');
+  await openPlan();
+  assert.match(await win.locator('#flowWork .flow-nowrow').innerText(), /^First part\s+1 of 2/);
+  await list.waitFor({ state: 'visible' });
+  assert.match(await list.innerText(), /^First part\s+Second part$/);
   assert.equal(await thread.locator('.pa-goal-preview:visible, .pa-progress:visible').count(), 0, 'the plan is not shown twice');
   // A finished step that no command proved says so.
   const statuses = (first) => win.evaluate((task) => { const v = currentView(); Object.assign(v.data.todos[0], task); renderTaskCard(v); }, first);
@@ -781,15 +798,14 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
     subEvent('block-start', { index: 0, blockType: 'text' }); subEvent('text-delta', { index: 0, text: 'It works.' }); subEvent('block-stop', { index: 0 });
     subEvent('status', { busy: false }); subEvent('done', {});
   });
-  const line = thread.locator('.steps-head:visible');
-  await line.filter({ hasText: '7 steps' }).waitFor(); // the sub-agent and its six calls
-  assert.equal(await line.count(), 1);
+  await win.locator('#flowFilm button', { hasText: 'Result' }).waitFor();
+  assert.deepEqual(await filmLabels(), ['Helper', 'Result']); // the sub-agent with its six calls is one step
   assert.equal(await thread.locator('.tool:visible').count(), 0);
-  await line.click();
+  await filmStep(0);
   const sub = thread.locator('.steps-body > .tool');
   assert.equal(await sub.locator('> .tool-head .tool-sum').innerText(), 'First part', 'without the id of the plan step');
-  await sub.locator('> .tool-head').click();
   assert.equal(await sub.locator('> .tool-body > .tool:visible').count(), 6);
+  await filmResult();
   await win.evaluate(() => {
     const [first, second] = currentView().data.todos;
     subEvent('todos', { todos: [first], removedPlanItems: [second] });
@@ -865,6 +881,7 @@ test('steps and remarks fold into one line when a turn ends, the same after a re
       const id = `fold-${v.data.messages.length}`;
       v.data.turns.push({ msgIndex: v.data.messages.length, files: {} });
       v.data.messages.push({ role: 'user', content: prompt });
+      appendUser(v, prompt, null); // as in the app: the message opens the request
       showCurrent();
       v.busy = true;
       event('turn-start', { turnIndex: v.data.turns.length - 1 });
@@ -887,15 +904,15 @@ test('steps and remarks fold into one line when a turn ends, the same after a re
   const thread = win.locator('.thread:not([hidden])');
   const remark = (text) => thread.locator('.step-note').getByText(text, { exact: true });
   await win.evaluate(() => window.foldTurn('Fix it', 'I will look first.', 'The bug is fixed.', false));
+  await filmStep(0);
   await remark('I will look first.').waitFor({ state: 'visible' });
-  assert.equal(await thread.locator('.steps-head:visible').count(), 0, 'while it runs there is no line yet');
-  await win.evaluate(() => window.foldEnd());
+  await win.evaluate(() => { window.foldEnd(); window.Flow.latest(currentView()); });
   await remark('I will look first.').waitFor({ state: 'hidden' });
-  assert.equal((await thread.locator('.steps-head:visible').innerText()).trim(), '1 step');
+  assert.deepEqual(await filmLabels(), ['Read', 'Result']);
 
   await win.evaluate(() => { window.foldTurn('And this', 'Reading the other file.', '', true); window.foldEnd(); });
   const check = async () => {
-    assert.deepEqual((await thread.locator('.steps-head:visible').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim()), ['1 step', '1 step 1 failed'], 'a failure is never hidden');
+    assert.deepEqual(await filmLabels(), ['Read failed', 'Result'], 'a failure is never hidden');
     assert.equal(await remark('I will look first.').isVisible(), false);
     await remark('Reading the other file.').waitFor({ state: 'visible' }); // without an answer the remark is all the user got
   };
@@ -909,17 +926,18 @@ test('steps and remarks fold into one line when a turn ends, the same after a re
   const news = remark('The date was read in the wrong timezone. Fixing that now.');
   for (const reopened of [false, true]) {
     if (reopened) await win.evaluate(() => renderHistory(currentView()));
-    await thread.locator('.step-group.has-talk').waitFor();
-    await news.waitFor({ state: 'visible' });
+    await thread.locator('.step-group.has-talk').waitFor({ state: 'attached' });
     assert.equal(await thread.locator('.has-talk .tool:visible').count(), 0);
+    await filmStep(0); // it stands with the step it is about
+    await news.waitFor({ state: 'visible' });
     assert.equal(await remark('I will look first.').isVisible(), false);
   }
   assert.deepEqual(await win.evaluate(() => ['Let me check the config.', 'Now I\u2019ll update the tests.', 'Reading app.js', 'Tests pass.', 'I will not touch the logo. It is fine as it is.', 'Ekta bhul pelam, ekhon thik korchi.'].map(isRoutineRemark)),
     [true, true, true, false, false, false]);
-  const line = thread.locator('.steps-head:visible').first();
-  await line.click();
+  await win.locator('#flowRail button').first().click(); // the first request again
+  await filmStep(0);
   await remark('I will look first.').waitFor({ state: 'visible' });
-  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  assert.equal(await win.locator('#flowFilm button').first().getAttribute('aria-selected'), 'true');
 });
 
 test('the palette opens Dream Mode, which shows the brief state and runs a cycle on demand', async () => {
@@ -1000,7 +1018,8 @@ test('unresolved verification survives reopening a session and clears after a pa
     const failureDetail = await problem.locator('.prob-msg').textContent();
     assert.match(failureDetail, /npm (?:run )?test/);
     const failedCard = win.locator('.thread:not([hidden]) .tool[data-name="verify_build"]').last();
-    await failedCard.locator('xpath=ancestor::div[contains(@class,"step-group")]').evaluate((group) => group._g.open(true));
+    await failedCard.evaluate((card) => window.Flow.show(card));
+    await failedCard.waitFor({ state: 'visible' });
     const toggle = failedCard.locator('button.tool-verb');
     const expanded = await toggle.getAttribute('aria-expanded');
     await toggle.focus();
@@ -1011,7 +1030,7 @@ test('unresolved verification survives reopening a session and clears after a pa
     const failed = activity.getByText(/^Failed · \d+(\.\d+)?(?:ms|s)$/);
     await failed.waitFor({ state: 'attached' });
     await win.evaluate(() => applyAppearance({ ...S.settings, chatActivity: 'inspector' }));
-    await failedCard.locator('xpath=ancestor::div[contains(@class,"step-group")]').evaluate((group) => group._g.open(false));
+    await filmResult();
     await failedCard.waitFor({ state: 'hidden' });
     await activity.locator('button.activity-step-label').first().evaluate((button) => button.click());
     await failedCard.waitFor({ state: 'visible' });
@@ -1101,10 +1120,13 @@ test('session changes show file paths, additions and removals, and the selected 
     assert.equal(await outcome.count(), 1);
     assert.equal(await outcome.locator('.rc-line.is-ok').count(), 1);
     await proofBadge.click();
+    assert.match(await win.locator('.tool.flow-solo:visible .flow-big').innerText(), /^1\s+passed\s+0 failed$/);
+    await win.locator('.tool.flow-solo:visible .flow-raw').click();
     await win.getByText('PASS test (1/1 passed)', { exact: true }).waitFor({ state: 'visible' });
     await win.evaluate(() => window.setStageHidden(false)); // a turn does not open the wide panel by itself
     await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
     assert.equal(await win.isVisible('#changesBody'), false);
+    await filmResult();
     await fileBadge.click();
     const changes = win.locator('#changesBody');
     await changes.waitFor({ state: 'visible' });
@@ -1212,9 +1234,11 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
           window.setStageHidden(hidden, false);
           const composer = document.querySelector('#composer').getBoundingClientRect();
           const footer = document.querySelector('#homePickers').getBoundingClientRect();
+          const input = document.querySelector('#input').getBoundingClientRect(), mic = document.querySelector('#micBtn').getBoundingClientRect();
           const model = document.querySelector('#homeModelBtn').getBoundingClientRect();
           const mode = document.querySelector('#homeModeBtn').getBoundingClientRect();
-          return { inset: model.left - composer.left, gap: footer.top - composer.bottom, ordered: mode.left > model.left };
+          return { afterInput: model.left - input.right, beforeMic: mic.left - footer.right, offRow: Math.abs(footer.top + footer.height / 2 - mic.top - mic.height / 2),
+            inside: footer.left >= composer.left && footer.bottom <= composer.bottom, ordered: mode.left > model.left };
         });
       } finally {
         window.setStageHidden(wasHidden, false);
@@ -1222,11 +1246,13 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     });
     for (const layout of composerAlignment) {
       assert.ok(layout.ordered);
-      assert.ok(layout.inset >= 0 && layout.inset <= 12, JSON.stringify(layout));
-      assert.ok(layout.gap >= 0 && layout.gap <= 8, JSON.stringify(layout));
+      // The model and the mode stand inside the message box, between the text and the microphone, on one row.
+      assert.ok(layout.inside, JSON.stringify(layout));
+      assert.ok(layout.afterInput >= 0 && layout.afterInput <= 12, JSON.stringify(layout));
+      assert.ok(layout.beforeMic >= 0 && layout.beforeMic <= 12, JSON.stringify(layout));
+      assert.ok(layout.offRow < 1.5, JSON.stringify(layout));
     }
-    assert.ok(Math.abs(composerAlignment[0].inset - composerAlignment[1].inset) < 1);
-    const signatureDrop = win.locator('.thread:not([hidden]) .working .water-drop');
+    const signatureDrop = win.locator('#flowWork .water-drop');
     await signatureDrop.waitFor();
     await win.locator('.thread:not([hidden]) .agent-turn-orb .droplet-orb').first().waitFor({ state: 'hidden' });
     assert.deepEqual(await signatureDrop.evaluate((el) => {
@@ -1368,7 +1394,9 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
     await win.fill('#input', 'file ta ki bole?');
     await win.keyboard.press('Enter');
-    const taskCard = win.locator('.thread:not([hidden]) .task-card-inline');
+    const taskCard = win.locator('.flow-list .task-card-inline, .thread:not([hidden]) .task-card-inline');
+    await taskCard.waitFor({ state: 'attached', timeout: 15000 });
+    await openPlan();
     await taskCard.waitFor({ state: 'visible', timeout: 15000 });
     assert.match(await taskCard.textContent(), /Read the file.*Explain it/s);
     assert.equal(await taskCard.getAttribute('aria-label'), 'Tasks: 1 of 2 done');
@@ -2040,7 +2068,9 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.fill('#input', hoverBug);
     await win.keyboard.press('Enter');
     const followUpTitle = 'Fix hover and cursor contrast';
-    const followUp = win.locator('.thread:not([hidden]) .tci-row').filter({ hasText: followUpTitle });
+    const followUp = win.locator('.task-card-inline .tci-row').filter({ hasText: followUpTitle });
+    await followUp.waitFor({ state: 'attached' });
+    await openPlan();
     await followUp.waitFor();
     assert.match(await followUp.evaluate((row) => getComputedStyle(row).animationName), /task-follow-up-enter/);
     assert.equal(await win.locator('.tci-t').getByText(hoverBug, { exact: true }).count(), 0);
@@ -2053,17 +2083,20 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
     releaseMain();
-    await win.locator('.thread:not([hidden]) .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
+    await win.locator('.task-card-inline .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
     await win.waitForFunction(() => [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => {
       const text = el.textContent.trim();
       return text.length > 0 && text !== 'Long background task finished cleanly.' && 'Long background task finished cleanly.'.startsWith(text);
     }));
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
+    await reveal(win.getByText('I addressed the hover report in the current task.'));
     await win.getByText('I addressed the hover report in the current task.').waitFor();
     await win.waitForFunction((title) => currentView()?.data.todos.some((t) => t.content === title && t.status === 'completed'), followUpTitle);
+    await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor({ state: 'attached' });
+    await reveal(win.locator('#threads').getByText('The queued question was answered after the task.'));
     await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
-    await win.locator('.thread:not([hidden]) .task-card-inline').waitFor({ state: 'detached' });
+    await win.locator('.flow-list .task-card-inline, .thread:not([hidden]) .task-card-inline').waitFor({ state: 'detached' });
     await win.evaluate(async (id) => {
       S.views.get(id).el.remove();
       S.views.delete(id);
@@ -2072,8 +2105,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     const savedQuestion = win.locator('.msg-user:has-text("keno chat e")');
     assert.equal(await savedQuestion.count(), 1);
     assert.equal(await savedQuestion.locator('img').getAttribute('src'), `data:image/png;base64,${screenshot}`);
+    await reveal(win.locator('.msg-user:has-text("keno chat e") + .inline-reply').getByText('The model added blank lines between sentences.'));
     await win.locator('.msg-user:has-text("keno chat e") + .inline-reply').getByText('The model added blank lines between sentences.').waitFor();
+    await reveal(win.getByText('Those blank lines create separate paragraphs.'));
     await win.getByText('Those blank lines create separate paragraphs.').waitFor();
+    await reveal(win.locator(`.msg-user:has-text("${retryQuestion}") + .inline-reply`).first().getByText('Partial output.', { exact: true }));
     await win.locator(`.msg-user:has-text("${retryQuestion}") + .inline-reply`).first().getByText('Partial output.', { exact: true }).waitFor();
     await win.evaluate(async (prompt) => {
       await newSession();
@@ -2171,7 +2207,9 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
     await win.waitForFunction(() => currentView()?.busy);
 
     await say('dark mode chai');
-    await win.locator('.thread:not([hidden]) .tci-t').getByText('Dark mode chai', { exact: true }).waitFor();
+    await win.locator('.flow-list .task-card-inline').waitFor({ state: 'attached' });
+    await openPlan();
+    await win.locator('.flow-list .tci-t').getByText('Dark mode chai', { exact: true }).waitFor();
     await stateOf('dark mode chai').getByText('Next, after the current step').waitFor();
     // The model says this "question" is a request: nothing of its marker shows, and the message joins the plan.
     await say(complaint);
@@ -3918,6 +3956,8 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
     onEvent({ sessionId: v.id, type: 'turn-start', turnIndex: 0, title: 'Test' });
     onEvent({ sessionId: v.id, type: 'tool-start', id: 'p6-ok', name: 'read_file', input: { path: 'a.txt' }, summary: 'a.txt' });
     onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-ok', ok: true, output: 'line 1' });
+    onEvent({ sessionId: v.id, type: 'tool-start', id: 'p6-ok2', name: 'read_file', input: { path: 'other.js' }, summary: 'other.js' });
+    onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-ok2', ok: true, output: 'other' });
     onEvent({ sessionId: v.id, type: 'tool-start', id: 'p6-err', name: 'shell', input: { command: 'exit 1' }, summary: 'exit 1' });
     onEvent({ sessionId: v.id, type: 'tool-end', id: 'p6-err', ok: false, output: 'Process failed with exit 1' });
   }, project);
@@ -3933,7 +3973,7 @@ test('Phase 6 Quiet Chat: tool-card collapse/expand, error visibility, and Ctrl+
 
   // The cards are inside the turn's folded steps: open those first.
   assert.equal(await okCard.isVisible(), false);
-  await okCard.evaluate((el) => el.closest('.step-group')._g.open(true));
+  await okCard.evaluate((el) => window.Flow.show(el));
   await okCard.locator('.tool-verb').click();
   assert.equal(await okCard.evaluate((el) => el.classList.contains('collapsed')), false, 'clicking summary expands tool card');
   await okCard.locator('.tool-verb').click();
@@ -4401,7 +4441,7 @@ test('finished files stand in the chat as a card: pictures side by side, every f
       for (const e of events) onEvent({ sessionId: v.id, ...e });
       v.data.toolMeta.f1 = metas[0]; v.data.toolMeta.f2 = metas[1]; v.data.toolMeta.f3 = { status: 'error' };
     }, { events, metas: [meta, meta2], input });
-    const loaded = () => win.waitForFunction(() => { const i = [...document.querySelectorAll('.thread:not([hidden]) [data-files="f1"] img')]; return i.length === 2 && i.every((x) => !x.hidden && x.naturalWidth); });
+    const loaded = () => win.waitForFunction(() => { const i = [...document.querySelectorAll('.thread:not([hidden]) [data-files="f1"] figure img')]; return i.length === 2 && i.every((x) => !x.hidden && x.naturalWidth); });
     await loaded();
     assert.equal(await card('f1').locator('.is-comparison figcaption').allTextContents().then((x) => x.join()), 'Before,Now');
     if (dir) for (const theme of ['dark', 'light']) { await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme); await win.waitForTimeout(400); await win.screenshot({ path: path.join(dir, `files-${theme}.png`) }); }
@@ -4442,25 +4482,128 @@ test('while a plan runs, a light runs over the words of its current step and the
     ev('turn-start', { turnIndex: 0, title: 'Plan' });
     ev('status', { busy: true });
     ev('todos', { todos: [{ id: 'a', content: 'Read the current page', status: 'completed' }, { id: 'b', content: 'Build the product list', status: 'in_progress' }, { id: 'c', content: 'Check it on a phone', status: 'pending' }] });
-    const row = v.el.querySelector('.tci-row.in_progress');
+    const row = v.taskCard.querySelector('.tci-row.in_progress'); // the checklist is in the message box while DROPs works
     const left = (el) => Math.round(el.getBoundingClientRect().left);
     const moving = row.querySelector('.tm-now').getAnimations({ subtree: true }).length; // three dots, and the slow turn
     const ring = row.querySelector('.tm-now').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
-    const tops = [...v.el.querySelectorAll('.tci-t')].map((el) => el.getBoundingClientRect().top);
-    const shimmering = [...v.el.querySelectorAll('.tci-t')].filter((el) => getComputedStyle(el).animationName === 'step-shimmer').map((el) => el.textContent);
+    const tops = [...v.taskCard.querySelectorAll('.tci-t')].map((el) => el.getBoundingClientRect().top);
+    const shimmering = [...v.taskCard.querySelectorAll('.tci-t')].filter((el) => getComputedStyle(el).animationName === 'step-shimmer').map((el) => el.textContent);
     return { shimmering, clipped: getComputedStyle(row.querySelector('.tci-t')).webkitBackgroundClip, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, drop: !!v.working.querySelector('.water-drop'),
       offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
-      textLefts: new Set([...v.el.querySelectorAll('.tci-t')].map(left)).size, moving };
+      textLefts: new Set([...v.taskCard.querySelectorAll('.tci-t')].map(left)).size, moving };
   });
   if (dir) { await win.waitForTimeout(900); await win.screenshot({ path: path.join(dir, 'plan.png') });
-    const at = await win.evaluate(() => { const b = document.querySelector('.tci-row.in_progress').getBoundingClientRect(); return { x: b.x - 8, y: b.y - 14, width: 260, height: b.height + 28 }; });
-    for (const ms of [500, 900, 1300, 1700]) { await win.evaluate((ms) => document.querySelector('.tci-row.in_progress .tci-t').getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `shimmer-${ms}.png`), clip: at }); } }
+    const at = await win.evaluate(() => { const b = document.querySelector('.task-card-inline .tci-row.in_progress').getBoundingClientRect(); return { x: b.x - 8, y: b.y - 14, width: 260, height: b.height + 28 }; });
+    for (const ms of [500, 900, 1300, 1700]) { await win.evaluate((ms) => document.querySelector('.task-card-inline .tci-row.in_progress .tci-t').getAnimations().forEach((a) => { a.pause(); a.currentTime = ms; }), ms); await win.screenshot({ path: path.join(dir, `shimmer-${ms}.png`), clip: at }); } }
   await win.emulateMedia({ reducedMotion: 'reduce' });
-  const calm = await win.evaluate(() => { const s = getComputedStyle(document.querySelector('.thread:not([hidden]) .tci-row.in_progress .tci-t')); return [s.animationName, s.color === 'rgba(0, 0, 0, 0)', s.backgroundImage]; });
+  const calm = await win.evaluate(() => { const s = getComputedStyle(document.querySelector('.task-card-inline .tci-row.in_progress .tci-t')); return [s.animationName, s.color === 'rgba(0, 0, 0, 0)', s.backgroundImage]; });
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   assert.deepEqual(calm, ['none', false, 'none'], 'without motion the words are plain and readable');
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
   assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
+});
+
+test('the chat shows one request on a card, its real steps on a line, and the older requests behind it', async () => {
+  const project = path.join(tmp, 'proj-flow'); fs.mkdirSync(project, { recursive: true });
+  try {
+    await win.evaluate(async (dir) => {
+      await window.drops.setSettings({ recentProjects: [dir] });
+      await setProject(dir); await newSession();
+      const v = currentView();
+      window.flowEv = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+      window.flowAsk = (text) => {
+        v.data.messages.push({ role: 'user', content: text }); v.data.turns.push({ msgIndex: v.data.messages.length - 1, files: {} });
+        appendUser(v, text, null); showCurrent(); v.busy = true;
+        flowEv('turn-start', { turnIndex: v.data.turns.length - 1 }); flowEv('status', { busy: true });
+      };
+      window.flowTool = (id, name, input, end) => {
+        const summary = input.path || input.command;
+        flowEv('iteration-start'); flowEv('tool-start', { id, name, input, summary, diff: end.diff }); flowEv('tool-end', { id, ok: true, output: 'ok', ...end });
+      };
+      window.flowEnd = (answer, result) => {
+        flowEv('iteration-start'); flowEv('block-start', { index: 0, blockType: 'text' }); flowEv('text-delta', { index: 0, text: answer }); flowEv('block-stop', { index: 0 });
+        v.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: answer }] });
+        flowEv('status', { busy: false }); flowEv('done', { result });
+      };
+      flowAsk('Which file holds the prices?'); flowEnd('It is price.js.');
+      flowAsk('The total is wrong, fix it');
+      flowTool('fr1', 'read_file', { path: 'cart.js' }, { output: 'one' });
+      flowTool('fr2', 'read_file', { path: 'price.js' }, { output: 'two' });
+      flowTool('fe1', 'edit_file', { path: 'cart.js' }, { diff: { path: 'cart.js', added: 1, removed: 1, hunks: [{ header: '@@ -1 +1 @@', lines: [{ t: '-', o: 1, n: null, s: 'sum = a' }, { t: '+', o: null, n: 1, s: 'sum = a + b' }] }] } });
+      flowTool('ft1', 'shell', { command: 'npm test' }, { ok: false, output: '# pass 11\n# fail 2' });
+    }, project);
+    const title = win.locator('.msg-user.flow-head:visible .bubble');
+    const chosen = win.locator('#flowFilm button[aria-selected="true"]');
+    await win.locator('#flowFilm button').nth(2).waitFor();
+    assert.equal(await title.innerText(), 'The total is wrong, fix it');
+    assert.deepEqual(await filmLabels(), ['Read, 2 files', 'Edited', 'Test failed'], 'only what really happened, neighbours of one kind together');
+    // The numbers are those of the run; a failure is said in words and in red.
+    await win.waitForFunction(() => /^11\s+passed\s+2 failed$/.test([...document.querySelectorAll('.flow-big')].find((x) => x.offsetParent)?.innerText || ''));
+    assert.equal(await win.locator('.flow-bars:visible i').count(), 13);
+    assert.equal(await win.locator('.flow-bars:visible i.bad').count(), 2);
+    assert.equal(await win.locator('#flowFilm button.bad').innerText(), 'Test failed');
+
+    await win.evaluate(() => {
+      flowTool('fe2', 'edit_file', { path: 'price.js' }, {}); flowTool('ft2', 'shell', { command: 'npm test' }, { output: '# pass 13\n# fail 0' });
+      flowEnd('The total is right now.', { state: 'verified', files: 2, checks: [{ ok: true, text: 'npm test' }] });
+    });
+    await win.locator('.chat-answer', { hasText: 'The total is right now.' }).waitFor();
+    await win.locator('#flowFilm button', { hasText: 'Result' }).waitFor();
+    assert.deepEqual(await filmLabels(), ['Read, 2 files', 'Edited', 'Test failed', 'Edited again', 'Tested', 'Result']);
+    assert.equal(await win.locator('.tool:visible').count(), 0, 'the result shows no step');
+
+    // The drop goes to a step with a click, with the keyboard and by dragging.
+    await filmStep(0);
+    assert.equal(await win.locator('.tool[data-name="read_file"]:visible').count(), 2);
+    await win.keyboard.press('ArrowRight');
+    if (await chosen.innerText() !== 'Edited') { await chosen.focus(); await win.keyboard.press('ArrowRight'); }
+    assert.equal(await chosen.innerText(), 'Edited');
+    assert.equal(await win.locator('.flow-solo:visible .ln.a').innerText().then((x) => /sum = a \+ b/.test(x)), true);
+    const at = async (nth) => { const b = await win.locator('#flowFilm button').nth(nth).boundingBox(); return [b.x + b.width / 2, b.y + 26]; };
+    await win.mouse.move(...await at(1)); await win.mouse.down(); await win.mouse.move(...await at(4), { steps: 6 }); await win.mouse.up();
+    assert.equal(await chosen.innerText(), 'Tested');
+
+    // The older request is behind the card; a click brings it forward, and the button leads back.
+    const peek = win.locator('.flow-peek');
+    assert.deepEqual(await peek.locator('b').allInnerTexts(), ['Which file holds the prices?']);
+    assert.equal(await win.locator('#flowRail button').count(), 2);
+    await peek.click({ position: { x: 120, y: 12 } });
+    assert.equal(await title.innerText(), 'Which file holds the prices?');
+    await win.locator('.chat-answer', { hasText: 'It is price.js.' }).waitFor();
+    assert.equal(await win.locator('#flowFilm').isVisible(), false, 'a plain question has no line');
+    await win.locator('.float-island').getByText('Jump to latest').click();
+    assert.equal(await title.innerText(), 'The total is wrong, fix it');
+    assert.equal(await chosen.innerText(), 'Result');
+    assert.equal(await win.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollWidth > c.clientWidth; }), false);
+
+    // Home and back: the model and mode go below the box there, and into it here.
+    await win.locator('#brandHomeBtn').click();
+    assert.equal(await win.evaluate(() => document.body.classList.contains('flow') || document.querySelector('#composer').contains(document.querySelector('#homePickers'))), false);
+  } finally {
+    await win.evaluate(() => { for (const x of ['flowEv', 'flowAsk', 'flowTool', 'flowEnd']) delete window[x]; });
+  }
+});
+
+test('a long chat keeps every request within reach, also those from pages that are not loaded yet', async () => {
+  const project = path.join(tmp, 'proj-flow-long'); fs.mkdirSync(project, { recursive: true });
+  const count = await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir); await newSession();
+    const v = currentView();
+    for (let i = 1; i <= 120; i++) { v.data.turns.push({ msgIndex: v.data.messages.length, files: {} }); v.data.messages.push({ role: 'user', content: `Request ${i}` }, { role: 'assistant', content: [{ type: 'text', text: `Answer ${i}` }] }); }
+    renderHistory(v); showCurrent(); window.Flow.draw();
+    return v.historyPages.filter((page) => !page.mounted).length;
+  }, project);
+  assert.ok(count > 0, 'some pages are not loaded');
+  const title = win.locator('.msg-user.flow-head:visible .bubble');
+  assert.equal(await title.innerText(), 'Request 120');
+  for (const n of [119, 60, 1]) {
+    await win.evaluate((i) => window.Flow.openTurn(currentView(), i), n - 1);
+    assert.equal(await title.innerText(), `Request ${n}`);
+    await win.locator('.chat-answer:visible').getByText(`Answer ${n}`, { exact: true }).waitFor();
+    assert.equal(await win.locator('.chat-answer:visible').count(), 1);
+  }
+  assert.equal(await win.locator('.flow-peek').count(), 0, 'nothing is before the first');
 });
 
 test('diff line comment: clicking a line in a change diff opens a note box and sends the fix request to chat', async () => {

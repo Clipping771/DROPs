@@ -553,6 +553,7 @@ async function init() {
   // Empty at the start, so closed: a tab the user picks or a page the agent opens brings it up.
   document.body.classList.add('stage-hidden');
   window.Shell.init();
+  window.Flow.init();
   $('#detailsCloseBtn').onclick = () => {
     document.body.classList.remove('details-open');
     $('#moreMenuBtn').focus();
