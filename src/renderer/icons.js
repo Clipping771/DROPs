@@ -96,6 +96,30 @@ const ICON_PATHS = {
   folderPlus: '<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
 };
+Object.assign(ICON_PATHS, {
+  tune: '<path d="M3.5 8h9M18.5 8h2M3.5 16h2M11.5 16h9"/><circle cx="15.5" cy="8" r="2.8"/><circle cx="8.5" cy="16" r="2.8"/>',
+  sideOut: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
+  sideIn: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
+  apps: [5, 12, 19].map((y) => [5, 12, 19].map((x) => `<circle cx="${x}" cy="${y}" r="1.9" fill="currentColor" stroke="none"/>`).join('')).join(''),
+  apps4: '<rect x="3.75" y="3.75" width="6.75" height="6.75" rx="2"/><rect x="13.5" y="3.75" width="6.75" height="6.75" rx="2"/><rect x="3.75" y="13.5" width="6.75" height="6.75" rx="2"/><path d="M16.875 13.5v6.75M13.5 16.875h6.75"/>',
+  activity: '<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><path d="M7 12.5h2l1.9-4.25 2.7 7.25 1.5-3H17"/>',
+  okCircle: '<circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path d="m7.9 12.3 2.8 2.8 5.4-5.9" stroke="var(--sh-side)" stroke-width="2.2"/>',
+  bell: '<path d="M12 3a6 6 0 0 0-6 6c0 5-2 6.5-2 8h16c0-1.5-2-3-2-8a6 6 0 0 0-6-6Z"/><path d="M10 20.5a2.3 2.3 0 0 0 4 0"/>',
+  compose: '<path d="M20 12.5V18a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 18V6.5A2.5 2.5 0 0 1 6 4h5.5"/><path d="m9 15 .7-3.2L18.3 3.2a1.75 1.75 0 0 1 2.5 2.5l-8.6 8.6Z"/>',
+  chatLines: '<path d="M12 3.5c5 0 9 3.4 9 8s-4 8-9 8c-1.1 0-2.2-.2-3.2-.5L4 20.5l1.3-3.7A7.5 7.5 0 0 1 3 11.5c0-4.6 4-8 9-8Z"/><path d="M8 10h8M8 13.5h5"/>',
+  wrench: '<path d="M14.7 6.3a4.5 4.5 0 0 1 5.6-1.1l-3 3 .5 2 2 .5 3-3a4.5 4.5 0 0 1-6 5.6L9 21a2.1 2.1 0 0 1-3-3l7.7-7.8a4.5 4.5 0 0 1 1-3.9Z" transform="translate(-1.5)"/>',
+  pulse: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M6.5 12.5h2.5l2-5 2.5 9 2-4h2"/>',
+  sunrise: '<path d="M12 3v5M8.5 5.5 12 2.5l3.5 3M4.9 11.4l1.3 1.1M19.1 11.4l-1.3 1.1M2.5 17.5h3M18.5 17.5h3M7.5 17.5a4.5 4.5 0 0 1 9 0M4 21h16"/>',
+  layoutMission: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M12 4v16"/>',
+  plusMinus: '<path d="M12 4v10M7 9h10M6 19.5h12"/>',
+  gallery: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5.5-5 3.5 3 3-2.5 5 4.5"/>',
+  // Settings pages
+  setGeneral: '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+  setAppearance: '<path d="M12 2.5a9.5 9.5 0 0 0 0 19c4.5 0 .4-4.1 2.3-6.1C16 13.7 21.5 17 21.5 12A9.5 9.5 0 0 0 12 2.5Z"/><path d="M7 12h.01M10 7.8h.01M15.5 8.5h.01" stroke-width="2.8"/>',
+  setKeys: '<circle cx="8" cy="15.8" r="5"/><path d="M11.5 12.3 21 3m-3 3 3 3m-6 0 2.5 2.5"/>',
+  setAgent: '<path d="M4 6.5h16v11H4ZM8 20.5h8M8 3.5h8M8 10l2 2-2 2m5 0h3"/>',
+  setAdvanced: '<rect x="2" y="4" width="20" height="16" rx="3.5"/><path d="m6.25 8.75 3.5 3.25-3.5 3.25M13 15.25h4.5"/>',
+});
 ICON_PATHS.reload = ICON_PATHS.refresh;
 ICON_PATHS.git = ICON_PATHS.branch;
 ICON_PATHS.changes = ICON_PATHS.diff;

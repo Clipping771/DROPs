@@ -11,35 +11,25 @@ const Panels = (() => {
     return !!sb && getComputedStyle(sb).display !== 'none' && sb.getBoundingClientRect().width > 20;
   }
   let activeSideView;
-  /** Shows a view of the side menu. Only its own button in the rail closes it again (toggle): a command, such as
-   *  Generate in Git, that asks for the view already open keeps it open. */
-  function showSide(view, toggle = false) {
+  /** Shows a view of the side panel: chats, files, Git, or search and replace (reached from Files). */
+  function showSide(view) {
     const body = $('#body');
-    const active = $(`.rail button[data-view="${view}"]`);
-    const wasVisible = isSideVisible();
-    if (toggle && active?.classList.contains('on') && wasVisible && view === activeSideView) {
-      document.body.classList.remove('menu-open');
-      body.classList.remove('force-side');
-      body.classList.add('no-side');
-      active.classList.remove('on');
-      return;
-    }
+    window.Shell.place();
     document.body.classList.add('menu-open');
     document.body.classList.remove('details-open');
     body.classList.remove('no-side');
-    if (!isSideVisible()) body.classList.add('force-side');
+    body.classList.add('force-side'); // always: a width measured while the panel still moves said it was open, and it stayed 1 px wide
     $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => {
-      const on = b.dataset.sideTab === view;
+      const on = b.dataset.sideTab === view || (view === 'search' && b.dataset.sideTab === 'explorer');
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    $$('.rail button[data-view]').forEach((b) => {
-      const on = b.dataset.view === view;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    const title = $('#sideTitle');
+    title.dataset.en = { explorer: 'Files', scm: 'Git', search: 'Search' }[view] || 'Chats';
+    title.textContent = window.uiText(title.dataset.en);
     $$('.side-view').forEach((s) => (s.hidden = s.dataset.side !== view));
     activeSideView = view;
+    document.body.dataset.side = view;
     if (view === 'explorer') loadTree();
     else if (view === 'scm') refreshGit();
     else if (view === 'sessions') renderSessions(false);
@@ -148,23 +138,26 @@ const Panels = (() => {
     Editor.reloadAll?.();
     await runProjectSearch();
   }
-  /** Closes the side menu. With only one of its two marks removed it stayed on top of the chat. */
+  /** Closes the side panel where it lies over the page. Beside a chat it is part of the page and stays: only
+   *  toggleSide hides it there. With only one of its two marks removed it stayed on top of the chat. */
   function closeSide() {
+    if (window.Shell.docked()) return;
     document.body.classList.remove('menu-open');
     $('#body')?.classList.remove('force-side');
   }
   function toggleSide() {
     const opening = !document.body.classList.contains('menu-open');
     document.body.classList.toggle('menu-open', opening);
+    window.Shell.keepSide(opening);
     if (opening) document.body.classList.remove('details-open');
     const body = $('#body');
     if (body) {
       body.classList.toggle('no-side', !opening);
       body.classList.toggle('force-side', opening);
     }
+    if (opening && (!activeSideView || activeSideView === 'sessions')) renderSessions(false);
   }
 
-  let searchTimer = null, searchSeq = 0, searchHits = new Map(), sessionFilterMode = 'all';
   // A list that failed to load says so instead of looking empty: an empty message and a failure are
   // different things, and the user needs to know which one they are looking at.
   function showListError(what) {
@@ -187,7 +180,7 @@ const Panels = (() => {
     return `${Math.floor(d / 30)}mo`;
   }
 
-  const expanded = new Set();
+  let sessionLimit = 40;
   let sessionsSeq = 0;
   async function renderSessions(refetch = true) {
     const seq = ++sessionsSeq;
@@ -203,109 +196,33 @@ const Panels = (() => {
     }
     if (seq !== sessionsSeq) return;
     if (refetch && document.body.classList.contains('is-home')) renderHomeContinue();
-    const filterBtn = $('#sideFilterToggle');
-    if (filterBtn && !filterBtn.dataset.bound) {
-      filterBtn.dataset.bound = '1';
-      filterBtn.onclick = () => {
-        const w = $('#sessionSearchWrap');
-        if (!w) return;
-        w.hidden = !w.hidden;
-        filterBtn.classList.toggle('on', !w.hidden);
-        filterBtn.setAttribute('aria-expanded', String(!w.hidden));
-        if (!w.hidden) $('#sessionSearch')?.focus();
-        else if ($('#sessionSearch')?.value) { $('#sessionSearch').value = ''; searchHits.clear(); renderSessions(false); }
-      };
-    }
-    const autoBtn = $('#sideAutomationsBtn');
-    if (autoBtn && !autoBtn.dataset.bound) {
-      autoBtn.dataset.bound = '1';
-      autoBtn.onclick = () => {
-        document.body.classList.add('details-open');
-        $('#inspTabs button[data-tab="tasks"]')?.click();
-      };
-    }
-    const more = $('#sideMoreBtn');
-    if (more && !more.dataset.bound) {
-      more.dataset.bound = '1';
-      more.onclick = () => { const box = $('#sideMore'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); };
-      const leave = (id, run) => { $(id).onclick = () => { closeSide(); run(); }; };
-      leave('#sidePaletteBtn', () => openPalette()); leave('#sidePluginsBtn', () => window.PluginsUI.openPlugins());
-      leave('#sideSplitBtn', () => (S.split ? setSplit(null) : openSplitPicker())); leave('#sideBrowserBtn', () => switchTab('browser')); leave('#sideTerminalBtn', () => switchTab('terminal'));
-      leave('#sideLessonsBtn', () => lessonsBox()); leave('#sideDreamBtn', () => dreamBox()); leave('#sideImportBtn', () => importSession());
-    }
-    const openProjBtn = $('#sideOpenProjBtn');
-    if (openProjBtn && !openProjBtn.dataset.bound) {
-      openProjBtn.dataset.bound = '1';
-      openProjBtn.onclick = () => $('#projectBtn')?.click();
-    }
-    const pills = $('#sessionFilterPills');
-    if (pills && !pills.dataset.bound) {
-      pills.dataset.bound = '1';
-      for (const b of $$('.sf-pill', pills)) {
-        b.onclick = () => {
-          sessionFilterMode = b.dataset.sf || 'all';
-          for (const x of $$('.sf-pill', pills)) x.classList.toggle('on', x === b);
-          renderSessions(false);
-        };
-      }
-    }
-    const search = $('#sessionSearch');
-    if (search && !search.dataset.bound) {
-      search.dataset.bound = '1';
-      search.oninput = () => {
-        const val = search.value.trim();
-        renderSessions(false);
-        clearTimeout(searchTimer);
-        if (!val) { searchHits.clear(); return; }
-        const seq = ++searchSeq;
-        searchTimer = setTimeout(async () => {
-          const hits = await api.searchSessions?.(val).catch(() => []);
-          if (seq !== searchSeq) return;
-          searchHits = new Map((hits || []).map((x) => [x.id, x.snippet || '']));
-          renderSessions(false);
-        }, 160);
-      };
-    }
-    const q = (search?.value || '').trim().toLowerCase();
+    window.Shell.refresh();
     const list = $('#sessionList');
     if (!list) return;
     const frag = document.createDocumentFragment();
-    // Every project with its sessions, the open project first (like a workspace sidebar).
+    // One list: pinned chats first, then the most recent of every project. Projects have their own page.
     // Merge live in-memory title/cost/updated from S.views so active sessions never display stale "New session".
-    const mergedSessions = S.sessions
-      .filter((s) => q || s.projectExists !== false)
+    const all = S.sessions
+      .filter((s) => s.projectExists !== false)
       .map((s) => {
         const live = S.views.get(s.id)?.data;
         return live ? { ...s, title: live.title || s.title, updated: Math.max(s.updated || 0, live.updated || 0), cost: live.usage?.cost ?? s.cost, pinned: live.pinned ?? s.pinned } : s;
-      });
-    let all = q ? mergedSessions.filter((s) => (s.title || '').toLowerCase().includes(q) || searchHits.has(s.id)) : mergedSessions;
-    if (sessionFilterMode === 'pinned') all = all.filter((s) => s.pinned);
-    else if (sessionFilterMode === 'running') all = all.filter((s) => S.views.get(s.id)?.busy);
-    const byProject = new Map();
-    const loose = [];
-    // Pinned sessions first, then the most recent.
-    for (const s of [...all].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated)) {
-      if (!s.projectDir) { loose.push(s); continue; }
-      if (!byProject.has(s.projectDir)) byProject.set(s.projectDir, []);
-      byProject.get(s.projectDir).push(s);
-    }
-    if (S.project && !byProject.has(S.project) && !q && sessionFilterMode === 'all') byProject.set(S.project, []);
-    const projects = [...byProject.keys()].sort((a, b) => (a === S.project ? -1 : b === S.project ? 1 : 0));
-    if (!projects.length && !loose.length) { frag.appendChild(h('div', 'empty', q || sessionFilterMode !== 'all' ? 'No matching conversations.' : 'No sessions yet.')); list.replaceChildren(frag); return; }
-    let collapsed = new Set();
-    try { collapsed = new Set(JSON.parse(localStorage.getItem('drops.sidebar.collapsed') || '[]')); } catch { /* storage blocked */ }
-    const saveCollapsed = () => { try { localStorage.setItem('drops.sidebar.collapsed', JSON.stringify([...collapsed])); } catch { /* ignore */ } };
+      })
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+    if (!all.length) { list.replaceChildren(h('div', 'empty', 'No chats yet.')); return; }
     const appendSessionRow = (s) => {
       const it = h('div', 'row session' + (s.id === S.current ? ' on' : '') + (s.pinned ? ' pinned' : ''));
       it.dataset.id = s.id;
       it.dataset.failed = s.failed ? '1' : '';
-      const snippet = q ? searchHits.get(s.id) : '';
       const vLive = S.views.get(s.id);
       const pinTag = s.pinned ? `<span class="row-pin" title="Pinned">${icon('pin', 'xs')}</span>` : '';
-      it.innerHTML = `<span class="tt"></span>${pinTag}<span class="t2">${snippet ? '' : shortAge(s.updated)}</span><span class="dot"></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
+      const line = s.last || (s.projectDir ? baseName(s.projectDir) : '');
+      const picture = window.Shell.picture(s.id);
+      it.innerHTML = `<span class="shell-pic">${picture ? '<img alt="">' : icon('chatLines', 'sm')}</span><span class="tx"><span class="tt"></span><span class="ln"></span></span>${pinTag}<span class="t2">${shortAge(s.updated)}</span><span class="dot"></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
       $('.tt', it).textContent = s.title;
-      if (snippet) { $('.t2', it).textContent = snippet; it.classList.add('has-snippet'); }
-      it.title = snippet ? `${s.title}\n${snippet}` : s.title;
+      $('.ln', it).textContent = line;
+      if (picture) $('img', it).src = picture;
+      it.title = s.projectDir ? `${s.title}\n${baseName(s.projectDir)}` : s.title;
       applyStatus(it, vLive, s);
       it.onclick = () => openSession(s.id);
       clickable(it, s.title);
@@ -320,6 +237,7 @@ const Panels = (() => {
         e.stopPropagation();
         if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
         await api.deleteSession(s.id);
+        window.Shell.forget(s.id);
         const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
         S.sessions = S.sessions.filter((x) => x.id !== s.id);
         if (S.current === s.id) { S.current = null; showCurrent(); }
@@ -329,57 +247,12 @@ const Panels = (() => {
       frag.appendChild(it);
       if (vLive) markSession(vLive);
     };
-    for (const p of projects) {
-      const items = byProject.get(p);
-      const isOpen = !!q || sessionFilterMode !== 'all' || !collapsed.has(p);
-      const head = h('div', 'proj-head' + (p === S.project ? ' current' : ''));
-      head.innerHTML = `<span class="ph-chev">${icon(isOpen ? 'chevronDown' : 'chevronRight', 'xs')}</span>${icon('folder', 'sm')}<span class="ph-name"></span><span class="ph-count"></span><button class="icon-btn ph-del" title="Remove project from sidebar">${icon('trash', 'xs')}</button><button class="icon-btn ph-new" title="New session in this project">${icon('plus', 'xs')}</button>`;
-      $('.ph-name', head).textContent = baseName(p);
-      $('.ph-count', head).textContent = items.length ? String(items.length) : '';
-      head.title = p;
-      head.onclick = () => { if (collapsed.has(p)) collapsed.delete(p); else collapsed.add(p); saveCollapsed(); renderSessions(false); };
-      clickable(head, `Project ${baseName(p)}`);
-      $('.ph-del', head).onclick = async (e) => {
-        e.stopPropagation();
-        const msg = items.length
-          ? `All ${items.length} saved conversation${items.length === 1 ? '' : 's'} in "${baseName(p)}" will be deleted. Files in your project folder are not touched.`
-          : `Remove "${baseName(p)}" from the sidebar? Files in your project folder are not touched.`;
-        if (!(await confirmBox('Remove project from sidebar?', msg, 'Remove'))) return;
-        for (const s of items) {
-          await api.deleteSession(s.id);
-          const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
-          if (S.current === s.id) S.current = null;
-        }
-        S.sessions = S.sessions.filter((s) => s.projectDir !== p);
-        if (S.project === p) {
-          S.project = null;
-          if ($('#projectName')) $('#projectName').textContent = 'No project';
-          if ($('#projectBtn')) $('#projectBtn').title = 'Switch project (Ctrl+O)';
-        }
-        if (!S.current) showCurrent();
-        await renderSessions();
-        if (!S.current) renderHero();
-      };
-      $('.ph-new', head).onclick = async (e) => { e.stopPropagation(); if (p !== S.project) await setProject(p); newSession(); };
-      frag.appendChild(head);
-      if (!isOpen) continue;
-      if (!items.length) { const e = h('div', 'proj-empty', 'No conversations yet'); frag.appendChild(e); continue; }
-      const limit = p === S.project || q || sessionFilterMode !== 'all' ? items.length : 6;
-      for (const s of items.slice(0, limit)) appendSessionRow(s);
-      if (items.length > limit) { const more = h('button', 'proj-more', `Show ${items.length - limit} more`); more.onclick = async () => { await setProject(p); }; frag.appendChild(more); }
-    }
-    if (loose.length) {
-      const ch = h('div', 'side-conv-head');
-      ch.innerHTML = `<span class="grow">Conversations</span><button type="button" class="icon-btn" title="New conversation">${icon('plus', 'xs')}</button>`;
-      $('button', ch).onclick = () => newSession();
-      frag.appendChild(ch);
-      const showLooseAll = expanded.has('__loose__');
-      for (const s of loose.slice(0, showLooseAll ? loose.length : 10)) appendSessionRow(s);
-      if (loose.length > 10 && !showLooseAll) {
-        const more = h('button', 'more-btn', `Show all ${loose.length} conversations`);
-        more.onclick = () => { expanded.add('__loose__'); renderSessions(false); };
-        frag.appendChild(more);
-      }
+    for (const s of all.slice(0, sessionLimit)) appendSessionRow(s);
+    if (all.length > sessionLimit) {
+      const more = h('button', 'more-btn', `Show ${all.length - sessionLimit} more`);
+      more.type = 'button';
+      more.onclick = () => { sessionLimit += 100; renderSessions(false); };
+      frag.appendChild(more);
     }
     list.replaceChildren(frag);
     for (const vLive of S.views.values()) markSession(vLive);
@@ -556,7 +429,7 @@ const Panels = (() => {
   }
   let treeRefreshTimer = null;
   function refreshTreeSoon() {
-    if ($('[data-side="explorer"]')?.hidden) return;
+    if ($('[data-side="explorer"]')?.hidden && !$('#tree').closest('.shell-page')) return;
     clearTimeout(treeRefreshTimer);
     treeRefreshTimer = setTimeout(() => { loadTree().catch(() => {}); }, 350);
   }
@@ -580,14 +453,13 @@ const Panels = (() => {
     renderBitTopBtn();
     renderScm(); renderStatus();
   }
-  let commitDraft = '';
+  let commitDraft = '', scmSeq = 0;
   async function renderScm() {
-    const box = $('#scm');
+    const box = $('#scm'), seq = ++scmSeq;
     const g = S.git;
     const count = g?.isRepo ? g.files.length : 0;
     $('#scmCount').hidden = !count; $('#scmCount').textContent = count > 99 ? '99+' : count;
-    $('#branchBtn').hidden = !g?.isRepo; $('#branchName').textContent = g?.branch || '';
-    if (!$('[data-side="scm"]').offsetParent) return;
+    if (!box.offsetParent) return;
     box.innerHTML = '';
     if (!S.project) { box.appendChild(h('div', 'empty', 'Open a folder to use source control.')); return; }
     if (!g?.isRepo) {
@@ -732,7 +604,7 @@ const Panels = (() => {
       const isConflict = f.status === 'conflicted' || f.status === 'unmerged' || f.unmerged;
       const stKey = isConflict ? 'deleted' : (['modified', 'added', 'untracked', 'deleted', 'renamed'].includes(f.status) ? f.status : 'modified');
       const letter = isConflict ? '!' : ({ modified: 'M', added: 'A', untracked: 'U', deleted: 'D', renamed: 'R' }[stKey] || 'M');
-      r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span><span class="st-letter st-${stKey}">${letter}</span>`;
+      r.innerHTML = `${icon('file', 'ficon')}<span class="t"></span><span class="scm-file-acts"></span>${f.added == null ? '' : `<span class="changes-counts"><span>+${f.added}</span><span>−${f.removed}</span></span>`}<span class="st-letter st-${stKey}">${letter}</span>`;
       $('.t', r).textContent = f.path; r.title = f.path + (isConflict ? ' — merge conflict' : ' — click to view diff');
       r.onclick = () => isConflict ? Editor.openFile(f.path) : Editor.openGitDiff(f.path);
       const acts = $('.scm-file-acts', r);
@@ -779,8 +651,10 @@ const Panels = (() => {
       if (unstagedFiles.length > 150) box.appendChild(h('div', 'muted', `Showing 150 of ${unstagedFiles.length} changed files`));
     }
     const log = await api.gitLog(S.project);
+    if (seq !== scmSeq) return;
+    const onPage = !!box.closest('.shell-page'), files = [...box.children].slice(1);
     if (log.length) {
-      box.appendChild(h('div', 'group-label', 'Recent commits'));
+      if (!onPage) box.appendChild(h('div', 'group-label', 'Recent commits'));
       for (const c of log.slice(0, 12)) {
         const r = h('div', 'commit-row');
         r.style.cursor = 'pointer';
@@ -788,13 +662,21 @@ const Panels = (() => {
         $('.s', r).textContent = c.subject;
         r.title = `${c.subject}\n${c.author}, ${c.when} (click to copy hash)`;
         r.onclick = () => { navigator.clipboard.writeText(c.hash); toast(`Copied commit ${c.hash}`); };
+        if (onPage) { r.insertAdjacentHTML('afterbegin', icon('commit', 'sm')); clickable(r); }
         box.appendChild(r);
       }
+    }
+    // In the page of a project the same parts stand in two boxes: what to commit, and the branch with its commits.
+    if (onPage) {
+      const commits = $$('.commit-row', box), one = h('section', 'bx'), two = h('section', 'bx');
+      $('.grow', prBtn)?.remove(); prBtn.innerHTML = `${icon('git', 'xs')}Open a pull request`; gen.innerHTML = 'Write the message for me'; if (count) commit.textContent = commitLbl;
+      one.append(h('h3', '', 'Commit'), top, ...files); two.append(h('h3', '', `Branch ${g.branch}`), brWrap, ...commits);
+      box.replaceChildren(one, two);
     }
   }
   async function generateCommitMessage() {
     if (!S.project) return;
-    showSide('scm');
+    if (!$('#scm').closest('.shell-page')) showSide('scm');
     const ta = $('#commitMsg');
     if (ta) { ta.value = 'Writing commit message…'; ta.disabled = true; }
     const r = await api.gitMessage(S.project, currentOpts().model);
@@ -1054,7 +936,7 @@ const Panels = (() => {
   }
 
   // ---------- inspector & stage ----------
-  const STAGE_TABS = new Set(['browser', 'map', 'terminal', 'changes']);
+  const STAGE_TABS = new Set(['browser', 'changes', 'terminal', 'checks', 'map']);
   function renderStageHeader(activeStage) {
     const st = $('#stageTabs');
     const UI = window.DROPsUI;
@@ -1064,9 +946,10 @@ const Panels = (() => {
         activeId: activeStage || 'browser',
         items: [
           { id: 'browser', label: 'Preview', icon: 'globe', panelId: 'browserBody' },
-          { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'termBody' },
           { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'changesBody' },
-          { id: 'map', label: 'Impact Map', icon: 'codeMap', panelId: 'mapBody' },
+          { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'termBody' },
+          { id: 'checks', label: 'Checks', icon: 'shieldCheck', panelId: 'checksBody' },
+          { id: 'map', label: 'Map', icon: 'codeMap', panelId: 'mapBody' },
         ],
         onChange: (id) => switchTab(id, { auto: false }),
       }));
@@ -1090,7 +973,6 @@ const Panels = (() => {
     if (st) {
       for (const b of st.querySelectorAll('.ui-seg-btn')) {
         const on = b.dataset.seg === activeStage;
-        if (b.dataset.seg === 'map') b.hidden = !on;
         b.classList.toggle('is-on', on);
         b.tabIndex = on ? 0 : -1;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -1101,29 +983,13 @@ const Panels = (() => {
     const meta = $('#stageMeta');
     if (!meta) return;
     meta.innerHTML = '';
-    const mkWideBtn = () => {
-      const b = h('button', 'ui-icon-btn stage-act-btn stage-wide-btn');
-      b.type = 'button';
-      const sync = () => {
-        const wide = !!$('#body')?.classList.contains('browser-wide');
-        b.classList.toggle('on', wide);
-        b.innerHTML = icon(wide ? 'minimize' : 'maximize', 'xs');
-        b.title = wide ? 'Restore panel width' : activeStage === 'browser' ? 'Expand browser stage' : 'Expand panel';
-        b.setAttribute('aria-label', b.title);
-      };
-      sync();
-      b.onclick = () => {
-        const body = $('#body');
-        if (!body) return;
-        body.style.removeProperty('--insp-custom-w');
-        const wide = body.classList.toggle('browser-wide');
-        body.classList.toggle('browser-stage', activeStage === 'browser' || wide);
-        if (wide) body.classList.remove('force-side');
-        sync();
-      };
-      return b;
-    };
-    meta.appendChild(mkWideBtn());
+    const small = h('button', 'ui-icon-btn stage-act-btn stage-close-btn');
+    small.type = 'button';
+    small.title = 'Make it small (Ctrl+J)';
+    small.setAttribute('aria-label', small.title);
+    small.innerHTML = icon('minimize', 'sm');
+    small.onclick = () => window.setStageHidden?.(true, true);
+    meta.append(small);
   }
 
   function switchTab(name, opts = {}) {
@@ -1134,6 +1000,8 @@ const Panels = (() => {
         S.userInspLock = true;
         // The home screen covers the panels: a panel the user opens must be seen, wherever it was opened from.
         document.body.classList.remove('is-home');
+        window.Shell.leavePage();
+        window.Shell.place();
         if ($('#hero')) $('#hero').hidden = true;
       } else if (S.stageUserClickedAt && Date.now() - S.stageUserClickedAt < 30_000) {
         return;
@@ -1177,13 +1045,42 @@ const Panels = (() => {
     if (name === 'plan') renderPlan();
     if (name === 'tasks') renderTasks();
     if (name === 'changes') renderChanges({ refreshSelected: true });
+    if (name === 'checks') renderChecks();
     if (name === 'map') renderMap();
     if (name === 'problems') renderProblems();
     if (name === 'activity') renderToolActivity();
     if (name === 'proof') renderProof();
   }
 
+  const TEST_COMMAND = /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i;
+  /** What was run to be sure the work is right: the Checks tab of the wide panel. */
+  function renderChecks() {
+    const box = $('#checksBody');
+    if (box.hidden) return;
+    const v = currentView(), checks = v?.data.verificationChecks || [];
+    if (!checks.length) {
+      const none = h('div', 'st-empty'); none.innerHTML = `${icon('shieldCheck')}<b>No checks yet</b><span>DROPs tests its work here before it says done.</span>`;
+      box.replaceChildren(none);
+      return;
+    }
+    const failed = checks.filter((c) => c.failure).length, wrap = h('div', 'ck-wrap');
+    wrap.append(h('h2', '', failed ? (failed === 1 ? 'One check failed' : `${failed} checks failed`) : v.busy ? 'Work is going on' : 'Everything passed'),
+      h('p', '', 'What DROPs did to be sure the work is right.'));
+    const list = h('div', 'ck-list'); wrap.append(list);
+    for (const c of checks) {
+      const row = h('div', `ck${c.failure ? ' failed' : ''}`), text = h('div', 'ck-text');
+      row.innerHTML = `<span class="ck-mark">${icon(c.failure ? 'alert' : 'okCircle')}</span>`;
+      text.append(h('b', '', TEST_COMMAND.test(c.display) ? 'Tests' : /tsc|type-?check|mypy|pyright/i.test(c.display) ? 'Type check' : /lint|ruff|format/i.test(c.display) ? 'Lint' : /build|compile/i.test(c.display) ? 'Build' : 'Check'), h('small', '', c.display));
+      if (c.failure) text.append(h('small', 'ck-why', c.failure));
+      row.append(text, h('span', 'ck-res', c.failure ? 'Failed' : c.tests ? `${c.tests} passed` : 'Passed'));
+      if (c.checkedAt) row.title = new Date(c.checkedAt).toLocaleString();
+      list.append(row);
+    }
+    box.replaceChildren(wrap);
+  }
+
   function renderProof(busy = currentView()?.busy) {
+    renderChecks();
     const box = $('#proofBody');
     if (!box || box.hidden) return;
     const checks = currentView()?.proof || [];
@@ -1709,7 +1606,8 @@ const Panels = (() => {
   }
 
   // ---------- scheduled tasks ----------
-  function renderSchedules(wrap, list) {
+  /** @param {() => unknown} again draws the list again after a change */
+  function renderSchedules(wrap, list, again = renderTasks) {
     const head = h('div', 'glance-title sched-head');
     head.innerHTML = '<span>Scheduled</span>';
     const add = h('button', 'btn ghost sm', 'New'); add.onclick = () => editSchedule(null);
@@ -1728,12 +1626,13 @@ const Panels = (() => {
         else if (a === 'edit') return editSchedule(s);
         else if (a === 'toggle') { const r = await api.scheduleSave({ ...s, enabled: s.enabled === false }); if (r?.error) toast(r.error); }
         else if (a === 'del') { if (!(await confirmBox('Delete this scheduled task?', s.name, 'Delete'))) return; await api.scheduleDelete(s.id); }
-        renderTasks();
+        again();
       }));
       wrap.appendChild(row);
     }
   }
-  function editSchedule(s) {
+  /** @param {() => unknown} again draws the list again after a change */
+  function editSchedule(s, again = renderTasks) {
     if (!S.project && !s) { toast('Open a project first.'); return; }
     const o = h('div', 'overlay center');
     const m = h('div', 'modal sched-modal'); m.style.width = 'min(520px, 94vw)';
@@ -1787,13 +1686,14 @@ const Panels = (() => {
         projectDir: s?.projectDir || S.project, model: s?.model || $('#modelSel').value, effort: s?.effort || $('#effortSel').value,
       });
       if (r?.error) { toast(r.error); return; }
-      close(); toast(`Scheduled: ${r.name} (${r.when})`); renderTasks();
+      close(); toast(`Scheduled: ${r.name} (${r.when})`); again();
     };
     v('#schPrompt').focus();
   }
 
   let lastPlanSig = '';
   function renderPlan() {
+    window.Shell.refresh();
     const box = $('#planBody');
     const v = currentView();
     const todos = v?.data.todos || [];
@@ -1877,15 +1777,13 @@ const Panels = (() => {
     }
     const review = h('div', 'changes-review');
     const head = h('header', 'changes-head');
-    head.innerHTML = `<div class="changes-title"><h2>File changes</h2>
-      <span class="changes-summary">${keys.length} file${keys.length === 1 ? '' : 's'}</span>
-      </div>${keys.length ? `<div class="changes-acts"><button type="button" class="btn ghost sm ch-review" title="Ask DROPs to review changes">${icon('eye', 'xs')}Review</button>
-      ${keys.length > 1 ? `<button type="button" class="btn ghost sm ch-revert-all" title="Revert all session file changes">${icon('undo', 'xs')}Revert all</button>` : ''}</div>` : ''}`;
-    review.appendChild(head);
+    const sum = keys.reduce((a, k) => [a[0] + (Number(ch[k].added) || 0), a[1] + (Number(ch[k].removed) || 0)], [0, 0]);
+    head.innerHTML = `<span class="changes-summary">${keys.length} file${keys.length === 1 ? '' : 's'},</span>${changeCounts({ added: sum[0], removed: sum[1] })}
+      <span class="changes-acts"><button type="button" class="ui-icon-btn ch-review" title="Ask DROPs to review changes" aria-label="Review the changes">${icon('eye', 'xs')}</button>
+      ${keys.length > 1 ? `<button type="button" class="ui-icon-btn ch-revert-all" title="Revert all session file changes" aria-label="Revert all">${icon('undo', 'xs')}</button>` : ''}</span>`;
     box.appendChild(review);
     if (!keys.length) {
-      const empty = h('div', 'changes-empty');
-      empty.append(h('strong', '', 'No file changes yet'), h('p', '', 'Edits made during this session will appear here.'));
+      const empty = h('div', 'st-empty'); empty.innerHTML = `${icon('changes')}<b>Nothing is changed</b><span>When DROPs edits a file, you see every line here.</span>`;
       review.appendChild(empty);
       box.scrollTop = scroll;
       return;
@@ -1905,7 +1803,7 @@ const Panels = (() => {
     const files = h('section', 'changes-files');
     files.setAttribute('aria-label', 'Changed files');
     const fileList = h('div', 'changes-file-list');
-    files.appendChild(fileList);
+    files.append(head, fileList);
     const diffPane = h('section', 'changes-diff-pane');
     diffPane.setAttribute('aria-label', 'Selected file diff');
     split.append(files, diffPane);
@@ -1926,7 +1824,20 @@ const Panels = (() => {
       const name = pathParts.pop();
       const folder = pathParts.length ? `<span class="changes-path-folder">${esc(pathParts.join('/'))}/</span>` : '';
       header.innerHTML = `<div class="changes-diff-title"><h3>${folder}<span>${esc(name)}</span></h3><div class="changes-file-meta"></div></div>
-        <button type="button" class="btn ghost sm changes-open-diff" hidden>${icon('diff', 'xs')}Open full diff</button>`;
+        <button type="button" class="ui-icon-btn changes-open-diff" title="Open full diff" aria-label="Open full diff" hidden>${icon('maximize', 'xs')}</button>
+        <span class="changes-keep"></span><button type="button" class="btn primary sm changes-commit">Commit</button>`;
+      const seen = `${Number(ch[file].added) || 0}/${Number(ch[file].removed) || 0}`, keepBox = $('.changes-keep', header);
+      const drawKeep = () => {
+        if (v.keptFiles?.get(file) === seen) { keepBox.innerHTML = `<span class="changes-kept" role="status">${icon('check', 'xs')}Kept</span>`; return; }
+        const keep = h('button', 'btn sm', 'Keep'); keep.type = 'button'; keep.title = 'Mark this file as looked at';
+        keep.onclick = () => { (v.keptFiles ||= new Map()).set(file, seen); drawKeep(); fileList.querySelector('.is-on')?.classList.add('is-kept'); };
+        keepBox.replaceChildren(keep);
+      };
+      drawKeep();
+      $('.changes-commit', header).onclick = async () => {
+        if (S.project !== root) await setProject(root, true);
+        showSide('scm'); await refreshGit(); $('#commitMsg')?.focus();
+      };
       const body = h('div', 'changes-diff-content');
       const message = (value) => body.replaceChildren(h('p', 'changes-diff-message', value));
       message('Loading file diff…');
@@ -1950,7 +1861,7 @@ const Panels = (() => {
             base.content === null || current?.notFound ? 'The file has no lines to show.' : 'The current content matches the before version.');
           return;
         }
-        renderChangesHunks(body, meta, before, after);
+        renderChangesHunks(body, meta, before, after, file);
       } catch {
         if (id === requestId && diffPane.isConnected) message('Could not load the file diff.');
       }
@@ -1966,13 +1877,15 @@ const Panels = (() => {
       button.dataset.file = file;
       button.title = file;
       button.setAttribute('aria-label', file);
-      button.innerHTML = `${icon('fileCode', 'xs')}<span class="changes-file-path">${esc(name)}</span>`;
+      button.innerHTML = `${icon('fileCode', 'sm')}<span class="changes-file-path">${esc(name)}</span>${changeCounts(ch[file])}`;
       button.onclick = () => loadDiffFor(file);
       folders.get(folder).push(button);
     }
     for (const folder of [...folders.keys()].sort()) {
       const group = h('section', 'changes-folder');
-      group.append(h('h3', '', folder || 'Project root'), ...folders.get(folder));
+      // The folder is told where two files have the same name; the full path always stands over the diff.
+      if (folders.get(folder).some((b) => keys.some((k) => k !== b.dataset.file && baseName(k) === baseName(b.dataset.file)))) group.append(h('h3', '', folder || 'Project root'));
+      group.append(...folders.get(folder));
       fileList.appendChild(group);
     }
     refreshChange = () => loadDiffFor(keys.includes(v.selectedChangeFile) ? v.selectedChangeFile : keys[0]);
@@ -1985,7 +1898,7 @@ const Panels = (() => {
     return `<span class="changes-counts" aria-label="${added} added, ${removed} removed"><span>+${added}</span><span>−${removed}</span></span>`;
   }
 
-  function renderChangesHunks(body, meta, before, after) {
+  function renderChangesHunks(body, meta, before, after, file) {
     const { DiffView } = window.DROPsUI;
     const { computeHunks, splitLines } = window.DiffHunks;
     const hunks = computeHunks(before, after, { mergeGap: 4 });
@@ -2002,9 +1915,7 @@ const Panels = (() => {
       totals.removed += hunk.removed;
     }
     meta.insertAdjacentHTML('beforeend', changeCounts(totals));
-    const gutters = h('div', 'changes-gutters');
-    gutters.innerHTML = '<span title="Before line numbers">Old</span><span title="After line numbers">New</span>';
-    body.appendChild(gutters);
+    const language = hljs.getLanguage(file.split('.').pop() || '') ? file.split('.').pop() : '';
     const limit = 220;
     let shown = 0;
     let truncated = false;
@@ -2037,6 +1948,7 @@ const Panels = (() => {
         section.appendChild(title);
       }
       section.appendChild(DiffView({ lines, paired: true }));
+      if (language) for (const code of section.querySelectorAll('.ui-diff-code')) code.innerHTML = hljs.highlight(code.textContent, { language, ignoreIllegals: true }).value;
       body.appendChild(section);
       shown += lines.length;
     }
@@ -2167,6 +2079,7 @@ const Panels = (() => {
   function renderStatus() {
     const sr = $('#statusRight');
     const v = currentView();
+    window.Shell.refresh();
     renderQuietStatusStrip(v);
     if (sr && window.DROPsUI?.StatusText) {
       if (!v) {
@@ -2570,6 +2483,9 @@ const Panels = (() => {
       ['Toggle right panel', 'Ctrl J', () => toggleInspector(), 'panelRight'],
       ['Show source control', '', () => showSide('scm'), 'branch'],
       ['Show explorer', '', () => showSide('explorer'), 'files'],
+      ['Search and replace in all files', 'Ctrl Shift H', () => showSide('search'), 'textSearch'],
+      ['Projects', '', () => window.Shell.openPage('projects'), 'folder'],
+      ['All activity', '', () => window.Shell.openPage('activity'), 'history'],
       ['Open Live Browser', '', () => switchTab('browser'), 'globe'],
       ['Open Interactive Terminal', '', () => switchTab('terminal'), 'terminal'],
       ['Open Tasks & Schedules', '', () => switchTab('tasks'), 'list'],
@@ -2593,11 +2509,22 @@ const Panels = (() => {
       const my = ++seq;
       items = [];
       const cmds = commands.filter(([t]) => !q || t.toLowerCase().includes(q)).map(([t, k, run, ic]) => ({ sec: 'Commands', t, d: k, isKey: true, run, ic }));
-      const sess = S.sessions.filter((s) => q && (s.title || '').toLowerCase().includes(q)).slice(0, 6).map((s) => ({ sec: 'Sessions', t: S.views.get(s.id)?.data?.title || s.title, d: timeAgo(s.updated), run: () => openSession(s.id), ic: 'chat' }));
+      const sess = S.sessions.filter((s) => q && (s.title || '').toLowerCase().includes(q)).slice(0, 6).map((s) => ({ id: s.id, sec: 'Sessions', t: S.views.get(s.id)?.data?.title || s.title, d: timeAgo(s.updated), run: () => openSession(s.id), ic: 'chat' }));
       let files = [];
       if (q && S.project) files = (await api.searchFiles(S.project, q)).slice(0, 12).map((f) => ({ sec: 'Files', t: f, d: '', run: () => Editor.openFile(f), ic: 'file' }));
       if (my !== seq) return;
       items = [...cmds, ...sess, ...files];
+      paint();
+      if (q.length < 3) return;
+      // Then, without holding up the rest, the chats in which it was said.
+      const said = await api.searchSessions?.(q).catch(() => []) || [];
+      const more = said.filter((x) => !sess.some((y) => y.id === x.id) && S.sessions.some((s) => s.id === x.id)).slice(0, 8)
+        .map((x) => ({ sec: 'Said in a chat', t: S.sessions.find((s) => s.id === x.id).title, d: x.snippet || '', run: () => openSession(x.id), ic: 'chat' }));
+      if (my !== seq || !more.length) return;
+      items.push(...more);
+      paint();
+    };
+    const paint = () => {
       idx = Math.min(idx, Math.max(0, items.length - 1));
       list.innerHTML = '';
       let sec = '';
@@ -2627,7 +2554,7 @@ const Panels = (() => {
     return Promise.resolve(null);
   }
 
-  return { showSide, toggleSide, closeSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
+  return { showSide, toggleSide, closeSide, wireSearchView, runProjectSearch, renderSessions, markSession, loadTree, refreshTreeMarks, refreshTreeSoon, refreshGit, refreshGitSoon, activateOrCheckBit, renderBitTopBtn, onBitEvent, generateCommitMessage, openPrLaunchpad, switchTab, renderStageHeader, renderPlan, renderTasks, renderSchedules, editSchedule, renderChanges, renderMap, renderMissionDeck, renderUsage, renderToolActivity, renderProof, renderChecks, renderProblemEvidence, renderProblems, onProc, renderProcs, renderStatus, renderHero, openSettings, openPalette, syncTermTheme, fitXtermSoon };
 })();
 window.Panels = Panels;
 

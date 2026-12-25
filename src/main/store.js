@@ -914,7 +914,18 @@ const indexFile = () => path.join(sessionsDir(), '_index.json');
 
 // The sidebar's list of sessions comes from a small index instead of parsing every (possibly large)
 // session file. Each entry remembers the file's size and time; a file changed by anything else is re-read.
-const SESSION_TITLE_VERSION = 2;
+const SESSION_TITLE_VERSION = 3; // 3: also `last`, the line shown under the title
+/** The start of the last answer, as one plain line. */
+function lastAnswerLine(messages) {
+  for (let i = (messages || []).length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+    const text = m.content.map((b) => (b.type === 'text' ? b.text || '' : '')).join(' ').slice(0, 2000)
+      .replace(/```[\s\S]*?(```|$)/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\[DROPs\]\s*/, '').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
+    if (text) return require('./shell').redact(text).text.slice(0, 300);
+  }
+  return '';
+}
 function sessionSummary(d) {
   // The last turn stopped on an error (agent.js STOPPED_BY_ERROR), so the sidebar can say so.
   const last = (d.messages || [])[d.messages?.length - 1];
@@ -930,6 +941,7 @@ function sessionSummary(d) {
     hasHistory: Boolean(d.messages?.length || d.archive?.length),
     pinned: !!d.pinned,
     failed: lastText.startsWith('[DROPs] Stopped by an error:'),
+    last: lastAnswerLine(d.messages),
   };
 }
 const fileStamp = (file) => { try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };

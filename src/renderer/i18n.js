@@ -143,9 +143,10 @@ for (const [index, locale] of UI_LOCALES.entries()) {
 // The words that are always on screen, by their English text. What is missing here stays English.
 const BANGLA = {
   'Good morning.': 'সুপ্রভাত।', 'Good afternoon.': 'শুভ অপরাহ্ন।', 'Good evening.': 'শুভ সন্ধ্যা।', 'What shall we build?': 'আজ কী বানাব?',
-  Sessions: 'সেশন', Files: 'ফাইল', Search: 'খুঁজুন', Git: 'গিট', Projects: 'প্রজেক্ট',
-  'New Conversation': 'নতুন আলাপ', 'Find anything': 'সবকিছু খুঁজুন', Automations: 'অটোমেশন', Plugins: 'প্লাগইন', More: 'আরও', Settings: 'সেটিংস',
-  'Worktree Session': 'আলাদা ওয়ার্কট্রি সেশন', 'Two chats side by side': 'পাশাপাশি দুটি চ্যাট', Browser: 'ব্রাউজার', Terminal: 'টার্মিনাল',
+  Preferences: 'পছন্দ', Intelligence: 'বুদ্ধিমত্তা', System: 'সিস্টেম',
+  Chats: 'চ্যাট', Workspace: 'ওয়ার্কস্পেস', 'New chat': 'নতুন চ্যাট', Tools: 'টুল', Activity: 'কার্যকলাপ', 'All activity': 'সব কার্যকলাপ', Scheduled: 'নির্ধারিত কাজ', View: 'দেখা', 'Live panel': 'লাইভ প্যানেল', 'Chat options': 'চ্যাটের অপশন', Pin: 'পিন করুন', Unpin: 'পিন সরান', Rename: 'নাম বদলান', Export: 'এক্সপোর্ট', Share: 'শেয়ার', 'Make it shorter': 'ছোট করুন', 'Delete chat': 'চ্যাট মুছুন', 'Light or dark': 'আলো বা অন্ধকার', 'Keyboard shortcuts': 'কীবোর্ড শর্টকাট', Files: 'ফাইল', Search: 'খুঁজুন', Git: 'গিট', Projects: 'প্রজেক্ট',
+  Plugins: 'প্লাগইন', Settings: 'সেটিংস',
+  'Worktree session': 'আলাদা ওয়ার্কট্রি সেশন', 'Two chats side by side': 'পাশাপাশি দুটি চ্যাট', Browser: 'ব্রাউজার', Terminal: 'টার্মিনাল',
   'Lessons learned': 'শেখা বিষয়', 'Morning brief': 'সকালের সারাংশ', 'Import a chat': 'চ্যাট আনুন',
   'Code Map': 'কোড ম্যাপ', 'Live Browser': 'ব্রাউজার', 'Git Worktree': 'গিট ওয়ার্কট্রি',
   Done: 'শেষ', Stopped: 'থামানো', Stopping: 'থামছে', Error: 'সমস্যা', Idle: 'প্রস্তুত', Working: 'কাজ চলছে', Writing: 'লিখছে', Planning: 'প্ল্যান করছে',
@@ -154,7 +155,7 @@ const BANGLA = {
 const uiText = (text) => (document.documentElement.lang === 'bn' && Object.hasOwn(BANGLA, text) ? BANGLA[text] : text);
 /** Sets those words again: after a change of the language, and when the home screen is drawn. */
 function translateChrome() {
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.sdt-lbl, #newSessionBtn .grow, .side-nav-btn > span:last-child, .side-sec-head > .grow, #homeDock .dock-name, .hero-greet-1, .hero-greet-2'))) {
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.sdt-lbl, #sideTitle, .tb-nav button > span:first-child, .tb-menu-lbl:not(#bitTopLabel), .tb-more-menu > h2, #homeDock .dock-name, .hero-greet-1, .hero-greet-2'))) {
     el.dataset.en ||= el.textContent.trim();
     const text = uiText(el.dataset.en);
     if (el.textContent !== text) el.textContent = text;
@@ -167,12 +168,9 @@ function applyI18n(lang) {
   translateChrome();
   const setText = (sel, txt) => { const el = document.querySelector(sel); if (el && txt) el.textContent = txt; };
   const setAttr = (sel, attr, txt) => { const el = document.querySelector(sel); if (el && txt) el.setAttribute(attr, txt); };
-  setText('[data-side="sessions"] .pane-head .grow', dict.sessions);
   setText('#explorerTitle', dict.explorer);
   setText('[data-side="scm"] .pane-head .grow', dict.scm);
-  setAttr('#sessionSearch', 'placeholder', dict.filterSessions);
   setAttr('#treeSearch', 'placeholder', dict.filterFiles);
-  setText('#paletteBtn .muted', dict.paletteHint);
   setAttr('#input', 'placeholder', dict.askPlaceholder);
   setText('#hint', dict.hint);
   setAttr('#plusBtn', 'title', dict.plusBtnLabel);
@@ -203,9 +201,6 @@ function applyI18n(lang) {
   setText('#modeSeg button[data-mode="auto-edit"]', dict.modeAutoEdit);
   setText('#modeSeg button[data-mode="yolo"]', dict.modeYolo);
   const sDict = SETTINGS_I18N[lang] || SETTINGS_I18N.en;
-  setText('#menuSettingsBtn span:last-child', sDict.settingsTitle);
-  setAttr('#sideOpenProjBtn', 'title', sDict.openProject);
-  setAttr('#sideOpenProjBtn', 'aria-label', sDict.openProject);
   const setModal = document.querySelector('.settings-page');
   if (setModal) {
     const h1 = setModal.querySelector('.set-nav h1');

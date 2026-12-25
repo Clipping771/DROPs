@@ -116,6 +116,7 @@ const Editor = (() => {
   });
 
   async function show() {
+    if (document.body.classList.contains('page-open')) { showCurrent(); document.body.classList.remove('is-home'); }
     $('#editorPane').hidden = false;
     $('#body').classList.add('has-editor');
     await load();

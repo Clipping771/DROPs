@@ -239,7 +239,7 @@ async function init() {
     let drag = null;
     let frame = 0;
     try {
-      const savedWidth = Number(localStorage.getItem('drops.chat.w'));
+      const savedWidth = Number(localStorage.getItem('drops.chat.width'));
       if (savedWidth >= 340 && savedWidth <= 1000) layout.style.setProperty('--chat-w', `${savedWidth}px`);
     } catch { /* storage unavailable */ }
 
@@ -271,7 +271,7 @@ async function init() {
       if (stageResizer.hasPointerCapture(id)) stageResizer.releasePointerCapture(id);
       if (moved) {
         const width = Math.min(1000, Math.round(chat.getBoundingClientRect().width));
-        if (width >= 340) { try { localStorage.setItem('drops.chat.w', String(width)); } catch { /* storage unavailable */ } }
+        if (width >= 340) { try { localStorage.setItem('drops.chat.width', String(width)); } catch { /* storage unavailable */ } }
       }
       Panels.fitXtermSoon();
     };
@@ -305,7 +305,7 @@ async function init() {
     window.addEventListener('pointermove', (event) => { if (drag && !(event.buttons & 1)) finishDrag(event); }, true);
     stageResizer.addEventListener('dblclick', () => {
       layout.style.removeProperty('--chat-w');
-      try { localStorage.removeItem('drops.chat.w'); } catch { /* storage unavailable */ }
+      try { localStorage.removeItem('drops.chat.width'); } catch { /* storage unavailable */ }
     });
   }
   const sideResizer = $('#sideResize');
@@ -501,41 +501,8 @@ async function init() {
   })();
   $('#stopBtn').onclick = stopCurrentRun;
   $('#newSessionBtn').onclick = newSession;
-  $('#newWorktreeBtn').onclick = newWorktreeSession;
   $('#projectBtn').onclick = pickProject;
-  $('#branchBtn').onclick = () => Panels.showSide('scm');
   $('#paletteBtn').onclick = () => Panels.openPalette();
-  (() => {
-    const moreBtn = $('#moreMenuBtn');
-    const moreMenu = $('#moreMenu');
-    if (!moreBtn || !moreMenu) return;
-    const closeMore = () => { moreMenu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); };
-    moreBtn.onclick = (e) => {
-      e.stopPropagation();
-      const next = !moreMenu.hidden;
-      moreMenu.hidden = next;
-      moreBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
-    };
-    $('#stageMapBtn').onclick = () => {
-      Panels.switchTab('map');
-      closeMore();
-      moreBtn.focus();
-    };
-    $('#bitTopBtn').onclick = () => {
-      closeMore();
-      moreBtn.focus();
-      Panels.activateOrCheckBit();
-    };
-    moreMenu.addEventListener('click', (e) => {
-      if ((/** @type {Element} */ (e.target)).closest('button')) setTimeout(closeMore, 0);
-    });
-    document.addEventListener('mousedown', (e) => {
-      if (!moreMenu.hidden && !(/** @type {Element} */ (e.target)).closest('#moreMenu, #moreMenuBtn')) closeMore();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !moreMenu.hidden) { e.stopPropagation(); closeMore(); }
-    }, true);
-  })();
   if ($('#themeBtn')) $('#themeBtn').onclick = toggleTheme;
   const goHome = () => {
     Panels.closeSide();
@@ -550,7 +517,6 @@ async function init() {
     }
     $('#input')?.focus();
   };
-  if ($('#homeBtn')) $('#homeBtn').onclick = goHome;
   if ($('#brandHomeBtn')) $('#brandHomeBtn').onclick = goHome;
   // The same as Ctrl+B. With a toggle of its own the icon opened a menu 2 px wide after Ctrl+B had closed it.
   if ($('#menuBtn')) $('#menuBtn').onclick = () => Panels.toggleSide();
@@ -563,14 +529,6 @@ async function init() {
       Panels.renderProof();
       $('#inspTabs [aria-selected="true"]')?.focus();
     }
-  };
-  const rightPanelToggleBtn = $('#rightPanelToggleBtn');
-  const syncRightPanelBtn = (hidden) => {
-    if (!rightPanelToggleBtn) return;
-    rightPanelToggleBtn.setAttribute('aria-pressed', hidden ? 'false' : 'true');
-    rightPanelToggleBtn.title = hidden ? 'Show right panel (Ctrl+J)' : 'Hide right panel (Ctrl+J)';
-    rightPanelToggleBtn.setAttribute('aria-label', rightPanelToggleBtn.title);
-    rightPanelToggleBtn.innerHTML = icon(hidden ? 'panelRightOpen' : 'panelRightClose');
   };
   const toggleStagePanel = (forceHidden, persist = true) => {
     try {
@@ -586,7 +544,7 @@ async function init() {
           Promise.resolve(api.browserStream(cv?.data?.projectDir || S.project || 'default', 'stop')).catch(() => {});
         }
       }
-      syncRightPanelBtn(hidden);
+      window.Shell.sync();
     } catch (err) {
       console.error('toggleStagePanel failed:', err);
     }
@@ -594,8 +552,7 @@ async function init() {
   window.setStageHidden = (hidden, persist = false) => toggleStagePanel(hidden, persist);
   // Empty at the start, so closed: a tab the user picks or a page the agent opens brings it up.
   document.body.classList.add('stage-hidden');
-  syncRightPanelBtn(true);
-  if (rightPanelToggleBtn) rightPanelToggleBtn.onclick = () => toggleStagePanel();
+  window.Shell.init();
   $('#detailsCloseBtn').onclick = () => {
     document.body.classList.remove('details-open');
     $('#moreMenuBtn').focus();
@@ -610,15 +567,11 @@ async function init() {
   });
   t.addEventListener('focus', () => { $('#heroOrb')?.setState?.('listening'); });
   t.addEventListener('blur', () => { $('#heroOrb')?.setState?.('idle'); });
-  if ($('#railSettings')) $('#railSettings').onclick = () => Panels.openSettings();
-  if ($('#topSettingsBtn')) $('#topSettingsBtn').onclick = () => Panels.openSettings();
-  if ($('#homeSettingsBtn')) $('#homeSettingsBtn').onclick = () => Panels.openSettings();
   if ($('#menuSettingsBtn')) $('#menuSettingsBtn').onclick = () => { Panels.closeSide(); Panels.openSettings(); };
   $('#refreshTree').onclick = () => Panels.loadTree();
   Panels.wireSearchView();
   $('#refreshGit').onclick = () => Panels.refreshGit();
-  $$('.rail button[data-view]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.view, true)));
-  $$('#sideDrawerTabs button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
+  $$('#sidebar button[data-side-tab]').forEach((b) => (b.onclick = () => Panels.showSide(b.dataset.sideTab)));
   const detailsTabs = window.DROPsUI.SegmentedControl({
     items: [
       { id: 'plan', label: 'Overview', panelId: 'planBody' },
@@ -745,7 +698,7 @@ window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCo
       e.preventDefault(); $('#input').focus();
     }
     else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
-      if (document.body.classList.contains('menu-open') || document.body.classList.contains('details-open')) {
+      if ((document.body.classList.contains('menu-open') && !window.Shell.docked()) || document.body.classList.contains('details-open')) {
         const focusInDetails = $('#inspector').contains(document.activeElement);
         Panels.closeSide();
         document.body.classList.remove('details-open');
