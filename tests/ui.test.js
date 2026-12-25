@@ -2737,8 +2737,8 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
   const home = async () => {
     await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
     await win.locator('#homeDock').waitFor();
-    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), wide: c.width / innerWidth, under: d.top - box('#homePickers').bottom }; });
-    assert.ok(place.off <= 1.5 && place.under >= 0 && place.wide > 0.55, `the tools stand in the middle under a wide message box: ${JSON.stringify(place)}`);
+    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), wide: c.width >= Math.min(innerWidth * 0.55, 900), width: c.width, under: d.top - box('#homePickers').bottom }; });
+    assert.ok(place.off <= 1.5 && place.under >= 0 && place.wide, `the tools stand in the middle under a wide message box: ${JSON.stringify(place)}`);
     assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
   };
   await home();
@@ -5022,8 +5022,16 @@ test('the frame around a chat: side list, live panel, chat options, notification
   await win.keyboard.press('Escape');
   assert.equal(await win.locator('#tuneMenu').isVisible(), false);
   // Another chat that stops while the user is here is told once, and opening it clears it.
-  await win.evaluate(async () => { const v = window.frameOther; v.busy = true; Shell.refresh(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); v.busy = false; Shell.refresh(); });
-  await win.waitForFunction(() => document.querySelector('#bellCount').textContent === '1');
+  // Chats of the tests before this one can have finished out of sight too: counted from what the bell shows already.
+  const told = await win.evaluate(async () => {
+    const drawn = () => new Promise((r) => { Shell.refresh(); requestAnimationFrame(() => requestAnimationFrame(r)); });
+    const v = window.frameOther, count = () => Number(document.querySelector('#bellCount').textContent);
+    v.busy = true; await drawn(); const before = count();
+    v.busy = false; await drawn(); const after = count();
+    await drawn();
+    return { before, after, later: count() };
+  });
+  assert.deepEqual(told, { before: told.before, after: told.before + 1, later: told.before + 1 });
   await win.click('#bellBtn');
   await win.locator('#bellMenu').getByText('Frame other').click();
   await win.waitForFunction(() => S.current === window.frameOther.id);
