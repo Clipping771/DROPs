@@ -2104,10 +2104,11 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.locator('.task-card-inline .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
     await win.waitForFunction(() => window.__sawPart);
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
+    // The queued question starts by itself and comes to the front: only after it can an earlier request stay open.
+    await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor({ state: 'attached' });
     await reveal(win.getByText('I addressed the hover report in the current task.'));
     await win.getByText('I addressed the hover report in the current task.').waitFor();
     await win.waitForFunction((title) => currentView()?.data.todos.some((t) => t.content === title && t.status === 'completed'), followUpTitle);
-    await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor({ state: 'attached' });
     await reveal(win.locator('#threads').getByText('The queued question was answered after the task.'));
     await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
