@@ -2737,6 +2737,8 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
   const home = async () => {
     await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
     await win.locator('#homeDock').waitFor();
+    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), wide: c.width / innerWidth, under: d.top - box('#homePickers').bottom }; });
+    assert.ok(place.off <= 1.5 && place.under >= 0 && place.wide > 0.55, `the tools stand in the middle under a wide message box: ${JSON.stringify(place)}`);
     assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
   };
   await home();
@@ -3315,6 +3317,16 @@ test('title bar tracks the live model and the provider-reported version', async 
       assert.ok(at.brandGap >= 0 && at.iconGap >= 0 && at.end <= (as === 'win32' ? at.w - 138 : at.w), `runs into nothing: ${where}`);
       assert.ok(at.titleIn, `the title can still be read: ${where}`);
       assert.equal(at.marked, 3, `the three buttons stand out: ${where}`);
+      // The system takes a click on a part that moves the window, and a click made by this test does not show that.
+      // The last element with a value of its own that covers a point decides, as in Electron.
+      const lost = await win.evaluate(() => {
+        const areas = [...document.querySelectorAll('.titlebar, .titlebar *')].map((el) => ({ r: el.getBoundingClientRect(), v: getComputedStyle(el).getPropertyValue('-webkit-app-region') })).filter((a) => a.r.width && /drag/.test(a.v));
+        return [...document.querySelectorAll('.titlebar button')].filter((b) => b.offsetParent).filter((b) => {
+          const r = b.getBoundingClientRect(), y = r.top + r.height / 2;
+          return [0.1, 0.5, 0.9].some((f) => { const x = r.left + r.width * f; return areas.filter((a) => a.r.left <= x && x < a.r.right && a.r.top <= y && y < a.r.bottom).at(-1)?.v !== 'no-drag'; });
+        }).map((b) => b.id);
+      });
+      assert.deepEqual(lost, [], `every button of the bar can be clicked: ${where}`);
       if (dir) await win.screenshot({ path: path.join(dir, `bar-${as}-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
     }
   }
@@ -4977,6 +4989,11 @@ test('the frame around a chat: side list, live panel, chat options, notification
   await live.getByText('index.html', { exact: true }).waitFor();
   await win.mouse.click((x[1][0] + x[1][1]) / 2, 300);
   assert.equal(await side.isVisible(), true, 'a click in the chat leaves the column open');
+  // Chats, in a chat: puts the list away and brings it back.
+  await win.click('#navChats');
+  await side.waitFor({ state: 'hidden' });
+  await win.click('#navChats');
+  await side.waitFor();
   await win.click('#liveHideBtn');
   assert.equal(await live.isVisible(), false);
   await win.click('#tuneBtn');
@@ -5005,7 +5022,7 @@ test('the frame around a chat: side list, live panel, chat options, notification
   await win.keyboard.press('Escape');
   assert.equal(await win.locator('#tuneMenu').isVisible(), false);
   // Another chat that stops while the user is here is told once, and opening it clears it.
-  await win.evaluate(async () => { const v = window.frameOther; v.busy = true; Shell.refresh(); await new Promise((r) => setTimeout(r, 120)); v.busy = false; Shell.refresh(); });
+  await win.evaluate(async () => { const v = window.frameOther; v.busy = true; Shell.refresh(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); v.busy = false; Shell.refresh(); });
   await win.waitForFunction(() => document.querySelector('#bellCount').textContent === '1');
   await win.click('#bellBtn');
   await win.locator('#bellMenu').getByText('Frame other').click();
