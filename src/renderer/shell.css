@@ -47,11 +47,15 @@
 body:not(.is-home) .titlebar { background: var(--sh-bar); border-bottom: 1px solid var(--sh-line); }
 /* The middle is the middle of the window, not of what the window buttons leave. */
 @media (min-width: 861px) { .titlebar .tb-nav { transform: translateX(67px); } [data-platform="darwin"] .titlebar .tb-nav { transform: translateX(-35px); } }
+/* Only as wide as its buttons: its empty part moves the window, and it lay over Projects, whose click was lost. */
+.titlebar .tb-right { justify-self: end; max-width: 100%; }
 .tb-left, .tb-right { display: flex; align-items: center; min-width: 0; gap: 4px; }
 .tb-right { grid-column: 3; justify-content: flex-end; gap: 10px; }
 .titlebar .brand { display: inline-flex; align-items: center; gap: 9px; padding: 4px 6px; font-size: 18px; font-weight: 500; letter-spacing: -.025em; }
 .titlebar .brand .brand-drop { width: 24px; height: 28px; flex: none; color: var(--sh-drop); }
-body.is-home .titlebar .brand .brand-drop { width: 20px; height: 20px; }
+body.is-home :is(.brand-drop, #paletteBtn) { display: none !important; }
+body.is-home .titlebar .tb-group { gap: 4px; padding: 0; border-color: transparent; background: none; }
+body.is-home .titlebar .tb-group .ui-icon-btn { height: 36px !important; border-radius: 50%; }
 body.is-home .titlebar .brand { font-size: 15px; letter-spacing: -.01em; }
 body:not(.is-home) :is(.tb-slash, .tb-proj) { display: none; }
 body:not(.is-home) .tb-ic-home, body.is-home .tb-ic-chat { display: none; }
@@ -607,3 +611,64 @@ body.side-rail .side-head .ui-icon-btn { color: var(--text); }
 .term-in-row .term-in:focus-visible { outline: 0 !important; box-shadow: none !important; }
 #termBody .term-xterm-host .xterm, #termBody .term-xterm-host .xterm-viewport { background: transparent !important; }
 [data-theme="light"] body:not(.is-home) .home-dock { padding-inline: 12px; }
+
+/* ---------- Home: one wide message box, and the tools in the middle under it ---------- */
+body.is-home #app { grid-template-rows: 58px minmax(0, 1fr); background: var(--bg); }
+body.is-home .chat { max-width: none; padding: 0 0 79px; overflow-y: auto; scrollbar-width: none; justify-content: safe center; }
+body.is-home .hero { max-width: none; margin-bottom: clamp(26px, 4.8vh, 44px); }
+body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(36px, 4vw, 52px); }
+body.is-home .composer-wrap { width: min(61vw, 936px); max-width: none; padding: 0 12px; }
+body.is-home .composer { max-width: none; align-items: center; min-height: clamp(70px, 5.6vw, 86px); border-radius: 43px; padding: clamp(10px, .8vw, 13px) clamp(11px, .85vw, 14px) clamp(10px, .8vw, 13px) clamp(15px, 1.5vw, 23px); }
+body.is-home #input { font-size: clamp(18px, 1.55vw, 23px); }
+body.is-home #input:placeholder-shown { height: 1.4em !important; } /* the height set by the script is that of the last window size */
+body.is-home .composer :is(.send, .stop) { width: clamp(48px, 3.9vw, 60px); height: clamp(48px, 3.9vw, 60px); }
+body.is-home .home-pickers { gap: 10px; margin-top: clamp(14px, 1.4vw, 20px); }
+body.is-home .home-pickers .ui-text-btn { padding: 5px 7px; font-size: clamp(13px, 1.05vw, 16px); line-height: 1.35; }
+body.is-home .home-footer { height: 74px; padding: 0 24px 16px; align-items: end; pointer-events: none; }
+body.is-home .home-footer > * { pointer-events: auto; }
+body.is-home .hf-center { grid-column: 1; grid-row: 1; justify-self: start; align-self: center; max-width: 100%; }
+body.is-home .home-dock { grid-column: 2; grid-row: 1; justify-self: center; height: 58px; gap: 3px; padding: 6px 9px; border-radius: 22px; box-shadow: none !important; }
+body.is-home .home-dock .ui-icon-btn { width: auto; height: 44px; padding: 0 12px; gap: 8px; border-radius: 15px; }
+body.is-home .home-dock .ui-icon-btn svg { width: 21px; height: 21px; stroke-width: 1.65; }
+body.is-home .home-dock .dock-name { display: inline; margin: 0; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+body.is-home .body.has-editor { padding-bottom: 80px; }
+body.is-home .body.has-editor .chat { padding: 0; }
+body.is-home .body.has-editor .composer-wrap { width: 100%; padding: 0; }
+@media (max-width: 1050px) {
+  body.is-home .composer-wrap { width: min(780px, calc(100% - 52px)); }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(30px, 5vw, 44px); }
+}
+@media (max-width: 1100px) { body.is-home .hf-center { display: none; } body.is-home .home-footer { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
+@media (max-height: 760px), (max-width: 1024px) {
+  body.is-home .chat { padding: 0 0 75px; }
+  body.is-home .droplet-orb.is-hero { transform: none; }
+}
+@media (max-height: 760px) {
+  body.is-home .hero { margin-bottom: 25px; }
+  body.is-home .hero-orb-slot { display: grid; place-items: center; height: 236px; margin-bottom: 5px; }
+  body.is-home .droplet-orb.is-hero { zoom: .86; }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(30px, 4vw, 44px); }
+}
+@media (max-height: 640px) {
+  body.is-home .chat { padding-bottom: 66px; }
+  body.is-home .hero { margin-bottom: 18px; }
+  body.is-home .hero-orb-slot { height: 174px; }
+  body.is-home .droplet-orb.is-hero { zoom: .61; }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(28px, 4vw, 35px); }
+  body.is-home .home-footer { height: 64px; padding-bottom: 6px; }
+}
+@media (max-height: 480px) {
+  body.is-home .hero { margin-bottom: 12px; }
+  body.is-home .hero-orb-slot { height: 104px; }
+  body.is-home .droplet-orb.is-hero { zoom: .37; }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: 26px; }
+  body.is-home .composer { min-height: 52px; padding: 5px 8px; }
+  body.is-home .composer :is(.send, .stop) { width: 40px; height: 40px; }
+  body.is-home .home-pickers { margin-top: 7px; }
+}
+@media (max-width: 550px) {
+  body.is-home .composer-wrap { width: calc(100% - 24px); padding: 0; }
+  body.is-home .home-dock { gap: 0; padding: 5px; }
+  body.is-home .home-dock .ui-icon-btn { flex-direction: column; width: clamp(64px, 20vw, 94px); height: 46px; padding: 2px 3px; gap: 4px; }
+  body.is-home .home-dock .dock-name { font-size: 10px; line-height: 12px; }
+}

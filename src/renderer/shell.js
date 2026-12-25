@@ -630,7 +630,11 @@ window.Shell = (() => {
     go('#sideDreamBtn', () => openPage('activity', 'brief')); go('#sideLessonsBtn', () => openPage('activity', 'lessons'));
     on('#menuThemeBtn', () => toggleTheme()); go('#menuShortcutsBtn', () => Panels.openSettings('shortcuts'));
     on('#sideHideBtn', () => { if (body.classList.contains('side-rail')) { railOff = true; sync(); } else Panels.toggleSide(); });
-    on('#navChats', () => { if (page) toChat(); });
+    // In a chat already: shows the list of chats, and puts it away when it is the one that is open.
+    on('#navChats', () => {
+      if (page) { toChat(); return; }
+      if (body.classList.contains('menu-open') && $('#sideTitle').dataset.en === 'Chats') Panels.toggleSide(); else Panels.showSide('sessions');
+    });
     on('#navProjects', () => openPage('projects'));
 
     // The live panel: drag its edge, or the arrow keys; a double click gives the first width back.

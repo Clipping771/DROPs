@@ -2387,10 +2387,10 @@ const Panels = (() => {
     const hd = $('#homeDock');
     if (hd && !hd.childElementCount && UI?.IconButton) {
       hd.append(
-        UI.IconButton({ icon: 'codeMap', label: 'Code Map', onClick: () => switchTab('map') }),
-        UI.IconButton({ icon: 'globe', label: 'Live Browser', onClick: () => switchTab('browser') }),
-        UI.IconButton({ icon: 'terminal', label: 'Terminal', onClick: () => switchTab('terminal') }),
-        UI.IconButton({ icon: 'git', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
+        UI.IconButton({ icon: 'dockMap', label: 'Code Map', onClick: () => switchTab('map') }),
+        UI.IconButton({ icon: 'dockWeb', label: 'Live Browser', onClick: () => switchTab('browser') }),
+        UI.IconButton({ icon: 'dockTerminal', label: 'Terminal', onClick: () => switchTab('terminal') }),
+        UI.IconButton({ icon: 'dockGit', label: 'Git Worktree', onClick: () => { $('#newWorktreeBtn')?.click(); } })
       );
       for (const b of hd.children) b.appendChild(h('span', 'dock-name', b.getAttribute('aria-label')));
     }
