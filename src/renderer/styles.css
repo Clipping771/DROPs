@@ -5884,68 +5884,6 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
 .tb-bit-menu.armed::after { background: var(--warn); }
 .tb-bit-menu.err::after { background: var(--err); }
 
-/* Bit Control Center Modal */
-.bit-modal { width: min(780px, 94vw) !important; }
-.bit-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--hairline);
-}
-.bit-tab {
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--text-3);
-  padding: 10px 12px;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.bit-tab:hover { color: var(--text); }
-.bit-tab.on { color: var(--text); border-bottom-color: var(--text); }
-.bit-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-.bit-stat {
-  background: var(--fill-1);
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-.bit-stat-k { font-size: 12px; color: var(--text-3); margin-bottom: 4px; }
-.bit-stat-v { font-size: 15px; font-weight: 600; color: var(--text); }
-.bit-sec {
-  background: var(--fill-1);
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.bit-sec-h { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
-.bit-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 0;
-  border-top: 1px solid var(--hairline);
-  font-size: 12.5px;
-}
-.bit-row:first-of-type { border-top: 0; }
-.bit-badge {
-  font-size: 12px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--fill-2);
-  border: 1px solid var(--hairline);
-  color: var(--text-2);
-}
-
 /* Agent turn layout (§6 & §7) */
 .agent-turn-row {
   display: flex;
@@ -7971,44 +7909,6 @@ body:not(.is-home) #body.browser-wide .chat {
 .bg-notify-title { font-size: 12px; font-weight: 600; color: var(--fg, #f5f5f7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bg-notify-summary { font-size: 12px; color: var(--fg-2, #a1a1aa); line-height: 1.4; }
 .bg-notify-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
-
-.bit-modal .bit-tabs { flex-wrap: wrap; padding-inline: 16px; }
-.bit-inc-empty, .bit-inc-card {
-  border: 1px solid var(--hairline);
-  background: var(--fill-1);
-  border-radius: 12px;
-  padding: 16px;
-  min-width: 0;
-}
-.bit-inc-card { display: grid; gap: 12px; }
-.bit-inc-head, .bit-inc-actions { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.bit-inc-head { justify-content: space-between; }
-.bit-inc-head > div { min-width: 0; flex: 1 1 240px; }
-.bit-inc-card h3, .bit-inc-empty h3 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
-.bit-inc-meta, .bit-inc-next, .bit-inc-feedback { font-size: 12px; color: var(--text-2); }
-.bit-inc-meta { margin-top: 4px; }
-.bit-inc-card p { margin: 0; overflow-wrap: anywhere; }
-.bit-inc-empty p { margin: 8px 0 0; }
-.bit-inc-feedback:empty { display: none; }
-.bit-inc-status[data-state="verified"], .bit-inc-check[data-result="passed"] strong { color: var(--ok, #4ba981); }
-.bit-inc-reason, .bit-inc-status[data-state="blocked"], .bit-inc-check[data-result="failed"] strong { color: var(--err, #d96d64); }
-.bit-inc-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; align-items: start; }
-.bit-inc-check { min-width: 0; border: 1px solid var(--hairline); border-radius: 8px; background: var(--fill-2); }
-.bit-inc-check summary { cursor: pointer; padding: 10px; font-size: 12px; }
-.bit-inc-check summary span { display: block; margin: 3px 0 0 13px; color: var(--text-2); }
-.bit-inc-output { max-height: 190px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; font-size: 12px; }
-.bit-inc-check > p { padding: 0 10px 10px; }
-.bit-inc-patch { white-space: pre; border: 1px solid var(--hairline); border-radius: 8px; }
-.bit-inc-deployment { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; border-top: 1px solid var(--hairline); padding-top: 10px; font-size: 12px; }
-.bit-inc-deployment p { flex-basis: 100%; }
-
-/* Bit setup keeps paths, commands, and evidence readable at narrow widths. */
-.bit-setup h3 { margin: 0 0 8px; font-size: 14px; }
-.bit-setup .bit-sec > .btn { margin-top: 10px; align-self: flex-start; }
-.bit-setup .bit-row { align-items: baseline; gap: 12px; }
-.bit-setup .bit-row > span { min-width: 0; overflow-wrap: anywhere; text-align: right; }
-.bit-setup p, .bit-setup code { overflow-wrap: anywhere; }
-
 
 .thread > .history-row {
   content-visibility: auto;

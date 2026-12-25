@@ -129,7 +129,7 @@ body.flow .flow-ba { --ratio: .575; position: relative; display: block; height: 
 .flow-ba input { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; } .flow-ba:focus-within { outline: 2px solid var(--f-low); outline-offset: 12px; }
 .flow-ba.play { animation: flow-sweep 1.5s .7s both cubic-bezier(.6, 0, .2, 1); } @keyframes flow-sweep { from { --x: 100%; } to { --x: 34%; } }
 
-/* ---------- the line with the drop ---------- */
+/* ---------- the line of steps ---------- */
 .flow-film { position: relative; display: flex; flex: none; height: 74px; margin: 0 34px; touch-action: none; cursor: ew-resize; user-select: none; }
 .flow-film::before, .flow-film .fill { content: ""; position: absolute; top: 25px; left: calc(50% / var(--n)); right: calc(50% / var(--n)); height: 2px; border-radius: 1px; background: var(--f-3); }
 .flow-film .fill { right: auto; width: calc((100% / var(--n)) * var(--at)); background: var(--f-low); transition: width .42s var(--f-ease); }
@@ -138,10 +138,11 @@ body.flow .flow-ba { --ratio: .575; position: relative; display: block; height: 
 .flow-film button::before { content: ""; position: absolute; left: 50%; top: 22px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--f-low); box-shadow: 0 0 0 5px var(--f-1); } .flow-film button.quiet::before { box-shadow: none; }
 .flow-film button[aria-selected="true"] { color: var(--f-hi); } .flow-film button.bad { color: var(--f-bad); } .flow-film button.bad::before { background: var(--f-bad); }
 .flow-film button:focus-visible { text-decoration: underline; text-underline-offset: 5px; } .flow-film button:focus-visible::before { box-shadow: 0 0 0 5px var(--f-1), 0 0 0 15px var(--f-3); }
-.flow-film :is(.flow-drop, .water-drop) { position: absolute; z-index: 2; left: calc((100% / var(--n)) * (var(--at) + .5)); pointer-events: none; transition: left .42s var(--f-ease); }
-.flow-film .flow-drop { top: 6px; width: 24px; height: 30px; margin-left: -12px; filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .45)); } .flow-drop path { fill: var(--f-hi); stroke: var(--f-1); stroke-width: 2; }
-.flow-film .water-drop { top: 0; margin-left: -17px; opacity: 0; } .flow-film.live .water-drop { opacity: 1; } .flow-film.live :is(.flow-drop, button[aria-selected="true"]::before) { opacity: 0; }
-.flow-film.live button[aria-selected="true"]::before { opacity: 0; } .flow-film.drag :is(.flow-drop, .fill) { transition-duration: .12s; }
+.flow-film button[aria-selected="true"]::before { opacity: 0; }
+.flow-here { position: absolute; z-index: 2; top: 19px; left: calc((100% / var(--n)) * (var(--at) + .5)); width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--f-hi); box-shadow: 0 0 0 5px var(--f-1); pointer-events: none; transition: left .42s var(--f-ease), background .25s; } .flow-film:has(.bad[aria-selected="true"]) .flow-here { background: var(--f-bad); }
+.flow-film.drag :is(.flow-here, .fill) { transition-duration: .12s; }
+/* while DROPs works, light runs along the line to where it is now */
+.flow-film.live .fill { background: linear-gradient(90deg, var(--f-low) 42%, var(--f-hi) 50%, var(--f-low) 58%) 100% 0 / 300%; animation: step-shimmer 2.2s linear infinite; }
 .flow-film button.run:not(.quiet) { background: linear-gradient(90deg, var(--f-low) 38%, var(--f-hi) 50%, var(--f-low) 62%) 100% 0 / 260%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: step-shimmer 2.2s linear infinite; }
 
 /* ---------- thinking, and the message box that shows the work ---------- */
@@ -201,7 +202,7 @@ body.flow:not(.stage-hidden) .composer-wrap { width: calc(100% - 24px); } body.f
 /* A low, stacked window: the words come first; older requests stay on the rail. */
 @media (max-width: 820px) and (max-height: 720px) {
   body.flow:not(.stage-hidden) .flow-deck { margin-top: 6px; padding-top: 0; } body.flow:not(.stage-hidden) .flow-peeks { display: none; }
-  body.flow:not(.stage-hidden) .flow-film { height: 54px; } body.flow:not(.stage-hidden) .flow-film button { padding-top: 32px; } body.flow:not(.stage-hidden) :is(.flow-film::before, .flow-film .fill) { top: 17px; } body.flow:not(.stage-hidden) .flow-film button::before { top: 14px; } body.flow:not(.stage-hidden) .flow-film .flow-drop { top: 0; }
+  body.flow:not(.stage-hidden) .flow-film { height: 54px; } body.flow:not(.stage-hidden) .flow-film button { padding-top: 32px; } body.flow:not(.stage-hidden) :is(.flow-film::before, .flow-film .fill) { top: 17px; } body.flow:not(.stage-hidden) .flow-film button::before { top: 14px; } body.flow:not(.stage-hidden) .flow-here { top: 11px; }
   body.flow:not(.stage-hidden) .composer-wrap { margin-block: 8px; } body.flow:not(.stage-hidden) .msg-user.flow-head { padding: 12px 240px 8px 24px !important; } body.flow:not(.stage-hidden) :is(.thread .turn-footer, .msg-user.flow-head > .tools) { top: 6px !important; } body.flow:not(.stage-hidden) .msg-user.flow-head > .bubble { font-size: 17px !important; }
 }
 @media (prefers-reduced-motion: reduce) { .flow-deck *, .flow-deck *::before, .flow-deck *::after, .flow-work, .flow-work * { animation: none !important; transition: none !important; } }

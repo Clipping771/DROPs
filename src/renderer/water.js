@@ -163,6 +163,7 @@ window.Water = (() => {
       const now = document.body.classList.contains('is-home') && !document.body.classList.contains('page-open');
       if (now === home) return;
       home = now;
+      input.classList.remove('writing');
       input.style.height = ''; autosize();
       if (home) enter();
     };
@@ -181,7 +182,10 @@ window.Water = (() => {
       if (Math.abs(y - level) < 26) poke(x, Math.max(-1, Math.min(1, (y - py) * .09 + Math.abs(x - px) * .012)));
       px = x; py = y;
     });
-    sea.addEventListener('pointerdown', (e) => { if (!home || e.offsetY < level - 30) return; e.preventDefault(); poke(e.offsetX, 4); input.focus(); });
+    sea.addEventListener('pointerdown', (e) => { if (!home || e.offsetY < level - 30) return; e.preventDefault(); poke(e.offsetX, 4); input.focus(); input.classList.add('writing'); });
+    // The question stands where you write: a click clears it and shows the caret, leaving brings it back.
+    document.addEventListener('pointerdown', (e) => { const el = /** @type {HTMLElement} */ (e.target); if (el.matches?.('#input, #setSearch')) el.classList.add('writing'); });
+    document.addEventListener('focusout', (e) => /** @type {HTMLElement} */ (e.target).classList?.remove('writing'));
     home = document.body.classList.contains('is-home');
     size();
   }

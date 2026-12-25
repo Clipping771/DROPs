@@ -27,6 +27,7 @@ interface Window {
   Shell: Record<string, (...args: any[]) => any>;
   Flow: Record<string, any>;
   Water: Record<string, any>;
+  BitWater: { open(canvas: HTMLElement, on: Record<string, (item?: any) => void>): Record<string, (...args: any[]) => void> };
   PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;
   uiText: typeof uiText;

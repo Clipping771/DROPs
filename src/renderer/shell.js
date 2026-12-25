@@ -597,7 +597,7 @@ window.Shell = (() => {
     }, true);
     // Escape leaves a page, as it closes everything else that lies over the chat; an open dialog is closed first.
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && page && !e.defaultPrevented && !$('.overlay, .palette, .settings-page, .ctx-menu')) { e.preventDefault(); showCurrent(); }
+      if (e.key === 'Escape' && page && !e.defaultPrevented && !$('.overlay, .palette, .settings-page, .bit-page, .ctx-menu')) { e.preventDefault(); showCurrent(); }
     });
     for (const f of $$('.tb-fold')) f.onclick = () => {
       const open = f.getAttribute('aria-expanded') !== 'true';

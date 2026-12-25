@@ -699,7 +699,7 @@ window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCo
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();
     }
-    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page')) {
+    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page, .bit-page')) {
       if ((document.body.classList.contains('menu-open') && !window.Shell.docked()) || document.body.classList.contains('details-open')) {
         const focusInDetails = $('#inspector').contains(document.activeElement);
         Panels.closeSide();

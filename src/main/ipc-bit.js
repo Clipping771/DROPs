@@ -660,7 +660,8 @@ function createBitController(ctx) {
       if (!st.configValid) return { installed: true, status: st, setup: { canConnectCli } };
       const radarPath = path.join(p, '.bit', 'radar-report.json');
       const incidents = require('../bit/incident-maintenance').listIncidents(p);
-      const inbox = tab === 'overview' ? require('../bit/maintenance').listInboxTasks(p) : [];
+      const all = tab === 'all'; // the setup page: also what takes longer to read
+      const inbox = all ? require('../bit/maintenance').listInboxTasks(p) : [];
       return {
         installed: true,
         status: st,
@@ -674,14 +675,17 @@ function createBitController(ctx) {
           healthUrl: cfg.maintenance?.monitorHealth ? cfg.maintenance.healthUrl : null,
           handover: cfg.maintenance ? require('../bit/handover').handoverStatus(p, cfg) : null,
           handoverReady: Boolean(cfg.maintenance) && fs.existsSync(path.join(p, '.bit', 'handover.json')),
-          verification: tab === 'setup' ? readVerification(p, selectedTest(cfg)) : null,
+          verification: all ? readVerification(p, selectedTest(cfg)) : null,
         },
         incidents,
+        history: require('../bit/logger').readAuditTail(readBitAuditPath(p), 200)
+          .map((e) => ({ event: e.event, timestamp: e.timestamp, proposalId: e.proposalId, kind: typeof e.details?.kind === 'string' ? e.details.kind : undefined })),
         budget: cfg.budget || {},
         verifySteps: cfg.verify?.steps || [],
-        dashboard: tab === 'overview' ? require('../bit/notifier').buildBitDashboard(p, { proposals, incidents, inbox }) : null,
-        proposals,
-        queue: tab === 'overview' ? require('../bit/queue').loadQueue(p) : [],
+        dashboard: all ? require('../bit/notifier').buildBitDashboard(p, { proposals, incidents, inbox }) : null,
+        // A fix can only go in while the repair tested in this run is still at hand.
+        proposals: proposals.map((row) => ({ ...row, usable: verifiedCandidates.has(candidateKey(p, row.proposalId)) })),
+        queue: all ? require('../bit/queue').loadQueue(p) : [],
         inbox,
         playbook: require('../bit/learning').loadPlaybook(p),
         suppressed: require('../bit/learning').listSuppressed(p),
