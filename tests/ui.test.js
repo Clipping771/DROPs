@@ -3306,13 +3306,13 @@ test('title bar tracks the live model and the provider-reported version', async 
         document.querySelector('#sessionTitle').textContent = text;
         const box = (s) => document.querySelector(s).getBoundingClientRect();
         const s = box('.tb-nav'), brand = box('#brandHomeBtn'), icons = box('#tuneBtn'), title = box('#sessionTitle'), panel = box('#livePanel');
-        return { off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), brandGap: s.left - brand.right, iconGap: icons.left - s.right, end: box('#bellBtn').right,
+        return { w: innerWidth, off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), brandGap: s.left - brand.right, iconGap: icons.left - s.right, end: box('#bellBtn').right,
           titleIn: !panel.width || (title.width >= 30 && title.right <= panel.right),
           marked: ['#paletteBtn', '#moreMenuBtn', '#bellBtn'].filter((id) => box(id).width >= 32).length };
       }, title);
       const where = `${as}, ${width} px, ${title.slice(0, 11)}: ${JSON.stringify(at)}`;
       if (width >= 1000) assert.ok(at.off <= 1.5, `in the middle: ${where}`);
-      assert.ok(at.brandGap >= 0 && at.iconGap >= 0 && at.end <= (as === 'win32' ? width - 138 : width), `runs into nothing: ${where}`);
+      assert.ok(at.brandGap >= 0 && at.iconGap >= 0 && at.end <= (as === 'win32' ? at.w - 138 : at.w), `runs into nothing: ${where}`);
       assert.ok(at.titleIn, `the title can still be read: ${where}`);
       assert.equal(at.marked, 3, `the three buttons stand out: ${where}`);
       if (dir) await win.screenshot({ path: path.join(dir, `bar-${as}-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
@@ -4986,7 +4986,9 @@ test('the frame around a chat: side list, live panel, chat options, notification
   // The wide panel leaves only the pictures of the list; closing it brings everything back.
   await live.getByRole('button', { name: 'Changes', exact: false }).first().click();
   await win.locator('#changesBody').waitFor();
-  assert.ok((await side.boundingBox()).width < 80);
+  // From 1700 px there is room for the whole list beside it (the zoomed-out macOS runner is 1829 px wide).
+  const sideW = (await side.boundingBox()).width;
+  assert.ok(await win.evaluate(() => innerWidth < 1700) ? sideW < 80 : sideW > 200, `the list beside the wide panel: ${sideW}`);
   assert.equal(await live.isVisible(), false);
   await win.click('.stage-close-btn');
   await live.waitFor();
