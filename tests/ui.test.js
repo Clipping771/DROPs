@@ -778,6 +778,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   }, project);
   const thread = win.locator('.thread:not([hidden])');
   await thread.locator('.working .wl-label').getByText('Read f4.js…').waitFor();
+  await thread.locator('.tool[data-name="task"]').waitFor(); // the live line can be drawn a moment before the card
   assert.deepEqual(await thread.locator('.tool:visible').evaluateAll((els) => els.map((el) => el.dataset.name)), ['task'], 'the sub-agent, and no card per file in the chat');
   assert.equal(await thread.locator(':scope > .tool').count(), 0);
   const list = win.locator('.task-card-inline');
@@ -5179,7 +5180,24 @@ test('Settings: writing finds the sentence, a switch flips its word, and the mea
   assert.equal(await win.locator('.set-item', { has: win.locator('#setUiLang') }).evaluate((el) => el.querySelector('.set-more')), null);
   await flip.click();
   assert.equal(await win.textContent('#setDirty'), '');
-  await win.click('.set-word[data-for="setModel"]');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+  // A few models stand on the line, without a search field; many are a wheel with one.
+  const openModels = async (settings) => {
+    await win.evaluate(async (patch) => { S.settings = await window.drops.setSettings(patch); await reloadModels(true); Panels.openSettings(); }, settings);
+    await win.click('.set-word[data-for="setModel"]');
+    await win.waitForSelector('.set-open.on [role="radio"]');
+    return win.evaluate(() => ({ count: document.querySelectorAll('.set-open.on [role="radio"]').length, line: !!document.querySelector('.set-open.on .sheet-line'), find: !!document.querySelector('.set-open.on .set-find') }));
+  };
+  const ollama = await win.evaluate(() => S.settings.ollamaEnabled !== false);
+  const few = await openModels({ ollamaEnabled: false });
+  assert.equal(few.find, !few.line, `a search field only where it can search: ${JSON.stringify(few)}`);
+  await win.keyboard.press('Escape');
+  await win.waitForTimeout(500);
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+  const many = await openModels({ ollamaEnabled: ollama, customProviders: [{ id: 'cp_many', label: 'Many', baseURL: 'http://127.0.0.1:9/v1', models: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'] }] });
+  assert.deepEqual([many.line, many.find], [false, true]);
   await win.fill('.set-open.on .set-find', 'haiku claude');
   const left = await win.$$eval('.set-open.on [role="radio"]', (l) => l.filter((b) => !b.hidden).map((b) => b.textContent));
   assert.ok(left.length && left.every((t) => /haiku/i.test(t)), `only what was looked for: ${left}`);
@@ -5187,6 +5205,7 @@ test('Settings: writing finds the sentence, a switch flips its word, and the mea
   await win.waitForTimeout(500);
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); await reloadModels(true); });
 });
 
 test('A rule DROPs keeps shows as one line in the chat, and its button opens the memory list', async () => {

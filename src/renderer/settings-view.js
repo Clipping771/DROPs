@@ -62,7 +62,7 @@ window.SettingsView = (() => {
       const buttons = opts.map((o, i) => { const b = h('button', '', o.textContent.trim()); b.type = 'button'; b.dataset.value = o.value; b.dataset.find = `${o.textContent} ${o.closest('optgroup')?.label || ''}`.toLowerCase(); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(i === at)); return b; });
       const take = (i) => { if (sel.selectedOptions[0] === opts[i]) return; sel.value = opts[i].value; sel.dispatchEvent(new Event('change', { bubbles: true })); paint(); };
       const short = opts.length < 6 && Math.max(...buttons.map((b) => b.textContent.length)) * 7.4 + 12 < item.clientWidth / opts.length;
-      const find = opts.length > 14 || sel.querySelector('optgroup') ? h('input', 'set-find') : null;
+      const find = !short && (opts.length > 14 || sel.querySelector('optgroup')) ? h('input', 'set-find') : null;
       if (find) { find.type = 'text'; find.placeholder = 'Search'; find.setAttribute('aria-label', `Search: ${sel.dataset.name}`); find.autocomplete = 'off'; inner.append(find); }
       inner.append(group); box.append(inner);
       item.querySelector('.set-label').after(box);
