@@ -355,9 +355,10 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await fromMenu('#menuSettingsBtn');
   await win.waitForSelector('.settings-page', { state: 'visible' });
   await win.click('.settings-page [data-nav="appearance"]');
-  await win.click('#themePick button[data-t="light"]');
+  await win.click('.set-word[data-for="setTheme"]');
+  await win.click('.set-open button[data-value="light"]');
   assert.equal(await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f5f5f7');
-  await win.click('#themePick button[data-t="dark"]');
+  await win.click('.set-open button[data-value="dark"]');
   assert.equal(await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#000');
   await win.click('#closeSettingsTop');
 });
@@ -401,12 +402,16 @@ test('Ctrl+, opens Settings, each section can be shown, and the Independent QA a
   for (const sec of ['general', 'appearance', 'shortcuts', 'providers', 'models', 'agent', 'context', 'tools', 'safety', 'privacy', 'advanced', 'about']) {
     await win.click(`.settings-page [data-nav="${sec}"]`);
     assert.ok(await win.isVisible(`.settings-page [data-sp="${sec}"]`), `${sec} section is shown`);
+    await win.waitForFunction((k) => { const at = document.querySelector(`.settings-page [data-sp="${k}"]`), box = document.querySelector('.set-scroll').getBoundingClientRect(), r = at.querySelector('h2').getBoundingClientRect(); return at.classList.contains('now') && r.top >= box.top && r.bottom <= box.bottom && getComputedStyle(at).opacity === '1'; }, sec, { timeout: 5000 });
   }
   assert.match(await win.textContent('.settings-page .ver'), /DROPs/);
   await win.click('.settings-page [data-nav="agent"]');
   assert.ok(await win.$eval('#setQaAgent', (el) => el.classList.contains('on')), 'Independent QA agent is on by default');
   await win.click('#setQaAgent');
+  assert.equal(await win.textContent('#setDirty'), '1 change');
   await win.click('#saveSettings');
+  await win.waitForFunction(() => S.settings.qaAgent === false && !document.querySelector('#setDirty').textContent, null, { timeout: 5000 });
+  await win.click('#closeSettingsTop');
   await win.waitForSelector('.settings-page', { state: 'detached', timeout: 5000 });
   assert.equal((await win.evaluate(() => window.drops.getSettings())).qaAgent, false, 'saving turns qaAgent off');
   await win. evaluate(() => window.drops.setSettings({ qaAgent: true }));
@@ -571,7 +576,8 @@ const filmStep = (nth) => win.locator('#flowFilm button').nth(nth).click();
 const filmResult = () => win.locator('#flowFilm button').last().click();
 const filmLabels = () => win.locator('#flowFilm button').allInnerTexts();
 const reveal = (locator) => locator.first().evaluate((el) => window.Flow.show(el)); // brings the request it belongs to in front
-const openPlan = () => win.locator('#flowWork .flow-nowrow').evaluate((b) => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); });
+// The row can be clicked one frame after the list exists; a click before that would be lost.
+const openPlan = () => win.locator('#flowWork .flow-nowrow:enabled').evaluate((b) => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); });
 
 test('a web tool and its final answer can share a model response without hiding the answer', async () => {
   const project = fs.mkdtempSync(path.join(tmp, 'chat-server-tools-'));
@@ -776,6 +782,7 @@ test('a plan run by sub-agents shows one list and one live line; their steps sta
   assert.equal(await thread.locator(':scope > .tool').count(), 0);
   const list = win.locator('.task-card-inline');
   await openPlan();
+  await win.locator('#flowWork .flow-nowrow').waitFor(); // it opens with the first step
   assert.match(await win.locator('#flowWork .flow-nowrow').innerText(), /^First part\s+1 of 2/);
   await list.waitFor({ state: 'visible' });
   assert.match(await list.innerText(), /^First part\s+Second part$/);
@@ -846,20 +853,20 @@ test('a custom provider has a Context size that can be typed, rejected and left 
   try {
     await row.locator('.prov-edit').click();
     await field.waitFor();
-    assert.equal(await field.getAttribute('placeholder'), 'Automatic');
+    assert.equal(await field.getAttribute('placeholder'), 'automatic');
     await field.fill('a lot');
     await win.click('#confirmAddCustom');
     await win.locator('#addProvStatus').getByText(/in tokens, for example 32768/).waitFor();
     assert.equal(await saved(), null);
     await field.fill('32k');
     await win.click('#confirmAddCustom');
-    await field.waitFor({ state: 'hidden' });
+    await win.locator('#cancelAddCustom').waitFor({ state: 'hidden' }); // the sentence is free for a new one again
     assert.equal(await saved(), 32768);
     await row.locator('.prov-edit').click();
     assert.equal(await field.inputValue(), '32768');
     await field.fill('');
     await win.click('#confirmAddCustom');
-    await field.waitFor({ state: 'hidden' });
+    await win.locator('#cancelAddCustom').waitFor({ state: 'hidden' }); // the sentence is free for a new one again
     assert.equal(await saved(), null, 'empty means automatic again');
   } finally {
     await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); });
@@ -1270,7 +1277,8 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
       ['rgb(245, 245, 247)', 'rgb(245, 245, 247)', 'dropFall', 'dropRipple'],
       ['rgb(29, 29, 31)', 'rgb(29, 29, 31)', 'dropFall', 'dropRipple'],
     ]);
-    assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0);
+    assert.equal(await win.locator('.thread:not([hidden]) .working .water-drop').count(), 0, 'the drop falls in one place only: the message box');
+    assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark i').count(), 3);
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
@@ -2251,49 +2259,67 @@ test('permission picker exposes four permission profiles and preserves legacy se
   await win.evaluate(() => setMode('review'));
   const trigger = (await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn';
   await win.click(trigger);
-  await win.waitForSelector('.opts-menu.opts-panel', { state: 'visible', timeout: 5000 });
-  const options = win.getByRole('menuitemradio');
-  const modes = await options.evaluateAll((els) => els.map((e) => e.dataset.mode));
+  const sheet = win.getByRole('dialog', { name: 'What DROPs may do' }), profiles = sheet.getByRole('radiogroup', { name: 'Permission mode' });
+  await sheet.waitFor({ timeout: 5000 });
+  const modes = await profiles.getByRole('radio').evaluateAll((els) => els.map((e) => e.dataset.mode));
   assert.deepEqual(modes, ['plan', 'sandbox', 'auto-review', 'yolo']);
   const labels = ['Read only', 'Sandbox', 'Auto review', 'Full auto'];
-  const boxes = await Promise.all(labels.map((name) => win.getByRole('menuitemradio', { name, exact: true }).boundingBox()));
-  assert.ok(boxes.every((box) => box && box.x === boxes[0].x && box.width === boxes[0].width));
-  assert.ok(boxes.slice(1).every((box, i) => box.y >= boxes[i].y + boxes[i].height));
-  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'This session uses Review.');
-  assert.deepEqual(await win.locator('.opts-panel .perm-option:not(.on) .perm-summary').allTextContents(),
-    ['Runs in Docker, asks you first', 'Runs safe Docker checks, blocks risky', 'Edits, runs and uses apps without asking'], 'every mode says what it does, not only the chosen one');
-  assert.equal(await win.getByRole('menuitemradio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit, run commands and use apps on this computer without asking.');
+  const grown = () => sheet.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  await grown();
+  const boxes = await Promise.all(labels.map((name) => profiles.getByRole('radio', { name, exact: true }).boundingBox()));
+  assert.ok(boxes.every((box) => box && Math.abs(box.y - boxes[0].y) < 1 && Math.abs(box.width - boxes[0].width) < 1), 'one line');
+  assert.ok(boxes.slice(1).every((box, i) => box.x >= boxes[i].x + boxes[i].width - 1), 'from the least to the most freedom');
+  const says = () => sheet.evaluate((el) => [el.querySelector('h3').textContent, el.querySelector('.sheet-top p').textContent, ...[...el.querySelectorAll('.sheet-can span')].map((x) => x.textContent)]);
+  assert.deepEqual(await says(), ['Review', 'This session uses Review.', 'By itself', 'Never', 'Never', 'Never']);
+  // Dragging the drop along the line shows what every mode allows, and chooses none of them until it is let go.
+  const middle = (b) => [b.x + b.width / 2, b.y + 26];
+  await win.mouse.move(...middle(boxes[0])); await win.mouse.down();
+  const told = [];
+  for (const box of boxes.slice(1)) { await win.mouse.move(...middle(box), { steps: 3 }); told.push(await says()); }
+  assert.equal(await win.evaluate(() => currentOpts().mode), 'review', 'passing over Full auto does not choose it');
+  assert.deepEqual(told, [
+    ['Sandbox', 'Commands run in Docker, and DROPs asks you first.', 'By itself', 'Asks you', 'Asks you', 'Asks you'],
+    ['Auto review', 'Runs safe checks in Docker by itself. Risky commands are blocked.', 'By itself', 'Asks you', 'Safe checks alone', 'Asks you'],
+    ['Full auto', 'Works without asking. Dangerous commands are still blocked.', 'By itself', 'By itself', 'By itself', 'By itself'],
+  ], 'every mode says what it does');
+  await win.mouse.move(...middle(boxes[1]), { steps: 3 }); await win.mouse.up();
+  assert.equal(await win.evaluate(() => currentOpts().mode), 'sandbox', 'the stop where the drop was let go');
+  await win.evaluate(() => { closeOptsMenu(); setMode('review'); });
+  await win.click(trigger);
+  await sheet.waitFor();
+  await grown();
+  assert.equal(await profiles.getByRole('radio', { name: 'Full auto', exact: true }).getAttribute('title'), 'Edit, run commands and use apps on this computer without asking.');
 
-  // The description stays available on the effort option without taking up a second heading.
-  await win.click('.opts-panel [data-effort="medium"]');
+  await sheet.locator('[data-effort="medium"]').click();
   assert.equal(await win.getByRole('radio', { name: 'Medium', exact: true }).getAttribute('title'), 'Medium: Balanced speed and depth');
-  assert.equal(await win.getAttribute('.opts-panel [data-effort="medium"]', 'aria-checked'), 'true');
-  assert.equal(await win.locator('.effort-current').textContent(), 'Medium');
-  // The line joins the first and the last dot, with no gap at either end.
-  const gaps = await win.evaluate(() => {
-    const steps = document.querySelector('.opts-panel .effort-steps');
-    const line = getComputedStyle(steps, '::before');
-    const at = steps.getBoundingClientRect();
-    const dots = [...steps.querySelectorAll('.effort-dot')].map((d) => { const r = d.getBoundingClientRect(); return r.x + r.width / 2; });
-    return [at.x + parseFloat(line.left) - dots[0], at.right - parseFloat(line.right) - dots.at(-1)];
+  assert.equal(await sheet.locator('[data-effort="medium"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await sheet.locator('.effort-current').textContent(), 'Thinking: Medium. Balanced speed and depth.');
+  // The line joins the first and the last dot, and the drop stands on the chosen one.
+  const gaps = await sheet.evaluate((el) => {
+    const line = el.querySelector('.sheet-modes'), at = line.getBoundingClientRect(), rule = getComputedStyle(line, '::before');
+    const dots = [...line.querySelectorAll('button')].map((d) => { const r = d.getBoundingClientRect(); return r.x + r.width / 2; });
+    const drop = line.querySelector('.sheet-drop').getBoundingClientRect();
+    return [at.x + parseFloat(rule.left) - dots[0], at.right - parseFloat(rule.right) - dots.at(-1), drop.x + drop.width / 2 - dots[0]];
   });
-  assert.ok(gaps.every((g) => Math.abs(g) < 1), `the effort line reaches both end dots: ${gaps}`);
+  assert.ok(gaps.every((g) => Math.abs(g) < 1), `the line and the drop: ${gaps}`);
   for (const theme of process.env.DROPS_PICTURE_DIR ? ['dark', 'light'] : []) {
     const was = await win.evaluate((t) => { const old = document.documentElement.dataset.theme; document.documentElement.dataset.theme = t; return old; }, theme);
-    await win.locator('.opts-panel').screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, `permission-menu-${theme}.png`) });
+    await sheet.screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, `permission-menu-${theme}.png`) });
     await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, was);
   }
 
-  assert.equal(await win.getAttribute('.opts-panel [data-mode="plan"]', 'aria-checked'), 'true');
+  assert.equal(await win.getAttribute('.mode-sheet [data-mode="plan"]', 'aria-checked'), 'true');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'review');
   // Choosing Read only explicitly switches to its permission profile.
-  await win.click('.opts-panel [data-mode="plan"]');
-  await win.waitForSelector('.opts-menu.opts-panel', { state: 'detached', timeout: 5000 });
+  await sheet.locator('[data-mode="plan"]').click();
+  assert.equal(await sheet.locator('.sheet-top p').textContent(), 'Looks and plans. Changes nothing.');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.box-sheet', { state: 'detached', timeout: 5000 });
   assert.equal(await win.textContent('#optsLabel'), 'Read only · medium');
   assert.equal(await win.evaluate(() => currentOpts().mode), 'plan');
   await win.locator(trigger).press('Enter');
-  assert.equal(await win.locator('.opts-panel [data-mode="plan"]').evaluate((el) => el === document.activeElement), true);
-  assert.equal(await win.locator('.perm-option.on .perm-summary').textContent(), 'Looks and plans, changes nothing');
+  assert.equal(await win.locator('.mode-sheet [data-mode="plan"]').evaluate((el) => el === document.activeElement), true);
+  assert.equal(await sheet.locator('.sheet-top p').textContent(), 'Looks and plans. Changes nothing.');
   await win.keyboard.press('Escape');
   assert.equal(await win.locator(trigger).evaluate((el) => el === document.activeElement), true);
   await win.evaluate(() => { setMode('ask'); persistOpts(); });
@@ -2589,7 +2615,7 @@ test('the permission picker stays above its trigger and overlays a newly arrived
       });
     });
     await win.waitForFunction((selector) => {
-      const menu = document.querySelector('.opts-panel');
+      const menu = document.querySelector('.mode-sheet');
       const menuBounds = menu.getBoundingClientRect();
       const approval = document.querySelector('#approvalDock .perm').getBoundingClientRect();
       const trigger = document.querySelector(selector).getBoundingClientRect();
@@ -2599,12 +2625,12 @@ test('the permission picker stays above its trigger and overlays a newly arrived
       const overlapTop = Math.max(menuBounds.top, approval.top);
       const overlapBottom = Math.min(menuBounds.bottom, approval.bottom);
       return menuBounds.top >= titlebar.bottom &&
-        Math.abs(trigger.top - menuBounds.bottom - 8) < 1 &&
+        menuBounds.bottom <= trigger.top + 1 &&
         overlapLeft < overlapRight && overlapTop < overlapBottom &&
-        document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)?.closest('.opts-panel') === menu;
+        document.elementFromPoint((overlapLeft + overlapRight) / 2, (overlapTop + overlapBottom) / 2)?.closest('.mode-sheet') === menu;
     }, trigger, { timeout: 5000 });
-    await win.locator('.opts-panel [data-effort="medium"]').click();
-    assert.equal(await win.locator('.opts-panel [data-effort="medium"]').getAttribute('aria-checked'), 'true');
+    await win.locator('.mode-sheet [data-effort="medium"]').click();
+    assert.equal(await win.locator('.mode-sheet [data-effort="medium"]').getAttribute('aria-checked'), 'true');
     assert.ok(await win.locator('#approvalDock .perm').isVisible());
   } finally {
     await win.evaluate(() => {
@@ -2775,8 +2801,16 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
   const home = async () => {
     await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
     await win.locator('#homeDock').waitFor();
-    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), size: c.width >= d.width && c.width <= 744 && c.height <= 70 && [...document.querySelectorAll('.droplet-halo-dot')].every((x) => x.offsetWidth >= 5), width: c.width, under: d.top - box('#homePickers').bottom }; });
-    assert.ok(place.off <= 1.5 && place.under >= 0 && place.size, `the tools stand in the middle under a message box that is not too big, and the dots round the drop can be seen: ${JSON.stringify(place)}`);
+    const place = await win.evaluate(() => {
+      const box = (q) => document.querySelector(q).getBoundingClientRect(), chat = box('.chat'), water = chat.top + parseFloat(document.querySelector('.chat').style.getPropertyValue('--level'));
+      const tools = [...document.querySelectorAll('#homeDock .ui-icon-btn')].map((b) => { const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, l: r.left, r: r.right, b: r.bottom }; });
+      const words = box('#input'), row = box('#homePickers'), orb = box('#heroOrb .droplet-svg-wrap'), wide = chat.width >= 1180;
+      return { wide, water, tools, words: [words.top, words.bottom], row: [row.left, row.right, row.top, row.bottom], orb: [orb.top, orb.bottom], h: innerHeight, w: innerWidth };
+    });
+    const seen = JSON.stringify(place);
+    assert.ok(place.orb[0] >= 0 && place.orb[1] <= place.words[0] && place.words[1] <= place.water + 1 && place.row[2] >= place.water, `the drop, the words, the water and the controls, one under the other: ${seen}`);
+    assert.ok(place.tools.every((t) => t.l >= 0 && t.r <= place.w && t.b <= place.h + 1), `every tool is in the window: ${seen}`);
+    assert.ok(place.tools.every((t) => (place.wide ? Math.abs(t.y - place.water) < 20 && (t.r <= place.row[0] || t.l >= place.row[1]) : t.y > place.row[3])), `the tools float on the water beside the words, or stand under them: ${seen}`);
     assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
   };
   await home();
@@ -3029,7 +3063,7 @@ test('Preview offers the project start command and keeps the split when opening 
   assert.equal((await chat.boundingBox()).width, width);
 });
 
-test('home ignores blank sessions and continues the latest conversation in the project', async () => {
+test('Home shows no chat names, and the side menu opens the latest conversation of the project', async () => {
   const project = path.join(tmp, 'proj-home-continue');
   fs.mkdirSync(project);
   const previous = await win.evaluate(async (dir) => {
@@ -3040,7 +3074,6 @@ test('home ignores blank sessions and continues the latest conversation in the p
     Panels.renderHero();
     return currentView().id;
   }, project);
-  assert.equal(await win.locator('#homeContinue button').count(), 0);
   assert.equal(await win.locator('#hero').isVisible(), true);
 
   await win.evaluate(async () => {
@@ -3051,7 +3084,11 @@ test('home ignores blank sessions and continues the latest conversation in the p
     await newSession();
     await Panels.renderSessions();
   });
-  await win.getByRole('button', { name: /Continue Review todo storage/ }).click();
+  assert.equal(await win.locator('.chat').getByText('Review todo storage').isVisible(), false);
+  const chats = win.locator('[data-side-tab="sessions"]');
+  if (await chats.isHidden()) await win.click('#menuBtn');
+  await chats.click(); // the menu opens on the part that was used last
+  await win.locator('#sessionList .row.session', { hasText: 'Review todo storage' }).click();
   assert.equal(await win.evaluate(() => currentView().id), previous);
   assert.equal(await win.locator('#hero').isVisible(), false);
   await win.getByText('How are tasks stored?', { exact: true }).waitFor();
@@ -3077,8 +3114,10 @@ test('Home keeps the composer and controls visible in a short window', async () 
     const composer = await win.locator('#composer').boundingBox();
     const pickers = await win.locator('#homePickers').boundingBox();
     const footer = await win.locator('#homeFooter').boundingBox();
-    assert.ok(composer.y + composer.height <= pickers.y + 1);
-    assert.ok(pickers.y + pickers.height <= footer.y + 1);
+    assert.ok(pickers.y >= composer.y && pickers.y + pickers.height <= composer.y + composer.height + 1, 'the model and the mode are in the message box');
+    assert.ok(composer.y + composer.height <= footer.y + 1);
+    const drop = await win.locator('#heroOrb .droplet-svg-wrap').boundingBox();
+    assert.ok(drop.y >= 0 && drop.y + drop.height <= composer.y + 1, 'the drop is above the words');
     assert.ok(await win.locator('#homeModelBtn').isVisible());
     assert.ok(await win.locator('#homeModeBtn').isVisible());
     assert.ok(await win.locator('#homeDock').isVisible());
@@ -3562,7 +3601,7 @@ test('a saved provider loads every catalog page, including a slow first response
   });
   await win.waitForFunction(() => innerHeight < 600);
   await win.locator('#homeModelBtn').click({ timeout: 5000 });
-  const picker = win.locator('.home-model-menu');
+  const picker = win.locator('.model-sheet');
   const bounds = await picker.evaluate((menu) => {
     const list = menu.querySelector('.mm-list');
     const frame = menu.getBoundingClientRect();
@@ -4469,7 +4508,7 @@ test('finished files stand in the chat as a card: pictures side by side, every f
   }
 });
 
-test('while a plan runs, a light runs over the words of its current step and the working line keeps the drop', async () => {
+test('while a plan runs, a light runs over the words of its current step and the message box keeps the drop', async () => {
   const dir = process.env.DROPS_PICTURE_DIR; // to look at the result by eye
   const shown = await win.evaluate(async () => {
     if (!S.project) await openScratchProject(); // without one, a new session waits for a folder picker
@@ -4482,13 +4521,14 @@ test('while a plan runs, a light runs over the words of its current step and the
     ev('turn-start', { turnIndex: 0, title: 'Plan' });
     ev('status', { busy: true });
     ev('todos', { todos: [{ id: 'a', content: 'Read the current page', status: 'completed' }, { id: 'b', content: 'Build the product list', status: 'in_progress' }, { id: 'c', content: 'Check it on a phone', status: 'pending' }] });
+    Flow.draw();
     const row = v.taskCard.querySelector('.tci-row.in_progress'); // the checklist is in the message box while DROPs works
     const left = (el) => Math.round(el.getBoundingClientRect().left);
     const moving = row.querySelector('.tm-now').getAnimations({ subtree: true }).length; // three dots, and the slow turn
     const ring = row.querySelector('.tm-now').getBoundingClientRect(), box = row.querySelector('.tci-ic').getBoundingClientRect();
     const tops = [...v.taskCard.querySelectorAll('.tci-t')].map((el) => el.getBoundingClientRect().top);
     const shimmering = [...v.taskCard.querySelectorAll('.tci-t')].filter((el) => getComputedStyle(el).animationName === 'step-shimmer').map((el) => el.textContent);
-    return { shimmering, clipped: getComputedStyle(row.querySelector('.tci-t')).webkitBackgroundClip, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, drop: !!v.working.querySelector('.water-drop'),
+    return { shimmering, clipped: getComputedStyle(row.querySelector('.tci-t')).webkitBackgroundClip, evenSteps: Math.abs(tops[2] - 2 * tops[1] + tops[0]) < 1, dots: v.working.querySelectorAll('.chat-typing-mark i').length, drop: !!document.querySelector('#flowWork .water-drop').offsetWidth,
       offCentre: ['left', 'top'].map((side) => Math.round(Math.abs(ring[side] + ring[side === 'left' ? 'width' : 'height'] / 2 - box[side] - box[side === 'left' ? 'width' : 'height'] / 2))),
       textLefts: new Set([...v.taskCard.querySelectorAll('.tci-t')].map(left)).size, moving };
   });
@@ -4500,7 +4540,7 @@ test('while a plan runs, a light runs over the words of its current step and the
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   assert.deepEqual(calm, ['none', false, 'none'], 'without motion the words are plain and readable');
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
-  assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
+  assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, dots: 3, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
 
 test('the chat shows one request on a card, its real steps on a line, and the older requests behind it', async () => {
@@ -4576,9 +4616,9 @@ test('the chat shows one request on a card, its real steps on a line, and the ol
     assert.equal(await chosen.innerText(), 'Result');
     assert.equal(await win.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollWidth > c.clientWidth; }), false);
 
-    // Home and back: the model and mode go below the box there, and into it here.
+    // Home and back: the model and mode stay in the message box.
     await win.locator('#brandHomeBtn').click();
-    assert.equal(await win.evaluate(() => document.body.classList.contains('flow') || document.querySelector('#composer').contains(document.querySelector('#homePickers'))), false);
+    assert.equal(await win.evaluate(() => !document.body.classList.contains('flow') && document.querySelector('#composer').contains(document.querySelector('#homePickers'))), true);
   } finally {
     await win.evaluate(() => { for (const x of ['flowEv', 'flowAsk', 'flowTool', 'flowEnd']) delete window[x]; });
   }
@@ -4644,10 +4684,13 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
     const recording = editBtn.classList.contains('recording');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     const updatedLabel = document.querySelector('#setKbdList .kbd-edit[data-sc="toggleTheme"]')?.textContent || '';
-    document.querySelector('#saveSettings').click();
-    for (let i = 0; i < 100 && (document.querySelector('.settings-page') || S.settings?.shortcuts?.toggleTheme !== 'Ctrl+Shift+U'); i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    const save = async (want) => {
+      document.querySelector('#saveSettings').click();
+      for (let i = 0; i < 100 && (S.settings?.shortcuts?.toggleTheme !== want || document.querySelector('#setDirty').textContent); i++) await new Promise((r) => setTimeout(r, 50));
+      document.querySelector('#closeSettingsTop').click();
+      for (let i = 0; i < 100 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    await save('Ctrl+Shift+U');
     const saved = S.settings?.shortcuts?.toggleTheme || '';
     const themeBefore = S.theme;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
@@ -4660,16 +4703,15 @@ test('editable keyboard shortcuts: recording a new shortcut in Settings saves it
     }
     Panels.openSettings();
     document.querySelector('#setKbdList .kbd-reset[data-sc-reset="toggleTheme"]')?.click();
-    document.querySelector('#saveSettings')?.click();
-    await new Promise((r) => setTimeout(r, 100));
-    document.querySelector('#closeSettings')?.click();
-    return { recording, updatedLabel, saved, themeBefore, themeAfter };
+    await save(undefined);
+    return { recording, updatedLabel, saved, themeBefore, themeAfter, reset: S.settings?.shortcuts?.toggleTheme ?? null };
   });
   assert.equal(res.error, undefined);
   assert.equal(res.recording, true);
   assert.equal(res.updatedLabel, 'Ctrl Shift U');
   assert.equal(res.saved, 'Ctrl+Shift+U');
   assert.notEqual(res.themeAfter, res.themeBefore);
+  assert.equal(res.reset, null, 'Reset brings the old shortcut back');
 });
 
 test('small controls take a click in an area of at least 24 pixels', async () => {
@@ -4684,7 +4726,7 @@ test('small controls take a click in an area of at least 24 pixels', async () =>
       for (let y = Math.floor(r.top) - 12; y < r.bottom + 12; y++) if (el.contains(document.elementFromPoint(x, y))) n++;
       return n;
     };
-    const out = [tall([...document.querySelectorAll('.settings-page .toggle')].find((t) => t.checkVisibility()))];
+    const out = ['.set-flip', '.set-word[data-for]', '.set-nav .nav', '#closeSettingsTop'].map((q) => tall([...document.querySelectorAll(`.settings-page ${q}`)].find((t) => t.checkVisibility())));
     document.querySelector('.settings-page [data-close]').click();
     await new Promise((r) => setTimeout(r, 300));
     out.push(tall(document.querySelector('#brandHomeBtn')));
@@ -4709,17 +4751,22 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
     const bnMenuLater = document.querySelector('#menuSettingsBtn span:last-child')?.textContent;
     const bnNav = document.querySelector('.settings-page .set-nav .nav[data-nav="general"]')?.textContent || '';
     const bnSave = document.querySelector('.settings-page #saveSettings')?.textContent || '';
-    document.querySelector('#saveSettings').click();
-    for (let i = 0; i < 20 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    const bnGroup = document.querySelector('.settings-page [data-grp="permissions"]')?.textContent || '', bnTitle = document.querySelector('.settings-page [data-sp="general"] h2')?.textContent || '';
+    const save = async (want) => {
+      document.querySelector('#saveSettings').click();
+      for (let i = 0; i < 100 && (S.settings.uiLanguage !== want || document.querySelector('#setDirty').textContent); i++) await new Promise((r) => setTimeout(r, 50));
+      document.querySelector('#closeSettingsTop').click();
+      for (let i = 0; i < 100 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    await save('bn');
     // Reopen Settings and restore English
     Panels.openSettings();
     const sel2 = document.querySelector('#setUiLang');
     sel2.value = 'en';
     sel2.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('#saveSettings').click();
-    for (let i = 0; i < 20 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
+    await save('en');
     const enMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
-    return { bnLang, bnMenu, bnMode, bnNav, bnSave, enMenu, bnMenuLater, bnWords, enWords: words() };
+    return { bnLang, bnMenu, bnMode, bnNav, bnSave, bnGroup, bnTitle, enMenu, bnMenuLater, bnWords, enWords: words() };
   });
   assert.equal(res.error, undefined);
   assert.equal(res.bnLang, 'bn');
@@ -4729,7 +4776,9 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
   assert.deepEqual(res.bnWords, ['চ্যাট', 'প্রজেক্ট', 'প্লাগইন']);
   assert.deepEqual(res.enWords, ['Chats', 'Projects', 'Plugins']);
   assert.equal(res.bnNav, 'সাধারণ');
-  assert.equal(res.bnSave, 'পরিবর্তন সংরক্ষণ করুন');
+  assert.equal(res.bnSave, 'সংরক্ষণ');
+  assert.equal(res.bnGroup, 'অনুমতি');
+  assert.equal(res.bnTitle, 'সাধারণ');
   assert.equal(res.enMenu, 'Settings');
 });
 
@@ -4974,19 +5023,30 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
     await win.locator('.settings-page .set-nav button', { hasText: section }).click();
   };
   await resizeWindow(1280, 800);
-  await open('API keys & providers');
-  const rows = await win.$$eval('#provActiveList .prov-row', (list) => list.map((row) => [...row.children].filter((el) => el.checkVisibility()).map((el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), mid: r.y + r.height / 2 }; })));
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_one', label: 'One', baseURL: 'http://127.0.0.1:9/v1', models: ['a'] }, { id: 'cp_two', label: 'A second server with a longer name', baseURL: 'http://127.0.0.1:9/v1', models: ['b'] }] }); });
+  await open('Providers');
+  const rows = await win.$$eval('#provActiveList .prov-row', (list) => list.map((row) => {
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), top: r.top, bottom: r.bottom, mid: r.y + r.height / 2 }; };
+    return { name: box(row.querySelector('.set-label')), key: box(row.querySelector('input')), acts: [...row.querySelectorAll('.set-acts > *')].filter((el) => el.checkVisibility()).map((el) => ({ text: el.textContent, ...box(el) })), all: box(row) };
+  }));
   assert.ok(rows.length >= 2);
-  for (const row of rows) {
-    assert.deepEqual(row.map((c) => c.x), rows[0].map((c) => c.x), 'every provider uses the same columns');
-    assert.ok(Math.max(...row.map((c) => c.mid)) - Math.min(...row.map((c) => c.mid)) < 14, 'name, key, Test and remove are on one line');
-  }
+  rows.forEach((row, i) => {
+    assert.deepEqual(row.acts.map((c) => [c.text, c.x]), rows[0].acts.map((c) => [c.text, c.x]), 'every provider has the same actions in the same places');
+    assert.deepEqual(row.acts.map((c) => c.text), ['Test', 'Change', 'Remove']);
+    assert.equal(row.name.x, rows[0].name.x, 'every sentence starts at the same edge');
+    assert.ok(row.key.top >= row.name.top - 2 && row.key.bottom <= row.name.bottom + 2, 'the key is part of the sentence');
+    assert.ok(Math.max(...row.acts.map((c) => c.mid)) - Math.min(...row.acts.map((c) => c.mid)) < 2, 'Test, Change and Remove are on one line');
+    assert.ok(row.acts[0].top >= row.name.bottom - 1 && (!i || row.all.top >= rows[i - 1].all.bottom - 1), 'nothing lies on something else');
+  });
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); });
   await open('Appearance');
-  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['Standard', 'Comfortable']);
+  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['standard', 'comfortable']);
+  assert.deepEqual(await win.$$eval('[data-for="setChatWidth"], [data-for="setDensity"]', (l) => l.map((e) => e.textContent)), ['standard', 'comfortable'], 'the sentence says what is chosen');
   await open('About');
   assert.ok(await win.evaluate(() => document.querySelector('#aboutLessonsBtn').closest('.set-item').querySelector('.set-label').getBoundingClientRect().width) > 300, 'the text is not squeezed by its buttons');
   await resizeWindow(800, 600);
-  await open('Privacy & data');
+  await open('Privacy');
+  await win.waitForTimeout(900); // the row of names follows the dive
   const nav = await win.evaluate(() => { const n = document.querySelector('.settings-page .set-nav').getBoundingClientRect(), b = document.querySelector('.settings-page .set-nav button.on').getBoundingClientRect(); return { h: n.height, w: n.width, seen: b.left >= n.left && b.right <= n.right + 1 }; });
   assert.ok(nav.h < 90 && nav.w > 600 && nav.seen, `sections are one row and the open one is in view: ${JSON.stringify(nav)}`);
   await win.click('#closeSettingsTop');
@@ -5000,16 +5060,16 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
   await resizeWindow(1440, 900);
 });
 
-test('Settings: list boxes show their arrow in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
+test('Settings: words that can be changed are marked in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
   await resizeWindow(1280, 720);
   const theme = await win.evaluate(() => document.documentElement.dataset.theme);
   await win.evaluate(() => Panels.openSettings());
   for (const t of ['dark', 'light']) {
     const bad = await win.evaluate((name) => {
       document.documentElement.dataset.theme = name;
-      return [...document.querySelectorAll('.settings-page select.select')].filter((el) => !getComputedStyle(el).backgroundImage.includes('svg')).map((el) => el.id);
+      return [...document.querySelectorAll('.settings-page .set-word')].filter((el) => el.checkVisibility() && (getComputedStyle(el).backgroundImage === 'none' || !(el.textContent || el.dataset.on || el.value || el.placeholder))).map((el) => el.id || el.dataset.for || el.dataset.sc);
     }, t);
-    assert.deepEqual(bad, [], `${t}: a list box looks like a text field without its arrow`);
+    assert.deepEqual(bad, [], `${t}: a word that can be changed has its line under it, and says something`);
   }
   await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
   const pages = await win.$$eval('.settings-page [data-nav]', (l) => l.map((b) => b.dataset.nav));
@@ -5021,9 +5081,8 @@ test('Settings: list boxes show their arrow in both themes, every page fits, and
   for (const page of [pages.at(-1), pages[6], pages[4], pages[0]]) {
     if (page === pages[6]) await resizeWindow(1280, 720); // the window gets narrow while the page is open
     await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
-    await resizeWindow(800, 600);
-    await win.waitForTimeout(150);
-    const seen = await win.evaluate(() => { const r = document.querySelector('.settings-page [data-nav].on').getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; });
+    await resizeWindow(800, 600); // on the surface (General) the search is there, and the row of names is not
+    const seen = await win.waitForFunction(() => { const b = document.querySelector('.settings-page [data-nav].on'), r = b.getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && getComputedStyle(b.closest('.set-nav')).opacity === (b.dataset.nav === 'general' ? '0' : '1'); }, null, { timeout: 4000 }).then(() => true, () => false);
     assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);
   }
   await resizeWindow(1280, 720);
@@ -5037,8 +5096,84 @@ test('Settings: list boxes show their arrow in both themes, every page fits, and
   await win.waitForSelector('.overlay', { state: 'detached' });
   assert.equal(await win.inputValue('#setInstr'), 'Use pnpm.', 'the text is still there');
   await win.fill('#setInstr', '');
+  assert.equal(await win.textContent('#setDirty'), '', 'as it was: nothing to lose');
+  await win.fill('#setInstr', 'Use npm.');
   await win.click('#closeSettingsTop');
   await win.locator('.overlay button.primary, .overlay button.danger').first().click();
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: a word opens its choices, dragging chooses only when let go, and the header counts what is not saved', async () => {
+  await resizeWindow(1440, 900);
+  const before = await win.evaluate(() => { document.body.classList.add('menu-open'); Panels.openSettings(); return { size: S.settings.chatSize || 'default', density: S.settings.density || 'default' }; });
+  const count = () => win.textContent('#setDirty');
+  await win.click('.settings-page [data-nav="appearance"]'); // an open side menu does not lie over it
+  await win.evaluate(() => document.body.classList.remove('menu-open'));
+  const word = win.locator('.set-word[data-for="setChatSize"]'), sentence = win.locator('.set-item', { has: word });
+  await word.click();
+  const stops = win.locator('.set-open.on [role="radio"]');
+  assert.deepEqual(await stops.allTextContents(), ['small', 'normal', 'large']);
+  await win.waitForTimeout(900); // the dive and the opening are over
+  const [a, b] = [await stops.first().boundingBox(), await stops.last().boundingBox()];
+  await win.mouse.move(a.x + a.width / 2, a.y + 20);
+  await win.mouse.down();
+  await win.mouse.move(b.x + b.width / 2, b.y + 20, { steps: 6 });
+  assert.equal(await win.inputValue('#setChatSize'), before.size, 'passing over a stop chooses nothing');
+  await win.mouse.up();
+  assert.equal(await win.inputValue('#setChatSize'), 'large');
+  assert.equal(await sentence.locator('.set-label').innerText(), 'Messages are large.');
+  assert.equal(await win.evaluate(() => document.documentElement.dataset.chatSize), 'large', 'it is seen at once');
+  assert.equal(await count(), '1 change');
+  assert.notEqual(await win.evaluate(async () => (await window.drops.getSettings()).chatSize), 'large', 'nothing is saved yet');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.set-open', { state: 'detached' });
+  assert.ok(await win.isVisible('.settings-page'), 'the first Escape closes only the choices');
+  await win.locator('.set-word[data-for="setDensity"]').click();
+  await win.click('.set-open.on [data-value="compact"]');
+  assert.equal(await count(), '2 changes');
+  await win.click('.set-open.on [data-value="default"]');
+  assert.equal(await count(), '1 change', 'put back by hand, it is no change any more');
+  await win.click('#undoSettings');
+  assert.equal(await win.inputValue('#setChatSize'), before.size);
+  assert.equal(await win.evaluate(() => document.documentElement.dataset.chatSize), before.size);
+  assert.equal(await win.isVisible('#saveSettings'), false, 'with nothing to save there is no Save button');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: writing finds the sentence, a switch flips its word, and the meaning shows beside the line', async () => {
+  await win.evaluate(() => Panels.openSettings());
+  const shown = () => win.$$eval('.settings-page .set-item, .settings-page .set-key', (l) => l.filter((x) => x.checkVisibility()).map((x) => x.querySelector('select[id], .set-word[id], textarea[id]')?.id || x.textContent.trim()));
+  await win.fill('#setSearch', 'docker');
+  assert.deepEqual(await shown(), ['setOsSandbox', 'setSandbox', 'setSandboxNet']);
+  await win.fill('#setSearch', 'zzz');
+  assert.deepEqual(await shown(), []);
+  assert.equal(await win.textContent('#setEmpty'), 'Nothing here is called “zzz”.');
+  await win.keyboard.press('Escape');
+  assert.ok((await shown()).length > 40, 'Escape brings everything back');
+  assert.ok(await win.isVisible('.settings-page'));
+  const flip = win.locator('#setKeepAwake'), item = win.locator('.set-item', { has: flip }), said = () => flip.evaluate((el) => getComputedStyle(el, '::before').content);
+  const on = await flip.getAttribute('aria-checked');
+  assert.equal(await said(), on === 'true' ? '"stays awake"' : '"may go to sleep"');
+  await flip.click();
+  assert.equal(await flip.getAttribute('aria-checked'), on === 'true' ? 'false' : 'true');
+  assert.equal(await said(), on === 'true' ? '"may go to sleep"' : '"stays awake"');
+  assert.equal(await item.locator('.set-pour').evaluate((el) => el.classList.contains('full')), on !== 'true', 'the drop beside the line fills and empties with it');
+  const more = item.locator('.set-more');
+  await win.waitForTimeout(400);
+  assert.equal(await more.evaluate((el) => getComputedStyle(el).opacity), '1');
+  const [line, note] = [await item.locator('.set-label').boundingBox(), await more.boundingBox()];
+  assert.ok(note.x >= line.x + line.width && note.x + note.width <= 1440, 'the meaning is beside the sentence, inside the window');
+  assert.equal(await win.locator('.set-item', { has: win.locator('#setUiLang') }).evaluate((el) => el.querySelector('.set-more')), null);
+  await flip.click();
+  assert.equal(await win.textContent('#setDirty'), '');
+  await win.click('.set-word[data-for="setModel"]');
+  await win.fill('.set-open.on .set-find', 'haiku claude');
+  const left = await win.$$eval('.set-open.on [role="radio"]', (l) => l.filter((b) => !b.hidden).map((b) => b.textContent));
+  assert.ok(left.length && left.every((t) => /haiku/i.test(t)), `only what was looked for: ${left}`);
+  await win.keyboard.press('Escape');
+  await win.waitForTimeout(500);
+  await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
 });
 
@@ -5225,4 +5360,74 @@ test('the frame around a chat: side list, live panel, chat options, notification
     return [had, Shell.picture(v.id)];
   });
   assert.deepEqual(kept, [true, '']);
+});
+
+/** A new session in a new, empty project (without a project DROPs would ask for a folder). */
+async function openEmptyProject() {
+  const project = fs.mkdtempSync(path.join(tmp, 'empty-'));
+  await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
+}
+
+test('before the first step the chat shows three dots and no words, and the message box stays quiet', async () => {
+  await fitDesktop();
+  await openEmptyProject();
+  const shown = await win.evaluate(async () => {
+    const v = currentView();
+    document.body.classList.remove('is-home');
+    v.data.messages.push({ role: 'user', content: 'build the shop page' });
+    v.data.turns.push({ msgIndex: 0 });
+    v.busy = true;
+    appendUser(v, 'build the shop page');
+    setWorking(v, true, 'Thinking');
+    showCurrent();
+    Flow.draw();
+    const line = v.working, dots = [...line.querySelectorAll('.chat-typing-mark i')];
+    const seen = [...line.querySelectorAll('.wl-label, .wl-meta')].filter((el) => el.offsetWidth > 1 || el.offsetHeight > 1);
+    const card = document.querySelector('.flow-card').getBoundingClientRect(), at = line.querySelector('.chat-typing-mark').getBoundingClientRect();
+    const out = { dots: dots.filter((d) => d.getBoundingClientRect().width > 0).length, moving: dots.every((d) => d.getAnimations().length > 0), words: seen.length,
+      offCentre: Math.abs(at.x + at.width / 2 - card.x - card.width / 2) < 12, row: document.querySelector('#flowWork').parentElement.classList.contains('working-on') || document.querySelector('#flowWork').offsetHeight };
+    setWorking(v, false); v.busy = false; Flow.draw();
+    return out;
+  });
+  assert.deepEqual(shown, { dots: 3, moving: true, words: 0, offCentre: true, row: 0 });
+});
+
+test('Home is still water: its words, no chat names, and a message falls in without holding up the chat', async () => {
+  await fitDesktop();
+  await openEmptyProject();
+  await win.locator('#homeSea').waitFor({ state: 'visible' });
+  assert.match(await win.locator('#input').getAttribute('placeholder'), /^Good (morning|afternoon|evening)\. /);
+  assert.equal(await win.locator('.droplet-halo, #homeContinue').count(), 0);
+  assert.equal(await win.locator('#composer #homePickers').count(), 1);
+  // Long words get a smaller size instead of leaving the water.
+  await win.fill('#input', 'Build me');
+  const size = () => win.locator('#input').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const big = await size();
+  await win.fill('#input', 'Build me a shop page with a product list, a cart and a checkout');
+  assert.ok(await size() < big);
+  await win.fill('#input', '');
+  const cast = await win.evaluate(() => {
+    Water.send('Build me a shop');
+    const el = document.querySelector('.water-cast');
+    return el && { words: el.querySelector('p').textContent, clicks: getComputedStyle(el).pointerEvents };
+  });
+  assert.deepEqual(cast, { words: 'Build me a shop', clicks: 'none' });
+  await win.locator('.water-cast').waitFor({ state: 'detached', timeout: 5000 });
+});
+
+test('the wheel of models turns to the provider that is chosen on the line', async () => {
+  await fitDesktop();
+  await openEmptyProject();
+  await win.click('#homeModelBtn');
+  const sheet = win.locator('.model-sheet[role="dialog"]');
+  await sheet.waitFor();
+  const stops = sheet.locator('.sheet-providers button'), at = () => sheet.locator('.sheet-wheel').evaluate((el) => el.scrollTop);
+  assert.ok(await stops.count() >= 2);
+  const model = await win.evaluate(() => currentOpts().model), from = await at();
+  await stops.last().click();
+  await win.waitForFunction((from) => document.querySelector('.model-sheet[role="dialog"] .sheet-wheel').scrollTop > from, from);
+  await win.waitForFunction(() => document.querySelector('.model-sheet[role="dialog"] .sheet-providers button:last-of-type').getAttribute('aria-checked') === 'true');
+  assert.equal(await win.evaluate(() => currentOpts().model), model, 'turning the wheel chooses nothing');
+  await win.keyboard.press('Escape');
+  await win.locator('.box-sheet').waitFor({ state: 'detached' });
 });

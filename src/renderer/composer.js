@@ -46,7 +46,8 @@ async function renderQueue() {
 }
 function autosize() {
   const t = $('#input');
-  const maxH = document.body.classList.contains('is-home') ? 220 : 280;
+  const home = document.body.classList.contains('is-home'), maxH = home ? 146 : 280;
+  t.classList.toggle('long', home && t.value.length > 38);
   t.style.height = 'auto';
   const nextH = Math.min(t.scrollHeight, maxH);
   t.style.height = nextH + 'px';
@@ -393,6 +394,7 @@ async function doSend(v, text, images, action = 'inline') {
   if (typeof action !== 'string') action = 'inline';
   $('#hero').hidden = true; v.el.hidden = S.current !== v.id;
   if (v.id === S.current) {
+    window.Water.send(text);
     document.body.classList.remove('is-home');
     Panels.renderStageHeader?.(S.activeStageTab || 'browser');
   }

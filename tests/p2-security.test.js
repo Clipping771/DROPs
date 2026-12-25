@@ -16,7 +16,8 @@ test('Stage 2.1 & Audit 7: renderer innerHTML sinks escape untrusted values, enf
   // panels.js and the files split out of it.
   const panelsSrc = ['panels.js', 'project-map.js', 'terminals.js', 'bit-panel.js']
     .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
-  const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'settings-ui.js'), 'utf8');
+  const settingsSrc = ['settings-ui.js', 'settings-view.js']
+    .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');
   const editorSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'editor.js'), 'utf8');
   const appSrc = ['app.js', 'chat-activity.js', 'chat-cards.js', 'composer.js']
     .map((file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', file), 'utf8')).join('\n');

@@ -63,43 +63,51 @@ const UI_STRINGS = {
 const SETTINGS_I18N = {
   en: {
     settingsTitle: 'Settings',
-    searchSettings: 'Search settings…',
-    saveChanges: 'Save changes',
-    cancel: 'Cancel',
-    noSettingsMatch: 'No settings match your search.',
+    searchSettings: 'What do you want to change?',
+    saveChanges: 'Save',
+    undo: 'Undo',
+    noSettingsMatch: 'Nothing here is called “{x}”.',
     openProject: 'Open project folder',
     setNav_general: 'General',
-    setNav_providers: 'API keys & providers',
-    setNav_models: 'Models & cost',
+    setNav_providers: 'Providers',
+    setNav_models: 'Models and cost',
     setNav_agent: 'Agent',
-    setNav_context: 'Context & memory',
+    setNav_context: 'Memory',
     setNav_advanced: 'Advanced',
     setNav_tools: 'Tools',
-    setNav_safety: 'Safety & sandbox',
+    setNav_safety: 'Safety',
     setNav_appearance: 'Appearance',
-    setNav_shortcuts: 'Keyboard shortcuts',
-    setNav_privacy: 'Privacy & data',
+    setNav_shortcuts: 'Shortcuts',
+    setNav_privacy: 'Privacy',
     setNav_about: 'About',
+    setGrp_basics: 'Basics',
+    setGrp_ai: 'AI',
+    setGrp_permissions: 'Permissions',
+    setGrp_more: 'More',
   },
   bn: {
     settingsTitle: 'সেটিংস',
-    searchSettings: 'সেটিংস খুঁজুন…',
-    saveChanges: 'পরিবর্তন সংরক্ষণ করুন',
-    cancel: 'বাতিল',
-    noSettingsMatch: 'কোনো সেটিংস পাওয়া যায়নি।',
+    searchSettings: 'কী বদলাতে চান?',
+    saveChanges: 'সংরক্ষণ',
+    undo: 'ফেরত নিন',
+    noSettingsMatch: '“{x}” নামে কিছু পাওয়া যায়নি।',
     openProject: 'প্রজেক্ট ফোল্ডার খুলুন',
     setNav_general: 'সাধারণ',
-    setNav_providers: 'API কী ও প্রোভাইডার',
+    setNav_providers: 'প্রোভাইডার',
     setNav_models: 'মডেল ও খরচ',
     setNav_agent: 'এজেন্ট',
-    setNav_context: 'কনটেক্সট ও মেমরি',
+    setNav_context: 'মেমরি',
     setNav_advanced: 'অ্যাডভান্সড',
     setNav_tools: 'টুলস',
-    setNav_safety: 'নিরাপত্তা ও স্যান্ডবক্স',
-    setNav_appearance: 'চেহারা ও থিম',
-    setNav_shortcuts: 'কীবোর্ড শর্টকাট',
-    setNav_privacy: 'গোপনীয়তা ও ডেটা',
+    setNav_safety: 'নিরাপত্তা',
+    setNav_appearance: 'চেহারা',
+    setNav_shortcuts: 'শর্টকাট',
+    setNav_privacy: 'গোপনীয়তা',
     setNav_about: 'সম্পর্কে',
+    setGrp_basics: 'মূল',
+    setGrp_ai: 'AI',
+    setGrp_permissions: 'অনুমতি',
+    setGrp_more: 'আরও',
   },
 };
 
@@ -143,7 +151,6 @@ for (const [index, locale] of UI_LOCALES.entries()) {
 // The words that are always on screen, by their English text. What is missing here stays English.
 const BANGLA = {
   'Good morning.': 'সুপ্রভাত।', 'Good afternoon.': 'শুভ অপরাহ্ন।', 'Good evening.': 'শুভ সন্ধ্যা।', 'What shall we build?': 'আজ কী বানাব?',
-  Preferences: 'পছন্দ', Intelligence: 'বুদ্ধিমত্তা', System: 'সিস্টেম',
   Chats: 'চ্যাট', Workspace: 'ওয়ার্কস্পেস', 'New chat': 'নতুন চ্যাট', Tools: 'টুল', Activity: 'কার্যকলাপ', 'All activity': 'সব কার্যকলাপ', Scheduled: 'নির্ধারিত কাজ', View: 'দেখা', 'Live panel': 'লাইভ প্যানেল', 'Chat options': 'চ্যাটের অপশন', Pin: 'পিন করুন', Unpin: 'পিন সরান', Rename: 'নাম বদলান', Export: 'এক্সপোর্ট', Share: 'শেয়ার', 'Make it shorter': 'ছোট করুন', 'Delete chat': 'চ্যাট মুছুন', 'Light or dark': 'আলো বা অন্ধকার', 'Keyboard shortcuts': 'কীবোর্ড শর্টকাট', Files: 'ফাইল', Search: 'খুঁজুন', Git: 'গিট', Projects: 'প্রজেক্ট',
   Plugins: 'প্লাগইন', Settings: 'সেটিংস',
   'Worktree session': 'আলাদা ওয়ার্কট্রি সেশন', 'Two chats side by side': 'পাশাপাশি দুটি চ্যাট', Browser: 'ব্রাউজার', Terminal: 'টার্মিনাল',
@@ -171,7 +178,7 @@ function applyI18n(lang) {
   setText('#explorerTitle', dict.explorer);
   setText('[data-side="scm"] .pane-head .grow', dict.scm);
   setAttr('#treeSearch', 'placeholder', dict.filterFiles);
-  setAttr('#input', 'placeholder', dict.askPlaceholder);
+  setAttr('#input', 'placeholder', homeWords() || dict.askPlaceholder);
   setText('#hint', dict.hint);
   setAttr('#plusBtn', 'title', dict.plusBtnLabel);
   setAttr('#plusBtn', 'aria-label', dict.plusBtnLabel);
@@ -203,23 +210,15 @@ function applyI18n(lang) {
   const sDict = SETTINGS_I18N[lang] || SETTINGS_I18N.en;
   const setModal = document.querySelector('.settings-page');
   if (setModal) {
-    const h1 = setModal.querySelector('.set-nav h1');
-    if (h1 && sDict.settingsTitle) {
-      const ico = h1.querySelector('svg');
-      h1.textContent = sDict.settingsTitle;
-      if (ico) h1.prepend(ico);
-    }
+    setText('.settings-page .set-title', sDict.settingsTitle);
     setAttr('.settings-page #setSearch', 'placeholder', sDict.searchSettings);
-    setText('.settings-page #setEmpty', sDict.noSettingsMatch);
-    setText('.settings-page .set-foot [data-close]', sDict.cancel);
+    setAttr('.settings-page #setEmpty', 'data-words', sDict.noSettingsMatch);
+    setText('.settings-page #undoSettings', sDict.undo);
     setText('.settings-page #saveSettings', sDict.saveChanges);
+    setModal.querySelectorAll('.set-nav [data-grp]').forEach((name) => { name.textContent = sDict[`setGrp_${name.getAttribute('data-grp')}`] || name.textContent; });
     setModal.querySelectorAll('.set-nav .nav[data-nav]').forEach((btn) => {
-      const k = btn.getAttribute('data-nav');
-      const label = k && sDict[`setNav_${k}`];
-      if (!label) return;
-      const ico = btn.querySelector('svg');
-      btn.textContent = label;
-      if (ico) btn.prepend(ico);
+      const label = sDict[`setNav_${btn.getAttribute('data-nav')}`];
+      if (label) btn.textContent = label;
     });
     setModal.querySelectorAll('.set-sec[data-sp] h2').forEach((h2) => {
       const k = h2.closest('.set-sec')?.getAttribute('data-sp');

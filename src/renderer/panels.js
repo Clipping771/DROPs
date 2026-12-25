@@ -195,7 +195,6 @@ const Panels = (() => {
       }
     }
     if (seq !== sessionsSeq) return;
-    if (refetch && document.body.classList.contains('is-home')) renderHomeContinue();
     window.Shell.refresh();
     const list = $('#sessionList');
     if (!list) return;
@@ -2329,29 +2328,6 @@ const Panels = (() => {
 
   // ---------- hero (home) ----------
   const greeting = () => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning.' : hr < 18 ? 'Good afternoon.' : 'Good evening.'; };
-  function renderHomeContinue() {
-    const target = $('#homeContinue');
-    const UI = window.DROPsUI;
-    if (!target || !UI?.TextButton) return;
-    const last = (S.sessions || []).filter((session) => {
-      if (session.projectExists === false || (S.project && session.projectDir !== S.project)) return false;
-      const view = S.views.get(session.id);
-      return view ? Boolean(view.data.messages?.length || view.data.archive?.length || view.busy) : session.hasHistory;
-    }).map((session) => {
-      const live = S.views.get(session.id)?.data;
-      return live ? { ...session, title: live.title || session.title, updated: Math.max(session.updated || 0, live.updated || 0) } : session;
-    }).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
-    if (!last) { target.replaceChildren(); return; }
-
-    const title = last.title || 'Untitled';
-    const age = shortAge(last.updated);
-    const key = JSON.stringify([last.id, title, age]);
-    if (target.firstElementChild?.dataset.sessionKey === key) return;
-    const button = UI.TextButton({ text: '', trailingIcon: 'arrowRight', onClick: () => openSession(last.id) });
-    button.dataset.sessionKey = key;
-    button.querySelector('span')?.append('Continue ', h('span', 'hc-title', title), ` ${age}`);
-    target.replaceChildren(button);
-  }
   function renderHero() {
     const el = $('#hero');
     if (!el) return;
@@ -2383,7 +2359,6 @@ const Panels = (() => {
       existingConnect.remove();
     }
 
-    renderHomeContinue();
     const hd = $('#homeDock');
     if (hd && !hd.childElementCount && UI?.IconButton) {
       hd.append(

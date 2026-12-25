@@ -21,8 +21,6 @@
     if (isHero) {
       root.innerHTML = `
         <div class="droplet-glow" aria-hidden="true"></div>
-        <div class="droplet-halo droplet-halo-outer" aria-hidden="true"><span class="droplet-halo-dot"></span></div>
-        <div class="droplet-halo droplet-halo-inner" aria-hidden="true"><span class="droplet-halo-dot"></span></div>
         <div class="droplet-reflection" aria-hidden="true"></div>
       `;
     }

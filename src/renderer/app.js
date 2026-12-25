@@ -37,17 +37,6 @@ const trapFocus = (root, restore) => {
     if (prev && prev.focus) { try { prev.focus(); } catch { /* detached */ } }
   };
 };
-// Associates each control in a dialog with its visible caption when it has no accessible name yet.
-const labelControls = (root) => {
-  for (const item of root.querySelectorAll('.set-item')) {
-    const label = item.querySelector('.set-label');
-    const ctrl = item.querySelector('input, select, textarea, button');
-    if (!label || !ctrl || ctrl.getAttribute('aria-label') || ctrl.getAttribute('aria-labelledby')) continue;
-    const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
-    if (text) ctrl.setAttribute('aria-label', text);
-  }
-  return root;
-};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0));
 const fmtCost = (c) => '$' + (c || 0).toFixed(c && c < 1 ? 3 : 2);
@@ -767,11 +756,11 @@ function waveGridSVG(size = 16) {
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
-    // The drop, plus one quiet line: what it is doing · how long · tokens written this turn.
+    // Three dots, plus one quiet line: what it is doing · how long · tokens written this turn.
     if (!v.working) {
       v.working = h('div', 'working');
       v.working.setAttribute('role', 'status');
-      v.working.innerHTML = waterOrbSVG(22) + '<span class="wl-label"></span><span class="wl-meta"></span>';
+      v.working.innerHTML = '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wl-label"></span><span class="wl-meta"></span>';
     }
     if (!v.started) v.started = Date.now();
     v.workLabel = label;
@@ -2017,10 +2006,10 @@ function syncPills() {
   }
 }
 const MODES = {
-  plan: { label: 'Read only', icon: 'eye', desc: 'Looks and plans, changes nothing', detail: 'Inspect files and plan.' },
-  sandbox: { label: 'Sandbox', icon: 'box', desc: 'Runs in Docker, asks you first', detail: 'Run commands in Docker with approval prompts.' },
-  'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Runs safe Docker checks, blocks risky', detail: 'Approve routine Docker checks. Block risky commands.' },
-  yolo: { label: 'Full auto', icon: 'zap', desc: 'Edits, runs and uses apps without asking', detail: 'Edit, run commands and use apps on this computer without asking.' },
+  plan: { label: 'Read only', icon: 'eye', desc: 'Looks and plans. Changes nothing.', can: [2, 0, 0, 0], detail: 'Inspect files and plan.' },
+  sandbox: { label: 'Sandbox', icon: 'box', desc: 'Commands run in Docker, and DROPs asks you first.', can: [2, 1, 1, 1], detail: 'Run commands in Docker with approval prompts.' },
+  'auto-review': { label: 'Auto review', icon: 'shieldCheck', desc: 'Runs safe checks in Docker by itself. Risky commands are blocked.', can: [2, 1, 1.5, 1], detail: 'Approve routine Docker checks. Block risky commands.' },
+  yolo: { label: 'Full auto', icon: 'zap', desc: 'Works without asking. Dangerous commands are still blocked.', can: [2, 2, 2, 2], detail: 'Edit, run commands and use apps on this computer without asking.' },
 };
 const EFFORT_DESCS = {
   low: 'Fastest, minimal reasoning',
@@ -2037,309 +2026,6 @@ function setMode(mode) {
     const eff = $('#effortSel')?.value || S.settings?.effort || 'high';
     hmd.textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${eff}`;
   }
-}
-let closeModelMenu;
-function openModelMenu(anchor = $('#homeModelBtn')) {
-  if (closeModelMenu) { closeModelMenu(); return; }
-  closeOptsMenu();
-  const sel = $('#modelSel');
-  const composer = $('.composer-wrap');
-  const titlebar = $('.titlebar');
-  if (!sel || !composer || !anchor) return;
-  const menu = h('div', 'opts-menu home-model-menu');
-  menu.setAttribute('role', 'dialog');
-  menu.setAttribute('aria-label', 'Select model');
-  const groups = [...sel.children].filter((el) => el.tagName === 'OPTGROUP');
-  const searchWrap = h('div', 'mm-search');
-  searchWrap.innerHTML = `${icon('search', 'xs mm-search-ic')}<input type="text" class="mm-search-input" placeholder="Search models…" aria-label="Search models" />`;
-  const searchInput = $('input', searchWrap);
-  menu.appendChild(searchWrap);
-
-  const listWrap = h('div', 'mm-list');
-  menu.appendChild(listWrap);
-
-  const makeRow = (opt) => {
-    const btn = h('button', 'om-row' + (opt.value === sel.value ? ' on' : ''));
-    btn.type = 'button';
-    btn.disabled = opt.disabled;
-    btn.title = opt.textContent;
-    btn.dataset.label = `${opt.textContent || ''} ${opt.value}`.toLowerCase();
-    btn.innerHTML = `<span class="om-text"><b></b></span>${opt.value === sel.value ? icon('check', 'sm om-check') : ''}`;
-    $('b', btn).textContent = opt.textContent;
-    btn.onclick = () => {
-      sel.value = opt.value;
-      sel.dispatchEvent(new Event('change'));
-      const hm = $('#homeModelBtn');
-      if (hm) hm.textContent = opt.value === 'auto' ? 'Auto · cost-optimized' : opt.textContent;
-      closeModelMenu?.(true);
-    };
-    return btn;
-  };
-
-  const groupEls = [];
-  if (groups.length) {
-    for (const grp of groups) {
-      const opts = [...grp.children];
-      if (!opts.length) continue;
-      const hasActive = opts.some((o) => o.value === sel.value);
-      const isAuto = grp.label.toLowerCase() === 'auto';
-      const sec = h('div', 'mm-group' + (hasActive || isAuto ? ' open' : ''));
-      const head = h('button', 'mm-group-head');
-      head.type = 'button';
-      head.innerHTML = `${icon('chevronRight', 'xs mm-chev')}<span class="mm-group-name"></span><span class="mm-group-count">${opts.filter((o) => !o.value.startsWith('__')).length}</span>`;
-      $('.mm-group-name', head).textContent = grp.label;
-      head.setAttribute('aria-expanded', sec.classList.contains('open') ? 'true' : 'false');
-      const body = h('div', 'mm-group-body');
-      for (const opt of opts) body.appendChild(makeRow(opt));
-      const group = { sec, head, body, label: grp.label.toLowerCase(), expanded: hasActive || isAuto };
-      head.onclick = () => {
-        const next = !sec.classList.contains('open');
-        sec.classList.toggle('open', next);
-        head.setAttribute('aria-expanded', next ? 'true' : 'false');
-        if (!searchInput.value.trim()) group.expanded = next;
-      };
-      sec.append(head, body);
-      listWrap.appendChild(sec);
-      groupEls.push(group);
-    }
-  } else {
-    listWrap.appendChild(h('div', 'om-title', 'Model'));
-    for (const opt of [...sel.options]) {
-      listWrap.appendChild(makeRow(opt));
-    }
-  }
-
-  const emptyEl = h('div', 'mm-empty', 'No matching models');
-  emptyEl.hidden = true;
-  listWrap.appendChild(emptyEl);
-
-  searchInput.oninput = () => {
-    const q = searchInput.value.trim().toLowerCase();
-    listWrap.scrollTop = 0;
-    let anyVisible = false;
-    if (groupEls.length) {
-      for (const g of groupEls) {
-        const rows = [...g.body.querySelectorAll('.om-row')];
-        const groupMatch = q && g.label.includes(q);
-        let matchCount = 0;
-        for (const r of rows) {
-          const hit = !q || groupMatch || (r.dataset.label || '').includes(q);
-          r.hidden = !hit;
-          if (hit) matchCount++;
-        }
-        g.sec.hidden = matchCount === 0;
-        const expanded = q ? matchCount > 0 : g.expanded;
-        g.sec.classList.toggle('open', expanded);
-        g.head.setAttribute('aria-expanded', String(expanded));
-        if (matchCount > 0) anyVisible = true;
-      }
-    } else {
-      for (const r of listWrap.querySelectorAll('.om-row')) {
-        const hit = !q || (r.dataset.label || '').includes(q);
-        r.hidden = !hit;
-        if (hit) anyVisible = true;
-      }
-    }
-    emptyEl.hidden = anyVisible;
-  };
-  searchInput.onkeydown = (e) => {
-    if (e.key === 'Enter') {
-      const first = [...listWrap.querySelectorAll('.om-row:not(:disabled)')].find((r) => !r.hidden && r.getClientRects().length);
-      if (first) { e.preventDefault(); first.click(); }
-    }
-  };
-
-  const footer = h('div', 'mm-footer');
-  const refresh = h('button', 'icon-btn mm-refresh');
-  refresh.type = 'button';
-  refresh.title = 'Refresh model catalogs';
-  refresh.setAttribute('aria-label', refresh.title);
-  refresh.innerHTML = icon('refresh', 'sm');
-  refresh.onclick = async () => {
-    refresh.disabled = true;
-    refresh.setAttribute('aria-busy', 'true');
-    try {
-      await reloadModels(true);
-      if (!menu.isConnected) return;
-      const search = searchInput.value;
-      closeModelMenu?.();
-      openModelMenu(anchor);
-      const nextSearch = $('.mm-search-input');
-      if (nextSearch) { nextSearch.value = search; nextSearch.dispatchEvent(new Event('input')); }
-    } catch (e) { toast(e.message || 'Could not refresh models'); }
-    finally { refresh.disabled = false; refresh.removeAttribute('aria-busy'); }
-  };
-  const footBtn = h('button', 'om-row mm-settings');
-  footBtn.type = 'button';
-  footBtn.innerHTML = `${icon('settings', 'sm')}<span>Manage providers</span>`;
-  footBtn.onclick = () => { closeModelMenu?.(); Panels.openSettings('providers'); };
-  footer.append(footBtn, refresh);
-  menu.appendChild(footer);
-
-  const listeners = new AbortController();
-  const position = () => {
-    if (!anchor.getClientRects().length || !composer.getClientRects().length) { closeModelMenu?.(); return; }
-    const gap = 8;
-    const top = (titlebar?.getBoundingClientRect().bottom || 0) + gap;
-    const viewportBottom = innerHeight - gap;
-    const frame = composer.getBoundingClientRect();
-    const trigger = anchor.getBoundingClientRect();
-    // Prefer the space above the question dock. In a short window, give the list room to scroll.
-    const bottom = Math.min(viewportBottom, Math.max(frame.top - gap, top + 224));
-    const left = Math.max(gap, frame.left + gap);
-    const right = Math.min(innerWidth - gap, frame.right - gap);
-    menu.style.maxHeight = `${Math.min(420, bottom - top)}px`;
-    menu.style.maxWidth = `${right - left}px`;
-    menu.style.bottom = `${innerHeight - bottom}px`;
-    menu.style.left = `${Math.max(left, Math.min(trigger.left, right - menu.offsetWidth))}px`;
-  };
-  const observer = new ResizeObserver(position);
-  closeModelMenu = (restoreFocus = false) => {
-    listeners.abort();
-    observer.disconnect();
-    menu.remove();
-    anchor.setAttribute('aria-expanded', 'false');
-    closeModelMenu = undefined;
-    if (restoreFocus) anchor.focus({ preventScroll: true });
-  };
-  document.body.appendChild(menu);
-  anchor.setAttribute('aria-expanded', 'true');
-  position();
-  if (!menu.isConnected) return;
-  observer.observe(composer);
-  if (titlebar) observer.observe(titlebar);
-  window.addEventListener('resize', position, { signal: listeners.signal });
-  document.addEventListener('pointerdown', (e) => {
-    if (!menu.contains(/** @type {Node} */ (e.target)) && !anchor.contains(/** @type {Node} */ (e.target))) closeModelMenu?.();
-  }, { signal: listeners.signal });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeModelMenu?.(true);
-  }, { capture: true, signal: listeners.signal });
-  searchInput.focus({ preventScroll: true });
-}
-window.openModelMenu = openModelMenu;
-// Permission mode and reasoning effort popover.
-let cleanupOptsMenu;
-function openOptsMenu(anchor) {
-  closeModelMenu?.();
-  if ($('.opts-menu.opts-panel')) { closeOptsMenu(); return; }
-  const btn = (anchor && anchor.nodeType === 1 ? anchor : null) || $('#optsBtn');
-  const keyboardOpened = btn.matches(':focus-visible');
-  const menu = h('div', 'opts-menu opts-panel');
-  menu.setAttribute('role', 'menu');
-  const o = currentOpts();
-  const efforts = [...$('#effortSel').options].map((x) => x.value);
-  const effortLabel = (value) => value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1);
-  const effortProgress = (value) => `${Math.max(0, efforts.indexOf(value)) / Math.max(1, efforts.length - 1) * 100}%`;
-
-  const selectedMode = ['review', 'spec'].includes(o.mode) ? 'plan' : o.mode;
-  const legacyMode = { ask: 'Ask first', 'auto-edit': 'Auto edit', review: 'Review', spec: 'Spec-First' }[o.mode];
-  const modeSummary = legacyMode ? `This session uses ${legacyMode}.` : MODES[selectedMode]?.desc;
-  const modesHtml = Object.entries(MODES).map(([k, m]) => {
-    const selected = k === selectedMode;
-    return `
-      <button type="button" class="perm-option${selected ? ' on' : ''}" data-mode="${k}" role="menuitemradio" aria-checked="${selected}" aria-labelledby="permission-label-${k}" aria-describedby="permission-summary-${k}" title="${esc(m.detail)}">
-        <span class="perm-option-icon" aria-hidden="true">${icon(m.icon, 'sm')}</span>
-        <span class="perm-option-copy">
-          <span id="permission-label-${k}">${m.label}</span>
-          <span class="perm-summary" id="permission-summary-${k}">${esc(selected ? modeSummary : m.desc)}</span>
-        </span>
-        ${selected ? `<span class="perm-check" aria-hidden="true">${icon('check', 'sm')}</span>` : ''}
-      </button>`;
-  }).join('');
-
-  menu.innerHTML = `
-    <div class="perm-section">
-      <div class="perm-head">Permission mode</div>
-      <div class="perm-options">${modesHtml}</div>
-      ${modeSummary && !MODES[selectedMode] ? `<p class="perm-legacy-summary">${esc(modeSummary)}</p>` : ''}
-    </div>
-    <div class="effort-section">
-      <div class="effort-head">
-        <div class="effort-title" id="permission-effort-title">Reasoning effort</div>
-        <span class="effort-current" aria-hidden="true">${esc(effortLabel(o.effort))}</span>
-      </div>
-      <div class="effort-steps" role="radiogroup" aria-labelledby="permission-effort-title" style="--effort-progress:${effortProgress(o.effort)}">
-        ${efforts.map((ev) => {
-          return `<button type="button" class="effort-step" data-effort="${ev}" role="radio" aria-checked="${ev === o.effort}" aria-label="${effortLabel(ev)}" title="${esc(`${effortLabel(ev)}: ${EFFORT_DESCS[ev] || ''}`)}">
-            <span class="effort-dot" aria-hidden="true"></span>
-          </button>`;
-        }).join('')}
-      </div>
-      <div class="effort-ends" aria-hidden="true"><span>Faster</span><span>Smarter</span></div>
-    </div>`;
-
-  $$('[data-mode]', menu).forEach((b) => (b.onclick = () => {
-    setMode(b.dataset.mode);
-    persistOpts();
-    closeOptsMenu();
-    $('#input').focus();
-  }));
-  $$('[data-effort]', menu).forEach((b) => (b.onclick = () => {
-    const val = b.dataset.effort;
-    $('#effortSel').value = val;
-    setMode(currentOpts().mode);
-    persistOpts();
-    $('.effort-current', menu).textContent = effortLabel(val);
-    $('.effort-steps', menu).style.setProperty('--effort-progress', effortProgress(val));
-    $$('[data-effort]', menu).forEach((el) => {
-      el.setAttribute('aria-checked', String(el.dataset.effort === val));
-    });
-  }));
-
-  const wrap = $('.composer-wrap');
-  const titlebar = $('.titlebar');
-  const positionMenu = () => {
-    if (!wrap.getClientRects().length || !btn.getClientRects().length) { closeOptsMenu(); return; }
-    const gap = 8;
-    const bounds = wrap.getBoundingClientRect();
-    const anchorBounds = btn.getBoundingClientRect();
-    const top = titlebar.getBoundingClientRect().bottom + gap;
-    // The approval dock is part of the composer wrap. Anchor to the trigger so the menu can overlap it.
-    const bottom = Math.min(window.innerHeight - gap, anchorBounds.top - gap);
-    menu.style.maxHeight = `${Math.max(0, Math.min(520, bottom - top))}px`;
-    menu.style.bottom = `${window.innerHeight - bottom}px`;
-
-    const left = Math.max(gap, bounds.left + gap);
-    const right = Math.min(window.innerWidth - gap, bounds.right - gap);
-    menu.style.maxWidth = `${right - left}px`;
-    menu.style.left = `${Math.max(left, Math.min(anchorBounds.left, right - menu.offsetWidth))}px`;
-  };
-  const observer = new ResizeObserver(positionMenu);
-  cleanupOptsMenu = () => {
-    observer.disconnect();
-    window.removeEventListener('resize', positionMenu);
-    btn.setAttribute('aria-expanded', 'false');
-  };
-  document.body.appendChild(menu);
-  btn.setAttribute('aria-expanded', 'true');
-  positionMenu();
-  if (!menu.isConnected) return;
-  observer.observe(wrap);
-  observer.observe(titlebar);
-  window.addEventListener('resize', positionMenu);
-  document.addEventListener('mousedown', outsideOpts);
-  document.addEventListener('keydown', escOpts, true);
-  if (keyboardOpened) ($('.perm-option.on', menu) || $('.perm-option', menu))?.focus();
-}
-window.openOptsMenu = openOptsMenu;
-function closeOptsMenu() {
-  $('.opts-menu.opts-panel')?.remove();
-  cleanupOptsMenu?.();
-  cleanupOptsMenu = undefined;
-  document.removeEventListener('mousedown', outsideOpts);
-  document.removeEventListener('keydown', escOpts, true);
-}
-function outsideOpts(e) { if (!(/** @type {Element} */ (e.target)).closest('.opts-menu, #optsBtn, #homeModeBtn')) closeOptsMenu(); }
-function escOpts(e) {
-  if (e.key !== 'Escape') return;
-  e.stopPropagation();
-  const trigger = $('#optsBtn[aria-expanded="true"], #homeModeBtn[aria-expanded="true"]');
-  closeOptsMenu();
-  trigger?.focus();
 }
 function currentOpts() {
   // While DROPs starts, a control can still be empty: the saved choice counts, never a blank.
@@ -2373,6 +2059,11 @@ async function stopCurrentRun() {
     if (currentView() === v) { updateComposer(); toast(error.message || 'Could not stop the task'); }
   }
 }
+/** On Home the message field greets: its empty words are the greeting itself. */
+function homeWords() {
+  if (!document.body.classList.contains('is-home') || !['en', 'bn'].includes(document.documentElement.lang)) return '';
+  return $$('#hero :is(.hero-greet-1, .hero-greet-2)').map((el) => el.textContent.trim()).join(' ');
+}
 function updateComposer() {
   const v = currentView();
   const busy = !!v?.busy;
@@ -2397,7 +2088,7 @@ function updateComposer() {
   }
   $('#sendBtn').title = `${dict.send || 'Send'} (${sendKey})`;
   $('#sendBtn').setAttribute('aria-label', $('#sendBtn').title);
-  $('#input').placeholder = askPh;
+  $('#input').placeholder = homeWords() || askPh;
   $('.plus-send-modes').hidden = !busy;
   $('#queueMessageBtn .pm-label').textContent = dict.queueMessage || 'Queue';
   $('#steerMessageBtn .pm-label').textContent = dict.steerMessage || 'Steer';
