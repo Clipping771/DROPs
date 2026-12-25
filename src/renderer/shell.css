@@ -614,47 +614,49 @@ body.side-rail .side-head .ui-icon-btn { color: var(--text); }
 
 /* ---------- Home: one wide message box, and the tools in the middle under it ---------- */
 body.is-home #app { grid-template-rows: 58px minmax(0, 1fr); background: var(--bg); }
-body.is-home .chat { max-width: none; padding: 0 0 79px; overflow-y: auto; scrollbar-width: none; justify-content: safe center; }
-body.is-home .hero { max-width: none; margin-bottom: clamp(26px, 4.8vh, 44px); }
-body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(36px, 4vw, 52px); }
-body.is-home .composer-wrap { width: min(61vw, 936px); max-width: none; padding: 0 12px; }
-body.is-home .composer { max-width: none; align-items: center; min-height: clamp(70px, 5.6vw, 86px); border-radius: 43px; padding: clamp(10px, .8vw, 13px) clamp(11px, .85vw, 14px) clamp(10px, .8vw, 13px) clamp(15px, 1.5vw, 23px); }
-body.is-home #input { font-size: clamp(18px, 1.55vw, 23px); }
+body.is-home .chat { max-width: none; padding: 0 0 154px; overflow-y: auto; scrollbar-width: none; justify-content: safe center; }
+body.is-home .hero { max-width: none; margin-bottom: clamp(22px, 3.9vh, 34px); }
+body.is-home .hero-orb-slot { margin-bottom: 44px; }
+body.is-home .is-hero .droplet-glow { -webkit-mask-image: linear-gradient(transparent 14%, #000 48%); mask-image: linear-gradient(transparent 14%, #000 48%); } /* the light ends before the title bar would cut it */
+body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(32px, 2.7vw, 40px); }
+body.is-home .composer-wrap { width: min(50vw, 744px); max-width: none; padding: 0 12px; }
+body.is-home .composer { max-width: none; align-items: center; min-height: 62px; border-radius: 31px; padding: 9px 10px 9px 16px; }
+body.is-home #input { font-size: 17px; }
 body.is-home #input:placeholder-shown { height: 1.4em !important; } /* the height set by the script is that of the last window size */
-body.is-home .composer :is(.send, .stop) { width: clamp(48px, 3.9vw, 60px); height: clamp(48px, 3.9vw, 60px); }
-body.is-home .home-pickers { gap: 10px; margin-top: clamp(14px, 1.4vw, 20px); }
-body.is-home .home-pickers .ui-text-btn { padding: 5px 7px; font-size: clamp(13px, 1.05vw, 16px); line-height: 1.35; }
+body.is-home .composer :is(.send, .stop) { width: 42px; height: 42px; }
+body.is-home .home-pickers { gap: 10px; margin-top: 13px; }
+body.is-home .home-pickers .ui-text-btn { padding: 5px 7px; font-size: 13px; line-height: 1.35; }
 body.is-home .home-footer { height: 74px; padding: 0 24px 16px; align-items: end; pointer-events: none; }
 body.is-home .home-footer > * { pointer-events: auto; }
 body.is-home .hf-center { grid-column: 1; grid-row: 1; justify-self: start; align-self: center; max-width: 100%; }
-body.is-home .home-dock { grid-column: 2; grid-row: 1; justify-self: center; height: 58px; gap: 3px; padding: 6px 9px; border-radius: 22px; box-shadow: none !important; }
-body.is-home .home-dock .ui-icon-btn { width: auto; height: 44px; padding: 0 12px; gap: 8px; border-radius: 15px; }
-body.is-home .home-dock .ui-icon-btn svg { width: 21px; height: 21px; stroke-width: 1.65; }
-body.is-home .home-dock .dock-name { display: inline; margin: 0; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+body.is-home .home-dock { grid-column: 2; grid-row: 1; justify-self: center; height: 48px; gap: 2px; padding: 5px 7px; border-radius: 18px; box-shadow: none !important; }
+body.is-home .home-dock .ui-icon-btn { width: auto; height: 36px; padding: 0 11px; gap: 7px; border-radius: 12px; }
+body.is-home .home-dock .ui-icon-btn svg { width: 18px; height: 18px; stroke-width: 1.65; }
+body.is-home .home-dock .dock-name { display: inline; margin: 0; font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; }
 body.is-home .body.has-editor { padding-bottom: 80px; }
 body.is-home .body.has-editor .chat { padding: 0; }
 body.is-home .body.has-editor .composer-wrap { width: 100%; padding: 0; }
 @media (max-width: 1050px) {
-  body.is-home .composer-wrap { width: min(780px, calc(100% - 52px)); }
-  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(30px, 5vw, 44px); }
+  body.is-home .composer-wrap { width: min(640px, calc(100% - 52px)); }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(28px, 4.2vw, 36px); }
 }
 @media (max-width: 1100px) { body.is-home .hf-center { display: none; } body.is-home .home-footer { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } }
 @media (max-height: 760px), (max-width: 1024px) {
-  body.is-home .chat { padding: 0 0 75px; }
+  body.is-home .chat { padding: 0 0 124px; }
   body.is-home .droplet-orb.is-hero { transform: none; }
 }
 @media (max-height: 760px) {
-  body.is-home .hero { margin-bottom: 25px; }
-  body.is-home .hero-orb-slot { display: grid; place-items: center; height: 236px; margin-bottom: 5px; }
+  body.is-home .hero { margin-bottom: 22px; }
+  body.is-home .hero-orb-slot { display: grid; place-items: center; height: 236px; margin-bottom: 18px; }
   body.is-home .droplet-orb.is-hero { zoom: .86; }
-  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(30px, 4vw, 44px); }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(28px, 3.4vw, 36px); }
 }
 @media (max-height: 640px) {
   body.is-home .chat { padding-bottom: 66px; }
   body.is-home .hero { margin-bottom: 18px; }
   body.is-home .hero-orb-slot { height: 174px; }
   body.is-home .droplet-orb.is-hero { zoom: .61; }
-  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(28px, 4vw, 35px); }
+  body.is-home .hero :is(.hero-greet-1, .hero-greet-2) { font-size: clamp(26px, 3.4vw, 31px); }
   body.is-home .home-footer { height: 64px; padding-bottom: 6px; }
 }
 @media (max-height: 480px) {

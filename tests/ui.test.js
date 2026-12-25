@@ -2775,8 +2775,8 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
   const home = async () => {
     await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
     await win.locator('#homeDock').waitFor();
-    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), wide: c.width >= Math.min(innerWidth * 0.55, 900), width: c.width, under: d.top - box('#homePickers').bottom }; });
-    assert.ok(place.off <= 1.5 && place.under >= 0 && place.wide, `the tools stand in the middle under a wide message box: ${JSON.stringify(place)}`);
+    const place = await win.evaluate(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), d = box('#homeDock'), c = box('.composer'); return { off: Math.abs((d.left + d.right) / 2 - innerWidth / 2), size: c.width >= d.width && c.width <= 744 && c.height <= 70 && [...document.querySelectorAll('.droplet-halo-dot')].every((x) => x.offsetWidth >= 5), width: c.width, under: d.top - box('#homePickers').bottom }; });
+    assert.ok(place.off <= 1.5 && place.under >= 0 && place.size, `the tools stand in the middle under a message box that is not too big, and the dots round the drop can be seen: ${JSON.stringify(place)}`);
     assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
   };
   await home();

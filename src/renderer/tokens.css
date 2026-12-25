@@ -258,13 +258,20 @@ select {
 
 .droplet-halo-dot {
   position: absolute;
-  top: -1px;
+  top: -4px;
   left: 50%;
-  width: 2px;
-  height: 2px;
-  margin-left: -1px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
   border-radius: 50%;
   background: var(--text);
+  box-shadow: 0 0 10px rgba(255, 255, 255, .45);
+}
+.droplet-halo-inner .droplet-halo-dot {
+  top: -3px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
 }
 
 .droplet-svg-wrap {
