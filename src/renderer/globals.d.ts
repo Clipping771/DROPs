@@ -24,6 +24,7 @@ interface Window {
   DROPsUI: Record<string, (...args: any[]) => any>;
   SettingsUI: { openSettings(...args: any[]): void };
   Shell: Record<string, (...args: any[]) => any>;
+  Flow: Record<string, any>;
   PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;
   uiText: typeof uiText;

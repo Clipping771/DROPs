@@ -1,0 +1,457 @@
+/* DROPs renderer — Flow: one request at a time on a card, its real steps on a line below, older requests stacked behind. */
+'use strict';
+
+/**
+ * The chat keeps its own elements and its own logic. Flow only decides which of them are on screen:
+ * every request of a chat is a "turn"; a turn shows either its result, or one step of its work.
+ * Nothing is copied: a step on the line shows the real tool card with its real diff, output and pictures.
+ */
+window.Flow = (() => {
+  const MAX_STOPS = 32, RAIL = 15;
+  const WORDS = {
+    look: ['Read', 'পড়ল'], list: ['Looked', 'দেখল'], search: ['Searched', 'খুঁজল'], edit: ['Edited', 'বদলাল'], create: ['Created', 'বানাল'],
+    again: ['Edited again', 'আবার বদলাল'], test: ['Tested', 'টেস্ট'], testbad: ['Test failed', 'টেস্ট ব্যর্থ'], run: ['Ran', 'চালাল'], web: ['Web', 'ওয়েব'],
+    browser: ['Opened it', 'খুলে দেখল'], agent: ['Helper', 'সহকারী'], ask: ['Asked you', 'জিজ্ঞেস করল'], verify: ['Checked', 'যাচাই'], other: ['Tool', 'টুল'],
+    file: ['file', 'ফাইল'], files: ['files', 'ফাইল'], result: ['Result', 'ফল'], now: ['Now', 'এখন'], stopped: ['Stopped', 'থেমেছে'],
+    passed: ['passed', 'পাস'], failed: ['failed', 'ব্যর্থ'], output: ['Show output', 'আউটপুট দেখুন'], hide: ['Hide output', 'আউটপুট লুকান'],
+    before: ['Before', 'আগে'], after: ['Now', 'এখন'], steps: ['Steps of this request', 'এই কাজের ধাপ'], all: ['All requests in this chat', 'এই চ্যাটের সব কাজ'],
+    drag: ['Compare before and now', 'আগের ও এখনকার তুলনা'], request: ['Request', 'অনুরোধ'], plan: ['Show the checklist', 'তালিকা দেখুন'],
+  };
+  const bn = () => S.settings?.uiLanguage === 'bn';
+  const word = (key) => WORDS[key][bn() ? 1 : 0];
+  const calm = () => reducedChatMotion.matches;
+  const DROP = '<svg class="flow-drop" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 2C9 6.6 3 12.6 3 18.4a9 9 0 0 0 18 0C21 12.6 15 6.6 12 2Z"/></svg>';
+  let deck, card, wrap, peek, film, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null;
+
+  // ---------- which elements belong to which request ----------
+  const isStart = (el) => el.classList.contains('msg-user') && (!!el.querySelector(':scope > .tools')
+    || (!el.dataset.task && !el.querySelector(':scope > .tag') && !el.nextElementSibling?.classList.contains('inline-reply')));
+  /** Turns in order. An archived page that is not on screen yet counts as one closed turn per request in it. */
+  function turnsOf(v) {
+    const turns = [], loose = [];
+    const add = (el) => {
+      if (el === v.working) return;
+      if (isStart(el)) turns.push({ head: el, els: loose.splice(0).concat(el), page: null });
+      else if (turns.length && !turns.at(-1).page) turns.at(-1).els.push(el);
+      else loose.push(el);
+    };
+    const pages = new Map((v.historyPages || []).map((page) => [page.el, page]));
+    for (const el of v.el.children) {
+      const page = pages.get(el);
+      if (!page) add(el);
+      else if (page.mounted) for (const child of el.children) add(child);
+      else for (const text of pageRequests(page)) turns.push({ head: null, els: [], page, text });
+    }
+    if (loose.length) { if (turns.length && !turns.at(-1).page) turns.at(-1).els.push(...loose); else turns.push({ head: null, els: loose, page: null }); }
+    return turns;
+  }
+  function pageRequests(page) {
+    return page.requests ||= page.messages.flatMap((m) => {
+      if (m.role !== 'user' || m._summary) return [];
+      const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content || [];
+      if (blocks.some((b) => b.type === 'tool_result')) return [];
+      return blocks.filter((b) => b.type === 'text' && !b._toolImage && !/^\[(?:DROPs|User steering)/.test(b.text)).slice(0, 1).map((b) => b.text);
+    });
+  }
+  const titleOf = (turn) => (turn.text ?? turn.head?.querySelector('.bubble')?.textContent ?? '').replace(/\s+/g, ' ').trim() || word('request');
+
+  // ---------- the steps of a request ----------
+  const TEST_COMMAND = /\b(?:tests?|jest|vitest|pytest|mocha|playwright|ctest|phpunit|rspec|unittest)\b/i;
+  const nameOf = (tool) => tool.dataset.name || '';
+  function kindOf(tool) {
+    const name = nameOf(tool);
+    if (['edit_file', 'multi_edit', 'write_file', 'apply_patch'].includes(name)) return tool.dataset.isNew === '1' ? 'create' : 'edit';
+    if (name === 'verify_build' || (isShellTool(name) && TEST_COMMAND.test(tool.querySelector('.cmd')?.textContent || tool.dataset.sum || ''))) return 'test';
+    return { read: 'look', list: 'list', search: 'search', run: 'run', proc: 'run', fetch: 'web', web: 'web', browser: 'browser', app: 'browser', computer: 'browser',
+      agent: 'agent', ask: 'ask', verify: 'verify', audit: 'verify' }[STEP_KIND(name)] || 'other';
+  }
+  const isBad = (tool) => tool.classList.contains('error') && !tool.classList.contains('recovered');
+  /** Steps one after another of the same kind are one stop; the agent's remark before a step belongs to that step. */
+  function stopsOf(turn) {
+    let stops = [], notes = [];
+    for (const row of turn.els) {
+      if (!row.classList.contains('agent-turn-row')) continue;
+      for (const group of row.querySelectorAll(':scope > .agent-turn-body > .step-group')) {
+        for (const el of group._g.body.children) {
+          if (!el.classList.contains('tool')) { notes.push(el); continue; }
+          const kind = kindOf(el), last = stops.at(-1);
+          // Every test run is a stop of its own: a failure and the pass after it are different news.
+          if (last && last.kind === kind && kind !== 'test' && !notes.some((n) => n.classList.contains('step-note') && n.textContent.trim())) last.tools.push(el);
+          else stops.push({ kind, tools: [el], notes: [] });
+          stops.at(-1).notes.push(...notes.splice(0));
+        }
+      }
+    }
+    if (notes.length && stops.length) stops.at(-1).notes.push(...notes);
+    // Long work stays readable: neighbours are joined until the line fits.
+    while (stops.length > MAX_STOPS) {
+      const joined = [];
+      for (let i = 0; i < stops.length; i += 2) {
+        const a = stops[i], b = stops[i + 1];
+        joined.push(!b ? a : { kind: a.kind === b.kind ? a.kind : [a, b].find((s) => ['edit', 'create', 'test'].includes(s.kind))?.kind || a.kind, tools: [...a.tools, ...b.tools], notes: [...a.notes, ...b.notes] });
+      }
+      stops = joined;
+    }
+    let edited = false, failed = false;
+    for (const stop of stops) {
+      stop.bad = stop.kind === 'test' ? isBad(stop.tools.at(-1)) : stop.tools.some(isBad);
+      stop.waiting = stop.tools.some((t) => t.classList.contains('waiting'));
+      stop.running = stop.tools.some((t) => t.classList.contains('running'));
+      const paths = new Set(stop.tools.map((t) => t.dataset.path || t.dataset.sum).filter(Boolean)).size;
+      let label = word(stop.kind);
+      if (stop.kind === 'edit' && edited && failed) label = word('again');
+      if (stop.kind === 'test' && stop.bad) { label = word('testbad'); failed = true; }
+      if (['edit', 'create'].includes(stop.kind)) edited = true;
+      if (paths > 1 && ['look', 'edit', 'create'].includes(stop.kind)) label += `, ${bn() ? paths.toLocaleString('bn') : paths} ${word('files')}`;
+      // A failure is said in words too, not only by a red dot.
+      if (stop.bad && stop.kind !== 'test') { const n = stop.tools.filter(isBad).length; label += n === stop.tools.length ? ` ${word('failed')}` : `, ${bn() ? n.toLocaleString('bn') : n} ${word('failed')}`; }
+      stop.label = label;
+    }
+    return stops;
+  }
+
+  // ---------- where the reader is ----------
+  const spot = (v) => v.flow ||= { head: null, stop: null, seen: new WeakSet() };
+  function where(v, turns) {
+    const at = spot(v);
+    let i = at.head ? turns.findIndex((t) => t.head === at.head) : turns.length - 1;
+    if (i < 0) { i = turns.length - 1; at.head = null; at.stop = null; }
+    return i;
+  }
+  const atLatest = (v) => !on || !v?.flow || (!v.flow.head && v.flow.stop === null);
+  /** The way back to the newest: from an older request, or from an earlier step while DROPs works. */
+  const away = (v) => on && !!v?.flow && (!!v.flow.head || (v.flow.stop !== null && v.busy));
+  function latest(v) { if (v.flow && !atLatest(v)) { v.flow.head = null; v.flow.stop = null; if (v === currentView()) draw(); } }
+
+  function openTurn(v, i, stop = null) {
+    let turns = turnsOf(v);
+    const turn = turns[i];
+    if (!turn) return;
+    if (turn.page) {
+      const nth = turns.slice(0, i).filter((t) => t.page === turn.page).length;
+      mountHistoryPage(v, turn.page);
+      turns = turnsOf(v);
+      i = Math.min(turns.length - 1, turns.findIndex((t) => t.head && turn.page.el.contains(t.head)) + nth);
+    }
+    const at = spot(v), before = where(v, turns);
+    at.head = i === turns.length - 1 ? null : turns[i].head;
+    at.stop = stop;
+    if (before !== i) slide(i > before ? 1 : -1);
+    // Another request starts at its top; the newest one keeps following the work.
+    if (at.head || stop !== null) { setChatFollow(v, false); draw(); wrap.scrollTop = 0; v.scroll.top = 0; updateFloatIsland(); }
+    else { draw(); autoScroll(v, true); updateFloatIsland(); }
+  }
+  /** Brings any element of a chat on screen: its request, and its step when it is part of one. */
+  function show(el) {
+    const v = currentView();
+    if (!on || !v || !el || !v.el.contains(el)) return;
+    const turns = turnsOf(v), i = turns.findIndex((t) => t.els.some((x) => x.contains(el)));
+    if (i < 0) return;
+    const stop = el.closest('.step-group') ? stopsOf(turns[i]).findIndex((s) => [...s.tools, ...s.notes].some((x) => x.contains(el))) : -1;
+    const at = spot(v);
+    at.head = i === turns.length - 1 ? null : turns[i].head;
+    at.stop = stop < 0 ? (v.busy && !at.head ? null : 'end') : stop;
+    if (at.stop === 'end' && !at.head) at.stop = null;
+    draw();
+  }
+  function slide(direction) {
+    if (calm() || !card.animate) return;
+    card.animate(direction > 0
+      ? [{ transform: 'translateY(46%)', opacity: 0 }, { transform: 'none', opacity: 1 }]
+      : [{ transform: 'translateY(-37px) scale(.955)', filter: 'brightness(.86)' }, { transform: 'none', filter: 'none' }],
+    { duration: 520, easing: 'cubic-bezier(.22,.9,.26,1)' });
+  }
+
+  // ---------- what one step shows ----------
+  function countTests(text) {
+    const pick = (...rules) => { for (const rule of rules) { const m = [...text.matchAll(rule)].at(-1); if (m) return Number(m[1]); } return null; };
+    const passed = pick(/^(?:#|ℹ) pass (\d+)/gm, /\b(\d+) pass(?:ed|ing)\b/g), failed = pick(/^(?:#|ℹ) fail (\d+)/gm, /\b(\d+) fail(?:ed|ing|ures?)\b/g);
+    return passed === null && failed === null ? null : { passed: passed || 0, failed: failed || 0 };
+  }
+  const outputOf = (tool) => tool.querySelector(':scope > .tool-body > .tool-out:not(.cmd)')?.textContent || '';
+  function rawButton(tool) {
+    const b = h('button', 'flow-raw', word('output')); b.type = 'button';
+    b.onclick = () => { b.textContent = word(tool.classList.toggle('flow-show-raw') ? 'hide' : 'output'); };
+    return b;
+  }
+  /** A finished test run as its real numbers, and a search as the places it found. The full output stays one click away. */
+  function dress(tool, kind) {
+    if (tool.classList.contains('running') || tool.classList.contains('waiting') || tool._flowDressed) return;
+    const text = outputOf(tool), body = tool.querySelector(':scope > .tool-body');
+    if (!text) return;
+    tool._flowDressed = true;
+    if (kind === 'test') {
+      const n = countTests(text);
+      if (!n) return;
+      const box = h('div', 'flow-tests'), total = Math.min(60, n.passed + n.failed), bad = n.failed ? Math.max(1, Math.round(total * n.failed / (n.passed + n.failed))) : 0;
+      box.innerHTML = `<div class="flow-big"><b>${n.passed}</b><span>${word('passed')}<br><span class="${n.failed ? 'bad' : ''}">${n.failed} ${word('failed')}</span></span></div>
+        <div class="flow-bars" aria-hidden="true">${Array.from({ length: total }, (_, i) => `<i class="${i >= total - bad ? 'bad' : ''}" style="--n:${i}"></i>`).join('')}</div>`;
+      box.appendChild(rawButton(tool));
+      body.prepend(box); tool.classList.add('flow-dressed');
+    } else if (kind === 'search') {
+      const rows = text.split('\n').map((line) => line.match(/^((?:[a-z]:)?[^:\n]{1,200}):(\d+):\s*(.*)$/i)).filter(Boolean);
+      if (!rows.length) return;
+      const box = h('div', 'flow-found');
+      rows.slice(0, 6).forEach((m, i) => {
+        const row = h('button', 'flow-place'); row.type = 'button'; row.style.setProperty('--n', String(i));
+        row.append(h('b', '', baseName(m[1])), h('i', '', m[2]), h('code', '', m[3]));
+        row.title = `${m[1]}:${m[2]}`; row.onclick = () => Editor.openFile(m[1], Number(m[2]));
+        box.appendChild(row);
+      });
+      box.appendChild(rawButton(tool));
+      body.prepend(box); tool.classList.add('flow-dressed');
+    }
+  }
+  function countUp(box) {
+    const n = Number(box.textContent), from = performance.now();
+    if (!(n > 1)) return;
+    const step = (t) => { if (!box.isConnected) return; const k = Math.min(1, Math.max(0, (t - from) / 1500)); box.textContent = String(Math.round(n * k)); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  /** Before and after are one picture with a line to drag. */
+  function compare(gallery) {
+    if (gallery._flow) return;
+    const shots = [...gallery.querySelectorAll('img')];
+    if (shots.length !== 2) return;
+    gallery._flow = true;
+    const box = h('div', 'flow-ba' + (calm() ? '' : ' play')), [a, b] = shots;
+    const size = () => { if (b.naturalWidth) box.style.setProperty('--ratio', String(b.naturalWidth / b.naturalHeight)); };
+    const pic = (img, cls) => { const i = h('img', cls); i.src = img.src; i.alt = img.alt; const o = new MutationObserver(() => { i.src = img.src; }); o.observe(img, { attributes: true, attributeFilter: ['src'] }); return i; };
+    const range = h('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.value = '34'; range.setAttribute('aria-label', word('drag'));
+    // The name of a picture opens it at full size.
+    const big = (img, key) => { const from = img.closest('button'), t = h('button', `flow-ba-name ${key}`, word(key)); t.type = 'button'; t.setAttribute('aria-label', from?.getAttribute('aria-label') || img.alt); t.onclick = () => openImageLightbox(img, t); return t; };
+    range.oninput = () => { box.classList.remove('play'); box.style.setProperty('--x', `${range.value}%`); };
+    box.append(pic(a, ''), pic(b, 'after'), h('span', 'cut'), range, big(a, 'before'), big(b, 'after'));
+    b.addEventListener('load', size); size();
+    gallery.prepend(box); gallery.classList.add('flow-compared');
+  }
+
+  // ---------- drawing ----------
+  const mark = (el, name, yes) => { if (el.classList.contains(name) !== yes) el.classList.toggle(name, yes); };
+  function drawStage(v, turns, i) {
+    const at = spot(v), turn = turns[i], stops = stopsOf(turn), last = i === turns.length - 1, busy = v.busy && last;
+    if (typeof at.stop === 'number' && at.stop >= stops.length) at.stop = null;
+    const body = turn.els.filter((el) => el.classList.contains('agent-turn-row')).at(-1);
+    const answer = body && [...body.querySelectorAll('.chat-answer')].some((el) => el.textContent.trim());
+    const live = busy && at.stop === null;
+    // While DROPs works the newest step is on the card; once it writes the answer, the answer is.
+    const shown = typeof at.stop === 'number' ? at.stop : live && !answer && stops.length ? (stops.findIndex((s) => s.waiting) + 1 || stops.length) - 1 : -1;
+    const keep = new Set(turn.els), stop = stops[shown];
+    const visible = new Set(stop ? [...stop.tools, ...stop.notes]
+      // Work that ended without an answer: what DROPs said on the way is all there is to read.
+      : !busy && !answer ? stops.flatMap((s) => s.notes.filter((n) => n.classList.contains('step-note'))) : []);
+    // A helper shows no work of its own on the card, so the line that says what it does now stands under it.
+    const helping = live && !answer && stop?.kind === 'agent';
+    for (const el of v.el.children) {
+      if (el === v.working) continue;
+      if (el.classList.contains('history-page')) { mark(el, 'flow-on', [...el.children].some((x) => keep.has(x))); for (const x of el.children) mark(x, 'flow-on', keep.has(x)); }
+      else mark(el, 'flow-on', keep.has(el));
+    }
+    mark(turn.head || v.el, 'flow-head', !!turn.head);
+    for (const el of v.el.querySelectorAll('.flow-head')) if (el !== turn.head) el.classList.remove('flow-head');
+    if (turn.head) mark(turn.head, 'flow-long', titleOf(turn).length > 150);
+    // The pencil stands right before the buttons of the answer, however many there are.
+    if (turn.head) { const n = String(turn.els.find((el) => el.classList.contains('turn-footer'))?.querySelectorAll(':scope > .btn').length || 0); if (turn.head.style.getPropertyValue('--acts') !== n) turn.head.style.setProperty('--acts', n); }
+    mark(v.el, 'flow-past', typeof at.stop === 'number'); // one step only
+    mark(v.el, 'flow-live', live);
+    mark(v.el, 'flow-stage', !!stop);
+    mark(v.el, 'flow-think', (live && !stop && !answer) || helping);
+    for (const row of turn.els) {
+      if (!row.classList.contains('agent-turn-row')) continue;
+      for (const group of row.querySelectorAll(':scope > .agent-turn-body > .step-group')) {
+        let any = false;
+        for (const el of group._g.body.children) { const yes = visible.has(el); any ||= yes; mark(el, 'flow-on', yes); }
+        mark(group, 'flow-on', any);
+        // Work without a single tool has no line: its notes stay with the answer.
+        mark(group, 'flow-notes', !stops.length);
+      }
+    }
+    if (stop) {
+      const solo = stop.tools.length === 1;
+      for (const tool of stop.tools) {
+        mark(tool, 'flow-solo', solo);
+        const verb = tool.querySelector(':scope > .tool-head > .tool-verb'); // a single step is always open: nothing to fold with the keyboard
+        if (verb) verb.tabIndex = solo ? -1 : 0;
+        if (solo) dress(tool, stop.kind);
+        const fresh = live && !spot(v).seen.has(tool) && !tool.classList.contains('running');
+        if (fresh) { spot(v).seen.add(tool); mark(tool, 'flow-now', !calm()); if (!calm()) { const n = tool.querySelector('.flow-big b'); if (n) countUp(n); } }
+        else if (!live) tool.classList.remove('flow-now');
+      }
+    }
+    for (const el of turn.els) if (el.matches('.is-comparison') || el.querySelector?.('.is-comparison')) for (const g of el.matches('.is-comparison') ? [el] : el.querySelectorAll('.is-comparison')) compare(g);
+    mark(v.el, 'flow-side', !stop && turn.els.filter((el) => el.classList.contains('flow-compared')).length === 1);
+    drawFilm(v, turn, stops, busy, shown, last);
+    return stops;
+  }
+  function drawFilm(v, turn, stops, busy, shown, last) {
+    const items = stops.map((s, i) => ({ label: busy && i === stops.length - 1 && s.kind === 'test' && s.running ? word('test') : s.label, bad: s.bad && !s.running, wait: s.waiting, i }));
+    if (!busy && stops.length) items.push({ label: last && v.lastAborted ? word('stopped') : word('result'), i: null });
+    else if (busy && stops.length && shown < 0) items.push({ label: word('now'), i: null });
+    film.hidden = !items.length;
+    if (!items.length) { film.replaceChildren(); return; }
+    let at = items.findIndex((x) => x.i === (shown < 0 ? null : shown));
+    if (at < 0) at = items.length - 1;
+    const head = items.length - 1, live = busy && at === head;
+    if (!film.querySelector('.fill')) film.innerHTML = `<span class="fill"></span>${DROP}${waterOrbSVG(34)}`;
+    const drop = film.querySelector('.flow-drop'), tabs = [...film.querySelectorAll('button')];
+    while (tabs.length > items.length) tabs.pop().remove();
+    while (tabs.length < items.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); drop.before(b); tabs.push(b); }
+    film.style.setProperty('--n', String(items.length)); film.style.setProperty('--at', String(at));
+    mark(film, 'live', live);
+    // On a narrow line only the names that fit are written; every stop keeps its dot and its tooltip.
+    const gap = (film.clientWidth || 600) / items.length, taken = [], written = new Set();
+    const order = items.map((x, i) => ({ i, rank: i === at ? 0 : i === head ? 1 : x.bad ? 2 : i === 0 ? 3 : 4 })).sort((a, b) => a.rank - b.rank || a.i - b.i);
+    for (const { i } of order) {
+      const half = items[i].label.length * 3.4 + 8, mid = (i + .5) * gap;
+      if (taken.some(([from, to]) => mid + half > from && mid - half < to)) continue;
+      taken.push([mid - half, mid + half]); written.add(i);
+    }
+    const tight = written.size < items.length;
+    items.forEach((x, i) => {
+      const b = tabs[i], quiet = !written.has(i);
+      if (b.firstChild?.data !== x.label) b.textContent = x.label;
+      if (b.title !== x.label) b.title = x.label;
+      mark(b, 'bad', !!x.bad); mark(b, 'run', busy && i === head); mark(b, 'quiet', quiet); mark(b, 'edge', tight);
+      b.setAttribute('aria-selected', String(i === at)); b.tabIndex = i === at ? 0 : -1;
+      b._stop = x.i;
+    });
+  }
+  function drawDeck(v, turns, i) {
+    const behind = turns.slice(Math.max(0, i - 2), i);
+    deck.dataset.behind = String(behind.length);
+    const rows = behind.map((turn, k) => {
+      const files = turn.els.map((el) => el.querySelector?.('.rc-head .done-changes, .done-changes')?.textContent.trim()).find(Boolean) || '';
+      const good = turn.els.some((el) => el.classList.contains('is-verified'));
+      return { title: titleOf(turn), files, good, i: i - behind.length + k, deep: behind.length - k };
+    });
+    const key = JSON.stringify(rows);
+    if (peek.dataset.key !== key) {
+      peek.dataset.key = key;
+      peek.replaceChildren(...rows.map((r) => {
+        const b = h('button', 'flow-peek'); b.type = 'button'; b.dataset.deep = String(r.deep);
+        b.append(h('b', '', r.title.slice(0, 200)));
+        if (r.good) b.insertAdjacentHTML('beforeend', `<span class="ok">${icon('check', 'xs')}</span>`);
+        if (r.files) b.append(h('span', '', r.files));
+        b.onclick = () => openTurn(currentView(), r.i);
+        return b;
+      }));
+    }
+    const from = Math.max(0, Math.min(i - (RAIL >> 1), turns.length - RAIL)), ticks = (turns.length < 2 ? [] : turns.slice(from, from + RAIL)).map((turn, k) => ({ title: titleOf(turn).slice(0, 80), i: from + k }));
+    const railKey = JSON.stringify([ticks, i]);
+    rail.hidden = turns.length < 2;
+    if (rail.dataset.key !== railKey) {
+      const focused = rail.contains(document.activeElement);
+      rail.dataset.key = railKey;
+      rail.replaceChildren(...ticks.map((t) => {
+        const b = h('button'); b.type = 'button'; b.setAttribute('aria-label', t.title); b.append(h('span', '', t.title));
+        if (t.i === i) b.setAttribute('aria-current', 'true');
+        b.onclick = () => openTurn(currentView(), t.i);
+        return b;
+      }));
+      if (focused) rail.querySelector('[aria-current]')?.focus();
+    }
+  }
+  /** The checklist goes back to its own chat when the message box no longer shows it. */
+  function release() {
+    const box = list.firstElementChild, held = box.firstElementChild;
+    if (!held) return;
+    if (owner?.taskCard === held) owner.el.insertBefore(held, owner.working?.parentElement === owner.el ? owner.working : null);
+    else held.remove();
+    owner = null;
+  }
+  const holds = (el) => !!el && list.contains(el);
+  /** The message box grows while DROPs works: what it does now, how far the list is, and the list itself on a click. */
+  function drawWork(v) {
+    const busy = on && !!v?.busy;
+    mark(work.parentElement, 'flow-working', busy);
+    if (!busy) { now.setAttribute('aria-expanded', 'false'); mark(list, 'open', false); release(); return; }
+    const todos = v.data.todos || [], at = todos.findIndex((t) => t.status === 'in_progress'), doing = todos[at];
+    const text = `${v.workLabel || 'Working'}…`, label = now.querySelector('.tci-t');
+    const full = doing && !/^(?:Stopping|Waiting)/.test(v.workLabel || '') ? `${doing.activeForm || doing.content}` : text;
+    if (label.textContent !== full) label.textContent = full;
+    now.title = text;
+    const count = now.querySelector('.flow-count'), done = todos.filter((t) => t.status === 'completed').length;
+    const said = [todos.length ? (bn() ? `${todos.length.toLocaleString('bn')}টির ${Math.min(todos.length, (at < 0 ? done : at) + 1).toLocaleString('bn')}` : `${Math.min(todos.length, (at < 0 ? done : at) + 1)} of ${todos.length}`) : '', v.started ? fmtElapsed(Date.now() - v.started) : ''].filter(Boolean).join(' · ');
+    if (count.textContent !== said) count.textContent = said;
+    const has = !!v.taskCard;
+    now.disabled = !has; mark(now, 'plain', !has);
+    if (!has || !holds(v.taskCard)) release();
+    if (has && !holds(v.taskCard)) { list.firstElementChild.append(v.taskCard); owner = v; }
+  }
+
+  function draw() {
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    const v = currentView();
+    const should = !!v && !document.body.classList.contains('is-home') && !S.split && S.lens !== 'mission' && v.el.childElementCount > 0;
+    if (should !== on) {
+      on = should;
+      document.body.classList.toggle('flow', on);
+      // The model and mode sit inside the message box here, and below it on Home.
+      const pickers = $('#homePickers');
+      if (on) $('#micBtn').before(pickers); else $('#composer').after(pickers);
+      if (!on) { peek.replaceChildren(); delete peek.dataset.key; rail.hidden = true; film.hidden = true; }
+    }
+    drawWork(v);
+    if (!on) return;
+    const turns = turnsOf(v), i = where(v, turns);
+    if (i < 0) return;
+    const head = turns[i].head;
+    if (drawnView === v && drawnTurn && head && drawnTurn !== head && !spot(v).head && i === turns.length - 1 && v.busy) slide(1);
+    drawnView = v; drawnTurn = head;
+    drawStage(v, turns, i);
+    drawDeck(v, turns, i);
+  }
+  function refresh() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); }
+
+  // ---------- start ----------
+  function init() {
+    deck = $('#flowDeck'); card = $('#flowCard'); wrap = $('#threadWrap'); peek = $('#flowPeek'); film = $('#flowFilm'); rail = $('#flowRail'); work = $('#flowWork');
+    now = $('.flow-nowrow', work); list = $('.flow-list', work);
+    now.insertAdjacentHTML('afterbegin', waterOrbSVG(24));
+    now.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
+    now.onclick = () => { const open = now.getAttribute('aria-expanded') !== 'true'; now.setAttribute('aria-expanded', String(open)); mark(list, 'open', open); };
+    film.setAttribute('aria-label', word('steps')); rail.setAttribute('aria-label', word('all'));
+    const seek = (b) => {
+      const v = currentView();
+      if (!v || !b || b.getAttribute('aria-selected') === 'true') return;
+      const at = spot(v), forward = [...film.querySelectorAll('button')].indexOf(b) > Number(film.style.getPropertyValue('--at'));
+      const newest = v.busy && !at.head && b === [...film.querySelectorAll('button')].at(-1);
+      at.stop = newest ? null : b._stop;
+      draw();
+      v.el.style.setProperty('--from', forward ? '14px' : '-14px');
+      if (!calm()) for (const el of v.el.querySelectorAll('.flow-on.flow-solo, .step-group.flow-on')) el.animate([{ opacity: 0, transform: `translateX(${forward ? 14 : -14}px)` }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.3,1)' });
+      if (atLatest(v) && v.busy) autoScroll(v, true); else { setChatFollow(v, false); wrap.scrollTop = 0; }
+      updateFloatIsland();
+    };
+    const under = (e) => { const r = film.getBoundingClientRect(), tabs = [...film.querySelectorAll('button')]; return tabs[Math.max(0, Math.min(tabs.length - 1, Math.floor((e.clientX - r.x) / r.width * tabs.length)))]; };
+    film.addEventListener('pointerdown', (e) => { if (e.button) return; film.setPointerCapture(e.pointerId); film.classList.add('drag'); seek(under(e)); });
+    film.addEventListener('pointermove', (e) => { if (film.hasPointerCapture(e.pointerId)) seek(under(e)); });
+    film.addEventListener('lostpointercapture', () => film.classList.remove('drag'));
+    film.addEventListener('click', (e) => seek((/** @type {Element} */ (e.target)).closest('button')));
+    film.addEventListener('keydown', (e) => {
+      const tabs = [...film.querySelectorAll('button')], at = tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (to === undefined || !tabs[to]) return;
+      e.preventDefault(); seek(tabs[to]); film.querySelector('[aria-selected="true"]')?.focus();
+    });
+    // The wheel turns the cards only where there is nothing to scroll.
+    let turned = 0;
+    deck.addEventListener('wheel', (e) => {
+      const v = currentView();
+      if (!on || !v || e.ctrlKey || Math.abs(e.deltaY) < 8) return;
+      const inside = wrap.contains(/** @type {Node} */ (e.target));
+      if (inside && wrap.scrollHeight > wrap.clientHeight + 2) return;
+      if (inside && (/** @type {Element} */ (e.target)).closest('pre, .diff, .flow-list')) return;
+      if (e.timeStamp - turned < 420) return;
+      const turns = turnsOf(v), i = where(v, turns) + Math.sign(e.deltaY);
+      if (i < 0 || i >= turns.length) return;
+      turned = e.timeStamp; openTurn(v, i);
+    }, { passive: true });
+    new ResizeObserver(refresh).observe(film);
+    // Rows added to or taken from a chat; the steps inside a request tell Flow themselves.
+    const matters = (/** @type {any} */ el) => el.id === 'threads' || el.parentElement?.id === 'threads' || el.matches('.msg-user, .history-page, .agent-turn-body');
+    new MutationObserver((changes) => { if (changes.some((c) => matters(c.target))) refresh(); })
+      .observe($('#threads'), { childList: true, subtree: true });
+  }
+  return { init, holds, draw, refresh, show, latest, away, openTurn, drawWork: () => drawWork(currentView()), get on() { return on; }, countTests };
+})();
