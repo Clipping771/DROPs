@@ -517,15 +517,17 @@ const tasks = () => taskManager ||= getTaskManager({
 });
 
 // ---------- theme ----------
-const OVERLAY = { dark: { color: '#000000', symbolColor: '#f5f5f7' }, light: { color: '#f5f5f7', symbolColor: '#1d1d1f' } };
+// The buttons of the window have no colour of their own: the title bar behind them is black on Home and grey on the other pages.
+const OVERLAY = { dark: { color: '#00000000', symbolColor: '#f5f5f7' }, light: { color: '#00000000', symbolColor: '#1d1d1f' } };
+const WINDOW_COLOR = { dark: '#000000', light: '#f5f5f7' };
 function effectiveTheme() { return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'; }
 function applyTheme(mode) {
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
   const t = effectiveTheme();
   browser.setColorScheme(t);
   if (win && !win.isDestroyed()) {
-    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 52 }); } catch { /* not supported */ } }
-    win.setBackgroundColor(OVERLAY[t].color);
+    if (process.platform !== 'darwin') { try { win.setTitleBarOverlay({ ...OVERLAY[t], height: 57 }); } catch { /* not supported */ } }
+    win.setBackgroundColor(WINDOW_COLOR[t]);
   }
   return t;
 }
@@ -548,11 +550,11 @@ function createWindow({ reveal = false } = {}) {
   win = new BrowserWindow({
     // 600: beside a program that needs a wide window, DROPs still fits the 40% part of a Windows snap layout.
     width: 1560, height: 960, ...bounds.rect, minWidth: 600, minHeight: 520,
-    backgroundColor: OVERLAY[t].color,
+    backgroundColor: WINDOW_COLOR[t],
     title: 'DROPs',
     ...(winIcon ? { icon: winIcon } : {}),
     // macOS keeps its native traffic lights; Windows/Linux draw caption buttons over our title bar.
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 52 } }),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 22 } } : { titleBarStyle: 'hidden', titleBarOverlay: { ...OVERLAY[t], height: 57 } }),
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });

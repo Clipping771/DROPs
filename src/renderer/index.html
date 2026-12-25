@@ -7,95 +7,117 @@
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="shell.css" />
 </head>
 <body class="is-home">
   <div id="app">
     <header class="titlebar">
-      <button type="button" class="ui-icon-btn" id="menuBtn" title="Menu (Ctrl+B)" aria-label="Open menu"><span data-icon="menu"></span></button>
-      <button type="button" class="ui-text-btn brand" id="brandHomeBtn" title="Home / New chat"><span>DROPs</span></button>
-      <span class="tb-slash">/</span>
-      <button class="ui-text-btn tb-proj" id="projectBtn" title="Switch project (Ctrl+O)"><span id="projectName">No project</span></button>
-      <span class="tb-slash tb-sess-sep">/</span>
-      <div class="tb-title-wrap"><div class="tb-title" id="sessionTitle"></div><div class="toc" id="toc" hidden></div></div>
-      <div id="statusRight" class="tb-status-right"></div>
-      <button class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
-      <button type="button" class="ui-icon-btn" id="homeSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
-      <button type="button" class="ui-icon-btn tb-more-btn" id="moreMenuBtn" title="More actions" aria-label="More actions" aria-expanded="false"><span data-icon="more"></span></button>
-      <button type="button" class="ui-icon-btn" id="rightPanelToggleBtn" title="Hide right panel (Ctrl+J)" aria-label="Hide right panel" aria-pressed="true"><span data-icon="panelRightClose"></span></button>
-      <div class="tb-more-menu" id="moreMenu" role="menu" hidden>
-        <button type="button" class="tb-menu-item" id="branchBtn" title="Source control" hidden><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Branch: <span id="branchName"></span></span></button>
-        <div class="tb-menu-item tb-menu-lens" id="lensSeg" role="group" aria-label="Workspace layout" hidden>
-          <span data-icon="grid" class="sm"></span><span class="tb-menu-lbl">Workspaces</span>
-          <span class="tb-menu-lens-btns">
-            <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
-            <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
-            <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
-            <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="grid" class="sm"></span></button>
-          </span>
-        </div>
-        <button type="button" class="tb-menu-item" id="inspToggle" title="Session details" aria-label="Session details"><span data-icon="details" class="sm"></span><span class="tb-menu-lbl">Details</span></button>
-        <button type="button" class="tb-menu-item" id="stageMapBtn" role="menuitem" aria-controls="mapBody"><span data-icon="codeMap" class="sm"></span><span class="tb-menu-lbl">Codebase Impact Map</span></button>
-        <button type="button" class="tb-menu-item tb-bit-menu" id="bitTopBtn" role="menuitem" title="Activate Bit Manager for this project" hidden><span data-icon="shield" class="sm"></span><span class="tb-menu-lbl" id="bitTopLabel">Enable Bit</span></button>
-        <div class="tb-menu-sep"></div>
-        <button type="button" class="tb-menu-item" id="homeBtn" title="Home / New chat" aria-label="Go to home"><span data-icon="home" class="sm"></span><span class="tb-menu-lbl">Home</span></button>
-        <button type="button" class="tb-menu-item" id="topSettingsBtn" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings" class="sm"></span><span class="tb-menu-lbl">Settings</span><kbd>Ctrl+,</kbd></button>
+      <div class="tb-left">
+        <button type="button" class="ui-icon-btn" id="menuBtn" title="Show the side panel (Ctrl+B)" aria-label="Show the side panel"><span data-icon="menu" class="tb-ic-home"></span><span data-icon="sideIn" class="tb-ic-chat"></span></button>
+        <button type="button" class="ui-text-btn brand" id="brandHomeBtn" title="Home / New chat"><svg class="brand-drop" viewBox="0 0 24 28" fill="none" aria-hidden="true"><path d="M12 2.6C8.7 6.5 3 12.7 3 17.2a9 9 0 0 0 18 0C21 12.7 15.3 6.5 12 2.6Z" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg><span>DROPs</span></button>
+        <span class="tb-slash">/</span>
+        <button class="ui-text-btn tb-proj" id="projectBtn" title="Switch project (Ctrl+O)"><span id="projectName">No project</span></button>
       </div>
+      <nav class="tb-nav" aria-label="Pages">
+        <button type="button" id="navChats" data-page="chats"><span>Chats</span><span class="tb-count" id="chatsCount" hidden></span></button>
+        <button type="button" id="navProjects" data-page="projects"><span>Projects</span></button>
+        <button type="button" id="navMore" hidden><span></span></button>
+      </nav>
+      <div class="tb-right">
+        <div class="toc" id="toc" hidden></div>
+        <button type="button" class="ui-icon-btn" id="tuneBtn" title="Chat and panel" aria-label="Chat and panel" aria-haspopup="menu" aria-expanded="false"><span data-icon="tune"></span></button>
+        <div class="tb-group" role="group" aria-label="Workspace">
+          <button type="button" class="ui-icon-btn" id="paletteBtn" title="Search &amp; Commands (Ctrl+K)" aria-label="Search and commands"><span data-icon="search"></span></button>
+          <button type="button" class="ui-icon-btn" id="moreMenuBtn" title="Workspace" aria-label="Workspace menu" aria-haspopup="menu" aria-expanded="false"><span data-icon="apps"></span></button>
+          <button type="button" class="ui-icon-btn" id="bellBtn" title="Notifications" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false"><span data-icon="bell"></span><span class="tb-count" id="bellCount" hidden></span></button>
+        </div>
+      </div>
+      <div class="tb-more-menu" id="tuneMenu" role="menu" aria-label="Chat and panel" hidden>
+        <div class="tb-menu-page" id="tuneMain">
+          <button type="button" class="tb-menu-item" id="chatOptionsBtn" role="menuitem"><span data-icon="chatLines" class="sm"></span><span class="tb-menu-lbl">Chat options</span><span data-icon="chevronRight" class="xs"></span></button>
+          <div class="tb-menu-sep"></div>
+          <button type="button" class="tb-menu-item" id="livePanelBtn" role="menuitemcheckbox" aria-checked="false" title="Show or hide the right panel (Ctrl+J)"><span data-icon="panelRight" class="sm"></span><span class="tb-menu-lbl">Live panel</span><span data-icon="check" class="sm tb-check"></span></button>
+        </div>
+        <div class="tb-menu-page" id="tuneChat" hidden>
+          <button type="button" class="tb-menu-item tb-back" id="chatOptionsBack" role="menuitem"><span data-icon="sideOut" class="sm"></span><span class="tb-menu-lbl">Chat options</span></button>
+          <div class="tb-menu-sep"></div>
+          <button type="button" class="tb-menu-item" id="chatPinBtn" role="menuitem"><span data-icon="pin" class="sm"></span><span class="tb-menu-lbl">Pin</span></button>
+          <button type="button" class="tb-menu-item" id="chatRenameBtn" role="menuitem"><span data-icon="pencil" class="sm"></span><span class="tb-menu-lbl">Rename</span></button>
+          <button type="button" class="tb-menu-item" id="chatSplitBtn" role="menuitem"><span data-icon="columns" class="sm"></span><span class="tb-menu-lbl">Two chats side by side</span></button>
+          <div class="tb-menu-sep"></div>
+          <button type="button" class="tb-menu-item" id="chatCompactBtn" role="menuitem" title="Compact the older part of this chat"><span data-icon="layers" class="sm"></span><span class="tb-menu-lbl">Make it shorter</span></button>
+          <button type="button" class="tb-menu-item" id="chatExportBtn" role="menuitem" title="Save this chat as Markdown"><span data-icon="upload" class="sm"></span><span class="tb-menu-lbl">Export</span></button>
+          <button type="button" class="tb-menu-item" id="chatShareBtn" role="menuitem" title="Save this chat as a file others can open"><span data-icon="external" class="sm"></span><span class="tb-menu-lbl">Share</span></button>
+          <button type="button" class="tb-menu-item tb-bit-menu" id="bitTopBtn" role="menuitem" title="Activate Bit Manager for this project" hidden><span data-icon="shield" class="sm"></span><span class="tb-menu-lbl" id="bitTopLabel">Enable Bit</span></button>
+          <div class="tb-menu-sep"></div>
+          <button type="button" class="tb-menu-item" id="chatDeleteBtn" role="menuitem"><span data-icon="trash" class="sm"></span><span class="tb-menu-lbl">Delete chat</span></button>
+        </div>
+      </div>
+      <div class="tb-more-menu" id="moreMenu" role="menu" aria-label="Workspace" hidden>
+        <h2>Workspace</h2>
+        <button type="button" class="tb-menu-item" id="menuFindBtn" role="menuitem"><span data-icon="search" class="sm"></span><span class="tb-menu-lbl">Search</span><kbd>Ctrl K</kbd></button>
+        <button type="button" class="tb-menu-item" id="menuNewBtn" role="menuitem"><span data-icon="compose" class="sm"></span><span class="tb-menu-lbl">New chat</span><kbd>Ctrl N</kbd></button>
+        <button type="button" class="tb-menu-item" id="menuSettingsBtn" role="menuitem"><span data-icon="settings" class="sm"></span><span class="tb-menu-lbl">Settings</span></button>
+        <div class="tb-menu-sep"></div>
+        <button type="button" class="tb-menu-item tb-fold" data-fold="chats" role="menuitem" aria-expanded="false" aria-controls="fold-chats"><span data-icon="chatLines" class="sm"></span><span class="tb-menu-lbl">Chats</span><span data-icon="chevronDown" class="xs"></span></button>
+        <div class="tb-fold-body" id="fold-chats" role="group" aria-label="Chats" hidden>
+          <button type="button" class="tb-menu-item" id="sideSplitBtn" role="menuitem"><span data-icon="columns" class="sm"></span><span class="tb-menu-lbl">Two chats side by side</span></button>
+          <button type="button" class="tb-menu-item" id="menuProjectsBtn" role="menuitem"><span data-icon="folder" class="sm"></span><span class="tb-menu-lbl">Projects</span></button>
+          <button type="button" class="tb-menu-item" id="newWorktreeBtn" role="menuitem" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Worktree session</span></button>
+          <button type="button" class="tb-menu-item" id="sideImportBtn" role="menuitem" title="Open a chat somebody shared as a file"><span data-icon="download" class="sm"></span><span class="tb-menu-lbl">Import a chat</span></button>
+        </div>
+        <button type="button" class="tb-menu-item tb-fold" data-fold="tools" role="menuitem" aria-expanded="false" aria-controls="fold-tools"><span data-icon="wrench" class="sm"></span><span class="tb-menu-lbl">Tools</span><span data-icon="chevronDown" class="xs"></span></button>
+        <div class="tb-fold-body" id="fold-tools" role="group" aria-label="Tools" hidden>
+          <button type="button" class="tb-menu-item" id="sideBrowserBtn" role="menuitem"><span data-icon="globe" class="sm"></span><span class="tb-menu-lbl">Browser</span></button>
+          <button type="button" class="tb-menu-item" id="sideTerminalBtn" role="menuitem"><span data-icon="terminal" class="sm"></span><span class="tb-menu-lbl">Terminal</span></button>
+          <button type="button" class="tb-menu-item" id="stageMapBtn" role="menuitem" aria-controls="mapBody"><span data-icon="codeMap" class="sm"></span><span class="tb-menu-lbl">Codebase Impact Map</span></button>
+          <button type="button" class="tb-menu-item" id="sidePluginsBtn" role="menuitem" title="Connect services, add plugins and skills"><span data-icon="plug" class="sm"></span><span class="tb-menu-lbl">Plugins</span></button>
+        </div>
+        <button type="button" class="tb-menu-item tb-fold" data-fold="activity" role="menuitem" aria-expanded="false" aria-controls="fold-activity"><span data-icon="pulse" class="sm"></span><span class="tb-menu-lbl">Activity</span><span data-icon="chevronDown" class="xs"></span></button>
+        <div class="tb-fold-body" id="fold-activity" role="group" aria-label="Activity" hidden>
+          <button type="button" class="tb-menu-item" id="sideActivityBtn" role="menuitem"><span data-icon="history" class="sm"></span><span class="tb-menu-lbl">All activity</span></button>
+          <button type="button" class="tb-menu-item" id="sideAutomationsBtn" role="menuitem"><span data-icon="clock" class="sm"></span><span class="tb-menu-lbl">Scheduled</span></button>
+          <button type="button" class="tb-menu-item" id="sideDreamBtn" role="menuitem"><span data-icon="sunrise" class="sm"></span><span class="tb-menu-lbl">Morning brief</span></button>
+          <button type="button" class="tb-menu-item" id="sideLessonsBtn" role="menuitem"><span data-icon="bookmark" class="sm"></span><span class="tb-menu-lbl">Lessons learned</span></button>
+          <button type="button" class="tb-menu-item" id="inspToggle" role="menuitem"><span data-icon="details" class="sm"></span><span class="tb-menu-lbl">Session details</span></button>
+        </div>
+        <button type="button" class="tb-menu-item tb-fold" data-fold="view" role="menuitem" aria-expanded="false" aria-controls="fold-view"><span data-icon="eye" class="sm"></span><span class="tb-menu-lbl">View</span><span data-icon="chevronDown" class="xs"></span></button>
+        <div class="tb-fold-body" id="fold-view" role="group" aria-label="View" hidden>
+          <button type="button" class="tb-menu-item" id="menuThemeBtn" role="menuitem" title="Ctrl+Shift+L"><span data-icon="sun" class="sm"></span><span class="tb-menu-lbl">Light or dark</span></button>
+          <button type="button" class="tb-menu-item" id="menuShortcutsBtn" role="menuitem"><span data-icon="keyboard" class="sm"></span><span class="tb-menu-lbl">Keyboard shortcuts</span></button>
+          <div class="tb-menu-item tb-menu-lens" id="lensSeg" role="group" aria-label="Workspace layout">
+            <span data-icon="grid" class="sm"></span><span class="tb-menu-lbl">Layout</span>
+            <span class="tb-menu-lens-btns">
+              <button type="button" class="lens-btn on" data-lens="default" title="IDE layout" aria-label="IDE layout"><span data-icon="layoutIde" class="sm"></span></button>
+              <button type="button" class="lens-btn" data-lens="focus" title="Focus layout" aria-label="Focus layout"><span data-icon="layoutFocus" class="sm"></span></button>
+              <button type="button" class="lens-btn" data-lens="studio" title="Studio layout" aria-label="Studio layout"><span data-icon="layoutStudio" class="sm"></span></button>
+              <button type="button" class="lens-btn" data-lens="mission" title="Mission Control" aria-label="Mission Control"><span data-icon="layoutMission" class="sm"></span></button>
+            </span>
+          </div>
+        </div>
+      </div>
+      <div class="tb-more-menu" id="bellMenu" role="menu" aria-label="Notifications" hidden></div>
     </header>
 
     <div class="body" id="body">
-      <nav class="rail" aria-label="Primary sidebar views">
-        <button data-view="sessions" class="on" title="Sessions" aria-label="Sessions" aria-pressed="true"><span data-icon="chat"></span></button>
-        <button data-view="explorer" title="Explorer" aria-label="Explorer" aria-pressed="false"><span data-icon="files"></span></button>
-        <button data-view="search" title="Search & Replace (Ctrl+Shift+H)" aria-label="Search & Replace" aria-pressed="false"><span data-icon="search"></span></button>
-        <button data-view="scm" title="Source control" aria-label="Source control" aria-pressed="false"><span data-icon="branch"></span><span class="count" id="scmCount" hidden></span></button>
-        <div class="spacer"></div>
-        <button id="railSettings" title="Settings (Ctrl+,)" aria-label="Settings"><span data-icon="settings"></span></button>
-      </nav>
-
       <aside class="sidebar" id="sidebar">
         <div class="side-resize" id="sideResize" title="Drag to resize sidebar (double-click to reset)"></div>
-        <div class="side-drawer-tabs" id="sideDrawerTabs" role="tablist" aria-label="Menu views">
-          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true" title="Sessions"><span data-icon="chat" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Sessions</span></button>
-          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false" title="Files"><span data-icon="files" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Files</span></button>
-          <button type="button" data-side-tab="search" role="tab" aria-selected="false" title="Search"><span data-icon="search" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Search</span></button>
-          <button type="button" data-side-tab="scm" role="tab" aria-selected="false" title="Git"><span data-icon="branch" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Git</span></button>
+        <div class="side-head">
+          <h2 class="side-title" id="sideTitle">Chats</h2>
+          <button type="button" class="ui-icon-btn" id="newSessionBtn" title="New chat (Ctrl+N)" aria-label="New chat" aria-keyshortcuts="Control+N"><span data-icon="compose"></span></button>
+          <button type="button" class="ui-icon-btn" id="sideHideBtn" title="Hide this panel (Ctrl+B)" aria-label="Hide this panel"><span data-icon="sideOut"></span></button>
+        </div>
+        <div class="side-drawer-tabs" id="sideDrawerTabs" role="tablist" aria-label="Side panel">
+          <button type="button" data-side-tab="sessions" class="on" role="tab" aria-selected="true"><span data-icon="chatLines" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Chats</span></button>
+          <button type="button" data-side-tab="explorer" role="tab" aria-selected="false"><span data-icon="folder" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Files</span></button>
+          <button type="button" data-side-tab="scm" role="tab" aria-selected="false"><span data-icon="branch" class="sm sdt-ic" aria-hidden="true"></span><span class="sdt-lbl">Git</span><span class="count" id="scmCount" hidden></span></button>
         </div>
         <section class="side-view" data-side="sessions">
-          <div class="side-top-acts">
-            <button type="button" class="side-cta" id="newSessionBtn" title="New conversation (Ctrl+N)" aria-keyshortcuts="Control+N"><span data-icon="plus" class="sm"></span><span class="grow">New Conversation</span><kbd class="side-kbd" aria-hidden="true">Ctrl+N</kbd></button>
-            <button type="button" class="side-nav-btn" id="sidePaletteBtn" title="Search chats, files and commands (Ctrl+K)"><span data-icon="search" class="sm"></span><span>Find anything</span></button>
-            <button type="button" class="side-nav-btn" id="sideAutomationsBtn" title="Scheduled automations"><span data-icon="clock" class="sm"></span><span>Automations</span></button>
-            <button type="button" class="side-nav-btn" id="sidePluginsBtn" title="Connect services, add plugins and skills"><span data-icon="plug" class="sm"></span><span>Plugins</span></button>
-            <button type="button" class="side-nav-btn" id="sideMoreBtn" title="More things DROPs can do" aria-expanded="false" aria-controls="sideMore"><span data-icon="more" class="sm"></span><span>More</span></button>
-            <div class="side-more" id="sideMore" hidden>
-              <button type="button" class="side-nav-btn" id="newWorktreeBtn" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span>Worktree Session</span></button>
-              <button type="button" class="side-nav-btn" id="sideSplitBtn" title="Show another chat beside this one"><span data-icon="panelRight" class="sm"></span><span>Two chats side by side</span></button>
-              <button type="button" class="side-nav-btn" id="sideBrowserBtn" title="Open the browser of DROPs"><span data-icon="globe" class="sm"></span><span>Browser</span></button>
-              <button type="button" class="side-nav-btn" id="sideTerminalBtn" title="Open a terminal in this project"><span data-icon="terminal" class="sm"></span><span>Terminal</span></button>
-              <button type="button" class="side-nav-btn" id="sideLessonsBtn" title="What DROPs learned from its own mistakes"><span data-icon="brain" class="sm"></span><span>Lessons learned</span></button>
-              <button type="button" class="side-nav-btn" id="sideDreamBtn" title="What DROPs looked at while you were away"><span data-icon="moon" class="sm"></span><span>Morning brief</span></button>
-              <button type="button" class="side-nav-btn" id="sideImportBtn" title="Open a chat somebody shared as a file"><span data-icon="download" class="sm"></span><span>Import a chat</span></button>
-            </div>
-          </div>
-          <div class="side-sec-head">
-            <span class="grow">Projects</span>
-            <button type="button" class="icon-btn" id="sideFilterToggle" title="Filter &amp; search conversations" aria-label="Filter and search conversations" aria-controls="sessionSearchWrap" aria-expanded="false"><span data-icon="filter" class="sm"></span></button>
-            <button type="button" class="icon-btn" id="sideOpenProjBtn" title="Open project folder (Ctrl+O)" aria-label="Open project folder"><span data-icon="folderPlus" class="sm"></span></button>
-          </div>
-          <div class="side-search" id="sessionSearchWrap" hidden>
-            <input id="sessionSearch" class="input sm" placeholder="Filter conversations…" />
-            <div class="side-filter-pills" id="sessionFilterPills" role="group" aria-label="Filter sessions">
-              <button type="button" class="sf-pill on" data-sf="all">All</button>
-              <button type="button" class="sf-pill" data-sf="pinned">Pinned</button>
-              <button type="button" class="sf-pill" data-sf="running">Running</button>
-            </div>
-          </div>
           <div class="pane-body" id="sessionList"></div>
-          <div class="side-foot"><button type="button" class="side-nav-btn" id="menuSettingsBtn" title="Settings (Ctrl+,)"><span data-icon="settings" class="sm"></span><span>Settings</span></button></div>
         </section>
         <section class="side-view" data-side="explorer" hidden>
           <div class="pane-head"><span class="grow" id="explorerTitle">Explorer</span><button class="icon-btn" id="refreshTree" title="Refresh"><span data-icon="refresh"></span></button></div>
-          <div class="side-search"><input id="treeSearch" class="input sm" placeholder="Filter files…" /></div>
+          <div class="side-search"><input id="treeSearch" class="input sm" placeholder="Find a file" aria-label="Find a file" /><button type="button" class="icon-btn" data-side-tab="search" title="Search and replace in all files (Ctrl+Shift+H)" aria-label="Search and replace in all files"><span data-icon="textSearch"></span></button></div>
           <div class="pane-body" id="tree"></div>
         </section>
         <section class="side-view" data-side="search" hidden>
@@ -206,6 +228,7 @@
         </div>
         <div class="stage-body" id="stageBody">
           <div class="tab-body" data-body="browser" id="browserBody" role="tabpanel" aria-labelledby="browserBody-tab"></div>
+          <div class="tab-body" data-body="checks" id="checksBody" role="tabpanel" aria-labelledby="checksBody-tab" hidden></div>
           <div class="tab-body" data-body="map" id="mapBody" role="tabpanel" aria-labelledby="mapBody-tab" hidden></div>
           <div class="tab-body" data-body="terminal" id="termBody" role="tabpanel" aria-labelledby="termBody-tab" hidden></div>
           <div class="tab-body" data-body="changes" id="changesBody" role="tabpanel" aria-labelledby="changesBody-tab" hidden></div>
@@ -219,6 +242,16 @@
           </div>
         </div>
       </section>
+
+      <aside class="live-panel" id="livePanel" aria-label="Live panel">
+        <div class="live-resize" id="liveResize" role="separator" tabindex="0" aria-label="Resize the live panel" aria-controls="livePanel" aria-orientation="vertical" title="Drag to resize (double-click to reset)"></div>
+        <div class="live-head">
+          <div class="live-title"><b id="sessionTitle"></b><span id="statusRight"></span></div>
+          <button type="button" class="ui-icon-btn" id="liveHideBtn" title="Hide the live panel (Ctrl+J)" aria-label="Hide the live panel"><span data-icon="sideIn"></span></button>
+        </div>
+        <div class="live-in" id="liveBody"></div>
+      </aside>
+      <section class="shell-page" id="page" hidden></section>
 
       <aside class="inspector" id="inspector" aria-label="Session details">
         <div class="insp-resize" id="inspResize" role="separator" tabindex="0" aria-label="Resize session details" aria-controls="inspector" aria-orientation="vertical" aria-valuenow="360" title="Drag to resize panel (double-click to reset)"></div>
@@ -271,6 +304,7 @@
   <script defer src="panels.js"></script>
   <script defer src="theme-utils.js"></script>
   <script defer src="editor.js"></script>
+  <script defer src="shell.js"></script>
   <script defer src="boot.js"></script>
 </body>
 </html>

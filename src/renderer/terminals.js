@@ -9,7 +9,7 @@ const Terminals = (() => {
   function xtermTheme(mode = S.theme || 'dark') {
     if (mode === 'light') {
       return {
-        background: '#ffffff',
+        background: '#f7f8fa',
         foreground: '#1d1d1f',
         cursor: '#1d1d1f',
         cursorAccent: '#ffffff',
@@ -33,7 +33,7 @@ const Terminals = (() => {
       };
     }
     return {
-      background: '#111114',
+      background: '#15181d',
       foreground: '#f5f5f7',
       cursor: '#f5f5f7',
       cursorAccent: '#111114',
@@ -182,8 +182,7 @@ const Terminals = (() => {
     const termCard = h('div', 'term-card');
     termCard.id = 'termLiveCard';
     termCard.innerHTML = `
-      <div class="term-toolbar"><div class="term-tabs" id="termTabsBar" role="group" aria-label="Terminal sessions"></div></div>
-      <div class="term-workspace">
+      <div class="term-toolbar"><div class="term-tabs" id="termTabsBar" role="group" aria-label="Terminal sessions"></div>
         <div class="term-session-head">
           <div class="term-session-label"><span class="state ${termRunning ? 'on' : ''}" aria-hidden="true"></span><span class="term-meta"></span></div>
           <div class="term-actions" role="group" aria-label="Terminal actions">
@@ -193,9 +192,11 @@ const Terminals = (() => {
             <button type="button" class="btn sm term-start">${termRunning ? 'Stop' : 'Start shell'}</button>
           </div>
         </div>
+      </div>
+      <div class="term-workspace">
         <div class="term-xterm-host" id="termXtermHost" ${hasXtermLib ? '' : 'hidden'}></div>
         <pre class="term-live" id="termLiveOut" ${hasXtermLib ? 'hidden' : ''}></pre>
-        <div class="term-in-row">${icon('terminal', 'xs')}<input class="term-in mono" aria-label="Shell command" placeholder="Enter a shell command" spellcheck="false" /><kbd aria-hidden="true">Enter</kbd></div>
+        <div class="term-in-row"><span class="term-dollar" aria-hidden="true">$</span><input class="term-in mono" aria-label="Shell command" placeholder="npm test, git status" spellcheck="false" autocomplete="off" /></div>
       </div>
     `;
     const tabBar = $('#termTabsBar', termCard);

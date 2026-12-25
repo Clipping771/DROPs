@@ -34,42 +34,28 @@ const SERVICE_LOGOS = {
 window.PluginsUI = (() => {
   let offMcp = null;
 
-  function openPlugins() {
-    if ($('.plugins-page')) return;
-    $('.settings-page #closeSettingsTop')?.click();
-    const o = h('div', 'settings-page plugins-page');
-    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Plugins');
-    o.innerHTML = `<div class="set-window plug-window"><div class="set-main">
-      <button type="button" class="icon-btn set-close-top" id="closePlugins" title="Close (Esc)" aria-label="Close plugins">${icon('x')}</button>
-      <div class="set-scroll"><div class="set-inner">
-        <h2 class="plug-title">Plugins</h2><p class="set-desc">Give DROPs more abilities: connect the services you use, or add your own.</p>
-        <div class="plug-bar">
-          <input class="input" id="plugSearch" type="search" placeholder="Search" aria-label="Search plugins" autocomplete="off">
-          <div class="plug-tabs" role="group" aria-label="Show">${[['all', 'All'], ['service', 'Services'], ['plugin', 'Plugins'], ['skill', 'Skills']].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === 'all'}">${l}</button>`).join('')}</div>
-        </div>
-        <section id="plugMine"><h3>Yours</h3><div class="plug-list"></div></section>
-        <section id="plugMore"><h3>Connect a service</h3><div class="plug-list"></div>
-          <p class="muted plug-note">You sign in on the service's own page, in your browser. DROPs never sees your password. Gmail, Google Calendar, Slack and GitHub only accept apps registered with them, so they are not here yet.</p></section>
-        <section id="plugAdd"><h3>Add your own</h3><div class="plug-list">
-          <div class="plug-row"><span class="plug-logo" aria-hidden="true">${icon('folder')}</span><div class="plug-text"><b>Plugin from a folder</b><span class="muted">A folder with a plugin.json. You see what it may do before it is installed.</span></div><button type="button" class="btn sm" id="plugFolder">Choose folder</button></div>
-          <div class="plug-row"><span class="plug-logo" aria-hidden="true">${icon('terminal')}</span><div class="plug-text"><b>Your own server</b><span class="muted">An MCP server: a web address, or a command that starts it.</span></div><button type="button" class="btn sm" id="plugServer" aria-expanded="false" aria-controls="plugForm">Add server</button></div>
-          <form id="plugForm" class="plug-form" hidden>
-            <label>Name<input class="input" id="plugName" required maxlength="40" pattern="[A-Za-z0-9_\\-]+" title="Letters, numbers, - and _" autocomplete="off"></label>
-            <label>Address or command<input class="input" id="plugTarget" required placeholder="https://example.com/mcp, http://127.0.0.1:8080/mcp  or  npx -y some-mcp-server" autocomplete="off" spellcheck="false"></label>
-            <button class="btn sm primary">Add</button>
-          </form></div></section>
-        <p class="muted" id="plugNone" hidden>Nothing found.</p>
-      </div></div></div></div>`;
-    document.body.appendChild(o);
-    const release = trapFocus(o);
-    const before = document.activeElement;
-    const close = () => { release(); offMcp?.(); offMcp = null; document.removeEventListener('keydown', onKey, true); o.remove(); /** @type {HTMLElement | null} */ (before)?.focus?.(); };
-    const onKey = (e) => { if (e.key === 'Escape' && !$('.overlay')) { e.preventDefault(); e.stopPropagation(); close(); } };
-    document.addEventListener('keydown', onKey, true);
-    $('#closePlugins', o).onclick = close;
-    o.onclick = (e) => { if (e.target === o) close(); };
+  const PARTS = [
+    ['discover', 'Discover', 'apps4', 0, 'Discover', 'Let DROPs use the services you already have. You sign in on their own page.'],
+    ['programs', 'Programs', 'monitor', 0, 'Programs on this computer', 'Programs and servers DROPs can work in. They have to be running.'],
+    ['plugins', 'Installed plugins', 'plug', 0, 'Installed plugins', 'A plugin can bring skills, commands and servers together.'],
+    ['skills', 'Skills', 'bookmark', 0, 'Skills', 'Know-how DROPs loads only when a task needs it.'],
+  ];
+  /** Opens the page Plugins, at one of its parts. */
+  function openPlugins(part = 'discover') { $('.settings-page #closeSettingsTop')?.click(); window.Shell.openPage('plugins', part); }
 
-    let kind = 'all', rows = [], plugins = [], skills = [];
+  /** Draws one part of the page into `o`; gives back what ends it. */
+  function fill(o, part) {
+    const list = h('div', 'pl-list'); o.append(list);
+    if (part === 'programs') o.insertAdjacentHTML('beforeend', `<p class="pg-about">With "Asks nothing", DROPs does everything there by itself in Full auto, deleting included.</p>
+      <div class="bx pl-add"><h3>Add a program or server</h3>
+        <form id="plugForm" class="bx-form">
+          <input class="input" id="plugName" required maxlength="40" pattern="[A-Za-z0-9_\\-]+" title="Letters, numbers, - and _" aria-label="Name" placeholder="Name" autocomplete="off">
+          <input class="input" id="plugTarget" required aria-label="Address or command" placeholder="http://127.0.0.1:8080/mcp  or  npx -y some-mcp-server" autocomplete="off" spellcheck="false">
+          <button class="btn primary">Add</button>
+        </form></div>`);
+    if (part === 'plugins') { const b = h('button', 'btn'); b.type = 'button'; b.id = 'plugFolder'; b.innerHTML = `${icon('plus', 'sm')}<span>Install a plugin</span>`; b.title = 'Choose a folder with a plugin.json. You see what it may do before it is installed.'; o.append(b); }
+
+    let rows = [], plugins = [], skills = [];
     const servers = () => S.settings?.mcpServers || {};
     const saveServers = async (next) => { S.settings = await api.setSettings({ mcpServers: next }); };
 
@@ -80,14 +66,16 @@ window.PluginsUI = (() => {
       return b;
     };
     const line = (type, id, name, what, state = '', tone = 'muted', actions = []) => {
-      const r = h('div', 'plug-row'); r.dataset.kind = type; r.dataset.id = id; r.dataset.find = `${name} ${what}`.toLowerCase();
-      const text = h('div', 'plug-text'); text.append(h('b', '', name), h('span', 'muted', what));
+      const r = h('div', 'plug-row'); r.dataset.kind = type; r.dataset.id = id;
+      const text = h('div', 'plug-text'); text.append(h('b', '', name), h('small', '', what)); text.lastElementChild.title = what;
       const st = h('span', `plug-state ${tone}`, state); st.title = state;
+      if (tone === 'ok-text') st.insertAdjacentHTML('afterbegin', icon('okCircle', 'xs'));
       const logo = h('span', 'plug-logo'); logo.setAttribute('aria-hidden', 'true');
       const mark = type === 'service' && SERVICES.some((x) => x.id === id && x.name === name) && SERVICE_LOGOS[id];
       if (mark) { logo.classList.add('brand'); logo.innerHTML = `<svg viewBox="0 0 24 24">${mark}</svg>`; }
-      else logo.innerHTML = icon(type === 'plugin' ? 'plug' : type === 'skill' ? 'sparkles' : id === 'deepwiki' ? 'bookmark' : 'globe');
-      r.append(logo, text, st, ...actions);
+      else logo.textContent = name.slice(0, 1).toUpperCase();
+      const foot = h('div', 'plug-acts'); foot.append(...(state ? [st] : []), ...actions);
+      r.append(logo, text, foot);
       return r;
     };
 
@@ -119,7 +107,11 @@ window.PluginsUI = (() => {
       else if (row?.signIn) { state = `Opens ${row.signIn}`; acts.push(button('Sign in', name, () => api.mcpSignIn(id, row.signIn))); }
       else if (row?.status === 'connected') {
         state = `Connected · ${row.tools.length} tool${row.tools.length === 1 ? '' : 's'}`; tone = 'ok-text';
-        acts.push(button(cfg.trust === true ? 'Asks nothing' : 'Asks first', name, () => toggleTrust(id, name), 'btn ghost sm'));
+        const seg = h('div', 'sh-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', `What ${name} may do`);
+        for (const [label, on] of /** @type {Array<[string, boolean]>} */ ([['Asks first', cfg.trust !== true], ['Asks nothing', cfg.trust === true]])) {
+          const b = button(label, name, async () => { if (!on) await toggleTrust(id, name); }, ''); b.setAttribute('aria-pressed', String(on)); seg.append(b);
+        }
+        acts.push(seg);
       } else if (row?.status === 'approval required') { state = 'Waits for your approval'; acts.push(button('Approve', name, approve)); }
       else if (row?.status === 'signing in') state = 'Finish in your browser';
       else if (row?.status === 'error') { state = row.error; tone = 'err-text'; acts.push(button('Try again', name, () => api.mcpReconnect())); }
@@ -132,28 +124,29 @@ window.PluginsUI = (() => {
       if (!u.changed) return toast(`${p.name} is up to date.`);
       if (await confirmBox(`Update ${p.name} to ${u.newVersion}?`, `After the update it may:\n${accessText(u.access)}${u.addedAccess.length ? `\n\nNew:\n${accessText(u.addedAccess)}` : ''}`, 'Update')) await api.pluginsUpdate(p.name, { approve: true, expectedDigest: u.digest });
     };
-    const mine = () => [
-      ...plugins.map((p) => line('plugin', p.name, p.name, p.description || 'Plugin', `Version ${p.version}`, 'muted', [
-        button('Update', p.name, () => updatePlugin(p), 'btn ghost sm'),
+    const isService = (id) => SERVICES.some((x) => x.id === id && (!servers()[id] || x.url === servers()[id].url));
+    const lines = {
+      discover: () => SERVICES.map((x) => (servers()[x.id] && isService(x.id) ? serverLine(x.id)
+        : line('service', x.id, x.name, x.what, '', 'muted', [button('Connect', x.name, () => addServer(x.id, { url: x.url, ...(x.allowLocal ? { allowLocal: true } : {}) }))]))),
+      programs: () => Object.keys(servers()).filter((id) => !isService(id)).map(serverLine),
+      plugins: () => plugins.map((p) => line('plugin', p.name, p.name, p.description || 'Plugin', `Version ${p.version}`, 'muted', [
+        button('Update', p.name, () => updatePlugin(p)),
         button('Remove', p.name, async () => { if (await confirmBox(`Remove ${p.name}?`, 'Its skills, commands, servers and hooks are removed too.', 'Remove')) await api.pluginsRemove(p.name); }, 'btn ghost sm')])),
-      ...Object.keys(servers()).map(serverLine),
-      ...skills.map((k) => line('skill', k.name, k.name, k.description || 'Skill', k.source || '', 'muted', [button('Remove', k.name, () => api.skillsRemove(k.name), 'btn ghost sm')])),
-    ];
+      skills: () => skills.map((k) => line('skill', k.name, k.name, k.description || 'Skill', k.source || '', 'muted', [button('Remove', k.name, () => api.skillsRemove(k.name), 'btn ghost sm')])),
+    }[part];
+    const EMPTY = {
+      programs: ['No program yet', 'Add Unity, Blender or a server of your own below.', 'monitor'],
+      plugins: ['No plugin yet', 'Install one from a folder with a plugin.json.', 'plug'],
+      skills: ['No skill yet', 'Ask for one in a chat, for example "find a skill for release notes".', 'bookmark'],
+    }[part];
 
     const paint = () => {
-      const q = $('#plugSearch', o).value.trim().toLowerCase();
-      const show = (r) => (kind === 'all' || r.dataset.kind === kind) && (!q || r.dataset.find.includes(q));
-      const own = mine(), shown = own.filter(show);
-      const more = SERVICES.filter((x) => !servers()[x.id]).map((x) => line('service', x.id, x.name, x.what, x.open ? 'No account needed' : '', 'muted', [button('Connect', x.name, () => addServer(x.id, { url: x.url, ...(x.allowLocal ? { allowLocal: true } : {}) }))])).filter(show);
-      const focus = /** @type {HTMLElement | null | undefined} */ (document.activeElement?.closest?.('.plugins-page .plug-row'))?.dataset.id;
-      const empty = { all: 'Nothing yet. Connect a service below.', service: 'Nothing connected yet.', plugin: 'No plugin installed yet.', skill: 'No skill added yet. Ask in a chat, for example "find a skill for release notes".' }[kind];
-      $('#plugMine .plug-list', o).replaceChildren(...(shown.length ? shown : [h('p', 'muted plug-empty', empty)]));
-      $('#plugMine', o).hidden = !!q && !shown.length;
-      $('#plugMore .plug-list', o).replaceChildren(...more);
-      $('#plugMore', o).hidden = !more.length;
-      $('#plugAdd', o).hidden = !!q || kind === 'skill';
-      $('#plugNone', o).hidden = !q || !!(shown.length || more.length);
-      if (focus) $(`.plug-row[data-id="${CSS.escape(focus)}"] button`, o)?.focus();
+      const at = /** @type {HTMLElement | null | undefined} */ (document.activeElement?.closest?.('.plugins-page .plug-row'))?.dataset.id;
+      const all = lines(), box = h('div', part === 'discover' ? 'pl-grid' : 'bx');
+      if (all.length) box.append(...all);
+      else { const e = h('div', 'st-empty'); e.innerHTML = icon(EMPTY[2]); e.append(h('b', '', EMPTY[0]), h('span', '', EMPTY[1])); box.append(e); }
+      list.replaceChildren(box);
+      if (at) $(`.plug-row[data-id="${CSS.escape(at)}"] button`, list)?.focus();
     };
     const refresh = async () => {
       if (!o.isConnected) return;
@@ -161,10 +154,7 @@ window.PluginsUI = (() => {
       if (o.isConnected) paint();
     };
 
-    $('#plugSearch', o).oninput = paint;
-    for (const b of $$('.plug-tabs button', o)) b.onclick = () => { kind = b.dataset.kind; for (const x of $$('.plug-tabs button', o)) x.setAttribute('aria-pressed', String(x === b)); paint(); };
-    $('#plugServer', o).onclick = (e) => { const f = $('#plugForm', o); f.hidden = !f.hidden; e.currentTarget.setAttribute('aria-expanded', String(!f.hidden)); if (!f.hidden) $('#plugName', o).focus(); };
-    $('#plugForm', o).onsubmit = async (e) => {
+    if (part === 'programs') $('#plugForm', o).onsubmit = async (e) => {
       e.preventDefault();
       const id = $('#plugName', o).value.trim(), target = $('#plugTarget', o).value.trim();
       if (servers()[id]) return toast(`"${id}" exists already. Choose another name.`);
@@ -173,10 +163,10 @@ window.PluginsUI = (() => {
       // A program on this PC (Unity, Blender, a server of your own) is reached only when the user says so; every other private address stays blocked.
       const local = web && /^(localhost|127(\.\d+){3}|\[::1\])$/i.test(URL.parse(target)?.hostname || '');
       if (local && !(await confirmBox('Connect to a program on this computer?', `DROPs may then talk to:\n\n${target}\n\nThe program has to be running. Add it only when you know what it is.`, 'Connect'))) return;
-      try { await addServer(id, web ? { url: target, ...(local ? { allowLocal: true } : {}) } : { command: words[0], args: words.slice(1) }); if (servers()[id]) { e.target.reset(); e.target.hidden = true; } } catch (err) { toast(plain(err)); }
+      try { await addServer(id, web ? { url: target, ...(local ? { allowLocal: true } : {}) } : { command: words[0], args: words.slice(1) }); if (servers()[id]) e.target.reset(); } catch (err) { toast(plain(err)); }
       await refresh();
     };
-    $('#plugFolder', o).onclick = async () => {
+    if (part === 'plugins') $('#plugFolder', o).onclick = async () => {
       try {
         const info = await api.pluginsPick();
         if (!info) return;
@@ -187,10 +177,10 @@ window.PluginsUI = (() => {
       } catch (err) { toast(String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
       await refresh();
     };
-    offMcp = api.onMcp((list) => { rows = list || []; paint(); });
+    const off = api.onMcp((next) => { rows = next || []; paint(); });
     paint(); refresh();
-    $('#plugSearch', o).focus();
+    return () => off?.();
   }
 
-  return { openPlugins };
+  return { openPlugins, fill, PARTS };
 })();

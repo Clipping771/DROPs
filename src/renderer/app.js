@@ -1836,6 +1836,7 @@ async function newSession() {
   $('#input').focus();
 }
 function showCurrent() {
+  window.Shell.leavePage();
   const v = currentView();
   if ($('#chatFind') && $('#chatFind').view !== v) $('#chatFind').close();
   // A panel that opened by itself for another session's page has nothing to show here.
@@ -1858,6 +1859,7 @@ function showCurrent() {
   renderBrowserPane(v, false);
   const empty = !v || (!v.data.messages.length && !v.data.archive?.length && !v.busy);
   document.body.classList.toggle('is-home', empty && !side);
+  window.Shell.place();
   // In split view the home screen would cover both sessions: an empty session shows a short hint instead.
   $('#hero').hidden = !empty || !!side;
   if (empty && !side) Panels.renderHero();

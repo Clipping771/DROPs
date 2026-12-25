@@ -66,6 +66,16 @@ async function fitDesktop() {
   if (w < 1300) throw new Error(`The page is only ${w} px wide even zoomed out: the desktop layout cannot be tested on this screen.`);
 }
 const errors = [];
+/** Picks a command of the title bar's menus the way a user does: opens the menu and the group it is in. */
+async function fromMenu(selector) {
+  const chat = await win.locator(`#tuneMenu ${selector}`).count() > 0;
+  const menu = chat ? '#tuneMenu' : '#moreMenu';
+  if (await win.locator(menu).isHidden()) await win.click(chat ? '#tuneBtn' : '#moreMenuBtn');
+  if (chat && await win.locator('#tuneChat').isHidden()) await win.click('#chatOptionsBtn');
+  const item = win.locator(`${menu} ${selector}`);
+  if (await item.isHidden()) await win.click(`[aria-controls="${await item.evaluate((el) => el.closest('.tb-fold-body').id)}"]`);
+  await item.click();
+}
 
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-ui-'));
@@ -161,14 +171,13 @@ test('Ctrl+B opens and closes the menu drawer', async () => {
   await win.keyboard.press('Control+b');
   await win.waitForSelector('#sidebar', { state: 'visible' });
   assert.ok(await win.$eval('body', (b) => b.classList.contains('menu-open')), 'Ctrl+B opens the menu drawer');
-  const newConversation = win.getByRole('button', { name: 'New Conversation', exact: true });
+  const newConversation = win.locator('#sidebar').getByRole('button', { name: 'New chat', exact: true });
   assert.equal(await newConversation.getAttribute('aria-keyshortcuts'), 'Control+N');
-  const filter = win.getByRole('button', { name: 'Filter and search conversations', exact: true });
-  await filter.click();
-  assert.equal(await filter.getAttribute('aria-expanded'), 'true');
-  assert.equal(await win.locator('#sessionSearchWrap').isVisible(), true);
-  await filter.click();
-  assert.equal(await filter.getAttribute('aria-expanded'), 'false');
+  for (const [tab, side] of [['Files', 'explorer'], ['Git', 'scm'], ['Chats', 'sessions']]) {
+    await win.locator('#sideDrawerTabs').getByRole('tab', { name: tab, exact: true }).click();
+    assert.equal(await win.locator('#sideTitle').textContent(), tab);
+    assert.equal(await win.locator(`.side-view[data-side="${side}"]`).isVisible(), true);
+  }
   await win.keyboard.press('Control+b');
   assert.ok(!(await win.$eval('body', (b) => b.classList.contains('menu-open'))), 'Ctrl+B closes it again');
   // The icon after the shortcut: it used to open a menu 2 px wide.
@@ -187,10 +196,9 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.click('#homeDock button[aria-label="Live Browser"]');
   await win.waitForSelector('#stageTabs', { state: 'visible' });
   const mapTab = win.locator('#mapBody-tab');
-  assert.equal(await mapTab.isVisible(), false);
+  assert.equal(await mapTab.getAttribute('aria-selected'), 'false');
   assert.equal(await win.locator('#stagePanel #stageMapBtn').count(), 0);
-  await win.click('#moreMenuBtn');
-  await win.getByRole('menuitem', { name: 'Codebase Impact Map', exact: true }).click();
+  await fromMenu('#stageMapBtn');
   await win.waitForSelector('#mapBody', { state: 'visible' });
   assert.equal(await mapTab.getAttribute('aria-selected'), 'true');
   assert.equal(await mapTab.isVisible(), true);
@@ -273,8 +281,9 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
 
   await mapTab.press('ArrowRight');
   assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
-  assert.equal(await mapTab.isVisible(), false);
-  const stages = ['Terminal', 'Changes', 'Preview'];
+  assert.equal(await mapTab.getAttribute('aria-selected'), 'false');
+  const stages = ['Changes', 'Terminal', 'Checks', 'Map', 'Preview'];
+  const roomy = (await stage.boundingBox()).width > 580; // a narrow panel names only the open part
   const stageTabs = win.getByRole('tablist', { name: 'Workspace stage' });
   for (const selected of stages) {
     await stageTabs.getByRole('tab', { name: selected, exact: true }).click();
@@ -282,20 +291,19 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
       const tab = stageTabs.getByRole('tab', { name, exact: true });
       assert.equal(await tab.getAttribute('aria-selected'), String(name === selected));
       assert.equal(await tab.locator('svg').isVisible(), true);
-      assert.equal(await tab.locator('span').isVisible(), name === selected);
+      assert.equal(await tab.locator('span').isVisible(), roomy || name === selected);
     }
   }
   await win.focus('#browserBody-tab');
   await win.keyboard.press('ArrowRight');
-  assert.equal(await win.evaluate(() => document.activeElement.id), 'termBody-tab');
-  assert.equal(await win.getAttribute('#termBody-tab', 'aria-selected'), 'true');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'changesBody-tab');
+  assert.equal(await win.getAttribute('#changesBody-tab', 'aria-selected'), 'true');
   assert.equal(await win.getAttribute('#browserBody-tab', 'tabindex'), '-1');
   await win.keyboard.press('End');
-  assert.equal(await win.evaluate(() => document.activeElement.id), 'changesBody-tab');
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'mapBody-tab');
   await win.keyboard.press('Home');
   assert.equal(await win.evaluate(() => document.activeElement.id), 'browserBody-tab');
-  await win.click('#moreMenuBtn');
-  await win.click('#inspToggle');
+  await fromMenu('#inspToggle');
   await win.waitForSelector('#inspTabs', { state: 'visible' });
   for (const tab of ['tasks', 'problems', 'activity', 'proof', 'usage', 'plan']) {
     await win.click(`#inspTabs button[data-tab="${tab}"]`);
@@ -331,8 +339,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   near((await details.boundingBox()).width, original.width + 60, 'arrow keys resize by 20px');
   await details.getByRole('button', { name: 'Close session details' }).click();
   await details.waitFor({ state: 'hidden' });
-  await win.click('#moreMenuBtn');
-  await win.click('#inspToggle');
+  await fromMenu('#inspToggle');
   near((await details.boundingBox()).width, original.width + 60, 'arrow keys resize by 20px');
   await grip.dblclick();
   near((await details.boundingBox()).width, original.width, 'back to the original width');
@@ -342,11 +349,10 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await win.getByRole('tab', { name: 'Tasks', exact: true }).press('Home');
   assert.equal(await win.getByRole('tab', { name: 'Overview', exact: true }).getAttribute('aria-selected'), 'true');
   await win.keyboard.press('Escape');
-  await win.click('#moreMenuBtn');
-  await win.click('#homeBtn');
+  await win.click('#brandHomeBtn');
   await win.waitForSelector('#hero', { state: 'visible' });
 
-  await win.click('#homeSettingsBtn');
+  await fromMenu('#menuSettingsBtn');
   await win.waitForSelector('.settings-page', { state: 'visible' });
   await win.click('.settings-page [data-nav="appearance"]');
   await win.click('#themePick button[data-t="light"]');
@@ -368,16 +374,25 @@ test('Ctrl+K opens the command palette, filters it, and Escape closes it', async
   await win.waitForSelector('.palette', { state: 'detached', timeout: 5000 });
 });
 
-test('the palette opens the Lessons window, which shows an empty list on a fresh install', async () => {
+test('the palette opens the lessons page, which shows an empty list on a fresh install', async () => {
   await win.keyboard.press('Control+k');
   await win.waitForSelector('.palette', { state: 'visible' });
   await win.fill('.palette input', 'lessons');
   await win.waitForFunction(() => /Lessons learned/.test(document.querySelector('.palette .list')?.textContent || ''));
   await win.keyboard.press('Enter');
-  await win.waitForSelector('.modal', { state: 'visible' });
-  assert.match(await win.textContent('.modal'), /lesson/i);
-  await win.click('.modal .modal-foot .btn.primary');
-  await win.waitForSelector('.modal', { state: 'detached', timeout: 5000 });
+  const page = win.locator('#page');
+  await page.getByRole('heading', { name: 'Lessons learned' }).waitFor();
+  await page.locator('.st-empty').waitFor();
+  // A rule is added and forgotten there.
+  await page.locator('#lessonNew').fill('Always use pnpm');
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.locator('.bx-row').getByText('Always use pnpm').waitFor();
+  assert.equal(await page.locator('#lessonNew').inputValue(), '');
+  await page.getByRole('button', { name: 'Forget this lesson' }).click();
+  await page.locator('.st-empty').waitFor();
+  assert.deepEqual(await win.evaluate(() => window.drops.lessonsList()), []);
+  await win.keyboard.press('Escape');
+  await page.waitFor({ state: 'hidden', timeout: 5000 });
 });
 
 test('Ctrl+, opens Settings, each section can be shown, and the Independent QA agent switch saves', async () => {
@@ -459,12 +474,18 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     }, { url: `http://127.0.0.1:${srv.address().port}`, projDir: proj });
     await win.fill('#input', 'hi');
     await win.keyboard.press('Enter');
-    await win.getByText('Hello! Ready to help.', { exact: true }).waitFor();
+    await win.locator('#threads').getByText('Hello! Ready to help.', { exact: true }).waitFor();
     assert.equal(await win.textContent('#sessionTitle'), 'New session');
     await win.fill('#input', 'What is in hello.txt?');
     await win.keyboard.press('Enter');
     await win.locator('#threads .assistant .md:not(.is-streaming) strong').filter({ hasText: 'Hello from the fake project!' }).waitFor({ timeout: 15000 });
     await win.waitForFunction(() => !document.querySelector('#composer')?.classList.contains('is-busy'), null, { timeout: 10000 });
+    // The search finds the chat by what was said in it, not only by its title.
+    await win.evaluate(() => Panels.renderSessions());
+    await win.keyboard.press('Control+k');
+    await win.fill('.palette input', 'the fake project');
+    await win.locator('.palette .list .sec').filter({ hasText: 'Said in a chat' }).waitFor({ timeout: 10000 });
+    await win.keyboard.press('Escape');
     const threadText = await win.textContent('#threads');
     assert.match(threadText, /What is in hello\.txt\?/);
     assert.match(threadText, /hello\.txt/);
@@ -788,6 +809,7 @@ test('skills added from the web are listed under Plugins and can be removed', as
     await win.evaluate(() => Panels.openSettings('tools'));
     assert.equal(await win.locator('#setSkillSearch').getAttribute('aria-checked'), 'true');
     await win.locator('#openPluginsBtn').click();
+    await win.getByRole('navigation', { name: 'Plugins' }).getByRole('button', { name: 'Skills' }).click();
     const row = win.locator('.plugins-page [data-kind="skill"][data-id="three-scroll"]');
     await row.getByText('maker/skills').waitFor();
     await row.scrollIntoViewIfNeeded();
@@ -908,13 +930,13 @@ test('the palette opens Dream Mode, which shows the brief state and runs a cycle
   await win.fill('.palette input', 'dream');
   await win.waitForFunction(() => /Dream Mode/.test(document.querySelector('.palette .list')?.textContent || ''));
   await win.keyboard.press('Enter');
-  const dialog = win.getByRole('dialog', { name: 'Dream Mode' });
-  await dialog.waitFor();
-  assert.match(await dialog.innerText(), /No Morning Brief yet/);
-  await dialog.getByRole('button', { name: 'Run now' }).click();
-  await win.waitForFunction(() => /Cycle finished|Skipped:|Dream failed/.test(document.querySelector('.dream-body')?.textContent || ''), null, { timeout: 60000 });
-  await dialog.getByRole('button', { name: 'Done' }).click();
-  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  const page = win.locator('#page');
+  await page.getByRole('heading', { name: 'Morning brief' }).waitFor();
+  await page.getByText('No Morning Brief yet').waitFor();
+  await page.getByRole('button', { name: 'Run now' }).click();
+  await win.waitForFunction(() => /Cycle finished|Skipped:|Dream failed/.test(document.querySelector('.dream-note')?.textContent || ''), null, { timeout: 60000 });
+  await win.keyboard.press('Escape');
+  await page.waitFor({ state: 'hidden', timeout: 5000 });
 });
 
 test('a project with instruction files shows the trust bar until hidden; a plain project does not', async () => {
@@ -1080,6 +1102,7 @@ test('session changes show file paths, additions and removals, and the selected 
     assert.equal(await outcome.locator('.rc-line.is-ok').count(), 1);
     await proofBadge.click();
     await win.getByText('PASS test (1/1 passed)', { exact: true }).waitFor({ state: 'visible' });
+    await win.evaluate(() => window.setStageHidden(false)); // a turn does not open the wide panel by itself
     await win.getByRole('tab', { name: 'Terminal', exact: true }).click();
     assert.equal(await win.isVisible('#changesBody'), false);
     await fileBadge.click();
@@ -1090,8 +1113,9 @@ test('session changes show file paths, additions and removals, and the selected 
     const added = changes.getByRole('button', { name: 'tests/config.txt', exact: true });
     await changes.locator('.changes-hunk').first().waitFor({ timeout: 5000 });
     assert.deepEqual(await changes.locator('.changes-folder h3').allTextContents(), ['src', 'tests']);
-    assert.equal(await main.textContent(), 'config.txt');
-    assert.equal(await added.textContent(), 'config.txt');
+    assert.equal(await main.locator('.changes-file-path').textContent(), 'config.txt');
+    assert.equal(await added.locator('.changes-file-path').textContent(), 'config.txt');
+    assert.equal(await main.locator('.changes-counts').textContent(), '+2−2');
     assert.equal(await changes.locator('.changes-file-meta .changes-counts').textContent(), '+2−2');
     assert.equal(await changes.locator('.changes-hunk').count(), 2);
     assert.deepEqual(await changes.locator('.ui-diff-row.is-del').first().locator('.ui-diff-ln').allTextContents(), ['2', '']);
@@ -1551,8 +1575,7 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
 
   await win.evaluate(() => { document.body.classList.remove('is-home'); setLens('studio'); });
   await win.waitForFunction(() => document.querySelector('#body')?.dataset.lens === 'studio');
-  await win.click('#moreMenuBtn');
-  await win.click('#stageMapBtn');
+  await fromMenu('#stageMapBtn');
   await win.waitForSelector('#mapBody .map-svg .map-node', { timeout: 10000 });
   assert.ok((await win.locator('#mapBody .map-svg .map-node').count()) >= 2, 'renders code graph nodes');
   const map = win.locator('#mapBody');
@@ -1626,9 +1649,11 @@ test('workspace lenses (Focus/Studio/Mission), Codebase Impact Map, and @ contex
   await win.fill('#input', '');
   await win.click('#stageTabs button[data-seg="browser"]');
   await win.waitForFunction(() => document.querySelector('#body')?.classList.contains('browser-stage'));
-  await win.click('#stageMeta .stage-act-btn[title="Expand browser stage"]');
+  await win.getByRole('button', { name: 'More for this page' }).click();
+  await win.getByRole('menuitem', { name: 'Use the whole window' }).click();
   await win.waitForFunction(() => document.querySelector('#body')?.classList.contains('browser-wide'));
-  await win.getByRole('button', { name: 'Restore panel width' }).click();
+  await win.getByRole('button', { name: 'More for this page' }).click();
+  await win.getByRole('menuitem', { name: 'Restore panel width' }).click();
   await win.waitForFunction(() => !document.querySelector('#body')?.classList.contains('browser-wide'));
   await win.evaluate(() => { document.body.classList.add('menu-open'); Panels.showSide('explorer'); });
   await win.waitForSelector('#tree .tree-row', { timeout: 5000 });
@@ -2036,7 +2061,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     await win.getByText('I addressed the hover report in the current task.').waitFor();
     await win.waitForFunction((title) => currentView()?.data.todos.some((t) => t.content === title && t.status === 'completed'), followUpTitle);
-    await win.getByText('The queued question was answered after the task.').waitFor();
+    await win.locator('#threads').getByText('The queued question was answered after the task.').waitFor();
     await win.waitForFunction(() => !currentView()?.busy);
     await win.locator('.thread:not([hidden]) .task-card-inline').waitFor({ state: 'detached' });
     await win.evaluate(async (id) => {
@@ -2295,8 +2320,9 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
     Panels.renderBitTopBtn();
   }, proj);
 
-  const more = win.getByRole('button', { name: 'More actions' });
-  const bitBtn = win.locator('#moreMenu #bitTopBtn');
+  // On the home screen it stands in the Workspace menu, under Tools; beside a chat in the options of the chat.
+  const more = { click: async () => { await win.click('#moreMenuBtn'); if (await win.locator('#fold-tools').isHidden()) await win.click('[data-fold="tools"]'); }, getAttribute: (name) => win.getAttribute('#moreMenuBtn', name) };
+  const bitBtn = win.locator('#bitTopBtn');
   assert.equal(await bitBtn.isVisible(), false);
   await more.click();
   await win.getByRole('menuitem', { name: 'Enable Bit', exact: true }).waitFor();
@@ -2407,9 +2433,9 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
     document.body.classList.remove('is-home');
     Panels.renderBitTopBtn();
   }, proj);
-  const more = win.getByRole('button', { name: 'More actions' });
+  const more = { click: async () => { await win.getByRole('button', { name: 'Chat and panel' }).click(); await win.getByRole('menuitem', { name: 'Chat options', exact: true }).click(); } };
   await more.click();
-  await win.locator('#moreMenu #bitTopBtn').click();
+  await win.locator('#tuneMenu #bitTopBtn').click();
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).waitFor();
@@ -2714,16 +2740,15 @@ test('a panel opened from the home screen is seen, whichever menu it was opened 
     assert.deepEqual(await win.locator('#homeDock .dock-name').allTextContents(), ['Code Map', 'Live Browser', 'Terminal', 'Git Worktree']);
   };
   await home();
-  await win.click('#moreMenuBtn');
-  await win.click('#stageMapBtn');
+  await fromMenu('#stageMapBtn');
   await win.locator('#mapBody').waitFor();
   for (const [button, body] of [['#sideBrowserBtn', '#browserBody'], ['#sideTerminalBtn', '#termBody']]) {
     await home();
     await win.click('#menuBtn');
-    if (await win.locator('#sideMore').isHidden()) await win.click('#sideMoreBtn');
-    await win.click(button);
+    await fromMenu(button);
     await win.locator(body).waitFor({ timeout: 5000 });
-    assert.equal(await win.locator('#sidebar').isVisible(), false, 'the menu does not stay on top of what it opened');
+    const over = await win.evaluate((b) => { const side = document.querySelector('#sidebar').getBoundingClientRect(), panel = document.querySelector(b).getBoundingClientRect(), chat = document.querySelector('.chat').getBoundingClientRect(); return side.right > Math.min(panel.left, chat.left) + 1; }, body);
+    assert.equal(over, false, 'the side panel does not stay on top of what it opened');
   }
   // A click beside the menu and Escape close it as well.
   for (const close of [() => win.mouse.click(700, 300), () => win.keyboard.press('Escape')]) {
@@ -2906,9 +2931,10 @@ test('the preview address bar opens a local app without a chat session', async (
   assert.equal(await win.locator('#stagePreviewStatus').textContent(), 'Preview ready');
 
   // Stay signed in: this computer's own pages are not offered; a remembered site is listed, kept locked, and can be forgotten.
-  const key = win.getByRole('button', { name: 'Stay signed in', exact: true });
+  const more = win.getByRole('button', { name: 'More for this page' }), key = win.getByRole('menuitem', { name: 'Stay signed in', exact: true });
   const card = win.getByRole('dialog', { name: 'Stay signed in' });
   await win.evaluate((dir) => window.drops.browserRememberLogin(dir, 'example.com', true), project);
+  await more.click();
   await key.click();
   await card.getByText('Open a website and sign in.').waitFor();
   const file = fs.readdirSync(tmp, { recursive: true }).map(String).find((f) => path.basename(f) === 'browser-logins.json');
@@ -3120,7 +3146,7 @@ test('named browser captures appear side by side and survive reopening the conve
   }, { project, url: `http://127.0.0.1:${server.address().port}` });
   await win.fill('#input', 'Show before and after screenshots');
   await win.keyboard.press('Enter');
-  await win.getByText('Captured both checkout states.', { exact: true }).waitFor({ timeout: 30000 });
+  await win.locator('#threads').getByText('Captured both checkout states.', { exact: true }).waitFor({ timeout: 30000 });
   const comparison = win.locator('.thread:not([hidden]) .chat-screenshot-gallery.is-comparison');
   await comparison.waitFor({ timeout: 10000 });
   const before = await comparison.getByRole('img', { name: 'Before — Checkout' }).getAttribute('src');
@@ -3176,7 +3202,7 @@ test('the plan dialog stays below the title bar and proceeds with the approved t
   t.after(async () => { await win.evaluate(() => window.drops.setSettings({ specFirst: false })); });
   await win.fill('#input', 'Plan the fixture');
   await win.keyboard.press('Enter');
-  await win.getByText(/Plan saved\. Review it and select Proceed/).waitFor();
+  await win.locator('#threads').getByText(/Plan saved\. Review it and select Proceed/).waitFor();
   await win.waitForFunction(() => !currentView().busy);
   assert.equal(calls, 1);
   const oldApproval = await win.evaluate(() => {
@@ -3197,14 +3223,14 @@ test('the plan dialog stays below the title bar and proceeds with the approved t
   assert.ok(position.scroll > position.client);
   await modal.getByRole('button', { name: 'Proceed', exact: true }).click();
   await modal.waitFor({ state: 'detached' });
-  await win.getByText('Approval fixture complete.', { exact: true }).waitFor();
+  await win.locator('#threads').getByText('Approval fixture complete.', { exact: true }).waitFor();
   assert.equal(fs.readFileSync(path.join(project, 'approved.txt'), 'utf8'), 'approved');
   assert.equal(calls, 3);
   await win.evaluate(() => {
     onEvent({ sessionId: currentView().id, type: 'notice', message: 'Internal task step2', planBlocked: true });
   });
   assert.equal(await win.getByText('Internal task step2', { exact: true }).count(), 0);
-  assert.equal(await win.getByText('Approval fixture complete.', { exact: true }).count(), 1);
+  assert.equal(await win.locator('#threads').getByText('Approval fixture complete.', { exact: true }).count(), 1);
   await win.evaluate(() => {
     const v = currentView();
     onEvent({ sessionId: v.id, type: 'plan-updated', plan: {
@@ -3250,6 +3276,9 @@ test('title bar tracks the live model and the provider-reported version', async 
   }, { project, url: `http://127.0.0.1:${server.address().port}` });
   await win.fill('#input', 'Identify the live model');
   await win.keyboard.press('Enter');
+  // The status stands in the live panel, under the title of the chat.
+  await win.evaluate(() => window.setStageHidden(true));
+  if (await win.locator('#livePanel').isHidden()) { await win.click('#tuneBtn'); await win.click('#livePanelBtn'); }
   const status = win.locator('#statusRight .ui-status');
   await win.waitForFunction(() => {
     const model = document.querySelector('#statusRight .ui-status');
@@ -3264,7 +3293,7 @@ test('title bar tracks the live model and the provider-reported version', async 
   finish();
   await status.getByText('Done · ollama:fake:runtime-2026', { exact: true }).waitFor();
   assert.match(await status.getAttribute('title'), /Last completed/);
-  // It stands in the middle of the title bar, whatever the length of the title, and runs into nothing.
+  // The pages stand in the middle of the title bar, its buttons beside them, and a long title is cut inside the panel.
   const dir = process.env.DROPS_PICTURE_DIR;
   t.after(() => fitDesktop());
   const platform = await win.evaluate(() => document.documentElement.dataset.platform);
@@ -3276,15 +3305,15 @@ test('title bar tracks the live model and the provider-reported version', async 
       const at = await win.evaluate((text) => {
         document.querySelector('#sessionTitle').textContent = text;
         const box = (s) => document.querySelector(s).getBoundingClientRect();
-        const s = box('#statusRight'), title = box('#sessionTitle'), icons = box('#paletteBtn');
-        const shown = (id) => getComputedStyle(document.querySelector(id));
-        return { off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), titleGap: s.left - title.right, titleWidth: title.width, iconGap: icons.left - s.right,
-          marked: ['#paletteBtn', '#moreMenuBtn', '#rightPanelToggleBtn'].filter((id) => shown(id).display !== 'none' && shown(id).backgroundColor !== 'rgba(0, 0, 0, 0)').length };
+        const s = box('.tb-nav'), brand = box('#brandHomeBtn'), icons = box('#tuneBtn'), title = box('#sessionTitle'), panel = box('#livePanel');
+        return { w: innerWidth, off: Math.abs((s.left + s.right) / 2 - innerWidth / 2), brandGap: s.left - brand.right, iconGap: icons.left - s.right, end: box('#bellBtn').right,
+          titleIn: !panel.width || (title.width >= 30 && title.right <= panel.right),
+          marked: ['#paletteBtn', '#moreMenuBtn', '#bellBtn'].filter((id) => box(id).width >= 32).length };
       }, title);
       const where = `${as}, ${width} px, ${title.slice(0, 11)}: ${JSON.stringify(at)}`;
-      assert.ok(at.off <= 1.5, `in the middle: ${where}`);
-      assert.ok(at.titleGap >= 0 && at.iconGap >= 0, `runs into nothing: ${where}`);
-      assert.ok(at.titleWidth >= 30, `the title can still be read: ${where}`);
+      if (width >= 1000) assert.ok(at.off <= 1.5, `in the middle: ${where}`);
+      assert.ok(at.brandGap >= 0 && at.iconGap >= 0 && at.end <= (as === 'win32' ? at.w - 138 : at.w), `runs into nothing: ${where}`);
+      assert.ok(at.titleIn, `the title can still be read: ${where}`);
       assert.equal(at.marked, 3, `the three buttons stand out: ${where}`);
       if (dir) await win.screenshot({ path: path.join(dir, `bar-${as}-${width}-${title.length}.png`), clip: { x: 0, y: 0, width: await win.evaluate(() => innerWidth), height: 60 } });
     }
@@ -3308,21 +3337,25 @@ test('a snapped window: DROPs may be 600 px wide, and at that width nothing is c
     await setProject(project);
     await newSession();
     document.body.classList.remove('is-home');
+    Shell.place();
     document.querySelector('#sessionTitle').textContent = 'A very long title of a session that would need the whole bar for itself';
   }, project);
   await resizeWindow(600, 800);
   for (const as of ['win32', 'darwin']) for (const stage of [false, true]) {
     await win.evaluate(({ as, stage }) => { document.documentElement.dataset.platform = as; document.body.classList.toggle('stage-hidden', !stage); }, { as, stage });
     await win.waitForTimeout(400);
+    // The title stands in the live panel, which opens over a window this narrow.
+    const titleW = stage ? null : await win.evaluate(async () => { const width = () => document.querySelector('#sessionTitle').getBoundingClientRect().width; if (!width()) document.querySelector('#livePanelBtn').click(); const w = width(); document.querySelector('#liveHideBtn').click(); return w; });
+    if (titleW !== null) assert.ok(titleW >= 120, `the title can be read: ${titleW}`);
     const at = await win.evaluate(() => {
       const box = (s) => document.querySelector(s).getBoundingClientRect();
-      const title = box('#sessionTitle'), icons = box('#paletteBtn'), more = box('#moreMenuBtn'), send = box('#sendBtn'), input = box('#input');
+      const title = box('.tb-nav'), icons = box('#tuneBtn'), more = box('#moreMenuBtn'), send = box('#sendBtn'), input = box('#input');
       return { w: innerWidth, scroll: document.documentElement.scrollWidth, titleW: title.width, titleGap: icons.left - title.right, more: more.right, send: send.right, input: input.width, inputLeft: input.left };
     });
     const where = `${as}, panel ${stage ? 'open' : 'closed'}: ${JSON.stringify(at)}`;
     if (dir) await win.screenshot({ path: path.join(dir, `snap-${as}-${stage ? 'panel' : 'chat'}.png`) });
     assert.ok(at.scroll <= at.w, `no sideways scrolling: ${where}`);
-    assert.ok(at.titleW >= 120 && at.titleGap >= 0, `the title can be read and runs into nothing: ${where}`);
+    assert.ok(at.titleW >= 100 && at.titleGap >= 0, `the pages can be read and runs into nothing: ${where}`);
     assert.ok(at.more <= at.w && at.send <= at.w && at.inputLeft >= 0 && at.input >= 200, `the buttons and the message box are inside the window: ${where}`);
   }
 });
@@ -3427,7 +3460,7 @@ test('live chat follows large streamed updates, pauses while reading, and resume
   await win.locator('#queueBar .queue-item').getByText('Leave this queued after stopping').waitFor();
   await win.locator('#stopBtn').click();
   await win.locator('#stopBtn').waitFor({ state: 'hidden', timeout: 5000 });
-  await win.locator('#statusRight').getByText(/Stopped/).waitFor();
+  await win.locator('#statusRight').getByText(/Stopped/).waitFor({ state: 'attached' });
   await win.locator('#queueBar').getByRole('button', { name: 'Run now' }).waitFor();
 });
 
@@ -3589,7 +3622,7 @@ test('large saved chat mounts only nearby history and opens an offscreen chapter
     model: 'ollama:fake', mode: 'review', toolMeta: {}, todos: [], usage: {}, changes: {},
   }));
   await win.evaluate((sessionId) => openSession(sessionId), id);
-  await win.getByText('Archived reply 119', { exact: true }).waitFor();
+  await win.locator('#threads').getByText('Archived reply 119', { exact: true }).waitFor();
   const mounted = await win.locator('#threads .thread:not([hidden]) .msg-user').count();
   assert.ok(mounted < 70, `only nearby groups mount, found ${mounted} prompts`);
   await win.getByRole('button', { name: '2 chapters' }).click();
@@ -4122,7 +4155,8 @@ test('a plugin from a folder shows what it may do, is installed, and is removed,
   await app.evaluate(({ dialog }, d) => { globalThis.realDialog = dialog.showOpenDialog; dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
   try {
     await win.evaluate(() => { if (!document.body.classList.contains('menu-open')) Panels.toggleSide(); });
-    await win.click('#sidePluginsBtn');
+    await fromMenu('#sidePluginsBtn');
+    await win.getByRole('navigation', { name: 'Plugins' }).getByRole('button', { name: 'Installed plugins' }).click();
     await win.click('#plugFolder');
     await win.getByText(/Adds 1 skill\(s\): greet/).waitFor();
     await win.getByRole('button', { name: 'Install', exact: true }).click();
@@ -4155,9 +4189,10 @@ test('a service is connected, signed in to and disconnected with a button, and o
     const saved = () => win.evaluate(async () => (await window.drops.getSettings()).mcpServers);
     assert.deepEqual(Object.keys(await saved()), ['mine', 'svc-test']);
     assert.equal((await saved())['svc-test'].trust, undefined, 'it asks before it is used');
-    await row.getByRole('button', { name: 'Asks first: Test service' }).click();
+    assert.equal(await row.getByRole('button', { name: 'Asks first: Test service' }).getAttribute('aria-pressed'), 'true');
+    await row.getByRole('button', { name: 'Asks nothing: Test service' }).click();
     await win.getByRole('button', { name: 'Let it' }).click();
-    await row.getByRole('button', { name: 'Asks nothing: Test service' }).waitFor({ timeout: 20000 });
+    await row.locator('button[aria-label="Asks nothing: Test service"][aria-pressed="true"]').waitFor({ timeout: 20000 });
     assert.equal((await saved())['svc-test'].trust, true);
     await row.getByRole('button', { name: 'Disconnect: Test service' }).click();
     await row.getByRole('button', { name: 'Connect: Test service' }).waitFor();
@@ -4187,14 +4222,13 @@ test('a server on this computer is added by its address after a question, and ot
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const saved = () => win.evaluate(async () => (await window.drops.getSettings()).mcpServers || {});
   const add = async (name, target) => {
-    await win.locator('#plugForm').waitFor({ state: 'hidden' }); // the form empties and closes itself once the last server is saved
-    await win.click('#plugServer');
+    await win.waitForFunction(() => document.querySelector('#plugTarget')?.value === ''); // the form empties itself once the last server is saved
     await win.fill('#plugName', name); await win.fill('#plugTarget', target);
     await win.locator('#plugForm').getByRole('button', { name: 'Add' }).click();
   };
   const row = (name) => win.locator(`.plug-row[data-id="${name}"]`);
   try {
-    await win.evaluate(() => window.PluginsUI.openPlugins());
+    await win.evaluate(() => window.PluginsUI.openPlugins('programs'));
     const url = `http://127.0.0.1:${srv.address().port}/mcp`;
     await add('here', url);
     await win.getByText('Connect to a program on this computer?').waitFor();
@@ -4202,7 +4236,7 @@ test('a server on this computer is added by its address after a question, and ot
     await win.locator('.overlay').getByRole('button', { name: 'Connect', exact: true }).click();
     await row('here').getByText('Connected · 1 tool').waitFor({ timeout: 20000 });
     assert.deepEqual((await saved()).here, { url, allowLocal: true });
-    await row('here').getByRole('button', { name: 'Asks first: here' }).waitFor(); // still asks before it is used
+    await row('here').locator('button[aria-label="Asks first: here"][aria-pressed="true"]').waitFor(); // still asks before it is used
     await add('router', 'http://192.168.0.1/mcp');
     await win.waitForFunction(() => /^MCP server "router" url must use https/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 10000 });
     assert.deepEqual(Object.keys(await saved()), ['here'], 'another machine in the network is not saved');
@@ -4514,7 +4548,7 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
     const bnLang = document.documentElement.lang;
     const bnMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
     const bnMode = document.querySelector('#modeSeg button[data-mode="plan"]')?.textContent || '';
-    const words = () => ['.sdt-lbl', '#newSessionBtn .grow', '#sidePluginsBtn span:last-child'].map((q) => document.querySelector(q)?.textContent.trim());
+    const words = () => ['.sdt-lbl', '#navProjects > span', '#sidePluginsBtn span:last-child'].map((q) => document.querySelector(q)?.textContent.trim());
     Panels.renderHome?.(); window.translateChrome();
     const bnWords = words();
     const bnMenuLater = document.querySelector('#menuSettingsBtn span:last-child')?.textContent;
@@ -4537,8 +4571,8 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
   assert.equal(res.bnMenu, 'সেটিংস');
   assert.equal(res.bnMenuLater, 'সেটিংস', 'it stays when the home screen is drawn again');
   assert.equal(res.bnMode, 'প্ল্যান');
-  assert.deepEqual(res.bnWords, ['সেশন', 'নতুন আলাপ', 'প্লাগইন']);
-  assert.deepEqual(res.enWords, ['Sessions', 'New Conversation', 'Plugins']);
+  assert.deepEqual(res.bnWords, ['চ্যাট', 'প্রজেক্ট', 'প্লাগইন']);
+  assert.deepEqual(res.enWords, ['Chats', 'Projects', 'Plugins']);
   assert.equal(res.bnNav, 'সাধারণ');
   assert.equal(res.bnSave, 'পরিবর্তন সংরক্ষণ করুন');
   assert.equal(res.enMenu, 'Settings');
@@ -4586,7 +4620,7 @@ test('titlebar is draggable and narrow 640px chat+stage layout stays responsive 
     document.body.classList.remove('is-home');
     Panels.showStage?.('terminal');
     const tb = document.querySelector('.titlebar');
-    const wrap = document.querySelector('.tb-title-wrap');
+    const wrap = document.querySelector('.tb-left');
     const btn = document.querySelector('.titlebar button');
     const tbDrag = getComputedStyle(tb).webkitAppRegion || getComputedStyle(tb).appRegion;
     const wrapDrag = getComputedStyle(wrap).webkitAppRegion || getComputedStyle(wrap).appRegion;
@@ -4606,7 +4640,7 @@ test('titlebar is draggable and narrow 640px chat+stage layout stays responsive 
   });
   await resizeWindow(1440, 900);
   assert.equal(metrics.tbDrag, 'drag');
-  assert.equal(metrics.wrapDrag, 'drag');
+  assert.notEqual(metrics.wrapDrag, 'no-drag', 'the empty part of the title bar still moves the window');
   assert.equal(metrics.btnDrag, 'no-drag');
   assert.equal(metrics.overflowX, false, `scrollWidth ${metrics.scrollW} <= innerWidth ${metrics.innerW}`);
   assert.ok(metrics.chatH > metrics.stageH, `chat height ${metrics.chatH} > stage height ${metrics.stageH}`);
@@ -4870,9 +4904,9 @@ test('A rule DROPs keeps shows as one line in the chat, and its button opens the
   assert.ok(shown.icon && shown.high > 10 && shown.high < 40, JSON.stringify(shown));
   if (process.env.MEMORY_SHOT) await win.screenshot({ path: process.env.MEMORY_SHOT });
   await win.locator('.memory-note .link').last().click();
-  await win.locator('.lessons-body').waitFor();
+  await win.locator('#page').getByRole('heading', { name: 'Lessons learned' }).waitFor();
   await win.keyboard.press('Escape');
-  await win.locator('.lessons-body').waitFor({ state: 'detached' });
+  await win.locator('#page').waitFor({ state: 'hidden' });
   await win.evaluate(() => onEvent({ sessionId: currentView().id, type: 'done', aborted: false, quiet: false }));
 });
 
@@ -4880,7 +4914,7 @@ test('the side menu stays open while it searches or writes a commit message, and
   const project = path.join(tmp, 'side-stays');
   fs.mkdirSync(project, { recursive: true });
   fs.writeFileSync(path.join(project, 'cart.js'), 'const total = 1;\nmodule.exports = total;\n');
-  await win.evaluate(async (p) => { await window.drops.setSettings({ recentProjects: [p] }); await setProject(p); Panels.closeSide(); document.querySelector('#searchQuery').value = ''; document.querySelector('#homeBtn').click(); }, project);
+  await win.evaluate(async (p) => { await window.drops.setSettings({ recentProjects: [p] }); await setProject(p); Panels.closeSide(); document.querySelector('#searchQuery').value = ''; document.querySelector('#brandHomeBtn').click(); }, project);
   await win.waitForFunction(() => document.body.classList.contains('is-home'));
   await win.click('#menuBtn');
   // Typing starts at once after the click: the text and Enter belong to the search box, not to the clicked button.
@@ -4912,4 +4946,115 @@ test('the side menu stays open while it searches or writes a commit message, and
     await win.evaluate(() => Editor.closeAll(true));
     await fitDesktop();
   }
+});
+
+test('the frame around a chat: side list, live panel, chat options, notifications, Projects and Activity', async () => {
+  const project = path.join(tmp, 'proj-frame');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'index.html'), '<h1>Hi</h1>');
+  await win.evaluate(async (dir) => {
+    localStorage.removeItem('drops.live'); localStorage.removeItem('drops.side.open');
+    await window.drops.setSettings({ recentProjects: [dir] });
+    setLens('default');
+    window.setStageHidden(true);
+    await setProject(dir);
+    const make = async (title) => { const v = makeView(await window.drops.newSession(dir, {})); v.data.title = title; v.data.messages.push({ role: 'user', content: [{ type: 'text', text: title }] }); await window.drops.renameSession(v.id, title); return v; };
+    const other = await make('Frame other'), main = await make('Frame main');
+    main.data.todos = [{ id: '1', content: 'First step', status: 'completed' }, { id: '2', content: 'Second step', status: 'in_progress' }];
+    main.data.changes = { 'index.html': { added: 3, removed: 1 } };
+    S.current = main.id; window.frameOther = other;
+    await Panels.renderSessions();
+    showCurrent();
+    Panels.showSide('sessions');
+  }, project);
+  // Beside the chat: the list as a column, the live panel because there is a plan.
+  const side = win.locator('#sidebar'), live = win.locator('#livePanel');
+  await live.waitFor();
+  const x = await win.evaluate(() => ['#sidebar', '.chat', '#livePanel'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.right]; }));
+  assert.ok(x[0][1] <= x[1][0] + 1 && x[1][1] <= x[2][0] + 1, `nothing covers the chat: ${JSON.stringify(x)}`);
+  assert.match(await live.textContent(), /Frame main.*1 of 2.*First step.*Second step.*Changed files.*\+3 −1/s);
+  await live.getByRole('button', { name: /Changed files/ }).click();
+  await live.getByText('index.html', { exact: true }).waitFor();
+  await win.mouse.click((x[1][0] + x[1][1]) / 2, 300);
+  assert.equal(await side.isVisible(), true, 'a click in the chat leaves the column open');
+  await win.click('#liveHideBtn');
+  assert.equal(await live.isVisible(), false);
+  await win.click('#tuneBtn');
+  assert.equal(await win.getAttribute('#livePanelBtn', 'aria-checked'), 'false');
+  await win.click('#livePanelBtn');
+  await live.waitFor();
+  // The wide panel leaves only the pictures of the list; closing it brings everything back.
+  await live.getByRole('button', { name: 'Changes', exact: false }).first().click();
+  await win.locator('#changesBody').waitFor();
+  // From 1700 px there is room for the whole list beside it (the zoomed-out macOS runner is 1829 px wide).
+  const sideW = (await side.boundingBox()).width;
+  assert.ok(await win.evaluate(() => innerWidth < 1700) ? sideW < 80 : sideW > 200, `the list beside the wide panel: ${sideW}`);
+  assert.equal(await live.isVisible(), false);
+  await win.click('.stage-close-btn');
+  await live.waitFor();
+  assert.ok((await side.boundingBox()).width > 200);
+  await win.click('#sideHideBtn');
+  assert.equal(await side.isVisible(), false);
+  await win.click('#menuBtn');
+  assert.equal(await side.isVisible(), true);
+  // Chat options work on the chat that is open.
+  await fromMenu('#chatPinBtn');
+  await win.locator('#sessionList .row.session.pinned').getByText('Frame main').waitFor();
+  await win.click('#tuneBtn'); await win.click('#chatOptionsBtn');
+  assert.equal((await win.textContent('#chatPinBtn')).trim(), 'Unpin');
+  await win.keyboard.press('Escape');
+  assert.equal(await win.locator('#tuneMenu').isVisible(), false);
+  // Another chat that stops while the user is here is told once, and opening it clears it.
+  await win.evaluate(async () => { const v = window.frameOther; v.busy = true; Shell.refresh(); await new Promise((r) => setTimeout(r, 120)); v.busy = false; Shell.refresh(); });
+  await win.waitForFunction(() => document.querySelector('#bellCount').textContent === '1');
+  await win.click('#bellBtn');
+  await win.locator('#bellMenu').getByText('Frame other').click();
+  await win.waitForFunction(() => S.current === window.frameOther.id);
+  assert.equal(await win.locator('#bellCount').isVisible(), false);
+  // Search finds a chat by its title.
+  await win.keyboard.press('Control+k');
+  await win.fill('.palette input', 'frame main');
+  await win.locator('.palette .list .opt').filter({ hasText: 'Frame main' }).first().waitFor();
+  await win.keyboard.press('Escape');
+  // Projects and Activity are pages of their own; Chats goes back.
+  await win.click('#navProjects');
+  assert.equal(await win.locator('.chat').isVisible(), false);
+  await win.locator('.pj-card').filter({ hasText: 'proj-frame' }).click();
+  await win.locator('.pg-list').getByText('Frame main').waitFor();
+  const part = (name) => win.locator('.pg-tabs').getByRole('tab', { name, exact: true }).click();
+  await part('Files');
+  await win.locator('.pg-tree .tree-row').filter({ hasText: 'index.html' }).click();
+  await win.locator('.pg-code').getByText('<h1>Hi</h1>').waitFor();
+  await part('Source control');
+  await win.locator('.pg-git').getByText('This folder is not a git repository.').waitFor();
+  await part('Code map');
+  await win.locator('.pg-map .map-node').first().waitFor();
+  // The parts go back to where they came from.
+  await part('Chats');
+  assert.deepEqual(await win.evaluate(() => [!!document.querySelector('#sidebar #tree'), !!document.querySelector('#sidebar #scm'), !!document.querySelector('#stageBody > #mapBody')]), [true, true, true]);
+  await fromMenu('#sideAutomationsBtn');
+  await win.locator('#page').getByText('Nothing is scheduled').waitFor();
+  await win.evaluate(() => { S.sessions.find((x) => x.title === 'Frame main').hasHistory = true; }); // as if it had an answer
+  await win.getByRole('navigation', { name: 'Activity' }).getByRole('button', { name: 'Results' }).click();
+  await win.locator('.post').filter({ hasText: 'Frame main' }).getByRole('button', { name: 'Open' }).click();
+  await win.locator('.chat').waitFor();
+  assert.equal(await win.evaluate(() => currentView().data.title), 'Frame main');
+  // The checks of a chat have a part of their own in the wide panel.
+  await win.evaluate(() => { currentView().data.verificationChecks = [{ display: 'npm test', tests: 14, checkedAt: Date.now() }, { display: 'npx tsc --noEmit', failure: '2 errors', checkedAt: Date.now() }]; Panels.switchTab('checks'); });
+  const ck = win.locator('#checksBody');
+  await ck.getByText('14 passed').waitFor();
+  assert.match(await ck.locator('.ck.failed').innerText(), /npx tsc --noEmit[\s\S]*2 errors/);
+  await win.click('.stage-close-btn');
+  await win.click('#navChats');
+  await win.locator('.chat').waitFor();
+  // The small pictures of the lists go with the chat they belong to.
+  const kept = await win.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 600; c.height = 400; c.getContext('2d').fillRect(0, 0, 600, 400);
+    const v = currentView(); v.browserFrame = { url: 'http://127.0.0.1/', data: c.toDataURL('image/jpeg').split(',')[1] };
+    Shell.refresh();
+    for (let i = 0; i < 40 && !Shell.picture(v.id); i++) await new Promise((r) => setTimeout(r, 50));
+    const had = Shell.picture(v.id).length > 0; v.browserFrame = null; Shell.forget(v.id);
+    return [had, Shell.picture(v.id)];
+  });
+  assert.deepEqual(kept, [true, '']);
 });

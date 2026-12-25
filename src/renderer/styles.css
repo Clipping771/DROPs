@@ -2408,7 +2408,7 @@ label.pill[title="Model"]:hover { background: var(--panel-3); }
 .task-row.sched .sched-acts .btn:hover { color: var(--text); }
 
 /* ---- notices at the top: a crash last time, a new version ---- */
-.top-banner { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; max-width: min(760px, calc(100vw - 32px));
+.top-banner { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; max-width: min(760px, calc(100vw - 32px));
   padding: 8px 8px 8px 14px; background: var(--panel-2, var(--panel)); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.28); font-size: 13px; color: var(--text-2); }
 .top-banner .tb-text { display: inline-flex; align-items: center; gap: 8px; line-height: 1.4; }
 .top-banner .tb-text svg { color: var(--muted); flex-shrink: 0; }
@@ -5002,7 +5002,7 @@ html, body, #app {
 }
 #app {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 52px 1fr 24px;
+  grid-template-rows: 58px 1fr 24px;
   width: 100%;
   max-width: 100%;
   overflow: hidden;
@@ -5044,8 +5044,8 @@ svg.i.xs { width: 13px; height: 13px; }
   left: 0;
   right: 0;
   z-index: 900;
-  flex: 0 0 52px;
-  height: 52px;
+  flex: 0 0 58px;
+  height: 58px;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -5282,10 +5282,6 @@ body.is-home .tb-title-wrap,
 body.is-home .tb-status-right,
 body.is-home #homeBtn,
 body.is-home #inspToggle {
-  display: none;
-}
-body.is-home .titlebar:not(:has(#bitTopBtn:not([hidden]))) #moreMenuBtn,
-body.is-home #moreMenu > :not(#bitTopBtn, #branchBtn, #stageMapBtn) {
   display: none;
 }
 
@@ -5584,7 +5580,7 @@ body.is-home .home-footer {
 .rail { display: none !important; }
 .sidebar {
   position: fixed !important;
-  top: 52px;
+  top: 58px;
   left: 16px;
   bottom: 16px;
   width: var(--side-custom-w, 300px) !important;
@@ -5651,7 +5647,7 @@ body.is-resizing-stage webview {
 
 .inspector {
   position: fixed !important;
-  top: 52px;
+  top: 58px;
   right: 16px;
   bottom: 16px;
   width: var(--details-w, 360px);
@@ -8685,7 +8681,7 @@ body:not(.is-home) #body.browser-wide .chat {
 /* The panel colour above replaced the inverse one, so the text must follow it: it was black on black. */
 .toast { z-index: 1400 !important; color: var(--text); }
 .overlay.plan-overlay {
-  inset: 52px 0 0;
+  inset: 58px 0 0;
   z-index: 1200 !important;
   align-items: center;
   padding: 16px;
@@ -9273,17 +9269,6 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 .thread-wrap:focus-visible { outline: 1px solid var(--hairline-2); outline-offset: -1px; }
 
 /* Plugins page */
-.settings-page .plug-window { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: min(860px, 100%); }
-.settings-page.plugins-page .set-scroll { padding-right: 76px; } /* the close button stays clear of the rows */
-.plug-title { margin: 0 0 4px; font-size: 26px; font-weight: 400; }
-.plug-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
-.plug-bar .input { flex: 1 1 220px; }
-.plug-tabs { display: flex; gap: 2px; }
-.plug-tabs button { padding: 0 14px; min-height: 34px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
-.plug-tabs button:hover { color: var(--text); }
-.plug-tabs button[aria-pressed="true"] { background: var(--hover); color: var(--text); }
-.plugins-page section { margin-top: 24px; }
-.plugins-page h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .plug-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .plug-list > :last-child { border-bottom: 0; }
 .plug-logo { display: grid; place-items: center; flex: none; width: 36px; height: 36px; margin-right: 4px; border-radius: 9px; background: var(--hover); color: var(--muted); }
@@ -9293,21 +9278,10 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 .plug-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .plug-state { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .plug-row .btn { flex-shrink: 0; }
-.plug-note, .plug-empty { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; }
-.plug-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px 0; }
-.plug-form label { display: flex; flex-direction: column; gap: 5px; flex: 1 1 140px; font-size: 12.5px; color: var(--muted); }
-.plug-form label:nth-child(2) { flex: 3 1 260px; }
-
-/* Side menu: rarely used things under "More", Settings at the bottom */
-.side-more { display: flex; flex-direction: column; padding-left: 14px; }
-.side-more[hidden] { display: none; }
-.side-foot { flex-shrink: 0; padding: 8px 10px; border-top: 1px solid var(--line); }
-.side-foot .side-nav-btn { width: 100%; }
 
 /* Settings and Plugins: one quiet surface. Groups are a heading and lines, not boxes inside boxes. */
 .settings-page .set-window { width: min(1080px, 100%); height: min(800px, 100%); grid-template-columns: 236px minmax(0, 1fr); border-radius: 18px; border-color: rgba(255, 255, 255, .08); background: #0e0e11; box-shadow: 0 24px 70px rgba(0, 0, 0, .6); }
 [data-theme="light"] .settings-page .set-window { border-color: rgba(15, 23, 42, .1); background: #fff; }
-.settings-page .plug-window { width: min(900px, 100%); grid-template-columns: minmax(0, 1fr); }
 .settings-page .set-nav { padding: 16px 10px !important; gap: 2px; border-right: 0 !important; background: rgba(255, 255, 255, .025) !important; }
 [data-theme="light"] .settings-page .set-nav { background: #f6f7f9 !important; }
 .settings-page .set-nav h1 { margin: 2px 10px 10px; font-size: 15px; font-weight: 600; letter-spacing: 0; }
@@ -9320,7 +9294,7 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
 .settings-page .set-close-top:hover { background: var(--fill-2) !important; }
 .settings-page .set-scroll { padding: 34px 76px 48px 44px !important; }
 .settings-page .set-inner { max-width: 760px; }
-.settings-page .set-sec h2, .settings-page .plug-title { margin: 0 0 6px; font-size: 22px !important; font-weight: 600 !important; letter-spacing: -.01em; }
+.settings-page .set-sec h2 { margin: 0 0 6px; font-size: 22px !important; font-weight: 600 !important; letter-spacing: -.01em; }
 .settings-page .set-desc { margin-bottom: 26px; font-size: 13.5px !important; }
 .settings-page .set-card { overflow: visible; margin: 0 0 32px; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
 .settings-page .set-card > .set-sub { padding: 0 0 8px; border-bottom: 1px solid var(--hairline); font-size: 13px !important; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-3) !important; }
@@ -9345,7 +9319,6 @@ body:not(.is-home) .composer-overlays > .quiet-status-strip { width: 100%; max-w
   .settings-page .set-nav .nav.group { margin-top: 0; }
   .settings-page .set-nav #setSearch { margin: 0 6px 0 0; }
   .settings-page .set-scroll { padding: 22px 18px 32px !important; }
-  .settings-page.plugins-page .set-scroll { padding-top: 52px !important; }
   .settings-page .set-foot { padding: 10px 18px !important; }
 }
 

@@ -23,7 +23,8 @@ interface Window {
   drops: Record<string, (...args: any[]) => any>;
   DROPsUI: Record<string, (...args: any[]) => any>;
   SettingsUI: { openSettings(...args: any[]): void };
-  PluginsUI: { openPlugins(): void };
+  Shell: Record<string, (...args: any[]) => any>;
+  PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;
   uiText: typeof uiText;
   translateChrome: typeof translateChrome;

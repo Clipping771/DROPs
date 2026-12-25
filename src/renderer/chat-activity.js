@@ -806,6 +806,7 @@ function onEvent(ev) {
     case 'requirements': v.data.requirements = ev.requirements; if (cur) { Panels.renderPlan(); renderMissionBar(v); } break;
     case 'verification': {
       v.data.verificationChecks = ev.checks;
+      if (v === currentView()) { Panels.renderChecks(); window.Shell.refresh(); }
       v.data.unresolvedIssues = ev.issues;
       for (const id of ev.recovered || []) {
         const original = v.tools.get(id);

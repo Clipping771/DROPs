@@ -249,13 +249,14 @@ async function toggleLogins(shell, box) {
   let info;
   try { info = await api.browserLogins(key); } catch (e) { toast(e.message || 'Could not read the saved sign-ins.'); return; }
   if (key !== box._bp.key) return;
+  $('.bp-more', shell).hidden = true; $('.bp-more-btn', shell).setAttribute('aria-expanded', 'false');
   fillLogins(card, key, info);
   card.hidden = false;
   btn.setAttribute('aria-expanded', 'true');
   card._away = (e) => { if (!card.contains(e.target) && !btn.contains(e.target)) closeLogins(shell); };
   document.addEventListener('mousedown', card._away, true);
   // On the document: after a change the focused button may be gone, and Escape must still close the card.
-  card._esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeLogins(shell); btn.focus(); } };
+  card._esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeLogins(shell); $('.bp-more-btn', shell).focus(); } };
   document.addEventListener('keydown', card._esc, true);
   card.querySelector('button')?.focus();
 }
@@ -314,11 +315,7 @@ function renderBrowserPane(v, fresh) {
     shell.innerHTML = `
       <div class="bp-toolbar">
         <form class="bp-nav" aria-label="Preview navigation">
-          <div class="bp-nav-group">
-            <button type="button" class="ui-icon-btn bp-btn" data-act="back" title="Back" aria-label="Back">${icon('arrowLeft', 'xs')}</button>
-            <button type="button" class="ui-icon-btn bp-btn" data-act="forward" title="Forward" aria-label="Forward">${icon('arrowRight', 'xs')}</button>
-            <button type="button" class="ui-icon-btn bp-btn" data-act="reload" title="Reload preview" aria-label="Reload preview">${icon('refresh', 'xs')}</button>
-          </div>
+          <button type="button" class="ui-icon-btn bp-btn" data-act="reload" title="Load again" aria-label="Reload preview">${icon('refresh', 'sm')}</button>
           <div class="bp-address">
             ${icon('globe', 'xs')}
             <input class="bp-addr mono" type="text" aria-label="Preview URL" placeholder="Enter a preview URL" spellcheck="false" />
@@ -327,8 +324,15 @@ function renderBrowserPane(v, fresh) {
           <span class="bp-popup-badge" hidden>Pop-up</span>
           <button type="button" class="ui-icon-btn bp-popup-close" title="Close pop-up" aria-label="Close pop-up" hidden>${icon('x', 'xs')}</button>
           <button type="button" class="ui-icon-btn bp-btn bp-stop" data-act="stop" title="Stop loading" aria-label="Stop loading" hidden>${icon('square', 'xs')}</button>
-          <button type="button" class="ui-icon-btn bp-login-btn" title="Stay signed in" aria-label="Stay signed in" aria-haspopup="dialog" aria-expanded="false">${icon('key', 'xs')}</button>
-          <button type="button" class="ui-icon-btn bp-ext-btn" title="Open in system browser" aria-label="Open in system browser">${icon('external', 'xs')}</button>
+          <div class="sh-seg bp-dev" role="group" aria-label="Size of the page"><button type="button" data-dev="phone">Phone</button><button type="button" data-dev="desktop">Desktop</button></div>
+          <button type="button" class="ui-icon-btn bp-more-btn" title="More" aria-label="More for this page" aria-haspopup="menu" aria-expanded="false">${icon('more', 'sm')}</button>
+          <div class="bp-more" role="menu" hidden>
+            <button type="button" class="bp-btn" role="menuitem" data-act="back">${icon('arrowLeft', 'sm')}Back</button>
+            <button type="button" class="bp-btn" role="menuitem" data-act="forward">${icon('arrowRight', 'sm')}Forward</button>
+            <button type="button" class="bp-wide-btn" role="menuitem"></button>
+            <button type="button" class="bp-login-btn" role="menuitem" aria-haspopup="dialog" aria-expanded="false">${icon('key', 'sm')}Stay signed in</button>
+            <button type="button" class="bp-ext-btn" role="menuitem">${icon('external', 'sm')}Open in system browser</button>
+          </div>
         </form>
         <div class="bp-pages" role="group" aria-label="Project pages" hidden></div>
         <div class="bp-logins" role="dialog" aria-label="Stay signed in" hidden></div>
@@ -411,6 +415,27 @@ function renderBrowserPane(v, fresh) {
 
     $('.bp-login-btn', shell).onclick = () => toggleLogins(shell, box);
 
+    // What is used less stands in one small menu at the end of the bar.
+    const more = $('.bp-more', shell), moreBtn = $('.bp-more-btn', shell), wideBtn = $('.bp-wide-btn', shell);
+    const shutMore = () => { more.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); };
+    moreBtn.onclick = () => {
+      closeLogins(shell);
+      const wide = $('#body').classList.contains('browser-wide');
+      wideBtn.innerHTML = `${icon(wide ? 'minimize' : 'maximize', 'sm')}${wide ? 'Restore panel width' : 'Use the whole window'}`;
+      more.hidden = !more.hidden; moreBtn.setAttribute('aria-expanded', String(!more.hidden));
+      if (!more.hidden) $('button:not(:disabled)', more).focus();
+    };
+    more.addEventListener('click', (e) => { if (!/** @type {Element} */ (e.target).closest('.bp-login-btn')) shutMore(); });
+    nav.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !more.hidden) { e.stopPropagation(); shutMore(); moreBtn.focus(); } });
+    document.addEventListener('mousedown', (e) => { if (!more.hidden && !/** @type {Element} */ (e.target).closest('.bp-more, .bp-more-btn')) shutMore(); });
+    wideBtn.onclick = () => {
+      const body = $('#body');
+      body.style.removeProperty('--insp-custom-w');
+      const wide = body.classList.toggle('browser-wide');
+      body.classList.add('browser-stage');
+      if (wide) body.classList.remove('force-side');
+    };
+
     let downPt = null, moveAt = 0;
     img.onmousedown = (e) => {
       img.focus();
@@ -452,22 +477,34 @@ function renderBrowserPane(v, fresh) {
       }
     };
 
-    if (typeof ResizeObserver !== 'undefined') {
-      let rTimer = null;
-      new ResizeObserver((entries) => {
-        const rect = entries[0]?.contentRect;
-        if (!rect || rect.width < 220 || rect.height < 200 || box.hidden) return;
-        clearTimeout(rTimer);
-        rTimer = setTimeout(() => {
-          const w = Math.max(640, Math.round(rect.width * 1.15));
-          const h = Math.max(480, Math.round(rect.height * 1.15));
-          api.browserStream?.(box._bp.key, 'resize', { width: w, height: h }).then((r) => {
-            const cv = currentView();
-            if (r?.frame && cv && !box.hidden) { cv.browserFrame = { ...r.frame, step: cv.browserFrame?.step || 'live' }; updateBrowserFrameUi(cv.browserFrame, cv); }
-          }).catch(() => { });
-        }, 220);
-      }).observe(stage);
-    }
+    // Phone gives the page the size of a phone, so it lays itself out for one; Desktop gives it the room of the panel.
+    let phone = localStorage.getItem('drops.preview.size') === 'phone', rTimer = null, fitAt = 0;
+    const fitPage = () => {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width < 220 || rect.height < 200 || box.hidden) return;
+      const size = phone ? { width: 390, height: 844 } : { width: Math.max(640, Math.round(rect.width * 1.15)), height: Math.max(480, Math.round(rect.height * 1.15)) };
+      const key = box._bp.key;
+      fitAt = Date.now();
+      api.browserStream?.(key, 'resize', size).then((r) => {
+        if (!r?.frame || box.hidden || key !== box._bp.key) return;
+        const cv = currentView(), next = { ...r.frame, step: cv?.browserFrame?.step || 'live' };
+        if (cv) cv.browserFrame = next; else box._bp.frame = next;
+        updateBrowserFrameUi(next, cv);
+      }).catch(() => { });
+    };
+    const drawDev = () => {
+      stage.classList.toggle('is-phone', phone);
+      for (const b of $$('.bp-dev button', shell)) b.setAttribute('aria-pressed', String((b.dataset.dev === 'phone') === phone));
+    };
+    for (const b of $$('.bp-dev button', shell)) b.onclick = () => {
+      phone = b.dataset.dev === 'phone';
+      localStorage.setItem('drops.preview.size', phone ? 'phone' : 'desktop');
+      drawDev(); fitPage();
+    };
+    // A page that was opened anew comes in the usual size: ask once more for the phone, but never while DROPs works on it.
+    img.addEventListener('load', () => { if (phone && img.naturalWidth > img.naturalHeight && !currentView()?.busy && Date.now() - fitAt > 1500) fitPage(); });
+    drawDev();
+    new ResizeObserver(() => { clearTimeout(rTimer); rTimer = setTimeout(fitPage, 220); }).observe(stage);
   }
   if (box._bp.key !== key) { box._bp = { key }; closeLogins(shell); }
   const state = box._bp;
@@ -509,7 +546,9 @@ function onBrowserStream(ev) {
     }
     clearTimeout(browserCursorHideTimer);
     curEl.hidden = false;
-    curEl.style.left = `${Math.max(2, Math.min(98, (ev.xRatio || 0.5) * 100))}%`;
-    curEl.style.top = `${Math.max(2, Math.min(98, (ev.yRatio || 0.5) * 100))}%`;
+    // The place on the picture of the page, which does not fill the whole stage.
+    const shot = $('#browserBody .bp-shot');
+    curEl.style.left = `${shot.offsetLeft + Math.max(0.02, Math.min(0.98, ev.xRatio || 0.5)) * shot.offsetWidth}px`;
+    curEl.style.top = `${shot.offsetTop + Math.max(0.02, Math.min(0.98, ev.yRatio || 0.5)) * shot.offsetHeight}px`;
   }
 }

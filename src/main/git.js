@@ -80,11 +80,16 @@ async function status(root) {
     }).filter((f) => !(f.status === 'untracked' && /^(?:node_modules|\.git|__pycache__|\.venv|\.next|\.cache)(?:\/|$)/.test(f.path)));
     const totalFiles = allFiles.length;
     const files = totalFiles > 1000 ? allFiles.slice(0, 1000) : allFiles;
-    const [remRes, nameRes, emailRes] = await Promise.allSettled([
+    const [remRes, nameRes, emailRes, numRes] = await Promise.allSettled([
       git(root, ['remote']),
       git(root, ['config', 'user.name']),
       git(root, ['config', 'user.email']),
+      files.length ? git(root, ['diff', '--numstat', '--no-renames', 'HEAD']) : '',
     ]);
+    if (numRes.status === 'fulfilled') for (const l of numRes.value.split('\n')) {
+      const [, plus, minus, name] = l.match(/^(\d+)\t(\d+)\t(.+)$/) || [], f = name && files.find((x) => x.path === name);
+      if (f) { f.added = Number(plus); f.removed = Number(minus); }
+    }
     const hasRemote = remRes.status === 'fulfilled' && Boolean(remRes.value.trim());
     const hasIdentity = nameRes.status === 'fulfilled' && Boolean(nameRes.value.trim())
       && emailRes.status === 'fulfilled' && Boolean(emailRes.value.trim());

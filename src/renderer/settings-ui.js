@@ -59,12 +59,15 @@ window.SettingsUI = (() => {
     const initialThemeAttr = S.theme || 'dark';
     let activeTab = tab || 'general';
     const sections = [
-      ['general', 'General', 'sliders'], ['appearance', 'Appearance', 'palette'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
-      ['providers', 'API keys & providers', 'key'], ['models', 'Models & cost', 'cpu'],
-      ['agent', 'Agent', 'bot'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools', 'plug'], ['safety', 'Safety & sandbox', 'shield'],
-      ['privacy', 'Privacy & data', 'eyeOff'], ['advanced', 'Advanced', 'terminal'], ['about', 'About', 'info'],
+      ['general', 'General', 'setGeneral'], ['appearance', 'Appearance', 'setAppearance'], ['shortcuts', 'Keyboard shortcuts', 'keyboard'],
+      ['providers', 'API keys & providers', 'setKeys'], ['models', 'Models & cost', 'cpu'],
+      ['agent', 'Agent', 'setAgent'], ['context', 'Context & memory', 'brain'], ['tools', 'Tools', 'wrench'], ['safety', 'Safety & sandbox', 'shield'],
+      ['privacy', 'Privacy & data', 'eyeOff'], ['advanced', 'Advanced', 'setAdvanced'], ['about', 'About', 'info'],
     ];
     if (!sections.some(([k]) => k === activeTab)) activeTab = 'general';
+    /** @type {Array<[string, string[]]>} */
+    const groups = [['Preferences', ['general', 'appearance', 'shortcuts']], ['Intelligence', ['providers', 'models', 'agent', 'context']],
+      ['Workspace', ['tools', 'safety', 'privacy']], ['System', ['advanced', 'about']]];
 
     const o = h('div', 'settings-page');
     o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Settings');
@@ -74,7 +77,7 @@ window.SettingsUI = (() => {
       <nav class="set-nav">
         <h1>${icon('settings')}Settings</h1>
         <input class="input sm" id="setSearch" placeholder="Search settings…" autocomplete="off">
-        ${sections.map(([k, l, ic]) => `<button type="button" class="nav${['providers', 'agent', 'privacy'].includes(k) ? ' group' : ''}" data-nav="${k}">${icon(ic)}${l}</button>`).join('')}
+        ${groups.map(([name, keys]) => `<button type="button" class="set-grp" aria-expanded="true"><span>${window.uiText(name)}</span>${icon('chevronDown', 'xs')}</button><div class="set-grp-in">${sections.filter(([k]) => keys.includes(k)).map(([k, l, ic]) => `<button type="button" class="nav" data-nav="${k}">${icon(ic)}${l}</button>`).join('')}</div>`).join('')}
         <div class="ver">DROPs ${esc(S.info.version || '')}</div>
       </nav>
       <div class="set-main">
@@ -298,8 +301,11 @@ window.SettingsUI = (() => {
     const showOpenPage = () => $('[data-nav].on', m)?.scrollIntoView({ block: 'nearest', inline: 'center' });
     const navBox = $('.set-nav', m);
     if (navBox) new ResizeObserver(showOpenPage).observe(navBox);
+    const foldGroup = (head, open) => { head.setAttribute('aria-expanded', String(open)); head.nextElementSibling.classList.toggle('is-shut', !open); };
+    for (const g of $$('.set-grp', m)) g.onclick = () => foldGroup(g, g.getAttribute('aria-expanded') !== 'true');
     const navTo = (k) => {
       activeTab = k;
+      foldGroup($(`[data-nav="${k}"]`, m).parentElement.previousElementSibling, true);
       $$('[data-nav]', m).forEach((b) => b.classList.toggle('on', b.dataset.nav === k));
       showOpenPage();
       for (const sec of $$('.set-sec', m)) {
@@ -953,6 +959,7 @@ window.SettingsUI = (() => {
         for (const view of S.views.values()) view.el.remove();
         S.views.clear();
         S.unread?.clear();
+        window.Shell.forget();
         S.sessions = [];
         S.current = null;
         S.split = null;

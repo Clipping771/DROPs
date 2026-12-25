@@ -585,7 +585,7 @@ class BrowserSession {
   async startStream(opts = {}) {
     if (!this.page || this.page.isClosed() || this.app) return false;
     if (opts.width && opts.height) {
-      const w = Math.max(480, Math.min(1600, Math.round(Number(opts.width))));
+      const w = Math.max(320, Math.min(1600, Math.round(Number(opts.width))));
       const h = Math.max(420, Math.min(1200, Math.round(Number(opts.height))));
       const cur = this.page.viewportSize();
       if (!cur || Math.abs(cur.width - w) > 36 || Math.abs(cur.height - h) > 36) {
@@ -1996,7 +1996,7 @@ async function streamControl(key, cmd, opts = {}) {
   if (cmd === 'stop') { await s.stopStream(); return { ok: true }; }
   if (cmd === 'resize') {
     return s.withLock(async () => {
-      const w = Math.max(480, Math.min(1600, Math.round(Number(opts.width || 1280))));
+      const w = Math.max(320, Math.min(1600, Math.round(Number(opts.width || 1280))));
       const h = Math.max(420, Math.min(1200, Math.round(Number(opts.height || 840))));
       const cur = s.page.viewportSize();
       if (!cur || Math.abs(cur.width - w) > 36 || Math.abs(cur.height - h) > 36) {

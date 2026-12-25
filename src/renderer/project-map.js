@@ -17,7 +17,7 @@ const ProjectMap = (() => {
       const { zoom, x, y } = mapCamera;
       const width = host.clientWidth, height = host.clientHeight;
       if (graph && width > 0 && height > 0) {
-        const fitted = Math.min(Math.max(1, width - 24) / bounds.width, Math.max(1, height - 24) / bounds.height);
+        const fitted = Math.min(1.1, Math.max(1, width - 24) / bounds.width, Math.max(1, height - 24) / bounds.height);
         const w = width / (fitted * zoom), h = height / (fitted * zoom);
         graph.setAttribute('viewBox', `${bounds.width / 2 + x - w / 2} ${bounds.height / 2 + y - h / 2} ${w} ${h}`);
       }
@@ -154,40 +154,31 @@ const ProjectMap = (() => {
     }
     const ch = v?.data?.changes || {};
     const wrap = h('div', 'map-wrap');
-    const impacted = res.blastRadius;
-    const touched = res.nodes.filter((n) => n.touched).length;
+    const impacted = res.blastRadius, edited = res.nodes.some((n) => ch[n.id]);
     wrap.innerHTML = `
-      <header class="map-head">
-        <div class="map-heading">
-          <span class="map-heading-icon" aria-hidden="true">${icon('network', 'sm')}</span>
-          <div><h2>Codebase Impact Map</h2><p>${esc(baseName(project))}</p></div>
-        </div>
-        <button type="button" class="ui-icon-btn map-ref" title="Refresh map" aria-label="Refresh map">${icon('refresh', 'sm')}</button>
-      </header>
-      <div class="map-toolbar">
-        <label class="map-search-row">${icon('search', 'sm')}<input class="map-filter" type="search" aria-label="Search mapped files or symbols" placeholder="Find files or symbols…" /></label>
-        <div class="map-stats"><span><b>${res.totalFiles}</b> indexed${res.truncated ? ' (partial scan)' : ''}</span><span><b>${touched}</b> touched</span><span><b>${impacted.length}${impacted.length === 40 ? '+' : ''}</b> potential impact</span></div>
+      <div class="map-graph-host" tabindex="0" aria-label="Graph canvas. Scroll to zoom, drag to pan, or press plus, minus, and zero to zoom or fit."></div>
+      <label class="map-search-row">${icon('search', 'sm')}<input class="map-filter" type="search" aria-label="Search mapped files or symbols" placeholder="Find a file" /></label>
+      <p class="map-note"><span>${edited ? 'Blue files are changed in this chat.' : 'Point at a file to see what it touches.'}</span> <span class="map-count" role="status"></span></p>
+      <div class="map-zoom" role="group" aria-label="Graph zoom">
+        <button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
+        <span class="map-scale" aria-label="Current zoom">100%</span>
+        <button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" data-map-zoom="fit" aria-label="Fit graph" title="Fit graph (0)">Fit</button>
+        <button type="button" class="map-ref" title="Refresh map" aria-label="Refresh map">${icon('refresh', 'xs')}</button>
       </div>
-      <div class="map-workspace">
-        <section class="map-canvas" aria-label="Dependency graph">
-          <div class="map-canvas-bar">
-            <span class="map-count" role="status"></span>
-            <div class="map-zoom" role="group" aria-label="Graph zoom">
-              <button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
-              <span class="map-scale" aria-label="Current zoom">100%</span>
-              <button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
-              <button type="button" data-map-zoom="fit" aria-label="Fit graph" title="Fit graph (0)">Fit</button>
-            </div>
-          </div>
-          <div class="map-graph-host" tabindex="0" aria-label="Graph canvas. Scroll to zoom, drag to pan, or press plus, minus, and zero to zoom or fit."></div>
-          <div class="map-legend"><span><i class="lg-dot mod"></i>Edited</span><span><i class="lg-dot tch"></i>Touched</span><span><i class="lg-dot bls"></i>Potential impact</span><span><i class="lg-dot hub"></i>Module</span><span class="map-legend-direction">${icon('arrowRight', 'xs')}Imports</span></div>
-        </section>
-        <aside class="map-inspector" aria-label="File details">
-          <div class="map-detail-host"></div>
-          <section class="map-related"></section>
-        </aside>
-      </div>`;
+      <aside class="map-inspector" aria-label="File details">
+        <button type="button" class="ui-icon-btn map-shut" title="Close" aria-label="Close file details">${icon('x', 'xs')}</button>
+        <div class="map-detail-host"></div>
+        <section class="map-related"></section>
+      </aside>`;
     $('.map-ref', wrap).onclick = () => renderMap();
+    const inspector = $('.map-inspector', wrap);
+    inspector.hidden = !mapSelectedId;
+    $('.map-shut', wrap).onclick = () => {
+      mapSelectedId = null; inspector.hidden = true;
+      for (const n of wrap.querySelectorAll('.map-node.selected')) { n.classList.remove('selected'); n.setAttribute('aria-pressed', 'false'); }
+      svgHost.focus();
+    };
     const filterInp = $('.map-filter', wrap);
     const svgHost = $('.map-graph-host', wrap);
     const detailHost = $('.map-detail-host', wrap);
@@ -197,6 +188,7 @@ const ProjectMap = (() => {
 
     const paintDetail = (node) => {
       detailHost.replaceChildren();
+      inspector.hidden = !node;
       if (!node) return;
       const d = h('div', 'map-detail');
       d.innerHTML = `
@@ -226,7 +218,7 @@ const ProjectMap = (() => {
       const shown = filtered.slice(0, 18);
       $('.map-count', wrap).textContent = q
         ? `${shown.length} of ${filtered.length} matches`
-        : `${shown.length} shown · ${res.nodes.length} mapped`;
+        : shown.length < res.totalFiles ? `${shown.length} of ${res.totalFiles} files are shown.` : '';
       svgHost.replaceChildren();
       if (!shown.length) {
         svgHost.appendChild(h('div', 'map-empty', 'No mapped files or symbols match this search.'));
@@ -235,28 +227,22 @@ const ProjectMap = (() => {
         return;
       }
 
-      const selected = shown.find((n) => n.id === mapSelectedId) || shown.find((n) => n.touched) || shown[0];
-      mapSelectedId = selected.id;
+      const selected = shown.find((n) => n.id === mapSelectedId) || null;
       const pos = new Map();
-      const W = 540, NW = 148, NH = 40;
-      let columns;
-      if (shown.some((n) => n.touched || n.blast > 0)) {
-        columns = [
-          shown.filter((n) => !n.touched && n.blast > 0),
-          shown.filter((n) => n.touched),
-          shown.filter((n) => !n.touched && !n.blast),
-        ].filter((col) => col.length);
-      } else {
-        const count = shown.length === 1 ? 1 : shown.length <= 6 ? 2 : 3;
-        columns = Array.from({ length: count }, (_, i) => shown.filter((_, j) => j % count === i));
-      }
-      const maxRows = Math.max(...columns.map((col) => col.length));
-      const H = Math.max(250, maxRows * 62 + 28);
-      const centers = [[270], [152, 388], [91, 270, 449]][columns.length - 1];
-      columns.forEach((col, i) => {
-        const gap = (H - 36) / col.length;
-        col.forEach((node, row) => pos.set(node.id, { x: centers[i], y: 18 + gap * (row + 0.5) }));
-      });
+      // What uses other files stands on top, what is used below it; a changed file has the files it affects above it.
+      const NW = 138, NH = 54, W = Math.max(480, Math.min(1100, svgHost.clientWidth - 40));
+      const perRow = Math.max(2, Math.floor(W / (NW + 34)));
+      const groups = shown.some((n) => n.touched || n.blast > 0)
+        ? [shown.filter((n) => !n.touched && n.blast > 0), shown.filter((n) => n.touched), shown.filter((n) => !n.touched && !n.blast)]
+        : [shown.filter((n) => !n.inDeg), shown.filter((n) => n.inDeg && n.outDeg), shown.filter((n) => n.inDeg && !n.outDeg)];
+      const rows = groups.flatMap((g) => Array.from({ length: Math.ceil(g.length / perRow) }, (_, i) => {
+        const size = Math.ceil(g.length / Math.ceil(g.length / perRow));
+        return g.slice(i * size, (i + 1) * size);
+      })).filter((r) => r.length);
+      const H = Math.max(rows.length * 112, Math.min(560, svgHost.clientHeight - 150));
+      rows.forEach((row, i) => row.forEach((node, j) => pos.set(node.id, {
+        x: W * (j + 0.5) / row.length, y: H * (i + 0.5) / rows.length + (row.length > 2 ? (j % 2 ? 11 : -11) : 0),
+      })));
       const graph = buildMapSvg(W, H, NW, NH, shown, res.edges, pos, ch, paintDetail);
       svgHost.appendChild(graph);
       paintDetail(selected);
@@ -294,7 +280,6 @@ const ProjectMap = (() => {
     const svg = el('svg');
     svg.setAttribute('class', 'map-svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.innerHTML = '<defs><marker id="map-import-arrow" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1.5 7 4.5 1 7.5" /></marker></defs>';
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const edgeEls = [];
     const nodeEls = new Map();
@@ -305,22 +290,10 @@ const ProjectMap = (() => {
       const isBlast = from.blast > 0 && to.touched;
       const isActive = from.touched || to.touched;
       const path = el('path');
-      let route;
-      if (a.x === b.x) {
-        const side = a.x < W / 2 ? -1 : 1;
-        const start = a.x + side * NW / 2;
-        const outside = start + side * 16;
-        route = `M${start} ${a.y} C${outside} ${a.y}, ${outside} ${b.y}, ${start + side * 2} ${b.y}`;
-      } else {
-        const direction = Math.sign(b.x - a.x);
-        const start = a.x + direction * NW / 2;
-        const end = b.x - direction * (NW / 2 + 2);
-        const mid = (start + end) / 2;
-        route = `M${start} ${a.y} C${mid} ${a.y}, ${mid} ${b.y}, ${end} ${b.y}`;
-      }
+      const mid = Math.abs(a.y - b.y) < NH ? Math.max(a.y, b.y) + NH : (a.y + b.y) / 2; // beside each other: the line goes round below
+      const route = `M${a.x} ${a.y} C${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${b.y}`;
       path.setAttribute('d', route);
       path.setAttribute('class', 'map-edge' + (isBlast ? ' blast' : isActive ? ' active' : ''));
-      path.setAttribute('marker-end', 'url(#map-import-arrow)');
       svg.appendChild(path);
       edgeEls.push({ el: path, from: e.from, to: e.to });
     }
@@ -360,18 +333,18 @@ const ProjectMap = (() => {
       const rect = el('rect');
       rect.setAttribute('width', String(NW));
       rect.setAttribute('height', String(NH));
-      rect.setAttribute('rx', '8');
-      const dot = el('circle');
-      dot.setAttribute('class', 'map-node-dot');
-      dot.setAttribute('cx', '13');
-      dot.setAttribute('cy', '20');
-      dot.setAttribute('r', '3');
+      rect.setAttribute('rx', '11');
       const text = el('text');
       text.setAttribute('class', 'map-node-label');
-      text.setAttribute('x', '23');
-      text.setAttribute('y', '24');
-      text.textContent = n.label.length > 18 ? n.label.slice(0, 17) + '…' : n.label;
-      g.append(tip, rect, dot, text);
+      text.setAttribute('x', '13');
+      text.setAttribute('y', '23');
+      text.textContent = n.label.length > 16 ? n.label.slice(0, 15) + '…' : n.label;
+      const small = el('text');
+      small.setAttribute('class', 'map-node-small');
+      small.setAttribute('x', '13');
+      small.setAttribute('y', '41');
+      small.textContent = n.inDeg ? `Used by ${n.inDeg}` : n.outDeg ? `Uses ${n.outDeg}` : 'On its own';
+      g.append(tip, rect, text, small);
       g.onmouseenter = g.onfocus = () => highlight(n.id);
       g.onmouseleave = () => { if (document.activeElement !== g) highlight(null); };
       g.onblur = () => highlight(null);
