@@ -5471,10 +5471,10 @@ async function openEmptyProject() {
   await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
 }
 
-test('before the first step the chat shows three dots and no words, and the message box stays quiet', async () => {
+test('before the first step water moves on the card without words, and its points become the first line of the answer', async () => {
   await fitDesktop();
   await openEmptyProject();
-  const shown = await win.evaluate(async () => {
+  const start = () => win.evaluate(() => {
     const v = currentView();
     document.body.classList.remove('is-home');
     v.data.messages.push({ role: 'user', content: 'build the shop page' });
@@ -5484,15 +5484,35 @@ test('before the first step the chat shows three dots and no words, and the mess
     setWorking(v, true, 'Thinking');
     showCurrent();
     Flow.draw();
-    const line = v.working, dots = [...line.querySelectorAll('.chat-typing-mark i')];
-    const seen = [...line.querySelectorAll('.wl-label, .wl-meta')].filter((el) => el.offsetWidth > 1 || el.offsetHeight > 1);
-    const card = document.querySelector('.flow-card').getBoundingClientRect(), at = line.querySelector('.chat-typing-mark').getBoundingClientRect();
-    const out = { dots: dots.filter((d) => d.getBoundingClientRect().width > 0).length, moving: dots.every((d) => d.getAnimations().length > 0), words: seen.length,
-      offCentre: Math.abs(at.x + at.width / 2 - card.x - card.width / 2) < 12, row: document.querySelector('#flowWork').parentElement.classList.contains('working-on') || document.querySelector('#flowWork').offsetHeight };
-    setWorking(v, false); v.busy = false; Flow.draw();
-    return out;
   });
-  assert.deepEqual(shown, { dots: 3, moving: true, words: 0, offCentre: true, row: 0 });
+  /** Where the water is lit, seen from the middle of the card, and a sum that changes when it moves. */
+  const lit = () => win.evaluate(() => {
+    const el = /** @type {HTMLCanvasElement} */ (document.querySelector('.flow-water')), p = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+    let n = 0, x = 0, y = 0, sum = 0;
+    for (let i = 3; i < p.length; i += 4) if (p[i] > 40) { const at = (i - 3) / 4; n++; x += at % el.width; y += Math.floor(at / el.width); sum = (sum * 31 + at) % 1e9; }
+    return { n, x: x / n / el.width - .5, y: y / n / el.height, sum };
+  });
+  await start();
+  await win.waitForTimeout(1100);
+  const one = await lit();
+  await win.waitForTimeout(250);
+  const two = await lit();
+  assert.ok(one.n > 800, `the water can be seen: ${one.n}`);
+  assert.ok(Math.abs(one.x) < .05 && one.y > .3 && one.y < .75, `it stands in the middle: ${JSON.stringify(one)}`);
+  assert.notEqual(one.sum, two.sum, 'it moves');
+  assert.deepEqual(await win.evaluate(() => {
+    const line = currentView().working, seen = (el) => { const s = getComputedStyle(el); return s.visibility !== 'hidden' && (el.offsetWidth > 1 || el.offsetHeight > 1); };
+    return { dots: [...line.querySelectorAll('.chat-typing-mark i')].filter(seen).length, words: [...line.querySelectorAll('.wl-label, .wl-meta')].filter(seen).length, row: /** @type {HTMLElement} */ (document.querySelector('#flowWork')).offsetHeight, waters: document.querySelectorAll('.flow-water').length };
+  }), { dots: 0, words: 0, row: 0, waters: 1 });
+  // The answer comes: the points go to its first line, and then the line is plain text with nothing over it.
+  await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'block-start', index: 0, blockType: 'text' }); onEvent({ sessionId: v.id, type: 'text-delta', index: 0, text: 'The shop page is ready.' }); onEvent({ sessionId: v.id, type: 'block-stop', index: 0 }); });
+  await win.waitForFunction(() => window.FlowWater.phase === 'pour');
+  await win.waitForFunction(() => window.FlowWater.phase === '');
+  assert.deepEqual(await win.evaluate(() => {
+    const el = /** @type {HTMLElement} */ (document.querySelector('.thread:not([hidden]) .chat-answer'));
+    return { text: el.textContent.trim(), mask: el.style.mask, seen: getComputedStyle(el).visibility, waters: document.querySelectorAll('.flow-water').length };
+  }), { text: 'The shop page is ready.', mask: '', seen: 'visible', waters: 0 });
+  await win.evaluate(() => { const v = currentView(); setWorking(v, false); v.busy = false; Flow.draw(); });
 });
 
 test('a click on the question of Home or Settings shows the caret, and leaving brings the question back', async () => {
