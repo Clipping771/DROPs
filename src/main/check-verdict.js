@@ -49,7 +49,7 @@ function testCounts(output) {
   return seen ? { pass, fail } : null;
 }
 
-const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|\b(?:rspec|phpunit)\b|\bmvnw?(?:\s+-\S+)*\s+(?:test|verify)\b|-m\s+(?:pytest|unittest)\b/i;
+const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:--(?:prefix|dir|cwd)[\s=]\S+\s+)?(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|\b(?:rspec|phpunit)\b|\bmvnw?(?:\.cmd)?(?:\s+-f\s+\S+|\s+-\S+)*\s+(?:test|verify)\b|\b(?:composer|flutter|dart|mix|swift|gradlew?(?:\.bat)?)\s+test\b|-m\s+(?:pytest|unittest)\b/i;
 const NAMED_TEST = /[\w./\\*-]*(?:test|spec)[\w./\\*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/gi;
 
 // Commands that only look at something or tidy up: when one of these fails behind the tests, the tests still passed.

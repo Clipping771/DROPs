@@ -30,27 +30,8 @@ function gitBranch(root) {
 function projectProfile(root) {
   const lines = [];
   const verify = [];
-  const pkg = read(path.join(root, 'package.json'));
-  if (pkg) {
-    try {
-      const j = JSON.parse(pkg);
-      const pm = exists(path.join(root, 'pnpm-lock.yaml')) ? 'pnpm' : exists(path.join(root, 'yarn.lock')) ? 'yarn' : exists(path.join(root, 'bun.lockb')) || exists(path.join(root, 'bun.lock')) ? 'bun' : 'npm';
-      const deps = Object.keys({ ...j.dependencies, ...j.devDependencies });
-      const fw = ['next', 'react', 'vue', 'svelte', '@angular/core', 'electron', 'express', 'fastify', 'nestjs', 'vite', 'typescript', 'jest', 'vitest', 'mocha', 'playwright', 'tailwindcss', 'prisma'].filter((d) => deps.includes(d) || deps.includes('@nestjs/core') && d === 'nestjs');
-      lines.push(`- Node.js project "${j.name || ''}" (package manager: ${pm})${fw.length ? `; uses ${fw.join(', ')}` : ''}`);
-      const scripts = j.scripts || {};
-      const names = Object.keys(scripts);
-      if (names.length) lines.push(`- package.json scripts: ${names.join(', ')}`);
-      for (const s of ['typecheck', 'lint', 'test', 'build']) if (scripts[s]) verify.push(`${pm} run ${s}`);
-      if (!scripts.typecheck && deps.includes('typescript') && exists(path.join(root, 'tsconfig.json'))) verify.push('npx tsc --noEmit');
-    } catch { /* bad json */ }
-  }
-  if (exists(path.join(root, 'pyproject.toml')) || exists(path.join(root, 'requirements.txt')) || exists(path.join(root, 'setup.py'))) {
-    lines.push('- Python project' + (exists(path.join(root, 'pyproject.toml')) ? ' (pyproject.toml)' : ''));
-    if (exists(path.join(root, 'tests')) || exists(path.join(root, 'pytest.ini'))) verify.push('python -m pytest -q');
-  }
-  if (exists(path.join(root, 'Cargo.toml'))) { lines.push('- Rust project (Cargo)'); verify.push('cargo check', 'cargo test'); }
-  if (exists(path.join(root, 'go.mod'))) { lines.push('- Go module'); verify.push('go build ./...', 'go test ./...'); }
+  const found = require('./project-kinds').findProjects(root);
+  lines.push(...found.lines); verify.push(...found.verify);
   // suppressErrors: an unreadable folder (e.g. /tmp/snap-private-tmp) must not crash the request.
   const sln = fg.sync(['*.sln', '*.csproj', '*/*.csproj'], { cwd: root, deep: 2, suppressErrors: true });
   if (sln.length) { lines.push(`- .NET project (${sln.slice(0, 3).join(', ')})`); verify.push('dotnet build', 'dotnet test'); }
