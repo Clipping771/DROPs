@@ -68,3 +68,11 @@ test('a listed request that nobody worked on is asked for once, then named on th
   const good = await play(t, fine, request, [first, check, say('The site is complete.'), pdf, use('shell', { command: 'npm test' }), say('The export is in export.js; the test passes.')]);
   assert.equal(good.card.state, 'verified');
 });
+
+test('things named in passing count like a list on the card', { timeout: 60_000 }, async (t) => {
+  const fine = { ...BROKEN, 'broken.js': "console.log('fine');\n" };
+  const first = use('write_file', { path: 'login.js', content: 'exports.login = (email) => email; exports.dark = true;\n' });
+  const { card } = await play(t, fine, 'Build a notes app with login, dark mode and export to PDF.', [first, use('shell', { command: 'npm test' }), say('The app is complete.')]);
+  assert.equal(card.state, 'untested');
+  assert.match(card.open.join(), /export to PDF/);
+});

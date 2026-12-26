@@ -15,9 +15,17 @@ Read this first in every new session.
   - Evidence: `tests/honest-card.test.js` (whole agent, scripted model) fails on `1f5dce5` for 5 of 5 command forms and passes now. Core 993 passed, 0 failed. Faults 58 of 58. Types and lint clean.
   - Not proved yet: the effect with the real model. That is condition C of the benchmark.
 
+- Fixes, group 2, requests that get lost:
+  - 6: one list decides what "continue" means in English, Banglish and Bangla, for the request and for the plan.
+  - 8: parts named in passing and `a)` lists are kept and checked on the card; prohibitions are kept as limits.
+  - 9: `spec-file.js` reads short tables, lists, SEC, REQ and NFR ids, and plain bullet points.
+  - 21: a long request keeps both ends and its listed points when old messages are packed; a note says what is left out.
+  - Evidence: `plan-quality`, `spec-file` and `honest-card` tests. Core (CI list, 105 files) 985 passed, 0 failed, 4 skipped. The `app` and `desktop` files ran apart. Faults 58 of 58. UI tests not run yet.
+  - Limit: parts named in passing are found from three short ones up. The effect with the real model is not measured.
+
 ## In progress
 - Baseline, 78 runs with Bonsai 2 27B (2 bit), one at a time.
 
 ## Next
-- Group 2, requests that get lost: 6, 8, 9, 21. Group 3, the plan: 1, 5, 7. Group 4, memory and history: 3, 19, 20, 22. Then 11, 12 and the rest.
+- Group 3, the plan: 1, 5, 7. Group 4, memory and history: 3, 19, 20, 22. Then 11, 12 and the rest.
 - Show the baseline to the owner. Push or open a pull request only after their yes.
