@@ -8,10 +8,13 @@ const design = require('../src/main/design-idea');
 const TEA = { who: 'people nearby who want to order tea', idea: 'a paper tea label: stamped type, thin ruled lines, one ink colour', remember: 'the stamped price list', avoid: 'a dark hero with three cards', colours: ['#f6f1e4', '#22201b', '#a3341f'], fonts: 'Zilla Slab' };
 
 test('work on a look is told apart from other work', () => {
-  for (const yes of ['make a website for my tea shop', 'ekta cha-er dokaner website banao', 'Build a dashboard for sales', 'redesign the settings screen', 'ei page ta sundor koro', 'give the app a new look', 'একটা ওয়েবসাইট বানাও'])
+  for (const yes of ['make a website for my tea shop', 'ekta cha-er dokaner website banao', 'Build a dashboard for sales', 'redesign the settings screen', 'ei page ta sundor koro', 'give the app a new look', 'একটা ওয়েবসাইট বানাও',
+    'amar restaurant er jonno ekta website', 'I want a website for my bakery', 'amader school er website banaiya dao', 'build a landing page for a gym with pricing and contact form', 'make it look modern', 'রেস্টুরেন্টের জন্য একটা ওয়েবসাইট লাগবে', 'Build a small site:\n- login with email\n- dark mode'])
     assert.equal(design.isLookWork(yes), true, yes);
   for (const no of ['fix the crash on the login page', 'write a function that adds two numbers', 'explain the observer design pattern', 'make a database design for orders', 'what does this page do?',
-    'add tests for the page parser', 'make a chair in blender', 'build the page exactly like the mockup', 'rename page.html to home.html', 'login page kaj kore na'])
+    'add tests for the page parser', 'make a chair in blender', 'build the page exactly like the mockup', 'rename page.html to home.html', 'login page kaj kore na',
+    'make the app faster', 'build the project and run the app', 'create a script that downloads a web page', 'make a backup of the site', 'make a REST API for the shop', 'make sure the page loads', 'build a CLI app in python',
+    'improve the way errors look in the log', 'create a github action to build the site', 'create a store for user settings in redux', 'ei page e ekta button jog koro', 'make the page title dynamic'])
     assert.equal(design.isLookWork(no), false, no);
 });
 
@@ -39,7 +42,7 @@ test('the files are held against the idea and the look every generator makes', (
 test('a judged part of the look is remembered, anything vague is not', () => {
   assert.equal(design.tasteIn('blue color valo lage nai'), 'blue color valo lage nai');
   assert.equal(design.tasteIn('Thanks. The icons look cheap.'), 'The icons look cheap.');
-  for (const no of ['valo lage nai', 'eta ki blue color valo lage?', 'login kharap hoyeche', 'change the button text', 'ok']) assert.equal(design.tasteIn(no), null, no);
+  for (const no of ['valo lage nai', 'eta ki blue color valo lage?', 'login kharap hoyeche', 'change the button text', 'ok', 'text file ta kharap hoyeche', 'the background job looks bad in the log', 'amar design er kaj valo na', 'the font does not load']) assert.equal(design.tasteIn(no), null, no);
 });
 
 test('the taste of one project reaches its next look and no other project', () => {

@@ -3,12 +3,21 @@
 // what the page is about. For work on a look DROPs asks for that decision first (in the task list it writes anyway, so it
 // costs no extra model call), keeps it, and holds the finished page against it. All of it is advice: nothing is refused.
 
-const THING = /\b(?:website|web ?site|site|landing|home ?page|web ?page|page|dashboard|portfolio|app|shop|store|ui|interface|screen|layout)\b|ওয়েবসাইট|সাইট|পেজ|ড্যাশবোর্ড|অ্যাপ|এপ/iu;
-const MAKE = /\b(?:make|build|create|design|develop|banao|banan|bana|baniye|toiri)\b|বানা|তৈরি/iu;
-const LOOK = /\b(?:redesign|restyle|design|look|looks|style|theme|beautiful|creative|innovative|modern|sundor|shundor)\b|ডিজাইন|সুন্দর/iu;
+const PLACE = String.raw`(?:web ?sites?|sites?|landing(?: page)?|home ?page|web ?page|page|dashboard|portfolio|web ?app|app|shop|store|ui|interface|screen)`;
+// Between "make a" and the thing: words that turn it into another job ("a backup of the site", "a CLI app", "a page that ...").
+const BETWEEN = String.raw`(?:(?!(?:of|for|from|that|which|to|and|in|on|sure|cli|api|rest|backup|copy|script|bot|test|tests|server|list|pdf|console|terminal)\b)[\w'’-]+\s+){0,5}`;
+const NEW_THING = new RegExp([
+  String.raw`\b(?:make|build|create|design|develop)(?: me| us)? (?:an?|my|our|new|one) ${BETWEEN}${PLACE}\b(?! (?:count|query|parser|route|test|loader|script|object|size|number|title|icons?))`,
+  String.raw`(?<!\bto )\b(?:design|build|create|develop) the ${BETWEEN}${PLACE}\b(?! (?:count|query|parser|route|test|loader|script|object|size|number|title|icons?))`,
+  String.raw`\b(?:want|need|give me) an? ${BETWEEN}${PLACE}\b`,
+  String.raw`\b(?:ekta|ekti|akta|notun) (?:[\w'’-]+ ){0,3}${PLACE}\b(?!.*\b(?:script|test|api)\b)`,
+  String.raw`\b${PLACE}\b(?: ta| ti)?(?: [\w'’-]+){0,3} (?:bana\w*|bani\w*|toiri)\b`,
+  String.raw`(?:ওয়েবসাইট|সাইট|পেজ|ড্যাশবোর্ড|অ্যাপ|এপ)[^।\n]{0,40}(?:বানা|তৈরি|লাগবে|চাই)`,
+].join('|'), 'iu');
+const LOOK = /\b(?:redesign|restyle|design|style|theme|beautiful|creative|innovative|modern|sundor|shundor)\b|\bthe look\b|\blooks? (?:(?:more|much|a bit|a lot|very|really) )?(?:better|modern|good|great|nice|nicer|clean|cleaner|premium|professional|fresh)\b|ডিজাইন|সুন্দর/iu;
 const CHANGE = /\b(?:make|change|improve|give|new|better|update|redo|rework|koro|korte|kore|dao|bodlao|banao|notun)\b|কর|দাও|বদল|নতুন/iu;
 // Words such as "design" that mean something else, a look that is given already, and programs that have their own craft notes.
-const OTHER = /\b(?:design patterns?|(?:database|db|api|system|schema|class|software) design|blender|unity|unreal|godot|3d model|logo|pdf|docx?|word file|slides?|pptx?|excel)\b/i;
+const OTHER = /\b(?:design patterns?|(?:database|db|api|system|schema|class|software) design|redux|zustand|pinia|vuex|blender|unity|unreal|godot|3d model|logo|pdf|docx?|word file|slides?|pptx?|excel)\b/i;
 const GIVEN = /\b(?:hubuhu|exactly like|pixel.?perfect|same as (?:the|this)|match (?:the|this)|from (?:the|this) (?:mock-?up|figma|screenshot|design)|oitar moto|eitar moto)\b|হুবহু/iu;
 const ANEW = /\b(?:redesign|restyle|new (?:look|design|style|theme)|notun (?:look|design|style|theme)|different (?:look|design|style)|onno (?:rokom|design))\b|নতুন ডিজাইন/iu;
 const UI_FILE = /\.(?:html?|css|scss|less|jsx|tsx|vue|svelte|astro)$/i;
@@ -21,7 +30,7 @@ function isLookWork(text) {
   if (category === 'question' || category === 'test' || category === 'refactor') return false;
   if (ANEW.test(t)) return true;
   if (category === 'bugfix') return false;
-  return (MAKE.test(t) && THING.test(t)) || (LOOK.test(t) && CHANGE.test(t));
+  return NEW_THING.test(t) || (LOOK.test(t) && CHANGE.test(t));
 }
 
 const line = (text, max = 240) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -42,8 +51,8 @@ function tasteOf(projectDir) {
     .sort((a, b) => a.last - b.last).slice(-8).map((l) => l.text.slice(TASTE.length));
 }
 
-const ASPECT = /\b(?:colou?rs?|blue|red|green|purple|yellow|orange|pink|white|black|dark|light|gradients?|fonts?|text|icons?|logo|layout|animations?|buttons?|cards?|sidebar|spacing|shadows?|borders?|background|design|emoji|rong|lekha)\b|রঙ|রং|ফন্ট|আইকন|ডিজাইন|লেখা/iu;
-const JUDGED = /\b(?:(?:valo|bhalo|vallo) (?:lage|legeche|lagche|lageni|na|hoy)|pochondo|posondo|(?:do not|don['’]?t|didn['’]?t) like|i (?:like|love|hate|prefer)|looks? (?:bad|ugly|cheap|boring|generic|great|good)|too (?:big|small|bright|dark|much|many)|baje|bishri|kharap|conventional|shadharon)\b|ভালো লাগ|পছন্দ|বাজে|খারাপ/iu;
+const ASPECT = /\b(?:colou?rs?|blue|red|green|purple|yellow|orange|pink|white|black|dark|light|gradients?|fonts?|text(?! ?files?)|icons?|logo|layout|animations?|buttons?|cards?|sidebar|spacing|shadows?|borders?|background(?! (?:job|task|process|worker))|design(?! er kaj)|emoji|rong|lekha)\b|রঙ|রং|ফন্ট|আইকন|ডিজাইন|লেখা/iu;
+const JUDGED = /\b(?:(?:valo|bhalo|vallo) (?:lage|legeche|lagche|lageni|na)|pochondo|posondo|(?:do not|don['’]?t|didn['’]?t) like|i (?:like|love|hate|prefer)|looks? (?:bad|ugly|cheap|boring|generic|great|good)|too (?:big|small|bright|dark|much|many)|baje|bishri|kharap|conventional|shadharon)\b|ভালো লাগ|পছন্দ|বাজে|খারাপ/iu;
 
 /**
  * The sentence in which the user judges a part of the look ("blue color valo lage nai"), or null. A bare "I don't like it"
