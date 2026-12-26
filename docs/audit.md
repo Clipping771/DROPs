@@ -48,6 +48,21 @@ How to read the marks:
 | 30 | A file the model was shown must be read again before it can be written | Proved, 4 of 6 benchmark runs of n-ref, two old and two new | DROPs puts two files named in the request into the prompt but did not note them as read, so `write_file` refused and the model wrote the file twice. A file cut at 50 lines did not say so. | Medium |
 | 31 | A missing import is reported as "syntax OK" | Proved, benchmark run `new.n-ref.3` | The edited file called `summarize` without importing it. The model wrote tests for five minutes and ran out of time before the first one ran. | Medium |
 | 26 | Small models get no project rules or decisions | Proved | Contracts and decisions were left out for every model of 8B or less, whatever its context | Medium |
+| 32 | A page has no idea of its own | Proved with a scripted model and the real browser | Nothing asked the model what the look is about before it wrote it. `design-idea.js` asks once, keeps the answer, and compares it with the finished page. |
+| 33 | A bug told in Banglish is not heard ("page khule na", "app atke jay") | Proved, 7 of 9 first sentences missed | The list held five fixed phrases. An earlier "tests pass" was believed against the user. `turn-guards.js`. |
+| 34 | A failing test run looks unclear in other languages | Proved, 10 programs | Only the summaries of node, jest, vitest, mocha and pytest were read. `check-verdict.js`. |
+| 35 | `cai_` keys, Telegram keys and `curl -u name:password` are shown | Proved with made-up keys | No pattern for them. `shell.js`. |
+| 36 | Deleting many files through `find`, `xargs` or a pipe, and database resets, are not flagged | Proved, text only | The patterns looked for a recursive flag on the deleting command. `shell.js`. |
+| 37 | A tool call in another format is ignored | Proved, 8 formats | Only `<tool_call>` with JSON was read. `ollama.js`. |
+| 38 | A call cut in the middle writes half a file | Proved with a cut call | The repair closed the open text and ran the call. It is refused now. `tool-input.js`. |
+| 39 | `file_path`, `old_str`, "done" and null make a call fail | Proved, 11 of 13 inputs | Names of other programs were refused instead of understood. `tool-input.js`. |
+| 40 | 13 of 18 kinds of projects have no test command; the placeholder of `npm init` counts as one | Proved with 18 small projects | Only the root and four kinds were looked at. `project-kinds.js`. |
+| 41 | **An edit destroys letters in a file from before UTF-8** | Proved: `é` became three wrong bytes | The file was read as UTF-8 whatever it held. `media.js`, `tools.js`. |
+| 42 | Unix lines fail in Windows PowerShell (`export`, `A=1 cmd`, `\|\|`, `curl -s`, `ls -la`) | Proved, 8 of 25 lines | They were passed on as written. `powershell-line.js`. |
+| 43 | A letter that arrives in two pieces is broken in the output of a command | Proved by a test | Each piece was decoded alone. `shell.js`. |
+| 44 | Without git, undo does not bring back what a command deleted | Proved | Only edits by DROPs itself were kept. `undo-copies.js`. |
+| 45 | Dead links, missing pictures and buttons without a function are not named; `data-id` counts as a double id | Proved | The page check looked at scripts, styles and ids only. `web-audit.js`. |
+| 46 | A window that has not drawn yet fails the screenshot | Proved, seen three times in full runs | One try only. `browser.js`. |
 
 ## Part 3: subsystem by subsystem
 

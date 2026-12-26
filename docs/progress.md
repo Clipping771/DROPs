@@ -51,8 +51,13 @@ Read this first in every new session.
 - Benchmark done, 35 of 36 runs, on `b28eaef`: simple loop 6 of 11, before 10 of 12, after 10 of 12. No gain shown. The table, the fault found in the checker and the limits are in `docs/assessment.md`. Command: `node harness/bench.js queue-small.json 1`, then `node harness/regrade.js` (outside the repository).
 - Findings 30 and 31, found by the benchmark: a file shown whole in the prompt counts as read; a call without its import is named after the edit (`missing-import.js`, 0 false alarms in 363 files). Tests in `tests/seen-and-imported.test.js`; three of four fail without the fixes. Full run with them: core 1024 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. In the full run before, two tests failed once each (copy an answer, picture of the window); both passed alone and in two later runs, so they are unsteady under load.
 
+- Night of 27 December, branch `feat/design-idea` (after pull request 171): findings 32 to 46, each with a test. See `audit.md`.
+  - Also: Claude Opus 5.6 and Sonnet 5.6 are known; a packed chat no longer breaks their thinking. Checked with a stand-in client only.
+  - Evidence: `design-idea`, `claude-models`, `bangla-messages`, `other-languages`, `tool-slips`, `project-kinds`, `odd-files`, `unix-lines`, `undo-copies`, `dead-ends` and `weak-model-job` tests. The last one is a whole job with every slip at once: the version before stops after the first step, this one finishes and is verified. Full run on `d8534ce`: 1178 passed, 0 failed, 6 skipped. Faults 58 of 58.
+  - Limit: none of it is measured with a real small model yet.
+
 ## In progress
 - Nothing.
 
 ## Next
-- The owner decides about a pull request. Hard tasks need a faster server.
+- The owner decides about a pull request for `feat/design-idea`. Hard tasks need a faster server.
