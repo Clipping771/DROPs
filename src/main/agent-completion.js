@@ -492,7 +492,8 @@ function planFollowUpFindings(session, t, findings) {
 function askedFindings(session, t, findings) {
   const { run } = t, goal = session.data.lastUserGoal;
   run.unseenAsks = [];
-  if (!run.edited || !goal?.asks?.length) return;
+  const wanted = [...(goal?.asks || []), ...(goal?.parts || [])];
+  if (!run.edited || !wanted.length) return;
   const root = session.data.projectDir;
   const files = new Set((session.data.turns || []).filter((turn, i, all) => i === all.length - 1 || turn.at >= goal.at).flatMap((turn) => Object.keys(turn.files || {})));
   let work = '';
@@ -500,12 +501,12 @@ function askedFindings(session, t, findings) {
     if (work.length > 4_000_000) return; // too much to judge
     try { work += `\n${path.relative(root, abs)}\n${fs.readFileSync(abs, 'utf8')}`; } catch { work += `\n${path.relative(root, abs)}`; }
   }
-  const unseen = require('./plan-quality').unseenAsks(goal.asks, work);
+  const unseen = require('./plan-quality').unseenAsks(wanted, work);
   if (!unseen.length) return;
   if (run.askNudged) { run.unseenAsks = unseen; return; }
   run.askNudged = true;
-  findings.push(`[DROPs request check] The user listed ${goal.asks.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 6).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
-  session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${goal.asks.length} listed things left no trace in the changed files; sending the agent back.` });
+  findings.push(`[DROPs request check] The user asked for ${wanted.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 6).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
+  session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${wanted.length} things asked for left no trace in the changed files; sending the agent back.` });
 }
 
 /** The answer stands (nothing sent the model back): plan steps it never did are named in the reply itself. */

@@ -57,8 +57,10 @@ function noteUserRequest(session, t) {
   // "Thik ache" or "yes please" answers a question: it is no request of its own.
   if (!continuation && !continuationKind(text) && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
-    const asks = require('./plan-quality').requestAsks(text);
-    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}) };
+    const { requestAsks, requestLimits, inlineParts } = require('./plan-quality');
+    const asks = requestAsks(text), limits = requestLimits(text), parts = inlineParts(text);
+    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}) };
   }
   if (userBugReport && Array.isArray(session.data.unresolvedIssues) && session.data.unresolvedIssues.length) {
     session.data.unresolvedIssues = [];

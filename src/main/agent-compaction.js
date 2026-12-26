@@ -73,7 +73,7 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
   // The task being worked on and the session state are copied exactly, not left to the summarizer.
   const taskText = pinnedTaskText(msgs, lastTurn, cut, inTurn);
   if (inTurn && lastTurn && taskText) lastTurn.taskText = taskText;
-  const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${taskText.slice(0, 8000)}` : ''}${stateNote}`;
+  const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${require('./user-goal').pinRequest(taskText)}` : ''}${stateNote}`;
   data.archive.push(...head.filter((m) => !m._summary && !m._summaryAck));
   if (data.archive.length > 400) data.archive = data.archive.slice(-400);
   const summaryMsg = { role: 'user', content: [{ type: 'text', text: `${SUMMARY_PREFIX}\n\n${summary}${pinned}` }], _summary: true };

@@ -31,15 +31,48 @@ function stepParts(content) {
   return plain.split(/\s*(?:[,;，]|\s(?:and|এবং)\s)\s*/i).map((part) => part.trim()).filter(Boolean).length;
 }
 
+// "- x", "2. x", "3) x", "a) x", "(b) x", "১. x"
+const LIST_ITEM = /^\s*(?:[-*•]|\(?(?:(?:\d|[০-৯]){1,2}|[a-z])[.)।])\s+(.+)$/iu;
+// What the work must not do or use, in English, Banglish and Bangla.
+const FORBIDS = /\b(?:do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot use|never|without|avoid|no (?:new |extra |other |external )?(?:librar\w+|framework\w*|dependenc\w+|package\w*|login|ads?|cdn|build step))\b|\b(?:kor|use kor|rakh|di|dekha|bodla|add kor|chho|cho)(?:ba|be|o|bo|io|iyo|bi|en|a jabe)? na\b|\b(?:lagbe|thakbe|jabe|hobe) na\b|\b(?:chhara|chara)\b|(?:কর|রাখ|দি|দেখা|বদলা)[\p{L}\p{M}]* না(?![\p{L}\p{M}])|(?:লাগবে|থাকবে|যাবে|হবে) না(?![\p{L}\p{M}])|ছাড়া/iu;
+const withoutCode = (text) => String(text || '').normalize('NFC').replace(/```[\s\S]*?(?:```|$)/g, '\n');
+const listItem = (line) => line.match(LIST_ITEM)?.[1]?.replace(/[*_`]/g, '').trim() || '';
+
 /** The separate things a request lists ("- dark mode", "2. export to PDF"). A request without a list has none. */
 function requestAsks(text) {
   const asks = [];
-  for (const line of String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n')) {
-    const item = line.match(/^\s*(?:[-*•]|(?:\d|[০-৯]){1,2}[.)।])\s+(.+)$/u)?.[1]?.replace(/[*_`]/g, '').trim();
-    // A prohibition ("Do not add a login") is a limit on every step, not a step.
-    if (item && item.length > 3 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
+  for (const line of withoutCode(text).split('\n')) {
+    const item = listItem(line);
+    // A prohibition ("Do not add a login") is a limit on every step, not a step: requestLimits keeps it.
+    if (item.length > 2 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
   }
   return asks.length > 1 ? [...new Set(asks)].slice(0, MAX_ASKS) : [];
+}
+
+/** What the user ruled out ("Do not use any library", "login lagbe na"), sentence by sentence, in their own words. */
+function requestLimits(text) {
+  const sentences = withoutCode(text).split('\n').flatMap((line) => (listItem(line) || line).split(/(?<=[.!?।])\s+/));
+  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x)).map((x) => x.slice(0, 200)))].slice(0, 15);
+}
+
+const HAS_PARTS = /\b(?:app|application|site|website|webpage|page|dashboard|game|tool|system|program|shop|store|blog|editor|extension|bot)\b[^,:]{0,40}?(?:\b(?:with|including|includes|featuring|that has|which has)\b|:)\s*(.+)$/i;
+const PART_ENDS = /\s*(?:\b(?:thakbe|lagbe|thakte hobe|dite hobe|kora jabe|korte parbe|kora jay|chai|dio|add koro)\b|থাকবে|লাগবে|করা যাবে|থাকতে হবে|চাই)\s*$/iu;
+/**
+ * The parts a sentence names in passing: "a notes app with login, dark mode and export to PDF", "login thakbe, dark mode
+ * thakbe ar PDF export kora jabe". Three or more short ones only: fewer, or longer ones, are mostly ordinary prose.
+ */
+function inlineParts(text) {
+  const parts = [];
+  for (const sentence of withoutCode(text).split('\n').filter((line) => !listItem(line)).flatMap((line) => line.split(/(?<=[.!?।])\s+/))) {
+    if (FORBIDS.test(sentence)) continue;
+    const said = sentence.replace(/[.!?।\s]+$/u, '');
+    const split = (x) => x.split(/\s*(?:[,;]|\s(?:and|plus|ar|ebong|&)\s|\s(?:এবং|আর|ও)\s)\s*/iu).map((p) => p.replace(/^(?:and|plus|ar|ebong|a|an|the|এবং|আর)\s+/iu, '').trim()).filter(Boolean);
+    const named = split(HAS_PARTS.exec(said)?.[1] || '');
+    const wished = split(said).filter((p) => PART_ENDS.test(p)).map((p) => p.replace(PART_ENDS, ''));
+    const found = named.length >= 3 ? named.map((p) => p.replace(PART_ENDS, '')) : wished;
+    if (found.length >= 3 && found.every((p) => p.length > 1 && p.length <= 60 && p.split(/\s+/).length <= 7)) parts.push(...found);
+  }
+  return [...new Set(parts)].slice(0, MAX_ASKS);
 }
 
 const COMMON = new Set(('the and for with that this from into your you are was not but all any can should must have has use using make made add added create '
@@ -138,4 +171,4 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
   return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
 }
 
-module.exports = { unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };
+module.exports = { requestLimits, inlineParts, listItem, unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };

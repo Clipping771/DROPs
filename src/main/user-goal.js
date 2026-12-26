@@ -45,6 +45,23 @@ function fullRequest(text) {
   return said.length > 6000 ? `${said.slice(0, 4500)}\n[…]\n${said.slice(-1500)}` : said;
 }
 
+/**
+ * The running task when older messages are packed away. A very long one keeps both ends, and from the part between
+ * them every listed point and everything the user ruled out; a note says that something was left out.
+ */
+function pinRequest(text, max = 8000) {
+  const said = String(text || '');
+  if (said.length <= max) return said;
+  const head = said.slice(0, Math.floor(max * 0.45)), tail = said.slice(-Math.floor(max * 0.25)), middle = said.slice(head.length, said.length - tail.length);
+  const { requestLimits, listItem } = require('./plan-quality');
+  let points = '';
+  for (const point of new Set([...requestLimits(middle), ...middle.split('\n').map(listItem).filter(Boolean)])) {
+    if (points.length + point.length > max * 0.28) { points += '\n- … (more points in the full request)'; break; }
+    points += `\n- ${point.slice(0, 300)}`;
+  }
+  return `${head}\n\n[DROPs: ${middle.length} characters of this long request are left out here.${points ? ` Points from that part:${points}` : ''}]\n\n${tail}`;
+}
+
 /** What a helper reads beside its own brief: the brief is a summary, and an exact output, name or limit is easily lost in it. */
 function requestForHelper(data) {
   const request = data?.lastUserGoal?.full || data?.lastUserGoal?.text || '';
@@ -53,4 +70,4 @@ function requestForHelper(data) {
   return `# The user's request, word for word\nYour task is one part of it. Every name, format, message and limit written here is exact.\n${[request, later].filter(Boolean).join('\n\n')}`;
 }
 
-module.exports = { noteLater, laterMessages, laterSection, goalText, fullRequest, requestForHelper };
+module.exports = { noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };

@@ -221,3 +221,31 @@ test('"chaliye jao" after a pause keeps the user\'s real request', async () => {
     }
   });
 });
+
+test('things named in passing and things ruled out are kept, in three languages', () => {
+  const { inlineParts, requestLimits } = require('../src/main/plan-quality');
+  assert.deepEqual(inlineParts('Build a notes app with login, dark mode and export to PDF. It must work offline.'), ['login', 'dark mode', 'export to PDF']);
+  assert.deepEqual(inlineParts('Ekta notes app banao, login thakbe, dark mode thakbe, ar PDF export kora jabe.'), ['login', 'dark mode', 'PDF export']);
+  assert.deepEqual(inlineParts('একটা অ্যাপ বানাও, লগইন থাকবে, ডার্ক মোড থাকবে, সার্চ থাকবে।').length, 3);
+  for (const prose of ['Fix the login, then add a test.', 'The page is slow, ugly and old. Why?', 'Rename a, b and c in utils.js.', 'Write a function that takes name, age and city.', 'Open the page with Chrome and check it.', ''])
+    assert.deepEqual(inlineParts(prose), [], prose);
+  assert.deepEqual(requestAsks('Features:\na) login\nb) export\n(c) PDF'), ['login', 'export', 'PDF']);
+  assert.deepEqual(requestLimits('Make a page:\n- show the list\n- Do not use any library\n- Never store passwords in plain text\nIt must be fast. No external CDN please.'),
+    ['Do not use any library', 'Never store passwords in plain text', 'No external CDN please.']);
+  for (const limit of ['kono library use korba na.', 'login lagbe na', 'design ta bodlaba na', 'React chhara banao', 'লগইন লাগবে না', 'কোনো লাইব্রেরি ব্যবহার করবে না']) assert.equal(requestLimits(limit).length, 1, limit);
+  for (const none of ['Add a login page.', 'login ta kaj kore, thik ache', 'Why does it not work?', 'Show the number of notes']) assert.deepEqual(requestLimits(none), [], none);
+});
+
+test('what was ruled out far down in a long request stays in sight, and a packed long request says what is left out', () => {
+  const { executionLedgerSections } = require('../src/main/agent-evidence'), { pinRequest } = require('../src/main/user-goal');
+  const goal = (text) => executionLedgerSections({ lastUserGoal: { text: text.slice(0, 500), limits: ['Do not use any library'] } });
+  assert.match(goal('x'.repeat(600))['limits of the user'], /- Do not use any library/);
+  assert.equal(goal('Make a page. Do not use any library')['limits of the user'], undefined, 'it is in the goal line already');
+  const filler = 'Some words about the background.\n'.repeat(300);
+  const long = `Build a shop.\n${filler}- pay by card\nNever store the card number.\n${filler}\n- LAST: send a receipt`;
+  const kept = pinRequest(long);
+  assert.ok(kept.length <= 8300 && kept.startsWith('Build a shop.') && kept.endsWith('- LAST: send a receipt'));
+  for (const part of ['- pay by card', '- Never store the card number.']) assert.ok(kept.includes(part), part);
+  assert.match(kept, /\d+ characters of this long request are left out here/);
+  assert.equal(pinRequest('short'), 'short');
+});

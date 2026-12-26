@@ -513,6 +513,9 @@ function executionLedgerSections(data = {}) {
   if (goal) {
     add('latest user goal', `Latest user request (takes priority over older plan items): ${goal}`);
   }
+  // The goal line holds the first 500 characters: what the user ruled out further down stays in sight here.
+  const goalLine = String(data.lastUserGoal?.text || ''), limits = (data.lastUserGoal?.limits || []).filter((x) => !goalLine.includes(x));
+  if (limits.length) add('limits of the user', `The user also said (these hold for every step):\n${limits.map((x) => `- ${x}`).join('\n')}`);
   if (data.todos?.length && data.todos.some((t) => t.status !== 'completed')) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
