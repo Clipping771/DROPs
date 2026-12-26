@@ -5,22 +5,22 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+// `after`: the kinds of work the step follows. "Add input validation" is no next step of a new colour.
 const BUILTIN_PATTERNS = [
-  { id: 'model_to_route', trigger: /\b(model|schema|entity)\b/i, task: 'Create CRUD API routes for the new model', baseWeight: 0.82, category: 'boilerplate_route' },
-  { id: 'route_to_test', trigger: /\b(route|endpoint|controller|api)\b/i, task: 'Add unit & integration tests for the API route', baseWeight: 0.85, category: 'unit_test' },
-  { id: 'fix_to_regression', trigger: /\b(fix|bug|error|crash|null)\b/i, task: 'Write a regression test covering this bug fix', baseWeight: 0.86, category: 'unit_test' },
-  { id: 'component_to_style', trigger: /\b(component|page|modal|card|panel)\b/i, task: 'Add responsive styles and theme tokens for the UI component', baseWeight: 0.74, category: 'boilerplate_route' },
-  { id: 'func_to_unit_test', trigger: /\b(function|module|helper|service|util)\b/i, task: 'Add unit tests for the new module functions', baseWeight: 0.80, category: 'unit_test' },
-  { id: 'feature_to_docs', trigger: /\b(feature|cli|command|flag|ipc)\b/i, task: 'Update README / architecture docs for the new feature', baseWeight: 0.68, category: 'boilerplate_route' },
-  { id: 'form_to_validation', trigger: /\b(form|input|submit|payload)\b/i, task: 'Add input validation & error state handling', baseWeight: 0.77, category: 'null_guard' },
-  { id: 'fetch_to_retry', trigger: /\b(fetch|http|webhook|client|request)\b/i, task: 'Add timeout & retry/backoff handling for network calls', baseWeight: 0.73, category: 'timeout_retry' },
-  { id: 'env_to_default', trigger: /\b(env|config|settings)\b/i, task: 'Add safe default fallback and startup validation for config', baseWeight: 0.72, category: 'env_default' },
-  { id: 'cache_to_invalidate', trigger: /\b(cache|memo|lru)\b/i, task: 'Add cache invalidation hook on write/update', baseWeight: 0.75, category: 'cache_invalidation' },
-  { id: 'auth_to_reset', trigger: /\b(signup|register|login)\b/i, task: 'Add password reset & session expiry tests', baseWeight: 0.65, category: 'unit_test' },
-  { id: 'test_fail_to_fix', trigger: /\b(fail|failing|broken|assertion)\b/i, task: 'Diagnose and patch the failing test root cause', baseWeight: 0.84, category: 'null_guard' },
-  { id: 'migration_to_seed', trigger: /\b(table|column|index)\b/i, task: 'Update seed/fixture data to match schema changes', baseWeight: 0.66, category: 'boilerplate_route' },
-  { id: 'api_to_types', trigger: /\b(interface|dto|type|contract)\b/i, task: 'Sync TypeScript/JSDoc types across callers', baseWeight: 0.76, category: 'missing_import' },
-  { id: 'pr_to_verify', trigger: /\b(commit|pr|ship|release)\b/i, task: 'Run full lint, typecheck, and test verification suite', baseWeight: 0.88, category: 'unit_test' },
+  { id: 'model_to_route', trigger: /\b(model|schema|entity)\b/i, task: 'Create CRUD API routes for the new model', baseWeight: 0.82, category: 'boilerplate_route', after: ['feature'] },
+  { id: 'route_to_test', trigger: /\b(route|endpoint|controller|api)\b/i, task: 'Add unit & integration tests for the API route', baseWeight: 0.85, category: 'unit_test', after: ['feature'] },
+  { id: 'fix_to_regression', trigger: /\b(fix|bug|error|crash|null)\b/i, task: 'Write a regression test covering this bug fix', baseWeight: 0.86, category: 'unit_test', after: ['bugfix'] },
+  { id: 'component_to_style', trigger: /\b(component|page|modal|card|panel)\b/i, task: 'Add responsive styles and theme tokens for the UI component', baseWeight: 0.74, category: 'boilerplate_route', after: ['feature'] },
+  { id: 'func_to_unit_test', trigger: /\b(function|module|helper|service|util)\b/i, task: 'Add unit tests for the new module functions', baseWeight: 0.80, category: 'unit_test', after: ['feature', 'bugfix', 'refactor'] },
+  { id: 'feature_to_docs', trigger: /\b(feature|cli|command|flag|ipc)\b/i, task: 'Update README / architecture docs for the new feature', baseWeight: 0.68, category: 'boilerplate_route', after: ['feature'] },
+  { id: 'form_to_validation', trigger: /\b(form|input|submit|payload)\b/i, task: 'Add input validation & error state handling', baseWeight: 0.77, category: 'null_guard', after: ['feature'] },
+  { id: 'fetch_to_retry', trigger: /\b(fetch|http|webhook|client|request)\b/i, task: 'Add timeout & retry/backoff handling for network calls', baseWeight: 0.73, category: 'timeout_retry', after: ['feature'] },
+  { id: 'env_to_default', trigger: /\b(env|config|settings)\b/i, task: 'Add safe default fallback and startup validation for config', baseWeight: 0.72, category: 'env_default', after: ['feature'] },
+  { id: 'cache_to_invalidate', trigger: /\b(cache|memo|lru)\b/i, task: 'Add cache invalidation hook on write/update', baseWeight: 0.75, category: 'cache_invalidation', after: ['feature'] },
+  { id: 'auth_to_reset', trigger: /\b(signup|register|login)\b/i, task: 'Add a way to reset a forgotten password', baseWeight: 0.65, category: 'boilerplate_route', after: ['feature'] },
+  { id: 'migration_to_seed', trigger: /\b(table|column|index)\b/i, task: 'Update seed/fixture data to match schema changes', baseWeight: 0.66, category: 'boilerplate_route', after: ['feature'] },
+  { id: 'api_to_types', trigger: /\b(interface|dto|type|contract)\b/i, task: 'Sync TypeScript/JSDoc types across callers', baseWeight: 0.76, category: 'missing_import', after: ['feature', 'refactor'] },
+  { id: 'pr_to_verify', trigger: /\b(commit|pr|ship|release)\b/i, task: 'Run full lint, typecheck, and test verification suite', baseWeight: 0.88, category: 'unit_test', after: null },
 ];
 
 const sessionDismissed = new Map(); // sessionId -> Set<patternId>
@@ -55,10 +55,10 @@ function saveProfile(projectDir, profile) {
   if (!fs.existsSync(ignore)) try { fs.writeFileSync(ignore, 'predict-profile.json*\n.gitignore\n'); } catch { /* a read-only project */ }
 }
 
-function scoreCandidate({ patternWeight, hasCodegraphProof, matchesSession, matchesSpec, acceptRate }) {
+function scoreCandidate({ patternWeight, hasCodegraphProof, matchesSession, matchesSpec, acceptRate, fits = false }) {
   const score = (
     0.30 * Math.max(0, Math.min(1, patternWeight)) +
-    0.25 * (hasCodegraphProof ? 1 : 0.2) +
+    0.25 * (hasCodegraphProof ? 1 : fits ? 0.6 : 0.2) +
     0.20 * (matchesSession ? 1 : 0.3) +
     0.15 * (matchesSpec ? 1 : 0.25) +
     0.10 * Math.max(0, Math.min(1, acceptRate))
@@ -95,29 +95,29 @@ function suggestNext(opts = {}) {
   const profile = loadProfile(projectDir);
   const dismissed = sessionDismissed.get(sessionId) || new Set();
 
-  // Gather Dream Mode & codegraph signals safely
-  let dreamText = '';
-  try { dreamText = require('./dream').latestBrief(projectDir)?.text || ''; } catch { /* optional */ }
   let graph = null;
   try { graph = require('./codegraph').buildGraph(projectDir, { cache: true }); } catch { /* optional */ }
 
   const existingEdited = (editedFiles || []).filter((f) => fs.existsSync(path.join(projectDir, f)));
-  const primaryFile = existingEdited[0] ? path.basename(existingEdited[0]) : '';
-  const allEditedAreTests = existingEdited.length > 0 && existingEdited.every((f) => /\.(test|spec)\./i.test(f));
+  const primaryFile = existingEdited[0] ? path.basename(existingEdited.find((f) => /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|php|rb|swift|dart)$/i.test(f)) || existingEdited[0]) : '';
+  // A test written in this work needs no second one.
+  const wroteTests = existingEdited.some((f) => /(?:\.|_|-)(?:test|spec)\.|(?:^|[\\/])(?:tests?|__tests__)[\\/]|(?:^|[\\/])test_/i.test(f));
+  const codeFile = existingEdited.find((f) => /\.(?:[cm]?[jt]s|py|go|rs|java|kt|cs|php|rb|swift|dart)$/i.test(f));
+  const kind = require('./providers').inferTaskCategory(lastUserText);
   const hasUiFile = existingEdited.some((f) => /\.(tsx|jsx|vue|svelte|html|css)$/i.test(f));
-  const contextText = [lastUserText, ...existingEdited, dreamText].join('\n');
   const planRemaining = Array.isArray(plan?.steps) ? plan.steps.join(' ') : '';
   const candidates = [];
 
   for (const pat of BUILTIN_PATTERNS) {
     if (dismissed.has(pat.id)) continue;
-    if (pat.category === 'unit_test' && allEditedAreTests) continue;
+    if (pat.after && !pat.after.includes(kind)) continue;
+    if (pat.category === 'unit_test' && wroteTests) continue;
     if (pat.id === 'component_to_style' && existingEdited.length > 0 && !hasUiFile) continue;
 
-    const matchesSession = pat.trigger.test(contextText);
+    // Only what the user asked for, or the plan names, starts an idea. That a file is used elsewhere says nothing about it.
+    const matchesSession = pat.trigger.test(lastUserText || '');
     const matchesSpec = planRemaining ? pat.trigger.test(planRemaining) : false;
 
-    // Codegraph proof: e.g. edited file has no corresponding test file or has dependents
     let hasCodegraphProof = false;
     let dependentCount = 0;
     if (graph && existingEdited.length) {
@@ -126,15 +126,15 @@ function suggestNext(opts = {}) {
         const hasTest = Array.from(graph.files || []).some((gf) => gf.includes(base) && /\.(test|spec)\./i.test(gf));
         const depSize = graph.importedBy?.get?.(f)?.size || 0;
         if (depSize > dependentCount) dependentCount = depSize;
-        return pat.category === 'unit_test' ? !hasTest : depSize > 0;
+        return pat.category === 'unit_test' ? f === codeFile && !hasTest : depSize > 0;
       });
     }
-
-    if (!matchesSession && !matchesSpec && !hasCodegraphProof) continue;
-    // "this bug fix" needs a fix: a file without a test is no sign of one.
-    if (pat.id === 'fix_to_regression' && !matchesSpec && !pat.trigger.test(lastUserText || '')) continue;
-    // Avoid noisy generic code suggestions on pure Q&A turns with no edited files or pending plan.
-    if (!existingEdited.length && !matchesSpec && !hasCodegraphProof && pat.id !== 'pr_to_verify') continue;
+    // Code without a test is a fact of its own, whatever the words of the request were.
+    const untested = (pat.id === 'func_to_unit_test' || pat.id === 'fix_to_regression') && hasCodegraphProof;
+    if (!matchesSession && !matchesSpec && !untested) continue;
+    if (['func_to_unit_test', 'fix_to_regression', 'route_to_test'].includes(pat.id) && !hasCodegraphProof) continue;
+    if (pat.id === 'api_to_types' && !dependentCount) continue;
+    if (!existingEdited.length && pat.id !== 'pr_to_verify') continue;
 
     const pState = profile.patterns[pat.id] || { weight: pat.baseWeight, accepted: 0, dismissed: 0, shown: 0 };
     const acceptRate = pState.shown > 0 ? pState.accepted / pState.shown : 0.6;
@@ -144,6 +144,7 @@ function suggestNext(opts = {}) {
       matchesSession,
       matchesSpec,
       acceptRate,
+      fits: !!pat.after && matchesSession,
     });
 
     if (confidence < (thresholds.show ?? 0.60)) continue;

@@ -60,7 +60,7 @@ window.SettingsUI = (() => {
         ${say(`Planning, editing and checking use ${flip('setFusionRouting', 'Fusion routing', 'the best provider for each', 'one provider')}.`, 'Fusion blends several providers.')}
         ${say(`Research helpers run on ${flip('setCheapSub', 'Cheap sub-agents', 'the cheapest model', 'the same model as the chat')}.`, 'From the same provider.')}
         <h3>Limits for one task</h3>
-        ${say(`A task may cost ${field('setMaxCost', 'Maximum cost (USD)', 'type="number" min="0" step="0.5"')} dollars and use ${field('setMaxTok', 'Maximum tokens', 'type="number" min="0" step="50000"')} tokens.`, '0 means no limit. DROPs stops cleanly, and you can type “continue”.', { find: 'budget limit' })}
+        ${say(`A task may cost ${field('setMaxCost', 'Maximum cost (USD)', 'type="number" min="0" step="0.5" placeholder="any amount of"')} dollars and use ${field('setMaxTok', 'Maximum tokens', 'type="number" min="0" step="50000" placeholder="any number of"')} tokens.`, 'Empty means no limit. At a limit DROPs stops cleanly, and you can type “continue”.', { find: 'budget limit' })}
         <h3>Models on this computer</h3>
         ${say(`Ollama is ${flip('setOllama', 'Use Ollama', 'used', 'not used')}, found at ${field('setOllamaUrl', 'Ollama URL')}.`, 'Private and free. Needs a model with tool support, such as qwen3 or llama3.1.', { acts: act('testOllama', 'Test'), below: status('ollamaStatus'), find: 'local offline' })}
         ${say(`It reads ${field('setOllamaCtx', 'Ollama context window (tokens)', 'type="number" min="4096" step="4096" placeholder="automatic"')} tokens at once.`, 'Automatic fits this computer’s memory. Bigger needs more memory.', { find: 'ollama context window' })}
@@ -284,7 +284,7 @@ window.SettingsUI = (() => {
     }
     val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en');
-    $('#setUiLang', m).onchange = () => { window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
+    $('#setUiLang', m).onchange = () => { window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || ''); val('#setMaxTok', s.maxTokensPerTask || '');
     const timeoutField = $('#setProviderTimeouts', m);
     timeoutField.placeholder = '{"models":{"custom:my-model":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
@@ -783,7 +783,7 @@ window.SettingsUI = (() => {
       }
       // Settings stay open: from here on, this is what is saved.
       Object.assign(s, S.settings);
-      for (const [id, v] of Object.entries({ setCompact: patch.compactAt, setSteps: patch.maxSteps, setMaxCost: patch.maxCostPerTask, setMaxTok: patch.maxTokensPerTask, setOllamaUrl: patch.ollamaUrl, setOllamaCtx: patch.ollamaCtx || '', setLmUrl: patch.lmstudioUrl, setSandboxImg: patch.sandboxImage })) val(`#${id}`, v);
+      for (const [id, v] of Object.entries({ setCompact: patch.compactAt, setSteps: patch.maxSteps, setMaxCost: patch.maxCostPerTask || '', setMaxTok: patch.maxTokensPerTask || '', setOllamaUrl: patch.ollamaUrl, setOllamaCtx: patch.ollamaCtx || '', setLmUrl: patch.lmstudioUrl, setSandboxImg: patch.sandboxImage })) val(`#${id}`, v);
       for (const input of [...Object.values(provInputs), ...Object.values(sdkInputs)]) if (input) input.value = '';
       first = read(); modelChosen = false; markDirty();
       await setTheme(patch.theme);

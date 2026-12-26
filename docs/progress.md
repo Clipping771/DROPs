@@ -56,8 +56,10 @@ Read this first in every new session.
   - Evidence: `design-idea`, `claude-models`, `bangla-messages`, `other-languages`, `tool-slips`, `project-kinds`, `odd-files`, `unix-lines`, `undo-copies`, `dead-ends`, `server-watch` and `weak-model-job` tests. `weak-model-job` is a whole job with every slip at once: the version before stops after the first step, this one finishes and is verified. Full run on `09dfb97`: 1181 passed, 1 failed (a typing slip in a new test, corrected after it; no source changed since), 6 skipped. Faults 58 of 58.
   - Limit: none of it is measured with a real small model yet.
 
+- 27 December, branch `fix/audit-first-five` (after pull request 172): findings 48 to 52, see `audit.md`. Evidence: `tests/audit-first-five.test.js`, and a window crashed on purpose came back within 5 seconds.
+
 ## In progress
 - Nothing.
 
 ## Next
-- The owner decides about a pull request for `feat/design-idea`. Hard tasks need a faster server.
+- The owner decides about a pull request for `fix/audit-first-five`. Hard tasks need a faster server.

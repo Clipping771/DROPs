@@ -30,12 +30,14 @@ function needsPlan(text) {
   if (category === 'question') return false;
   const listed = (t.match(/^\s*(?:\d+[.)]|[-*•])\s+/gm) || []).length >= 2;
   if (listed || t.length > 280) return true;
+  // A plain "make the …" changes one thing.
+  const builds = category === 'feature' && !(/\bmake\b/i.test(t) && !/\b(?:add|implement|build|create|write|develop|design|generate|banao|bana|toiri)\b/i.test(t));
   const big = BIG.test(t) || BIG_BN.some((w) => t.includes(w));
   const improve = IMPROVE.test(t) || IMPROVE_BN.some((w) => t.includes(w));
-  if (big && (category === 'feature' || improve || MISSING.test(t))) return true;
+  if (big && (builds || improve || MISSING.test(t))) return true;
   if (MAKE.test(t) && (MANY_PARTS.test(t) || BIG_BN.some((w) => t.includes(w)))) return true;
   const parts = (t.match(/\b(and|also|then|plus|ar|abar|tarpor)\b|,/gi) || []).length;
-  return category === 'feature' && parts >= 3;
+  return builds && parts >= 3;
 }
 
 const PLAN_GATED = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'delete_file', 'move_file', 'rename_symbol', 'notebook_edit']);

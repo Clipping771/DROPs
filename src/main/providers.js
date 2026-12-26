@@ -162,17 +162,38 @@ function resolveConcreteModel(model, settings = {}) {
   return resolveAuto(settings, 1);
 }
 
-/** Classifies a user prompt into a coarse task category for historical model routing. */
+// "error page", "bug report form", "crash screen": a word of trouble that only names a thing to build.
+const TROUBLE_NAMES = /\b(?:errors?|bugs?|crash(?:es)?|fail(?:ed|ure|ures)?)[ -]+(?:pages?|screens?|messages?|handl(?:ing|ers?)|reports?|reporting|forms?|boundar(?:y|ies)|states?|logs?|logging|track(?:er|ing)|codes?|dialogs?|toasts?|banners?|alerts?|payments?|logins?|attempts?|requests?|uploads?|jobs?|orders?)\b/gi;
+// "Do not fix it, explain it": what the user does not want. "They do not load" tells of trouble and stays.
+const NOT_WANTED = /(^|[,.;:!\n]\s*|\b(?:please|but|and|just)\s+)(?:do not|don['’]?t|never)\s+\w+(?:\s+(?:it|this|that|them|anything|(?:the|my|any)\s+\w+))?|\b(?:fix|change|edit)\s+nothing\b/gi;
+const POLITE = /^(?:(?:please|pls|hi|hey|hello|ok|okay|now|then|vai|bhai|bro|just|also|can you|could you|would you|will you|i want you to|i need you to|i want to|i need to|let['’]?s|we need to|you should)[\s,]+)*/i;
+const MAKES = /^(?:add|implement|build|create|make|write|develop|design|generate|introduce|set ?up)\b/i;
+const WRITES_TESTS = /^(?:add|write|create|make|generate|build|implement)\s+(?:[\w./-]+\s+){0,4}?(?:tests?|specs?|test (?:suites?|cases?)|(?:test )?coverage)(?=\s*(?:$|[.,;:!?])|\s+(?:for|to|that|which|in|of|covering|and|on|around|with|against)\b)/i;
+// "Login is not working", "does nothing when I click", "shows the wrong total", "off by one"
+const SYMPTOM = /(?:n['’]t|(?<!\b(?:should|must|may) )\b(?:not|dont|doesnt|wont|cant|never|no longer|stopped|stops))\s+(?:\w+ly\s+)?(?:work|load|open|show|sav|updat|respond|start|run|appear|render|display|clos|submit|send|connect|compil|build|match|chang|mov|play|click)(?:e|es|ed|ing|ning|s)?\b|\bdoes nothing\b|\bnothing happens\b|\boff by (?:one|\d+)\b|\b(?:is|are|was|were|shows?|gives?|returns?|displays?|prints?|calculates?|gets?|looks?)\s+(?:\w+\s+){0,2}?(?:wrong|incorrect|undefined|NaN)\b/i;
+
+// "make the login work again", "make the tests pass"
+const REPAIR = /^make\b[^.!?\n]*\b(?:work|pass)\b/i;
+/** Classifies a user prompt into a coarse task category: what it asks for, not which words it contains. */
 function inferTaskCategory(prompt = '') {
-  const p = String(prompt || '');
+  const p = String(prompt || '').replace(NOT_WANTED, '$1 ').replace(/\b(?:not|isn['’]t) an? (?:bug|error)\b/gi, 'fine').replace(TROUBLE_NAMES, 'item')
+    .replace(/\bno (?:errors?|bugs?|crash(?:es)?)\b(?=[^.!?\n]*\b(?:should|must|may)\b)/gi, 'nothing').replace(/^[\s,.;:!]+/, '').trim();
+  const asks = p.replace(POLITE, '');
+  if (WRITES_TESTS.test(asks) || /^test (?:the|my|this|it|if|whether|that)\b/i.test(asks)) return 'test';
+  // "Make the login work again" is a repair; "add a page that is not shown to guests" is new work.
+  if (MAKES.test(asks) && !REPAIR.test(asks) && !/\b(?:and|then|also)\s+(?:please\s+)?fix\b|[.!?\n]\s*(?:please\s+)?fix\b/i.test(asks)) return 'feature';
+  if (/^(?:how (?:do|can|should|would) (?:i|we|you)|explain|describe)\b/i.test(asks) && !/\b(?:fix|solve|repair|debug)\b/i.test(asks)) return 'question';
   const low = p.toLowerCase();
   if (/\b(bug|fix|broken|crash|error|fail|regression|thik koro|thik kor|kaj kore na|kaj korche na|vul|bhul|somossa|nosto)\b/i.test(p)
     || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর']) || require('./turn-guards').bugInBangla(p)) return 'bugfix';
   if (/\b(refactor|clean ?up|extract|modular|rename|reorganize|gochao|gusiye)\b/i.test(p) || hasAny(low, ['রিফ্যাক্টর', 'গুছিয়ে'])) return 'refactor';
-  if (/\b(test|spec|coverage|benchmark)\b/i.test(p) || hasAny(low, ['টেস্ট'])) return 'test';
-  if (/\b(add|implement|build|create|feature|support|banao|bana|toiri|jog koro|lagao)\b/i.test(p)
+  if (SYMPTOM.test(p) || REPAIR.test(asks)) return 'bugfix';
+  if (/\b(tests?|specs?|coverage|benchmark)\b/i.test(p) || hasAny(low, ['টেস্ট'])) return 'test';
+  if (/\b(add|implement|build|create|feature|support|banao|bana|toiri|jog koro|lagao|lagbe(?! na))\b/i.test(p)
     || hasAny(low, ['বানাও', 'তৈরি', 'যোগ কর', 'ফিচার'])) return 'feature';
-  if (QUESTION_START.test(low.trim()) || QUESTION_BN.some((w) => low.trim().startsWith(w))) return 'question';
+  if (QUESTION_START.test(asks.toLowerCase()) || QUESTION_BN.some((w) => low.trim().startsWith(w))) return 'question';
+  // "ei code ta bujhao", "এই কোডটা কী করে?": the asking word stands at the end.
+  if (/\b(?:bujhao|bujhiye|bujhaiya)\b|[,.;]\s*(?:just |only )?explain\b/i.test(p) || /বুঝাও|বোঝাও|বুঝিয়ে|(?:কী|কি) করে\s*\?/.test(p.normalize('NFC')) || /(?:কী|কি) করে\s*\?/.test(p)) return 'question';
   // "eta kivabe kaj kore?": in Bangla the question word stands in the middle. "korte parba?" is a request.
   if (/\?\s*$/.test(p) && /\b(?:kivabe|kibhabe|kemne|kemon|keno|kothay|kobe|kokhon|koto|kon|ki)\b/i.test(p) && !/\b(?:kor(?:o|te|ba|be|ben|bo|un|en)|dao|diba|dite|par(?:o|ba|be|ben))\b/i.test(p)) return 'question';
   return 'general';

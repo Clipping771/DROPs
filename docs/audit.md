@@ -64,6 +64,11 @@ How to read the marks:
 | 45 | Dead links, missing pictures and buttons without a function are not named; `data-id` counts as a double id | Proved | The page check looked at scripts, styles and ids only. `web-audit.js`. |
 | 46 | A window that has not drawn yet fails the screenshot | Proved, seen three times in full runs | One try only. `browser.js`. |
 | 47 | A server started as a plain command blocks the work for two minutes, without a reason given | Read in the code, then proved by a test | Only the time limit ended it. `server-watch.js`. |
+| 48 | A request is sorted by single words: "add an error page" was a repair, "Login is not working" was not | Proved: 22 of 48 sentences wrong. Fixed in `providers.js`: the asking verb, what is not wanted and told symptoms decide | Test: `audit-first-five.test.js` |
+| 49 | The next step under a result comes from a fixed list and had nothing to do with the work | Proved: 7 of 7 requests. Fixed in `predict.js`: it must follow from the kind of work, and nothing is offered otherwise | Test: `audit-first-five.test.js` |
+| 50 | 22 commands that destroy data for good were not known, such as `docker compose down -v` | Proved. Fixed in `shell.js`. Deploy commands stay allowed | Test: `audit-first-five.test.js` |
+| 51 | A window whose process ended stayed dead on the screen | Proved in the running app. Fixed in `crash.js`: loaded again, and after three times in a minute the user is asked | Test: `audit-first-five.test.js` |
+| 52 | "A task may cost 0 dollars" stood for "no limit" | Seen. Fixed in `settings-ui.js` | Test: `audit-first-five.test.js` |
 
 ## Part 3: subsystem by subsystem
 

@@ -623,6 +623,15 @@ function createWindow({ reveal = false } = {}) {
       }, 2500));
     }
   }
+  if (!isSmokeTest) {
+    crash.reviveWindow(win, {
+      leaving: () => quitting,
+      giveUp: (again) => {
+        dialog.showMessageBox({ type: 'error', title: 'DROPs', message: 'The DROPs window keeps closing.', detail: 'Your chats are saved. A report is kept on this computer only.', buttons: ['Open again', 'Quit DROPs'], defaultId: 0, cancelId: 0, noLink: true })
+          .then(({ response }) => (response === 1 ? app.quit() : again())).catch(() => {});
+      },
+    });
+  }
   if (isSmokeTest) {
     const smokeTimer = setTimeout(() => { console.error('DROPS_SMOKE_TIMEOUT'); app.exit(1); }, 20_000);
     smokeTimer.unref?.();

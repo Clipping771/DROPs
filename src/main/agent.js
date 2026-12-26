@@ -977,7 +977,9 @@ class AgentSession {
       const edited = Object.keys(endTurn?.files || {}).filter((f) => fs.existsSync(f))
         .map((f) => path.relative(this.data.projectDir, f).replace(/\\/g, '/'));
       const isCleanup = /\b(delete|remove|wipe|clean\s*up|clear\s+all)\b/i.test(lastUser) && edited.length === 0;
-      if (!isCleanup && (edited.length > 0 || fs.existsSync(path.join(this.data.projectDir, 'package.json')))) {
+      // Work that failed or is not finished has its own next step on the result card.
+      const settled = !['failed', 'unfinished', 'stopped'].includes(endTurn?.result?.state || '');
+      if (settled && !isCleanup && (edited.length > 0 || fs.existsSync(path.join(this.data.projectDir, 'package.json')))) {
         setImmediate(() => {
           try {
             const hotspots = require('./heal').getHotspotFiles(this.data.projectDir);
