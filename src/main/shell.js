@@ -537,7 +537,7 @@ const SECRET_PATTERNS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, 'private-key'],
   [/\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g, 'jwt'],
   [/\bhf_[A-Za-z0-9]{30,}/g, 'huggingface-token'], [/\bgsk_[A-Za-z0-9]{40,}/g, 'groq-key'], [/\bnpm_[A-Za-z0-9]{36}\b/g, 'npm-token'],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/g, 'gitlab-token'], [/\b[rs]k_(live|test)_[0-9a-zA-Z]{20,}/g, 'stripe-key'], [/\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, 'sendgrid-key'],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, 'gitlab-token'], [/\bcai_[A-Za-z0-9_-]{16,}/g, 'cai-key'], [/\b\d{8,10}:AA[A-Za-z0-9_-]{33}(?![\w-])/g, 'telegram-token'], [/\b[rs]k_(live|test)_[0-9a-zA-Z]{20,}/g, 'stripe-key'], [/\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, 'sendgrid-key'],
 ];
 // Secrets that are only recognisable by their context: the value is masked and the name kept.
 const SECRET_CONTEXT = [
@@ -548,6 +548,8 @@ const SECRET_CONTEXT = [
   // Authorization: Bearer <opaque-token> & Authorization: Basic <base64>
   [/\b(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})\b/gi, 'bearer-token'],
   [/\b(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})/gi, 'basic-auth'],
+  // curl -u name:password
+  [/(\bcurl\b[^\n|;&]*?\s(?:-u|--user)[\s=]+["']?[^\s:"'$]+:)([^\s"'$]{4,})/gi, 'password'],
   // URL query secrets (?api_key=..., &token=..., &secret=...)
   [/([?&](?:api_?key|token|secret|password|access_token)=)([^&\s"']+)/gi, 'query-secret'],
   // Single-line JSON secret fields ("apiKey": "...", "secret": "...", "token": "...", "password": "...")
@@ -583,7 +585,7 @@ function redact(text) {
  * @param {(cleanChunk: string) => void} onEmit
  * @param {{ flushMs?: number, maxHold?: number }} [opts]
  */
-const PARTIAL_SECRET_TAIL_RE = /(?:sk-ant-|sk-proj-|sk-[A-Za-z0-9_-]{2,}|gh[pousr]_|github_pat_|AIza[0-9A-Za-z_-]*|AKIA[0-9A-Z]*|xox[abprs]-|glpat-|hf_|gsk_|npm_|Bearer\s+|Authorization\s*:\s*Basic\s+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@'"]+:[^\s@'"]*|(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)[A-Za-z0-9._~+/=-]*$/i;
+const PARTIAL_SECRET_TAIL_RE = /(?:sk-ant-|sk-proj-|cai_[A-Za-z0-9_-]*|sk-[A-Za-z0-9_-]{2,}|gh[pousr]_|github_pat_|AIza[0-9A-Za-z_-]*|AKIA[0-9A-Z]*|xox[abprs]-|glpat-|hf_|gsk_|npm_|Bearer\s+|Authorization\s*:\s*Basic\s+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@'"]+:[^\s@'"]*|(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)[A-Za-z0-9._~+/=-]*$/i;
 
 function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   let pending = '';
