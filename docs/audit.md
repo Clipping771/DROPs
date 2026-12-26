@@ -43,6 +43,7 @@ How to read the marks:
 | 24 | A password in a sentence, or `const pass = "…"`, is not hidden | Proved | The filter knows `name=value` forms | Medium |
 | 25 | A long answer starts again from nothing | Proved | Baseline run `full.algo-07`: the request was cut at 900 s, the notice said "resuming from where it stopped", the next request had the same 2 messages and 37,887 characters. No provider hands over the part that was written. | High |
 | 27 | An approved plan of plain sentences fails at its first step | Proved, `repro/approve.js` | Steps without a check went to the planner, which can only call them failed. Plans deeper than 6 escaped it through the depth error. | High |
+| 28 | A model that writes a file without a sign is cut off after two minutes | Proved, benchmark run `new.algo-07` | The speed of the server was measured from the first sign on. A tool call that arrives in one piece looked like thousands of tokens a second, so the longer wait for slow servers never applied. | High |
 | 26 | Small models get no project rules or decisions | Proved | Contracts and decisions were left out for every model of 8B or less, whatever its context | Medium |
 
 ## Part 3: subsystem by subsystem

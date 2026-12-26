@@ -4,7 +4,7 @@
 //   { content: [blocks], raw?, model, stop_reason, stop_details, usage }
 const { isGemini, isOllama, isOai, providerId } = require('./model-ids');
 const { compactRepeatedReads, excerptOlderLogs, projectExecutionLedger, withLiveContext } = require('./provider-context');
-const { timeoutPolicy, createStreamWatchdog, sdkTransport, isRemote, transportFailureCode, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS } = require('./provider-timeout');
+const { timeoutPolicy, writingSpeed, createStreamWatchdog, sdkTransport, isRemote, transportFailureCode, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS } = require('./provider-timeout');
 
 // The Anthropic SDK is large (~0.7 s to load). It is required on first use, so app start-up does not pay
 // for it unless a Claude model is actually called.
@@ -734,8 +734,9 @@ async function callWithRetry(opts) {
       let metrics;
       const res = await callFn({ ...opts, signal: loopAc.signal, emit, observe: (snapshot) => { metrics = snapshot; } });
       loopAc.signal.throwIfAborted();
-      if (metrics && metrics.generationTokensPerSecond === undefined && res.usage?.output_tokens && metrics.generationMs >= 100) {
-        metrics.generationTokensPerSecond = res.usage.output_tokens * 1000 / metrics.generationMs;
+      if (metrics && metrics.generationTokensPerSecond === undefined) {
+        const speed = writingSpeed(metrics, res.usage?.output_tokens);
+        if (speed) metrics.generationTokensPerSecond = speed;
       }
       recordModelHealth(opts.model, { ok: true, latencyMs: Date.now() - attemptStart, metrics });
       return res;

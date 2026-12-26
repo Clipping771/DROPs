@@ -372,3 +372,17 @@ test('a server on this computer may be silent while it writes a whole file, a sl
   const own = timeoutPolicy({ provider: 'ollama', model: 'ollama:small', settings: { providerTimeouts: { providers: { ollama: { streamStallMs: 20_000 } } } }, messages: [] });
   assert.equal(own.streamStallMs, 20_000, "the user's own limit is kept");
 });
+
+
+test('a server that is silent while it writes a file is measured by the whole wait', () => {
+  const { timeoutPolicy, writingSpeed } = require('../src/main/provider-timeout');
+  const plan = (history) => timeoutPolicy({ provider: 'custom', model: 'own:bonsai-2:27b-q2_0', baseURL: 'https://example.ngrok-free.app/v1', history, system: '', messages: [] });
+  // Measured: 473 tokens of a tool call arrived at once after 42 s. That is 11 a second, not thousands.
+  const speed = writingSpeed({ ttftMs: 42_175, generationMs: 89 }, 473);
+  assert.ok(speed > 10 && speed < 12, String(speed));
+  assert.equal(plan({ generationTokensPerSecond: speed }).streamStallMs, 600_000);
+  // A short first call is enough: the file after it may take longer than two minutes.
+  assert.equal(plan({ generationTokensPerSecond: writingSpeed({ ttftMs: 38_143, generationMs: 85 }, 26) }).streamStallMs, 600_000);
+  assert.equal(Math.round(writingSpeed({ ttftMs: 2000, generationMs: 10_000 }, 160)), 16);
+  assert.equal(writingSpeed({ ttftMs: 500, generationMs: 20 }, 3), undefined);
+});
