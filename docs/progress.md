@@ -48,8 +48,11 @@ Read this first in every new session.
 - Finding 29, found by the benchmark: after a cut that followed a long silence the model is asked for short tool calls; a busy server is no longer called offline. Not part of the version in the benchmark. Core after it: 1020 passed, 0 failed, 5 skipped.
 - Final assessment: `docs/assessment.md`.
 
+- Benchmark done, 35 of 36 runs, on `b28eaef`: simple loop 6 of 11, before 10 of 12, after 10 of 12. No gain shown. The table, the fault found in the checker and the limits are in `docs/assessment.md`. Command: `node harness/bench.js queue-small.json 1`, then `node harness/regrade.js` (outside the repository).
+- Findings 30 and 31, found by the benchmark: a file shown whole in the prompt counts as read; a call without its import is named after the edit (`missing-import.js`, 0 false alarms in 363 files). Tests in `tests/seen-and-imported.test.js`; three of four fail without the fixes. Full run with them: core 1024 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. In the full run before, two tests failed once each (copy an answer, picture of the window); both passed alone and in two later runs, so they are unsteady under load.
+
 ## In progress
-- Benchmark with Bonsai 2 27B: 117 runs, three conditions side by side. Started again from zero on 26 December, 05:33 UTC, because the restarted server behaves differently (no thinking unless asked). Old against new comes first in each round. The new version is frozen at `3f45461`.
+- Nothing.
 
 ## Next
-- Put the results into `docs/assessment.md`. Push or open a pull request only after the owner's yes.
+- The owner decides about a pull request. Hard tasks need a faster server.

@@ -49,8 +49,8 @@ const isCompactOrWeakModel = (model, ctxWin = 200_000) => {
   return size !== null && size <= 8;
 };
 
-/** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */
-function prefetchMentionedFiles(root, query) {
+/** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. `whole` gets every file that is shown completely. */
+function prefetchMentionedFiles(root, query, whole = undefined) {
   if (!root || !query) return '';
   const matches = [...new Set(String(query).match(/(?:^|[\s`"'(])([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,8})(?=$|[\s`"'),.:;!?])/g) || [])]
     .map((m) => m.replace(/^[\s`"'(]+/, ''))
@@ -63,9 +63,11 @@ function prefetchMentionedFiles(root, query) {
       if (tools.isCredentialFile(abs) || tools.isCredentialFile(real)) continue;
       const st = fs.statSync(abs);
       if (!st.isFile() || st.size === 0 || st.size > 32768) continue;
-      const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/).slice(0, 50);
-      const body = lines.map((l, idx) => `${idx + 1}\t${l}`).join('\n').slice(0, 1200);
-      blocks.push(`### ${rel}\n\`\`\`\n${body}\n\`\`\``);
+      const all = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+      const full = all.map((l, idx) => `${idx + 1}\t${l}`).join('\n');
+      const body = all.length > 50 || full.length > 1200 ? full.split('\n').slice(0, 50).join('\n').slice(0, 1200) : full;
+      blocks.push(`### ${rel}${body === full ? '' : ` (shown in part: ${all.length} lines, read the rest with read_file)`}\n\`\`\`\n${body}\n\`\`\``);
+      if (body === full) whole?.(abs, st.mtimeMs);
     } catch { /* ignore non-existent or out-of-root paths */ }
   }
   return blocks.length ? `# Prefetched Context (mentioned files)\n${blocks.join('\n\n')}` : '';
@@ -182,7 +184,9 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     activeStep = activeTodo ? `Current Focus Step: ${activeTodo.content}` : '';
     plan = [planHeader, activeStep].filter(Boolean).join('\n');
   }
-  let mentioned = !planContext ? (prefetchMentionedFiles(root, query) || '') : '';
+  const shownWhole = [];
+  let mentioned = !planContext ? (prefetchMentionedFiles(root, query, (abs, at) => shownWhole.push([abs, at])) || '') : '';
+  const mentionedWhole = mentioned;
   const greetingOnly = isPureGreeting(query);
   let map = greetingOnly ? '' : cachedRepoMap;
   if (map === undefined) {
@@ -231,6 +235,9 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
       }
     }
   }
+
+  // What stands completely in the prompt has been read: the model may write the file without asking for it again.
+  if (mentioned === mentionedWhole) for (const [abs, at] of shownWhole) if (!session.readFiles?.has(abs)) session.readFiles?.set(abs, at);
 
   const staticParts = [changeVerification, progress, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
   const fullText = [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags).join('\n\n');

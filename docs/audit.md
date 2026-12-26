@@ -45,6 +45,8 @@ How to read the marks:
 | 27 | An approved plan of plain sentences fails at its first step | Proved, `repro/approve.js` | Steps without a check went to the planner, which can only call them failed. Plans deeper than 6 escaped it through the depth error. | High |
 | 28 | A model that writes a file without a sign is cut off after two minutes | Proved, benchmark run `new.algo-07` | The speed of the server was measured from the first sign on. A tool call that arrives in one piece looked like thousands of tokens a second, so the longer wait for slow servers never applied. | High |
 | 29 | A long file is cut by the tunnel, again and again, then "offline" is reported | Proved, benchmark runs `new.algo-07.1` attempts 1 and 2 | ngrok drops a connection that is silent for 300 s. The model was asked for the same file again while the server still wrote the first one; 503 was shown as "tunnel is offline". | High |
+| 30 | A file the model was shown must be read again before it can be written | Proved, 4 of 6 benchmark runs of n-ref, two old and two new | DROPs puts two files named in the request into the prompt but did not note them as read, so `write_file` refused and the model wrote the file twice. A file cut at 50 lines did not say so. | Medium |
+| 31 | A missing import is reported as "syntax OK" | Proved, benchmark run `new.n-ref.3` | The edited file called `summarize` without importing it. The model wrote tests for five minutes and ran out of time before the first one ran. | Medium |
 | 26 | Small models get no project rules or decisions | Proved | Contracts and decisions were left out for every model of 8B or less, whatever its context | Medium |
 
 ## Part 3: subsystem by subsystem

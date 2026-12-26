@@ -754,7 +754,7 @@ function runCheck(cmd, args, env, timeoutMs = 15000) {
     child.on('close', (code) => { clearTimeout(t); resolve({ code, out }); });
   });
 }
-async function diagnose(abs, content, root) {
+async function diagnose(abs, content, root, known = []) {
   const ext = path.extname(abs).toLowerCase();
   const base = path.basename(abs).toLowerCase();
   try {
@@ -764,7 +764,9 @@ async function diagnose(abs, content, root) {
     if (['.js', '.cjs', '.mjs'].includes(ext)) {
       const r = await runCheck(process.execPath, ['--check', abs], { ELECTRON_RUN_AS_NODE: '1' });
       if (!r) return '';
-      return r.code === 0 ? '\nDiagnostics: syntax OK.' : `\nDiagnostics: SYNTAX ERROR —\n${stripAnsi(r.out).trim().slice(0, 1500)}\nFix this before moving on.`;
+      if (r.code !== 0) return `\nDiagnostics: SYNTAX ERROR —\n${stripAnsi(r.out).trim().slice(0, 1500)}\nFix this before moving on.`;
+      const missing = require('./missing-import').missingImports(abs, content, known);
+      return missing.length ? `\nDiagnostics: syntax OK, but ${missing.map((m) => `\`${m.name}\` is called and never imported here; ${m.from} exports it`).join('. ')}. Add the import.` : '\nDiagnostics: syntax OK.';
     }
     if (ext === '.py') {
       const r = await runCheck('python', ['-m', 'py_compile', abs]);
@@ -1171,7 +1173,7 @@ async function prepare(ctx, name, input) {
           await atomicWrite(abs, content, ctx.root);
           await markWritten(ctx, abs);
           ctx.onChange(rel, preview);
-          const diag = await diagnose(abs, content, ctx.root);
+          const diag = await diagnose(abs, content, ctx.root, ctx.readFiles.keys());
           return `${orig === null ? 'Created' : 'Overwrote'} ${rel} (${content.split('\n').length} lines, +${preview.added} -${preview.removed}).${diag}`;
         },
       };
@@ -1213,7 +1215,7 @@ async function prepare(ctx, name, input) {
           await atomicWrite(abs, content, ctx.root);
           await markWritten(ctx, abs);
           ctx.onChange(rel, preview);
-          const diag = await diagnose(abs, content, ctx.root);
+          const diag = await diagnose(abs, content, ctx.root, ctx.readFiles.keys());
           return `Edited ${rel} (+${preview.added} -${preview.removed}).${notes.length ? ` Note: ${notes.join('; ')}.` : ''}${diag}`;
         },
       };
@@ -1280,7 +1282,7 @@ async function prepare(ctx, name, input) {
               await atomicWrite(p.abs, p.content, ctx.root);
               await markWritten(ctx, p.abs);
               ctx.onChange(p.rel, p.preview);
-              const d = await diagnose(p.abs, p.content, ctx.root);
+              const d = await diagnose(p.abs, p.content, ctx.root, ctx.readFiles.keys());
               if (d) diags.push(`[${p.rel}]${d}`);
             }
           }
