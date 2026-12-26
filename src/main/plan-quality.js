@@ -157,9 +157,13 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
     if (!prev) continue;
     const reworded = !/^step-\d+$/.test(task.id) && overlap(task.content, prev.content) >= 0.6 && overlap(prev.content, task.content) >= 0.6;
     if (prev.status === 'completed' && task.id !== 'verify-plan' && (same(task.content, prev.content) || reworded)) {
+      // Another check than the one that passed: the work stays, its proof does not. The new check runs before anything is redone.
+      if (task.acceptance && !same(task.acceptance, prev.acceptance)) {
+        if (acceptanceCommand(task.acceptance)) { task.recheck = true; continue; }
+        task.unchecked = true;
+      } else if (prev.unchecked) task.unchecked = true;
       task.status = 'completed';
       if (prev.evidence) task.evidence = prev.evidence;
-      if (prev.unchecked) task.unchecked = true;
     } else if (['blocked', 'failed'].includes(prev.status) && prev.content === task.content && prev.acceptance === task.acceptance) {
       task.status = prev.status;
       if (prev.blocker) task.blocker = prev.blocker;

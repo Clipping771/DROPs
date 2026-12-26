@@ -465,8 +465,10 @@ function plannedTodos(todos, opts = {}) {
   const ready = [];
   for (const item of todos) {
     const unmet = (item.dependsOn || []).filter((id) => byId.get(id).status !== 'completed');
-    if (unmet.length && ['in_progress', 'completed'].includes(item.status)) {
-      throw new Error(`Task ${item.id} still depends on ${unmet.join(', ')}.`);
+    // A finished step stays finished while a step before it is only checked again.
+    const waiting = item.status === 'completed' ? unmet.filter((id) => !byId.get(id).recheck) : unmet;
+    if (waiting.length && ['in_progress', 'completed'].includes(item.status)) {
+      throw new Error(`Task ${item.id} still depends on ${waiting.join(', ')}.`);
     }
     if (!unmet.length && item.status === 'pending') ready.push(item.id);
   }
@@ -531,7 +533,7 @@ function executionLedgerSections(data = {}) {
   if (recovered.length) add('recovered checks', 'Checks that passed on re-run:\n' + recovered.map((check) =>
     `- ${check.display} previously failed with: ${check.recovered}`).join('\n'));
   if (data.plan?.tasks?.length && !data.todos?.length) {
-    const ready = plannedTodos(data.plan.tasks) || [];
+    const ready = plannedTodos(data.plan.tasks, { allowDeepLinear: true }) || [];
     add('task graph', 'Implementation task graph:\n' + data.plan.tasks.map((t) =>
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));

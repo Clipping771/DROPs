@@ -76,3 +76,15 @@ test('things named in passing count like a list on the card', { timeout: 60_000 
   assert.equal(card.state, 'untested');
   assert.match(card.open.join(), /export to PDF/);
 });
+
+test('a step ticked without its own check is named; once the check has passed, the card is verified', { timeout: 60_000 }, async (t) => {
+  const fine = { ...BROKEN, 'broken.js': "console.log('fine');\n", 'check.js': "require('./b.js');\n" };
+  const todos = (...status) => use('todo_write', { todos: [{ content: 'Write b.js', status: status[0], acceptance: 'node check.js' }, { content: 'Tell the user', status: status[1] }] });
+  const steps = [write, use('shell', { command: 'npm test' }), todos('completed', 'completed'), say('b.js is written.')];
+  const ticked = await play(t, fine, 'Write b.js.', steps);
+  assert.match(ticked.text, /DROPs step check[^"]*is ticked, but its check `node check.js` has not run|is ticked, but its check `node check.js` has not run/);
+  assert.equal(ticked.card.state, 'untested');
+  assert.match(ticked.card.open.join(), /check never ran \(node check\.js\): Write b\.js/);
+  const checked = await play(t, fine, 'Write b.js.', [...steps.slice(0, 3), use('shell', { command: 'node check.js' }), say('b.js is written; node check.js passes.')]);
+  assert.equal(checked.card.state, 'verified');
+});

@@ -471,6 +471,7 @@ async function execute(session, call, prep) {
   if (outcome?.unknown && !emptySuite) text += `\n[DROPs] This line ended with 0, but not because of "${outcome.unknown.slice(0, 120)}": its own exit code was not seen, so it does not count as passed. Run it once more alone, as the last command of the line.`;
   if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.'
     : outcome?.checks.length > 1 ? ' So this line proved nothing: run your own check once more alone, so that its exit code is seen. That is enough; do not run the empty test command again.' : ''}`;
+  if (prep.kind === 'shell' && u.input?.command) require('./step-proof').noteCommand(run, u.input.command, outcome ? !!outcome.passed && !outcome.unknown : !isError);
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);

@@ -1135,12 +1135,15 @@ async function prepare(ctx, name, input) {
       const evidence = require('./agent-evidence');
       const planned = input.todos.filter((task) => !String(task.id || '').startsWith('follow-up-'));
       evidence.repairTaskIds(planned);
-      const ready = evidence.plannedTodos(planned);
+      const again = ctx.recheckIds?.();
+      // A long chain is no mistake in a checklist: the steps are done one after the other anyway.
+      const ready = evidence.plannedTodos(planned.map((task) => (again?.has(task.id) ? { ...task, recheck: true } : task)), { allowDeepLinear: true });
       return {
         kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
           const assigned = ctx.onTodos(input.todos, ready);
-          if (assigned) return `Plan updated. Now in progress: ${assigned.content}. Work on this step next and update the plan when its status changes.`;
-          return ready?.length ? `Plan updated. Ready to start: ${ready.join(', ')}.` : 'Plan updated.';
+          const note = ctx.unprovenNote?.() || '';
+          if (assigned) return `Plan updated. Now in progress: ${assigned.content}. Work on this step next and update the plan when its status changes.${note}`;
+          return (ready?.length ? `Plan updated. Ready to start: ${ready.join(', ')}.` : 'Plan updated.') + note;
         },
       };
     }

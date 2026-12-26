@@ -56,6 +56,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   const open = notes.flatMap(notePoints);
   // What this turn itself planned or was asked for and has nothing to show for. Steps of an earlier plan are not its business.
   if (!run?.planLabeled) for (const step of run?.plan?.steps?.values?.() || []) if (['pending', 'in_progress'].includes(step.status) && !step.dropped) open.push(`plan step still open: ${step.content}`);
+  for (const step of run?.unprovenSteps || []) open.push(`step ticked, but its check ${step.failed ? 'failed' : 'never ran'} (${step.command}): ${step.content}`);
   for (const ask of run?.unseenAsks || []) open.push(`asked for, but not found in the changed files: ${ask}`);
   for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
   const current = requirements.filter((r) => r.evidence?.at >= turn.at);

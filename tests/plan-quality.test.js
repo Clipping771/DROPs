@@ -249,3 +249,71 @@ test('what was ruled out far down in a long request stays in sight, and a packed
   assert.match(kept, /\d+ characters of this long request are left out here/);
   assert.equal(pinRequest('short'), 'short');
 });
+
+const exists = (file, text) => `node -e "process.exit(require('fs').readFileSync('${file}','utf8').includes('${text}')?0:1)"`;
+const planned = (messages) => /# Planned Task: (\w+)/.exec(textOf(messages.slice(-1)))?.[1];
+
+test('a later step that breaks an earlier one: the earlier step is opened again, repaired, and only then the plan is done', async () => {
+  const plan = { goal: 'Two parts', files: ['a.txt', 'b.txt'], verification: OK, steps: [
+    { id: 'one', content: 'Write one', dependsOn: [], files: ['a.txt'], acceptance: exists('a.txt', 'good') },
+    { id: 'two', content: 'Write two', dependsOn: ['one'], files: ['b.txt'], acceptance: exists('b.txt', 'good') }] };
+  const worked = []; let ref;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', plan) : say('Finished.')), worker: (messages) => {
+    const id = planned(messages), dir = ref.projectDir;
+    worked.push(id);
+    fs.writeFileSync(path.join(dir, id === 'one' ? 'a.txt' : 'b.txt'), 'good');
+    if (id === 'two') fs.writeFileSync(path.join(dir, 'a.txt'), 'broken'); // the side effect nobody mentions
+    return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data;
+    await ask('Build two parts');
+    assert.deepEqual(worked, ['one', 'two', 'one']);
+    assert.equal(fs.readFileSync(path.join(data.projectDir, 'a.txt'), 'utf8'), 'good');
+    assert.ok(data.plan.tasks.every((task) => task.status === 'completed' && !task.recheck && !task.unchecked));
+  });
+});
+
+test('steps that keep breaking each other end as not checked, not as an endless loop', async () => {
+  const plan = { goal: 'Two parts', files: ['a.txt'], verification: OK, steps: [
+    { id: 'one', content: 'Write one', dependsOn: [], files: ['a.txt'], acceptance: exists('a.txt', 'one') },
+    { id: 'two', content: 'Write two', dependsOn: ['one'], files: ['a.txt'], acceptance: exists('a.txt', 'two') }] };
+  let ref, workers = 0;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', plan) : say('Finished.')), worker: (messages) => {
+    workers++; fs.writeFileSync(path.join(ref.projectDir, 'a.txt'), planned(messages)); return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data;
+    await ask('Build two parts');
+    assert.ok(workers <= 8, `${workers} workers`);
+    assert.ok(data.plan.tasks.some((task) => task.unchecked), 'one of them is not proved');
+    assert.doesNotMatch(textOf(data.messages), /All planned tasks completed and passed/);
+  });
+});
+
+test('a new plan with another check for a finished step: the check runs, the work is not done twice', async () => {
+  const before = halfDone('Build the whole chess game');
+  Object.assign(before.plan.tasks[0], { acceptance: 'node --version', evidence: 'old proof' });
+  for (const [check, expected] of [[OK, []], [exists('made.txt', 'x'), ['setup']]]) {
+    const next = { goal: 'Chess', files: ['b.js'], verification: OK, steps: [{ id: 'setup', content: 'Set up project', dependsOn: [], files: ['made.txt'], acceptance: check }] };
+    const worked = []; let ref;
+    await session({ data: structuredClone(before), lead: (turn) => (turn === 1 ? save('p1', next) : say('Saved.')), worker: (messages) => {
+      worked.push(planned(messages)); fs.writeFileSync(path.join(ref.projectDir, 'made.txt'), 'x'); return say('Done.');
+    } }, async ({ data, ask }) => {
+      ref = data;
+      await ask('continue');
+      const setup = data.plan.tasks.find((task) => task.id === 'setup');
+      assert.deepEqual([worked, setup.status], [expected, 'completed']);
+      assert.notEqual(setup.evidence, 'old proof');
+    });
+  }
+});
+
+test('a plan of eight steps in a row is carried out as written', async () => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, content: `Write part ${i}`, dependsOn: i ? [`s${i - 1}`] : [], files: [`${i}.js`], acceptance: OK }));
+  const worked = [];
+  await session({ lead: (turn) => (turn <= 3 ? save(`p${turn}`, { goal: 'Parts', files: ['0.js'], verification: OK, steps, rationale: `try ${turn}` }) : say('Finished.')),
+    worker: (messages) => { worked.push(planned(messages)); return say('Done.'); } }, async ({ data, ask }) => {
+    await ask('Write eight parts');
+    assert.deepEqual(worked, steps.map((step) => step.id));
+    assert.deepEqual(data.plan.tasks.slice(0, 8).map((task) => [task.id, task.files[0], task.acceptance, task.status]), steps.map((step) => [step.id, step.files[0], OK, 'completed']));
+  });
+});

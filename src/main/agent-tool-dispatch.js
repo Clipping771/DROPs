@@ -307,6 +307,11 @@ function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
     const back = sendBack(`Invalid task plan: ${reason}`, 'invalid plan');
     if (back) return back;
     run.planRepairAttempts = 0;
+    // Too deep is the only fault: the steps can be carried out in order, with their files and checks.
+    try {
+      plannedTodos(tasks, { allowDeepLinear: true });
+      return { tasks };
+    } catch { /* the graph itself is broken */ }
     const verifyReserve = plan.verification ? 1 : 0;
     const linearSteps = plan.steps.slice(0, Math.max(1, 40 - verifyReserve));
     tasks = decomposePlan({

@@ -763,6 +763,12 @@ class AgentSession {
       } else {
         const command = require('./planner').acceptanceCommand(acc);
         if (!command) {
+          // One thing can be seen without a command: the step names its files and not one of them exists.
+          const gone = (task.files || []).filter((file) => { try { return !fs.existsSync(tools.resolveInRoot(this.data.projectDir, file)); } catch { return false; } });
+          if (gone.length && gone.length === task.files.length && !/\b(?:delete|remove|drop|rename|move|clean|uninstall)\b/i.test(task.content || '')) {
+            task.evidence = `The step names ${gone.slice(0, 5).join(', ')}, but ${gone.length > 1 ? 'none of these files exist' : 'this file does not exist'}.`;
+            return { passed: false, output: task.evidence };
+          }
           // A sentence such as "Dependencies installed successfully" describes the result. Running it as a command
           // can only fail, and used to stop the whole plan. The checks at the end of the turn still judge the work.
           task.evidence = `Step finished. Its check is a description, not a command, so DROPs did not run it: ${acc.slice(0, 200)}`;
@@ -941,6 +947,7 @@ class AgentSession {
         cost: Math.max(0, (this.data.usage.cost || 0) - (endTurn.startCost || 0)),
         context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
       endTurn.steps = [...(this.data.activeRun?.completedTools || [])];
+      if (run) run.unprovenSteps = require('./step-proof').unprovenSteps(this.data.todos, run, this.data.verificationChecks || [], endTurn.at);
       const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
         requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed, todos: this.data.todos });
       if (result) endTurn.result = result;
@@ -1072,7 +1079,8 @@ class AgentSession {
     const execution = (runnable ? plan?.tasks || [] : []).filter(keep);
     const executionIds = new Set(execution.map((task) => task.id));
     const checklist = todos.filter((task) => keep(task) && !executionIds.has(task.id));
-    const updated = keepUserFollowUps((this.data.todos || []).filter(keep), [...execution, ...checklist]);
+    const updated = require('./step-proof').judgeTicks(this.data.todos, keepUserFollowUps((this.data.todos || []).filter(keep), [...execution, ...checklist]),
+      this._activeRunState, this.data.verificationChecks || [], executionIds);
     // Plan follow-up: which steps the model wrote, ticked, or removed in this run.
     require('./harness-discipline').notePlan(this._activeRunState, this.data.todos, updated);
     let assigned;
@@ -1106,6 +1114,12 @@ class AgentSession {
       procs: this.procs,
       onTodos: (todos, readyIds) => this.updateTodos(todos,
         isReviewMode(this.data.mode) || signal?.aborted ? undefined : readyIds),
+      // Finished steps that are being checked again: the steps built on them stay finished meanwhile.
+      recheckIds: () => new Set((this.data.plan?.tasks || []).filter((task) => task.recheck).map((task) => task.id)),
+      unprovenNote: () => {
+        const proof = require('./step-proof');
+        return proof.tickNote(proof.unprovenSteps(this.data.todos, this._activeRunState, this.data.verificationChecks || [], turn?.at || 0));
+      },
       snapshot: async (abs) => {
         if (abs in turn.files) return;
         turn.files[abs] = await fsp.readFile(abs).then(keepBytes, () => null);
