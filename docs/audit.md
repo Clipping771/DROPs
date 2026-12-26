@@ -17,14 +17,14 @@ How to read the marks:
 | 3 | Model history says success after a failure | Proved | `passed=true` although the file still had errors, a requirement had failed, or the page was broken | `recordModelOutcome` looks at the last check only and runs before the final verdict | Medium |
 | 4 | "Verified" card with open requirements | Proved | 3 requirements that were never checked: "verified". Plan steps still open: "verified". | `turnResult` counts only requirements checked in this turn | Critical |
 | 5 | Two rules for plan depth | Proved | A plan of 8 steps in a row is accepted, then refused when it is carried out | `plannedTodos` is called with and without `allowDeepLinear` | High |
-| 6 | "Continue" in three languages | Proved | Of 26 ways to say it, 8 are known as "same request" or resume a plan without approval. "chaliye jao" becomes the new goal and the real goal is lost. | two word lists in two files | High |
+| 6 | "Continue" in three languages | Proved | Of 26 ways to say it, 6 are known without an approved plan, and the two lists agree on only one of them ("continue"). "chaliye jao" becomes the new goal and the real goal is lost. | two word lists in two files | High |
 | 7 | Steps ticked without proof | Proved | `todo_write` marks a step completed; its own check never ran and no evidence is stored. A check that is a sentence passes as "unchecked". | the model's word is taken | High |
 | 8 | Requests get lost | Proved | "login, dark mode and export to PDF … offline … under 2 seconds": 0 separate requests kept. "Do not use any library" is dropped from a list. | only bullet lists with 2 or more positive items are read | High |
 | 9 | Short specifications, NFR | Proved | A table with 3 requirements: no checklist at all. NFR and SEC rows are dropped. A bullet list: nothing. | fixed format, at least 4 `FR-n` rows | High |
 | 10 | Claims without proof | Proved | With 1 of 10 requirements proven, 9 of 10 claims pass unnoticed, among them "All tests pass" and the Bangla ones. Other guards exist for turns that changed nothing. | one short English pattern | High |
 | 11 | Which model is weak | Proved | `llama3.2`, `phi4-mini`, `smollm2`, `tinyllama` count as strong, also a 2-bit 27B model | size is read from the name only | Medium |
-| 12 | Small context | Proved | With 800 characters of room the current step and the failing tests are gone, and nothing says so | sections are cut in a fixed order, not by importance | High |
-| 13 | Benchmark hides reliability | Partly | 3/3 → 1/3 is reported; 1/3 → 3/3 → order of attempts decides, because only the last attempt of the old run is kept | `computeRegressions` uses a map per task | Medium |
+| 12 | Small context | Proved with made-up sections | With 800 characters of room the current step and the failing tests are gone, and nothing says so | sections are cut in a fixed order, not by importance | High |
+| 13 | Benchmark hides reliability | Proved | 2 of 3 before, 0 of 3 now: nothing is reported. 2 of 3 before, 1 of 3 now: reported as "fixed". Only the last attempt of the old run is kept. | `computeRegressions` uses a map per task | Medium |
 | 14 | Second-model check skipped | Proved | Switched on, it still does not run with fewer than 3 changed files and a passed check, with fewer than 6 tool calls, or outside Full auto. With no second model a notice is shown, the answer stands. | `auditEligibility` | Medium |
 | 15 | Reports overwrite each other | Proved | Two models on one day and commit: one file, the first result is gone | file name is date and commit only | Medium |
 
