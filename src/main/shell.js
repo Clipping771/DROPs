@@ -59,10 +59,24 @@ function normalizePowerShell51Chaining(cmd) {
 // made that way ("git show HEAD:a.js > a.js") cannot be run or read any more.
 const PS_PRELUDE = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $PSDefaultParameterValues['Out-File:Encoding']='utf8'";
 
+/** "grep", "head" and "touch" come with Git for Windows but stand on nobody's path. Last on it, they replace nothing. */
+let gitTools;
+function withGitTools(env) {
+  if (!IS_WIN) return env;
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'Path', dirs = String(env[key] || '').split(';').filter(Boolean);
+  if (gitTools === undefined) {
+    const git = dirs.find((dir) => /[\\/]git[\\/](?:cmd|bin)[\\/]?$/i.test(dir) && fs.existsSync(path.join(dir, 'git.exe')));
+    const tools = git && path.join(git, '..', 'usr', 'bin');
+    gitTools = tools && fs.existsSync(path.join(tools, 'grep.exe')) ? tools : '';
+  }
+  return gitTools && !dirs.some((dir) => path.resolve(dir).toLowerCase() === gitTools.toLowerCase()) ? { ...env, [key]: [...dirs, gitTools].join(';') } : env;
+}
+
 function hostArgs(cmd) {
   const s = detectHostShell();
   if (s.kind === 'powershell') {
-    const normalized = s.label === 'Windows PowerShell 5.1' ? normalizePowerShell51Chaining(cmd) : cmd;
+    const old = s.label === 'Windows PowerShell 5.1', plain = require('./powershell-line').forPowerShell(cmd, { chains: !old });
+    const normalized = old ? normalizePowerShell51Chaining(plain) : plain;
     return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `${PS_PRELUDE}; ${normalized}`]];
   }
   return [s.file, ['-lc', cmd]];
@@ -173,7 +187,7 @@ async function spawnShell(cmd, { cwd, sandbox = undefined, hostSandbox = undefin
   else[file, args] = hostArgs(cmd);
   return withCapturedStdio((stdio) => spawn(file, args, {
     cwd, stdio, windowsHide: true, detached: !IS_WIN,
-    env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env, ...extraEnv }),
+    env: (sandbox || hostSandbox ? (x) => x : withGitTools)(scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env, ...extraEnv })),
   }));
 }
 function listPosixDescendants(rootPid) {
@@ -332,9 +346,11 @@ async function run(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, sig
   try { child = await spawnShell(cmd, { cwd, sandbox, hostSandbox: sandbox ? undefined : hostSandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
     let output = '', killed = null, settled = false, abortTimer = null;
-    const add = (d) => { const s = d.toString('utf8'); output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
-    child.stdout.on('data', add);
-    child.stderr.on('data', add);
+    // A letter such as "ব" is three bytes long and may arrive in two pieces.
+    const reader = () => { const text = new (require('string_decoder').StringDecoder)('utf8'); return (d) => add(text.write(d)); };
+    const add = (s) => { if (!s) return; output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
+    child.stdout.on('data', reader());
+    child.stderr.on('data', reader());
     child.stdin.end();
     const done = (code) => {
       if (settled) return;

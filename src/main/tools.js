@@ -412,7 +412,7 @@ function resolveInRoot(root, p) {
     }
   }
   const target = path.resolve(root, raw || '.');
-  if (!isInside(root, target)) throw new Error(`Path "${p}" is outside the project root (${root}).`);
+  if (!isInside(root, target)) throw new Error(`Path "${p}" is outside the project root (${root}).${/^[\\/][^\\/]/.test(raw) ? ` Paths start inside the project, without a slash in front: "${raw.slice(1)}".` : ''}`);
   // A symlink or junction inside the project must not lead outside it.
   if (!isInside(realish(path.resolve(root)), realish(target))) {
     throw new Error(`Path "${p}" resolves (through a link) to a location outside the project root (${root}).`);
@@ -518,10 +518,20 @@ function makeDiff(rel, a, b) {
   return { path: rel, added, removed, hunks, isNew: a === null, truncated: budget < 0 };
 }
 
-async function applyEdits(abs, rel, edits) {
+/** " Did you mean src/app.js?": files with the same name elsewhere, or the same name with another ending. */
+async function similarFiles(root, rel) {
+  const base = path.posix.basename(String(rel).replace(/\\/g, '/')), stem = base.replace(/\.[^.]+$/, '');
+  if (stem.length < 2) return '';
+  const found = await fg([`**/${fg.escapePath(stem)}.*`, `**/${fg.escapePath(base)}`], { cwd: root, ignore: IGNORE, dot: false, deep: 8, caseSensitiveMatch: false, suppressErrors: true, followSymbolicLinks: false }).catch(() => []);
+  const same = (f) => (path.posix.basename(f).toLowerCase() === base.toLowerCase() ? 0 : 1);
+  const list = [...new Set(found)].filter((f) => !isCredentialFile(f)).sort((a, b) => same(a) - same(b) || a.length - b.length).slice(0, 3);
+  return list.length ? ` Did you mean ${list.join(' or ')}?` : '';
+}
+
+async function applyEdits(abs, rel, edits, root = '') {
   let orig;
   try { orig = await readText(abs); } catch {
-    throw new Error(`File not found: ${rel}. Use write_file to create a new file.`);
+    throw new Error(`File not found: ${rel}.${root ? await similarFiles(root, rel) : ''} Use write_file to create a new file.`);
   }
   const crlf = orig.includes('\r\n');
   let content = orig;
@@ -559,6 +569,10 @@ async function applyEdits(abs, rel, edits) {
     }
     content = e.replace_all ? content.split(oldS).join(newS) : content.replace(oldS, () => newS);
   });
+  // The old letters were read as Windows-1252. That holds only as long as they go back the same way.
+  if (/[^\x00-\x7f]/.test(content) && !media.toOldEncoding(content) && media.toOldEncoding(orig) && media.isOldEncoding(await fsp.readFile(abs))) {
+    throw new Error(`${rel} is saved in an old encoding (not UTF-8) that has no "${[...content].find((c) => !media.toOldEncoding(c))}". Use only letters the file already can hold, or write the whole file again with write_file: it becomes UTF-8.`);
+  }
   return { orig, content, notes };
 }
 
@@ -661,7 +675,7 @@ async function markWritten(ctx, abs) {
 const wideKind = (b) => (b.length < 2 ? '' : b[0] === 0xff && b[1] === 0xfe ? 'le' : b[0] === 0xfe && b[1] === 0xff ? 'be' : '');
 async function readText(abs) {
   const b = await fsp.readFile(abs);
-  return wideKind(b) ? `\uFEFF${media.decodeTextBuffer(b)}` : b.toString('utf8');
+  return wideKind(b) ? `\uFEFF${media.decodeTextBuffer(b)}` : media.decodeTextBuffer(b) ?? b.toString('utf8');
 }
 /** A text goes back in the encoding its file already has. */
 async function encodeLike(abs, text) {
@@ -669,7 +683,8 @@ async function encodeLike(abs, text) {
   if (!file) return text;
   let kind = '';
   try { const { buffer, bytesRead } = await file.read(Buffer.alloc(2), 0, 2, 0); kind = wideKind(buffer.subarray(0, bytesRead)); } finally { await file.close(); }
-  if (!kind) return text;
+  // Letters the old encoding does not have: the whole text is written as UTF-8 (applyEdits refuses that for a part).
+  if (!kind) { const before = await fsp.readFile(abs); return !before.includes(0) && media.isOldEncoding(before) ? media.toOldEncoding(text) ?? text : text; }
   const wide = Buffer.from(`\uFEFF${text.replace(/^\uFEFF/, '')}`, 'utf16le');
   return kind === 'be' ? wide.swap16() : wide;
 }
@@ -987,7 +1002,7 @@ async function prepare(ctx, name, input) {
           if (isCredentialFile(abs) || isCredentialFile(real)) throw new Error('Protected credential file. Its contents are unavailable to the model.');
           resolveInRoot(await fsp.realpath(root), real);
           const st = await fsp.stat(real).catch(() => null);
-          if (!st) throw new Error(`File not found: ${input.path}`);
+          if (!st) throw new Error(`File not found: ${input.path}.${await similarFiles(root, input.path)}`);
           if (st.isDirectory()) throw new Error(`${input.path} is a directory; use list_dir.`);
           if (st.size > 20 * 1024 * 1024) throw new Error('File is larger than 20 MB.');
           if (media.imageType(real)) {
@@ -1203,7 +1218,7 @@ async function prepare(ctx, name, input) {
         };
       }
       checkFresh(ctx, abs, rel, false);
-      const { orig, content, notes } = await applyEdits(abs, rel, edits);
+      const { orig, content, notes } = await applyEdits(abs, rel, edits, root);
       const preview = makeDiff(rel, orig, content);
       return {
         kind: 'edit', summary: rel, preview, abs,
@@ -1847,9 +1862,10 @@ async function prepare(ctx, name, input) {
           done?.();
           let out = stripAnsi(r.output).trim();
           let head = '';
+          const hint = r.code !== 0 && !r.killed && !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? require('./powershell-line').shellHint(input.command, out) : '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
           if (r.killed === 'aborted') head = `[command stopped by user]\n`;
-          return { text: compressShellOutput(head + (out || '(no output)') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0, ...(plan.steps.length ? { steps: stepCodes(plan.steps, r.output) } : {}) };
+          return { text: compressShellOutput(head + (out || '(no output)') + (hint ? `\n[${hint}]` : '') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0, ...(plan.steps.length ? { steps: stepCodes(plan.steps, r.output) } : {}) };
         },
       };
     }
