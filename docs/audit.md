@@ -1,0 +1,73 @@
+# Audit of DROPs, December 2026
+
+State audited: `1f5dce5`. No code was changed for this audit.
+
+How to read the marks:
+
+- **Proved**: a script called the real function, or the whole agent with a scripted model, and showed the fault.
+- **Read**: seen in the code only, not shown by running it.
+- **Not looked at**: named so nobody takes silence for "fine".
+
+## Part 1: the 15 findings that were given
+
+| # | Finding | Result | What was seen | Cause | Severity |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Finished steps keep old evidence | Proved | Step 2 broke step 1: plan "completed", step 1 still "good", never checked again. After a new plan with another check, the old "passed" stayed. | `carryFinished` compares names only; `drivePlanExecution` never checks finished steps again | High |
+| 2 | Failed commands count as checked | Proved | With a failing test, 4 of 11 command forms gave a "verified" card: `npm test \| Out-Null; echo done`, `cmd /c "npm test & exit 0"`, `npm test; if ($?) …`, `$r = npm test; echo $r`. The other 7 were right (5 failed, 2 not counted). | `verdict()` takes "no known exit code" as passed | Critical |
+| 3 | Model history says success after a failure | Proved | `passed=true` although the file still had errors, a requirement had failed, or the page was broken | `recordModelOutcome` looks at the last check only and runs before the final verdict | Medium |
+| 4 | "Verified" card with open requirements | Proved | 3 requirements that were never checked: "verified". Plan steps still open: "verified". | `turnResult` counts only requirements checked in this turn | Critical |
+| 5 | Two rules for plan depth | Proved | A plan of 8 steps in a row is accepted, then refused when it is carried out | `plannedTodos` is called with and without `allowDeepLinear` | High |
+| 6 | "Continue" in three languages | Proved | Of 26 ways to say it, 8 are known as "same request" or resume a plan without approval. "chaliye jao" becomes the new goal and the real goal is lost. | two word lists in two files | High |
+| 7 | Steps ticked without proof | Proved | `todo_write` marks a step completed; its own check never ran and no evidence is stored. A check that is a sentence passes as "unchecked". | the model's word is taken | High |
+| 8 | Requests get lost | Proved | "login, dark mode and export to PDF … offline … under 2 seconds": 0 separate requests kept. "Do not use any library" is dropped from a list. | only bullet lists with 2 or more positive items are read | High |
+| 9 | Short specifications, NFR | Proved | A table with 3 requirements: no checklist at all. NFR and SEC rows are dropped. A bullet list: nothing. | fixed format, at least 4 `FR-n` rows | High |
+| 10 | Claims without proof | Proved | With 1 of 10 requirements proven, 9 of 10 claims pass unnoticed, among them "All tests pass" and the Bangla ones. Other guards exist for turns that changed nothing. | one short English pattern | High |
+| 11 | Which model is weak | Proved | `llama3.2`, `phi4-mini`, `smollm2`, `tinyllama` count as strong, also a 2-bit 27B model | size is read from the name only | Medium |
+| 12 | Small context | Proved | With 800 characters of room the current step and the failing tests are gone, and nothing says so | sections are cut in a fixed order, not by importance | High |
+| 13 | Benchmark hides reliability | Partly | 3/3 → 1/3 is reported; 1/3 → 3/3 → order of attempts decides, because only the last attempt of the old run is kept | `computeRegressions` uses a map per task | Medium |
+| 14 | Second-model check skipped | Proved | Switched on, it still does not run with fewer than 3 changed files and a passed check, with fewer than 6 tool calls, or outside Full auto. With no second model a notice is shown, the answer stands. | `auditEligibility` | Medium |
+| 15 | Reports overwrite each other | Proved | Two models on one day and commit: one file, the first result is gone | file name is date and commit only | Medium |
+
+## Part 2: found in addition
+
+| # | Finding | Result | What was seen | Severity |
+| --- | --- | --- | --- | --- |
+| 16 | Words count as a test run | Proved | The test fails and is never run. `echo "npm test"`, a text search for it, or `npm test --help` gives the card "verified". | Critical |
+| 17 | Lint counts as proof of behaviour | Proved | Tests exist and fail, only `npm run lint` ran: "verified" | High |
+| 18 | One of three requests done, old test passes | Proved | "verified", the answer "complete" stands, nothing sends the model back | Critical |
+| 19 | DROPs switches off what the user pinned | Proved | A lesson noticed by DROPs disables the user's own pinned rule, and is itself not active yet: no rule is left | High |
+| 20 | Rules of one project disable rules of another | Proved | A rule for project two switched off the rule of project one | High |
+| 21 | Long requests are cut when the context is packed | Proved | The end of a request over 8000 characters is gone, without a note | High |
+| 22 | Old decisions disappear | Proved | Only the last 8 decisions are shown, nothing says there are more | Medium |
+| 23 | `git stash drop` runs without a question | Proved | Not in the list of dangerous commands. Full auto asks for nothing by design; this concerns the other modes. | Low |
+| 24 | A password in a sentence, or `const pass = "…"`, is not hidden | Proved | The filter knows `name=value` forms | Medium |
+
+## Part 3: subsystem by subsystem
+
+| Subsystem | State | Basis |
+| --- | --- | --- |
+| User intent, requirements | Weak: 6, 8, 9 | proved |
+| Reasoning help | Guidance is there, but chosen by model name: 11 | proved in part |
+| Task decomposition, planning | Weak: 1, 5, 7 | proved |
+| Repository understanding | Good on a small case: the right file came first or second, also for Banglish and Bangla | tested, 200 files |
+| Context engineering | Good with a large window, weak with a small one: 12 | proved |
+| Context compression | Task is kept word for word up to 8000 characters: 21 | proved |
+| Memory, learning | 19, 20, and 3 feeds it wrong results | proved |
+| Tools, error recovery | Strong: 58 of 58 injected faults handled (bad arguments, lost connection, 429, 500, stalls, locked files, crash and restart) | tested |
+| Task resumption | Goal is lost with most ways to say "continue": 6; the state itself survives a restart | tested |
+| Code editing | Refuses edits that do not fit, keeps line ends | tested by the faults |
+| Debugging, root cause | A protocol after repeated failures exists | read |
+| Model routing | Falls back only when the user configured other models, and says so | read |
+| Subagents | Allowed files are enforced, their errors reach the plan | read |
+| Security, permissions | 22 of 24 dangerous commands stopped: 23, 24. Projects must be trusted before MCP servers start. | tested, MCP read |
+| Proof Engine | Requirements are rechecked after a change. What it is given is incomplete: 8, 9 | proved in part |
+| Decision Ledger | 22 | proved |
+| Autonomous execution | Depends on 1, 2, 4, 7, 16 | proved |
+| Token use | See the benchmark | measured |
+| Final answer | 4, 10, 16, 18: the main weakness | proved |
+| MCP client | Only the trust and address rules were read | not looked at in depth |
+| Interface and state | Not audited in this round, its tests are run | not looked at |
+
+## The common root
+
+Most serious faults come from one rule: **when DROPs does not know, it says yes.** No exit code: passed. No check for a requirement: not mentioned. The model says a step is done: done. A weak model makes more of these claims, so it is hurt most. The fix belongs in the program, not in more model calls.
