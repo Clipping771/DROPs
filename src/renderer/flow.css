@@ -150,7 +150,10 @@ body.flow .thread:not(.flow-think) > .working { position: absolute; width: 1px; 
 body.flow .flow-live.flow-stage .flow-solo[data-name="task"] > .tool-body { display: none !important; }
 body.flow .thread.flow-think > .working { align-self: center; display: flex !important; align-items: center; justify-content: center; margin: 0; }
 .working .chat-typing-mark { flex: none; } .working .chat-typing-mark i { background: var(--f-hi) !important; }
-body.flow .flow-think > .working :is(.wl-label, .wl-meta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } body.flow .flow-think:not(.flow-stage) > .working .chat-typing-mark { transform: scale(1.7); }
+body.flow .flow-think > .working :is(.wl-label, .wl-meta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* the water of flow-water.js stands here; its points become the first line of the answer */
+.flow-water { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; } .flow-card:has(> .flow-water) .tw-stop-btn { visibility: hidden; }
+body.flow .thread.flow-think:not(.flow-stage) > .working { min-height: 190px; } body.flow .flow-think:not(.flow-stage) > .working .chat-typing-mark, body.flow .flow-think.flow-live:not(.flow-stage) .chat-answer { visibility: hidden; }
 body.flow .thread.flow-think.flow-stage > .working { align-self: flex-start; }
 body.flow .composer-wrap { width: min(720px, calc(100% - 40px)); max-width: none; margin: 16px auto 18px; padding: 0; border: 0; }
 body.flow .composer { width: 100%; max-width: none; min-height: 60px; padding: 9px !important; gap: 0 6px; align-items: flex-end; border: 0 !important; border-radius: 30px !important; background: var(--f-2) !important; backdrop-filter: none; box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px var(--f-line), 0 16px 44px var(--f-shade) !important; transition: box-shadow .2s; }
