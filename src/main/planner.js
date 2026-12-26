@@ -6,6 +6,7 @@
 const path = require('node:path');
 const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
 const { redact } = require('./shell');
+const { continuationKind } = require('./turn-guards');
 const providers = require('./providers');
 
 const MAX_PARALLEL_TASKS = 3;
@@ -13,8 +14,9 @@ const MAX_REPLANS = 2;
 
 function isPlanContinuation(text, approvedPlan = false) {
   const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
-  if (approvedPlan && /^(?:go ahead|do it|start|yes|শুরু করো|করে দাও)$/i.test(request)) return true;
-  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
+  const kind = continuationKind(text);
+  if (kind === 'go-on' || (approvedPlan && kind)) return true;
+  return /^(?:(?:please )?(?:continue|resume|proceed) with (?:the |this )?(?:approved plan|current plan|plan|next step)|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end)$/i.test(request);
 }
 
 function blockedPlanOutcome(tasks, blockedTask) {

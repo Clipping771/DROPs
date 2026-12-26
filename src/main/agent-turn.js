@@ -27,7 +27,7 @@ const agentQa = require('./agent-qa');
 const { inlineConversationContext } = require('./chat-response');
 const { instructionTrustState } = require('./agent-instructions');
 const { drivePlanExecution, isPlanContinuation } = require('./planner');
-const { isContinuationPrompt, isUserBugReport } = require('./turn-guards');
+const { isContinuationPrompt, continuationKind, isUserBugReport } = require('./turn-guards');
 const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
@@ -54,7 +54,8 @@ function noteUserRequest(session, t) {
   session.data.title = resolveSessionTitle(session.data, text);
   const continuation = isContinuationPrompt(text);
   const userBugReport = isUserBugReport(text);
-  if (!continuation && String(text || '').trim().length > 4) {
+  // "Thik ache" or "yes please" answers a question: it is no request of its own.
+  if (!continuation && !continuationKind(text) && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
     const asks = require('./plan-quality').requestAsks(text);
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}) };

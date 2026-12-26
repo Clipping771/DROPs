@@ -193,3 +193,31 @@ test('listed requests that left no trace in the changed files are named, careful
   assert.deepEqual(unseenAsks([], 'x'), []);
   assert.deepEqual(unseenAsks(asks, 'notes.js\nexports.list = () => notes; exports.search = 1'), ['export notes to PDF'], 'the word they share proves nothing');
 });
+
+test('"continue" is understood in English, Banglish and Bangla, by the request and by the plan alike', () => {
+  const { isPlanContinuation } = require('../src/main/planner');
+  const { isContinuationPrompt, continuationKind } = require('../src/main/turn-guards');
+  for (const text of ['continue', 'Please continue', 'continue please', 'ok continue koro', 'keep going', 'carry on!', 'finish the rest', 'chalao', 'chaliye jao', 'chaliye jao vai', 'Kaj chalao', 'chalate thako', 'baki ta koro',
+    'baki kaj shesh koro', 'shesh koro', 'plan ta continue koro', 'চালিয়ে যাও', 'চালি\u09df\u09c7 যাও।', 'চালাও', 'বাকিটা করো', 'বাকি কাজ শেষ করো', 'দয়া করে শেষ করো', 'এগিয়ে যান']) {
+    assert.equal(isContinuationPrompt(text), true, `request kept: ${text}`);
+    assert.equal(isPlanContinuation(text), true, `plan resumed: ${text}`);
+  }
+  // An agreement keeps the request too, but starts only a plan that the user approved.
+  for (const text of ['go ahead', 'do it', 'koro', 'hae koro', 'Thik ache koro', 'shuru koro', 'হ্যাঁ, করো', 'শুরু করো', 'করে দাও']) {
+    assert.equal(isContinuationPrompt(text), true, text);
+    assert.deepEqual([isPlanContinuation(text), isPlanContinuation(text, true)], [false, true], text);
+  }
+  for (const text of ['yes', 'ok', 'thik ache', 'আচ্ছা']) assert.deepEqual([continuationKind(text), isContinuationPrompt(text), isPlanContinuation(text, true)], ['yes', false, true], text);
+  for (const text of ['continue with the login page', 'fix koro', 'login ta koro', 'chaliye jao kintu color lal koro', 'koro na', 'chalao na', 'shesh hoyeche?', 'continue?', 'next.js diye banao', 'baki koto', 'plan', 'vai', 'thik koro',
+    'ঠিক করো', 'লগইনটা করো', 'চালিয়ে যাও না', 'start the server', 'finish the login', ''])
+    assert.deepEqual([continuationKind(text), isPlanContinuation(text, true)], [null, false], text);
+});
+
+test('"chaliye jao" after a pause keeps the user\'s real request', async () => {
+  await session({ data: halfDone('Build the whole chess game'), mode: 'plan', lead: () => say('Going on.') }, async ({ data, ask }) => {
+    for (const text of ['chaliye jao', 'বাকিটা করো', 'thik ache koro', 'yes please']) {
+      await ask(text);
+      assert.equal(data.lastUserGoal.text, 'Build the whole chess game', text);
+    }
+  });
+});
