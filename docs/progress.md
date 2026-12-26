@@ -23,9 +23,16 @@ Read this first in every new session.
   - Evidence: `plan-quality`, `spec-file` and `honest-card` tests. Core (CI list, 105 files) 985 passed, 0 failed, 4 skipped. The `app` and `desktop` files ran apart. Faults 58 of 58. UI tests not run yet.
   - Limit: parts named in passing are found from three short ones up. The effect with the real model is not measured.
 
+- Fixes, group 3, the plan:
+  - 1: before the end every finished step whose check has not passed since the last change is checked again; one that broke is repaired, at most twice. A new plan with another check runs that check before trusting old work.
+  - 5: the depth of a plan is judged once, when it is saved. A long chain keeps its steps, files and checks.
+  - 7: `step-proof.js` compares a tick with the commands that ran. A missing or failed check is told to the model and named on the card. A plan step that names files of which none exists is not finished.
+  - Evidence: 5 new whole-agent tests fail on `1f5dce5` and pass now. Core (all 108 files) 1004 passed, 0 failed, 5 skipped. Faults 58 of 58. UI tests not run yet.
+  - Limit: a step whose check is only a sentence is still shown as "not checked" at best.
+
 ## In progress
 - Baseline, 78 runs with Bonsai 2 27B (2 bit), one at a time.
 
 ## Next
-- Group 3, the plan: 1, 5, 7. Group 4, memory and history: 3, 19, 20, 22. Then 11, 12 and the rest.
+- Group 4, memory and history: 3, 19, 20, 22. Then 11, 12 and the rest.
 - Show the baseline to the owner. Push or open a pull request only after their yes.
