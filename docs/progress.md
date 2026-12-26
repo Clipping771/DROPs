@@ -53,7 +53,7 @@ Read this first in every new session.
 
 - Night of 27 December, branch `feat/design-idea` (after pull request 171): findings 32 to 47, each with a test. See `audit.md`.
   - Also: Claude Opus 5.6 and Sonnet 5.6 are known; a packed chat no longer breaks their thinking. Checked with a stand-in client only.
-  - Evidence: `design-idea`, `claude-models`, `bangla-messages`, `other-languages`, `tool-slips`, `project-kinds`, `odd-files`, `unix-lines`, `undo-copies`, `dead-ends`, `server-watch` and `weak-model-job` tests. `weak-model-job` is a whole job with every slip at once: the version before stops after the first step, this one finishes and is verified. Full run on `d8534ce`: 1178 passed, 0 failed, 6 skipped. Faults 58 of 58.
+  - Evidence: `design-idea`, `claude-models`, `bangla-messages`, `other-languages`, `tool-slips`, `project-kinds`, `odd-files`, `unix-lines`, `undo-copies`, `dead-ends`, `server-watch` and `weak-model-job` tests. `weak-model-job` is a whole job with every slip at once: the version before stops after the first step, this one finishes and is verified. Full run on `09dfb97`: 1181 passed, 1 failed (a typing slip in a new test, corrected after it; no source changed since), 6 skipped. Faults 58 of 58.
   - Limit: none of it is measured with a real small model yet.
 
 ## In progress

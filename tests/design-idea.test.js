@@ -122,6 +122,6 @@ test('other work hears nothing about design', { timeout: 60_000 }, async (t) => 
 
 test('a long piece of pasted data does not hold the request up', () => {
   const started = Date.now();
-  assert.equal(isLookWork(`make a website for my tea shop ${'a'.repeat(200000)}`), true);
+  assert.equal(design.isLookWork(`make a website for my tea shop ${'a'.repeat(200000)}`), true);
   assert.ok(Date.now() - started < 1000);
 });
