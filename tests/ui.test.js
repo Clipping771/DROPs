@@ -1377,6 +1377,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
 test('a turn shows a live task list, ends with a next-step box whose button replies, and offers Retry and Fork', async () => {
   const http = require('node:http');
   let calls = 0; const bodies = [];
+  let seen = () => {}; const looked = new Promise((r) => { seen = r; });
   const reply = (n) => {
     if (n === 1) return { message: { role: 'assistant', tool_calls: [{ function: { name: 'todo_write', arguments: { todos: [{ content: 'Read the file', status: 'completed' }, { content: 'Explain it', status: 'pending' }] } } }] } };
     if (n === 2) return { message: { role: 'assistant', tool_calls: [{ function: { name: 'wrap_up', arguments: { recap: 'Ami file ta porechi. مرحبا بالعالم — the file says hello.', ask: 'Commit korbo?', options: ['Yes, commit', 'Not yet'] } } }] } };
@@ -1390,7 +1391,9 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['tools'] }));
       if (req.url !== '/api/chat') return res.end('{}');
       const n = ++calls; bodies.push(body);
-      setTimeout(() => res.end(JSON.stringify({ ...reply(n), done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n'), 400);
+      // The turn waits with its second answer until the running step was looked at: on a slow computer it was over before.
+      const answer = () => res.end(JSON.stringify({ ...reply(n), done: true, prompt_eval_count: 5, eval_count: 5 }) + '\n');
+      if (n === 2) looked.then(answer); else setTimeout(answer, 400);
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -1414,6 +1417,7 @@ test('a turn shows a live task list, ends with a next-step box whose button repl
     const activeRow = taskCard.locator('.tci-row.in_progress');
     assert.equal(await activeRow.textContent(), 'Explain it');
     assert.equal(await activeRow.locator('.tci-t').evaluate((el) => getComputedStyle(el).animationName), 'step-shimmer');
+    seen();
     await win.waitForSelector('.wrapup', { state: 'visible', timeout: 15000 });
     const box = await win.textContent('.wrapup');
     assert.match(box, /Ami file ta porechi/);
@@ -2442,21 +2446,29 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   assert.ok(fs.existsSync(path.join(proj, 'src', 'bit', 'index.js')), 'src/bit/index.js installed');
   assert.ok(fs.existsSync(path.join(proj, 'bit.config.json')), 'bit.config.json created');
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
-  await dialog.getByRole('heading', { name: 'Bit', exact: true }).waitFor();
-  await dialog.getByText('npm test', { exact: true }).waitFor();
-  await dialog.getByText('Not yet: needs Git with a first commit', { exact: true }).waitFor();
-  await dialog.getByText('Watching', { exact: true }).waitFor();
+  await dialog.getByRole('heading', { name: 'Everything works.' }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Bit setup' }).count(), 0, 'nothing to set up');
   fs.appendFileSync(path.join(proj, '.bit', 'logs', 'runtime.log'), 'ERROR HTTP 500 at /health\n');
-  await dialog.getByRole('button', { name: 'Look for problems' }).click();
-  await win.waitForFunction(() => /^Bit found/.test(document.querySelector('.bit-note').textContent));
+  await dialog.getByRole('button', { name: 'Look now' }).click();
+  // What broke stands there in plain words; the message itself only under Details. Git and tests are not asked for.
+  await dialog.getByRole('heading', { name: 'A page answers with an error.' }).waitFor();
+  assert.doesNotMatch(await dialog.locator('.bit-say').innerText(), /HTTP|ERROR|Git/);
+  await dialog.getByRole('button', { name: 'Fix it', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Details' }).click();
+  await dialog.getByText('ERROR HTTP 500 at /health', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-  await dialog.locator('.bit-names button.on').filter({ hasText: 'Observed' }).waitFor();
-  // Without Git Bit cannot repair: it says so and offers the chat only.
-  await dialog.locator('.bit-names button.on').filter({ hasText: 'Observed' }).click();
-  await dialog.getByText('To fix it itself, Bit needs Git with a first commit.', { exact: true }).waitFor();
-  assert.equal(await dialog.getByRole('button', { name: 'Let Bit fix it' }).count(), 0);
-  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Ignore' }).click();
+  await dialog.getByRole('heading', { name: 'Everything works.' }).waitFor();
+
+  // Only a project with a maintenance command of its own has a setup page.
+  const configPath = path.join(proj, 'bit.config.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  config.drops.cliPath = path.resolve(__dirname, '../src/cli.js');
+  config.maintenance = { reproCommand: 'npm test', smokeCommand: 'npm test' };
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  await win.evaluate(() => BitPanel.control().refresh());
   await dialog.getByRole('button', { name: 'Bit setup' }).click();
+  await dialog.getByText('Watching', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Run tests', exact: true }).click();
   await dialog.getByText(/1 passed · 0 failed/).waitFor();
   fs.writeFileSync(smokeFile, "require('node:test')('fixture fails', () => require('node:assert/strict').equal(1, 2));");
@@ -2468,11 +2480,6 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   await dialog.getByText(/fixture fails/, { exact: false }).waitFor();
 
   fs.writeFileSync(smokeFile, "require('node:test')('fixture works', () => require('node:assert/strict').equal(1, 1));");
-  const configPath = path.join(proj, 'bit.config.json');
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  config.drops.cliPath = path.resolve(__dirname, '../src/cli.js');
-  config.maintenance = { reproCommand: 'npm test', smokeCommand: 'npm test' };
-  fs.writeFileSync(configPath, JSON.stringify(config));
   const { execFileSync } = require('node:child_process');
   const git = (...args) => execFileSync('git', args, { cwd: proj, stdio: 'pipe' });
   git('init');
@@ -2527,14 +2534,14 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   await win.locator('#tuneMenu #bitTopBtn').click();
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole('heading', { name: 'A fix is ready.' }).waitFor({ timeout: 5000 });
+  await dialog.getByRole('button', { name: 'Bit setup' }).click();
   await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).waitFor();
   // An Escape first leaves what stands beside the drop, then the window.
   await win.keyboard.press('Escape');
-  const drop = dialog.locator('.bit-names button.on').filter({ hasText: 'HTTP 500 on /health' });
-  await drop.waitFor({ timeout: 5000 });
-  assert.equal(await drop.locator('small').textContent(), 'Verified');
+  const drop = dialog.getByRole('button', { name: 'See the fix' });
   await drop.click();
-  await dialog.getByRole('heading', { name: 'HTTP 500 on /health' }).waitFor({ timeout: 5000 });
+  await dialog.getByText('HTTP 500 on /health', { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await dialog.getByRole('link', { name: 'Open draft PR #7' }).getAttribute('href'),
     'https://github.com/example/fixture/pull/7');
   await dialog.getByText('Before the fix', { exact: true }).click();
@@ -2558,63 +2565,76 @@ test('Bit Incidents renders before and after evidence and rejects a changed patc
   await more.click();
   await win.getByRole('menuitem', { name: 'Bit Attention', exact: true }).click();
   await dialog.getByRole('alert').waitFor({ timeout: 5000 });
-  assert.equal(await dialog.getByRole('button', { name: 'Start monitoring', exact: true }).isEnabled(), false);
+  assert.equal(await dialog.getByRole('button', { name: 'Start Bit' }).count(), 0);
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
 
-test('Bit shows what broke as drops: asleep, in the past, and handed to the chat', async () => {
+test('Bit says one thing at a time: what broke in plain words, a fix, asleep, and handed to the chat', async () => {
   const proj = path.join(tmp, 'proj-bit-drops'), write = (file, value) => { fs.mkdirSync(path.dirname(path.join(proj, file)), { recursive: true }); fs.writeFileSync(path.join(proj, file), typeof value === 'string' ? value : JSON.stringify(value)); };
-  const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString(), id = 'b'.repeat(64);
+  const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString(), ids = ['b', 'c'].map((x) => x.repeat(64));
   const cfg = JSON.parse(fs.readFileSync(path.join(root, 'bit.config.json'), 'utf8'));
   Object.assign(cfg, { wakeOnAppStart: false }); cfg.host.testCommand = 'node --test'; cfg.drops.cliPath = 'drops';
   write('bit.config.json', cfg); write('src/bit/index.js', '');
-  write('.bit/proposals/bit-ask.json', { proposalId: 'bit-ask', status: 'pending', source: 'report-only', diffSummary: 'Menu freezes', filesChanged: [], createdAt: ago(1) });
-  write('.bit/proposals/bit-old.json', { proposalId: 'bit-old', status: 'pending', source: 'model', diffSummary: 'Login breaks', filesChanged: ['a.js'], patch: '--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-1\n+2\n', createdAt: ago(2) });
-  write(`.bit/incidents/${id}.json`, { id, status: 'blocked', occurrences: 2, attempts: 1, firstSeenAt: ago(4), lastSeenAt: ago(3), reason: 'Tests still fail.', finding: { summary: '<b>Upload</b> fails' }, checks: { tests: { passed: 1, failed: 1, exitCode: 1, excerpt: 'expected 200' } } });
+  const incident = (id, hours, more) => write(`.bit/incidents/${id}.json`, { id, status: 'awaiting-approval', occurrences: 2, attempts: 0, firstSeenAt: ago(hours + 1), lastSeenAt: ago(hours), ...more });
+  write('.bit/proposals/bit-old.json', { proposalId: 'bit-old', status: 'pending', source: 'model', diffSummary: 'Login breaks', filesChanged: ['a.js'], patch: '--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-1\n+2\n', createdAt: ago(1) });
+  incident(ids[0], 2, { status: 'blocked', attempts: 1, reason: 'Tests still fail.', finding: { summary: "ReferenceError: <b>upload</b> is not defined", evidence: ['at save (src/app.js:12:3)'] }, checks: { tests: { passed: 1, failed: 1, exitCode: 1, excerpt: 'expected 200' } } });
+  incident(ids[1], 5, { finding: { summary: '[2026-12-25T22:57:10.613Z] [browser] request failed: GET http://127.0.0.1:8765/tiny-game.html (net::ERR_CONNECTION_REFUSED)' } });
   await win.evaluate(async (project) => { await window.drops.setSettings({ recentProjects: [project] }); await setProject(project); await Panels.refreshGit(); $('#input').value = ''; await BitPanel.activateOrCheckBit(); }, proj);
-  const dialog = win.getByRole('dialog', { name: 'Bit Manager' }), names = dialog.locator('.bit-names button.on'), named = (text) => names.filter({ hasText: text });
-  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-  await named('Menu freezes').waitFor();
+  const dialog = win.getByRole('dialog', { name: 'Bit Manager' }), names = dialog.locator('.bit-names button.on'), named = (text) => names.filter({ hasText: text }), says = (name) => dialog.locator('.bit-say:not(.off)').getByRole('heading', { name }).waitFor(), press = (name) => dialog.getByRole('button', { name, exact: true }).click();
+  // A fix from before this start of DROPs cannot go in unchecked, so it is not offered as ready.
+  await says('This fix needs a new check.');
   // The drops float, their names stand still: a name that moves cannot be clicked on a slow computer.
   const places = () => names.evaluateAll((all) => all.map((el) => el.style.transform));
   await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 3);
   const first = await places();
   await win.waitForTimeout(700);
   assert.deepEqual(await places(), first);
-  // A fix from before this start of DROPs cannot go in, so it is not offered as ready. Text of a log is never HTML.
-  assert.match(await named('Login breaks').textContent(), /Needs a new test/);
-  assert.equal(await dialog.locator('.bit-names b').count(), 0);
-  assert.match(await dialog.locator('.bit-say').innerText(), /Three things need you/);
+  // The sentence and its buttons stand clear of the drops' names, also in a small window.
+  const clear = () => win.evaluate(() => { const top = document.querySelector('.bit-say').getBoundingClientRect().top; return [...document.querySelectorAll('.bit-names button.on')].every((el) => el.getBoundingClientRect().bottom <= top); });
+  assert.ok(await clear());
 
-  // Back in time: three hours ago only the first problem was known, and there is nothing to decide.
-  await dialog.locator('#bitWhen').evaluate((el) => { el.value = '300'; el.dispatchEvent(new Event('input')); });
-  await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 1);
-  assert.match(await dialog.locator('.bit-say').innerText(), /^At .*One thing was broken/s);
-  await names.click();
-  await dialog.getByText(/not fixed yet/).last().waitFor();
-  assert.equal(await dialog.locator('.bit-acts button').count(), 1);
-  await win.keyboard.press('Escape');
-  await dialog.getByRole('button', { name: 'Now', exact: true }).click();
-  await named('Menu freezes').waitFor();
+  // A server that was off is nothing to repair: Bit says so, and it can be put away.
+  await named('Page did not open').click();
+  await says('tiny-game.html did not open.');
+  assert.match(await dialog.locator('.bit-say').innerText(), /server was off/);
+  assert.equal(await dialog.getByRole('button', { name: 'Fix it', exact: true }).count(), 0);
+  await press('All right');
+  await win.waitForFunction(() => document.querySelectorAll('.bit-names button.on').length === 2);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(proj, `.bit/incidents/${ids[1]}.json`), 'utf8')).ignoredAt);
 
-  await dialog.getByRole('button', { name: 'Let Bit sleep' }).click();
-  await dialog.getByRole('heading', { name: 'Bit is asleep.' }).waitFor();
+  await press('Let Bit sleep');
+  await says('Bit is asleep.');
   assert.ok(fs.existsSync(path.join(proj, '.bit', 'KILL')));
-  await dialog.getByRole('button', { name: 'Wake Bit' }).click();
-  await dialog.getByRole('heading', { name: 'Three things need you.' }).waitFor();
+  await dialog.locator('.bit-do').getByRole('button', { name: 'Wake Bit' }).click();
+  await says('This fix needs a new check.');
   assert.equal(fs.existsSync(path.join(proj, '.bit', 'KILL')), false);
+  await press('No, thanks');
+  await says('Bit could not fix this one.');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(proj, '.bit/proposals/bit-old.json'), 'utf8')).status, 'rejected');
 
-  await named('Menu freezes').click();
-  await dialog.getByRole('button', { name: 'Reject' }).click();
-  await dialog.getByRole('heading', { name: 'Two things need you.' }).waitFor();
-  assert.equal(JSON.parse(fs.readFileSync(path.join(proj, '.bit/proposals/bit-ask.json'), 'utf8')).status, 'rejected');
-
-  // "Fix it in the chat" writes the problem in the message box and sends nothing.
-  await named('Upload').click();
-  await dialog.getByRole('button', { name: 'Fix it in the chat' }).click();
+  // Text of a log is never HTML.
+  await press('Details');
+  await dialog.getByText('src/app.js, line 12', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('b', { hasText: 'upload' }).count(), 0);
+  await win.keyboard.press('Escape');
+  // "Solve it in the chat" writes the problem in the message box and sends nothing.
+  await press('Solve it in the chat');
   await dialog.waitFor({ state: 'detached' });
-  assert.match(await win.locator('#input').inputValue(), /<b>Upload<\/b> fails[\s\S]*Tests still fail\.[\s\S]*expected 200/);
+  assert.match(await win.locator('#input').inputValue(), /<b>upload<\/b> is not defined[\s\S]*src\/app\.js, line 12[\s\S]*Tests still fail\.[\s\S]*expected 200/);
   await win.evaluate(() => { $('#input').value = ''; autosize(); updateComposer(); });
+});
+
+test('Bit has a plain sentence for the errors people meet most', async () => {
+  const said = await win.evaluate((list) => list.map((summary) => { const e = window.BitWords.explain({ summary }); return [e.broken, e.why, e.away]; }), [
+    "TypeError: Cannot read properties of undefined (reading 'name')", "Error: Cannot find module 'express'", 'GET /img/cup-old.png 404 (Not Found)', 'SyntaxError: Unexpected token }',
+    'Error: listen EADDRINUSE: address already in use :::3000', 'AssertionError [ERR_ASSERTION]: 1 == 2', 'cart is not a function', 'some words nobody knows',
+  ]);
+  assert.deepEqual(said, [
+    ['Something is missing.', 'The code looks for “name”, but there is nothing to look in.', false], ['A part of the project is missing.', 'The code asks for “express”, but it is not there.', false],
+    ['A file is missing on a page.', 'The page asks for “cup-old.png”, but it is not there.', false], ['The code cannot be read.', 'There is a typing mistake in it.', false],
+    ['The app could not start.', 'Another program already uses its place, port 3000.', true], ['A test fails.', 'The project does not do what its test expects.', false],
+    ['The code stops.', '“cart” cannot do what the code asks of it.', false], ['Something went wrong.', 'Bit saw an error message. You find it under Details.', false],
+  ]);
 });
 
 test('scratch projects register a writable folder and the composer menu inserts shortcuts', async () => {

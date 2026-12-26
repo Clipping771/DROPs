@@ -13,7 +13,7 @@ const { listIncidents, saveIncident } = require('../../src/bit/incident-maintena
 const EVIDENCE = "TypeError: Cannot read properties of undefined (reading 'name')\n    at greet (app.cjs:1:40)";
 
 /** A project in which Bit saw one error, and the commands of the app without its window. */
-function setup(t, { commit = true, testCommand = 'node check.cjs', fix = 'good' } = {}) {
+function setup(t, { commit = true, dirty = false, testCommand = 'node check.cjs', fix = 'good', answer = 'Guards a missing user\n\nRESULT: Guests are greeted again.' } = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bit-app-repair-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '../../bit.config.json'), 'utf8'));
@@ -30,6 +30,7 @@ function setup(t, { commit = true, testCommand = 'node check.cjs', fix = 'good' 
     git(root, ['init']); git(root, ['add', '.']);
     git(root, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'Fixture']);
   }
+  if (dirty) write('app.cjs', '// not committed yet\r\nmodule.exports = (user) => user.name;\n');
   const id = 'c'.repeat(64), seen = new Date(Date.now() - 60_000).toISOString();
   const finding = { id: 'f1', fingerprint: `sha256:${id}`, kind: 'null-guard', severity: 'medium', confidence: 0.8, summary: 'Cannot read properties of undefined', evidence: [EVIDENCE], detectedAt: seen };
   saveIncident(root, { id, status: 'awaiting-approval', attempts: 0, occurrences: 1, firstSeenAt: seen, lastSeenAt: seen, finding });
@@ -38,17 +39,20 @@ function setup(t, { commit = true, testCommand = 'node check.cjs', fix = 'good' 
   const handlers = new Map();
   /** @type {any[]} */
   const prompts = [];
+  /** @type {any} */
+  const kit = {};
   /** @type {(event: any) => void} */
   let finish = () => {};
   class FixtureAgent {
     constructor(/** @type {any} */ data) { this.data = data; }
     async send(/** @type {string} */ prompt) {
       prompts.push(prompt);
+      kit.look?.(this.data.projectDir);
       if (fix === 'throws') throw new Error('The model did not answer.');
-      if (fix !== 'none') fs.writeFileSync(path.join(this.data.projectDir, 'app.cjs'), fix === 'good' ? 'module.exports = (user) => user?.name;\n' : 'module.exports = () => 1;\n');
+      if (fix !== 'none') fs.writeFileSync(path.join(this.data.projectDir, 'app.cjs'), fix === 'good' ? fs.readFileSync(path.join(this.data.projectDir, 'app.cjs'), 'utf8').replace('user.name', 'user?.name') : 'module.exports = () => 1;\n');
       Object.assign(this.data.usage, { requestsStarted: 1, requests: 1, input: 500, output: 500, cost: 0.01 });
       this.data.turns.push({ text: prompt }); // as in a real session: the request, not the answer
-      this.data.messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }, { role: 'assistant', content: [{ type: 'text', text: 'Guards a missing user' }] }];
+      this.data.messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }, { role: 'assistant', content: [{ type: 'text', text: answer }] }];
     }
     async dispose() {}
   }
@@ -72,7 +76,7 @@ function setup(t, { commit = true, testCommand = 'node check.cjs', fix = 'good' 
     return { answer, event };
   };
   const proposalsDir = path.join(root, '.bit', 'proposals');
-  return { root, id, finding, prompts, call, repair, proposalsDir, app: () => fs.readFileSync(path.join(root, 'app.cjs'), 'utf8') };
+  return Object.assign(kit, { root, id, finding, prompts, call, repair, proposalsDir, app: () => fs.readFileSync(path.join(root, 'app.cjs'), 'utf8') });
 }
 const BEFORE = 'module.exports = (user) => user.name;\n';
 
@@ -88,7 +92,9 @@ test('a problem Bit saw is repaired from the app: one yes writes and tests a fix
   const waiting = await s.call('bit:details');
   assert.equal(waiting.incidents.length, 0, 'the problem is not shown twice');
   assert.equal(waiting.proposals[0].usable, true);
-  assert.equal(waiting.proposals[0].diffSummary, 'Guards a missing user');
+  assert.match(waiting.proposals[0].diffSummary, /^Guards a missing user/);
+  assert.equal(waiting.proposals[0].result, 'Guests are greeted again.');
+  assert.equal(waiting.proposals[0].untested, false);
   assert.match(waiting.proposals[0].patch, /user\?\.name/);
 
   assert.equal((await s.call('bit:decide', { proposalId: answer.proposalId, decision: 'approve' })).status, 'applied');
@@ -126,17 +132,59 @@ test('a rejected problem stays away until it happens again', async (t) => {
   assert.equal(s.app(), BEFORE);
 });
 
-test('Bit says what a project lacks for a repair, and refuses one without it', async (t) => {
-  const bare = setup(t, { commit: false, testCommand: 'TODO-CONFIRM' });
-  assert.deepEqual((await bare.call('bit:details')).repairNeeds, ['Git with a first commit', 'a test command in bit.config.json']);
-  assert.match((await bare.repair()).answer.error, /needs Git with a first commit and a test command/);
-  assert.deepEqual(loadProposals(bare.proposalsDir), []);
+test('Bit repairs a project without Git, and one with changes that are not committed, in its own copy', { timeout: 60_000 }, async (t) => {
+  for (const options of [{ commit: false }, { dirty: true }]) {
+    const s = setup(t, options), before = s.app();
+    fs.mkdirSync(path.join(s.root, 'node_modules', 'dep'), { recursive: true });
+    fs.writeFileSync(path.join(s.root, 'node_modules', 'dep', 'index.js'), '');
+    fs.writeFileSync(path.join(s.root, '.env'), 'SECRET=1\n');
+    if (options.dirty) fs.appendFileSync(path.join(s.root, '.gitignore'), '.env\nnode_modules/\n');
+    /** @type {string[]} */
+    const copied = [];
+    s.look = (/** @type {string} */ dir) => copied.push(...fs.readdirSync(dir));
+    assert.deepEqual((await s.call('bit:details')).repairNeeds, []);
+    const { answer, event } = await s.repair();
+    assert.equal(event?.kind, 'state', JSON.stringify({ answer, event }));
+    assert.ok(copied.includes('app.cjs'));
+    assert.ok(!copied.includes('.env'), 'secrets stay out of the copy');
+    assert.equal(s.app(), before);
+    const [proposal] = (await s.call('bit:details')).proposals;
+    assert.deepEqual(proposal.filesChanged, ['app.cjs']);
+    assert.deepEqual(fs.readdirSync(path.join(s.root, '.bit', 'worktrees')), [], 'the copy is gone');
 
-  const asleep = setup(t);
-  fs.writeFileSync(path.join(asleep.root, '.bit', 'KILL'), '');
-  assert.equal((await asleep.repair()).answer.ok, false);
-  assert.equal((await asleep.repair('d'.repeat(64))).answer.ok, false);
-  assert.equal(asleep.prompts.length, 0);
+    fs.writeFileSync(path.join(s.root, 'app.cjs'), 'changed by the person\n');
+    const refused = await s.call('bit:decide', { proposalId: answer.proposalId, decision: 'approve' });
+    assert.equal(refused.ok, false, 'a file the person changed meanwhile is not written over');
+    assert.equal(s.app(), 'changed by the person\n');
+    fs.writeFileSync(path.join(s.root, 'app.cjs'), before);
+    assert.equal((await s.call('bit:decide', { proposalId: answer.proposalId, decision: 'approve' })).status, 'applied');
+    assert.equal(s.app(), before.replace('user.name', 'user?.name'), 'every other byte stays');
+    assert.equal(fs.existsSync(path.join(s.root, '.git')), Boolean(options.dirty), 'Bit makes no Git in the project');
+  }
+});
+
+test('without tests the fix is shown as not tested; a test that fails is never taken for none', { timeout: 60_000 }, async (t) => {
+  const s = setup(t, { commit: false, testCommand: 'TODO-CONFIRM', answer: 'Done.' });
+  assert.equal((await s.repair()).event?.kind, 'state');
+  const [proposal] = (await s.call('bit:details')).proposals;
+  assert.equal(proposal.untested, true);
+  assert.equal(proposal.result, '');
+  assert.equal(proposal.verificationLevel, 'UNVERIFIED');
+  const failing = setup(t, { commit: false, fix: 'wrong' });
+  assert.equal((await failing.repair()).event?.kind, 'fix-failed');
+});
+
+test('a problem that was ignored stays away until it happens again, and a sleeping Bit repairs nothing', async (t) => {
+  const s = setup(t);
+  assert.equal((await s.call('bit:ignore', s.id)).ok, true);
+  assert.equal((await s.call('bit:details')).incidents.length, 0);
+  const [incident] = listIncidents(s.root);
+  saveIncident(s.root, { ...incident, lastSeenAt: new Date(Date.now() + 1000).toISOString() });
+  assert.equal((await s.call('bit:details')).incidents.length, 1);
+  assert.equal((await s.call('bit:ignore', 'd'.repeat(64))).ok, false);
+  fs.writeFileSync(path.join(s.root, '.bit', 'KILL'), '');
+  assert.equal((await s.repair()).answer.ok, false);
+  assert.equal(s.prompts.length, 0);
 });
 
 test('a ready-made repair that does not fit goes back to pending with its reason, and Bit can write one instead', { timeout: 30_000 }, async (t) => {
@@ -152,4 +200,20 @@ test('a ready-made repair that does not fit goes back to pending with its reason
   assert.equal(s.app(), BEFORE);
   const { event } = await s.repair('bit-ready-made');
   assert.equal(event.kind, 'state', JSON.stringify(event));
+});
+
+test('an error in the log keeps its stack trace, with the files as the project names them', (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bit-app-repair-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { collectObservations } = require('../../src/bit/watcher');
+  fs.writeFileSync(path.join(root, 'run.log'), [
+    'started', "TypeError: Cannot read properties of undefined (reading 'name')", `    at greet (${path.join(root, 'src', 'app.js')}:1:39)`, '    at node:internal/main:5:1',
+    'ERROR HTTP 500 at /health', 'ERROR HTTP 500 at /cart', '',
+  ].join('\n'));
+  const seen = collectObservations({ rootDir: root, logFiles: ['run.log'] });
+  assert.equal(seen.length, 3);
+  assert.deepEqual(seen.map((o) => o.rawLineCount), [3, 1, 1]);
+  assert.match(seen[0].text.replace(/\\/g, '/'), /\(src\/app\.js:1:39\)/);
+  assert.ok(!seen[0].text.includes(root));
+  assert.deepEqual(collectObservations({ rootDir: root, logFiles: ['run.log'] }), []);
 });

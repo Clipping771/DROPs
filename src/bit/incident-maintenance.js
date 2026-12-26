@@ -43,6 +43,7 @@ const OPEN_STATES = ['awaiting-approval', 'blocked', 'interrupted'];
 function openIncidents(incidents, proposals) {
   return incidents.flatMap((incident) => {
     if (!OPEN_STATES.includes(incident.status)) return [incident];
+    if (Date.parse(incident.ignoredAt) >= Date.parse(incident.lastSeenAt)) return [];
     const own = proposals.filter((p) => p.findingFingerprint && p.findingFingerprint === incident.finding?.fingerprint);
     if (own.some((p) => p.status === 'pending' || (p.closedAt && Date.parse(p.closedAt) >= Date.parse(incident.lastSeenAt)))) return [];
     const failed = own.filter((p) => ['refused', 'rolled-back'].includes(p.status)).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);

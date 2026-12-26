@@ -221,6 +221,112 @@ function recoverIncompleteWorktrees(rootDir, worktreesRoot, branchPrefix = 'bit/
   return recovered;
 }
 
+/** Whether a repair can start from the last commit: there is one, and nothing in the project differs from it. */
+function matchesCommit(rootDir) {
+  if (!isGitRepo(rootDir)) return false;
+  try {
+    git(rootDir, ['rev-parse', '--verify', 'HEAD']);
+    return !git(rootDir, ['status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude).bit']);
+  } catch { return false; }
+}
+
+const COPY_SKIPS = ['node_modules', '.git', '.bit', '.next', 'coverage', '.venv', 'venv', '__pycache__'];
+const COPY_LIMITS = { files: 20_000, bytes: 500 * 1024 * 1024 };
+const isSecretFile = (name) => /^\.env(?:\.(?!example$|sample$).+)?$/i.test(name);
+
+/**
+ * A copy of the project as it is now, with a Git history of its own: for projects without Git, without a commit, or
+ * with changes that are not committed. Neither the project nor its Git is touched. Files that Git ignores, and .env
+ * files, stay out, as they do in a worktree.
+ * @param {string} rootDir
+ * @param {string} copyDir
+ */
+async function createCopy(rootDir, copyDir) {
+  const parent = path.dirname(copyDir);
+  await fs.promises.mkdir(parent, { recursive: true });
+  // What an interrupted repair left behind: only folders this function made.
+  for (const name of await fs.promises.readdir(parent)) {
+    if (fs.existsSync(path.join(parent, name, '.git', 'bit-copy'))) await discardCopy(path.join(parent, name));
+  }
+  if (fs.existsSync(copyDir)) throw new Error('The folder for the copy is already in use.');
+  let files = [];
+  if (isGitRepo(rootDir)) {
+    const tracked = new Set(git(rootDir, ['ls-files', '-z', '--cached']).split('\0'));
+    files = [...new Set(git(rootDir, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter(Boolean))]
+      .filter((rel) => !rel.split('/').some((part) => COPY_SKIPS.includes(part)) && (!isSecretFile(path.posix.basename(rel)) || tracked.has(rel)));
+  } else {
+    const walk = async (/** @type {string} */ rel) => {
+      for (const entry of await fs.promises.readdir(path.join(rootDir, rel), { withFileTypes: true })) {
+        if (COPY_SKIPS.includes(entry.name) || isSecretFile(entry.name)) continue;
+        const next = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) await walk(next); else if (entry.isFile()) files.push(next);
+        if (files.length > COPY_LIMITS.files) return;
+      }
+    };
+    await walk('');
+  }
+  const tooLarge = () => new Error('This project is too large for Bit to copy.');
+  if (files.length > COPY_LIMITS.files) throw tooLarge();
+  try {
+    await fs.promises.mkdir(path.join(copyDir, '.git'), { recursive: true });
+    await fs.promises.writeFile(path.join(copyDir, '.git', 'bit-copy'), '');
+    let bytes = 0;
+    for (const rel of files) {
+      const stat = await fs.promises.lstat(path.join(rootDir, rel)).catch(() => null);
+      if (!stat?.isFile()) continue;
+      bytes += stat.size;
+      if (bytes > COPY_LIMITS.bytes) throw tooLarge();
+      await fs.promises.mkdir(path.dirname(path.join(copyDir, rel)), { recursive: true });
+      await fs.promises.copyFile(path.join(rootDir, rel), path.join(copyDir, rel), fs.constants.COPYFILE_FICLONE);
+    }
+    git(copyDir, ['init', '-q']);
+    const info = path.join(copyDir, '.git', 'info');
+    await fs.promises.mkdir(info, { recursive: true });
+    await fs.promises.writeFile(path.join(info, 'attributes'), '* -text -ident -filter -working-tree-encoding\n'); // every byte stays as it is
+    await fs.promises.writeFile(path.join(info, 'exclude'), COPY_SKIPS.map((name) => `${name}\n`).join(''));
+    for (const [key, value] of [['core.autocrlf', 'false'], ['core.longpaths', 'true'], ['core.hooksPath', '.git/no-hooks'], ['commit.gpgSign', 'false'], ['user.name', 'Bit'], ['user.email', 'bit@localhost']]) git(copyDir, ['config', key, value]);
+    git(copyDir, ['add', '-A']);
+    git(copyDir, ['commit', '-q', '--no-verify', '--allow-empty', '-m', 'The project as Bit found it']);
+    return { baseHead: git(copyDir, ['rev-parse', 'HEAD']) };
+  } catch (error) { await discardCopy(copyDir); throw error; }
+}
+const discardCopy = (/** @type {string} */ copyDir) => fs.promises.rm(copyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+
+/** What the changed files were in the copy, and what they are now, byte for byte. Null: there is no such file. */
+function readCopyChange(copyDir, files) {
+  const read = (/** @type {string} */ spec) => {
+    try { git(copyDir, ['cat-file', '-e', spec]); } catch { return null; }
+    return withCapturedStdio((stdio) => execFileSync('git', ['cat-file', 'blob', spec], { cwd: copyDir, maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio }), ['ignore', 'pipe', 'pipe']);
+  };
+  return files.map((file) => ({ file, before: read(`HEAD:${file}`), after: read(`:${file}`) }));
+}
+
+/** Puts a change that was tested in a copy in the project. All of it goes in, or nothing. */
+function applyCopyChange(rootDir, change) {
+  const root = fs.realpathSync.native(rootDir);
+  const targets = change.map(({ file, before, after }) => {
+    const abs = path.join(root, file);
+    let real = path.dirname(abs);
+    while (!fs.existsSync(real)) real = path.dirname(real);
+    const inside = path.relative(root, fs.realpathSync.native(real));
+    if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) throw new Error('The fix would change a file outside the project.');
+    const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error('The files changed during verification. Bit left the project as it is.');
+    const now = stat ? fs.readFileSync(abs) : null;
+    if (before === null ? now !== null : !now?.equals(before)) throw new Error('The files changed during verification. Bit left the project as it is.');
+    return { abs, before, after };
+  });
+  const put = (/** @type {string} */ abs, /** @type {Buffer | null} */ content) => {
+    if (content === null) { fs.rmSync(abs, { force: true }); return; }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  /** @type {typeof targets} */
+  const done = [];
+  try { for (const target of targets) { done.push(target); put(target.abs, target.after); } }
+  catch (error) { for (const target of done) put(target.abs, target.before); throw error; }
+}
+
 function templatePatch(worktree) {
   return withCapturedStdio((stdio) => execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], {
     cwd: worktree, maxBuffer: GIT_MAX_BUFFER, windowsHide: true, stdio,
@@ -244,7 +350,7 @@ function applyTemplatePatch(rootDir, { baseCommit, files, patch }) {
   }));
 }
 
-module.exports = { prepareWorktreeDependencies, stagedCandidateUnchanged,
+module.exports = { matchesCommit, createCopy, discardCopy, readCopyChange, applyCopyChange, prepareWorktreeDependencies, stagedCandidateUnchanged,
   isGitRepo,
   git,
   createWorktree,

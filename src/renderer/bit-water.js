@@ -3,7 +3,7 @@
 
 window.BitWater = (() => {
   // Where a small drop may float around the large one, as angles. What does not fit here stands in the list.
-  const PLACES = [-.62, 2.55, .42, 3.62, -.1, 3.08], SLOTS = PLACES.length + 1;
+  const PLACES = [-.62, 3.76, -.05, 3.19, .36, 2.78], SLOTS = PLACES.length + 1;
   const VERT = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0., 1.); }';
   // Every drop is a real solid of water: distances in pixels, melted together where they touch.
   const FRAG = `precision highp float; uniform vec2 size; uniform float time, glow, stir, ice, scan; uniform vec3 paper; uniform vec4 b[${SLOTS}]; uniform float tone[${SLOTS}];

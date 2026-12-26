@@ -37,8 +37,8 @@ const BitPanel = (() => {
         ? 'Bit armed — will activate automatically when the current task finishes (click to cancel)'
         : 'Click to activate Bit Manager for this project';
     } else if (st === 'KILLED') {
-      lbl.textContent = 'Bit Killed';
-      btn.title = 'Bit kill switch active — click to inspect status';
+      lbl.textContent = 'Bit Asleep';
+      btn.title = 'Bit is asleep — click to open it';
     } else if (needsAttention) {
       lbl.textContent = 'Bit Attention';
       btn.title = 'Open Bit setup to review the monitoring error';
@@ -46,8 +46,8 @@ const BitPanel = (() => {
       lbl.textContent = 'Bit Paused';
       btn.title = 'Bit Manager paused — click to run health check';
     } else if (st === 'WAITING_APPROVAL') {
-      lbl.textContent = waiting > 0 ? `Bit: ${waiting} Pending` : 'Bit Pending';
-      btn.title = 'Bit has proposals waiting for approval — click to run check';
+      lbl.textContent = waiting > 0 ? `Bit: ${waiting} Waiting` : 'Bit Waiting';
+      btn.title = 'Bit waits for your answer — click to open it';
     } else if (monitoring) {
       lbl.textContent = 'Bit Active';
       btn.title = 'Bit is monitoring this project — click to view status';
@@ -56,33 +56,16 @@ const BitPanel = (() => {
       btn.title = 'Open Bit setup to view or start monitoring';
     }
   }
+  /** What the person is told while Bit's window is closed. Only what matters to them, in plain words. */
   function formatBitEventMessage(ev) {
     if (!ev) return '';
-    if (ev.kind === 'state') {
-      const extra = ev.waitingProposals ? ` (${ev.waitingProposals} pending)` : '';
-      return `Bit state: ${ev.prevState} → ${ev.state}${extra}`;
-    }
-    if (ev.kind === 'installed') return `Bit activated (${ev.state || 'SLEEPING'})`;
-    if (ev.kind === 'uninstalled') return 'Bit removed from project';
-    if (ev.kind === 'fix-start') return `Bit diagnosing & fixing ${ev.summary || ev.issueKind || 'error'}…`;
-    if (ev.kind === 'fix-applied') return `Bit fixed ${ev.issueKind || 'issue'}: ${ev.summary || 'verified'}`;
-    if (ev.kind === 'fix-failed') return `Bit could not auto-fix ${ev.issueKind || 'issue'}${ev.error ? `: ${ev.error}` : ''}`;
-    if (ev.kind === 'activity') {
-      const d = ev.details || {};
-      switch (ev.event) {
-        case 'wake': return `Bit woke up (${d.trigger || 'auto'})`;
-        case 'finding': return `Bit found issue: ${d.kind || 'finding'}`;
-        case 'proposal': return `Bit created proposal${ev.proposalId ? ` ${ev.proposalId}` : ''}`;
-        case 'apply': return `Bit applied fix${ev.proposalId ? ` ${ev.proposalId}` : ''}`;
-        case 'rollback': return `Bit rolled back${ev.proposalId ? ` ${ev.proposalId}` : ''}${d.error ? `: ${d.error}` : ''}`;
-        case 'paused-circuit-breaker': return 'Bit paused (circuit breaker tripped)';
-        case 'kill-check': return `Bit stopped (${d.reason || 'kill switch'})`;
-        case 'config-invalid': return 'Bit paused (invalid bit.config.json)';
-        case 'chaos-recovery': return 'Bit recovered incomplete worktrees';
-        case 'sleep': return `Bit finished (${d.findings ?? 0} findings, ${d.proposals ?? 0} proposals)`;
-        default: return `Bit: ${ev.event}`;
-      }
-    }
+    if (ev.kind === 'state' && ev.state === 'WAITING_APPROVAL') return 'Bit has a fix ready. Open Bit to see it.';
+    if (ev.kind === 'installed') return 'Bit is watching this project.';
+    if (ev.kind === 'uninstalled') return 'Bit was removed from this project.';
+    if (ev.kind === 'fix-start') return 'Bit is writing a fix…';
+    if (ev.kind === 'fix-applied') return 'The fix is in your project.';
+    if (ev.kind === 'fix-failed') return `Bit could not fix this one${ev.error ? `: ${ev.error}` : '.'}`;
+    if (ev.kind === 'activity') return { 'maintenance-incident': 'Bit found something broken. Open Bit to see it.', 'config-invalid': 'Bit cannot read bit.config.json.', 'paused-circuit-breaker': 'Bit paused itself after several failed fixes.' }[ev.event] || '';
     return '';
   }
   function notifyBit(msg) {
@@ -94,7 +77,7 @@ const BitPanel = (() => {
     if (!ev) return;
     if (ev.project && ev.project !== S.project) return;
     const suppressUiCheckDup = bitCheckInFlight && ev.kind === 'activity' && (ev.event === 'wake' || ev.event === 'sleep');
-    if (!suppressUiCheckDup) notifyBit(formatBitEventMessage(ev));
+    if (!suppressUiCheckDup && bitControl?.project !== S.project) notifyBit(formatBitEventMessage(ev));
     await refreshBit();
     if (bitControl?.project === S.project) await bitControl.refresh();
     if (ev.kind === 'fix-applied' || (ev.kind === 'activity' && ev.event === 'apply')) loadTree();
@@ -138,41 +121,34 @@ const BitPanel = (() => {
       loadTree();
       renderStatus();
       if (fromArmed) toast(res.monitoringError || `Bit installed for ${baseName(project)}. Open Bit to see monitoring status.`);
-      else await openBitControlCenter('setup', res.monitoringError || '');
+      else await openBitControlCenter(res.monitoringError || '');
       return;
     }
     bitCheckInFlight = true;
     try {
-      const live = ['checking', 'waiting'].includes(S.bit?.worker?.status) && S.bit?.configValid && S.bit?.state !== 'KILLED';
-      await openBitControlCenter(live || S.bit?.state === 'KILLED' ? '' : 'setup');
+      await openBitControlCenter();
     } finally {
       bitCheckInFlight = false;
     }
   }
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-  const count = (n) => COUNT[n] || String(n);
-  const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const DAY = 24 * 3600 * 1000;
-  /** Everything Bit knows about, as drops: what it is called, how it stands, and since when. */
+  /** Everything Bit knows about, as drops: what it is called in plain words and how it stands. */
   function bitThings(data) {
-    const things = [], history = data.history || [], time = (value) => Date.parse(value || '') || 0;
+    const things = [], time = (value) => Date.parse(value || '') || 0;
     for (const p of data.proposals || []) {
-      const pending = p.status === 'pending', ready = Boolean(p.patch && p.usable), at = Boolean(p.fixing), applied = p.status === 'applied', done = applied ? time(history.find((e) => e.event === 'apply' && e.proposalId === p.proposalId)?.timestamp) : 0;
-      if (!pending && !done) continue;
+      if (p.status !== 'pending') continue;
+      const ready = Boolean(p.patch && p.usable), at = Boolean(p.fixing), say = window.BitWords.explain(p.finding, p.diffSummary || p.action);
+      const incident = (data.seen || []).find((i) => i.finding?.fingerprint === p.findingFingerprint && p.findingFingerprint);
       things.push({
-        id: `p:${p.proposalId}`, proposal: p, title: p.finding?.summary || p.diffSummary || p.action || 'A problem in the project', open: pending,
-        rank: at ? 2 : ready ? 0 : 1, tone: at ? 2 : ready || applied ? 1 : 3, state: applied ? 'In your project' : at ? 'Being fixed' : ready ? 'Fix ready' : p.patch ? 'Needs a new test' : 'Needs your yes',
-        found: time(p.createdAt), ready: p.patch ? time(p.createdAt) : 0, ended: done,
+        id: incident ? `i:${incident.id}` : `p:${p.proposalId}`, proposal: p, say, // one problem stays one drop while it is fixed
+         title: say.message || 'A problem in the project', seen: incident,
+        rank: at ? 2 : ready ? 0 : 1, tone: at ? 2 : ready ? 1 : 3, state: at ? 'work' : ready ? 'ready' : p.patch ? 'old' : p.pendingReason ? 'failed' : 'broken', found: time(p.createdAt),
       });
     }
-    const states = {
-      'awaiting-approval': [3, 3, data.maintenanceEnabled ? 'Waits for the repair' : data.repairNeeds?.length ? 'Observed' : 'Needs your yes'], running: [2, 2, 'Testing the fix'],
-      interrupted: [1, 3, 'Interrupted'], blocked: [1, 3, 'Not fixed'], verified: [0, 1, 'Verified'],
-    };
+    const states = { 'awaiting-approval': [3, 3, 'broken'], running: [2, 2, 'work'], interrupted: [1, 3, 'failed'], blocked: [1, 3, 'failed'], verified: [0, 1, 'verified'] };
     for (const i of data.incidents || []) {
-      const [rank, tone, state] = i.failedRepair ? states.blocked : states[i.status] || [1, 3, 'Unknown state'];
-      things.push({ id: `i:${i.id}`, incident: i, title: i.finding?.summary || 'A problem in the app', open: true, rank, tone, state, found: time(i.firstSeenAt || i.lastSeenAt), ready: time(i.verifiedAt), ended: 0 });
+      const [rank, tone, state] = i.failedRepair ? states.blocked : states[i.status] || [1, 3, 'failed'], say = window.BitWords.explain(i.finding, 'A problem in the app');
+      things.push({ id: `i:${i.id}`, incident: i, say, title: say.message, seen: i, rank, tone, state, found: time(i.firstSeenAt || i.lastSeenAt) });
     }
     return things.sort((a, b) => a.rank - b.rank || b.found - a.found);
   }
@@ -188,31 +164,30 @@ const BitPanel = (() => {
     return pre;
   }
 
-  async function openBitControlCenter(initialSide = '', initialError = '') {
+  async function openBitControlCenter(initialError = '') {
     const project = S.project;
     if (bitControl?.project === project) return;
     bitControl?.close();
     const opener = /** @type {HTMLElement} */ (document.activeElement);
     /** @type {any} */
     let data = null;
-    let side = initialSide, picked = '', T = 0, from = 0, now = Date.now(), setupAction = '', setupError = initialError, request = 0, drawn = '', scanning = false, alone = 0;
-    const drops = new Map(), patches = new Map();
+    let side = '', picked = '', current = '', done = '', written = '', setupAction = '', setupError = initialError, request = 0, drawn = '', scanning = false, alone = 0, wordTimer = 0, doneTimer = 0;
+    const drops = new Map(), patches = new Map(), trouble = new Map();
 
     const page = h('div', 'bit-page');
     page.tabIndex = -1;
     page.setAttribute('role', 'dialog'); page.setAttribute('aria-modal', 'true'); page.setAttribute('aria-label', 'Bit Manager');
     page.innerHTML = `<div class="bit-stage"><canvas aria-hidden="true"></canvas></div>
-      <div class="bit-top"><b>DROPs</b><i>/</i><span>Bit</span><div><button type="button" id="bitPower">${icon('power')}</button><button type="button" id="bitGear" aria-label="Bit setup" title="Bit setup">${icon('sliders')}</button><button type="button" id="bitClose" aria-label="Close Bit Manager" title="Close">${icon('x')}</button></div></div>
+      <div class="bit-top"><b>DROPs</b><i>/</i><span>Bit</span><div><button type="button" id="bitPower">${icon('power')}</button><button type="button" id="bitClose" aria-label="Close Bit Manager" title="Close">${icon('x')}</button></div></div>
       <div class="bit-names"></div>
-      <div class="bit-say"><h1></h1><p></p><button type="button" id="bitAll"></button></div>
-      <div class="bit-day" hidden><output for="bitWhen"></output><div class="bit-ticks" aria-hidden="true"></div><input id="bitWhen" type="range" min="0" max="1000" step="1" value="1000" aria-label="Look back"><span></span><button type="button" id="bitNow">Now</button></div>
+      <div class="bit-say" aria-live="polite"></div>
       <section class="bit-side" aria-live="polite"></section>
       <div class="bit-note" role="status"></div>`;
-    const sideEl = $('.bit-side', page), names = $('.bit-names', page), dayEl = $('.bit-day', page), when = /** @type {HTMLInputElement} */ ($('#bitWhen', page)), power = $('#bitPower', page);
+    const sideEl = $('.bit-side', page), names = $('.bit-names', page), sayEl = $('.bit-say', page), power = $('#bitPower', page);
 
     const closeModal = () => {
       if (bitControl?.close === closeModal) bitControl = null;
-      clearInterval(alone); clearTimeout(noteTimer);
+      clearInterval(alone); clearTimeout(noteTimer); clearTimeout(wordTimer); clearTimeout(doneTimer);
       water.stop(); releaseFocus();
       document.removeEventListener('keydown', onEsc, true);
       page.remove();
@@ -221,14 +196,10 @@ const BitPanel = (() => {
     const onEsc = (e) => { if (e.key === 'Escape' && !$('.overlay, .palette')) { e.preventDefault(); e.stopPropagation(); if (picked || side) back(); else closeModal(); } };
     let noteTimer;
     const note = (text) => { const el = $('.bit-note', page); el.textContent = text; el.classList.add('on'); clearTimeout(noteTimer); noteTimer = setTimeout(() => el.classList.remove('on'), Math.min(9000, 2200 + text.length * 45)); };
-    const past = () => T > 0;
     const asleep = () => data?.status?.state === 'KILLED';
     const button = (label, run, kind = '') => { const b = /** @type {HTMLButtonElement} */ (h('button', kind, label)); b.type = 'button'; b.onclick = run; return b; };
 
     /* ---- the drops ---- */
-    const there = (t) => past() ? t.found <= T && (!t.ended || t.ended > T) : t.open;
-    const toneAt = (t) => !past() ? t.tone : t.ready && t.ready <= T ? 1 : 2;
-    const stateAt = (t) => !past() ? t.state : toneAt(t) === 1 ? 'Fixed' : 'Not fixed yet';
     function float() {
       const list = [];
       for (const t of data.things) {
@@ -238,73 +209,91 @@ const BitPanel = (() => {
           names.append(el);
           drops.set(t.id, d = { id: t.id, el, want: false, held: false });
         }
-        const text = `${t.title}\n${stateAt(t)}`;
-        if (d.text !== text) { d.text = text; d.el.replaceChildren(h('span', '', t.title), h('small', '', stateAt(t))); }
-        d.tone = toneAt(t); d.want = there(t);
+        if (d.text !== t.say.name) { d.text = t.say.name; d.el.replaceChildren(h('span', '', t.say.name)); d.el.title = t.title; }
+        d.el.style.color = t === now() ? 'var(--ink)' : '';
+        d.tone = t.tone; d.want = !asleep();
         list.push(d);
       }
       for (const [id, d] of drops) if (!list.includes(d)) { d.want = false; d.el.remove(); drops.delete(id); }
+      names.classList.toggle('one', list.length < 2); // the sentence below already says what the only drop is
       water.set(list);
     }
     const thing = (id) => data?.things.find((t) => t.id === id);
+    /** The problem the sentence is about: the chosen one, or the first. */
+    const now = () => thing(current) || data?.things[0];
+
+    /* ---- one sentence, one button ---- */
+    /** What Bit says now: a head, a line below, the main button, then the quiet ones. */
+    function sentence() {
+      const st = data.status || {}, worker = st.worker || {}, t = now();
+      if (!data.things.length && !st.installed) return ['', ''];
+      if (!st.configValid) return ['Bit cannot read its setup.', (st.errors || []).join('; ') || 'There is a mistake in bit.config.json.', ['Open the file', () => { closeModal(); Editor.openFile('bit.config.json'); }]];
+      if (asleep()) return ['Bit is asleep.', 'It watches nothing until you wake it.', ['Wake Bit', sleep]];
+      if (scanning) return ['Bit is looking.', 'This takes a moment.'];
+      if (done) return [done, 'The fix is in your project.'];
+      if (t) return about(t);
+      const more = data.maintenanceEnabled ? [['Bit setup', () => show('setup')]] : [];
+      if (setupAction === 'worker') return ['Bit is starting.', 'This takes a moment.'];
+      if (!['checking', 'waiting'].includes(worker.status)) return ['Bit is not watching.', setupError || worker.lastError || 'Start it, and it looks after this project.', ['Start Bit', start], ...more];
+      return ['Everything works.', 'Bit keeps watching while you work.', null, ['Look now', scan], ...more];
+    }
+    function about(t) {
+      const p = t.proposal, own = p || !data.maintenanceEnabled, needs = data.repairNeeds || [];
+      const fix = (label) => [label, () => use(t.id)], chat = ['Solve it in the chat', () => toChat(t)], setup = ['Bit setup', () => show('setup')], details = ['Details', () => choose(t.id, true)], drop = ['Ignore', () => ignore(t.id)];
+      if (t.state === 'work') return ['Bit is fixing it.', 'It works in a copy. Your project stays as it is.'];
+      if (t.state === 'verified') return ['A fix is ready.', 'It passed its checks in a copy. Your project is unchanged.', ['See the fix', details[1]], setup];
+      if (t.state === 'ready') return [p.result || 'The fix is ready.', p.untested ? 'This project has no test for it, so take a look yourself.' : 'The project’s own checks pass with it.', fix('Use this fix'), ['No, thanks', drop[1]], details];
+      if (!own) return t.state === 'failed' ? ['Bit could not fix this one.', 'Nothing in your project changed.', chat, details, setup] : [t.say.broken, t.say.why, chat, details, setup];
+      if (needs.length) return [t.say.broken, `To fix it, Bit needs ${needs.join(' and ')}.`, chat, drop, details];
+      if (t.state === 'old') return ['This fix needs a new check.', 'DROPs was started again since Bit wrote it.', fix('Check it again'), ['No, thanks', drop[1]], details];
+      if (t.state === 'failed' || trouble.has(t.id)) return ['Bit could not fix this one.', trouble.get(t.id) || 'Nothing in your project changed.', fix('Try again'), chat, drop, details];
+      if (t.say.away) return [t.say.broken, t.say.why, ['All right', drop[1]], chat, details];
+      return [t.say.broken, t.say.why, fix('Fix it'), drop, details];
+    }
     function words() {
-      const list = data.things.filter(there), st = data.status || {}, ready = list.filter((t) => t.proposal?.patch && t.tone === 1).length, verified = list.filter((t) => t.incident && t.tone === 1).length, busy = list.filter((t) => t.tone === 2).length, waits = list.length - ready - verified - busy;
-      const live = ['checking', 'waiting'].includes(st.worker?.status), many = (n) => n > 1;
-      const [head, more] = past() ? [`At ${clock(T)}`, list.length ? `${plural(list.length, 'thing')} ${many(list.length) ? 'were' : 'was'} broken.`.replace(/^\d+/, (n) => count(Number(n))) : 'Bit knew of nothing broken.']
-        : !st.configValid ? ['Bit cannot read its setup.', 'Correct bit.config.json, then Bit goes on.']
-        : asleep() ? ['Bit is asleep.', 'Nothing is watched or changed. Touch the drop to wake it.']
-        : ready ? [`${count(ready)} ${many(ready) ? 'fixes are' : 'fix is'} ready.`, 'Pull a bright drop back in to use its fix.']
-        : verified ? [`${count(verified)} ${many(verified) ? 'fixes are' : 'fix is'} verified.`, 'Touch a bright drop to see the fix and its proof.']
-        : waits ? [`${count(waits)} ${many(waits) ? 'things need' : 'thing needs'} you.`, many(waits) ? 'Touch a red drop.' : 'Touch the red drop.']
-        : busy ? ['Bit is working on it.', 'Nothing for you to do now.']
-        : !live ? ['Bit is not watching.', 'Touch the sliders above to start it.'] : ['Nothing is broken.', 'Bit keeps watching while you work.'];
-      const say = $('.bit-say', page), all = $('#bitAll', page);
-      $('h1', say).textContent = head; $('p', say).textContent = more;
-      all.hidden = list.length <= water.seats(); all.textContent = `See all ${list.length}`;
-      power.setAttribute('aria-pressed', String(asleep())); power.title = asleep() ? 'Wake Bit' : 'Let Bit sleep'; power.setAttribute('aria-label', power.title);
-      power.hidden = !st.configValid;
+      const [head, text, main, ...rest] = sentence(), key = JSON.stringify([head, text, main?.[0], rest.map((r) => r[0]), now()?.id]);
+      power.setAttribute('aria-pressed', String(asleep())); power.title = asleep() ? 'Wake Bit' : 'Let Bit sleep'; power.setAttribute('aria-label', power.title); power.hidden = !data.status?.configValid;
+      if (key === written) return;
+      const first = !written, had = sayEl.contains(document.activeElement);
+      written = key;
+      const write = () => {
+        const bar = h('div', 'bit-do'), line = h('p', '', text);
+        if (main) bar.append(button(main[0], main[1], 'go'));
+        for (const [label, run] of rest) bar.append(button(label, run));
+        if (data.status?.installed && !data.status.configValid) line.setAttribute('role', 'alert');
+        sayEl.replaceChildren(h('h1', '', head), line, bar); sayEl.classList.remove('off');
+        if (had && !page.classList.contains('open')) /** @type {HTMLElement} */ ($('.bit-do button', sayEl) || page).focus({ preventScroll: true });
+      };
+      clearTimeout(wordTimer);
+      if (first || reducedChatMotion.matches) write(); else { sayEl.classList.add('off'); wordTimer = window.setTimeout(write, 200); }
     }
-    /** Today as a line: from the first thing Bit saw in the last day until now. */
-    function day() {
-      now = Date.now();
-      const times = data.things.flatMap((t) => [t.found, t.ended]).filter((t) => t > now - DAY && t < now);
-      const none = !times.length || now - Math.min(...times) < 60_000;
-      dayEl.hidden = none;
-      if (none) { T = 0; return; }
-      from = Math.min(...times); from = Math.max(now - DAY, from - (now - from) * .06);
-      $('span', dayEl).textContent = clock(from);
-      $('.bit-ticks', dayEl).replaceChildren(...data.things.filter((t) => t.found > from).map((t) => { const i = h('i', t.tone === 3 ? 'bad' : ''); i.style.left = `${(t.found - from) / (now - from) * 100}%`; return i; }));
-      if (past()) { T = Math.max(from, Math.min(now, T)); when.value = String((T - from) / (now - from) * 1000); }
-      slide();
-    }
-    function slide() {
-      dayEl.style.setProperty('--at', `${Number(when.value) / 10}%`); dayEl.classList.toggle('past', past());
-      const label = past() ? clock(T) : 'Now';
-      $('output', dayEl).textContent = label; when.setAttribute('aria-valuetext', label);
-    }
-    when.oninput = () => { const v = Number(when.value); T = v > 995 ? 0 : from + (now - from) * v / 1000; slide(); float(); words(); };
-    $('#bitNow', page).onclick = () => { when.value = '1000'; when.oninput(null); };
 
     /* ---- what stands beside the drop ---- */
-    function choose(id) { if (!thing(id)) return; picked = id; side = ''; drawn = ''; beside(); const t = thing(id); if (t.incident?.status === 'verified') loadPatch(t.incident); }
-    function back() { picked = ''; side = side && !['', 'setup', 'all'].includes(side) ? 'setup' : ''; drawn = ''; setupError = ''; beside(); if (!side) page.focus(); else refresh(); }
+    function choose(id, open = false) {
+      const t = thing(id);
+      if (!t || asleep() || scanning) return;
+      current = id; done = ''; side = ''; picked = open ? id : ''; drawn = '';
+      float(); words(); beside();
+      if (open && t.incident?.status === 'verified') loadPatch(t.incident);
+    }
+    function back() { picked = ''; side = ['', 'setup'].includes(side) ? '' : 'setup'; drawn = ''; setupError = ''; beside(); if (side) refresh(); else /** @type {HTMLElement} */ ($('.bit-do button', sayEl) || page).focus({ preventScroll: true }); }
     function show(next) { picked = ''; side = next; drawn = ''; beside(); refresh(); }
     function beside() {
       const t = thing(picked);
       if (picked && !t) picked = '';
       page.classList.toggle('open', Boolean(picked || side));
-      sideEl.inert = !(picked || side);
+      sideEl.inert = !(picked || side); sayEl.inert = Boolean(picked || side);
       water.aside(Boolean(picked || side), drops.get(picked) || null);
       if (!picked && !side) { drawn = ''; return; }
       // Drawn again only when something on it changed, so an open detail or a scroll place stays.
-      const key = JSON.stringify([picked, side, past() && T, setupAction, setupError, t && [t.state, t.proposal, t.incident, patches.get(t.incident?.id)], side && [data.status, data.setup, data.dashboard, data.radar, data.history, data.queue, data.inbox, data.suppressed, data.playbook, side === 'all' && data.things]]);
+      const key = JSON.stringify([picked, side, setupAction, setupError, t && [t.state, t.proposal, t.incident, patches.get(t.incident?.id)], side && [data.status, data.setup, data.dashboard, data.radar, data.history, data.queue, data.inbox, data.suppressed, data.playbook]]);
       if (key === drawn) return;
       const fresh = !drawn, had = sideEl.contains(document.activeElement) ? document.activeElement.textContent : '', top = sideEl.scrollTop;
       drawn = key;
-      const pages = { setup: ['Bit', setupPage], history: ['History', historyPage], learned: ['What Bit learned', learnedPage], plan: ['Planned work', planPage], all: ['Everything Bit found', allPage] };
+      const pages = { setup: ['Bit', setupPage], history: ['History', historyPage], learned: ['What Bit learned', learnedPage], plan: ['Planned work', planPage] };
       const parts = t ? thingPage(t) : pages[side][1](), acts = parts.pop();
-      acts.append(button('Back', back));
-      sideEl.replaceChildren(h('h1', '', t ? t.title : pages[side][0]), ...parts, acts);
+      acts.append(button('Back', back, acts.childElementCount ? '' : 'go'));
+      sideEl.replaceChildren(h('h1', '', t ? t.proposal?.patch && t.tone === 1 ? t.proposal.result || 'The fix is ready.' : t.say.broken : pages[side][0]), ...parts, acts);
       sideEl.scrollTop = fresh ? 0 : top;
       const again = /** @type {HTMLElement | undefined} */ (fresh ? $('.bit-acts button', sideEl) : had ? [...sideEl.querySelectorAll('button')].find((b) => b.textContent === had) : undefined);
       again?.focus({ preventScroll: true });
@@ -319,27 +308,15 @@ const BitPanel = (() => {
     }
 
     function thingPage(t) {
-      const parts = [], bar = acts();
-      if (past()) { parts.push(para(toneAt(t) === 1 ? `At ${clock(T)} this was fixed.` : `At ${clock(T)} this was not fixed yet.`)); return [...parts, bar]; }
-      if (t.proposal) {
-        const p = t.proposal, busy = t.tone === 2;
-        parts.push(para(busy ? 'Bit is writing and testing a fix.' : t.tone === 1 ? 'Bit wrote a fix and tested it. Nothing in your project changes before you say yes.' : p.patch ? 'This fix was tested before DROPs was started again. It cannot go in without a new test: Bit can write and test it again.' : 'Bit found this. With your yes it writes a fix and tests it.'));
-        if (p.patch && p.diffSummary && p.diffSummary !== t.title) parts.push(para(p.diffSummary));
-        if (p.pendingReason) parts.push(para(p.pendingReason, 'small'));
-        if (p.filesChanged?.length) parts.push(para(p.filesChanged.join(', '), 'file'));
-        if (p.patch) parts.push(patchView(p.patch));
-        parts.push(para([p.verificationLevel && `Check: ${String(p.verificationLevel).toLowerCase().replaceAll('_', ' ')}`, Number.isFinite(p.riskScore) && `Risk ${p.riskScore} of 100`, p.proposalId].filter(Boolean).join(' · '), 'small'));
-        if (!busy && p.patch && t.tone !== 1) bar.append(...(data.maintenanceEnabled || data.repairNeeds?.length ? [] : [button('Let Bit fix it again', () => use(t.id), 'go')]), button('Fix it in the chat', () => toChat(t), data.maintenanceEnabled || data.repairNeeds?.length ? 'go' : ''), button('Reject', () => reject(t.id)));
-        else if (!busy) bar.append(button(p.patch ? 'Use this fix' : 'Let Bit fix it', () => use(t.id), 'go'), button('Reject', () => reject(t.id)));
-        return [...parts, bar];
-      }
-      const i = t.incident, own = !data.maintenanceEnabled && ['awaiting-approval', 'blocked', 'interrupted'].includes(i.status), needs = data.repairNeeds || [];
-      if (own) parts.push(para(i.failedRepair ? 'Bit tried to fix this, but it did not work. Your project is unchanged.' : 'Bit saw this in your project.'), para(needs.length ? `To fix it itself, Bit needs ${needs.join(' and ')}.` : 'With your yes it writes a fix in a copy, tests it there and shows it to you.'));
-      else parts.push(para({
-        'awaiting-approval': data.maintenanceEnabled ? 'Bit saw this. The approved maintenance command prepares and tests a fix.' : '',
-        running: 'Bit is running the checks on its fix.', interrupted: 'The last try was cut short.', blocked: 'Bit tried and could not fix it.', verified: 'Bit fixed this in a copy, and the checks pass there. Your project is unchanged.',
-      }[i.status] || 'Bit has no clear record of this one.', t.tone === 3 && i.status !== 'awaiting-approval' ? 'bad' : ''));
-      if (i.failedRepair || i.reason) parts.push(para(i.failedRepair || i.reason, 'small'));
+      const parts = [], bar = acts(), list = h('dl'), p = t.proposal, i = t.incident || {}, seen = t.seen;
+      const row = (name, value) => { if (!value) return; const line = h('div'); line.append(h('dt', '', name), h('dd', '', String(value))); list.append(line); };
+      row('Where', t.say.where); row('Message', t.title);
+      if (seen) row('Seen', `${plural(seen.occurrences || 1, 'time')} since ${new Date(seen.firstSeenAt || seen.lastSeenAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
+      row('Last try', trouble.get(t.id) || i.failedRepair || i.reason || (t.tone !== 1 && p?.pendingReason));
+      if (p?.patch) row('Checked', p.untested ? 'No, this project has no tests' : t.tone === 1 ? 'Yes, the project’s own checks pass' : 'Not since DROPs was started again');
+      if (p?.patch && p.filesChanged?.length) row('Changes', p.filesChanged.join(', '));
+      parts.push(list);
+      if (p?.patch) parts.push(patchView(p.patch));
       const patch = patches.get(i.id);
       if (patch?.patch) parts.push(patchView(patch.patch));
       if (patch?.error) { const e = para(patch.error, 'bad'); e.setAttribute('role', 'alert'); parts.push(e); }
@@ -352,7 +329,6 @@ const BitPanel = (() => {
       }
       if (checks.childElementCount) parts.push(checks);
       if (i.deployment) parts.push(para([`Deployment: ${{ healthy: 'healthy', regressed: 'it got worse', 'version-mismatch': 'another version runs', unreachable: 'cannot be reached' }[i.deployment.status] || 'unknown'}`, i.deployment.httpStatus && `HTTP ${i.deployment.httpStatus}`, i.deployment.reason].filter(Boolean).join(' · '), 'small'));
-      parts.push(para(`Seen ${plural(i.occurrences || 0, 'time')} · ${plural(i.attempts || 0, 'try', 'tries')}`, 'small'));
       const pr = i.pullRequest;
       if (i.status === 'verified' && i.review?.body) bar.append(button('Copy PR summary', async () => {
         try { await navigator.clipboard.writeText(`# ${i.review.title}\n\n${i.review.body}`); note('PR summary copied.'); }
@@ -363,14 +339,12 @@ const BitPanel = (() => {
         link.href = `https://github.com/${pr.repository}/pull/${pr.number}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
         bar.append(link);
       }
-      if (own && !needs.length) bar.append(button(i.failedRepair ? 'Let Bit try again' : 'Let Bit fix it', () => use(t.id), 'go'));
-      if (t.tone === 3) bar.append(button('Fix it in the chat', () => toChat(t), own && !needs.length ? '' : 'go'));
       return [...parts, bar];
     }
     /** Puts the problem in the message box. The person reads it there and sends it. */
     function toChat(t) {
       const i = t.incident || {}, out = ['tests', 'after', 'before'].map((k) => i.checks?.[k]?.excerpt).find(Boolean), box = /** @type {HTMLTextAreaElement} */ ($('#input'));
-      const text = [`Find and fix this problem in the project: ${t.title}`, i.reason && `Bit says: ${i.reason}`, out && `Last check:\n${String(out).slice(-900)}`].filter(Boolean).join('\n\n');
+      const text = [`Find and fix this problem in the project: ${t.title}`, t.say.where && `Where: ${t.say.where}`, (i.reason || i.failedRepair) && `Bit says: ${i.reason || i.failedRepair}`, out && `Last check:\n${String(out).slice(-900)}`].filter(Boolean).join('\n\n');
       closeModal();
       box.value = box.value.trim() ? `${box.value.trim()}\n\n${text}` : text;
       autosize(); updateComposer(); box.focus();
@@ -451,7 +425,6 @@ const BitPanel = (() => {
       bar.append(find);
       return [rows(list, 'Nothing is planned.'), gaps, bar];
     }
-    function allPage() { return [rows(data.things.filter(there).map((t) => [t.title, stateAt(t), button('Open', () => choose(t.id))]), 'Nothing is broken.'), acts()]; }
 
     /* ---- what the person does ---- */
     async function act(name, invoke) {
@@ -461,28 +434,31 @@ const BitPanel = (() => {
       setupAction = '';
       if (page.isConnected) await refresh();
     }
+    const start = () => act('worker', async () => { const r = await api.bitStartWorker(project); await refreshBit(); return r; });
     async function use(id) {
       const t = thing(id), d = drops.get(id);
       if (!t || d.held) return;
       const ready = Boolean(t.proposal?.patch && t.tone === 1), again = t.proposal?.patch && !ready;
-      back();
-      d.held = true; d.used = ready; water.touch();
+      d.held = ready; d.used = ready; trouble.delete(id);
+      if (!ready) { t.state = 'work'; t.tone = d.tone = 2; }
+      current = id; picked = ''; drawn = ''; words(); beside(); water.touch();
       const r = await (t.proposal && !again ? api.bitDecide(project, { proposalId: t.proposal.proposalId, decision: 'approve' }) : api.bitRepair(project, t.proposal?.proposalId || t.incident.id)).catch((error) => ({ error: error.message }));
       d.held = false;
       if (r?.status !== 'applied') d.used = false;
-      if (r?.status === 'applied') loadTree();
+      if (!r?.ok) trouble.set(id, r?.error || 'Bit did not answer.');
+      if (r?.status === 'applied') { loadTree(); done = 'Fixed.'; doneTimer = window.setTimeout(() => { done = ''; if (page.isConnected) words(); }, 2600); }
       await refreshBit();
-      if (!page.isConnected) return;
-      note(!r?.ok ? r?.error || 'The fix could not be used.' : r.status === 'applied' ? 'The fix is in your project.' : 'Bit is writing a fix now.');
-      await refresh();
+      if (page.isConnected) await refresh();
     }
-    async function reject(id) {
-      const d = drops.get(id);
+    /** The person does not want this fix, or does not want to see this problem. It comes back when it happens again. */
+    async function ignore(id) {
+      const d = drops.get(id), t = thing(id);
+      if (!t) return;
       Object.assign(d, { falls: true, vy: 2 }); // set first: Bit's own message may take the drop away before the answer is here
-      const r = await api.bitDecide(project, { proposalId: thing(id).proposal.proposalId, decision: 'reject', reason: 'Rejected from Control Center' }).catch((error) => ({ error: error.message }));
-      if (r?.ok) back(); else d.falls = false;
-      note(r?.ok ? 'Nothing changed in your project.' : r?.error || 'Bit could not reject it.');
-      await refreshBit(); await refresh();
+      const r = await (t.proposal ? api.bitDecide(project, { proposalId: t.proposal.proposalId, decision: 'reject', reason: 'Rejected from Control Center' }) : api.bitIgnore(project, t.incident.id)).catch((error) => ({ error: error.message }));
+      if (!r?.ok) { d.falls = false; note(r?.error || 'Bit could not put it away.'); }
+      await refreshBit();
+      if (page.isConnected) await refresh();
     }
     async function sleep() {
       const r = await (asleep() ? api.bitResume(project) : api.bitKill(project)).catch((error) => ({ error: error.message }));
@@ -491,13 +467,13 @@ const BitPanel = (() => {
     }
     async function scan() {
       if (scanning || !data?.status?.configValid) return;
-      scanning = true; drawn = ''; beside(); water.look(true); note('Bit is looking through your project.');
+      scanning = true; drawn = ''; words(); beside(); water.look(true);
       const r = await api.bitCheck(project).catch((error) => ({ error: error.message }));
       scanning = false; drawn = '';
       if (S.project === project) await refreshBit();
       if (!page.isConnected) return;
       water.look(false);
-      note(!r?.ok ? r?.error || 'The look failed.' : r.findings ? `Bit found ${plural(r.findings, 'problem')}.` : 'Bit found nothing new.');
+      if (!r?.ok) note(r?.error || 'The look failed.'); else if (!r.findings) note('Nothing new is broken.');
       await refresh();
     }
     async function doctor() {
@@ -512,28 +488,25 @@ const BitPanel = (() => {
       if (!next?.installed) { closeModal(); toast(next?.error || 'Bit is not installed in this project'); return; }
       next.things = bitThings(next);
       data = next;
+      if (!thing(current)) current = next.things[0]?.id || '';
       water.sleep(asleep());
-      day(); float(); words(); beside();
+      float(); words(); beside();
     }
 
     power.onclick = sleep;
-    $('#bitGear', page).onclick = () => { if (side) { side = 'setup'; back(); side = ''; beside(); } else show('setup'); };
     $('#bitClose', page).onclick = closeModal;
-    $('#bitAll', page).onclick = () => show('all');
     document.body.append(page);
     const water = window.BitWater.open($('canvas', page), {
       pick: (d) => choose(d.id),
-      pull(d) { const t = thing(d.id); if (past()) note('This is the past. Go back to now to use a fix.'); else if (t?.proposal?.patch && t.tone === 1) use(d.id); else choose(d.id); },
-      main() { if (picked || side) back(); else if (asleep()) sleep(); else if (!past()) scan(); },
+      pull(d) { const t = thing(d.id); if (t?.proposal?.patch && t.tone === 1) use(d.id); else choose(d.id); },
+      main() { if (picked || side) back(); else if (asleep()) sleep(); else if (!data.things.length && ['checking', 'waiting'].includes(data.status?.worker?.status)) scan(); },
       away() { if (picked || side) back(); },
-      sized() { if (data) words(); },
     });
     const releaseFocus = trapFocus(page);
     document.addEventListener('keydown', onEsc, true);
     bitControl = { project, close: closeModal, refresh };
     page.focus();
     data = { status: { ...S.bit }, things: [] };
-    if (side) { page.classList.add('open'); water.aside(true); }
     words();
     await refresh();
     alone = window.setInterval(() => { if (!document.hidden && !setupAction) refresh(); }, 15_000);
