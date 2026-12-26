@@ -88,3 +88,19 @@ test('a step ticked without its own check is named; once the check has passed, t
   const checked = await play(t, fine, 'Write b.js.', [...steps.slice(0, 3), use('shell', { command: 'node check.js' }), say('b.js is written; node check.js passes.')]);
   assert.equal(checked.card.state, 'verified');
 });
+
+test('the history of a model follows the card: broken files or a failed page are no success, open requests are no result', () => {
+  const { recordModelOutcome } = require('../src/main/agent-turn');
+  const outcome = (run, state, requirements = []) => {
+    const seen = [];
+    recordModelOutcome({ data: { usage: {}, requirements }, deps: { recordModelOutcome: (o) => seen.push(o.passed) } },
+      { run: { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', ...run }, signal: {}, opts: { model: 'm' }, startingModel: 'm', u0: {}, runT0: Date.now(), turn: { result: { state } } });
+    return seen;
+  };
+  assert.deepEqual(outcome({}, 'verified'), [true]);
+  assert.deepEqual(outcome({ diagErrors: new Map([['a.js', 'x']]) }, 'failed'), [false]);
+  assert.deepEqual(outcome({ uiIssue: 'blank page' }, 'unfinished'), [false]);
+  assert.deepEqual(outcome({}, 'verified', [{ status: 'failed' }]), [false]);
+  assert.deepEqual(outcome({ lastVerify: 'fail' }, 'failed'), [false]);
+  assert.deepEqual(outcome({}, 'untested'), []);
+});

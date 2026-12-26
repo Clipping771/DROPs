@@ -45,8 +45,8 @@ const weakToolsNotes = (projectName, hasBrowser) => `# Tools notes${hasBrowser ?
 const isCompactOrWeakModel = (model, ctxWin = 200_000) => {
   if (!model) return false;
   if (ctxWin <= 32_768) return true;
-  const size = String(model).match(/(?:^|[^a-z0-9.])e?(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
-  return Boolean(size) && Number(size[1]) <= 8;
+  const size = require('./model-size').sizeOf(model);
+  return size !== null && size <= 8;
 };
 
 /** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */
@@ -196,8 +196,11 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     session._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
     return lessons.promptSection(ctx) || '';
   })() : '';
-  const contractText = (!greetingOnly && !isWeak) ? (contracts.promptSection(root) || '') : '';
-  const ledgerText = (!greetingOnly && !isWeak) ? (decisionLedger.promptSection(root) || '') : '';
+  // A small model needs the rules of the project as much as a large one; only the room for old decisions is smaller.
+  // A window of 8k has no room for either.
+  const roomy = !greetingOnly && ctxWin > 8192;
+  const contractText = roomy ? (contracts.promptSection(root) || '') : '';
+  let ledgerText = roomy ? (decisionLedger.promptSection(root, isWeak ? 1000 : 2000, query) || '') : '';
   let repoMapSection = map ? `# Repository map\n${map}` : '';
 
   // Small-model budget: at most 25% of context window in tokens (including handoff + mentioned files).
@@ -213,6 +216,7 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
       if (over1 > 0 && repoMapSection.length > minRepo) {
         repoMapSection = trimToChars(repoMapSection, Math.max(minRepo, repoMapSection.length - over1));
       }
+      if (totalLen() > maxChars && ledgerText.length > 500) ledgerText = decisionLedger.promptSection(root, 500, query);
       const over2 = totalLen() - maxChars;
       if (over2 > 0 && lessonText) {
         lessonText = trimToChars(lessonText, Math.max(0, lessonText.length - over2));

@@ -74,7 +74,9 @@ async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = 
     const response = await fetch(`${baseURL.replace(/\/v\d+$/, '')}/api/ps`, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal: AbortSignal.timeout(waitMs), redirect: 'error' });
     const list = response.ok ? (await response.json())?.models : null;
     if (!Array.isArray(list)) { noRunningList.set(pid, Date.now()); return false; }
-    const size = statedSize(list.find((m) => [bare(model), `${bare(model)}:latest`].some((id) => m?.name === id || m?.model === id)));
+    const running = list.find((m) => [bare(model), `${bare(model)}:latest`].some((id) => m?.name === id || m?.model === id));
+    require('./model-size').rememberSize(model, running?.details?.parameter_size);
+    const size = statedSize(running);
     if (!size) { // not loaded yet, or the server calls it something else
       const misses = (notListed.get(model) || 0) + 1;
       notListed.set(model, misses % 3);

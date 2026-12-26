@@ -52,6 +52,7 @@ async function listModels(baseUrl) {
     const cloud = isCloud(m.name);
     const ps = String(m.details?.parameter_size || '').match(/^([\d.]+)\s*([BM])/i);
     const params = ps ? Number(ps[1]) / (ps[2].toUpperCase() === 'M' ? 1000 : 1) : null; // billions
+    require('./model-size').rememberSize('ollama:' + m.name, m.details?.parameter_size);
     return { id: 'ollama:' + m.name, label: `${m.name}${m.details?.parameter_size ? ` (${m.details.parameter_size})` : ''}${cloud ? ' — cloud, needs Ollama credits' : ''}${tools === false ? ' — no tool support' : ''}`, tools, cloud, params };
   }));
   // Local models first; cloud models (paid) last.

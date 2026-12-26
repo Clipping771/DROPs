@@ -64,7 +64,8 @@ function recordDecision(rootDir, decision) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
 
   const existing = listDecisions(rootDir);
-  const nextNum = existing.length + 1;
+  // One past the highest number: a line that cannot be read must not lead to the same number twice.
+  const nextNum = Math.max(existing.length, ...existing.map((d) => Number(/^ADR-(\d+)$/.exec(d.id)?.[1]) || 0)) + 1;
   const id = decision.id || `ADR-${String(nextNum).padStart(3, '0')}`;
 
   /** @type {ArchitecturalDecision} */
@@ -120,26 +121,41 @@ function queryDecisionsForFiles(rootDir, targetFiles) {
   });
 }
 
+const wordsOf = (text) => new Set(String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}_]{4,}/gu) || []);
+
 /**
- * Format active decisions into a concise block for model system prompt.
- * Keeps architectural consistency across sessions.
+ * The decisions in force for the system prompt: those that touch the request first, then the newest. What does not fit
+ * is counted, with its titles as far as there is room, and where to read it.
  * @param {string} rootDir
  * @param {number} [maxChars]
+ * @param {string} [query] the user's request
  * @returns {string}
  */
-function promptSection(rootDir, maxChars = 2000) {
+function promptSection(rootDir, maxChars = 2000, query = '') {
   const active = listDecisions(rootDir).filter((d) => d.status === 'accepted');
   if (!active.length) return '';
+  const asked = wordsOf(query);
+  const hits = (d) => { let n = 0; for (const w of wordsOf([d.title, d.chosen, ...(d.affectedFiles || [])].join(' '))) if (asked.has(w)) n++; return n; };
+  const ranked = active.map((d, at) => ({ d, at, hits: asked.size ? hits(d) : 0 })).sort((a, b) => b.hits - a.hits || b.at - a.at);
 
-  const lines = ['<engineering_decisions>'];
-  lines.push('The following architectural decisions are binding for this codebase:');
-  for (const d of active.slice(-8)) {
-    lines.push(`- [${d.id}] ${d.title}: ${d.chosen} (Reason: ${d.reasoning})`);
+  const head = '<engineering_decisions>\nThe following architectural decisions are binding for this codebase:', end = '\n</engineering_decisions>';
+  let room = maxChars - head.length - end.length - Math.min(300, Math.floor(maxChars * 0.2));
+  const shown = [], left = [];
+  for (const item of ranked) {
+    const { d } = item, why = d.reasoning ? ` (Reason: ${d.reasoning})` : '', full = `- [${d.id}] ${d.title}: ${d.chosen}${why}`;
+    // A long reason gives way before the decision itself does.
+    const line = full.length <= 400 ? full : `${full.slice(0, 399)}…`;
+    if (line.length + 1 <= room) { shown.push({ ...item, line }); room -= line.length + 1; } else left.push(d);
   }
-  lines.push('</engineering_decisions>');
-
-  const res = lines.join('\n');
-  return res.length > maxChars ? res.slice(0, maxChars) + '\n</engineering_decisions>' : res;
+  let note = '';
+  if (left.length) {
+    note = `\n- ${left.length} more in .drops/decisions.jsonl; read it before you change one of these: `;
+    const space = maxChars - head.length - end.length - note.length - shown.reduce((n, x) => n + x.line.length + 1, 0);
+    let titles = '';
+    for (const d of left) { const next = `${titles ? '; ' : ''}${String(d.title).slice(0, 60)}`; if (titles.length + next.length + 1 > space) { titles += '…'; break; } titles += next; }
+    note += titles;
+  }
+  return head + shown.sort((a, b) => a.at - b.at).map((x) => `\n${x.line}`).join('') + note + end;
 }
 
 module.exports = {

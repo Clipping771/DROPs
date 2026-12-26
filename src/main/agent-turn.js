@@ -952,10 +952,15 @@ function recordModelOutcome(session, t) {
     && (runError || (run.edited && run.verifiedAfterEdit && run.lastVerify))
     && t.opts.model === t.startingModel && !(run.triedModels?.size)
     && t.opts.model && t.opts.model !== 'auto' && t.opts.model !== 'fake')) return;
+  const state = t.turn?.result?.state;
+  const failedNow = !!runError || run.lastVerify !== 'pass' || !!run.diagErrors?.size || !!run.uiIssue || ['failed', 'unfinished'].includes(state)
+    || (session.data.requirements || []).some((r) => r.status === 'failed');
+  // Something asked for or planned has no proof either way: that says nothing about the model.
+  if (!failedNow && state === 'untested') return;
   const outcome = {
     model: t.opts.model,
     category: run.category || 'general',
-    passed: !runError && run.lastVerify === 'pass',
+    passed: !failedNow,
     cost: Math.max(0, (session.data.usage.cost || 0) - (t.u0.cost || 0)),
     seconds: Math.round((Date.now() - t.runT0) / 1000),
   };
@@ -970,12 +975,12 @@ async function concludeTurn(session, t) {
       if (!signal.aborted) session.emit('notice', { message: `Requirement verification could not finish: ${shell.redact(String(error.message || error)).text.slice(0, 160)}` });
     });
   }
-  recordModelOutcome(session, t);
   if (!signal.aborted && !t.runError) {
     await require('./page-pictures').showPagePictures(session, t).catch(require('./logger').quiet('agent', 'page pictures'));
   }
   session.turnFailed = !!t.runError;
   session.finish(t.opts);
+  recordModelOutcome(session, t); // judged like the card, so after it
   const finalFingerprint = signal.aborted ? null : t.fingerprint?.();
   const strictMissing = t.strictVerification && (
     !t.verificationBaseline || !finalFingerprint ||
@@ -1017,4 +1022,4 @@ async function runTurn(session, t, text, images, extra) {
   return concludeTurn(session, t);
 }
 
-module.exports = { asksAboutMotion, runTurn, CONTINUE, BREAK };
+module.exports = { recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };
