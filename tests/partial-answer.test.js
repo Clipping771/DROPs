@@ -54,3 +54,27 @@ test('a model that thinks in circles is stopped and told so; long, varied thinki
   assert.match(asked[1], /You repeated the same thought again and again/);
   assert.match(notices.join(), /going in circles/);
 });
+
+
+test('a cut after a long silence asks for short tool calls, once; a quick cut does not', async (t) => {
+  const real = Date.now;
+  t.after(() => { Date.now = real; });
+  const silent = ({ emit }) => { emit('text-delta', { index: 0, text: 'I will write the matcher.' }); const now = real(); Date.now = () => now + 300_000; throw Object.assign(new Error('terminated'), { partialStream: true }); };
+  const { asked } = await run(t, [silent, () => { const now = Date.now(); Date.now = () => now + 300_000; throw Object.assign(new Error('503'), { status: 503 }); }, done]);
+  assert.equal(asked.length, 3);
+  assert.match(asked[1], /Keep every tool call short/);
+  assert.equal(asked[2].split('Keep every tool call short').length, 2, 'said once');
+  Date.now = real;
+  const quick = await run(t, [() => { throw cut(); }, done]);
+  assert.doesNotMatch(quick.asked[1], /Keep every tool call short/);
+});
+
+test('a tunnel that gave up waiting is not called offline', () => {
+  const { friendly, tunnelOffline } = require('../src/main/oai');
+  const error = (status) => Object.assign(new Error('x'), { status, headers: { 'ngrok-error-code': 'ERR_NGROK_3004' } });
+  assert.equal(tunnelOffline(error(404)), true);
+  assert.equal(tunnelOffline(error(503)), false);
+  const settings = { customProviders: [{ id: 'cp_own', label: 'My server', baseURL: 'https://example.ngrok-free.app/v1', models: [] }] };
+  assert.match(friendly(error(503), 'cp_own:bonsai-2:27b-q2_0', settings).message, /still busy/);
+  assert.match(friendly(error(404), 'cp_own:bonsai-2:27b-q2_0', settings).message, /tunnel is offline/);
+});

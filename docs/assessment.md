@@ -11,7 +11,7 @@ Compared: `1f5dce5` (before) and `3f45461` (after), branch `feat/brain-mission`,
 | "Verified" without proof (2, 4, 10, 16, 17, 18) | Critical | Not knowing counted as yes | Only a check that ran, and whose result was seen, counts. Open points are named on the card. |
 | Finished steps rest on old or no evidence (1, 5, 7, 27) | High | The model's word was taken; a step was never checked twice | Steps are checked again after later changes. A tick is compared with the commands that ran. |
 | Requests and limits get lost (6, 8, 9, 21) | High | Fixed formats, two word lists, cutting at a length | One list for "continue" in three languages; parts, limits and short specifications are kept |
-| Long answers start from nothing or are cut (25, 28) | High | No provider handed over what was written; the speed of a silent server was measured wrongly | The next request carries the text or the end of the thoughts; circles are stopped; slow writing gets its time |
+| Long answers start from nothing or are cut (25, 28, 29) | High | No provider handed over what was written; the speed of a silent server was measured wrongly | The next request carries the text or the end of the thoughts; circles are stopped; slow writing gets its time |
 | Memory works against the user (3, 19, 20, 22, 26) | High | Rules without owner or project; history written before the verdict | Rules of the user win, projects are separate, history follows the card |
 | Small context, model size (11, 12) | High | Fixed order; size read from the name | Cut by importance and said so; size comes from the server first |
 | Reports, second check, safety (13, 14, 15, 23, 24) | Low to medium | One value per task; one file name per day | Rates per task, own files, two more commands and more passwords recognised |
@@ -22,7 +22,7 @@ No change adds a model call as a routine step. A failed proof can send the model
 
 | Measure | Before | After |
 | --- | --- | --- |
-| Findings open | 28 | 0 known open, limits below |
+| Findings open | 29 | 0 known open, limits below |
 | Core tests | 985 passed, 0 failed, 5 skipped | 1018 passed, 0 failed, 5 skipped (111 files) |
 | UI tests in the real app | not run in this round | 111 passed, 0 failed, 1 skipped (on `dddbb42`, before finding 28) |
 | Injected faults handled | 58 of 58 | 58 of 58 |

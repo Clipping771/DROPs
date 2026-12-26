@@ -35,7 +35,7 @@ const discipline = require('./harness-discipline');
 const { noteLater, goalText, fullRequest } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
-const { followAnswer, thoughtsNote } = require('./partial-answer');
+const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -581,6 +581,11 @@ async function retryTransientServerCutoff(session, t, err) {
   } else if (err?.partialThinking?.trim() && msgs.at(-1)?.role === 'user' && Array.isArray(msgs.at(-1).content)) {
     run.thoughtsNote = { type: 'text', text: thoughtsNote(err) };
     msgs.at(-1).content.push(run.thoughtsNote);
+  }
+  const last = msgs.at(-1);
+  if (err?.silentMs >= LONG_SILENCE_MS && !run.smallParts && last?.role === 'user' && Array.isArray(last.content)) {
+    run.smallParts = true;
+    last.content.push({ type: 'text', text: SMALL_PARTS });
   }
   const waitMs = Math.min(1500, 250 * (2 ** (run.serverCutoffRetries - 1)));
   await new Promise((resolve) => {

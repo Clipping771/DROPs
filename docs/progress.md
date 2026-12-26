@@ -45,6 +45,7 @@ Read this first in every new session.
 - Finding 27, found by a UI test: an approved plan without checks is carried out by the model itself.
 - Last full run on `dddbb42`: core 1017 passed, 0 failed, 5 skipped (111 files). UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
 - Finding 28, found by the benchmark: the speed of a server that writes silently was measured wrongly, so it was cut off after two minutes. Core after it (`3f45461`): 1018 passed, 0 failed, 5 skipped.
+- Finding 29, found by the benchmark: after a cut that followed a long silence the model is asked for short tool calls; a busy server is no longer called offline. Not part of the version in the benchmark. Core after it: 1020 passed, 0 failed, 5 skipped.
 - Final assessment: `docs/assessment.md`.
 
 ## In progress

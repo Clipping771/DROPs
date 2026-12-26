@@ -17,10 +17,11 @@ function repeatsItself(thinking) {
 /** Follows one answer while it is written. `signal` ends the request when the user stops it or the thinking goes in circles. */
 function followAnswer(signal) {
   const circle = new AbortController();
-  let text = '', thinking = '', called = false, looked = 0;
+  let text = '', thinking = '', called = false, looked = 0, heard = Date.now();
   return {
     signal: signal ? AbortSignal.any([signal, circle.signal]) : circle.signal,
     note(type, p) {
+      if (/-delta$/.test(type)) heard = Date.now();
       if (type === 'text-delta') text += p?.text || '';
       else if (type === 'input-delta') called = true;
       else if (type === 'thinking-delta') {
@@ -36,6 +37,7 @@ function followAnswer(signal) {
       if (!err || typeof err !== 'object') return err;
       if (err.partialText === undefined && text.trim()) err.partialText = text;
       if (thinking.trim()) err.partialThinking = thinking;
+      err.silentMs = Date.now() - heard;
       return err;
     },
   };
@@ -49,4 +51,10 @@ function thoughtsNote(err) {
     + `The end of your thoughts so far:\n"""\n${thoughts}\n"""\nDo not start over. Decide with what you have and take the next step now: call a tool, for example write a first version of the file, then test it and correct it.`;
 }
 
-module.exports = { followAnswer, repeatsItself, thoughtsNote };
+// Tunnels and gateways give up on a connection that stays silent, ngrok after five minutes. Many servers send a tool
+// call only when it is complete, so one long file is one long silence, and the same file again ends the same way.
+const LONG_SILENCE_MS = 100_000;
+const SMALL_PARTS = '[DROPs resume] The connection was cut after minutes without a sign. That happens when one tool call is very long. '
+  + 'Keep every tool call short: write a long file in parts of at most 80 lines, the first with write_file, each further part added with edit_file. Do not write the whole file in one call.';
+
+module.exports = { LONG_SILENCE_MS, SMALL_PARTS, followAnswer, repeatsItself, thoughtsNote };
