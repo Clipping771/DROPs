@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('drops', {
   bitUnsuppress: invoke('bit:unsuppress'),
   bitDecide: invoke('bit:decide'),
   bitRepair: invoke('bit:repair'),
+  bitIgnore: invoke('bit:ignore'),
   skillsTrust: invoke('skills:trust'),
   skillsInstalled: invoke('skills:installed'),
   skillsRemove: invoke('skills:remove'),

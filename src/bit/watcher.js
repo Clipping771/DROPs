@@ -9,6 +9,17 @@ const MAX_EXCERPT = 2000;
 const MAX_READ_BYTES = 256 * 1024;
 const ERROR_LINE_RE = /(?:\b(?:ERROR|FAIL|FAILED|FATAL|Exception|AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|ERR_MODULE_NOT_FOUND|Cannot find module|Cannot read propert|not ok|404|500|502|503|504|ECONNREFUSED|EADDRINUSE|ENOENT|EACCES|ETIMEDOUT|Unhandled(?:Promise)?Rejection|NEXT_NOT_FOUND|SQLITE_ERROR|PrismaClient|PostgresError|ZodError|ValidationError)\b|HTTP\s+[45]\d\d\b|Request failed|status(?:\s+code)?[:=]?\s*[45]\d\d|Hydration failed|Text content does not match|Access-Control-Allow-Origin|\bCORS\b|Invalid hook call|Rendered more hooks|Build failed|Module build failed|\bTS\d{4}:|console error:|page error:|request failed:)/i;
 
+const STACK_LINE_RE = /^\s+at\s+\S/;
+const MAX_STACK_LINES = 8;
+
+/** Paths of the project's own files as the project knows them, so a stack trace names src/app.js and not where the project lies. */
+function ownPaths(text, rootDir) {
+  const dir = path.resolve(rootDir), slashed = dir.replace(/\\/g, '/');
+  let out = text;
+  for (const base of new Set([`file:///${slashed.replace(/^\//, '')}/`, `${slashed}/`, `${dir}${path.sep}`])) out = out.split(base).join('');
+  return out;
+}
+
 function loadCursors(cursorFile) {
   try {
     const value = JSON.parse(fs.readFileSync(cursorFile, 'utf8'));
@@ -58,16 +69,27 @@ function collectObservations({ rootDir, logFiles = [], cursorFile, testOutput = 
       });
       cursorsChanged = true;
 
+      const lineAt = (/** @type {number} */ start) => {
+        const newline = buf.indexOf(10, start), whole = newline >= start && newline < consumed, end = whole ? newline + 1 : consumed;
+        return { line: buf.toString('utf8', start, whole ? newline : end).replace(/\r$/, ''), end };
+      };
       for (let start = 0; start < consumed;) {
-        const newline = buf.indexOf(10, start);
-        const end = newline < 0 || newline >= consumed ? consumed : newline + 1;
-        const line = buf.toString('utf8', start, newline >= start && newline < consumed ? newline : end).replace(/\r$/, '');
+        const { line, end: lineEnd } = lineAt(start);
+        let end = lineEnd;
         start = end;
         if (!ERROR_LINE_RE.test(line)) continue;
+        // The stack trace below an error says where it happened: it belongs to the error.
+        const lines = [line];
+        while (start < consumed && lines.length <= MAX_STACK_LINES) {
+          const next = lineAt(start);
+          if (!STACK_LINE_RE.test(next.line)) break;
+          lines.push(next.line);
+          start = end = next.end;
+        }
         observations.push({
           source: `log:${rel}`,
-          text: scrubText(line).slice(0, MAX_EXCERPT),
-          rawLineCount: 1,
+          text: scrubText(ownPaths(lines.join('\n'), rootDir)).slice(0, MAX_EXCERPT),
+          rawLineCount: lines.length,
           position: { identity, offset: startOffset + end },
         });
       }

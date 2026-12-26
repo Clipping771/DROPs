@@ -28,6 +28,7 @@ interface Window {
   Flow: Record<string, any>;
   Water: Record<string, any>;
   FlowWater: { think(card: HTMLElement, line: HTMLElement | null): void; pour(answer: HTMLElement): void; stop(quick?: boolean): void; readonly phase: string };
+  BitWords: { explain(finding: any, fallback?: string): { name: string, broken: string, why: string, where: string, message: string, away: boolean } };
   BitWater: { open(canvas: HTMLElement, on: Record<string, (item?: any) => void>): Record<string, (...args: any[]) => void> };
   PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;

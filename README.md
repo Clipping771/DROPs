@@ -128,7 +128,9 @@ Use `--dream-schedule enable` and `--dream-schedule disable` with the same proje
 
 ## Bit maintenance
 
-In the desktop app, choose **Enable Bit** from the title bar’s **More actions (⋯)** menu to open **Setup & Verification**. Review the project test command, run the first check, and inspect its counts and output. The panel shows the installed log and HTTP monitoring configuration, the handover receipt, and the standalone worker separately. Prepare a handover in the CLI and accept it from this panel when its committed checks are ready.
+In the desktop app, choose **Enable Bit** from the title bar’s **More actions (⋯)** menu. Bit then watches the project's log and says in one plain sentence when something breaks. **Fix it** writes a fix in a copy of the project and runs the project's own checks on it. The project changes only after **Use this fix**. This needs Git on the computer, but the project itself needs no Git repository, and uncommitted changes are fine. In a project without tests, Bit says that the fix is not tested. **Details** shows where the problem is, the original message, and the changed lines.
+
+Projects with a `maintenance` section in `bit.config.json` also have a **Bit setup** page. It shows the test command, the monitoring configuration, the handover receipt, and the standalone worker. Prepare a handover in the CLI and accept it from this page when its committed checks are ready.
 
 Bit can retain a verified fix for review while DROPs desktop and CLI remain independently usable. Configure this optional workflow in a trusted project's `bit.config.json`:
 
@@ -147,9 +149,9 @@ Set `maintenance.watchDeployment` to `true` if Bit should recheck an operator-re
 
 ### Standalone worker and SQLite recovery
 
-**Enable Bit** in DROPs installs Bit into the project and starts a separate observation worker. For an existing installation, use **Bit → Setup & Verification → Start monitoring**. Bit can collect incidents before repair is configured. Use the configured repair workflow when you are ready to approve and verify a fix.
+**Enable Bit** in DROPs installs Bit into the project and starts a separate observation worker. For an existing installation, open Bit and choose **Start Bit**. Bit can collect incidents before repair is configured. Use the configured repair workflow when you are ready to approve and verify a fix.
 
-Bit installed from a persistent DROPs desktop installation uses the bundled repair CLI. For an existing Bit project with an unconfigured or moved repair CLI, open **Setup & Verification** and choose **Update Bit and connect DROPs**. Bit keeps the configured test command and monitoring settings. Re-verify pending repairs if the policy changed. Portable DROPs installations need a separately configured `drops.cliPath`. Standalone repairs can use a provider key from the operator's environment or a local Ollama server.
+Bit installed from a persistent DROPs desktop installation uses the bundled repair CLI. For an existing Bit project with an unconfigured or moved repair CLI, open **Bit setup** and choose **Connect DROPs**. Bit keeps the configured test command and monitoring settings. Re-verify pending repairs if the policy changed. Portable DROPs installations need a separately configured `drops.cliPath`. Standalone repairs can use a provider key from the operator's environment or a local Ollama server.
 
 Run `node /path/to/DROPs/src/bit/cli.js worker` from the project to monitor without DROPs desktop or a model. Set `host.logFiles` and `wakeIntervalMinutes` in `bit.config.json`. The worker records observations and any configured deployment checks. Set `maintenance.monitorHealth` and `maintenance.healthUrl` to check an application's HTTP health even before a deployment has been registered. This read-only HEAD check records failed responses or an unreachable endpoint as incidents. For continuous service across reboots, run it in the foreground under the host service manager with the project as its working directory. Use `worker-status` for the heartbeat, last result, next check, and local host memory and filesystem readings. An external supervisor can run `worker-health` from the same project. It returns exit 1 if the worker is stale, disabled, retrying, or missing a successful observation within its configured time budget. Bit observes its kill switch and stops scheduling new passes on SIGTERM or SIGINT.
 
