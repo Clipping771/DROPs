@@ -46,23 +46,33 @@ const BANGLISH_BUG = new RegExp(String.raw`\b(?:` + [
   String.raw`(?:save|load|open|submit|click|play|update|login|log ?in|upload|download|connect|start|run|install|render|scroll|print|copy|paste|select) (?:hoy|hoi|hocche|hochche|hoitese|hoiteche|kore|korche|kora jay|kora jacche|ney|nicche) ?${NOT}`,
   String.raw`(?:dekha|kora|lekha|pora|bondho kora) (?:jay|jacche|jaitese) ${NOT}`, String.raw`dekhte (?:pai|pacchi|parchi|partesi|paitesi) ${NOT}`,
   String.raw`(?:thik|fix|solve) (?:hoy|hoi|hocche) ?${NOT}`, String.raw`(?:kichui? hoy|thake|thaktese) ${NOT}`,
+].join('|') + String.raw`)\b`, 'i');
+// Something bad that happens. With "na" behind it, it no longer does: "error ashe na ekhon" is good news.
+const BANGLISH_BAD = new RegExp(String.raw`\b(?:` + [
   String.raw`(?:vanga|bhanga|vangga|elomelo|kata|ulta ?palta) (?:dekhay|dekhai|dekhacche|lage|ashe|hoye (?:jay|geche|ache))`,
   String.raw`(?:atke|atkay|atkaiya) (?:jay|jacche|geche|gese|gelo|ache|thake|gache)`, String.raw`(?:hang|freeze|crash) (?:kore|korche|kortese|hoy|hoye|hocche|khay)`,
   String.raw`(?:bhenge|venge|vhenge|bhege|vege) (?:geche|gese|gelo|jay|jacche)`, String.raw`fail (?:kore|korche|kortese|hoy|hocche|hoitese|hoiteche|khay)`,
   String.raw`error (?:dey|dei|dicche|ditese|diteche|${DOING}|ashe|asche|ashche|pacchi|khay|khacche)`,
-].join('|') + String.raw`)\b`, 'i');
+].join('|') + String.raw`)\b(?!\s+(?:ar\s+)?${NOT}\b)`, 'i');
 const BANGLA_BUG = new RegExp([
   '(?:কাজ (?:করে|করছে|হয়|হচ্ছে)|খোলে|খুলে|খুলছে|চলে|চলছে|আসে|আসছে|দেখায়|দেখাচ্ছে|দেখা (?:যায়|যাচ্ছে)|(?:সেভ|লোড|ওপেন|আপলোড|ডাউনলোড|লগইন) (?:হয়|হচ্ছে)) না',
-  '(?:ঠিক|সেভ|লোড|ফিক্স) হয়(?:নি| নি| নাই)', '(?:এরর|ত্রুটি) (?:দেয়|দিচ্ছে|দেখায়|দেখাচ্ছে|আসে|আসছে)', 'ভেঙে (?:গেছে|যায়|যাচ্ছে)', 'আটকে (?:যায়|যাচ্ছে|গেছে|আছে)', '(?:ক্র্যাশ|হ্যাং) (?:করে|করছে)',
+  '(?:ঠিক|সেভ|লোড|ফিক্স) হয়(?:নি| নি| নাই)', '(?:(?:এরর|ত্রুটি) (?:দেয়|দিচ্ছে|দেখায়|দেখাচ্ছে|আসে|আসছে)|ভেঙে (?:গেছে|যায়|যাচ্ছে)|আটকে (?:যায়|যাচ্ছে|গেছে|আছে)|(?:ক্র্যাশ|হ্যাং) (?:করে|করছে))(?![\\p{L}\\p{M}]| (?:আর )?না)',
 ].join('|').normalize('NFC'), 'u');
+const GOOD_NEWS = [
+  /\b(?:error|bug|crash|hang|fail|glitch|freeze|somossa|problem)(?: (?:kore|korche|hoy|hocche|ashe|asche|ashche|dey|dicche|dekhay|dekhacche|pai|pacchi|khay|o))* (?:ar )?(?:na|nah|nai|ni)\b/gi,
+  /\b(?:no|without|doesn['’]?t|does not|not|never)(?: (?:more|longer|any))* (?:crash\w*|bugs?|errors?|glitch\w*|stuck)\b/gi,
+  new RegExp('(?:এরর|ত্রুটি|সমস্যা|বাগ|ক্র্যাশ|হ্যাং)(?: (?:করে|করছে|হয়|হচ্ছে|দেয়|দেখায়|আসে|আসছে))* (?:আর )?(?:না|নাই|নেই)(?![\\p{L}\\p{M}])'.normalize('NFC'), 'gu'),
+];
+/** Without the parts that say a problem is gone: "no crash", "error ashe na ekhon". */
+const withoutGoodNews = (text) => GOOD_NEWS.reduce((said, news) => said.replace(news, ' '), String(text || '').normalize('NFC'));
 /** A bug told in Bangla or Banglish. "Jodi fail kore tahole…" and "jeno crash na kore" say how it should be, not how it is. */
-const bugInBangla = (text) => String(text || '').normalize('NFC').split(/[.!?।\n]+/)
-  .some((said) => (BANGLISH_BUG.test(said) || BANGLA_BUG.test(said)) && !/\b(?:jodi|jate|jeno|if)\b|যদি|যাতে|যেন/iu.test(said));
+const bugInBangla = (text) => withoutGoodNews(text).split(/[.!?।\n]+/)
+  .some((said) => (BANGLISH_BUG.test(said) || BANGLISH_BAD.test(said) || BANGLA_BUG.test(said)) && !/\b(?:jodi|jate|jeno|if)\b|যদি|যাতে|যেন/iu.test(said));
 
 /** Detect when the user reports a live bug, reversed behavior, or broken feature. */
 function isUserBugReport(text) {
   // "Jodi crash kore tahole log koro" asks for a feature.
-  const s = String(text || '').split(/(?<=[.!?।\n])/).filter((said) => !/\bjodi\b|যদি/iu.test(said)).join('').trim();
+  const s = withoutGoodNews(text).split(/(?<=[.!?।\n])/).filter((said) => !/\bjodi\b|যদি/iu.test(said)).join('').trim();
   if (!s) return false;
   return /\b(not working|doesn'?t work|does not work|still broken|broken|reversed|inverted|wrong direction|ulta|kaj korche na|kaj kore na|baal kaj|bug|glitch|stuck|crash(?:ing|ed)?|fix (?:all|this|the|it|them|kor|koro))\b/i.test(s) || bugInBangla(s);
 }

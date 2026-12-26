@@ -7,7 +7,7 @@ const { requestLimits } = require('../src/main/plan-quality');
 
 test('a broken thing is told in many ways', () => {
   for (const said of ['page khule na', 'login korle error dekhay', 'ekhono thik hoy nai', 'abar bhenge geche', 'ei part ta dekhte pacchi na', 'app atke jay', 'button e click korle kichu hoy na', 'copy hoy nah', 'phone e vanga dekhay', 'shob button e kaj koro na',
-    'notification ashche na', 'chat response copy kora jay na', 'ছবি আসছে না', 'বাটন কাজ করছে না', 'অ্যাপ ক্র্যাশ করে', 'এখনো ঠিক হয়নি']) {
+    'notification ashche na', 'chat response copy kora jay na', 'login kaj kore na, error o ashe na', 'ছবি আসছে না', 'বাটন কাজ করছে না', 'অ্যাপ ক্র্যাশ করে', 'এখনো ঠিক হয়নি']) {
     assert.equal(guards.isUserBugReport(said), true, said);
     assert.equal(inferTaskCategory(said), 'bugfix', said);
   }
@@ -15,7 +15,7 @@ test('a broken thing is told in many ways', () => {
 
 test('a wish, praise or a rule for failures is no report of a bug', () => {
   for (const said of ['login fail hole error dekhabe', 'jodi crash kore tahole log koro', 'jeno page atke na jay', 'ekta contact page banao', 'valo lage nai', 'login page ta ekhono kora hoy nai', 'sob thik ache',
-    'ei button ta lagbe na', 'update kore dao', 'যদি এরর আসে তাহলে দেখাও', 'kaj ta valo hoyeche']) assert.equal(guards.isUserBugReport(said), false, said);
+    'ei button ta lagbe na', 'error ashe na ekhon', 'ekhon ar atke jay na', 'crash kore na', 'kono bug nai', 'works now, no crash', 'এখন আর এরর আসে না', 'update kore dao', 'যদি এরর আসে তাহলে দেখাও', 'kaj ta valo hoyeche']) assert.equal(guards.isUserBugReport(said), false, said);
 });
 
 test('a question word in the middle makes a question, a request with "?" stays a request', () => {
