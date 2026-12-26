@@ -242,6 +242,8 @@ function createBitController(ctx) {
   const verifiedCandidates = new Map();
   const candidateKey = (root, id) => JSON.stringify([root, id]);
 
+  /** Which proposal Bit writes a fix for right now, by project. */
+  const bitFixing = new Map();
   async function runBitAutoFix(rootDir, wakeRes) {
     if (!rootDir || bitFixRunning.has(rootDir)) return;
     const proposals = Array.isArray(wakeRes?.proposals) ? wakeRes.proposals : [];
@@ -256,6 +258,7 @@ function createBitController(ctx) {
     const issueSummary = primaryFinding?.summary || targetProposals[0].diffSummary || 'error';
 
     bitFixRunning.add(rootDir);
+    bitFixing.set(rootDir, targetProposals[0].proposalId);
     sendBitEvent({ kind: 'fix-start', project: rootDir, issueKind, summary: issueSummary.slice(0, 140), ts: Date.now() });
 
     const lockPath = path.join(rootDir, '.bit', 'bit.lock');
@@ -384,7 +387,7 @@ function createBitController(ctx) {
           assertRepairAllowed();
           const lastTurn = sessData.turns?.at(-1);
           const agentOk = Boolean(lastTurn && !lastTurn.error);
-          const summaryText = String(lastTurn?.text || 'Fix proposed').trim().slice(0, 300);
+          const summaryText = require('./store').lastAnswerLine(sessData.messages) || 'Fix proposed';
           const filesChanged = readWorktreeChangedFiles(isoDir);
           const pathAudit = auditFinalDiff({ diffText: '', filesChanged });
           if (!pathAudit.ok) return {
@@ -467,7 +470,8 @@ function createBitController(ctx) {
       const openById = new Map(loadProposals(proposalsDir).map((x) => [x.proposalId, x]));
 
       const reason = canReview ? 'Verified patch ready for review.' : audit.reasons.join('. ') ||
-        'The candidate did not pass the patch and verification checks, or Bit is in dry-run mode.';
+        (isDryRunActive(cfg) ? 'Bit is in dry-run mode.' : !filesChanged.length ? 'The model changed nothing.'
+          : !verifyRes?.ran ? 'The fix could not be tested.' : 'The fix did not pass the tests.');
       for (const proposal of targetProposals) {
         const cur = openById.get(proposal.proposalId);
         if (!cur || JSON.stringify(cur) !== JSON.stringify(proposal)) {
@@ -495,6 +499,11 @@ function createBitController(ctx) {
       else sendBitEvent({ kind: 'state', project: rootDir, prevState: 'SLEEPING', state: 'WAITING_APPROVAL', waitingProposals: targetProposals.length, ts: Date.now() });
       pollBitWatch();
     } catch (err) {
+      try { // The proposal stays open; it says why nothing came of it.
+        const planner = require('../bit/planner'), dir = path.join(rootDir, '.bit', 'proposals');
+        const open = /** @type {any} */ (planner.loadProposals(dir).find((row) => row.proposalId === targetProposals[0].proposalId));
+        if (heartbeat && open?.status === 'pending' && !open.patch) planner.saveProposal(dir, { ...open, pendingReason: require('../bit/scrub').scrubText(String(err?.message || err)).slice(0, 300) });
+      } catch (error) { require('./logger').quiet('bit', 'repair reason')(error); }
       sendBitEvent({ kind: 'fix-failed', project: rootDir, issueKind, error: String(err?.message || err).slice(0, 140), ts: Date.now() });
     } finally {
       if (heartbeat) {
@@ -503,6 +512,7 @@ function createBitController(ctx) {
       }
       bitActiveAgents.delete(rootDir);
       bitFixRunning.delete(rootDir);
+      bitFixing.delete(rootDir);
     }
   }
 
@@ -666,6 +676,7 @@ function createBitController(ctx) {
         installed: true,
         status: st,
         maintenanceEnabled: Boolean(cfg.maintenance),
+        repairNeeds: cfg.maintenance ? [] : repairNeeds(p, cfg),
         setup: {
           canConnectCli,
           repairCli: cfg.drops?.cliRuntime ? 'Bundled DROPs CLI' : cfg.drops?.cliPath === 'TODO-CONFIRM' ? 'Setup required' : 'Configured separately',
@@ -677,14 +688,14 @@ function createBitController(ctx) {
           handoverReady: Boolean(cfg.maintenance) && fs.existsSync(path.join(p, '.bit', 'handover.json')),
           verification: all ? readVerification(p, selectedTest(cfg)) : null,
         },
-        incidents,
+        incidents: require('../bit/incident-maintenance').openIncidents(incidents, proposals),
         history: require('../bit/logger').readAuditTail(readBitAuditPath(p), 200)
           .map((e) => ({ event: e.event, timestamp: e.timestamp, proposalId: e.proposalId, kind: typeof e.details?.kind === 'string' ? e.details.kind : undefined })),
         budget: cfg.budget || {},
         verifySteps: cfg.verify?.steps || [],
         dashboard: all ? require('../bit/notifier').buildBitDashboard(p, { proposals, incidents, inbox }) : null,
         // A fix can only go in while the repair tested in this run is still at hand.
-        proposals: proposals.map((row) => ({ ...row, usable: verifiedCandidates.has(candidateKey(p, row.proposalId)) })),
+        proposals: proposals.map((row) => ({ ...row, usable: verifiedCandidates.has(candidateKey(p, row.proposalId)), fixing: bitFixing.get(p) === row.proposalId })),
         queue: all ? require('../bit/queue').loadQueue(p) : [],
         inbox,
         playbook: require('../bit/learning').loadPlaybook(p),
@@ -737,7 +748,65 @@ function createBitController(ctx) {
       return require('../bit/planner').loadProposals(path.join(p, '.bit', 'proposals'));
     } catch { return []; }
   });
-  handle('bit:decide', async (root, payload) => {
+  /** What a project still lacks before Bit can write a fix for it, in words. */
+  function repairNeeds(p, cfg) {
+    const { isGitRepo, git } = require('../bit/rollback');
+    const needs = [];
+    try { if (!isGitRepo(p) || !git(p, ['rev-parse', '--verify', 'HEAD'])) throw new Error('no commit'); }
+    catch { needs.push('Git with a first commit'); }
+    if (!selectedTest(cfg) && !(cfg.verify?.steps || require('../bit/verifier').detectVerifyProfile(p).steps).some((step) => step.required)) needs.push('a test command in bit.config.json');
+    return needs;
+  }
+  /**
+   * The person's yes to a problem Bit saw (an incident), or to a fix that was tested before DROPs was started again:
+   * Bit writes a fix in a copy, tests it there and shows it. It goes into the project with a second yes only.
+   */
+  handle('bit:repair', async (root, id) => {
+    try {
+      const p = projectRoot(getCurrentProject());
+      if (projectRoot(root) !== p || !isBitInstalledIn(p)) throw new Error('Open the Bit project before starting a repair.');
+      const { config: cfg, valid } = require('../bit/config').loadConfig(p);
+      if (!valid) throw new Error('Fix the Bit configuration before starting a repair.');
+      if (cfg.maintenance) throw new Error('This project repairs incidents with its own maintenance command.');
+      if (cfg.forbiddenActions?.includes('drops-code-change')) throw new Error('The Bit policy of this project forbids code changes.');
+      const stop = require('../bit/killswitch').checkKillSwitch(p, cfg);
+      if (stop.killed || stop.disabled) throw new Error(stop.reason);
+      if (bitFixRunning.has(p)) throw new Error('Bit is already working on a fix in this project.');
+      const needs = repairNeeds(p, cfg);
+      if (needs.length) throw new Error(`To fix this itself Bit needs ${needs.join(' and ')}.`);
+      if (!await resolveUtilityModel('').catch(() => null)) throw new Error('Connect a model before Bit can write a fix.');
+      const { loadProposals, saveProposal, planProposal } = require('../bit/planner');
+      const { acquireLock, releaseLock } = require('../bit/waker');
+      const proposalsDir = path.join(p, '.bit', 'proposals'), lockPath = path.join(p, '.bit', 'bit.lock');
+      if (!acquireLock(lockPath).acquired) throw new Error('Bit is looking through the project. Try again in a moment.');
+      let proposal;
+      try {
+        const old = loadProposals(proposalsDir).find((row) => row.proposalId === id);
+        if (old) {
+          if (old.status !== 'pending') throw new Error('This proposal is no longer pending.');
+          proposal = require('../bit/planner').withoutTemplate(old);
+          delete /** @type {any} */ (proposal).patch;
+          verifiedCandidates.delete(candidateKey(p, proposal.proposalId));
+          saveProposal(proposalsDir, proposal);
+        } else {
+          const { listIncidents, openIncidents } = require('../bit/incident-maintenance');
+          const incident = openIncidents(listIncidents(p), loadProposals(proposalsDir)).find((item) => item.id === id);
+          if (!incident || !['awaiting-approval', 'blocked', 'interrupted'].includes(incident.status)) throw new Error('This problem is no longer open.');
+          const { loadMemory, saveMemory } = require('../bit/memory-store');
+          const memPath = path.join(p, cfg.memory?.path || '.bit/memory/bit-memory.json');
+          const { memory } = loadMemory(memPath);
+          if ((memory.daily.proposalsCreated || 0) >= (cfg.budget?.maxProposalsPerDay ?? 10)) throw new Error('Bit has reached its limit of proposals for today.');
+          const plan = await planProposal({ finding: incident.finding, rootDir: p, memory, proposalsDir, review: true });
+          if (plan.skipped) throw new Error('Bit failed at this three times and leaves it alone. Allow it again under what Bit learned.');
+          if (!plan.deduplicated) { memory.daily.proposalsCreated = (memory.daily.proposalsCreated || 0) + 1; saveMemory(memPath, memory); }
+          proposal = plan.proposal;
+        }
+      } finally { releaseLock(lockPath); }
+      return { ...await decideProposal(p, { proposalId: proposal.proposalId, decision: 'approve' }), proposalId: proposal.proposalId };
+    } catch (error) { return { ok: false, error: error.message }; }
+  });
+  handle('bit:decide', (root, payload) => decideProposal(root, payload));
+  async function decideProposal(root, payload) {
     try {
       const p = projectRoot(root || getCurrentProject());
       const { proposalId, decision, reason = '' } = /** @type {any} */ (payload || {});
@@ -752,7 +821,8 @@ function createBitController(ctx) {
       if (!prop) return { ok: false, error: 'Proposal not found' };
 
       if (decision === 'reject') {
-        recordDecision({ proposalId, decision: 'reject', actor: cfg.approvers?.[0] || 'owner', proposalsDir, auditPath, config: cfg });
+        const closed = recordDecision({ proposalId, decision: 'reject', actor: cfg.approvers?.[0] || 'owner', proposalsDir, auditPath, config: cfg });
+        saveProposal(proposalsDir, { ...closed, closedAt: new Date().toISOString() });
         recordFeedback(p, { proposalId, action: 'reject', reason });
         pollBitWatch();
         return { ok: true, status: 'rejected' };
@@ -783,6 +853,7 @@ function createBitController(ctx) {
           require('../bit/rollback').applyTemplatePatch(p, candidate);
           verifiedCandidates.delete(key);
           prop.status = 'applied';
+          /** @type {any} */ (prop).closedAt = new Date().toISOString();
           prop.actor = actor;
           saveProposal(proposalsDir, prop);
           const { createAuditRecord, appendAudit } = require('../bit/logger');
@@ -808,16 +879,19 @@ function createBitController(ctx) {
         if (prop.source === 'template') {
           const r = await require('../bit').wake({ rootDir: p, trigger: 'manual', approvedBy: actor, proposalId });
           pollBitWatch();
-          const applied = r.proposals?.find((candidate) => candidate.proposalId === proposalId)?.status === 'applied';
-          return applied ? { ok: true, status: 'applied', state: r.state } :
-            { ok: false, error: r.reason || 'Bit could not verify and apply this proposal.' };
+          const after = /** @type {any} */ (loadProposals(proposalsDir).find((candidate) => candidate.proposalId === proposalId));
+          if (after?.status === 'applied') {
+            saveProposal(proposalsDir, { ...after, closedAt: new Date().toISOString() });
+            return { ok: true, status: 'applied', state: r.state };
+          }
+          return { ok: false, error: r.reason || (after?.status === 'pending' && after.pendingReason) || 'Bit could not verify and apply this proposal.' };
         }
-        runBitAutoFix(p, { findings: [], proposals: [prop] }).catch(require('./logger').quiet('bit', 'auto-fix'));
+        runBitAutoFix(p, { findings: prop.finding ? [prop.finding] : [], proposals: [prop] }).catch(require('./logger').quiet('bit', 'auto-fix'));
         return { ok: true, status: 'fixing' };
       }
       return { ok: false, error: 'Unknown decision' };
     } catch (e) { return { ok: false, error: e.message }; }
-  });
+  }
   handle('bit:radar', async (root) => {
     try {
       const p = projectRoot(root || getCurrentProject());

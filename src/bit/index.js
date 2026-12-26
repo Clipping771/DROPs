@@ -322,6 +322,9 @@ async function wake(opts = {}) {
           if (useGit) discardWorktree(rootDir, wtDir, branchName);
           else if (rbHandle) await executeRollback({ rootDir, handle: rbHandle });
           updateConfidence(memory, { fingerprint: f.fingerprint, kind: f.kind, templateId: p.templateId, outcome: 'failure', note: capOk.reason, nowMs: opts.nowMs });
+          // It was approved, but nothing was changed: without this it would stay "approved" for ever.
+          saveProposal(proposalsDir, require('./planner').withoutTemplate(p, `The ready-made repair does not fit: ${tr.reason || capOk.reason}`));
+          log('template-does-not-fit', { proposalId: p.proposalId, details: { reason: tr.reason || capOk.reason } });
           continue;
         }
 

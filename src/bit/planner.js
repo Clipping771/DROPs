@@ -57,12 +57,19 @@ function saveProposal(proposalsDir, proposal) {
   }
 }
 
+/** The ready-made repair does not fit: the proposal stays open, for a repair that is written and reviewed. */
+function withoutTemplate(proposal, reason = '') {
+  Object.assign(proposal, { source: 'report-only', templateId: null, action: 'propose', policyClass: POLICY_CLASSES.AUTO, status: 'pending', actor: null });
+  if (reason) proposal.pendingReason = reason;
+  return proposal;
+}
+
 /**
  * Plan a Proposal for a Finding: template match first, otherwise DROPs CLI (or report-only).
  * Deduplicates against open proposals with the same fingerprint.
- * @param {{ finding: import('./types').Finding, rootDir: string, memory: any, proposalsDir?: string, pendingByFingerprint?: Map<string, import('./types').Proposal> }} opts
+ * @param {{ finding: import('./types').Finding, rootDir: string, memory: any, proposalsDir?: string, pendingByFingerprint?: Map<string, import('./types').Proposal>, review?: boolean }} opts With `review` no ready-made repair is used: the fix is written in a copy and shown before it goes in.
  */
-async function planProposal({ finding, rootDir, memory, proposalsDir, pendingByFingerprint }) {
+async function planProposal({ finding, rootDir, memory, proposalsDir, pendingByFingerprint, review = false }) {
   const pDir = proposalsDir || path.join(rootDir, '.bit', 'proposals');
   if (isSuppressed(memory, finding.fingerprint)) {
     return { skipped: true, reason: 'suppressed (3 consecutive failures)' };
@@ -76,10 +83,11 @@ async function planProposal({ finding, rootDir, memory, proposalsDir, pendingByF
       existing.diffSummary ||= finding.summary;
       saveProposal(pDir, existing);
     }
+    if (review && existing.source === 'template') saveProposal(pDir, withoutTemplate(existing));
     return { skipped: false, deduplicated: true, proposal: existing };
   }
 
-  const tpl = findMatchingTemplate(finding);
+  const tpl = review ? null : findMatchingTemplate(finding);
   const proposalId = `bit-${Date.now().toString(36)}-${finding.fingerprint.slice(7, 13)}`;
 
   /** @type {import('./types').Proposal} */
@@ -103,4 +111,4 @@ async function planProposal({ finding, rootDir, memory, proposalsDir, pendingByF
   return { skipped: false, deduplicated: false, proposal };
 }
 
-module.exports = { planProposal, loadProposals, saveProposal };
+module.exports = { planProposal, withoutTemplate, loadProposals, saveProposal };
