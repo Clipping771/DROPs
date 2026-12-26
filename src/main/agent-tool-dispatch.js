@@ -5,6 +5,7 @@
 // A handler is (session, call) => tool_result, where call = { u, meta, ctx, opts, run, fail }.
 const path = require('path');
 const tools = require('./tools');
+const { CUT_OFF, CUT_OFF_NOTE } = require('./tool-input');
 const ctxEngine = require('./context');
 const guards = require('./guards');
 const shell = require('./shell');
@@ -66,8 +67,8 @@ function preflight(session, call) {
   }
   const isMcp = u.name.startsWith('mcp__');
   const isMcpResource = MCP_RESOURCE_TOOLS.has(u.name);
-  if (!isMcp) {
-    const invalid = tools.validate(u.name, u.input);
+  if (!isMcp || u.input?.[CUT_OFF]) {
+    const invalid = isMcp ? CUT_OFF_NOTE : tools.validate(u.name, u.input);
     if (invalid) { session.emit('tool-start', { id: u.id, name: u.name, input: u.input || {}, summary: '' }); return fail(`Invalid input: ${invalid}. Re-issue the call with valid arguments.`); }
   }
   // Loop guard: identical repeats and repeated failures on the same target.

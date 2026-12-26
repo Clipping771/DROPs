@@ -334,31 +334,18 @@ function typeOk(v, schema) {
     default: return true;
   }
 }
+const { repairInput, CUT_OFF, CUT_OFF_NOTE } = require('./tool-input');
 function validateObj(obj, schema) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return 'expected an object';
   for (const r of schema.required || []) if (obj[r] === undefined) return `missing required field "${r}"${schema.properties?.[r]?.description ? ` (${schema.properties[r].description})` : ''}`;
   for (const [k, s] of Object.entries(schema.properties || {})) {
+    if (Array.isArray(obj[k]) && s.items?.type === 'object') {
+      for (const [i, item] of obj[k].entries()) { const bad = validateObj(item, s.items); if (bad) return `${k}[${i}]: ${bad}`; }
+    }
     if (!typeOk(obj[k], s)) return `field "${k}" has the wrong type (expected ${s.type})`;
     if (s.enum && obj[k] !== undefined && !s.enum.includes(obj[k])) return `field "${k}" must be one of ${s.enum.join(', ')}`;
   }
   return null;
-}
-function coerceObj(obj, schema) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !schema?.properties) return;
-  for (const [k, s] of Object.entries(schema.properties)) {
-    if (obj[k] === undefined) continue;
-    if (s.type === 'integer' && typeof obj[k] === 'string' && /^-?\d+$/.test(obj[k].trim())) {
-      obj[k] = parseInt(obj[k].trim(), 10);
-    } else if (s.type === 'boolean' && typeof obj[k] === 'string' && /^(true|false)$/i.test(obj[k].trim())) {
-      obj[k] = obj[k].trim().toLowerCase() === 'true';
-    } else if (s.type === 'array' && typeof obj[k] === 'string' && /^\s*\[/.test(obj[k])) {
-      try { const a = JSON.parse(obj[k]); if (Array.isArray(a)) obj[k] = a; } catch { /* leave it; validation reports it */ }
-    } else if (s.type === 'array' && Array.isArray(obj[k]) && s.items) {
-      obj[k].forEach((x) => coerceObj(x, s.items));
-    } else if (s.type === 'object') {
-      coerceObj(obj[k], s);
-    }
-  }
 }
 const EXTRA_DEFS = [];
 function registerDef(def) { EXTRA_DEFS.push(def); }
@@ -366,7 +353,8 @@ function validate(name, input) {
   const n = name === 'powershell' ? 'shell' : name;
   const def = TOOL_DEFS.find((t) => t.name === n) || EXTRA_DEFS.find((t) => t.name === n);
   if (!def) return `unknown tool "${name}". The basic tools are read_file, write_file, edit_file, list_dir, glob, grep, shell and todo_write`;
-  coerceObj(input, def.input_schema);
+  if (input?.[CUT_OFF]) return CUT_OFF_NOTE;
+  repairInput(input, def.input_schema);
   return validateObj(input, def.input_schema);
 }
 
@@ -555,6 +543,13 @@ async function applyEdits(abs, rel, edits) {
       // whitespace when it is unique, re-indenting new_string to the file's indentation.
       const fz = fuzzyReplace(content, oldS, newS, crlf);
       if (fz.content !== undefined) { content = fz.content; notes.push(`${tag}matched ${rel}:${fz.line} ignoring whitespace differences`); return; }
+      // The line numbers read_file shows were copied along, or "<" was written as "&lt;".
+      for (const { plain, why } of [{ plain: withoutLineNumbers, why: 'without the copied line numbers' }, { plain: withoutEntities, why: 'with "&lt;" read as "<"' }]) {
+        const was = plain(oldS);
+        if (was === oldS) continue;
+        const again = fuzzyReplace(content, was, plain(newS), crlf);
+        if (again.content !== undefined) { content = again.content; notes.push(`${tag}matched ${rel}:${again.line} ${why}`); return; }
+      }
       throw new Error(`${tag}old_string not found in ${rel}.${fz.hint || ' Re-read the file and copy the exact text, including indentation.'}`);
     }
     if (count > 1 && !e.replace_all) {
@@ -570,6 +565,10 @@ async function applyEdits(abs, rel, edits) {
 // Whitespace-tolerant replacement: lines are compared with leading/trailing spaces trimmed and inner
 // runs of spaces collapsed. Applied only when exactly one place matches; otherwise returns a hint that
 // shows the closest lines in the file so the model can retry with the exact text.
+const LINE_NUMBER = /^ {0,6}\d+\t/;
+/** Only when every line that says something carries a number: a table of numbers is not touched by halves. */
+const withoutLineNumbers = (text) => { const lines = String(text).split('\n'), said = lines.filter((l) => l.trim()); return said.length && said.every((l) => LINE_NUMBER.test(l)) ? lines.map((l) => l.replace(LINE_NUMBER, '')).join('\n') : text; };
+const withoutEntities = (text) => String(text).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const normLine = (l) => l.trim().replace(/\s+/g, ' ');
 const indentOf = (l) => l.match(/^[ \t]*/)[0];
 function fuzzyReplace(content, oldS, newS, crlf) {
