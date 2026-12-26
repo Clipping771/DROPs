@@ -42,10 +42,11 @@ function isContinuationPrompt(text) {
 const NOT = '(?:na|nah|nai|ni)';
 const DOING = 'dekh(?:ay|ai|acche|aitese|aiteche)';
 const BANGLISH_BUG = new RegExp(String.raw`\b(?:` + [
-  String.raw`(?:khul(?:e|che|tese|teche)|khole|chol(?:e|che|tese|teche)|as(?:h)?(?:e|che|tese|teche)|${DOING}|kaj (?:kore|korche|kortese|korteche|kortache|hoy|hocche)) ${NOT}`,
+  String.raw`(?:khul(?:e|che|tese|teche)|khole|chol(?:e|che|tese|teche)|as(?:h)?(?:e|che|tese|teche)|${DOING}|kaj (?:koro|kore|korche|kortese|korteche|kortache|hoy|hocche)) ${NOT}`,
   String.raw`(?:save|load|open|submit|click|play|update|login|log ?in|upload|download|connect|start|run|install|render|scroll|print|copy|paste|select) (?:hoy|hoi|hocche|hochche|hoitese|hoiteche|kore|korche|kora jay|kora jacche|ney|nicche) ?${NOT}`,
   String.raw`(?:dekha|kora|lekha|pora|bondho kora) (?:jay|jacche|jaitese) ${NOT}`, String.raw`dekhte (?:pai|pacchi|parchi|partesi|paitesi) ${NOT}`,
   String.raw`(?:thik|fix|solve) (?:hoy|hoi|hocche) ?${NOT}`, String.raw`(?:kichui? hoy|thake|thaktese) ${NOT}`,
+  String.raw`(?:vanga|bhanga|vangga|elomelo|kata|ulta ?palta) (?:dekhay|dekhai|dekhacche|lage|ashe|hoye (?:jay|geche|ache))`,
   String.raw`(?:atke|atkay|atkaiya) (?:jay|jacche|geche|gese|gelo|ache|thake|gache)`, String.raw`(?:hang|freeze|crash) (?:kore|korche|kortese|hoy|hoye|hocche|khay)`,
   String.raw`(?:bhenge|venge|vhenge|bhege|vege) (?:geche|gese|gelo|jay|jacche)`, String.raw`fail (?:kore|korche|kortese|hoy|hocche|hoitese|hoiteche|khay)`,
   String.raw`error (?:dey|dei|dicche|ditese|diteche|${DOING}|ashe|asche|ashche|pacchi|khay|khacche)`,

@@ -24,7 +24,7 @@ test('a page where everything leads somewhere gives nothing', () => {
     'index.html': `<!-- <a href="old.html">old</a> --><nav id="menu"><a href="about.html#team">About</a><a href="/about">About</a><a href="#menu">Menu</a><a href="#top">Up</a><a href="#/route">R</a><a href="#made">M</a>
       <a href="https://example.com/x.html">Out</a><a href="mailto:a@example.com">Mail</a><a href="{{ url }}.html">T</a><a href="#">Up</a></nav><img alt="" src="img/a%20b.png"><img alt="" src="data:image/png;base64,AA"><img alt="" src="\${x}.png">
       <article data-id="1"></article><article data-id="1"></article><button onclick="order(1)">Order</button><button onclick="alert('x')">x</button><button onclick="this.remove()">y</button><button onclick="window.print()">p</button>
-      <script src="app.js"></script><script>list.innerHTML = '<b id="late"></b><b id="late"></b>'; document.getElementById('late'); document.getElementById('menu');</script>`,
+      <script src="app.js"></script><script>list.innerHTML = '<b id="late"></b><b id="late"></b>'; document.getElementById('late'); document.getElementById('menu'); frame.contentWindow.document.getElementById('inside');</script>`,
     'about.html': '<section id="team"></section>', 'img/a b.png': 'x', 'app.js': "function order(n) {} const s = document.createElement('div'); s.id = 'made';",
   }), []);
   // A library may bring the function.

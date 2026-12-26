@@ -53,7 +53,7 @@ function requestAsks(text) {
 /** What the user ruled out ("Do not use any library", "login lagbe na"), sentence by sentence, in their own words. */
 function requestLimits(text) {
   const sentences = withoutCode(text).split('\n').flatMap((line) => (listItem(line) || line).split(/(?<=[.!?।])\s+/));
-  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x)).map((x) => x.slice(0, 200)))].slice(0, 15);
+  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x.replace(/\bkaj koro na\b/gi, ''))).map((x) => x.slice(0, 200)))].slice(0, 15);
 }
 
 const HAS_PARTS = /\b(?:app|application|site|website|webpage|page|dashboard|game|tool|system|program|shop|store|blog|editor|extension|bot)\b[^,:]{0,40}?(?:\b(?:with|including|includes|featuring|that has|which has)\b|:)\s*(.+)$/i;

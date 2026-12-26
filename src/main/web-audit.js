@@ -48,7 +48,7 @@ function deadEnds(projectDir, file, html) {
       if (call && typeof globalThis[call] !== 'function' && !/^(?:alert|confirm|prompt|open|print|close|scrollTo|scrollBy|if|for|while|switch|function|submit|focus|history|requestAnimationFrame)$/.test(call) && !new RegExp(`(?<![\\w$])${call.replace(/\$/g, '\\$')}(?![\\w$])`).test(scripts)) missing.push(`${call}()`);
     }
     if (missing.length) issues.push(`${name}: a control calls ${some(missing)}, which no script of the page defines: it does nothing when used`);
-    const ids = [...inline.join('\n').matchAll(/getElementById\(\s*['"]([\w-]+)['"]\s*\)/g)].map((m) => m[1]).filter((id) => !new RegExp(`(?<![\\w-])id\\s*=\\s*\\\\?["'\`]?${id}(?![\\w-])|\\.id\\s*=\\s*["'\`]${id}["'\`]|['"]id['"]\\s*,\\s*["']${id}["']`).test(page + scripts));
+    const ids = [...inline.join('\n').matchAll(/(?<![\w$.])document\.getElementById\(\s*['"]([\w-]+)['"]\s*\)/g)].map((m) => m[1]).filter((id) => !new RegExp(`(?<![\\w-])id\\s*=\\s*\\\\?["'\`]?${id}(?![\\w-])|\\.id\\s*=\\s*["'\`]${id}["'\`]|['"]id['"]\\s*,\\s*["']${id}["']`).test(page + scripts));
     if (ids.length) issues.push(`${name}: its script looks for #${some(ids).replace(/, (?!…)/g, ', #')}, which is not on the page`);
   }
   if (/\blorem ipsum\b/i.test(tags)) issues.push(`${name}: still holds "lorem ipsum" filler instead of real text`);

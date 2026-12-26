@@ -6,7 +6,7 @@ const { inferTaskCategory } = require('../src/main/providers');
 const { requestLimits } = require('../src/main/plan-quality');
 
 test('a broken thing is told in many ways', () => {
-  for (const said of ['page khule na', 'login korle error dekhay', 'ekhono thik hoy nai', 'abar bhenge geche', 'ei part ta dekhte pacchi na', 'app atke jay', 'button e click korle kichu hoy na', 'copy hoy nah',
+  for (const said of ['page khule na', 'login korle error dekhay', 'ekhono thik hoy nai', 'abar bhenge geche', 'ei part ta dekhte pacchi na', 'app atke jay', 'button e click korle kichu hoy na', 'copy hoy nah', 'phone e vanga dekhay', 'shob button e kaj koro na',
     'notification ashche na', 'chat response copy kora jay na', 'ছবি আসছে না', 'বাটন কাজ করছে না', 'অ্যাপ ক্র্যাশ করে', 'এখনো ঠিক হয়নি']) {
     assert.equal(guards.isUserBugReport(said), true, said);
     assert.equal(inferTaskCategory(said), 'bugfix', said);
@@ -29,4 +29,6 @@ test('"tarpor" and "thamo na, choluk" go on; "only this, nothing else" is a limi
   assert.equal(requestLimits('shudhu header bodlao, onno kichu na').length, 1);
   assert.equal(requestLimits('rong bodlao, layout thik rakhba').length, 1);
   assert.equal(requestLimits('header thik koro').length, 0);
+  assert.equal(requestLimits('shob button e kaj koro na').length, 0); // a complaint, not a rule
+  assert.equal(requestLimits('database e kichu koro na').length, 1);
 });
