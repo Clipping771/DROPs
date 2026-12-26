@@ -167,12 +167,14 @@ function inferTaskCategory(prompt = '') {
   const p = String(prompt || '');
   const low = p.toLowerCase();
   if (/\b(bug|fix|broken|crash|error|fail|regression|thik koro|thik kor|kaj kore na|kaj korche na|vul|bhul|somossa|nosto)\b/i.test(p)
-    || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর'])) return 'bugfix';
+    || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর']) || require('./turn-guards').bugInBangla(p)) return 'bugfix';
   if (/\b(refactor|clean ?up|extract|modular|rename|reorganize|gochao|gusiye)\b/i.test(p) || hasAny(low, ['রিফ্যাক্টর', 'গুছিয়ে'])) return 'refactor';
   if (/\b(test|spec|coverage|benchmark)\b/i.test(p) || hasAny(low, ['টেস্ট'])) return 'test';
   if (/\b(add|implement|build|create|feature|support|banao|bana|toiri|jog koro|lagao)\b/i.test(p)
     || hasAny(low, ['বানাও', 'তৈরি', 'যোগ কর', 'ফিচার'])) return 'feature';
   if (QUESTION_START.test(low.trim()) || QUESTION_BN.some((w) => low.trim().startsWith(w))) return 'question';
+  // "eta kivabe kaj kore?": in Bangla the question word stands in the middle. "korte parba?" is a request.
+  if (/\?\s*$/.test(p) && /\b(?:kivabe|kibhabe|kemne|kemon|keno|kothay|kobe|kokhon|koto|kon|ki)\b/i.test(p) && !/\b(?:kor(?:o|te|ba|be|ben|bo|un|en)|dao|diba|dite|par(?:o|ba|be|ben))\b/i.test(p)) return 'question';
   return 'general';
 }
 

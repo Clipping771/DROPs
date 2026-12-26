@@ -10,7 +10,7 @@ const FILLERS = new Set(['please plz pls now ok okay okey yes yeah yep sure hae 
   'work job task plan planta planti this that it just so and to ar r sir boss tumi apni amar হ্যাঁ হ্যা জি জ্বি আচ্ছা ওকে ভাই এখন কাজ কাজটা কাজটি প্ল্যান প্ল্যানটা পরিকল্পনা পরিকল্পনাটা তাহলে তুমি আর'].join(' ').normalize('NFC').split(' '));
 const YES = oneOf(['.*(?:^| )(?:ok|okay|okey|yes|yeah|yep|sure|hae|haa?|hya|hyan|ji|accha|acha|achha|thik ache|thik ase|হ্যাঁ|হ্যা|জি|জ্বি|আচ্ছা|ঠিক আছে|ওকে)(?: .*)?']);
 const GO_ON = oneOf(['continue(?: (?:koro?|koren|korun|korte thako|working|with|from there|where you left off))?', 'resume(?: koro?)?', 'proceed', 'go on', 'keep (?:going|working|at)', 'carry on', 'move on', 'next(?: step)?', 'finish(?: up| rest| remaining| everything| all)?', '(?:do|complete) (?:rest|remaining|everything|all)',
-  '(?:cha|ca)l(?:iy|i|y)e (?:jao|ja|jan|jaw|jaben|geo)', '(?:cha|ca)l(?:ao|aw|a|an)', '(?:cha|ca)lat[ei] thak(?:o|en|un)', 'kort[ei] thak(?:o|en|un)', 'egiye (?:jao|ja|jan|jaw)', 'agao', '(?:baki|rest)(?: ?(?:gula|gulo|tuku|shob|sob|ta))*(?: (?:o|e))?(?: (?:shesh |sesh )?(?:koro?|koren|korun|kore (?:dao|den|felo)))?', '(?:sh|s)esh (?:koro?|koren|korun|kore (?:dao|den|felo))', 'taratari(?: koro?)?',
+  '(?:cha|ca)l(?:iy|i|y)e (?:jao|ja|jan|jaw|jaben|geo)', '(?:cha|ca)l(?:ao|aw|a|an)', '(?:cha|ca)lat[ei] thak(?:o|en|un)', 'kort[ei] thak(?:o|en|un)', 'egiye (?:jao|ja|jan|jaw)', 'agao', '(?:tar|er) ?por(?: ki)?', '(?:(?:tham|them)(?:o|ba|iyo|io) na ?)?choluk', '(?:tham|them)(?:o|ba|iyo|io) na', '(?:baki|rest)(?: ?(?:gula|gulo|tuku|shob|sob|ta))*(?: (?:o|e))?(?: (?:shesh |sesh )?(?:koro?|koren|korun|kore (?:dao|den|felo)))?', '(?:sh|s)esh (?:koro?|koren|korun|kore (?:dao|den|felo))', 'taratari(?: koro?)?',
   'চালিয়ে (?:যাও|যা|যান|যাবেন)', 'চালাও', 'চালান', 'চালু রাখো', '(?:চালাতে|করতে) থাক(?:ো|েন|ুন)', 'এগিয়ে (?:যাও|যান)', 'কন্টিনিউ(?: কর(?:ো|েন|ুন))?', '(?:বাকি|বাকিটা|বাকিটুকু|বাকিগুলো|বাকিগুলা)(?: সব)?(?: (?:শেষ )?(?:কর(?:ো|েন|ুন)|করে (?:দাও|দেন|ফেলো)))?', 'শেষ (?:কর(?:ো|েন|ুন)|করে (?:দাও|দেন|ফেলো))']);
 /** Agreement to what was just proposed: the request stays the same, but only an approved plan may start from it. */
 const DO_IT = oneOf(['do', 'do so', 'go ahead', 'start', 'begin', 'kor', 'koro', 'koren', 'korun', 'kore (?:dao|den|felo)', '(?:abar |again )?(?:sh|s)uru (?:koro?|koren|korun|kore (?:dao|den))', 'start again', 'abar(?: koro?)?', 'again',
@@ -37,11 +37,33 @@ function isContinuationPrompt(text) {
   return kind === 'go-on' || kind === 'do-it';
 }
 
+// How people who write Bangla say that something is broken: what it does not do ("page khule na"), or what happens instead
+// ("error dekhay", "atke jay", "abar bhenge geche"). Present and past only: "error dekhabe" describes a wish.
+const NOT = '(?:na|nah|nai|ni)';
+const DOING = 'dekh(?:ay|ai|acche|aitese|aiteche)';
+const BANGLISH_BUG = new RegExp(String.raw`\b(?:` + [
+  String.raw`(?:khul(?:e|che|tese|teche)|khole|chol(?:e|che|tese|teche)|as(?:h)?(?:e|che|tese|teche)|${DOING}|kaj (?:kore|korche|kortese|korteche|kortache|hoy|hocche)) ${NOT}`,
+  String.raw`(?:save|load|open|submit|click|play|update|login|log ?in|upload|download|connect|start|run|install|render|scroll|print|copy|paste|select) (?:hoy|hoi|hocche|hochche|hoitese|hoiteche|kore|korche|kora jay|kora jacche|ney|nicche) ?${NOT}`,
+  String.raw`(?:dekha|kora|lekha|pora|bondho kora) (?:jay|jacche|jaitese) ${NOT}`, String.raw`dekhte (?:pai|pacchi|parchi|partesi|paitesi) ${NOT}`,
+  String.raw`(?:thik|fix|solve) (?:hoy|hoi|hocche) ?${NOT}`, String.raw`(?:kichui? hoy|thake|thaktese) ${NOT}`,
+  String.raw`(?:atke|atkay|atkaiya) (?:jay|jacche|geche|gese|gelo|ache|thake|gache)`, String.raw`(?:hang|freeze|crash) (?:kore|korche|kortese|hoy|hoye|hocche|khay)`,
+  String.raw`(?:bhenge|venge|vhenge|bhege|vege) (?:geche|gese|gelo|jay|jacche)`, String.raw`fail (?:kore|korche|kortese|hoy|hocche|hoitese|hoiteche|khay)`,
+  String.raw`error (?:dey|dei|dicche|ditese|diteche|${DOING}|ashe|asche|ashche|pacchi|khay|khacche)`,
+].join('|') + String.raw`)\b`, 'i');
+const BANGLA_BUG = new RegExp([
+  '(?:কাজ (?:করে|করছে|হয়|হচ্ছে)|খোলে|খুলে|খুলছে|চলে|চলছে|আসে|আসছে|দেখায়|দেখাচ্ছে|দেখা (?:যায়|যাচ্ছে)|(?:সেভ|লোড|ওপেন|আপলোড|ডাউনলোড|লগইন) (?:হয়|হচ্ছে)) না',
+  '(?:ঠিক|সেভ|লোড|ফিক্স) হয়(?:নি| নি| নাই)', '(?:এরর|ত্রুটি) (?:দেয়|দিচ্ছে|দেখায়|দেখাচ্ছে|আসে|আসছে)', 'ভেঙে (?:গেছে|যায়|যাচ্ছে)', 'আটকে (?:যায়|যাচ্ছে|গেছে|আছে)', '(?:ক্র্যাশ|হ্যাং) (?:করে|করছে)',
+].join('|').normalize('NFC'), 'u');
+/** A bug told in Bangla or Banglish. "Jodi fail kore tahole…" and "jeno crash na kore" say how it should be, not how it is. */
+const bugInBangla = (text) => String(text || '').normalize('NFC').split(/[.!?।\n]+/)
+  .some((said) => (BANGLISH_BUG.test(said) || BANGLA_BUG.test(said)) && !/\b(?:jodi|jate|jeno|if)\b|যদি|যাতে|যেন/iu.test(said));
+
 /** Detect when the user reports a live bug, reversed behavior, or broken feature. */
 function isUserBugReport(text) {
-  const s = String(text || '').trim();
+  // "Jodi crash kore tahole log koro" asks for a feature.
+  const s = String(text || '').split(/(?<=[.!?।\n])/).filter((said) => !/\bjodi\b|যদি/iu.test(said)).join('').trim();
   if (!s) return false;
-  return /\b(not working|doesn'?t work|does not work|still broken|broken|reversed|inverted|wrong direction|ulta|kaj korche na|kaj kore na|baal kaj|bug|glitch|stuck|crash(?:ing|ed)?|fix (?:all|this|the|it|them|kor|koro))\b/i.test(s);
+  return /\b(not working|doesn'?t work|does not work|still broken|broken|reversed|inverted|wrong direction|ulta|kaj korche na|kaj kore na|baal kaj|bug|glitch|stuck|crash(?:ing|ed)?|fix (?:all|this|the|it|them|kor|koro))\b/i.test(s) || bugInBangla(s);
 }
 
 /** Detect unhelpful AI fatigue, sleep, or giving-up filler instead of actually debugging. */
@@ -62,6 +84,7 @@ function isRepeatedAssistantReply(replyText, prevAssistantReply) {
 }
 
 module.exports = {
+  bugInBangla,
   continuationKind,
   isContinuationPrompt,
   isUserBugReport,

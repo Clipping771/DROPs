@@ -35,7 +35,7 @@ function stepParts(content) {
 // "- x", "2. x", "3) x", "a) x", "(b) x", "১. x"
 const LIST_ITEM = /^\s*(?:[-*•]|\(?(?:(?:\d|[০-৯]){1,2}|[a-z])[.)।])\s+(.+)$/iu;
 // What the work must not do or use, in English, Banglish and Bangla.
-const FORBIDS = /\b(?:do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot use|never|without|avoid|no (?:new |extra |other |external )?(?:librar\w+|framework\w*|dependenc\w+|package\w*|login|ads?|cdn|build step))\b|\b(?:kor|use kor|rakh|di|dekha|bodla|add kor|chho|cho)(?:ba|be|o|bo|io|iyo|bi|en|a jabe)? na\b|\b(?:lagbe|thakbe|jabe|hobe) na\b|\b(?:chhara|chara)\b|(?:কর|রাখ|দি|দেখা|বদলা)[\p{L}\p{M}]* না(?![\p{L}\p{M}])|(?:লাগবে|থাকবে|যাবে|হবে) না(?![\p{L}\p{M}])|ছাড়া/iu;
+const FORBIDS = /\b(?:do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot use|never|without|avoid|no (?:new |extra |other |external )?(?:librar\w+|framework\w*|dependenc\w+|package\w*|login|ads?|cdn|build step))\b|\b(?:kor|use kor|rakh|di|dekha|bodla|add kor|chho|cho)(?:ba|be|o|bo|io|iyo|bi|en|a jabe)? na\b|\b(?:lagbe|thakbe|jabe|hobe) na\b|\b(?:chhara|chara)\b|\bonno (?:kichu|kothao|kono)\b.*\bna\b|\b(?:thik|same|ager moto|jemon ache temon) (?:rakh|thak)\w*|(?:কর|রাখ|দি|দেখা|বদলা)[\p{L}\p{M}]* না(?![\p{L}\p{M}])|(?:লাগবে|থাকবে|যাবে|হবে) না(?![\p{L}\p{M}])|ছাড়া/iu;
 const withoutCode = (text) => String(text || '').normalize('NFC').replace(/```[\s\S]*?(?:```|$)/g, '\n');
 const listItem = (line) => line.match(LIST_ITEM)?.[1]?.replace(/[*_`]/g, '').trim() || '';
 
