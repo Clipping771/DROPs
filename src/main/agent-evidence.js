@@ -8,17 +8,29 @@ const tools = require('./tools');
 const { settledBy } = require('./check-verdict');
 const { followUpRequestKey } = require('./follow-up-title');
 
+const ALL = "(?:all|every|everything|each|the (?:whole )?(?:app|application|project|site|page|feature|features|task|work|system|implementation))";
+const DONE = '(?:done|met|complete[d]?|finished|addressed|implemented|working|works?|ready|pass(?:es|ed|ing)?|in place|verified)';
+/** Claims that the whole work is finished or proven, in the languages the models answer in. */
+const CLAIMS_ALL = [
+  /\b(?:production[- ]ready|fully (?:implemented|working|functional|tested)|verified|works end to end|fixed and tested|(?:tested|implemented|complete|done) and (?:working|tested|ready|verified))\b/i,
+  new RegExp(`\\b${ALL}\\b[^.!?\\n]{0,50}\\b${DONE}\\b`, 'i'),
+  /\b(?:implemented|completed|finished|built|added|covered) (?:all|every|everything)\b/i,
+  /^\W*(?:all )?(?:done|finished|complete[d]?)\b/i,
+  /\b(?:sob|shob|shobkichu|sobkichu|puro)\b[^.!?\n]{0,40}\b(?:shesh|sesh|hoyeche|hoye geche|thik|cholche|ready|done|complete)\b/i,
+  /(?:সব|সবকিছু|পুরো)[^।.!?\n]{0,40}(?:শেষ|হয়েছে|সম্পন্ন|ঠিক|চলছে|প্রস্তুত)/,
+];
+
 /**
  * When the last answer claims the work is done or verified but DROPs proved less than half of the
  * requirements, the note to append to it (or null).
  */
 function unprovenClaimNote(messages, ok, total, open = []) {
-  if (!total || ok * 2 >= total) return null;
+  if (!total || ok >= total * 0.8) return null;
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return null;
   const text = (Array.isArray(last.content) ? last.content : [{ text: String(last.content || '') }]).map((b) => b.text || '').join(' ');
-  if (!/\b(production[- ]ready|fully (implemented|working|functional)|all (the )?(requirements|features|functional requirements)\b.{0,40}\b(met|done|addressed|implemented|working)|everything works|verified|works end to end|complete and working)\b/i.test(text)) return null;
-  if (/\b(not verified|could not verify|unverified|0 of \d+)\b/i.test(text)) return null;
+  if (!CLAIMS_ALL.some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
+  if (/\b(not verified|could not verify|unverified|0 of \d+|not (?:yet )?(?:tested|checked|finished|complete|done))\b|শেষ হয়নি|(?:shesh|sesh) hoy ?(?:ni|nai)/i.test(text)) return null;
   return `[DROPs] Not proven: only ${ok} of ${total} requirements passed a check that DROPs ran itself${open.length ? ` (not verified: ${open.slice(0, 12).join(', ')}${open.length > 12 ? ', …' : ''})` : ''}. Treat the claims above as unverified until those checks pass.`;
 }
 

@@ -346,3 +346,16 @@ test('runtime QA refuses zero-test and all-skipped reports', async (t) => {
     assert.equal(res.passed, passed);
   }
 });
+
+test('a claim that everything is done is recognised in English, Banglish and Bangla; a modest answer is not', () => {
+  const { unprovenClaimNote } = require('../src/main/agent-evidence');
+  const said = (text, ok = 1) => unprovenClaimNote([{ role: 'assistant', content: [{ type: 'text', text }] }], ok, 10);
+  for (const claim of ['Done! All tests pass.', 'The app is complete.', 'Everything is implemented and working.', 'I have implemented all features.', 'All 10 requirements are done.', 'The feature is ready to use.',
+    'Fixed and tested.', 'Sob kaj shesh, sob thik moto cholche.', 'সব কাজ শেষ হয়েছে।', 'Production-ready.']) {
+    assert.ok(said(claim), claim);
+    assert.ok(said(claim, 5), `half proven: ${claim}`);
+    assert.equal(said(claim, 9), null, `nearly all proven: ${claim}`);
+  }
+  for (const modest of ['I added the login page.', 'The login page is there; the export is not done yet.', 'Everything builds, but the search is not tested.', 'সব কাজ শেষ হয়নি।', 'Sob kaj shesh hoy nai.', 'Which database should I use?'])
+    assert.equal(said(modest), null, modest);
+});
