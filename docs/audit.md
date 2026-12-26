@@ -63,6 +63,7 @@ How to read the marks:
 | 44 | Without git, undo does not bring back what a command deleted | Proved | Only edits by DROPs itself were kept. `undo-copies.js`. |
 | 45 | Dead links, missing pictures and buttons without a function are not named; `data-id` counts as a double id | Proved | The page check looked at scripts, styles and ids only. `web-audit.js`. |
 | 46 | A window that has not drawn yet fails the screenshot | Proved, seen three times in full runs | One try only. `browser.js`. |
+| 47 | A server started as a plain command blocks the work for two minutes, without a reason given | Read in the code, then proved by a test | Only the time limit ended it. `server-watch.js`. |
 
 ## Part 3: subsystem by subsystem
 

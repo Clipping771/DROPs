@@ -1859,14 +1859,17 @@ async function prepare(ctx, name, input) {
           const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
           const done = ctx.procs?.span?.();
           const settle = ctx.procs?.sandbox ? () => {} : await require('./undo-copies').keepBefore(ctx, input.command);
-          const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
+          const servers = require('./server-watch'), watch = servers.watchForServer(input.command, ctx.serverQuietMs ? { quietMs: ctx.serverQuietMs } : {});
+          const signal = watch ? AbortSignal.any([watch.signal, ...(ctx.signal ? [ctx.signal] : [])]) : ctx.signal;
+          const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal, timeoutMs, onChunk: watch ? (s) => { watch.seen(s); onChunk?.(s); } : onChunk, env: { CI: '1' } });
+          watch?.end();
           done?.();
           try { settle(); } catch { /* the command itself went as it went */ }
           let out = stripAnsi(r.output).trim();
           let head = '';
           const hint = r.code !== 0 && !r.killed && !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? require('./powershell-line').shellHint(input.command, out) : '';
-          if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out)}`;
-          if (r.killed === 'aborted') head = `[command stopped by user]\n`;
+          if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out) || (servers.startsServer(input.command) ? `[DROPs] If this is a server: ${servers.RIGHT_WAY}\n` : '')}`;
+          if (r.killed === 'aborted') head = watch?.found && !ctx.signal?.aborted ? `[DROPs] This started a server (${watch.found}); it was stopped again. ${servers.RIGHT_WAY}\n` : `[command stopped by user]\n`;
           return { text: compressShellOutput(head + (out || '(no output)') + (hint ? `\n[${hint}]` : '') + `\n[exit code ${r.code}]`, r.code !== 0), isError: r.code !== 0, ...(plan.steps.length ? { steps: stepCodes(plan.steps, r.output) } : {}) };
         },
       };
