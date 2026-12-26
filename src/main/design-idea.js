@@ -24,7 +24,7 @@ const UI_FILE = /\.(?:html?|css|scss|less|jsx|tsx|vue|svelte|astro)$/i;
 
 /** Whether a request makes a page or gives it a look: the work that needs an idea first. */
 function isLookWork(text) {
-  const t = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[\w./\\-]+\.\w{1,6}\b/g, ' ');
+  const t = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/\S{120,}/g, ' ').replace(/[\w./\\-]+\.\w{1,6}\b/g, ' '); // no pasted data, no file names
   if (t.trim().length < 8 || OTHER.test(t) || GIVEN.test(t)) return false;
   const category = require('./providers').inferTaskCategory(t);
   if (category === 'question' || category === 'test' || category === 'refactor') return false;

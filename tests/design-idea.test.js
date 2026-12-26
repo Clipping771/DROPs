@@ -118,3 +118,10 @@ test('other work hears nothing about design', { timeout: 60_000 }, async (t) => 
   assert.doesNotMatch(JSON.stringify(asked.map((a) => a.messages)), /DROPs design/);
   assert.equal(asked[0].tools.find((x) => x.function.name === 'todo_write').function.parameters.properties.design, undefined);
 });
+
+
+test('a long piece of pasted data does not hold the request up', () => {
+  const started = Date.now();
+  assert.equal(isLookWork(`make a website for my tea shop ${'a'.repeat(200000)}`), true);
+  assert.ok(Date.now() - started < 1000);
+});
