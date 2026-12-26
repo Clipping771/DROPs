@@ -30,9 +30,20 @@ Read this first in every new session.
   - Evidence: 5 new whole-agent tests fail on `1f5dce5` and pass now. Core (all 108 files) 1004 passed, 0 failed, 5 skipped. Faults 58 of 58. UI tests not run yet.
   - Limit: a step whose check is only a sentence is still shown as "not checked" at best.
 
+- Fixes, group 4, memory (3, 19, 20, 22), and 11, 12, 13, 14, 15, 23, 24, 26:
+  - 3: the history of a model follows the result card. Work without a proof either way is not counted.
+  - 19 and 20: what DROPs noticed never switches off a rule of the user. Rules of two projects leave each other alone.
+  - 22 and 26: decisions about the request come first, the rest is counted and named. Small models get rules and decisions too, except with a window of 8k.
+  - 11: `model-size.js` takes the size from the server, the name, or what a plain name stands for. A 2-bit 27B model is not called small: nothing measured says it does better with the short tool list.
+  - 12: sections are cut by importance and a line names what was cut.
+  - 13 and 15: every attempt counts, compared with the last run of the same model. Results are not overwritten.
+  - 14: switched on by the user, the second check runs for every change.
+  - 23 and 24: `git stash drop`, `git checkout .` and `git restore .` are known; a password in a sentence or in code is hidden.
+  - 25: what a cut answer had written, or thought, goes into the next request, whatever the provider. A model that repeats one thought is stopped and told to decide.
+  - Evidence: `tests/what-is-remembered.test.js`, `tests/reports.test.js`, `tests/honest-card.test.js`, `tests/partial-answer.test.js`. Core before 25: 1013 passed, 0 failed, 5 skipped. Faults 58 of 58.
+
 ## In progress
 - Baseline, 78 runs with Bonsai 2 27B (2 bit), one at a time.
 
 ## Next
-- Group 4, memory and history: 3, 19, 20, 22. Then 11, 12 and the rest.
 - Show the baseline to the owner. Push or open a pull request only after their yes.

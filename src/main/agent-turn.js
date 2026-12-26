@@ -35,6 +35,7 @@ const discipline = require('./harness-discipline');
 const { noteLater, goalText, fullRequest } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
+const { followAnswer, thoughtsNote } = require('./partial-answer');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -561,13 +562,22 @@ async function retryTransientServerCutoff(session, t, err) {
   if (!isTransient) return false;
   run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
   if (run.serverCutoffRetries > 3) return false;
-  session.emit('notice', { transient: true, message: `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…` });
+  session.emit('notice', { transient: true, message: err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
+    : err?.partialText?.trim() || err?.partialThinking?.trim() ? `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…`
+      : `Model server cut off (${run.serverCutoffRetries}/3); asking again…` });
+  const msgs = session.data.messages;
+  if (run.thoughtsNote) { // only the newest thoughts are worth their room
+    for (const m of msgs) if (Array.isArray(m.content) && m.content.includes(run.thoughtsNote)) m.content = m.content.filter((b) => b !== run.thoughtsNote);
+    run.thoughtsNote = null;
+  }
   if (typeof err?.partialText === 'string' && err.partialText.trim()) {
-    const msgs = session.data.messages;
     if (msgs[msgs.length - 1]?.role === 'user') {
       msgs.push({ role: 'assistant', content: [{ type: 'text', text: err.partialText }] });
     }
     msgs.push({ role: 'user', content: [{ type: 'text', text: '[DROPs resume] The model server cut off mid-response. Continue from where you stopped without repeating completed work.' }] });
+  } else if (err?.partialThinking?.trim() && msgs.at(-1)?.role === 'user' && Array.isArray(msgs.at(-1).content)) {
+    run.thoughtsNote = { type: 'text', text: thoughtsNote(err) };
+    msgs.at(-1).content.push(run.thoughtsNote);
   }
   const waitMs = Math.min(1500, 250 * (2 ** (run.serverCutoffRetries - 1)));
   await new Promise((resolve) => {
@@ -580,6 +590,7 @@ async function retryTransientServerCutoff(session, t, err) {
 /** One model request with the system prompt and session-state handoff. Returns the message or CONTINUE. */
 async function requestStep(session, t) {
   const { s, run, signal, text } = t;
+  const answer = followAnswer(signal);
   try {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
@@ -637,7 +648,7 @@ async function requestStep(session, t) {
         maxChars: ledgerBudgetChars,
         smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
       },
-      effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
+      effort: t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });
     if (session.steeringInRequest.length && message.content.some((block) =>
@@ -650,8 +661,9 @@ async function requestStep(session, t) {
     run.contextRetries = 0;
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
-  } catch (err) {
-    if (signal.aborted) throw err;
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    const err = answer.explain(cause);
     if (retryMalformedToolCall(session, t, err)) return CONTINUE;
     if (recoverContextOverflow(session, t, err)) return CONTINUE;
     if (providerFallback(session, t, err)) return CONTINUE;

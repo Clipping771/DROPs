@@ -41,6 +41,8 @@ How to read the marks:
 | 22 | Old decisions disappear | Proved | Only the last 8 decisions are shown, nothing says there are more | Medium |
 | 23 | `git stash drop` runs without a question | Proved | Not in the list of dangerous commands. Full auto asks for nothing by design; this concerns the other modes. | Low |
 | 24 | A password in a sentence, or `const pass = "…"`, is not hidden | Proved | The filter knows `name=value` forms | Medium |
+| 25 | A long answer starts again from nothing | Proved | Baseline run `full.algo-07`: the request was cut at 900 s, the notice said "resuming from where it stopped", the next request had the same 2 messages and 37,887 characters. No provider hands over the part that was written. | High |
+| 26 | Small models get no project rules or decisions | Proved | Contracts and decisions were left out for every model of 8B or less, whatever its context | Medium |
 
 ## Part 3: subsystem by subsystem
 
