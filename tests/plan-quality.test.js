@@ -317,3 +317,20 @@ test('a plan of eight steps in a row is carried out as written', async () => {
     assert.deepEqual(data.plan.tasks.slice(0, 8).map((task) => [task.id, task.files[0], task.acceptance, task.status]), steps.map((step) => [step.id, step.files[0], OK, 'completed']));
   });
 });
+
+test('an approved plan of plain sentences is carried out by the model itself, however short it is', async () => {
+  const { planHash } = require('../src/main/agent-shared');
+  for (const count of [3, 28]) {
+    let workers = 0, turns = 0;
+    const steps = Array.from({ length: count }, (_, i) => `Review detail ${i + 1}`);
+    await session({ mode: 'yolo', data: { plan: { goal: 'Fixture', steps, structuredDag: false, tasks: steps.map((content, i) => ({ id: `step-${i + 1}`, content, status: 'pending', dependsOn: i ? [`step-${i}`] : [] })) } },
+      lead: () => { turns++; return say('Done.'); }, worker: () => { workers++; return say('Done.'); } }, async ({ data, ask }) => {
+      data.specApproved = true;
+      data.specApprovedHash = planHash(data.plan);
+      await ask('The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.');
+      assert.equal(workers, 0, `${count} steps`);
+      assert.ok(turns >= 1);
+      assert.ok(data.plan.tasks.every((task) => task.status !== 'blocked'));
+    });
+  }
+});

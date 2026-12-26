@@ -42,6 +42,7 @@ How to read the marks:
 | 23 | `git stash drop` runs without a question | Proved | Not in the list of dangerous commands. Full auto asks for nothing by design; this concerns the other modes. | Low |
 | 24 | A password in a sentence, or `const pass = "…"`, is not hidden | Proved | The filter knows `name=value` forms | Medium |
 | 25 | A long answer starts again from nothing | Proved | Baseline run `full.algo-07`: the request was cut at 900 s, the notice said "resuming from where it stopped", the next request had the same 2 messages and 37,887 characters. No provider hands over the part that was written. | High |
+| 27 | An approved plan of plain sentences fails at its first step | Proved, `repro/approve.js` | Steps without a check went to the planner, which can only call them failed. Plans deeper than 6 escaped it through the depth error. | High |
 | 26 | Small models get no project rules or decisions | Proved | Contracts and decisions were left out for every model of 8B or less, whatever its context | Medium |
 
 ## Part 3: subsystem by subsystem

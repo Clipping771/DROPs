@@ -401,6 +401,9 @@ function stopWithError(session, t, runError, shown = runError) {
   return BREAK;
 }
 
+/** Steps in plain words without a single check: the model carries them out itself, a planner could only call each one failed. */
+const isOutline = (plan) => !(plan?.tasks || []).some((task) => task.acceptance && task.id !== 'verify-plan');
+
 /** Start of every step: plan continuation, step and budget limits, compaction, steering. */
 async function stepPreamble(session, t) {
   const { run, text } = t;
@@ -409,7 +412,7 @@ async function stepPreamble(session, t) {
   const approvedPlan = run.steps === 1 && session.data.specApproved && session.data.specApprovedHash
     && session.data.specApprovedHash === planHash(session.data.plan);
   if (run.steps === 1 && isPlanContinuation(text, approvedPlan) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
-    && (session.data.plan?.structuredDag || approvedPlan) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
+    && (session.data.plan?.structuredDag || (approvedPlan && !isOutline(session.data.plan))) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
     await drivePlan(session, t);
   }
   // The loop guard refuses a repeated failing call, and each refusal already escalates the model. When the agent
