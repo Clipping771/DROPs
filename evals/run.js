@@ -237,7 +237,10 @@ function formatMarkdown(summary) {
 
 function saveResults(summary, outDir = RESULTS_DIR) {
   fs.mkdirSync(outDir, { recursive: true });
-  const base = `${summary.date}_${summary.commit}${summary.dryRun ? '_dryrun' : ''}${summary.repeats > 1 ? `_x${summary.repeats}` : ''}`;
+  const name = `${summary.date}_${summary.commit}${summary.dryRun ? '_dryrun' : ''}${summary.repeats > 1 ? `_x${summary.repeats}` : ''}`;
+  // A second run on the same day and commit (another model, say) gets its own number instead of replacing the first.
+  let base = name;
+  for (let n = 2; fs.existsSync(path.join(outDir, `${base}.json`)); n++) base = `${name}-${n}`;
   const jsonPath = path.join(outDir, `${base}.json`);
   const mdPath = path.join(outDir, `${base}.md`);
   fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2) + '\n');

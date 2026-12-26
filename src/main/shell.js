@@ -376,7 +376,7 @@ const DANGEROUS = [
   /\b(?:curl|wget)\b[^\r\n;|&]*?(?:@-|--upload-file[=\s]+-)(?=$|\s)/i,
   /\b(?:python[\d.]*|py)(?:\.exe)?\b[^\r\n]*?\s-c\b[^\r\n]*?\b(?:subprocess\.|os\.(?:system|popen|exec\w*|spawn\w*))/i,
   // irreversible project / infra operations
-  /\bgit\s+push\b[^\n]*(--force|-f\b|--mirror|--delete|:\S)/i, /\bgit\s+reset\s+--hard\b/i, /\bgit\s+clean\s+-\w*f/i, /\bgit\s+branch\s+-D\b/i, /\bgit\s+(filter-branch|filter-repo)\b/i, /\bgit\s+checkout\s+--\s+\./i,
+  /\bgit\s+push\b[^\n]*(--force|-f\b|--mirror|--delete|:\S)/i, /\bgit\s+reset\s+--hard\b/i, /\bgit\s+clean\s+-\w*f/i, /\bgit\s+branch\s+-D\b/i, /\bgit\s+(filter-branch|filter-repo)\b/i, /\bgit\s+checkout\s+(?:--\s+)?\.(?=$|[\s;&|])/i, /\bgit\s+restore\s+(?!--staged\s+\S+\s*$)(?:[^\n;&|]*\s)?\.(?=$|[\s;&|])/i, /\bgit\s+stash\s+(?:drop|clear)\b/i,
   /\b(npm|pnpm|yarn)\s+publish\b/i, /\bcargo\s+publish\b/i, /\btwine\s+upload\b/i, /\bdotnet\s+nuget\s+push\b/i,
   /\bdocker\s+(system|volume|image)\s+prune\b/i, /\bdocker\s+rm\s+-f\b/i, /\bkubectl\s+delete\b/i, /\bterraform\s+(destroy|apply)\b/i, /\bhelm\s+(uninstall|delete)\b/i,
   /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+\w+\s*(;|$)/i,
@@ -554,6 +554,10 @@ const SECRET_CONTEXT = [
   [/("(?:[a-zA-Z0-9_-]*(?:api_?key|secret|token|password|passwd|private_?key|access_?key)[a-zA-Z0-9_-]*)"\s*:\s*")((?:\\.|[^"\\\r\n])+?)(")/gi, 'json-secret'],
   // KEY=value lines (.env files, `env` / `set` output, HTTP headers like x-api-key: ...) whose name says it is a secret.
   [/^(\s*(?:export\s+|\$env:)?[A-Za-z0-9_-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)(?!(?:process|os|env|config|settings|self|this|import)\b|\$|None\b|null\b|undefined\b|true\b|false\b|[\d.]+["']?\s*(?:#.*)?$)([^\s"'#()[\]{},;]{6,})(?=["']?\s*(?:#.*)?$)/gim, 'secret'],
+  // "my password is hunter22x", "password holo hunter22x": a value with a digit in it; "the password is required" has none.
+  [/\b((?:password|passwd|passcode)\s+(?:is|was|holo|hocche|hochche|ta)\s*:?\s+["'`]?)(?=[^\s"'`]*\d)([^\s"'`,;]{6,})/gi, 'password'],
+  // const dbPassword = "…": made-up values of tests and examples stay readable, or the file could not be edited.
+  [/\b((?:const|let|var|final|static|String)\s+\w*(?:pass|password|passwd|pwd|secret)\w*\s*(?::\s*\w+\s*)?=\s*["'`])(?=[^"'`]*\d)(?![^"'`]*(?:test|demo|example|dummy|sample|fake|placeholder|changeme|1234))([^"'`\s]{8,})(?=["'`])/gi, 'password'],
 ];
 function redact(text) {
   if (!text || typeof text !== 'string') return { text, count: 0 };

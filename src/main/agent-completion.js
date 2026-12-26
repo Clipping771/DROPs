@@ -562,9 +562,11 @@ function auditEligibility(session, t, msg) {
     && (run.nudges || 0) <= (run.lastChecked ? 1 : 0) && !run.uiIssue && !run.diagErrors.size && !session.data.unresolvedIssues?.length
     && !(session.data.requirements || []).some((req) => req.status !== 'verified')
     && run.completionTestFingerprint === sourceFingerprint(session.data.projectDir);
-  const eligible = !msg && run.edited && (run.audits || 0) < 2 && (run.toolCalls || 0) >= 6 && !signal.aborted
+  // Switched on by the user, it runs for every change; the limits are for the automatic choice.
+  const switchedOn = s.completionAudit === true || (s.crossModelGate === true && s.completionAudit !== false);
+  const eligible = !msg && run.edited && (run.audits || 0) < 2 && (switchedOn || (run.toolCalls || 0) >= 6) && !signal.aborted
     && !alreadyVerified
-    && (s.completionAudit === true || (s.completionAudit !== false && session.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)));
+    && (switchedOn || (s.completionAudit !== false && session.data.mode === 'yolo' && (run.editedFiles.size >= 3 || !run.verifiedAfterEdit)));
   return { eligible, gateOn };
 }
 
