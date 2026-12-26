@@ -1,0 +1,56 @@
+// The whole agent with a scripted model: a check that failed out of sight, or was only named, gives no "verified" card.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
+const { AgentSession } = require('../src/main/agent');
+
+const chunk = (delta, end = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta, finish_reason: end }] })}\n\n`;
+const END = `data: ${JSON.stringify({ id: 'x', choices: [], usage: { prompt_tokens: 100, completion_tokens: 20 } })}\n\ndata: [DONE]\n\n`;
+let calls = 0;
+const use = (name, input) => chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `c${++calls}`, type: 'function', function: { name, arguments: JSON.stringify(input) } }] }) + chunk({}, 'tool_calls') + END;
+const say = (text) => chunk({ role: 'assistant', content: text }) + chunk({}, 'stop') + END;
+
+/** Plays the scripted answers against a real session; the last one repeats. */
+async function play(t, files, request, steps) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-card-')), asked = [];
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+  let i = 0;
+  const server = http.createServer((req, res) => {
+    const body = [];
+    req.on('data', (c) => body.push(c)).on('end', () => {
+      if (!req.url.endsWith('/chat/completions')) { res.writeHead(404); return res.end(); }
+      const sent = JSON.parse(Buffer.concat(body).toString());
+      asked.push(sent);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(sent.tools?.length ? steps[Math.min(i++, steps.length - 1)] : say('{"done":true,"remaining":[]}'));
+    });
+  });
+  await new Promise((ready) => { server.listen(0, '127.0.0.1', () => ready(undefined)); });
+  const settings = { effort: 'medium', mode: 'yolo', shellCheckpoints: false, lessons: false, skillSearch: false, mcpServers: {}, learnedContext: {},
+    customProviders: [{ id: 'cp', label: 'P', baseURL: `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/v1`, models: [] }] };
+  const data = { id: 's', title: 't', projectDir: dir, mode: 'yolo', messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {},
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const session = new AgentSession(data, { save() {}, getSettings: () => settings, getApiKey: () => '', getGeminiKey: () => '', getProviderKey: () => 'none', getModelStats: () => ({}), recordModelOutcome() {},
+    send: (_id, type, e) => { if (type === 'question' || type === 'permission') setImmediate(() => session.respond(e.reqId, 'deny', '')); } });
+  t.after(() => { session.stop(); session.procs?.stopAll(); server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  await session.send(request, { model: 'cp:m', effort: 'medium', mode: 'yolo' });
+  return { card: data.turns.at(-1).result, asked, text: JSON.stringify(data.messages) };
+}
+
+const BROKEN = { 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node broken.js' } }), 'broken.js': "console.log('3 of 5 cases are wrong'); process.exit(1);\n" };
+const write = use('write_file', { path: 'b.js', content: 'module.exports = 2;\n' });
+
+test('a failing test that is hidden or only named never gives a verified card', { timeout: 60_000 }, async (t) => {
+  const commands = ['echo "npm test"', 'npm test --help', ...(process.platform === 'win32'
+    ? ['npm test | Out-Null; echo done', 'cmd /c "npm test & exit 0"', '$r = npm test; echo $r'] : ['npm test | cat', 'npm test || true', 'npm test; echo done'])];
+  const states = await Promise.all(commands.map(async (command) => {
+    const { card } = await play(t, BROKEN, 'Write b.js.', [write, use('shell', { command }), say('Done. All tests pass.')]);
+    return [command, card.state];
+  }));
+  assert.deepEqual(states.filter(([, state]) => state === 'verified'), []);
+});
+
+test('a real passing test still gives a verified card', { timeout: 60_000 }, async (t) => {
+  const { card } = await play(t, { ...BROKEN, 'broken.js': "console.log('fine');\n" }, 'Write b.js.', [write, use('shell', { command: 'npm test' }), say('b.js is written; the test passes.')]);
+  assert.equal(card.state, 'verified');
+});

@@ -109,15 +109,38 @@ function refusedInput(part, output) {
   return plain(output).split('\n').some((l) => /\p{L}{2}/u.test(l) && !/^\s*(?:[#ℹ✔]|ok \d|\[step |>|TAP |duration_ms|type:)|(?:exit|code)\w*\W*\d+\s*$/iu.test(l));
 }
 
+// In PowerShell a cmdlet at the end of a pipe keeps the exit code of the program before it; another program replaces it.
+const PROGRAM_AT_END = /^(?:findstr|more|e?grep|rg|tail|head|sed|awk|node|python3?|py)(?:\.(?:exe|com))?(?=\s|$)/i;
+
+/**
+ * Whether the exit code of this part can belong to another command than the check in it: cmd /c "npm test & exit 0",
+ * bash -c "npm test; true", { npm test; echo x }. In a Unix shell a pipe also ends with the code of its last command.
+ * @param {string} part @param {(part: string) => boolean} runs @param {boolean} pipesHide
+ */
+function hidesCode(part, runs, pipesHide) {
+  const inner = /^(?:cmd|bash|sh|zsh|powershell|pwsh)(?:\.exe)?\s[^"']*(["'])([\s\S]*)\1\s*$/i.exec(part)?.[2];
+  if (inner !== undefined) {
+    const own = pipesHide || /^(?:bash|sh|zsh)/i.test(part);
+    // A single "&" also separates commands inside cmd.
+    const list = commandParts(inner.replace(/([^&>])&(?![&\d])/g, '$1;'));
+    return list.some((p, i) => runs(p.text) && (hidesCode(p.text, runs, own) || !list.slice(i, -1).every((x) => x.chained)));
+  }
+  const pipe = part.replace(/"[^"]*"|'[^']*'/g, '""').split('|');
+  const end = (pipe.at(-1) || '').trim();
+  return pipe.length > 1 && (pipesHide || PROGRAM_AT_END.test(end)) && !runs(end);
+}
+
 /**
  * The verdict on a finished check command.
- * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], isCheck: (part: string) => boolean }} run
+ * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], pipesHide?: boolean, isCheck: (part: string) => boolean }} run
  *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
- * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean, shown?: string }}
+ *   pipesHide: the line ran in a Unix shell, where "npm test | tail" ends with the exit code of tail
+ * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean, shown?: string, unknown?: string }}
+ *   unknown: the line ended well, but nobody saw how this check in it ended: neither passed nor failed
  *   shown: a program refused an input and nothing else was proven: neither passed nor failed
  *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
  */
-function verdict({ command, output, isError, isCheck, empty = false, steps = [] }) {
+function verdict({ command, output, isError, isCheck, empty = false, steps = [], pipesHide = false }) {
   const counts = testCounts(output);
   const parts = commandParts(command), codes = printedCodes(parts, output);
   const checks = parts.map((p, i) => ({ ...p, last: i === parts.length - 1, runner: TEST_RUNNER.test(p.text), asked: codes.get(i), code: codes.get(i) ?? steps.find((x) => x.text === p.text)?.code,
@@ -143,7 +166,11 @@ function verdict({ command, output, isError, isCheck, empty = false, steps = [] 
   const passed = !testsFail && !codeFail && (!isError || otherFailed || (endRefused && testsFine));
   // A check in the middle of a line, with neither "&&" behind it nor a test summary, proved nothing by itself.
   const bad = checks.filter((p) => !fine(p)); // what is known to be fine need not pass again
-  const proven = checks.filter((p) => (p.runner && counts) || p.code === 0 || p.chainedToEnd);
+  const seen = (p) => (p.runner && counts) || p.code !== undefined || (p.chainedToEnd && !hidesCode(p.text, (x) => TEST_RUNNER.test(x) || isCheck(x), pipesHide));
+  const proven = checks.filter((p) => seen(p) && ((p.runner && counts) || !p.code));
+  // A test run whose result nobody saw is not covered by a lint that passed beside it.
+  const unseen = passed && checks.find((p) => !seen(p) && (p.runner || !proven.length));
+  if (unseen) return { passed: false, counts, checks: [], hiddenFail: false, unknown: tidy(unseen.text) };
   return { passed, counts, checks: [...new Set((passed ? proven : bad.length ? bad : checks).map((p) => tidy(p.text)))], hiddenFail: (testsFail || codeFail) && !isError };
 }
 
