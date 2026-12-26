@@ -289,11 +289,15 @@ const BitPanel = (() => {
       const key = JSON.stringify([picked, side, setupAction, setupError, t && [t.state, t.proposal, t.incident, patches.get(t.incident?.id)], side && [data.status, data.setup, data.dashboard, data.radar, data.history, data.queue, data.inbox, data.suppressed, data.playbook]]);
       if (key === drawn) return;
       const fresh = !drawn, had = sideEl.contains(document.activeElement) ? document.activeElement.textContent : '', top = sideEl.scrollTop;
+      const folds = () => [...sideEl.querySelectorAll('details')].map((d, i) => ({ d, name: `${i} ${$('summary strong', d)?.textContent}` }));
+      const unfolded = fresh ? [] : folds().filter((f) => f.d.open).map((f) => f.name);
       drawn = key;
       const pages = { setup: ['Bit', setupPage], history: ['History', historyPage], learned: ['What Bit learned', learnedPage], plan: ['Planned work', planPage] };
       const parts = t ? thingPage(t) : pages[side][1](), acts = parts.pop();
       acts.append(button('Back', back, acts.childElementCount ? '' : 'go'));
       sideEl.replaceChildren(h('h1', '', t ? t.proposal?.patch && t.tone === 1 ? t.proposal.result || 'The fix is ready.' : t.say.broken : pages[side][0]), ...parts, acts);
+      // What someone is reading stays unfolded when Bit has news.
+      for (const f of folds()) if (unfolded.includes(f.name)) f.d.open = true;
       sideEl.scrollTop = fresh ? 0 : top;
       const again = /** @type {HTMLElement | undefined} */ (fresh ? $('.bit-acts button', sideEl) : had ? [...sideEl.querySelectorAll('button')].find((b) => b.textContent === had) : undefined);
       again?.focus({ preventScroll: true });

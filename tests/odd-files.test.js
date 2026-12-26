@@ -51,3 +51,17 @@ test('a wrong path names the file that was probably meant', async () => {
     if (process.platform === 'win32') await assert.rejects(p.call('read_file', { path: '/src/app.js' }), /outside the project root .*without a slash in front: "src\/app\.js"/);
   } finally { p.end(); }
 });
+
+
+test('a missing file is called missing also when the project folder has a second name', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-odd-')), root = path.join(base, 'link');
+  fs.mkdirSync(path.join(base, 'real/src'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'real/src/app.js'), 'x');
+  fs.symlinkSync(path.join(base, 'real'), root, 'junction');
+  const read = async (file) => (await tools.prepare({ root, readFiles: new Map() }, 'read_file', { path: file })).run();
+  try {
+    await assert.rejects(read('app.js'), /File not found: app\.js\. Did you mean src\/app\.js\?/);
+    assert.match(await read('src/app.js'), /x/);
+    await assert.rejects(read('../secret.txt'), /outside the project root/);
+  } finally { fs.unlinkSync(root); fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});

@@ -15,7 +15,10 @@ test('only forms with a certain meaning are rewritten', () => {
   assert.equal(forPowerShell("A='$(rm x)' node p.js"), "$env:A='$(rm x)'; node p.js"); // single quotes: text, never code
   assert.equal(forPowerShell('curl -s http://x -o /dev/null'), 'curl.exe -s http://x -o NUL');
   assert.equal(forPowerShell('npm test 2>/dev/null'), 'npm test 2>$null');
-  assert.equal(forPowerShell('a || b', { chains: true }), 'a || b');
+  // Version 7 knows "&&" itself, but a setting before it would swallow the output of what follows.
+  assert.equal(forPowerShell('a && b', { chains: true }), 'a && b');
+  assert.equal(forPowerShell('a || b', { chains: true }), forPowerShell('a || b'));
+  for (const line of ['export A=1 && node p.js', 'A=1 node p.js && node q.js', 'x && A=1 node p.js']) assert.doesNotMatch(forPowerShell(line, { chains: true }), /&&|\|\|/, line);
 });
 
 test('a hint names what this shell cannot do', () => {

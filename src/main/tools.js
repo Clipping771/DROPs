@@ -998,10 +998,11 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'read', summary: relOf(root, abs),
         run: async () => {
-          const real = await fsp.realpath(abs).catch(() => abs);
+          const found = await fsp.realpath(abs).catch(() => ''), real = found || abs;
           if (isCredentialFile(abs) || isCredentialFile(real)) throw new Error('Protected credential file. Its contents are unavailable to the model.');
-          resolveInRoot(await fsp.realpath(root), real);
           const st = await fsp.stat(real).catch(() => null);
+          // A file that is not there has no real path: under a project folder with a second name it looked "outside".
+          if (st || found) resolveInRoot(await fsp.realpath(root), real);
           if (!st) throw new Error(`File not found: ${input.path}.${await similarFiles(root, input.path)}`);
           if (st.isDirectory()) throw new Error(`${input.path} is a directory; use list_dir.`);
           if (st.size > 20 * 1024 * 1024) throw new Error('File is larger than 20 MB.');

@@ -55,11 +55,14 @@ function forPowerShell(command, { chains = false } = {}) {
   const parts = segments(line);
   if (!parts?.length) return line;
   const texts = parts.map((p) => translate(p.text));
-  if (chains || !parts.some((p) => p.by === '||')) {
-    return texts.every((t, i) => t === parts[i].text) ? line : parts.map((p, i) => (i ? (p.by === ';' ? '; ' : ` ${p.by} `) : '') + (/^(?:&&|\|\|)$/.test(parts[i + 1]?.by || p.by) && /; /.test(texts[i]) && texts[i] !== p.text ? group(texts[i], chains) : texts[i])).join('');
+  // A setting before "&&" would take the output of everything after it in version 7 ($env:A = 'x' && node …).
+  const joined = parts.some((p) => p.by === '||') || (chains && parts.some((p) => p.by === '&&') && texts.some((t, i) => t !== parts[i].text && t.startsWith('$env:')));
+  if (!joined) {
+    return texts.every((t, i) => t === parts[i].text) ? line : parts.map((p, i) => (i ? (p.by === ';' ? '; ' : ` ${p.by} `) : '') + texts[i]).join('');
   }
   if (parts.some((p) => !p.text)) return line; // "a ||" is a mistake to be seen
-  // Windows PowerShell 5.1 has no "||": what runs next depends on whether the last command that ran went well.
+  // Windows PowerShell 5.1 has no "||", and version 7 makes every exit code after it a 1: what runs next depends on
+  // whether the last command that ran went well.
   let out = '';
   parts.forEach((p, i) => {
     const run = `${texts[i]}; $dropsOk = $?`;
@@ -67,8 +70,6 @@ function forPowerShell(command, { chains = false } = {}) {
   });
   return `${out}; if (-not $dropsOk) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }`;
 }
-/** Several statements between "&&": 7 needs them grouped, 5.1 gets them one after the other in the block "&&" becomes. */
-const group = (text, chains) => (chains ? `$(${text})` : text);
 
 /** What to tell the model when a line failed for the shell it was written for, or ''. */
 function shellHint(command, output) {
