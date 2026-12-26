@@ -85,7 +85,7 @@ function brief(data, text, { taste = true } = {}) {
   if (has && !anew) return `[DROPs design] This project's look already has an idea. Keep every new part in it:\n${has}${likes}`;
   return '[DROPs design] Decide what the look is about before you write it. Send the decision as `design` in your first `todo_write`, together with your first edit or read:\n'
     + '- who: who uses this, and what they came to do\n'
-    + '- idea: ONE concrete thing from this subject that shapes everything. For a tea shop: "a paper tea label: stamped type, thin ruled lines, one ink colour". Not "modern and clean": that fits any page\n'
+    + '- idea: ONE concrete thing from this subject that shapes everything. A bicycle workshop could take the repair ticket on the handlebar: a punched hole, boxes ticked by hand, one ink colour. Find your own in this subject, never this one. Not "modern and clean": that fits any page\n'
     + '- remember: the one part a visitor still knows tomorrow. Give it the most room and care, keep the rest quiet\n'
     + '- avoid: the usual look for this kind of page, which you will not make\n'
     + '- colours: background, text and one accent, as hex. fonts: one or two\n'

@@ -1560,7 +1560,14 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
           if (!s.app) throw e;
           const b64 = await s.app.evaluate(async ({ BrowserWindow }) => {
             const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-            return w ? (await w.capturePage()).toPNG().toString('base64') : null;
+            if (!w) return null;
+            // A window that has not drawn its first frame yet answers with an error (UnknownVizError) or an empty picture.
+            for (let i = 0; i < 12; i++) {
+              const shot = await w.capturePage().catch(() => null);
+              if (shot && !shot.isEmpty()) return shot.toPNG().toString('base64');
+              await new Promise((again) => { setTimeout(again, 250); });
+            }
+            return null;
           });
           if (!b64) throw e;
           png = Buffer.from(b64, 'base64');
