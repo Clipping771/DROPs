@@ -191,4 +191,5 @@ test('listed requests that left no trace in the changed files are named, careful
   assert.deepEqual(unseenAsks(asks, 'const x = 1;'), [], 'nothing recognised: nothing is claimed');
   assert.deepEqual(unseenAsks(['login', 'ডার্ক মোড'], 'login'), [], 'a request without Latin words is not judged');
   assert.deepEqual(unseenAsks([], 'x'), []);
+  assert.deepEqual(unseenAsks(asks, 'notes.js\nexports.list = () => notes; exports.search = 1'), ['export notes to PDF'], 'the word they share proves nothing');
 });

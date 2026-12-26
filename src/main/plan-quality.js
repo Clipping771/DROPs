@@ -74,7 +74,9 @@ const SYNTAX = /^(?:expor|impor|class|funct|retur|defau|const|strin|numbe|text|d
  */
 function unseenAsks(asks, work) {
   const text = String(work || '').toLowerCase();
-  const judged = (asks || []).map((ask) => ({ ask, own: [...words(ask)].filter((word) => /^[a-z0-9]+$/.test(word) && !SYNTAX.test(word)) })).filter((x) => x.own.length);
+  // "list notes, search notes, export notes": the word they share says nothing about any one of them.
+  const all = (asks || []).map((ask) => words(ask)), shared = (word) => all.filter((own) => own.has(word)).length > Math.max(1, all.length / 2);
+  const judged = (asks || []).map((ask) => ({ ask, own: [...words(ask)].filter((word) => /^[a-z0-9]+$/.test(word) && !SYNTAX.test(word) && !shared(word)) })).filter((x) => x.own.length);
   const unseen = judged.filter((x) => !x.own.some((word) => text.includes(word)));
   return unseen.length < judged.length ? unseen.map((x) => x.ask) : [];
 }
