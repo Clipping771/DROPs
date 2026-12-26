@@ -35,6 +35,21 @@ function listIncidents(rootDir) {
     });
 }
 
+const OPEN_STATES = ['awaiting-approval', 'blocked', 'interrupted'];
+/**
+ * The incidents a person still has to look at. One that a proposal stands for, or that was fixed or turned down since it
+ * was last seen, is left out; it comes back when it happens again. A repair that failed says why.
+ */
+function openIncidents(incidents, proposals) {
+  return incidents.flatMap((incident) => {
+    if (!OPEN_STATES.includes(incident.status)) return [incident];
+    const own = proposals.filter((p) => p.findingFingerprint && p.findingFingerprint === incident.finding?.fingerprint);
+    if (own.some((p) => p.status === 'pending' || (p.closedAt && Date.parse(p.closedAt) >= Date.parse(incident.lastSeenAt)))) return [];
+    const failed = own.filter((p) => ['refused', 'rolled-back'].includes(p.status)).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);
+    return [failed ? { ...incident, failedRepair: failed.pendingReason || 'The last repair did not work.' } : incident];
+  });
+}
+
 function saveIncident(rootDir, incident) {
   atomicWriteFile(path.join(incidentsDir(rootDir), `${incident.id}.json`), JSON.stringify(incident, null, 2));
 }
@@ -357,4 +372,4 @@ async function recordDeploymentHealth(rootDir, incident, revision, url, nowMs) {
   return deployment;
 }
 
-module.exports = { verificationStages, assertCompletedRepairChecks, listIncidents, saveIncident, processMaintenance, checkDeployment, probeHealth };
+module.exports = { verificationStages, assertCompletedRepairChecks, listIncidents, openIncidents, saveIncident, processMaintenance, checkDeployment, probeHealth };

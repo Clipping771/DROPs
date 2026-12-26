@@ -96,7 +96,6 @@ const BitPanel = (() => {
     const suppressUiCheckDup = bitCheckInFlight && ev.kind === 'activity' && (ev.event === 'wake' || ev.event === 'sleep');
     if (!suppressUiCheckDup) notifyBit(formatBitEventMessage(ev));
     await refreshBit();
-    if (['fix-applied', 'fix-failed', 'state'].includes(ev.kind)) working.clear();
     if (bitControl?.project === S.project) await bitControl.refresh();
     if (ev.kind === 'fix-applied' || (ev.kind === 'activity' && ev.event === 'apply')) loadTree();
     renderStatus();
@@ -155,27 +154,24 @@ const BitPanel = (() => {
   const count = (n) => COUNT[n] || String(n);
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const DAY = 24 * 3600 * 1000;
-  // Proposals approved in this window: Bit works on them until it reports back.
-  const working = new Set();
-
   /** Everything Bit knows about, as drops: what it is called, how it stands, and since when. */
   function bitThings(data) {
     const things = [], history = data.history || [], time = (value) => Date.parse(value || '') || 0;
     for (const p of data.proposals || []) {
-      const pending = p.status === 'pending', ready = Boolean(p.patch && p.usable), at = working.has(p.proposalId), applied = p.status === 'applied', done = applied ? time(history.find((e) => e.event === 'apply' && e.proposalId === p.proposalId)?.timestamp) : 0;
+      const pending = p.status === 'pending', ready = Boolean(p.patch && p.usable), at = Boolean(p.fixing), applied = p.status === 'applied', done = applied ? time(history.find((e) => e.event === 'apply' && e.proposalId === p.proposalId)?.timestamp) : 0;
       if (!pending && !done) continue;
       things.push({
-        id: `p:${p.proposalId}`, proposal: p, title: p.diffSummary || p.finding?.summary || p.action || 'A problem in the project', open: pending,
+        id: `p:${p.proposalId}`, proposal: p, title: p.finding?.summary || p.diffSummary || p.action || 'A problem in the project', open: pending,
         rank: at ? 2 : ready ? 0 : 1, tone: at ? 2 : ready || applied ? 1 : 3, state: applied ? 'In your project' : at ? 'Being fixed' : ready ? 'Fix ready' : p.patch ? 'Needs a new test' : 'Needs your yes',
         found: time(p.createdAt), ready: p.patch ? time(p.createdAt) : 0, ended: done,
       });
     }
     const states = {
-      'awaiting-approval': [3, 3, data.maintenanceEnabled ? 'Waits for the repair' : 'Observed'], running: [2, 2, 'Testing the fix'],
+      'awaiting-approval': [3, 3, data.maintenanceEnabled ? 'Waits for the repair' : data.repairNeeds?.length ? 'Observed' : 'Needs your yes'], running: [2, 2, 'Testing the fix'],
       interrupted: [1, 3, 'Interrupted'], blocked: [1, 3, 'Not fixed'], verified: [0, 1, 'Verified'],
     };
     for (const i of data.incidents || []) {
-      const [rank, tone, state] = states[i.status] || [1, 3, 'Unknown state'];
+      const [rank, tone, state] = i.failedRepair ? states.blocked : states[i.status] || [1, 3, 'Unknown state'];
       things.push({ id: `i:${i.id}`, incident: i, title: i.finding?.summary || 'A problem in the app', open: true, rank, tone, state, found: time(i.firstSeenAt || i.lastSeenAt), ready: time(i.verifiedAt), ended: 0 });
     }
     return things.sort((a, b) => a.rank - b.rank || b.found - a.found);
@@ -326,22 +322,24 @@ const BitPanel = (() => {
       const parts = [], bar = acts();
       if (past()) { parts.push(para(toneAt(t) === 1 ? `At ${clock(T)} this was fixed.` : `At ${clock(T)} this was not fixed yet.`)); return [...parts, bar]; }
       if (t.proposal) {
-        const p = t.proposal, busy = working.has(p.proposalId);
-        parts.push(para(busy ? 'Bit is writing and testing a fix.' : t.tone === 1 ? 'Bit wrote a fix and tested it. Nothing in your project changes before you say yes.' : p.patch ? 'This fix was tested before DROPs was started again. It cannot go in without a new test.' : 'Bit found this. With your yes it writes a fix and tests it.'));
+        const p = t.proposal, busy = t.tone === 2;
+        parts.push(para(busy ? 'Bit is writing and testing a fix.' : t.tone === 1 ? 'Bit wrote a fix and tested it. Nothing in your project changes before you say yes.' : p.patch ? 'This fix was tested before DROPs was started again. It cannot go in without a new test: Bit can write and test it again.' : 'Bit found this. With your yes it writes a fix and tests it.'));
+        if (p.patch && p.diffSummary && p.diffSummary !== t.title) parts.push(para(p.diffSummary));
         if (p.pendingReason) parts.push(para(p.pendingReason, 'small'));
         if (p.filesChanged?.length) parts.push(para(p.filesChanged.join(', '), 'file'));
         if (p.patch) parts.push(patchView(p.patch));
         parts.push(para([p.verificationLevel && `Check: ${String(p.verificationLevel).toLowerCase().replaceAll('_', ' ')}`, Number.isFinite(p.riskScore) && `Risk ${p.riskScore} of 100`, p.proposalId].filter(Boolean).join(' · '), 'small'));
-        if (!busy && p.patch && t.tone !== 1) bar.append(button('Fix it in the chat', () => toChat(t), 'go'), button('Reject', () => reject(t.id)));
+        if (!busy && p.patch && t.tone !== 1) bar.append(...(data.maintenanceEnabled || data.repairNeeds?.length ? [] : [button('Let Bit fix it again', () => use(t.id), 'go')]), button('Fix it in the chat', () => toChat(t), data.maintenanceEnabled || data.repairNeeds?.length ? 'go' : ''), button('Reject', () => reject(t.id)));
         else if (!busy) bar.append(button(p.patch ? 'Use this fix' : 'Let Bit fix it', () => use(t.id), 'go'), button('Reject', () => reject(t.id)));
         return [...parts, bar];
       }
-      const i = t.incident;
-      parts.push(para({
-        'awaiting-approval': data.maintenanceEnabled ? 'Bit saw this. The approved maintenance command prepares and tests a fix.' : 'Bit saw this. It can repair it itself once incident repair is set up.',
+      const i = t.incident, own = !data.maintenanceEnabled && ['awaiting-approval', 'blocked', 'interrupted'].includes(i.status), needs = data.repairNeeds || [];
+      if (own) parts.push(para(i.failedRepair ? 'Bit tried to fix this, but it did not work. Your project is unchanged.' : 'Bit saw this in your project.'), para(needs.length ? `To fix it itself, Bit needs ${needs.join(' and ')}.` : 'With your yes it writes a fix in a copy, tests it there and shows it to you.'));
+      else parts.push(para({
+        'awaiting-approval': data.maintenanceEnabled ? 'Bit saw this. The approved maintenance command prepares and tests a fix.' : '',
         running: 'Bit is running the checks on its fix.', interrupted: 'The last try was cut short.', blocked: 'Bit tried and could not fix it.', verified: 'Bit fixed this in a copy, and the checks pass there. Your project is unchanged.',
       }[i.status] || 'Bit has no clear record of this one.', t.tone === 3 && i.status !== 'awaiting-approval' ? 'bad' : ''));
-      if (i.reason) parts.push(para(i.reason, 'small'));
+      if (i.failedRepair || i.reason) parts.push(para(i.failedRepair || i.reason, 'small'));
       const patch = patches.get(i.id);
       if (patch?.patch) parts.push(patchView(patch.patch));
       if (patch?.error) { const e = para(patch.error, 'bad'); e.setAttribute('role', 'alert'); parts.push(e); }
@@ -365,7 +363,8 @@ const BitPanel = (() => {
         link.href = `https://github.com/${pr.repository}/pull/${pr.number}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
         bar.append(link);
       }
-      if (t.tone === 3) bar.append(button('Fix it in the chat', () => toChat(t), 'go'));
+      if (own && !needs.length) bar.append(button(i.failedRepair ? 'Let Bit try again' : 'Let Bit fix it', () => use(t.id), 'go'));
+      if (t.tone === 3) bar.append(button('Fix it in the chat', () => toChat(t), own && !needs.length ? '' : 'go'));
       return [...parts, bar];
     }
     /** Puts the problem in the message box. The person reads it there and sends it. */
@@ -413,7 +412,8 @@ const BitPanel = (() => {
       if (setup.repairCli || setup.canConnectCli) row('Repairs with', setup.repairCli || 'Setup required', setup.canConnectCli ? 'Connect DROPs' : '', () => act('repair-cli', () => api.bitConnectBundledCli(project)), Boolean(setupAction), 'repair-cli');
       if (st.configValid) {
         const over = setup.handover, able = setup.handoverReady && !over?.accepted;
-        row('Handover', over?.accepted ? 'Accepted' : data.maintenanceEnabled ? 'Not accepted yet' : 'Incident repair is not set up', able ? 'Verify and accept' : '', () => act('handover', () => api.bitAcceptHandover(project, setup.command, setup.smokeCommand)), stuck, 'handover');
+        if (!data.maintenanceEnabled) row('Can fix', data.repairNeeds?.length ? `Not yet: needs ${data.repairNeeds.join(' and ')}` : 'Yes, after you say yes');
+        else row('Handover', over?.accepted ? 'Accepted' : 'Not accepted yet', able ? 'Verify and accept' : '', () => act('handover', () => api.bitAcceptHandover(project, setup.command, setup.smokeCommand)), stuck, 'handover');
         if (over?.accepted && over.revision) under(para(`Revision ${over.revision}`, 'small'));
         else if (able) under(para(`Runs ${setup.command} and ${setup.smokeCommand}`, 'small'));
         else if (over?.reason) under(para(over.reason, 'small'));
@@ -463,14 +463,12 @@ const BitPanel = (() => {
     }
     async function use(id) {
       const t = thing(id), d = drops.get(id);
-      if (!t?.proposal || d.held) return;
-      const { proposalId, patch } = t.proposal;
+      if (!t || d.held) return;
+      const ready = Boolean(t.proposal?.patch && t.tone === 1), again = t.proposal?.patch && !ready;
       back();
-      d.held = true; d.used = Boolean(patch); water.touch();
-      if (!patch) working.add(proposalId);
-      const r = await api.bitDecide(project, { proposalId, decision: 'approve' }).catch((error) => ({ error: error.message }));
+      d.held = true; d.used = ready; water.touch();
+      const r = await (t.proposal && !again ? api.bitDecide(project, { proposalId: t.proposal.proposalId, decision: 'approve' }) : api.bitRepair(project, t.proposal?.proposalId || t.incident.id)).catch((error) => ({ error: error.message }));
       d.held = false;
-      if (!r?.ok) working.delete(proposalId);
       if (r?.status !== 'applied') d.used = false;
       if (r?.status === 'applied') loadTree();
       await refreshBit();

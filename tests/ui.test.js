@@ -2444,13 +2444,18 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   const dialog = win.getByRole('dialog', { name: 'Bit Manager' });
   await dialog.getByRole('heading', { name: 'Bit', exact: true }).waitFor();
   await dialog.getByText('npm test', { exact: true }).waitFor();
-  await dialog.getByText('Incident repair is not set up', { exact: true }).waitFor();
+  await dialog.getByText('Not yet: needs Git with a first commit', { exact: true }).waitFor();
   await dialog.getByText('Watching', { exact: true }).waitFor();
   fs.appendFileSync(path.join(proj, '.bit', 'logs', 'runtime.log'), 'ERROR HTTP 500 at /health\n');
   await dialog.getByRole('button', { name: 'Look for problems' }).click();
   await win.waitForFunction(() => /^Bit found/.test(document.querySelector('.bit-note').textContent));
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await dialog.locator('.bit-names button.on').filter({ hasText: 'Observed' }).waitFor();
+  // Without Git Bit cannot repair: it says so and offers the chat only.
+  await dialog.locator('.bit-names button.on').filter({ hasText: 'Observed' }).click();
+  await dialog.getByText('To fix it itself, Bit needs Git with a first commit.', { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Let Bit fix it' }).count(), 0);
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await dialog.getByRole('button', { name: 'Bit setup' }).click();
   await dialog.getByRole('button', { name: 'Run tests', exact: true }).click();
   await dialog.getByText(/1 passed · 0 failed/).waitFor();
