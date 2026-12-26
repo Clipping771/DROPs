@@ -42,8 +42,12 @@ Read this first in every new session.
   - 25: what a cut answer had written, or thought, goes into the next request, whatever the provider. A model that repeats one thought is stopped and told to decide.
   - Evidence: `tests/what-is-remembered.test.js`, `tests/reports.test.js`, `tests/honest-card.test.js`, `tests/partial-answer.test.js`. Core before 25: 1013 passed, 0 failed, 5 skipped. Faults 58 of 58.
 
+- Finding 27, found by a UI test: an approved plan without checks is carried out by the model itself.
+- Last full run on `dddbb42`: core 1017 passed, 0 failed, 5 skipped (111 files). UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
+- Final assessment: `docs/assessment.md`.
+
 ## In progress
-- Baseline, 78 runs with Bonsai 2 27B (2 bit), one at a time.
+- Benchmark with Bonsai 2 27B: 117 runs, three conditions side by side. 7 done. The server has been offline since 26 December, 04:09 UTC; the queue waits for it and goes on by itself. The new version is frozen at `dddbb42`.
 
 ## Next
-- Show the baseline to the owner. Push or open a pull request only after their yes.
+- Put the results into `docs/assessment.md`. Push or open a pull request only after the owner's yes.
