@@ -11,6 +11,7 @@ const shell = require('./shell');
 const decisionLedger = require('./decision-ledger');
 const { sourceFingerprint, recordVerification, decomposePlan, plannedTodos, MAX_PLAN_TASKS } = require('./agent-evidence');
 const { planProblems, carryFinished } = require('./plan-quality');
+const { isRequirementId } = require('./spec-file');
 const { isPlanMode, isReviewMode, requiresSandbox, sandboxCheck } = require('./agent-modes');
 const { runPreparedTool } = require('./agent-tool-exec');
 
@@ -276,7 +277,7 @@ async function lspQuery(session, { u, meta }) {
  * model must never be stuck at planning.
  */
 function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
-  const requirements = (session.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
+  const requirements = (session.data.requirements || []).filter((r) => isRequirementId(r.id) && !r.soft);
   const hasExplicitDeps = rawSteps.some((st) => st && typeof st === 'object' && Array.isArray(st.dependsOn));
   let tasks = decomposePlan({ steps: rawSteps, requirements, verification: plan.verification });
   // Steps finished under the plan this one replaces stay finished and stay listed.

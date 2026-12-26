@@ -6,6 +6,7 @@
 const path = require('node:path');
 const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
 const { redact } = require('./shell');
+const { isRequirementId } = require('./spec-file');
 const { continuationKind } = require('./turn-guards');
 const providers = require('./providers');
 
@@ -82,7 +83,7 @@ function targetFilesOf(task) {
  */
 function touchesSharedShellState(task) {
   if (!task) return true;
-  if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return true;
+  if (task.id === 'verify-plan' || isRequirementId(task.id)) return true;
   const text = `${task.acceptance || ''}\n${task.content || ''}`;
   return /\b(npm\s+(?:install|ci|test|run\b)|npx\b|pnpm\b|yarn\b|pip\s+install|pytest\b|go\s+test\b|cargo\s+(?:test|build|check)\b|vitest\b|jest\b|mocha\b|git\s+|prisma\b|migrate\b|docker\b|start_process|node\s+(?:--test\b|[^\s-][^\s]*\.[cm]?js\b))/i.test(text);
 }
@@ -165,7 +166,7 @@ function acceptedPlanHistory(task, accepted) {
 
 async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError }) {
   ctx.signal?.throwIfAborted();
-  if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return null;
+  if (task.id === 'verify-plan' || isRequirementId(task.id)) return null;
   const workerCall = {
     id: `plan-${task.id}-${attempt}-${Date.now()}`,
     name: 'task',

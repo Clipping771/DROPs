@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
+const { readSpec } = require('./spec-file');
 const { settledBy } = require('./check-verdict');
 const { followUpRequestKey } = require('./follow-up-title');
 
@@ -68,7 +69,7 @@ const hasPassingEvidence = (req) => req.status === 'verified'
 const verifiedCount = (reqs) => (reqs || []).filter(hasPassingEvidence).length;
 
 function evidenceNudgeAllowed(run, reqs) {
-  if (!(reqs || []).some((r) => !hasPassingEvidence(r))) return false;
+  if (!(reqs || []).some((r) => !r.soft && !hasPassingEvidence(r))) return false;
   if ((run.evidenceTotalNudges || 0) >= 8) return false;
   // A nudge that led to a new verified requirement resets the count of fruitless nudges.
   if (run.evidenceNudges && verifiedCount(reqs) > (run.evidenceVerifiedAtNudge ?? -1)) run.evidenceNudges = 0;
@@ -124,23 +125,19 @@ async function appDown(url, sandbox) {
   try { await fetch(target.origin + '/', { signal: AbortSignal.timeout(3000), redirect: 'manual' }); return null; } catch { return target.origin; }
 }
 
-/** The functional requirements of the first requirements document named in the task (>= 4), or []. */
+/** The numbered requirements of the document named in the task (FR, SEC, REQ, NFR), or []. */
 function specRequirements(root, task) {
-  const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
-  for (const n of names) {
-    let doc;
-    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
-    const fr = [...redactSpecPasswords(doc).matchAll(/^\|\s*(FR-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    if (fr.length >= 4) return Object.assign(fr, { doc, docName: n });
-  }
-  return [];
+  const spec = readSpec(root, task);
+  if (!spec?.requirements.length) return [];
+  const list = spec.requirements.map((r) => ({ ...r, text: redactSpecPasswords(r.text, specFacts(spec.doc)) }));
+  return Object.assign(list, { doc: spec.doc, docName: spec.name });
 }
 
 /** Keeps earlier evidence for requirements that are unchanged; new or reworded ones start unverified. */
 function mergeRequirements(old = [], fresh = []) {
   return fresh.map((r) => {
     const prev = old.find((o) => o.id === r.id && o.text === r.text);
-    return prev ? prev : { id: r.id, text: r.text, status: 'unverified', evidence: null };
+    return prev ? prev : { id: r.id, text: r.text, status: 'unverified', evidence: null, ...(r.soft ? { soft: true } : {}) };
   });
 }
 
@@ -167,22 +164,17 @@ const CHECK_REQUIREMENT_DEF = {
 tools.registerDef(CHECK_REQUIREMENT_DEF);
 
 function specPlanNote(root, task) {
-  const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
-  for (const n of names) {
-    let doc;
-    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
-    doc = redactSpecPasswords(doc);
-    const reqs = [...doc.matchAll(/^\|\s*((?:FR|NFR)-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    const fr = reqs.filter((r) => r.id.startsWith('FR'));
-    if (fr.length < 4) continue;
-    const short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
-    const lines = [...fr, ...reqs.filter((r) => r.id.startsWith('NFR')), ...journeys].map((r) => `- ${r.id}: ${short(r.text)}`);
-    let body = lines.join('\n');
-    if (body.length > 4000) body = body.slice(0, 4000) + '\n- … (see the document for the rest)';
-    return `[DROPs plan] ${n} lists ${fr.length} functional requirements${journeys.length ? ` and ${journeys.length} key journeys` : ''}. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every requirement (group related ones, e.g. "Contacts: FR-3, FR-4, FR-5"), then work through it one item at a time. Each functional requirement counts as done only when check_requirement has VERIFIED it (DROPs runs the check itself; your word is not evidence):\n${body}`;
+  const spec = readSpec(root, task);
+  if (!spec) return null;
+  const n = spec.name, doc = redactSpecPasswords(spec.doc), short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
+  const cut = (lines) => { const body = lines.join('\n'); return body.length > 4000 ? body.slice(0, 4000) + '\n- … (see the document for the rest)' : body; };
+  if (spec.points.length) {
+    return `[DROPs plan] ${n} lists ${spec.points.length} points. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every point, then work through it one item at a time and check each:\n${cut(spec.points.map((x) => `- ${short(redactSpecPasswords(x, specFacts(spec.doc)))}`))}`;
   }
-  return null;
+  const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
+  const reqs = specRequirements(root, task), fr = reqs.filter((r) => r.id.startsWith('FR')), rest = reqs.filter((r) => !r.id.startsWith('FR'));
+  const body = cut([...fr, ...rest, ...journeys].map((r) => `- ${r.id}: ${short(r.text)}`));
+  return `[DROPs plan] ${n} lists ${fr.length} functional requirements${journeys.length ? ` and ${journeys.length} key journeys` : ''}${rest.length ? `, plus ${rest.length} other${rest.length > 1 ? 's' : ''}` : ''}. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every requirement (group related ones, e.g. "Contacts: FR-3, FR-4, FR-5"), then work through it one item at a time. Each functional requirement counts as done only when check_requirement has VERIFIED it (DROPs runs the check itself; your word is not evidence):\n${body}`;
 }
 
 /** A phrase in an agent's final answer that admits part of the task is still undone, or null. */

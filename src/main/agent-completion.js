@@ -226,7 +226,7 @@ function evidenceFindings(session, t, findings) {
   run.evidenceNudges = (run.evidenceNudges || 0) + 1;
   run.evidenceTotalNudges = (run.evidenceTotalNudges || 0) + 1;
   run.evidenceVerifiedAtNudge = verifiedCount(session.data.requirements);
-  const reqs = session.data.requirements, open = reqs.filter((r) => !hasPassingEvidence(r));
+  const reqs = session.data.requirements, open = reqs.filter((r) => !r.soft && !hasPassingEvidence(r));
   const none = (run.checkCalls || 0) === 0
     ? `You have not run a single check yet, so nothing is proven. Your next step: start the app with start_process, then call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
     : '';

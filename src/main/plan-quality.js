@@ -6,6 +6,7 @@
 // a plan back with the exact reasons, so the model repairs it instead of being told in advance to "plan well".
 
 const { acceptanceCommand } = require('./planner');
+const { isRequirementId } = require('./spec-file');
 
 const MAX_STEP_FILES = 8;
 const MAX_STEP_PARTS = 4;
@@ -123,7 +124,7 @@ function unseenAsks(asks, work) {
  */
 function planProblems(plan, tasks, asks = []) {
   const problems = [];
-  const open = tasks.filter((task) => task.status !== 'completed' && task.id !== 'verify-plan' && !/^FR-\d+$/.test(task.id));
+  const open = tasks.filter((task) => task.status !== 'completed' && task.id !== 'verify-plan' && !isRequirementId(task.id));
   if (plan.structuredDag) {
     const name = (list) => list.slice(0, 8).map((task) => task.id).join(', ');
     const onlyDocs = (task) => !!task.files?.length && task.files.every((file) => DOC_FILE.test(file));
@@ -167,7 +168,7 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
   if (!underway) return [];
   const ids = new Set(tasks.map((task) => task.id));
   const left = previous.filter((task) => task.status === 'completed' && task.id && task.id !== 'verify-plan'
-    && !/^(?:FR-\d+|follow-up-.*)$/.test(task.id) && !ids.has(task.id) && !tasks.some((other) => same(other.content, task.content)));
+    && !isRequirementId(task.id) && !/^follow-up-/.test(task.id) && !ids.has(task.id) && !tasks.some((other) => same(other.content, task.content)));
   return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
 }
 
