@@ -2626,11 +2626,12 @@ class AgentSession {
             const after = turns[i].after?.[abs];
             if (after !== undefined) {
               const now = await fsp.readFile(abs).then(keepBytes, () => null);
-              if (now !== after && now !== orig) { kept.add(abs); continue; }
+              // A file that is gone holds nothing of the user's: bringing it back loses nothing.
+              if (now !== null && now !== after && now !== orig) { kept.add(abs); continue; }
             }
             await capture(abs);
             if (orig === null) await fsp.rm(abs, { force: true });
-            else await fsp.writeFile(abs, bytesOf(orig));
+            else { await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, bytesOf(orig)); }
             restored.add(abs);
           } catch (error) { throw new Error('Rewind stopped after a file restore failed. The conversation is intact. ' + error.message); }
         }
@@ -2674,7 +2675,7 @@ class AgentSession {
     const b = this.baseline(rel);
     if (!b.found) throw new Error('No checkpoint for this file.');
     if (b.content === null) await fsp.rm(abs, { force: true });
-    else await fsp.writeFile(abs, bytesOf(b.content));
+    else { await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, bytesOf(b.content)); }
     delete this.data.changes[rel.replace(/\\/g, '/')];
     this.readFiles.delete(abs);
     this.save(true);

@@ -75,8 +75,9 @@ function shellHint(command, output) {
   const line = String(command || '');
   if (/<<-?\s*['"]?\w+/.test(line)) return 'This is PowerShell: it has no here-documents ("<<EOF"). Make the file with write_file.';
   if (/\s-(?:e|c|p)\s+"[^]*[`$]/.test(line) && /SyntaxError|ReferenceError|NameError|unexpected/i.test(String(output))) return 'PowerShell replaces ` and $ inside "…" before the program sees them. Put the code in a file and run that file, or use single quotes outside.';
+  if (/\bpython3\b[^\n]*is not recognized/.test(String(output))) return 'On Windows it is called "python" (or "py").';
   if (/is not recognized as the name of a cmdlet/.test(String(output))) return 'This is PowerShell on Windows, not a Unix shell. Use a PowerShell command, or the file tools.';
   return '';
 }
 
-module.exports = { forPowerShell, shellHint };
+module.exports = { forPowerShell, shellHint, segments };

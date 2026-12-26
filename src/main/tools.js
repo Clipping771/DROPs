@@ -1858,8 +1858,10 @@ async function prepare(ctx, name, input) {
           const { withStepCodes, stepCodes } = require('./check-verdict');
           const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
           const done = ctx.procs?.span?.();
+          const settle = ctx.procs?.sandbox ? () => {} : await require('./undo-copies').keepBefore(ctx, input.command);
           const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal: ctx.signal, timeoutMs, onChunk, env: { CI: '1' } });
           done?.();
+          try { settle(); } catch { /* the command itself went as it went */ }
           let out = stripAnsi(r.output).trim();
           let head = '';
           const hint = r.code !== 0 && !r.killed && !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? require('./powershell-line').shellHint(input.command, out) : '';
