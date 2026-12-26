@@ -208,3 +208,19 @@ test('a program that refuses a wrong input with its own message is no failed che
   assert.equal(v('npm test; node cli.js remove 99', 'No note 99\n', { isError: true }), 'failed', 'the tests gave no result');
   assert.equal(v('node check.js; echo $LASTEXITCODE; node cli.js remove 99; echo $LASTEXITCODE', 'oh\n1\nNo note 99\n1\n'), 'failed', 'a real one beside it');
 });
+
+test('a check whose exit code nobody saw is neither passed nor failed', () => {
+  const isCheck = (p) => guards.isVerificationCommand(p, [], ['a.js']);
+  const v = (command, output = 'x', o = {}) => { const r = verdict({ command, output, isError: false, isCheck, ...o }); return r.passed ? 'passed' : r.unknown ? 'unknown' : 'failed'; };
+  for (const c of ['npm test | Out-Null; echo done', 'cmd /c "npm test & exit 0"', 'npm test; if ($?) { echo yes } else { echo no }', '$r = npm test; echo $r', 'npm test || true', 'bash -c "npm test; true"',
+    'npx tsc --noEmit; echo done', 'npm run test 2>&1 | findstr x', 'npm test; npm run lint', 'node a.js; ls'])
+    assert.equal(v(c), 'unknown', c);
+  for (const c of ['npm test', 'cmd /c "cd web && npm test"', 'cmd /c npm test', 'npm test && echo ok', 'cd web; npm test', 'npm run build 2>&1 | Select-Object -Last 3', 'echo y | npm test'])
+    assert.equal(v(c), 'passed', c);
+  assert.deepEqual(verdict({ command: 'npm run lint; npm run build', output: 'x', isError: false, isCheck }).checks, ['npm run build'], 'only what was seen is proven');
+  assert.equal(v('npm test | Out-Null; echo done', 'x', { steps: [{ text: 'npm test | Out-Null', code: 0 }] }), 'passed', 'its code was printed');
+  // The runner's own summary is as good as an exit code, and a Unix pipe hides the code.
+  assert.equal(v('npm test | tail -3', '# pass 2\n# fail 0\n', { pipesHide: true }), 'passed');
+  assert.equal(v('npm run build | tail -3', 'x', { pipesHide: true }), 'unknown');
+  assert.equal(v('npm test; npm run lint', 'x', { steps: [{ text: 'npm test', code: 1 }] }), 'failed');
+});

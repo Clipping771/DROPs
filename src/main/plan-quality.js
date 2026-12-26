@@ -6,6 +6,7 @@
 // a plan back with the exact reasons, so the model repairs it instead of being told in advance to "plan well".
 
 const { acceptanceCommand } = require('./planner');
+const { isRequirementId } = require('./spec-file');
 
 const MAX_STEP_FILES = 8;
 const MAX_STEP_PARTS = 4;
@@ -31,15 +32,48 @@ function stepParts(content) {
   return plain.split(/\s*(?:[,;，]|\s(?:and|এবং)\s)\s*/i).map((part) => part.trim()).filter(Boolean).length;
 }
 
+// "- x", "2. x", "3) x", "a) x", "(b) x", "১. x"
+const LIST_ITEM = /^\s*(?:[-*•]|\(?(?:(?:\d|[০-৯]){1,2}|[a-z])[.)।])\s+(.+)$/iu;
+// What the work must not do or use, in English, Banglish and Bangla.
+const FORBIDS = /\b(?:do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot use|never|without|avoid|no (?:new |extra |other |external )?(?:librar\w+|framework\w*|dependenc\w+|package\w*|login|ads?|cdn|build step))\b|\b(?:kor|use kor|rakh|di|dekha|bodla|add kor|chho|cho)(?:ba|be|o|bo|io|iyo|bi|en|a jabe)? na\b|\b(?:lagbe|thakbe|jabe|hobe) na\b|\b(?:chhara|chara)\b|(?:কর|রাখ|দি|দেখা|বদলা)[\p{L}\p{M}]* না(?![\p{L}\p{M}])|(?:লাগবে|থাকবে|যাবে|হবে) না(?![\p{L}\p{M}])|ছাড়া/iu;
+const withoutCode = (text) => String(text || '').normalize('NFC').replace(/```[\s\S]*?(?:```|$)/g, '\n');
+const listItem = (line) => line.match(LIST_ITEM)?.[1]?.replace(/[*_`]/g, '').trim() || '';
+
 /** The separate things a request lists ("- dark mode", "2. export to PDF"). A request without a list has none. */
 function requestAsks(text) {
   const asks = [];
-  for (const line of String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n')) {
-    const item = line.match(/^\s*(?:[-*•]|(?:\d|[০-৯]){1,2}[.)।])\s+(.+)$/u)?.[1]?.replace(/[*_`]/g, '').trim();
-    // A prohibition ("Do not add a login") is a limit on every step, not a step.
-    if (item && item.length > 3 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
+  for (const line of withoutCode(text).split('\n')) {
+    const item = listItem(line);
+    // A prohibition ("Do not add a login") is a limit on every step, not a step: requestLimits keeps it.
+    if (item.length > 2 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
   }
   return asks.length > 1 ? [...new Set(asks)].slice(0, MAX_ASKS) : [];
+}
+
+/** What the user ruled out ("Do not use any library", "login lagbe na"), sentence by sentence, in their own words. */
+function requestLimits(text) {
+  const sentences = withoutCode(text).split('\n').flatMap((line) => (listItem(line) || line).split(/(?<=[.!?।])\s+/));
+  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x)).map((x) => x.slice(0, 200)))].slice(0, 15);
+}
+
+const HAS_PARTS = /\b(?:app|application|site|website|webpage|page|dashboard|game|tool|system|program|shop|store|blog|editor|extension|bot)\b[^,:]{0,40}?(?:\b(?:with|including|includes|featuring|that has|which has)\b|:)\s*(.+)$/i;
+const PART_ENDS = /\s*(?:\b(?:thakbe|lagbe|thakte hobe|dite hobe|kora jabe|korte parbe|kora jay|chai|dio|add koro)\b|থাকবে|লাগবে|করা যাবে|থাকতে হবে|চাই)\s*$/iu;
+/**
+ * The parts a sentence names in passing: "a notes app with login, dark mode and export to PDF", "login thakbe, dark mode
+ * thakbe ar PDF export kora jabe". Three or more short ones only: fewer, or longer ones, are mostly ordinary prose.
+ */
+function inlineParts(text) {
+  const parts = [];
+  for (const sentence of withoutCode(text).split('\n').filter((line) => !listItem(line)).flatMap((line) => line.split(/(?<=[.!?।])\s+/))) {
+    if (FORBIDS.test(sentence)) continue;
+    const said = sentence.replace(/[.!?।\s]+$/u, '');
+    const split = (x) => x.split(/\s*(?:[,;]|\s(?:and|plus|ar|ebong|&)\s|\s(?:এবং|আর|ও)\s)\s*/iu).map((p) => p.replace(/^(?:and|plus|ar|ebong|a|an|the|এবং|আর)\s+/iu, '').trim()).filter(Boolean);
+    const named = split(HAS_PARTS.exec(said)?.[1] || '');
+    const wished = split(said).filter((p) => PART_ENDS.test(p)).map((p) => p.replace(PART_ENDS, ''));
+    const found = named.length >= 3 ? named.map((p) => p.replace(PART_ENDS, '')) : wished;
+    if (found.length >= 3 && found.every((p) => p.length > 1 && p.length <= 60 && p.split(/\s+/).length <= 7)) parts.push(...found);
+  }
+  return [...new Set(parts)].slice(0, MAX_ASKS);
 }
 
 const COMMON = new Set(('the and for with that this from into your you are was not but all any can should must have has use using make made add added create '
@@ -64,6 +98,23 @@ function uncoveredAsks(asks, plan, tasks) {
     .map(({ id, ask }) => `${id}: ${ask}`);
 }
 
+// Words that every program contains prove nothing (cut to five letters like the others): "exports.login" is no PDF export.
+const SYNTAX = /^(?:expor|impor|class|funct|retur|defau|const|strin|numbe|text|data|file|files|new|get|set|user|users)$/;
+
+/**
+ * Listed requests of which not one word occurs in the work: `work` is the text and the names of all changed files.
+ * Deliberately careful: a request counts as seen when any of its words is there, one without Latin words is not judged,
+ * and nothing is said when none of the requests is recognised (another language, or a request that is no feature).
+ */
+function unseenAsks(asks, work) {
+  const text = String(work || '').toLowerCase();
+  // "list notes, search notes, export notes": the word they share says nothing about any one of them.
+  const all = (asks || []).map((ask) => words(ask)), shared = (word) => all.filter((own) => own.has(word)).length > Math.max(1, all.length / 2);
+  const judged = (asks || []).map((ask) => ({ ask, own: [...words(ask)].filter((word) => /^[a-z0-9]+$/.test(word) && !SYNTAX.test(word) && !shared(word)) })).filter((x) => x.own.length);
+  const unseen = judged.filter((x) => !x.own.some((word) => text.includes(word)));
+  return unseen.length < judged.length ? unseen.map((x) => x.ask) : [];
+}
+
 /**
  * What must change before this plan can be carried out and checked; empty when it is good.
  * Plain string steps are an outline the lead works through itself, so only their coverage is judged.
@@ -73,7 +124,7 @@ function uncoveredAsks(asks, plan, tasks) {
  */
 function planProblems(plan, tasks, asks = []) {
   const problems = [];
-  const open = tasks.filter((task) => task.status !== 'completed' && task.id !== 'verify-plan' && !/^FR-\d+$/.test(task.id));
+  const open = tasks.filter((task) => task.status !== 'completed' && task.id !== 'verify-plan' && !isRequirementId(task.id));
   if (plan.structuredDag) {
     const name = (list) => list.slice(0, 8).map((task) => task.id).join(', ');
     const onlyDocs = (task) => !!task.files?.length && task.files.every((file) => DOC_FILE.test(file));
@@ -106,9 +157,13 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
     if (!prev) continue;
     const reworded = !/^step-\d+$/.test(task.id) && overlap(task.content, prev.content) >= 0.6 && overlap(prev.content, task.content) >= 0.6;
     if (prev.status === 'completed' && task.id !== 'verify-plan' && (same(task.content, prev.content) || reworded)) {
+      // Another check than the one that passed: the work stays, its proof does not. The new check runs before anything is redone.
+      if (task.acceptance && !same(task.acceptance, prev.acceptance)) {
+        if (acceptanceCommand(task.acceptance)) { task.recheck = true; continue; }
+        task.unchecked = true;
+      } else if (prev.unchecked) task.unchecked = true;
       task.status = 'completed';
       if (prev.evidence) task.evidence = prev.evidence;
-      if (prev.unchecked) task.unchecked = true;
     } else if (['blocked', 'failed'].includes(prev.status) && prev.content === task.content && prev.acceptance === task.acceptance) {
       task.status = prev.status;
       if (prev.blocker) task.blocker = prev.blocker;
@@ -117,8 +172,8 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
   if (!underway) return [];
   const ids = new Set(tasks.map((task) => task.id));
   const left = previous.filter((task) => task.status === 'completed' && task.id && task.id !== 'verify-plan'
-    && !/^(?:FR-\d+|follow-up-.*)$/.test(task.id) && !ids.has(task.id) && !tasks.some((other) => same(other.content, task.content)));
+    && !isRequirementId(task.id) && !/^follow-up-/.test(task.id) && !ids.has(task.id) && !tasks.some((other) => same(other.content, task.content)));
   return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
 }
 
-module.exports = { planProblems, requestAsks, carryFinished, checkable, stepParts };
+module.exports = { requestLimits, inlineParts, listItem, unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };

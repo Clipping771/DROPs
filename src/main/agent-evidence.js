@@ -5,20 +5,33 @@ const path = require('path');
 const crypto = require('crypto');
 const fg = require('fast-glob');
 const tools = require('./tools');
+const { readSpec } = require('./spec-file');
 const { settledBy } = require('./check-verdict');
 const { followUpRequestKey } = require('./follow-up-title');
+
+const ALL = "(?:all|every|everything|each|the (?:whole )?(?:app|application|project|site|page|feature|features|task|work|system|implementation))";
+const DONE = '(?:done|met|complete[d]?|finished|addressed|implemented|working|works?|ready|pass(?:es|ed|ing)?|in place|verified)';
+/** Claims that the whole work is finished or proven, in the languages the models answer in. */
+const CLAIMS_ALL = [
+  /\b(?:production[- ]ready|fully (?:implemented|working|functional|tested)|verified|works end to end|fixed and tested|(?:tested|implemented|complete|done) and (?:working|tested|ready|verified))\b/i,
+  new RegExp(`\\b${ALL}\\b[^.!?\\n]{0,50}\\b${DONE}\\b`, 'i'),
+  /\b(?:implemented|completed|finished|built|added|covered) (?:all|every|everything)\b/i,
+  /^\W*(?:all )?(?:done|finished|complete[d]?)\b/i,
+  /\b(?:sob|shob|shobkichu|sobkichu|puro)\b[^.!?\n]{0,40}\b(?:shesh|sesh|hoyeche|hoye geche|thik|cholche|ready|done|complete)\b/i,
+  /(?:সব|সবকিছু|পুরো)[^।.!?\n]{0,40}(?:শেষ|হয়েছে|সম্পন্ন|ঠিক|চলছে|প্রস্তুত)/,
+];
 
 /**
  * When the last answer claims the work is done or verified but DROPs proved less than half of the
  * requirements, the note to append to it (or null).
  */
 function unprovenClaimNote(messages, ok, total, open = []) {
-  if (!total || ok * 2 >= total) return null;
+  if (!total || ok >= total * 0.8) return null;
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return null;
   const text = (Array.isArray(last.content) ? last.content : [{ text: String(last.content || '') }]).map((b) => b.text || '').join(' ');
-  if (!/\b(production[- ]ready|fully (implemented|working|functional)|all (the )?(requirements|features|functional requirements)\b.{0,40}\b(met|done|addressed|implemented|working)|everything works|verified|works end to end|complete and working)\b/i.test(text)) return null;
-  if (/\b(not verified|could not verify|unverified|0 of \d+)\b/i.test(text)) return null;
+  if (!CLAIMS_ALL.some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
+  if (/\b(not verified|could not verify|unverified|0 of \d+|not (?:yet )?(?:tested|checked|finished|complete|done))\b|শেষ হয়নি|(?:shesh|sesh) hoy ?(?:ni|nai)/i.test(text)) return null;
   return `[DROPs] Not proven: only ${ok} of ${total} requirements passed a check that DROPs ran itself${open.length ? ` (not verified: ${open.slice(0, 12).join(', ')}${open.length > 12 ? ', …' : ''})` : ''}. Treat the claims above as unverified until those checks pass.`;
 }
 
@@ -56,7 +69,7 @@ const hasPassingEvidence = (req) => req.status === 'verified'
 const verifiedCount = (reqs) => (reqs || []).filter(hasPassingEvidence).length;
 
 function evidenceNudgeAllowed(run, reqs) {
-  if (!(reqs || []).some((r) => !hasPassingEvidence(r))) return false;
+  if (!(reqs || []).some((r) => !r.soft && !hasPassingEvidence(r))) return false;
   if ((run.evidenceTotalNudges || 0) >= 8) return false;
   // A nudge that led to a new verified requirement resets the count of fruitless nudges.
   if (run.evidenceNudges && verifiedCount(reqs) > (run.evidenceVerifiedAtNudge ?? -1)) run.evidenceNudges = 0;
@@ -112,23 +125,19 @@ async function appDown(url, sandbox) {
   try { await fetch(target.origin + '/', { signal: AbortSignal.timeout(3000), redirect: 'manual' }); return null; } catch { return target.origin; }
 }
 
-/** The functional requirements of the first requirements document named in the task (>= 4), or []. */
+/** The numbered requirements of the document named in the task (FR, SEC, REQ, NFR), or []. */
 function specRequirements(root, task) {
-  const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
-  for (const n of names) {
-    let doc;
-    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
-    const fr = [...redactSpecPasswords(doc).matchAll(/^\|\s*(FR-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    if (fr.length >= 4) return Object.assign(fr, { doc, docName: n });
-  }
-  return [];
+  const spec = readSpec(root, task);
+  if (!spec?.requirements.length) return [];
+  const list = spec.requirements.map((r) => ({ ...r, text: redactSpecPasswords(r.text, specFacts(spec.doc)) }));
+  return Object.assign(list, { doc: spec.doc, docName: spec.name });
 }
 
 /** Keeps earlier evidence for requirements that are unchanged; new or reworded ones start unverified. */
 function mergeRequirements(old = [], fresh = []) {
   return fresh.map((r) => {
     const prev = old.find((o) => o.id === r.id && o.text === r.text);
-    return prev ? prev : { id: r.id, text: r.text, status: 'unverified', evidence: null };
+    return prev ? prev : { id: r.id, text: r.text, status: 'unverified', evidence: null, ...(r.soft ? { soft: true } : {}) };
   });
 }
 
@@ -155,22 +164,17 @@ const CHECK_REQUIREMENT_DEF = {
 tools.registerDef(CHECK_REQUIREMENT_DEF);
 
 function specPlanNote(root, task) {
-  const names = [...new Set((String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || []))].slice(0, 3);
-  for (const n of names) {
-    let doc;
-    try { doc = fs.readFileSync(tools.resolveInRoot(root, n), 'utf8'); } catch { continue; }
-    doc = redactSpecPasswords(doc);
-    const reqs = [...doc.matchAll(/^\|\s*((?:FR|NFR)-\d+)\s*\|\s*([^|\n]+)/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
-    const fr = reqs.filter((r) => r.id.startsWith('FR'));
-    if (fr.length < 4) continue;
-    const short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
-    const lines = [...fr, ...reqs.filter((r) => r.id.startsWith('NFR')), ...journeys].map((r) => `- ${r.id}: ${short(r.text)}`);
-    let body = lines.join('\n');
-    if (body.length > 4000) body = body.slice(0, 4000) + '\n- … (see the document for the rest)';
-    return `[DROPs plan] ${n} lists ${fr.length} functional requirements${journeys.length ? ` and ${journeys.length} key journeys` : ''}. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every requirement (group related ones, e.g. "Contacts: FR-3, FR-4, FR-5"), then work through it one item at a time. Each functional requirement counts as done only when check_requirement has VERIFIED it (DROPs runs the check itself; your word is not evidence):\n${body}`;
+  const spec = readSpec(root, task);
+  if (!spec) return null;
+  const n = spec.name, doc = redactSpecPasswords(spec.doc), short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
+  const cut = (lines) => { const body = lines.join('\n'); return body.length > 4000 ? body.slice(0, 4000) + '\n- … (see the document for the rest)' : body; };
+  if (spec.points.length) {
+    return `[DROPs plan] ${n} lists ${spec.points.length} points. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every point, then work through it one item at a time and check each:\n${cut(spec.points.map((x) => `- ${short(redactSpecPasswords(x, specFacts(spec.doc)))}`))}`;
   }
-  return null;
+  const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
+  const reqs = specRequirements(root, task), fr = reqs.filter((r) => r.id.startsWith('FR')), rest = reqs.filter((r) => !r.id.startsWith('FR'));
+  const body = cut([...fr, ...rest, ...journeys].map((r) => `- ${r.id}: ${short(r.text)}`));
+  return `[DROPs plan] ${n} lists ${fr.length} functional requirements${journeys.length ? ` and ${journeys.length} key journeys` : ''}${rest.length ? `, plus ${rest.length} other${rest.length > 1 ? 's' : ''}` : ''}. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every requirement (group related ones, e.g. "Contacts: FR-3, FR-4, FR-5"), then work through it one item at a time. Each functional requirement counts as done only when check_requirement has VERIFIED it (DROPs runs the check itself; your word is not evidence):\n${body}`;
 }
 
 /** A phrase in an agent's final answer that admits part of the task is still undone, or null. */
@@ -461,8 +465,10 @@ function plannedTodos(todos, opts = {}) {
   const ready = [];
   for (const item of todos) {
     const unmet = (item.dependsOn || []).filter((id) => byId.get(id).status !== 'completed');
-    if (unmet.length && ['in_progress', 'completed'].includes(item.status)) {
-      throw new Error(`Task ${item.id} still depends on ${unmet.join(', ')}.`);
+    // A finished step stays finished while a step before it is only checked again.
+    const waiting = item.status === 'completed' ? unmet.filter((id) => !byId.get(id).recheck) : unmet;
+    if (waiting.length && ['in_progress', 'completed'].includes(item.status)) {
+      throw new Error(`Task ${item.id} still depends on ${waiting.join(', ')}.`);
     }
     if (!unmet.length && item.status === 'pending') ready.push(item.id);
   }
@@ -501,6 +507,9 @@ function executionLedgerSections(data = {}) {
   if (goal) {
     add('latest user goal', `Latest user request (takes priority over older plan items): ${goal}`);
   }
+  // The goal line holds the first 500 characters: what the user ruled out further down stays in sight here.
+  const goalLine = String(data.lastUserGoal?.text || ''), limits = (data.lastUserGoal?.limits || []).filter((x) => !goalLine.includes(x));
+  if (limits.length) add('limits of the user', `The user also said (these hold for every step):\n${limits.map((x) => `- ${x}`).join('\n')}`);
   if (data.todos?.length && data.todos.some((t) => t.status !== 'completed')) {
     const counts = { completed: 0, in_progress: 0, pending: 0, blocked: 0, failed: 0 };
     for (const t of data.todos) counts[t.status] = (counts[t.status] || 0) + 1;
@@ -524,7 +533,7 @@ function executionLedgerSections(data = {}) {
   if (recovered.length) add('recovered checks', 'Checks that passed on re-run:\n' + recovered.map((check) =>
     `- ${check.display} previously failed with: ${check.recovered}`).join('\n'));
   if (data.plan?.tasks?.length && !data.todos?.length) {
-    const ready = plannedTodos(data.plan.tasks) || [];
+    const ready = plannedTodos(data.plan.tasks, { allowDeepLinear: true }) || [];
     add('task graph', 'Implementation task graph:\n' + data.plan.tasks.map((t) =>
       `- ${t.id}: ${t.content}${t.dependsOn?.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.acceptance ? ` (verify with ${t.acceptance})` : ''}`).join('\n'));
     if (ready.length) add('ready tasks', 'Ready tasks: ' + ready.join(', '));

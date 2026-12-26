@@ -23,19 +23,34 @@ function loadBenchmarkRuns(resultsDir = path.join(__dirname, 'results')) {
     .filter(Boolean);
 }
 
-/** Computes task-level regressions between consecutive benchmark runs. */
+/**
+ * Tasks that pass less often, or more often, than in the run before with the same model and effort. Every attempt
+ * counts: "2 of 3" after "3 of 3" is a loss. `counts` holds the numbers of each task that changed.
+ */
 function computeRegressions(runs) {
+  const rates = (run) => {
+    const byTask = new Map();
+    for (const r of run.results || []) {
+      const t = byTask.get(r.task) || { passed: 0, total: 0 };
+      t.total++; if (r.pass) t.passed++;
+      byTask.set(r.task, t);
+    }
+    return byTask;
+  };
   const events = [];
   for (let i = 1; i < runs.length; i++) {
-    const prev = runs[i - 1], curr = runs[i];
-    const prevMap = new Map((prev.results || []).map((r) => [r.task, !!r.pass]));
-    const regressed = [], fixed = [];
-    for (const r of curr.results || []) {
-      if (!prevMap.has(r.task)) continue;
-      if (prevMap.get(r.task) && !r.pass) regressed.push(r.task);
-      else if (!prevMap.get(r.task) && r.pass) fixed.push(r.task);
+    const curr = runs[i], prev = runs.slice(0, i).reverse().find((r) => r.model === curr.model && (r.effort || 'medium') === (curr.effort || 'medium'));
+    if (!prev) continue;
+    const before = rates(prev), regressed = [], fixed = [], counts = {};
+    for (const [task, now] of rates(curr)) {
+      const was = before.get(task);
+      if (!was) continue;
+      const change = now.passed * was.total - was.passed * now.total;
+      if (!change) continue;
+      (change < 0 ? regressed : fixed).push(task);
+      counts[task] = `${was.passed}/${was.total} → ${now.passed}/${now.total}`;
     }
-    if (regressed.length || fixed.length) events.push({ date: curr.date, model: curr.model, vs: prev.file, regressed, fixed });
+    if (regressed.length || fixed.length) events.push({ date: curr.date, model: curr.model, vs: prev.file, regressed, fixed, counts });
   }
   return events;
 }
@@ -71,8 +86,8 @@ function renderDashboardHtml(runs) {
   const regRows = regressions.map((e) => `<tr>
     <td>${esc((e.date || '').slice(0, 16).replace('T', ' '))}</td>
     <td><code>${esc(e.model)}</code></td>
-    <td class="bad">${esc(e.regressed.join(', ') || 'none')}</td>
-    <td class="ok">${esc(e.fixed.join(', ') || 'none')}</td>
+    <td class="bad">${esc(e.regressed.map((x) => `${x} (${e.counts[x]})`).join(', ') || 'none')}</td>
+    <td class="ok">${esc(e.fixed.map((x) => `${x} (${e.counts[x]})`).join(', ') || 'none')}</td>
   </tr>`).join('\n');
 
   return `<!doctype html>

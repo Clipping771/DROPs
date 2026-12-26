@@ -182,3 +182,155 @@ test('the Continue button of a plan keeps the user\'s real request', async () =>
     assert.equal(data.lastUserGoal.text, 'Build the whole chess game');
   });
 });
+
+test('listed requests that left no trace in the changed files are named, carefully', () => {
+  const { unseenAsks } = require('../src/main/plan-quality');
+  const asks = ['list notes', 'search notes', 'export notes to PDF'];
+  assert.deepEqual(unseenAsks(['login with email', 'dark mode', 'export to PDF'], 'login.js\nfunction login(email) {}\n.dark { }'), ['export to PDF']);
+  assert.deepEqual(unseenAsks(['login with email', 'export to PDF'], 'function login(){}\nfunction exportPdf(){}'), []);
+  assert.deepEqual(unseenAsks(asks, 'const x = 1;'), [], 'nothing recognised: nothing is claimed');
+  assert.deepEqual(unseenAsks(['login', 'ডার্ক মোড'], 'login'), [], 'a request without Latin words is not judged');
+  assert.deepEqual(unseenAsks([], 'x'), []);
+  assert.deepEqual(unseenAsks(asks, 'notes.js\nexports.list = () => notes; exports.search = 1'), ['export notes to PDF'], 'the word they share proves nothing');
+});
+
+test('"continue" is understood in English, Banglish and Bangla, by the request and by the plan alike', () => {
+  const { isPlanContinuation } = require('../src/main/planner');
+  const { isContinuationPrompt, continuationKind } = require('../src/main/turn-guards');
+  for (const text of ['continue', 'Please continue', 'continue please', 'ok continue koro', 'keep going', 'carry on!', 'finish the rest', 'chalao', 'chaliye jao', 'chaliye jao vai', 'Kaj chalao', 'chalate thako', 'baki ta koro',
+    'baki kaj shesh koro', 'shesh koro', 'plan ta continue koro', 'চালিয়ে যাও', 'চালি\u09df\u09c7 যাও।', 'চালাও', 'বাকিটা করো', 'বাকি কাজ শেষ করো', 'দয়া করে শেষ করো', 'এগিয়ে যান']) {
+    assert.equal(isContinuationPrompt(text), true, `request kept: ${text}`);
+    assert.equal(isPlanContinuation(text), true, `plan resumed: ${text}`);
+  }
+  // An agreement keeps the request too, but starts only a plan that the user approved.
+  for (const text of ['go ahead', 'do it', 'koro', 'hae koro', 'Thik ache koro', 'shuru koro', 'হ্যাঁ, করো', 'শুরু করো', 'করে দাও']) {
+    assert.equal(isContinuationPrompt(text), true, text);
+    assert.deepEqual([isPlanContinuation(text), isPlanContinuation(text, true)], [false, true], text);
+  }
+  for (const text of ['yes', 'ok', 'thik ache', 'আচ্ছা']) assert.deepEqual([continuationKind(text), isContinuationPrompt(text), isPlanContinuation(text, true)], ['yes', false, true], text);
+  for (const text of ['continue with the login page', 'fix koro', 'login ta koro', 'chaliye jao kintu color lal koro', 'koro na', 'chalao na', 'shesh hoyeche?', 'continue?', 'next.js diye banao', 'baki koto', 'plan', 'vai', 'thik koro',
+    'ঠিক করো', 'লগইনটা করো', 'চালিয়ে যাও না', 'start the server', 'finish the login', ''])
+    assert.deepEqual([continuationKind(text), isPlanContinuation(text, true)], [null, false], text);
+});
+
+test('"chaliye jao" after a pause keeps the user\'s real request', async () => {
+  await session({ data: halfDone('Build the whole chess game'), mode: 'plan', lead: () => say('Going on.') }, async ({ data, ask }) => {
+    for (const text of ['chaliye jao', 'বাকিটা করো', 'thik ache koro', 'yes please']) {
+      await ask(text);
+      assert.equal(data.lastUserGoal.text, 'Build the whole chess game', text);
+    }
+  });
+});
+
+test('things named in passing and things ruled out are kept, in three languages', () => {
+  const { inlineParts, requestLimits } = require('../src/main/plan-quality');
+  assert.deepEqual(inlineParts('Build a notes app with login, dark mode and export to PDF. It must work offline.'), ['login', 'dark mode', 'export to PDF']);
+  assert.deepEqual(inlineParts('Ekta notes app banao, login thakbe, dark mode thakbe, ar PDF export kora jabe.'), ['login', 'dark mode', 'PDF export']);
+  assert.deepEqual(inlineParts('একটা অ্যাপ বানাও, লগইন থাকবে, ডার্ক মোড থাকবে, সার্চ থাকবে।').length, 3);
+  for (const prose of ['Fix the login, then add a test.', 'The page is slow, ugly and old. Why?', 'Rename a, b and c in utils.js.', 'Write a function that takes name, age and city.', 'Open the page with Chrome and check it.', ''])
+    assert.deepEqual(inlineParts(prose), [], prose);
+  assert.deepEqual(requestAsks('Features:\na) login\nb) export\n(c) PDF'), ['login', 'export', 'PDF']);
+  assert.deepEqual(requestLimits('Make a page:\n- show the list\n- Do not use any library\n- Never store passwords in plain text\nIt must be fast. No external CDN please.'),
+    ['Do not use any library', 'Never store passwords in plain text', 'No external CDN please.']);
+  for (const limit of ['kono library use korba na.', 'login lagbe na', 'design ta bodlaba na', 'React chhara banao', 'লগইন লাগবে না', 'কোনো লাইব্রেরি ব্যবহার করবে না']) assert.equal(requestLimits(limit).length, 1, limit);
+  for (const none of ['Add a login page.', 'login ta kaj kore, thik ache', 'Why does it not work?', 'Show the number of notes']) assert.deepEqual(requestLimits(none), [], none);
+});
+
+test('what was ruled out far down in a long request stays in sight, and a packed long request says what is left out', () => {
+  const { executionLedgerSections } = require('../src/main/agent-evidence'), { pinRequest } = require('../src/main/user-goal');
+  const goal = (text) => executionLedgerSections({ lastUserGoal: { text: text.slice(0, 500), limits: ['Do not use any library'] } });
+  assert.match(goal('x'.repeat(600))['limits of the user'], /- Do not use any library/);
+  assert.equal(goal('Make a page. Do not use any library')['limits of the user'], undefined, 'it is in the goal line already');
+  const filler = 'Some words about the background.\n'.repeat(300);
+  const long = `Build a shop.\n${filler}- pay by card\nNever store the card number.\n${filler}\n- LAST: send a receipt`;
+  const kept = pinRequest(long);
+  assert.ok(kept.length <= 8300 && kept.startsWith('Build a shop.') && kept.endsWith('- LAST: send a receipt'));
+  for (const part of ['- pay by card', '- Never store the card number.']) assert.ok(kept.includes(part), part);
+  assert.match(kept, /\d+ characters of this long request are left out here/);
+  assert.equal(pinRequest('short'), 'short');
+});
+
+const exists = (file, text) => `node -e "process.exit(require('fs').readFileSync('${file}','utf8').includes('${text}')?0:1)"`;
+const planned = (messages) => /# Planned Task: (\w+)/.exec(textOf(messages.slice(-1)))?.[1];
+
+test('a later step that breaks an earlier one: the earlier step is opened again, repaired, and only then the plan is done', async () => {
+  const plan = { goal: 'Two parts', files: ['a.txt', 'b.txt'], verification: OK, steps: [
+    { id: 'one', content: 'Write one', dependsOn: [], files: ['a.txt'], acceptance: exists('a.txt', 'good') },
+    { id: 'two', content: 'Write two', dependsOn: ['one'], files: ['b.txt'], acceptance: exists('b.txt', 'good') }] };
+  const worked = []; let ref;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', plan) : say('Finished.')), worker: (messages) => {
+    const id = planned(messages), dir = ref.projectDir;
+    worked.push(id);
+    fs.writeFileSync(path.join(dir, id === 'one' ? 'a.txt' : 'b.txt'), 'good');
+    if (id === 'two') fs.writeFileSync(path.join(dir, 'a.txt'), 'broken'); // the side effect nobody mentions
+    return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data;
+    await ask('Build two parts');
+    assert.deepEqual(worked, ['one', 'two', 'one']);
+    assert.equal(fs.readFileSync(path.join(data.projectDir, 'a.txt'), 'utf8'), 'good');
+    assert.ok(data.plan.tasks.every((task) => task.status === 'completed' && !task.recheck && !task.unchecked));
+  });
+});
+
+test('steps that keep breaking each other end as not checked, not as an endless loop', async () => {
+  const plan = { goal: 'Two parts', files: ['a.txt'], verification: OK, steps: [
+    { id: 'one', content: 'Write one', dependsOn: [], files: ['a.txt'], acceptance: exists('a.txt', 'one') },
+    { id: 'two', content: 'Write two', dependsOn: ['one'], files: ['a.txt'], acceptance: exists('a.txt', 'two') }] };
+  let ref, workers = 0;
+  await session({ lead: (turn) => (turn === 1 ? save('p1', plan) : say('Finished.')), worker: (messages) => {
+    workers++; fs.writeFileSync(path.join(ref.projectDir, 'a.txt'), planned(messages)); return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data;
+    await ask('Build two parts');
+    assert.ok(workers <= 8, `${workers} workers`);
+    assert.ok(data.plan.tasks.some((task) => task.unchecked), 'one of them is not proved');
+    assert.doesNotMatch(textOf(data.messages), /All planned tasks completed and passed/);
+  });
+});
+
+test('a new plan with another check for a finished step: the check runs, the work is not done twice', async () => {
+  const before = halfDone('Build the whole chess game');
+  Object.assign(before.plan.tasks[0], { acceptance: 'node --version', evidence: 'old proof' });
+  for (const [check, expected] of [[OK, []], [exists('made.txt', 'x'), ['setup']]]) {
+    const next = { goal: 'Chess', files: ['b.js'], verification: OK, steps: [{ id: 'setup', content: 'Set up project', dependsOn: [], files: ['made.txt'], acceptance: check }] };
+    const worked = []; let ref;
+    await session({ data: structuredClone(before), lead: (turn) => (turn === 1 ? save('p1', next) : say('Saved.')), worker: (messages) => {
+      worked.push(planned(messages)); fs.writeFileSync(path.join(ref.projectDir, 'made.txt'), 'x'); return say('Done.');
+    } }, async ({ data, ask }) => {
+      ref = data;
+      await ask('continue');
+      const setup = data.plan.tasks.find((task) => task.id === 'setup');
+      assert.deepEqual([worked, setup.status], [expected, 'completed']);
+      assert.notEqual(setup.evidence, 'old proof');
+    });
+  }
+});
+
+test('a plan of eight steps in a row is carried out as written', async () => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, content: `Write part ${i}`, dependsOn: i ? [`s${i - 1}`] : [], files: [`${i}.js`], acceptance: OK }));
+  const worked = [];
+  await session({ lead: (turn) => (turn <= 3 ? save(`p${turn}`, { goal: 'Parts', files: ['0.js'], verification: OK, steps, rationale: `try ${turn}` }) : say('Finished.')),
+    worker: (messages) => { worked.push(planned(messages)); return say('Done.'); } }, async ({ data, ask }) => {
+    await ask('Write eight parts');
+    assert.deepEqual(worked, steps.map((step) => step.id));
+    assert.deepEqual(data.plan.tasks.slice(0, 8).map((task) => [task.id, task.files[0], task.acceptance, task.status]), steps.map((step) => [step.id, step.files[0], OK, 'completed']));
+  });
+});
+
+test('an approved plan of plain sentences is carried out by the model itself, however short it is', async () => {
+  const { planHash } = require('../src/main/agent-shared');
+  for (const count of [3, 28]) {
+    let workers = 0, turns = 0;
+    const steps = Array.from({ length: count }, (_, i) => `Review detail ${i + 1}`);
+    await session({ mode: 'yolo', data: { plan: { goal: 'Fixture', steps, structuredDag: false, tasks: steps.map((content, i) => ({ id: `step-${i + 1}`, content, status: 'pending', dependsOn: i ? [`step-${i}`] : [] })) } },
+      lead: () => { turns++; return say('Done.'); }, worker: () => { workers++; return say('Done.'); } }, async ({ data, ask }) => {
+      data.specApproved = true;
+      data.specApprovedHash = planHash(data.plan);
+      await ask('The plan is approved. Implement it now step by step, keep the todo list updated, and verify everything at the end.');
+      assert.equal(workers, 0, `${count} steps`);
+      assert.ok(turns >= 1);
+      assert.ok(data.plan.tasks.every((task) => task.status !== 'blocked'));
+    });
+  }
+});

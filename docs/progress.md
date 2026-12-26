@@ -1,0 +1,58 @@
+# Progress of the brain mission
+
+Read this first in every new session.
+
+## Done
+- Branch `feat/brain-mission` from `1f5dce5`. The baseline runs on a separate frozen copy.
+- The 15 given findings: all proved. 9 more found. See `audit.md`.
+- Fault injection against `1f5dce5`: 58 of 58 handled.
+- Benchmark built and frozen outside the repository. 13 tasks, conditions A (small loop) and B (DROPs at `1f5dce5`), 3 runs each. Every hidden check fails on the untouched project and passes on a reference answer.
+
+- Fixes, group 1, false "verified" (owner said go on 26 December, before the baseline ended):
+  - 2 and 16: only a check that ran and whose result was seen counts.
+  - 4, 17 and 18: open requirements, open plan steps, listed requests without a trace, or a lint alone give no "verified".
+  - 10: claims that everything is done are recognised in English, Banglish and Bangla.
+  - Evidence: `tests/honest-card.test.js` (whole agent, scripted model) fails on `1f5dce5` for 5 of 5 command forms and passes now. Core 993 passed, 0 failed. Faults 58 of 58. Types and lint clean.
+  - Not proved yet: the effect with the real model. That is condition C of the benchmark.
+
+- Fixes, group 2, requests that get lost:
+  - 6: one list decides what "continue" means in English, Banglish and Bangla, for the request and for the plan.
+  - 8: parts named in passing and `a)` lists are kept and checked on the card; prohibitions are kept as limits.
+  - 9: `spec-file.js` reads short tables, lists, SEC, REQ and NFR ids, and plain bullet points.
+  - 21: a long request keeps both ends and its listed points when old messages are packed; a note says what is left out.
+  - Evidence: `plan-quality`, `spec-file` and `honest-card` tests. Core (CI list, 105 files) 985 passed, 0 failed, 4 skipped. The `app` and `desktop` files ran apart. Faults 58 of 58. UI tests not run yet.
+  - Limit: parts named in passing are found from three short ones up. The effect with the real model is not measured.
+
+- Fixes, group 3, the plan:
+  - 1: before the end every finished step whose check has not passed since the last change is checked again; one that broke is repaired, at most twice. A new plan with another check runs that check before trusting old work.
+  - 5: the depth of a plan is judged once, when it is saved. A long chain keeps its steps, files and checks.
+  - 7: `step-proof.js` compares a tick with the commands that ran. A missing or failed check is told to the model and named on the card. A plan step that names files of which none exists is not finished.
+  - Evidence: 5 new whole-agent tests fail on `1f5dce5` and pass now. Core (all 108 files) 1004 passed, 0 failed, 5 skipped. Faults 58 of 58. UI tests not run yet.
+  - Limit: a step whose check is only a sentence is still shown as "not checked" at best.
+
+- Fixes, group 4, memory (3, 19, 20, 22), and 11, 12, 13, 14, 15, 23, 24, 26:
+  - 3: the history of a model follows the result card. Work without a proof either way is not counted.
+  - 19 and 20: what DROPs noticed never switches off a rule of the user. Rules of two projects leave each other alone.
+  - 22 and 26: decisions about the request come first, the rest is counted and named. Small models get rules and decisions too, except with a window of 8k.
+  - 11: `model-size.js` takes the size from the server, the name, or what a plain name stands for. A 2-bit 27B model is not called small: nothing measured says it does better with the short tool list.
+  - 12: sections are cut by importance and a line names what was cut.
+  - 13 and 15: every attempt counts, compared with the last run of the same model. Results are not overwritten.
+  - 14: switched on by the user, the second check runs for every change.
+  - 23 and 24: `git stash drop`, `git checkout .` and `git restore .` are known; a password in a sentence or in code is hidden.
+  - 25: what a cut answer had written, or thought, goes into the next request, whatever the provider. A model that repeats one thought is stopped and told to decide.
+  - Evidence: `tests/what-is-remembered.test.js`, `tests/reports.test.js`, `tests/honest-card.test.js`, `tests/partial-answer.test.js`. Core before 25: 1013 passed, 0 failed, 5 skipped. Faults 58 of 58.
+
+- Finding 27, found by a UI test: an approved plan without checks is carried out by the model itself.
+- Last full run on `dddbb42`: core 1017 passed, 0 failed, 5 skipped (111 files). UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
+- Finding 28, found by the benchmark: the speed of a server that writes silently was measured wrongly, so it was cut off after two minutes. Core after it (`3f45461`): 1018 passed, 0 failed, 5 skipped.
+- Finding 29, found by the benchmark: after a cut that followed a long silence the model is asked for short tool calls; a busy server is no longer called offline. Not part of the version in the benchmark. Core after it: 1020 passed, 0 failed, 5 skipped.
+- Final assessment: `docs/assessment.md`.
+
+- Benchmark done, 35 of 36 runs, on `b28eaef`: simple loop 6 of 11, before 10 of 12, after 10 of 12. No gain shown. The table, the fault found in the checker and the limits are in `docs/assessment.md`. Command: `node harness/bench.js queue-small.json 1`, then `node harness/regrade.js` (outside the repository).
+- Findings 30 and 31, found by the benchmark: a file shown whole in the prompt counts as read; a call without its import is named after the edit (`missing-import.js`, 0 false alarms in 363 files). Tests in `tests/seen-and-imported.test.js`; three of four fail without the fixes. Full run with them: core 1024 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. In the full run before, two tests failed once each (copy an answer, picture of the window); both passed alone and in two later runs, so they are unsteady under load.
+
+## In progress
+- Nothing.
+
+## Next
+- The owner decides about a pull request. Hard tasks need a faster server.

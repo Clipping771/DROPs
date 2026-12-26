@@ -45,12 +45,12 @@ const weakToolsNotes = (projectName, hasBrowser) => `# Tools notes${hasBrowser ?
 const isCompactOrWeakModel = (model, ctxWin = 200_000) => {
   if (!model) return false;
   if (ctxWin <= 32_768) return true;
-  const size = String(model).match(/(?:^|[^a-z0-9.])e?(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
-  return Boolean(size) && Number(size[1]) <= 8;
+  const size = require('./model-size').sizeOf(model);
+  return size !== null && size <= 8;
 };
 
-/** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. */
-function prefetchMentionedFiles(root, query) {
+/** Prefetch up to 2 explicitly mentioned project files so weak/compact models see real code on turn 1. `whole` gets every file that is shown completely. */
+function prefetchMentionedFiles(root, query, whole = undefined) {
   if (!root || !query) return '';
   const matches = [...new Set(String(query).match(/(?:^|[\s`"'(])([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,8})(?=$|[\s`"'),.:;!?])/g) || [])]
     .map((m) => m.replace(/^[\s`"'(]+/, ''))
@@ -63,9 +63,11 @@ function prefetchMentionedFiles(root, query) {
       if (tools.isCredentialFile(abs) || tools.isCredentialFile(real)) continue;
       const st = fs.statSync(abs);
       if (!st.isFile() || st.size === 0 || st.size > 32768) continue;
-      const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/).slice(0, 50);
-      const body = lines.map((l, idx) => `${idx + 1}\t${l}`).join('\n').slice(0, 1200);
-      blocks.push(`### ${rel}\n\`\`\`\n${body}\n\`\`\``);
+      const all = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+      const full = all.map((l, idx) => `${idx + 1}\t${l}`).join('\n');
+      const body = all.length > 50 || full.length > 1200 ? full.split('\n').slice(0, 50).join('\n').slice(0, 1200) : full;
+      blocks.push(`### ${rel}${body === full ? '' : ` (shown in part: ${all.length} lines, read the rest with read_file)`}\n\`\`\`\n${body}\n\`\`\``);
+      if (body === full) whole?.(abs, st.mtimeMs);
     } catch { /* ignore non-existent or out-of-root paths */ }
   }
   return blocks.length ? `# Prefetched Context (mentioned files)\n${blocks.join('\n\n')}` : '';
@@ -182,7 +184,9 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     activeStep = activeTodo ? `Current Focus Step: ${activeTodo.content}` : '';
     plan = [planHeader, activeStep].filter(Boolean).join('\n');
   }
-  let mentioned = !planContext ? (prefetchMentionedFiles(root, query) || '') : '';
+  const shownWhole = [];
+  let mentioned = !planContext ? (prefetchMentionedFiles(root, query, (abs, at) => shownWhole.push([abs, at])) || '') : '';
+  const mentionedWhole = mentioned;
   const greetingOnly = isPureGreeting(query);
   let map = greetingOnly ? '' : cachedRepoMap;
   if (map === undefined) {
@@ -196,8 +200,11 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
     session._injectedLessonTexts = lessons.selectForPrompt(ctx).map((l) => l.text);
     return lessons.promptSection(ctx) || '';
   })() : '';
-  const contractText = (!greetingOnly && !isWeak) ? (contracts.promptSection(root) || '') : '';
-  const ledgerText = (!greetingOnly && !isWeak) ? (decisionLedger.promptSection(root) || '') : '';
+  // A small model needs the rules of the project as much as a large one; only the room for old decisions is smaller.
+  // A window of 8k has no room for either.
+  const roomy = !greetingOnly && ctxWin > 8192;
+  const contractText = roomy ? (contracts.promptSection(root) || '') : '';
+  let ledgerText = roomy ? (decisionLedger.promptSection(root, isWeak ? 1000 : 2000, query) || '') : '';
   let repoMapSection = map ? `# Repository map\n${map}` : '';
 
   // Small-model budget: at most 25% of context window in tokens (including handoff + mentioned files).
@@ -213,6 +220,7 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
       if (over1 > 0 && repoMapSection.length > minRepo) {
         repoMapSection = trimToChars(repoMapSection, Math.max(minRepo, repoMapSection.length - over1));
       }
+      if (totalLen() > maxChars && ledgerText.length > 500) ledgerText = decisionLedger.promptSection(root, 500, query);
       const over2 = totalLen() - maxChars;
       if (over2 > 0 && lessonText) {
         lessonText = trimToChars(lessonText, Math.max(0, lessonText.length - over2));
@@ -227,6 +235,9 @@ function dynamicPromptSections(session, model, query = '', planContext = undefin
       }
     }
   }
+
+  // What stands completely in the prompt has been read: the model may write the file without asking for it again.
+  if (mentioned === mentionedWhole) for (const [abs, at] of shownWhole) if (!session.readFiles?.has(abs)) session.readFiles?.set(abs, at);
 
   const staticParts = [changeVerification, progress, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags);
   const fullText = [changeVerification, progress, plan, mentioned, lessonText, contractText, ledgerText, repoMapSection].filter(Boolean).map(escapeContextTags).join('\n\n');

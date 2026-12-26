@@ -33,7 +33,7 @@ function planHash(plan, includeRuntime = false) {
     files: Array.isArray(plan.files) ? plan.files : [],
     steps: Array.isArray(plan.steps) ? plan.steps : [],
     verification: plan.verification || '',
-    ...(tasks.length ? { tasks: includeRuntime ? tasks : tasks.map(({ status, evidence, blocker, unchecked, ...definition }) => definition) } : {}),
+    ...(tasks.length ? { tasks: includeRuntime ? tasks : tasks.map(({ status, evidence, blocker, unchecked, recheck, ...definition }) => definition) } : {}),
   });
   return require('crypto').createHash('sha256').update(payload).digest('hex');
 }

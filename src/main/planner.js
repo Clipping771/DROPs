@@ -6,6 +6,8 @@
 const path = require('node:path');
 const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
 const { redact } = require('./shell');
+const { isRequirementId } = require('./spec-file');
+const { continuationKind } = require('./turn-guards');
 const providers = require('./providers');
 
 const MAX_PARALLEL_TASKS = 3;
@@ -13,8 +15,9 @@ const MAX_REPLANS = 2;
 
 function isPlanContinuation(text, approvedPlan = false) {
   const request = String(text || '').trim().replace(/[.!।]+$/, '').replace(/\s+/g, ' ');
-  if (approvedPlan && /^(?:go ahead|do it|start|yes|শুরু করো|করে দাও)$/i.test(request)) return true;
-  return /^(?:(?:please )?(?:continue|resume|proceed)(?: with (?:the |this )?(?:approved plan|current plan|plan|next step))?|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end|(?:plan ta )?(?:continue|resume) koro|(?:প্ল্যানটা |পরিকল্পনাটা )?(?:চালিয়ে যাও|চালিয়ে যাও|চালু রাখো))$/i.test(request);
+  const kind = continuationKind(text);
+  if (kind === 'go-on' || (approvedPlan && kind)) return true;
+  return /^(?:(?:please )?(?:continue|resume|proceed) with (?:the |this )?(?:approved plan|current plan|plan|next step)|(?:please )?implement (?:this|the|the approved) plan|continue and finish the remaining tasks in the execution plan|the plan is approved\. implement it now step by step, keep the todo list updated, and verify everything at the end)$/i.test(request);
 }
 
 function blockedPlanOutcome(tasks, blockedTask) {
@@ -80,7 +83,7 @@ function targetFilesOf(task) {
  */
 function touchesSharedShellState(task) {
   if (!task) return true;
-  if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return true;
+  if (task.id === 'verify-plan' || isRequirementId(task.id)) return true;
   const text = `${task.acceptance || ''}\n${task.content || ''}`;
   return /\b(npm\s+(?:install|ci|test|run\b)|npx\b|pnpm\b|yarn\b|pip\s+install|pytest\b|go\s+test\b|cargo\s+(?:test|build|check)\b|vitest\b|jest\b|mocha\b|git\s+|prisma\b|migrate\b|docker\b|start_process|node\s+(?:--test\b|[^\s-][^\s]*\.[cm]?js\b))/i.test(text);
 }
@@ -161,9 +164,11 @@ function acceptedPlanHistory(task, accepted) {
   });
 }
 
-async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError }) {
+async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError, proof }) {
   ctx.signal?.throwIfAborted();
-  if (task.id === 'verify-plan' || /^FR-\d+$/i.test(task.id || '')) return null;
+  if (task.id === 'verify-plan' || isRequirementId(task.id)) return null;
+  if (task.recheck && attempt === 0) return null; // finished before: its check comes first
+  proof.edits++;
   const workerCall = {
     id: `plan-${task.id}-${attempt}-${Date.now()}`,
     name: 'task',
@@ -182,16 +187,16 @@ async function implementPlanTask(session, task, { ctx, opts, run, planContext, a
   return workerRes?.is_error ? String(workerRes.content || 'Worker failed') : null;
 }
 
-async function executeBatch(session, batch, { ctx, opts, run, planContext, accepted }) {
+async function executeBatch(session, batch, { ctx, opts, run, planContext, accepted, proof }) {
   const results = new Map();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const pending = batch.filter((task) => !results.get(task)?.passed);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const pending = batch.filter((task) => !results.get(task)?.passed && attempt < (task.recheck ? 3 : 2));
     if (!pending.length) break;
     const settled = await Promise.allSettled(pending.map(async (task) => {
       const allowedFiles = batch.length > 1 ? [...targetFilesOf(task)] : null;
       const taskContext = { ...planContext, history: acceptedPlanHistory(task, accepted) };
       const lastError = results.get(task)?.error || '';
-      const error = await implementPlanTask(session, task, { ctx, opts, run, planContext: taskContext, allowedFiles, attempt, lastError });
+      const error = await implementPlanTask(session, task, { ctx, opts, run, planContext: taskContext, allowedFiles, attempt, lastError, proof });
       return { task, error };
     }));
     // Acceptance commands can inspect the combined workspace and may share
@@ -204,12 +209,39 @@ async function executeBatch(session, batch, { ctx, opts, run, planContext, accep
       const { task, error } = result.value;
       ctx.signal?.throwIfAborted();
       const check = error ? { passed: false, output: error } : await session.runTaskAcceptance(task, ctx, run, opts);
+      if (check.passed && !task.unchecked) proof.passedAt.set(checkOf(task), proof.edits);
       results.set(task, check.passed
         ? { passed: true, evidence: check.output || task.evidence || 'Passed' }
         : { passed: false, error: check.output || 'Acceptance check failed' });
     }
   }
   return results;
+}
+
+const checkOf = (task) => (task.id === 'verify-plan' || isRequirementId(task.id) ? null : acceptanceCommand(task.acceptance));
+const MAX_RECHECKS = 2;
+
+/**
+ * Later steps can break an earlier one. Before the end, every finished step whose check has not passed since the last
+ * change is opened again, once per command: the check runs first, and only a step that fails is worked on.
+ * @returns {boolean} whether a step was opened
+ */
+function reopenStale(tasks, proof) {
+  if (!proof.edits) return false;
+  const covered = new Set();
+  let opened = false;
+  for (const task of tasks) {
+    const check = task.status === 'completed' ? checkOf(task) : null;
+    if (!check || covered.has(check) || proof.passedAt.get(check) === proof.edits) continue;
+    covered.add(check);
+    const times = proof.rechecks.get(check) || 0;
+    if (times >= MAX_RECHECKS) { task.unchecked = true; task.evidence = 'Its check passed, but the project changed afterwards.'; continue; }
+    proof.rechecks.set(check, times + 1);
+    task.status = 'pending';
+    task.recheck = true;
+    opened = true;
+  }
+  return opened;
 }
 
 /**
@@ -225,12 +257,15 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
   if (!Array.isArray(tasks) || !tasks.length) return { status: 'completed' };
   const planContext = { goal: session.data.plan.goal || '', repoMaps: new Map() };
   const accepted = new Set();
+  const proof = { edits: 0, passedAt: new Map(), rechecks: new Map() };
 
   while (!ctx.signal?.aborted) {
     if (session.steerQueue?.length) return { status: 'steered' };
     let readyIds;
     try {
-      readyIds = plannedTodos(tasks);
+      readyIds = plannedTodos(tasks, { allowDeepLinear: true }); // the depth was judged when the plan was saved
+      const onlyChecksLeft = tasks.every((task) => task.status === 'completed' || task.id === 'verify-plan' || isRequirementId(task.id));
+      if (onlyChecksLeft && reopenStale(tasks, proof)) readyIds = plannedTodos(tasks, { allowDeepLinear: true });
     } catch (e) {
       return { status: 'replan', message: `[DROPs planner] Plan graph error: ${e.message}` };
     }
@@ -248,7 +283,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
 
     let outcomes;
     try {
-      outcomes = await executeBatch(session, batch, { ctx, opts, run, planContext, accepted });
+      outcomes = await executeBatch(session, batch, { ctx, opts, run, planContext, accepted, proof });
     } catch (error) {
       for (const task of batch) task.status = 'pending';
       syncPlanTasks(session, tasks);
@@ -262,6 +297,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
         task.status = 'completed';
         accepted.add(task);
         task.blocker = undefined;
+        delete task.recheck;
         if (result.evidence) task.evidence = result.evidence;
       } else {
         task.status = 'blocked';

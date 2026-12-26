@@ -242,4 +242,14 @@ function transportFailureCode(error) {
   return '';
 }
 
-module.exports = { timeoutPolicy, isRemote, isOwnServer, sdkTransport, transportFailureCode, validateTimeoutOverrides, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS };
+/**
+ * Tokens a second of one answer. A server that sends a tool call only when it is complete shows its first sign at the
+ * very end: then the whole wait was writing, and the time after the first sign says nothing.
+ */
+function writingSpeed({ ttftMs = 0, generationMs = 0 }, tokens) {
+  if (!(tokens > 0)) return undefined;
+  if (tokens >= 10 && generationMs < 1000 && ttftMs > generationMs * 5) return tokens * 1000 / (ttftMs + generationMs);
+  return generationMs >= 100 ? tokens * 1000 / generationMs : undefined;
+}
+
+module.exports = { timeoutPolicy, writingSpeed, isRemote, isOwnServer, sdkTransport, transportFailureCode, validateTimeoutOverrides, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS };

@@ -41,6 +41,34 @@ function carryProjection(state) {
   return { kept, keptWorkspace: state.workspaceAnchor?.raw || state.keptWorkspace || '' };
 }
 
+// What the next step cannot do without, most important first. Everything else follows in its own order.
+const FIRST = ['active step', 'latest user goal', 'unresolved issues', 'limits of the user', 'unverified requirements', 'task plan'];
+
+/**
+ * The sections that fit. When they do not all fit, the important ones get their room first, none of them takes more
+ * than its share, and a line says what was cut.
+ */
+function fitSections(sections, maxChars) {
+  const all = Object.entries(sections).filter(([, text]) => text).map(([name, text]) => /** @type {[string, string]} */ ([name, String(text)]));
+  if (all.reduce((n, [, text]) => n + text.length + 2, 0) <= maxChars) return new Map(all);
+  const rank = (name) => { const i = FIRST.indexOf(name); return i < 0 ? FIRST.length : i; };
+  const order = [...all].sort((a, b) => rank(a[0]) - rank(b[0]));
+  const noteRoom = Math.min(160, Math.floor(maxChars * 0.25)), kept = new Map(), cut = [];
+  let room = maxChars - noteRoom;
+  for (const [name, text] of order) {
+    const share = rank(name) < FIRST.length ? Math.max(120, Math.floor(maxChars * 0.35)) : room;
+    const space = Math.min(room, share);
+    if (text.length <= space) { kept.set(name, text); room -= text.length + 2; continue; }
+    cut.push(name);
+    if (space < 60) continue;
+    kept.set(name, `${text.slice(0, space - 2)}…`);
+    room -= space + 1;
+  }
+  const out = new Map(all.filter(([name]) => kept.has(name)).map(([name]) => [name, kept.get(name)]));
+  if (cut.length) out.set('cut for space', `Shortened or left out for lack of room: ${cut.join(', ')}.`.slice(0, noteRoom));
+  return out;
+}
+
 // Keep the checkpoint and subsequent section updates on the same historic user
 // messages so prompt-caching providers can reuse those bytes across requests.
 function projectExecutionLedger(messages, sections, state, options = {}) {
@@ -72,15 +100,7 @@ function projectExecutionLedger(messages, sections, state, options = {}) {
     state.workspaceAnchor = null;
   }
 
-  const current = new Map();
-  let remaining = Number(options.maxChars) > 0 ? Number(options.maxChars) : 8000;
-  for (const [name, text] of Object.entries(sections)) {
-    if (!text) continue;
-    if (remaining <= 0) break;
-    const value = String(text).slice(0, remaining);
-    current.set(name, value);
-    remaining -= value.length + 2;
-  }
+  const current = fitSections(sections, Number(options.maxChars) > 0 ? Number(options.maxChars) : 8000);
   const existing = state.entries || new Map();
   const previous = state.sections || new Map();
   let updates = [...current].filter(([name, value]) => previous.get(name) !== value);
@@ -210,4 +230,4 @@ function excerptOlderLogs(messages) {
   return { messages: savedChars ? projected : messages, savedChars };
 }
 
-module.exports = { carryProjection, escapeContextTags, withLiveContext, projectExecutionLedger, compactRepeatedReads, excerptOlderLogs };
+module.exports = { fitSections, carryProjection, escapeContextTags, withLiveContext, projectExecutionLedger, compactRepeatedReads, excerptOlderLogs };

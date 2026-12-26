@@ -75,3 +75,17 @@ test('text is short and redacted, and test counts come from real runner output',
   assert.equal(passedTests('  5 passing (20ms)'), 5);
   assert.equal(passedTests('built in 2s'), 0);
 });
+
+test('work that this turn planned, was asked for or never ran is not called verified', () => {
+  const steps = (status) => run({ plan: { steps: new Map([['a', { content: 'Write the export', status }]]) } });
+  const open = turnResult({ turn, run: steps('in_progress'), checks: [pass] });
+  assert.deepEqual([open.state, open.open], ['untested', ['plan step still open: Write the export']]);
+  assert.equal(state({ checks: [pass], run: steps('completed') }), 'verified');
+  const three = [1, 2, 3].map((id) => ({ id: `FR-${id}`, text: `r${id}`, status: 'unverified' }));
+  const spec = turnResult({ turn, run: run({ specAsked: true }), checks: [pass], requirements: three });
+  assert.deepEqual([spec.state, spec.requirements.verified, spec.requirements.total], ['untested', 0, 3]);
+  assert.equal(state({ checks: [pass], requirements: three }), 'verified', 'a small change later on is not held to the whole old list');
+  assert.equal(state({ checks: [pass], run: run({ unseenAsks: ['export to PDF'] }) }), 'untested');
+  assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }] }), 'untested', 'a clean lint is no proof of behaviour');
+  assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }, pass] }), 'verified');
+});

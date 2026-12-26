@@ -28,15 +28,29 @@ const norm = (s) => s.toLowerCase().replace(/\\/g, '/').replace(/\s+/g, ' ').tri
 
 const SYNTAX_ONLY_RE = /^(?:node\s+(?:--check|-c)\b|python3?\s+-m\s+py_compile\b)\s+[^&|;]+$/i;
 
+// Commands that print, search, list or commit: `echo "npm test"` names a check and runs none.
+const TALKS_ONLY = /^(?:echo|printf|write-(?:host|output)|findstr|e?grep|rg|select-string|sls|cat|type|get-(?:content|childitem|command)|ls|dir|head|tail|where(?:-object)?|which|test-path|gh|git(?!\s+bisect\s+run\b))(?:\.exe)?(?=\s|$)/i;
+// Asked for its help, version or list of tests, a runner runs none of them.
+const INFO_FLAG = /\s--(?:help|version|listtests|list-tests|collect-only)(?=\s|$)/i;
+
+/** The command without the parts that only talk; unchanged when there are none. A pipeline is looked at piece by piece. */
+function withoutTalk(cmd) {
+  const parts = require('./check-verdict').commandParts(cmd).flatMap((p) => p.text.match(/(?:"[^"]*"|'[^']*'|[^|"']|["'])+/g) || []).map((p) => p.trim());
+  const runs = parts.filter((p) => !TALKS_ONLY.test(p) || /\$\(/.test(p) || /\(/.test(p.replace(/"[^"]*"|'[^']*'/g, '')));
+  return runs.length === parts.length ? String(cmd) : runs.join(' ; ');
+}
+
 function isVerificationCommand(cmd, verifyList = [], editedFiles = []) {
   if (!cmd) return false;
+  if (verifyList.some((v) => norm(v) && norm(cmd).startsWith(norm(v)) && !INFO_FLAG.test(cmd))) return true;
+  cmd = withoutTalk(cmd);
   let c = norm(cmd);
-  if (verifyList.some((v) => c.includes(norm(v)))) return true;
+  if (!INFO_FLAG.test(c) && verifyList.some((v) => c.includes(norm(v)))) return true;
   // Syntax checks say nothing about behaviour, also when several are chained. `node --check index.html` fails for
   // every HTML file, and counted as a failed test.
   if (/\s(?:--check|-c|py_compile)\s/.test(c)) c = c.split(/\s*(?:&&|\|\||;|\n)\s*/).filter((part) => !SYNTAX_ONLY_RE.test(part)).join(' ; ');
   if (!c) return false;
-  if (VERIFY_RE.test(c)) return true;
+  if (VERIFY_RE.test(INFO_FLAG.test(c) ? c.split(/\s*(?:&&|\|\||;)\s*/).filter((part) => !INFO_FLAG.test(part)).join(' ; ') : c)) return true;
   // Running a file that was just edited (node app.js, python script.py, ./tool.ps1 …)
   return editedFiles.some((f) => {
     const n = norm(f);

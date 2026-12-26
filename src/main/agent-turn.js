@@ -27,13 +27,15 @@ const agentQa = require('./agent-qa');
 const { inlineConversationContext } = require('./chat-response');
 const { instructionTrustState } = require('./agent-instructions');
 const { drivePlanExecution, isPlanContinuation } = require('./planner');
-const { isContinuationPrompt, isUserBugReport } = require('./turn-guards');
+const { isContinuationPrompt, continuationKind, isUserBugReport } = require('./turn-guards');
 const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
 const { noteLater, goalText, fullRequest } = require('./user-goal');
 const longWork = require('./long-work');
+const { readSpec } = require('./spec-file');
+const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
 
 const CONTINUE = 'continue';
@@ -54,10 +56,15 @@ function noteUserRequest(session, t) {
   session.data.title = resolveSessionTitle(session.data, text);
   const continuation = isContinuationPrompt(text);
   const userBugReport = isUserBugReport(text);
-  if (!continuation && String(text || '').trim().length > 4) {
+  // "Thik ache" or "yes please" answers a question: it is no request of its own.
+  if (!continuation && !continuationKind(text) && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
-    const asks = require('./plan-quality').requestAsks(text);
-    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}) };
+    const { requestAsks, requestLimits, inlineParts } = require('./plan-quality');
+    // A document of plain bullet points is a list like one in the message itself.
+    const points = session.data.projectDir ? readSpec(session.data.projectDir, text)?.points || [] : [];
+    const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
+    session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}) };
   }
   if (userBugReport && Array.isArray(session.data.unresolvedIssues) && session.data.unresolvedIssues.length) {
     session.data.unresolvedIssues = [];
@@ -117,9 +124,11 @@ async function buildUserBlocks(session, t, images) {
   const planNote = s.specPlan === false ? null : specPlanNote(session.data.projectDir, text);
   if (planNote) userBlocks.push({ type: 'text', text: planNote });
   t.qaSpec = '';
+  t.specAsked = false;
   if (s.evidenceCheck !== false && !s.hostedReview) {
     const reqs = specRequirements(session.data.projectDir, text);
     if (reqs.length) {
+      t.specAsked = true; // the card of this turn answers for every one of them
       session.data.qaSpecFile = /** @type {any} */ (reqs).docName;
       session.data.requirements = mergeRequirements(session.data.requirements, reqs);
       if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa)) {
@@ -278,6 +287,7 @@ function createRunState(session, t) {
     ? lastAssistantMsg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
     : '';
   const run = {
+    specAsked: !!t.specAsked,
     model: t.opts.model, fingerprint: t.fingerprint, verificationFingerprint: null,
     userReportedBug: t.userBugReport, prevAssistantReply,
     edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
@@ -391,6 +401,9 @@ function stopWithError(session, t, runError, shown = runError) {
   return BREAK;
 }
 
+/** Steps in plain words without a single check: the model carries them out itself, a planner could only call each one failed. */
+const isOutline = (plan) => !(plan?.tasks || []).some((task) => task.acceptance && task.id !== 'verify-plan');
+
 /** Start of every step: plan continuation, step and budget limits, compaction, steering. */
 async function stepPreamble(session, t) {
   const { run, text } = t;
@@ -399,7 +412,7 @@ async function stepPreamble(session, t) {
   const approvedPlan = run.steps === 1 && session.data.specApproved && session.data.specApprovedHash
     && session.data.specApprovedHash === planHash(session.data.plan);
   if (run.steps === 1 && isPlanContinuation(text, approvedPlan) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
-    && (session.data.plan?.structuredDag || approvedPlan) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
+    && (session.data.plan?.structuredDag || (approvedPlan && !isOutline(session.data.plan))) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
     await drivePlan(session, t);
   }
   // The loop guard refuses a repeated failing call, and each refusal already escalates the model. When the agent
@@ -552,13 +565,27 @@ async function retryTransientServerCutoff(session, t, err) {
   if (!isTransient) return false;
   run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
   if (run.serverCutoffRetries > 3) return false;
-  session.emit('notice', { transient: true, message: `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…` });
+  session.emit('notice', { transient: true, message: err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
+    : err?.partialText?.trim() || err?.partialThinking?.trim() ? `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…`
+      : `Model server cut off (${run.serverCutoffRetries}/3); asking again…` });
+  const msgs = session.data.messages;
+  if (run.thoughtsNote) { // only the newest thoughts are worth their room
+    for (const m of msgs) if (Array.isArray(m.content) && m.content.includes(run.thoughtsNote)) m.content = m.content.filter((b) => b !== run.thoughtsNote);
+    run.thoughtsNote = null;
+  }
   if (typeof err?.partialText === 'string' && err.partialText.trim()) {
-    const msgs = session.data.messages;
     if (msgs[msgs.length - 1]?.role === 'user') {
       msgs.push({ role: 'assistant', content: [{ type: 'text', text: err.partialText }] });
     }
     msgs.push({ role: 'user', content: [{ type: 'text', text: '[DROPs resume] The model server cut off mid-response. Continue from where you stopped without repeating completed work.' }] });
+  } else if (err?.partialThinking?.trim() && msgs.at(-1)?.role === 'user' && Array.isArray(msgs.at(-1).content)) {
+    run.thoughtsNote = { type: 'text', text: thoughtsNote(err) };
+    msgs.at(-1).content.push(run.thoughtsNote);
+  }
+  const last = msgs.at(-1);
+  if (err?.silentMs >= LONG_SILENCE_MS && !run.smallParts && last?.role === 'user' && Array.isArray(last.content)) {
+    run.smallParts = true;
+    last.content.push({ type: 'text', text: SMALL_PARTS });
   }
   const waitMs = Math.min(1500, 250 * (2 ** (run.serverCutoffRetries - 1)));
   await new Promise((resolve) => {
@@ -571,6 +598,7 @@ async function retryTransientServerCutoff(session, t, err) {
 /** One model request with the system prompt and session-state handoff. Returns the message or CONTINUE. */
 async function requestStep(session, t) {
   const { s, run, signal, text } = t;
+  const answer = followAnswer(signal);
   try {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
@@ -628,7 +656,7 @@ async function requestStep(session, t) {
         maxChars: ledgerBudgetChars,
         smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
       },
-      effort: t.opts.effort, signal, emit: (type, p) => session.emit(type, p), deps: session.deps, state: session.state,
+      effort: t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });
     if (session.steeringInRequest.length && message.content.some((block) =>
@@ -641,8 +669,9 @@ async function requestStep(session, t) {
     run.contextRetries = 0;
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
-  } catch (err) {
-    if (signal.aborted) throw err;
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    const err = answer.explain(cause);
     if (retryMalformedToolCall(session, t, err)) return CONTINUE;
     if (recoverContextOverflow(session, t, err)) return CONTINUE;
     if (providerFallback(session, t, err)) return CONTINUE;
@@ -943,10 +972,15 @@ function recordModelOutcome(session, t) {
     && (runError || (run.edited && run.verifiedAfterEdit && run.lastVerify))
     && t.opts.model === t.startingModel && !(run.triedModels?.size)
     && t.opts.model && t.opts.model !== 'auto' && t.opts.model !== 'fake')) return;
+  const state = t.turn?.result?.state;
+  const failedNow = !!runError || run.lastVerify !== 'pass' || !!run.diagErrors?.size || !!run.uiIssue || ['failed', 'unfinished'].includes(state)
+    || (session.data.requirements || []).some((r) => r.status === 'failed');
+  // Something asked for or planned has no proof either way: that says nothing about the model.
+  if (!failedNow && state === 'untested') return;
   const outcome = {
     model: t.opts.model,
     category: run.category || 'general',
-    passed: !runError && run.lastVerify === 'pass',
+    passed: !failedNow,
     cost: Math.max(0, (session.data.usage.cost || 0) - (t.u0.cost || 0)),
     seconds: Math.round((Date.now() - t.runT0) / 1000),
   };
@@ -961,12 +995,12 @@ async function concludeTurn(session, t) {
       if (!signal.aborted) session.emit('notice', { message: `Requirement verification could not finish: ${shell.redact(String(error.message || error)).text.slice(0, 160)}` });
     });
   }
-  recordModelOutcome(session, t);
   if (!signal.aborted && !t.runError) {
     await require('./page-pictures').showPagePictures(session, t).catch(require('./logger').quiet('agent', 'page pictures'));
   }
   session.turnFailed = !!t.runError;
   session.finish(t.opts);
+  recordModelOutcome(session, t); // judged like the card, so after it
   const finalFingerprint = signal.aborted ? null : t.fingerprint?.();
   const strictMissing = t.strictVerification && (
     !t.verificationBaseline || !finalFingerprint ||
@@ -1008,4 +1042,4 @@ async function runTurn(session, t, text, images, extra) {
   return concludeTurn(session, t);
 }
 
-module.exports = { asksAboutMotion, runTurn, CONTINUE, BREAK };
+module.exports = { recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };

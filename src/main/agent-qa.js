@@ -326,7 +326,7 @@ async function reverifyStale(session, ctx, run) {
 async function checkChangedRequirements(session, ctx, run, turn) {
   const requirements = session.data.requirements || [];
   if (!requirements.length || !run.edited || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || session.isSpecLocked()) return;
-  const explicit = new Set(String(turn.text || '').toUpperCase().match(/\b(?:FR|NFR)-\d+\b/g) || []);
+  const explicit = new Set(String(turn.text || '').toUpperCase().match(/\b(?:FR|NFR|SEC|REQ)-\d+\b/g) || []);
   const edited = new Set([...run.editedFiles].map((file) => file.replace(/\\/g, '/')));
   const affected = requirements.filter((req) => explicit.has(req.id) ||
     req.evidence?.files?.some((file) => edited.has(file.replace(/\\/g, '/'))));

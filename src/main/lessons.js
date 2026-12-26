@@ -154,19 +154,32 @@ function add(text, source = 'agent', context = '', opts = {}) {
       ? opts.expiresAt
       : (source === 'auto' && /is not installed in the/i.test(clean) ? now + TOOL_MISSING_TTL_MS : null);
 
-    // Conflict detection: supersede older opposite-polarity lessons on the same topic
-    for (const existing of lessons) {
-      if (isConflicting(existing.text, clean)) {
-        existing.disabled = true;
-        existing.conflictNote = `Superseded by: ${clean.slice(0, 100)}`;
-      }
-    }
-
+    const home = scope === 'project' ? opts.projectDir || '' : '';
     let hit = lessons.find((l) => (!opts.projectDir || !l.projectDir || l.projectDir === opts.projectDir) && (l.text === clean || similar(keyOf(l.text), key, l.text, clean)));
+    // Opposite rules on one topic: the newer one counts, but only where both apply, only once it is in use itself, and
+    // what DROPs noticed never outranks what the user said or pinned.
+    const fromUser = source === 'user' || opts.pinned || hit?.source === 'user' || hit?.pinned;
+    const inUse = source !== 'auto' || !!hit;
+    let overruled = '';
+    for (const existing of lessons) {
+      if (existing === hit || existing.disabled || !isConflicting(existing.text, clean)) continue;
+      const theirs = existing.scope === 'project' ? existing.projectDir || '' : '';
+      if (home && theirs && home !== theirs) continue;
+      if (!fromUser && (existing.source === 'user' || existing.pinned)) { overruled = existing.text; continue; }
+      if (!inUse) continue;
+      // A rule for one project is an exception to the general rule there, and changes nothing elsewhere.
+      if (home && !theirs) { existing.exceptIn = [...new Set([...(existing.exceptIn || []), home])]; continue; }
+      existing.disabled = true;
+      existing.conflictNote = `Superseded by: ${clean.slice(0, 100)}`;
+    }
+    // Switched off by the user in Settings: noticing the same thing again does not switch it on.
+    const keepOff = hit?.disabled && !hit.conflictNote && source !== 'user';
     if (hit) {
       hit.count = (hit.count || 1) + 1;
       hit.last = now;
-      hit.disabled = false;
+      hit.disabled = !!keepOff || !!overruled;
+      if (overruled) hit.conflictNote = `The user said: ${overruled.slice(0, 100)}`;
+      else if (!keepOff) delete hit.conflictNote;
       if (expiresAt) hit.expiresAt = expiresAt;
       hit.tags = [...new Set([...(Array.isArray(hit.tags) ? hit.tags : []), ...newTags])];
       if ((source === 'agent' || source === 'user') && hit.source === 'auto') { hit.text = clean; hit.source = source; }
@@ -177,7 +190,8 @@ function add(text, source = 'agent', context = '', opts = {}) {
         scope,
         projectDir: opts.projectDir || '',
         pinned: Boolean(opts.pinned),
-        disabled: false,
+        disabled: !!overruled,
+        ...(overruled ? { conflictNote: `The user said: ${overruled.slice(0, 100)}` } : {}),
         expiresAt,
         context: String(context || '').slice(0, 80),
         tags: newTags,
@@ -408,6 +422,7 @@ function selectForPrompt(ctx = {}) {
   const active = storeState.lessons.filter((l) => {
     if (!isActive(l, now)) return false;
     if (l.scope === 'project' && l.projectDir && ctx?.projectDir && l.projectDir !== ctx.projectDir) return false;
+    if (ctx?.projectDir && l.exceptIn?.includes(ctx.projectDir)) return false;
     return true;
   });
   const projectTags = detectProjectTags(ctx?.projectDir);

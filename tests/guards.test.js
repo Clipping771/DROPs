@@ -1395,3 +1395,16 @@ test('loop guard: a check that fails with something new after each fix goes on; 
   for (let i = 0; i < 3; i++) { q.check('shell', cmd); q.record('shell', cmd, false, `value ${i * 13}`); }
   assert.ok(q.exactStopReason());
 });
+
+test('a command that only names a check, or asks a runner for help, is no check', () => {
+  const list = ['npm test'];
+  for (const c of ['echo "npm test"', 'Write-Host "npm run build passed"', 'git commit -m "fix npm test"', 'git add . && git commit -m "npm test is green"', 'grep -r "npm run build" .',
+    'Select-String -Path package.json -Pattern "npm run build|test"', 'cat package.json | grep "npm test"', 'npm test --help', 'npm test -- --help', 'npx jest --listTests', 'pytest --collect-only', 'pytest --version'])
+    assert.equal(isVerificationCommand(c, list, []), false, c);
+  for (const c of ['npm test', 'cd web && npm test', 'echo start; npm test', 'npm test 2>&1 | grep fail', 'npm test | tail -5', 'echo y | npm test', 'cmd /c "npm test"', 'echo "$(npm test)"',
+    'npx jest --version; npx jest', 'if ($true) { npm test }', 'git stash; npm run build', 'npm run test:unit && echo ok', 'git bisect run npm test'])
+    assert.equal(isVerificationCommand(c, list, []), true, c);
+  assert.equal(isVerificationCommand('node app.js --version', [], ['app.js']), true, 'the project\'s own program answers');
+  assert.equal(isVerificationCommand('echo "node app.js"', [], ['app.js']), false);
+  assert.equal(isVerificationCommand('grep -q ready out.txt', ['grep -q ready out.txt']), true, 'the user chose this check');
+});

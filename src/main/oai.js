@@ -74,7 +74,9 @@ async function learnRunningContext(model, settings, getKey, { waitMs = 2000 } = 
     const response = await fetch(`${baseURL.replace(/\/v\d+$/, '')}/api/ps`, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json' }, signal: AbortSignal.timeout(waitMs), redirect: 'error' });
     const list = response.ok ? (await response.json())?.models : null;
     if (!Array.isArray(list)) { noRunningList.set(pid, Date.now()); return false; }
-    const size = statedSize(list.find((m) => [bare(model), `${bare(model)}:latest`].some((id) => m?.name === id || m?.model === id)));
+    const running = list.find((m) => [bare(model), `${bare(model)}:latest`].some((id) => m?.name === id || m?.model === id));
+    require('./model-size').rememberSize(model, running?.details?.parameter_size);
+    const size = statedSize(running);
     if (!size) { // not loaded yet, or the server calls it something else
       const misses = (notListed.get(model) || 0) + 1;
       notListed.set(model, misses % 3);
@@ -376,6 +378,8 @@ async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {
  * which reads like "this model does not exist"; Cloudflare with 521, 523 or 530.
  */
 function tunnelOffline(err) {
+  // 502, 503, 504: the tunnel is there and gave up waiting. The server is busy, not gone.
+  if ([502, 503, 504].includes(err?.status)) return false;
   const code = err?.headers?.get?.('ngrok-error-code') || err?.headers?.['ngrok-error-code'] || '';
   return /^ERR_NGROK_/.test(code) || /\bERR_NGROK_\d+/.test(String(err?.message || '')) || [521, 523, 530].includes(err?.status);
 }
@@ -385,6 +389,9 @@ function friendly(err, model, settings) {
   const label = p?.label || 'Provider';
   const st = err?.status;
   if (tunnelOffline(err)) return { message: `${label}: the server is not reachable right now, its tunnel is offline. Start it again on that computer, then press Retry.` };
+  if ([502, 503, 504].includes(st) && isOwnServer(providerId(model), model, endpoint(providerId(model), settings, () => null).baseURL)) {
+    return { message: `${label}: the server did not answer in time. It is probably still busy with an earlier, long answer. Wait a moment and press Retry, or restart the model server.` };
+  }
   if (st === 401 || st === 403) return { message: `${label} rejected the API key (${st}). Check it in Settings → Providers.`, needsKey: true };
   if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
   if (st === 429 && /daily limit for this model reached/.test(err.message || '')) return { message: err.message };

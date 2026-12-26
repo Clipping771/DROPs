@@ -11,6 +11,7 @@ const shell = require('./shell');
 const decisionLedger = require('./decision-ledger');
 const { sourceFingerprint, recordVerification, decomposePlan, plannedTodos, MAX_PLAN_TASKS } = require('./agent-evidence');
 const { planProblems, carryFinished } = require('./plan-quality');
+const { isRequirementId } = require('./spec-file');
 const { isPlanMode, isReviewMode, requiresSandbox, sandboxCheck } = require('./agent-modes');
 const { runPreparedTool } = require('./agent-tool-exec');
 
@@ -276,7 +277,7 @@ async function lspQuery(session, { u, meta }) {
  * model must never be stuck at planning.
  */
 function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
-  const requirements = (session.data.requirements || []).filter(({ id }) => /^FR-\d+$/.test(id));
+  const requirements = (session.data.requirements || []).filter((r) => isRequirementId(r.id) && !r.soft);
   const hasExplicitDeps = rawSteps.some((st) => st && typeof st === 'object' && Array.isArray(st.dependsOn));
   let tasks = decomposePlan({ steps: rawSteps, requirements, verification: plan.verification });
   // Steps finished under the plan this one replaces stay finished and stay listed.
@@ -306,6 +307,11 @@ function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
     const back = sendBack(`Invalid task plan: ${reason}`, 'invalid plan');
     if (back) return back;
     run.planRepairAttempts = 0;
+    // Too deep is the only fault: the steps can be carried out in order, with their files and checks.
+    try {
+      plannedTodos(tasks, { allowDeepLinear: true });
+      return { tasks };
+    } catch { /* the graph itself is broken */ }
     const verifyReserve = plan.verification ? 1 : 0;
     const linearSteps = plan.steps.slice(0, Math.max(1, 40 - verifyReserve));
     tasks = decomposePlan({
