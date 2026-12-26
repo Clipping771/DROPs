@@ -6,6 +6,36 @@
 
 const plain = (text) => String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
 
+const num = (text, re) => Number(text.match(re)?.[1] || 0);
+/** The summary lines of runners outside the JavaScript world. Each one reads only its own wording. */
+const OTHER_RUNNERS = [
+  (t, add) => { for (const m of t.matchAll(/^test result: \w+\. (\d+) passed; (\d+) failed;/gm)) add(m[1], m[2]); }, // cargo
+  (t, add) => { for (const m of t.matchAll(/^(?:=+ )?((?:\d+ (?:passed|failed|errors?|skipped|warnings?|xfailed|xpassed|deselected)(?:, )?)+) in [\d.]+s/gm)) add(num(m[1], /(\d+) passed/), num(m[1], /(\d+) failed/) + num(m[1], /(\d+) errors?/)); }, // pytest -q
+  (t, add) => { // unittest
+    const all = t.match(/^Ran (\d+) tests? in [\d.]+s\s+(OK|FAILED)\b(.*)$/m);
+    if (!all) return;
+    const bad = num(all[3], /failures=(\d+)/) + num(all[3], /errors=(\d+)/);
+    add(Number(all[1]) - bad - num(all[3], /skipped=(\d+)/), all[2] === 'FAILED' ? Math.max(1, bad) : 0);
+  },
+  (t, add) => { for (const m of t.matchAll(/^\s*(?:Passed|Failed)!\s+- Failed:\s*(\d+), Passed:\s*(\d+)/gm)) add(m[2], m[1]); }, // dotnet
+  (t, add) => { const m = t.match(/^\s*(\d+) pass\s*\n\s*(\d+) fail\s*$/m); if (m) add(m[1], m[2]); }, // bun
+  (t, add) => { const m = t.match(/^(?:ok|FAILED) \| (\d+) passed(?: \([^)]*\))? \| (\d+) failed/m); if (m) add(m[1], m[2]); }, // deno
+  (t, add) => { const m = t.match(/^(\d+) examples?, (\d+) failures?/m); if (m) add(m[1] - m[2], m[2]); }, // rspec
+  (t, add) => { // phpunit
+    const good = t.match(/^OK \((\d+) tests?, \d+ assertions?\)/m), all = t.match(/^Tests: (\d+), Assertions: \d+(.*)$/m);
+    if (good) add(good[1], 0);
+    else if (all) { const bad = num(all[2], /Failures: (\d+)/) + num(all[2], /Errors: (\d+)/); add(all[1] - bad - num(all[2], /Skipped: (\d+)/), bad); }
+  },
+  (t, add) => { // Maven prints a line for each class and one for all, the last
+    const m = [...t.matchAll(/Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)/g)].at(-1);
+    if (m) add(m[1] - m[2] - m[3] - m[4], Number(m[2]) + Number(m[3]));
+  },
+  (t, add) => { // go: one line for each package, no totals without -v
+    const bad = (t.match(/^--- FAIL: /gm) || []).length || (t.match(/^FAIL\t\S+/gm) || []).length, good = (t.match(/^ok\s+\S+\s+(?:[\d.]+s|\(cached\))/gm) || []).length;
+    if (bad || good) add(good, bad);
+  },
+];
+
 /** Passed and failed tests as the common runners report them (all summaries of the output added up), or null. */
 function testCounts(output) {
   const text = plain(output);
@@ -15,10 +45,11 @@ function testCounts(output) {
   for (const m of text.matchAll(/^\s*Tests:?\s+((?:\d+ \w+(?:\s*[,|]\s*)?)+)/gm)) add(m[1].match(/(\d+) passed/)?.[1], m[1].match(/(\d+) failed/)?.[1]); // jest, vitest
   if (!seen) for (const m of text.matchAll(/^=+ (.*\b\d+ (?:passed|failed)\b.*) in [\d.]+/gm)) add(m[1].match(/(\d+) passed/)?.[1], m[1].match(/(\d+) failed/)?.[1]); // pytest
   if (!seen) { const p = text.match(/^\s*(\d+) passing\b/m), f = text.match(/^\s*(\d+) failing\b/m); if (p || f) add(p?.[1], f?.[1]); } // mocha
+  if (!seen) for (const read of OTHER_RUNNERS) { read(text, add); if (seen) break; }
   return seen ? { pass, fail } : null;
 }
 
-const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|-m\s+(?:pytest|unittest)\b/i;
+const TEST_RUNNER = /\b(?:npm|pnpm|yarn|bun)\s+(?:--(?:prefix|dir|cwd)[\s=]\S+\s+)?(?:run\s+)?(?:test|t)\b(?!:)|\bnode\s+(?:-\S+\s+)*--test\b|\b(?:vitest|jest|mocha|pytest)\b|\b(?:cargo|go|dotnet|deno)\s+test\b|\b(?:rspec|phpunit)\b|\bmvnw?(?:\.cmd)?(?:\s+-f\s+\S+|\s+-\S+)*\s+(?:test|verify)\b|\b(?:composer|flutter|dart|mix|swift|gradlew?(?:\.bat)?)\s+test\b|-m\s+(?:pytest|unittest)\b/i;
 const NAMED_TEST = /[\w./\\*-]*(?:test|spec)[\w./\\*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/gi;
 
 // Commands that only look at something or tidy up: when one of these fails behind the tests, the tests still passed.

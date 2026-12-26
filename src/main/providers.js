@@ -20,12 +20,18 @@ async function listAnthropicModels(apiKey, client = new (anthropicSdk().default 
 }
 
 const CLAUDE = {
+  'claude-opus-5-6': { label: 'Claude Opus 5.6', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-sonnet-5-6': { label: 'Claude Sonnet 5.6', in: 2, out: 10, web: true, fallback: true, ctx: 1_000_000 },
   'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
   'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', in: 2, out: 10, web: true, fallback: true, ctx: 1_000_000 },
   'claude-fable-5-2': { label: 'Claude Fable 5.2', in: 8, out: 40, web: true, fallback: true, ctx: 1_000_000 },
   'claude-haiku-5-5': { label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, web: false, fallback: false, ctx: 1_000_000 },
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// These models tie their thinking to the exact conversation before it, and refuse the request when that has changed. DROPs
+// packs old messages and updates its instructions, so it asks the API to leave such thinking out instead.
+const bindsThinking = (model) => /^claude-(?:(?:opus|sonnet|haiku)-(?:5-[5-9]|[6-9])|fable-(?:5-[1-9]|[6-9]))/.test(String(model));
 
 const providerOf = (model, settings = undefined) => (isOllama(model) ? 'ollama' : isOai(model, settings) ? 'oai' : isGemini(model) ? 'gemini' : 'anthropic');
 
@@ -161,12 +167,14 @@ function inferTaskCategory(prompt = '') {
   const p = String(prompt || '');
   const low = p.toLowerCase();
   if (/\b(bug|fix|broken|crash|error|fail|regression|thik koro|thik kor|kaj kore na|kaj korche na|vul|bhul|somossa|nosto)\b/i.test(p)
-    || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর'])) return 'bugfix';
+    || hasAny(low, ['ঠিক কর', 'কাজ করছে না', 'কাজ করে না', 'বাগ', 'ভুল', 'সমস্যা', 'এরর']) || require('./turn-guards').bugInBangla(p)) return 'bugfix';
   if (/\b(refactor|clean ?up|extract|modular|rename|reorganize|gochao|gusiye)\b/i.test(p) || hasAny(low, ['রিফ্যাক্টর', 'গুছিয়ে'])) return 'refactor';
   if (/\b(test|spec|coverage|benchmark)\b/i.test(p) || hasAny(low, ['টেস্ট'])) return 'test';
   if (/\b(add|implement|build|create|feature|support|banao|bana|toiri|jog koro|lagao)\b/i.test(p)
     || hasAny(low, ['বানাও', 'তৈরি', 'যোগ কর', 'ফিচার'])) return 'feature';
   if (QUESTION_START.test(low.trim()) || QUESTION_BN.some((w) => low.trim().startsWith(w))) return 'question';
+  // "eta kivabe kaj kore?": in Bangla the question word stands in the middle. "korte parba?" is a request.
+  if (/\?\s*$/.test(p) && /\b(?:kivabe|kibhabe|kemne|kemon|keno|kothay|kobe|kokhon|koto|kon|ki)\b/i.test(p) && !/\b(?:kor(?:o|te|ba|be|ben|bo|un|en)|dao|diba|dite|par(?:o|ba|be|ben))\b/i.test(p)) return 'question';
   return 'general';
 }
 
@@ -488,12 +496,15 @@ async function anthropicTurn({ model, system, stableSystem = '', liveContext = '
     const cachedBlocks = caching && cachedText
       ? [{ type: 'text', text: cachedText, cache_control: cacheControl }, ...(stableSystem && liveContext ? [{ type: 'text', text: `# Model handoff\n<session_state>\n${liveContext}\n</session_state>` }] : [])]
       : (stableSystem || system);
+    const binds = m && !state.compat && bindsThinking(model);
+    const betas = [...(caching && m.fallback ? ['server-side-fallback-2026-07-01'] : []), ...(binds ? ['thinking-binding-controls-2026-08-01'] : [])];
     const p = {
       model, max_tokens: Math.min(m ? 64000 : 4096, maxOutputTokens),
       system: cachedBlocks,
       messages: anthropicMessages(messages), tools: toolList,
-      ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized' }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'medium' } } : {}),
-      ...(caching ? { cache_control: cacheControl, ...(m.fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}) } : {}),
+      ...(m ? { thinking: state.compat ? { type: 'adaptive' } : { type: 'adaptive', display: 'summarized', ...(binds ? { block_binding: { prefix_mismatch_behavior: 'drop_block' } } : {}) }, output_config: { effort: EFFORTS.includes(effort) ? effort : 'medium' } } : {}),
+      ...(caching ? { cache_control: cacheControl, ...(m.fallback ? { fallbacks: 'default' } : {}) } : {}),
+      ...(betas.length ? { betas } : {}),
     };
     if (!toolList.length) delete p.tools;
     const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
@@ -530,7 +541,7 @@ async function anthropicTurn({ model, system, stableSystem = '', liveContext = '
         throw se;
       }
       if (emitted && err && typeof err === 'object') err.partialStream = true;
-      const compatibilityIssue = /\b(?:cache_control|eager_input_streaming|output_config|adaptive thinking|server.side.fallback|web_search|web_fetch)\b/i.test(err?.message || '');
+      const compatibilityIssue = /\b(?:cache_control|eager_input_streaming|output_config|adaptive thinking|server.side.fallback|web_search|web_fetch|block_binding|thinking-binding-controls\S*)\b/i.test(err?.message || '');
       if (!signal?.aborted && !emitted && compatibilityIssue && err instanceof anthropicSdk().BadRequestError && !state.compat) {
         state.compat = true;
         emit('notice', { internal: true, message: 'The API rejected an advanced option; retrying in compatibility mode.' });

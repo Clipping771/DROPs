@@ -1,5 +1,6 @@
 // Non-text files the agent can read: images (sent to the model as images) and PDFs (text extracted
 // with Mozilla's pdf.js).
+const { isUtf8 } = require('buffer');
 const fsp = require('fs').promises;
 const fs = require('fs');
 const os = require('os');
@@ -295,6 +296,27 @@ function readArchiveListing(buf, label) {
   return `[Archive ${label}: ${totalEntries} entries]\n${list.join('\n')}${more}`;
 }
 
+// Windows-1252 gives every byte a character of its own, so a text read this way goes back byte for byte.
+const OLD_LETTERS = new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 256 }, (_, i) => i));
+const OLD_BYTES = new Map([...OLD_LETTERS].map((letter, i) => [letter, i]));
+/** A text from before UTF-8 ("caf\u00e9" as one byte): not valid UTF-8, and not a UTF-8 file with a damaged spot either. */
+function isOldEncoding(buf) {
+  if (isUtf8(buf)) return false;
+  let bad = 0, good = 0;
+  for (const letter of buf.toString('utf8')) { if (letter === '\uFFFD') bad++; else if (letter > '\u007f') good++; }
+  return bad > good;
+}
+/** The bytes of a text in the old encoding, or null when it has a letter that encoding does not know. */
+function toOldEncoding(text) {
+  const out = Buffer.allocUnsafe(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const byte = OLD_BYTES.get(text[i]);
+    if (byte === undefined) return null;
+    out[i] = byte;
+  }
+  return out;
+}
+
 function decodeTextBuffer(buf) {
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
   if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) {
@@ -308,7 +330,7 @@ function decodeTextBuffer(buf) {
     }
     return swapped.toString('utf16le');
   }
-  if (!b.subarray(0, 8000).includes(0)) return b.toString('utf8');
+  if (!b.subarray(0, 8000).includes(0)) return isOldEncoding(b) ? new TextDecoder('windows-1252').decode(b) : b.toString('utf8');
   return null;
 }
 
@@ -533,5 +555,7 @@ module.exports = {
   readAudioVideo,
   transcribeAudioBuffer,
   decodeTextBuffer,
+  isOldEncoding,
+  toOldEncoding,
   describeBinaryBuffer,
 };

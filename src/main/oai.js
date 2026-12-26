@@ -299,8 +299,8 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
     }
     if (!content.some((b) => b.type === 'tool_use')) {
       for (const b of content) {
-        if (b.type !== 'text' || !b.text.includes('<tool_call>')) continue;
-        const { calls: extracted, cleanedText } = extractTextToolCalls(b.text);
+        if (b.type !== 'text') continue;
+        const { calls: extracted, cleanedText } = extractTextToolCalls(b.text, tools.map((t) => t.name));
         if (extracted.length) {
           b.text = cleanedText;
           for (const c of extracted) {

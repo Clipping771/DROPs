@@ -59,10 +59,24 @@ function normalizePowerShell51Chaining(cmd) {
 // made that way ("git show HEAD:a.js > a.js") cannot be run or read any more.
 const PS_PRELUDE = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $PSDefaultParameterValues['Out-File:Encoding']='utf8'";
 
+/** "grep", "head" and "touch" come with Git for Windows but stand on nobody's path. Last on it, they replace nothing. */
+let gitTools;
+function withGitTools(env) {
+  if (!IS_WIN) return env;
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'Path', dirs = String(env[key] || '').split(';').filter(Boolean);
+  if (gitTools === undefined) {
+    const git = dirs.find((dir) => /[\\/]git[\\/](?:cmd|bin)[\\/]?$/i.test(dir) && fs.existsSync(path.join(dir, 'git.exe')));
+    const tools = git && path.join(git, '..', 'usr', 'bin');
+    gitTools = tools && fs.existsSync(path.join(tools, 'grep.exe')) ? tools : '';
+  }
+  return gitTools && !dirs.some((dir) => path.resolve(dir).toLowerCase() === gitTools.toLowerCase()) ? { ...env, [key]: [...dirs, gitTools].join(';') } : env;
+}
+
 function hostArgs(cmd) {
   const s = detectHostShell();
   if (s.kind === 'powershell') {
-    const normalized = s.label === 'Windows PowerShell 5.1' ? normalizePowerShell51Chaining(cmd) : cmd;
+    const old = s.label === 'Windows PowerShell 5.1', plain = require('./powershell-line').forPowerShell(cmd, { chains: !old });
+    const normalized = old ? normalizePowerShell51Chaining(plain) : plain;
     return [s.file, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `${PS_PRELUDE}; ${normalized}`]];
   }
   return [s.file, ['-lc', cmd]];
@@ -173,7 +187,7 @@ async function spawnShell(cmd, { cwd, sandbox = undefined, hostSandbox = undefin
   else[file, args] = hostArgs(cmd);
   return withCapturedStdio((stdio) => spawn(file, args, {
     cwd, stdio, windowsHide: true, detached: !IS_WIN,
-    env: scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env, ...extraEnv }),
+    env: (sandbox || hostSandbox ? (x) => x : withGitTools)(scrubEnv({ NO_COLOR: '1', FORCE_COLOR: '0', GIT_PAGER: 'cat', PAGER: 'cat', ...env, ...extraEnv })),
   }));
 }
 function listPosixDescendants(rootPid) {
@@ -332,9 +346,11 @@ async function run(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, sig
   try { child = await spawnShell(cmd, { cwd, sandbox, hostSandbox: sandbox ? undefined : hostSandbox, env }); } catch (e) { return { code: -1, output: e.message, killed: null }; }
   return new Promise((resolve) => {
     let output = '', killed = null, settled = false, abortTimer = null;
-    const add = (d) => { const s = d.toString('utf8'); output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
-    child.stdout.on('data', add);
-    child.stderr.on('data', add);
+    // A letter such as "ব" is three bytes long and may arrive in two pieces.
+    const reader = () => { const text = new (require('string_decoder').StringDecoder)('utf8'); return (d) => add(text.write(d)); };
+    const add = (s) => { if (!s) return; output += s; if (output.length > 2_000_000) output = output.slice(-1_000_000); onChunk?.(stripAnsi(s)); };
+    child.stdout.on('data', reader());
+    child.stderr.on('data', reader());
     child.stdin.end();
     const done = (code) => {
       if (settled) return;
@@ -365,6 +381,9 @@ async function run(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, sig
 const DANGEROUS = [
   // destructive file operations
   /\brm(?:\.exe|\.com)?\b[^\r\n;|&]*?(?:\s--recursive\b|\s-[a-z]*r[a-z]*\b)/i, /\bfind\b[^\r\n;|&]*\s-(?:delete|execdir)\b/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
+  // the same for many files at once, without a recursive flag on the deleting command itself
+  /\bfind\b[^\r\n;|&]*\s-exec(?:dir)?\s+(?:\S*\/)?(?:rm|unlink|shred)\b/i, /\|\s*xargs\b[^\r\n;|&]*\s(?:\S*\/)?(?:rm|unlink|shred)\b/i, /^\s*xargs\b[^\r\n;|&]*\srm\b/i,
+  /\b(?:Get-ChildItem|gci|dir|ls)\b[^\r\n;|]*\s(?:-r(?:ec\w*)?|\/s)\b[^\r\n;]*\|\s*(?:Remove-Item|ri|rm|del|erase)\b/i,
   /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
   /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
@@ -379,7 +398,8 @@ const DANGEROUS = [
   /\bgit\s+push\b[^\n]*(--force|-f\b|--mirror|--delete|:\S)/i, /\bgit\s+reset\s+--hard\b/i, /\bgit\s+clean\s+-\w*f/i, /\bgit\s+branch\s+-D\b/i, /\bgit\s+(filter-branch|filter-repo)\b/i, /\bgit\s+checkout\s+(?:--\s+)?\.(?=$|[\s;&|])/i, /\bgit\s+restore\s+(?!--staged\s+\S+\s*$)(?:[^\n;&|]*\s)?\.(?=$|[\s;&|])/i, /\bgit\s+stash\s+(?:drop|clear)\b/i,
   /\b(npm|pnpm|yarn)\s+publish\b/i, /\bcargo\s+publish\b/i, /\btwine\s+upload\b/i, /\bdotnet\s+nuget\s+push\b/i,
   /\bdocker\s+(system|volume|image)\s+prune\b/i, /\bdocker\s+rm\s+-f\b/i, /\bkubectl\s+delete\b/i, /\bterraform\s+(destroy|apply)\b/i, /\bhelm\s+(uninstall|delete)\b/i,
-  /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+\w+\s*(;|$)/i,
+  /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+["'`\[]?[\w.]+["'`\]]?\s*(;|["'`]\s*(?:$|[\s;|&)])|$)/i,
+  /\bprisma\s+(?:migrate\s+reset\b|db\s+push\b[^\r\n;|&]*--force-reset\b)/i, /\b(?:artisan\s+(?:migrate:(?:fresh|reset|refresh)|db:wipe)|(?:rails|rake)\s+db:(?:drop|reset))\b/i, /\bmanage\.py\s+flush\b/i,
   /\b(powershell|pwsh)(\.exe)?\b[\s\S]*?(?:^|[\s/'"])-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b[\s=:]*['"]?[A-Za-z0-9+/=]{4,}/i,
   /\bbase64\b[^\n]*(-d|-D|--decode)\b[^\n]*\|\s*(sh|bash|zsh|dash|pwsh|powershell|python[\d.]*|node|perl|ruby)\b/i,
   /\[(?:System\.)?Convert\]::FromBase64String\s*\(/i,
@@ -537,7 +557,7 @@ const SECRET_PATTERNS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, 'private-key'],
   [/\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g, 'jwt'],
   [/\bhf_[A-Za-z0-9]{30,}/g, 'huggingface-token'], [/\bgsk_[A-Za-z0-9]{40,}/g, 'groq-key'], [/\bnpm_[A-Za-z0-9]{36}\b/g, 'npm-token'],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/g, 'gitlab-token'], [/\b[rs]k_(live|test)_[0-9a-zA-Z]{20,}/g, 'stripe-key'], [/\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, 'sendgrid-key'],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, 'gitlab-token'], [/\bcai_[A-Za-z0-9_-]{16,}/g, 'cai-key'], [/\b\d{8,10}:AA[A-Za-z0-9_-]{33}(?![\w-])/g, 'telegram-token'], [/\b[rs]k_(live|test)_[0-9a-zA-Z]{20,}/g, 'stripe-key'], [/\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, 'sendgrid-key'],
 ];
 // Secrets that are only recognisable by their context: the value is masked and the name kept.
 const SECRET_CONTEXT = [
@@ -548,6 +568,8 @@ const SECRET_CONTEXT = [
   // Authorization: Bearer <opaque-token> & Authorization: Basic <base64>
   [/\b(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})\b/gi, 'bearer-token'],
   [/\b(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})/gi, 'basic-auth'],
+  // curl -u name:password
+  [/(\bcurl\b[^\n|;&]*?\s(?:-u|--user)[\s=]+["']?[^\s:"'$]+:)([^\s"'$]{4,})/gi, 'password'],
   // URL query secrets (?api_key=..., &token=..., &secret=...)
   [/([?&](?:api_?key|token|secret|password|access_token)=)([^&\s"']+)/gi, 'query-secret'],
   // Single-line JSON secret fields ("apiKey": "...", "secret": "...", "token": "...", "password": "...")
@@ -583,7 +605,7 @@ function redact(text) {
  * @param {(cleanChunk: string) => void} onEmit
  * @param {{ flushMs?: number, maxHold?: number }} [opts]
  */
-const PARTIAL_SECRET_TAIL_RE = /(?:sk-ant-|sk-proj-|sk-[A-Za-z0-9_-]{2,}|gh[pousr]_|github_pat_|AIza[0-9A-Za-z_-]*|AKIA[0-9A-Z]*|xox[abprs]-|glpat-|hf_|gsk_|npm_|Bearer\s+|Authorization\s*:\s*Basic\s+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@'"]+:[^\s@'"]*|(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)[A-Za-z0-9._~+/=-]*$/i;
+const PARTIAL_SECRET_TAIL_RE = /(?:sk-ant-|sk-proj-|cai_[A-Za-z0-9_-]*|sk-[A-Za-z0-9_-]{2,}|gh[pousr]_|github_pat_|AIza[0-9A-Za-z_-]*|AKIA[0-9A-Z]*|xox[abprs]-|glpat-|hf_|gsk_|npm_|Bearer\s+|Authorization\s*:\s*Basic\s+|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@'"]+:[^\s@'"]*|(?:PASSWORD|PASSWD|SECRET|TOKEN|API[-_]?KEY|PRIVATE[-_]?KEY|ACCESS[-_]?KEY)[A-Za-z0-9_-]*\s*[=:]\s*["']?)[A-Za-z0-9._~+/=-]*$/i;
 
 function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   let pending = '';

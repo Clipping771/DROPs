@@ -2478,6 +2478,12 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   await dialog.getByText(/0 passed · 1 failed/).waitFor();
   await dialog.getByText('Failed', { exact: true }).click();
   await dialog.getByText(/fixture fails/, { exact: false }).waitFor();
+  // The worker reports again while someone reads: the panel is drawn anew, and what was unfolded stays so.
+  await win.evaluate(() => { document.querySelector('.bit-side pre.bit-out').dataset.old = '1'; });
+  fs.writeFileSync(workerFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(workerFile, 'utf8')), lastSuccessAt: new Date().toISOString() }));
+  await win.evaluate(() => BitPanel.control().refresh());
+  await win.waitForFunction(() => !document.querySelector('.bit-side pre[data-old]'), null, { timeout: 20000 });
+  assert.ok(await dialog.getByText(/fixture fails/, { exact: false }).isVisible());
 
   fs.writeFileSync(smokeFile, "require('node:test')('fixture works', () => require('node:assert/strict').equal(1, 1));");
   const { execFileSync } = require('node:child_process');

@@ -411,6 +411,11 @@ class AgentSession {
         || (d.name === 'computer' && s.computerUse)
         || ((d.name === 'impact' || d.name === 'verify_build') && isPlanMode(this.data.mode)));
     }
+    // Only a chat that works on a look carries the field for its idea; it stays, so that the cached prompt changes once.
+    if (this.data.lookWork) {
+      const { SCHEMA } = require('./design-idea');
+      defs = defs.map((d) => (d.name !== 'todo_write' ? d : { ...d, input_schema: { ...d.input_schema, properties: { ...d.input_schema.properties, design: SCHEMA } } }));
+    }
     if (this.deps.noChat) defs = defs.filter((d) => d.name !== 'show_visual' && d.name !== 'show_files'); // a terminal has nowhere to show them
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
     if (usedTools.has('powershell')) {
@@ -1114,6 +1119,7 @@ class AgentSession {
       procs: this.procs,
       onTodos: (todos, readyIds) => this.updateTodos(todos,
         isReviewMode(this.data.mode) || signal?.aborted ? undefined : readyIds),
+      onDesign: (design) => require('./design-idea').keep(this.data, design, this._activeRunState),
       // Finished steps that are being checked again: the steps built on them stay finished meanwhile.
       recheckIds: () => new Set((this.data.plan?.tasks || []).filter((task) => task.recheck).map((task) => task.id)),
       unprovenNote: () => {
@@ -1279,7 +1285,7 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
-    const late = require('./harness-discipline').planLateNote(run, uses);
+    const late = require('./harness-discipline').planLateNote(run, uses) + require('./design-idea').lateNote(this.data, run, uses);
     const written = late ? results.find((r, i) => uses[i].name === 'write_file' && r && !r.is_error && typeof r.content === 'string') : null;
     if (written) written.content += late;
     // A plan update on its own costs a whole model step: say so where the model reads it next.
@@ -2620,11 +2626,12 @@ class AgentSession {
             const after = turns[i].after?.[abs];
             if (after !== undefined) {
               const now = await fsp.readFile(abs).then(keepBytes, () => null);
-              if (now !== after && now !== orig) { kept.add(abs); continue; }
+              // A file that is gone holds nothing of the user's: bringing it back loses nothing.
+              if (now !== null && now !== after && now !== orig) { kept.add(abs); continue; }
             }
             await capture(abs);
             if (orig === null) await fsp.rm(abs, { force: true });
-            else await fsp.writeFile(abs, bytesOf(orig));
+            else { await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, bytesOf(orig)); }
             restored.add(abs);
           } catch (error) { throw new Error('Rewind stopped after a file restore failed. The conversation is intact. ' + error.message); }
         }
@@ -2668,7 +2675,7 @@ class AgentSession {
     const b = this.baseline(rel);
     if (!b.found) throw new Error('No checkpoint for this file.');
     if (b.content === null) await fsp.rm(abs, { force: true });
-    else await fsp.writeFile(abs, bytesOf(b.content));
+    else { await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, bytesOf(b.content)); }
     delete this.data.changes[rel.replace(/\\/g, '/')];
     this.readFiles.delete(abs);
     this.save(true);

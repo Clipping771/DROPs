@@ -103,3 +103,30 @@ test('app: when the page screenshot times out (slow machine), Electron captures 
     assert.ok(png.length > 1000);
   } finally { pw._electron.launch = realLaunch; await browser.closeKey(key).catch(() => {}); }
 });
+
+test('app: a window that has not drawn yet is captured as soon as it has', { timeout: 180_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const pw = require('playwright-core');
+  const realLaunch = pw._electron.launch;
+  pw._electron.launch = async (...args) => {
+    const app = await realLaunch.apply(pw._electron, args);
+    const realFirst = app.firstWindow.bind(app);
+    app.firstWindow = async (...a) => {
+      const page = await realFirst(...a);
+      page.screenshot = async () => { throw new Error('page.screenshot: Timeout 30000ms exceeded.'); };
+      await app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows()[0], real = w.capturePage.bind(w);
+        let failed = 0;
+        w.capturePage = async () => { if (failed++ < 3) throw new Error('UnknownVizError'); return real(); };
+      });
+      return page;
+    };
+    return app;
+  };
+  const key = `app::${APP}::undrawn`;
+  try {
+    await browser.act(key, { action: 'launch', path: APP });
+    const r = await browser.act(key, { action: 'screenshot' });
+    assert.equal(Buffer.from(r.images[0].source.data, 'base64').subarray(1, 4).toString('ascii'), 'PNG');
+  } finally { pw._electron.launch = realLaunch; await browser.closeKey(key).catch(() => {}); }
+});

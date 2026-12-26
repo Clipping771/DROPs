@@ -81,6 +81,12 @@ function noteUserRequest(session, t) {
       session.emit('notice', { memory: rule, message: `Added to memory: ${rule}` });
     } catch { /* not saved: nothing is said */ }
   }
+  if (!t.opts.scheduleId && session.settings().lessons !== false) {
+    try {
+      const said = require('./design-idea').learnTaste(session.data, text);
+      if (said) session.emit('notice', { memory: said, message: `Added to memory, for the look: ${said}` });
+    } catch { /* not saved: nothing is said */ }
+  }
   t.continuation = continuation;
   t.userBugReport = userBugReport;
 }
@@ -108,6 +114,9 @@ async function buildUserBlocks(session, t, images) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
+  t.lookWork = !s.hostedReview && !session.data.bitGuardrails && !isReviewMode(t.opts.mode) && !images.length && require('./design-idea').isLookWork(text);
+  if (t.lookWork) session.data.lookWork = true;
+  if (t.lookWork) userBlocks.push({ type: 'text', text: require('./design-idea').brief(session.data, text, { taste: s.lessons !== false }) });
   if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
   if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
@@ -299,6 +308,7 @@ function createRunState(session, t) {
   if (t.wake) session._waitingRun = null;
   pruneStaleChecks(session.data, session.data.projectDir);
   // A request with several parts gets a plan before its first edit (harness-discipline.js), whatever the model.
+  run.lookWork = !!t.lookWork;
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   run.goesOn = discipline.goesOn(text);
   t.run = run;
