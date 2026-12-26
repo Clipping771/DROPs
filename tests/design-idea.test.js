@@ -98,6 +98,7 @@ test('the agent is asked for the idea with the request, and it is kept', { timeo
   const plan = use('todo_write', { todos: [{ content: 'Write the page', status: 'in_progress' }, { content: 'Open and check it', status: 'pending' }], design: TEA });
   const { asked, data, text, dir } = await play(t, 'make a website for my tea shop', [plan, page, say('The page is written.')]);
   assert.match(JSON.stringify(asked[0].messages), /DROPs design\] Decide what the look is about/);
+  assert.ok(asked[0].tools.find((x) => x.function.name === 'todo_write').function.parameters.properties.design, 'the field for it is offered');
   assert.equal(data.designIdea.idea, TEA.idea);
   assert.doesNotMatch(text, /nothing says what its look is about/);
   assert.ok(fs.existsSync(path.join(dir, 'index.html')));
@@ -112,4 +113,5 @@ test('a page written without an idea is kept, and the idea is asked for once', {
 test('other work hears nothing about design', { timeout: 60_000 }, async (t) => {
   const { asked } = await play(t, 'Write add.js with a function that adds two numbers.', [use('write_file', { path: 'add.js', content: 'module.exports = (a, b) => a + b;\n' }), say('Written.')]);
   assert.doesNotMatch(JSON.stringify(asked.map((a) => a.messages)), /DROPs design/);
+  assert.equal(asked[0].tools.find((x) => x.function.name === 'todo_write').function.parameters.properties.design, undefined);
 });

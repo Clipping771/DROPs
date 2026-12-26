@@ -411,6 +411,11 @@ class AgentSession {
         || (d.name === 'computer' && s.computerUse)
         || ((d.name === 'impact' || d.name === 'verify_build') && isPlanMode(this.data.mode)));
     }
+    // Only a chat that works on a look carries the field for its idea; it stays, so that the cached prompt changes once.
+    if (this.data.lookWork) {
+      const { SCHEMA } = require('./design-idea');
+      defs = defs.map((d) => (d.name !== 'todo_write' ? d : { ...d, input_schema: { ...d.input_schema, properties: { ...d.input_schema.properties, design: SCHEMA } } }));
+    }
     if (this.deps.noChat) defs = defs.filter((d) => d.name !== 'show_visual' && d.name !== 'show_files'); // a terminal has nowhere to show them
     // Older sessions called the shell tool "powershell": keep the name valid for their history.
     if (usedTools.has('powershell')) {

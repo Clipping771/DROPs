@@ -303,7 +303,6 @@ const TOOL_DEFS = [
             required: ['content', 'status'],
           },
         },
-        design: require('./design-idea').SCHEMA,
       },
       required: ['todos'],
     },

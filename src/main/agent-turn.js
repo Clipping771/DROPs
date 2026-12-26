@@ -115,6 +115,7 @@ async function buildUserBlocks(session, t, images) {
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
   t.lookWork = !s.hostedReview && !session.data.bitGuardrails && !isReviewMode(t.opts.mode) && !images.length && require('./design-idea').isLookWork(text);
+  if (t.lookWork) session.data.lookWork = true;
   if (t.lookWork) userBlocks.push({ type: 'text', text: require('./design-idea').brief(session.data, text, { taste: s.lessons !== false }) });
   if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
