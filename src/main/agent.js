@@ -1114,6 +1114,7 @@ class AgentSession {
       procs: this.procs,
       onTodos: (todos, readyIds) => this.updateTodos(todos,
         isReviewMode(this.data.mode) || signal?.aborted ? undefined : readyIds),
+      onDesign: (design) => require('./design-idea').keep(this.data, design, this._activeRunState),
       // Finished steps that are being checked again: the steps built on them stay finished meanwhile.
       recheckIds: () => new Set((this.data.plan?.tasks || []).filter((task) => task.recheck).map((task) => task.id)),
       unprovenNote: () => {
@@ -1279,7 +1280,7 @@ class AgentSession {
       if (ctx.signal.aborted) { results[i] = { type: 'tool_result', tool_use_id: uses[i].id, is_error: true, content: 'Stopped by user.' }; continue; }
       await exec(uses[i], i);
     }
-    const late = require('./harness-discipline').planLateNote(run, uses);
+    const late = require('./harness-discipline').planLateNote(run, uses) + require('./design-idea').lateNote(this.data, run, uses);
     const written = late ? results.find((r, i) => uses[i].name === 'write_file' && r && !r.is_error && typeof r.content === 'string') : null;
     if (written) written.content += late;
     // A plan update on its own costs a whole model step: say so where the model reads it next.

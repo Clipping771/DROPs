@@ -295,7 +295,7 @@ async function selfCheckFindings(session, t, findings, images) {
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) run.uiIssue = look.issue;
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
-  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage));
+  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.
@@ -370,7 +370,7 @@ async function designReviewFindings(session, t, look, findings) {
     try {
       const res = await session.requestModel('Design review', {
         model, system: 'You review the visual design of web pages from screenshots. You reply with JSON only.',
-        messages: [{ role: 'user', content: [...reviewImages, { type: 'text', text: discipline.designReviewPrompt(goalText(session.data, 400), Boolean(refImg)) }] }],
+        messages: [{ role: 'user', content: [...reviewImages, { type: 'text', text: discipline.designReviewPrompt(goalText(session.data, 400), Boolean(refImg), run.lookWork ? require('./design-idea').ideaText(session.data.designIdea) : '') }] }],
         tools: [], effort: 'low', signal: signal ? AbortSignal.any([signal, limit]) : limit, retryDelays: [],
         emit: () => {}, deps: session.deps, state: { compat: false }, web: false,
       });

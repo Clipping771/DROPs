@@ -610,12 +610,13 @@ function findDesignReferenceImage(projectDir) {
 }
 
 /** The rubric a second model uses to look at DROPs' screenshot of the page against the request and a good example. */
-function designReviewPrompt(goal, hasReference = false) {
+function designReviewPrompt(goal, hasReference = false, idea = '') {
   const cmp = hasReference
     ? 'Image 1 is the built page; Image 2 is the reference good example. Compare visual hierarchy, spacing rhythm, alignment, colour restraint, and typography against Image 2. '
     : 'Compare it against a high-craft production web app (clear visual hierarchy, generous whitespace, aligned cards/grids, restrained palette with one accent, crisp typography). ';
   return `This is a screenshot of a page a coding agent just built or changed.${goal ? ` The user asked for: "${String(goal).slice(0, 400)}".` : ''}\n`
     + cmp
+    + (idea ? `The look was meant to follow this idea:\n${idea}\nA page that does not show it, or whose part to remember does not stand out, is a defect. ` : '')
     + 'List the defects a careful designer would see, worst first: parts of the request that are missing; broken, overlapping or '
     + 'cut-off layout; text that is unreadable, too small or low in contrast; uneven spacing or alignment; sizes or proportions that '
     + 'look wrong; placeholder or lorem text; blank areas; anything that looks unfinished, generic or cheap. Only what you can see in this '

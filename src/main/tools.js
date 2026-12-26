@@ -303,6 +303,7 @@ const TOOL_DEFS = [
             required: ['content', 'status'],
           },
         },
+        design: require('./design-idea').SCHEMA,
       },
       required: ['todos'],
     },
@@ -1143,7 +1144,7 @@ async function prepare(ctx, name, input) {
       return {
         kind: 'write', summary: `${input.todos.length} tasks`, run: async () => {
           const assigned = ctx.onTodos(input.todos, ready);
-          const note = ctx.unprovenNote?.() || '';
+          const note = (ctx.unprovenNote?.() || '') + (ctx.onDesign?.(input.design) || '');
           if (assigned) return `Plan updated. Now in progress: ${assigned.content}. Work on this step next and update the plan when its status changes.${note}`;
           return (ready?.length ? `Plan updated. Ready to start: ${ready.join(', ')}.` : 'Plan updated.') + note;
         },
