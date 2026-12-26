@@ -64,6 +64,21 @@ function uncoveredAsks(asks, plan, tasks) {
     .map(({ id, ask }) => `${id}: ${ask}`);
 }
 
+// Words that every program contains prove nothing (cut to five letters like the others): "exports.login" is no PDF export.
+const SYNTAX = /^(?:expor|impor|class|funct|retur|defau|const|strin|numbe|text|data|file|files|new|get|set|user|users)$/;
+
+/**
+ * Listed requests of which not one word occurs in the work: `work` is the text and the names of all changed files.
+ * Deliberately careful: a request counts as seen when any of its words is there, one without Latin words is not judged,
+ * and nothing is said when none of the requests is recognised (another language, or a request that is no feature).
+ */
+function unseenAsks(asks, work) {
+  const text = String(work || '').toLowerCase();
+  const judged = (asks || []).map((ask) => ({ ask, own: [...words(ask)].filter((word) => /^[a-z0-9]+$/.test(word) && !SYNTAX.test(word)) })).filter((x) => x.own.length);
+  const unseen = judged.filter((x) => !x.own.some((word) => text.includes(word)));
+  return unseen.length < judged.length ? unseen.map((x) => x.ask) : [];
+}
+
 /**
  * What must change before this plan can be carried out and checked; empty when it is good.
  * Plain string steps are an outline the lead works through itself, so only their coverage is judged.
@@ -121,4 +136,4 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
   return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
 }
 
-module.exports = { planProblems, requestAsks, carryFinished, checkable, stepParts };
+module.exports = { unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };

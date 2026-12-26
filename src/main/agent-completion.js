@@ -488,6 +488,26 @@ function planFollowUpFindings(session, t, findings) {
   }
 }
 
+/** Things the user listed that left no trace in any file changed since: the model is asked once, then the card names them. */
+function askedFindings(session, t, findings) {
+  const { run } = t, goal = session.data.lastUserGoal;
+  run.unseenAsks = [];
+  if (!run.edited || !goal?.asks?.length) return;
+  const root = session.data.projectDir;
+  const files = new Set((session.data.turns || []).filter((turn, i, all) => i === all.length - 1 || turn.at >= goal.at).flatMap((turn) => Object.keys(turn.files || {})));
+  let work = '';
+  for (const abs of files) {
+    if (work.length > 4_000_000) return; // too much to judge
+    try { work += `\n${path.relative(root, abs)}\n${fs.readFileSync(abs, 'utf8')}`; } catch { work += `\n${path.relative(root, abs)}`; }
+  }
+  const unseen = require('./plan-quality').unseenAsks(goal.asks, work);
+  if (!unseen.length) return;
+  if (run.askNudged) { run.unseenAsks = unseen; return; }
+  run.askNudged = true;
+  findings.push(`[DROPs request check] The user listed ${goal.asks.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 6).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
+  session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${goal.asks.length} listed things left no trace in the changed files; sending the agent back.` });
+}
+
 /** The answer stands (nothing sent the model back): plan steps it never did are named in the reply itself. */
 function planFollowUpLabel(session, t, message, atCap = false) {
   const { run } = t;
@@ -905,6 +925,7 @@ async function verifyCompletion(session, t, message) {
   uiAndPlanFindings(session, t, replyText, findings);
   integrationFindings(session, t, findings);
   planFollowUpFindings(session, t, findings);
+  askedFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
   const { eligible, gateOn } = auditEligibility(session, t, msg);
@@ -933,4 +954,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

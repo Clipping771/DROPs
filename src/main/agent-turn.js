@@ -117,9 +117,11 @@ async function buildUserBlocks(session, t, images) {
   const planNote = s.specPlan === false ? null : specPlanNote(session.data.projectDir, text);
   if (planNote) userBlocks.push({ type: 'text', text: planNote });
   t.qaSpec = '';
+  t.specAsked = false;
   if (s.evidenceCheck !== false && !s.hostedReview) {
     const reqs = specRequirements(session.data.projectDir, text);
     if (reqs.length) {
+      t.specAsked = true; // the card of this turn answers for every one of them
       session.data.qaSpecFile = /** @type {any} */ (reqs).docName;
       session.data.requirements = mergeRequirements(session.data.requirements, reqs);
       if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa)) {
@@ -278,6 +280,7 @@ function createRunState(session, t) {
     ? lastAssistantMsg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
     : '';
   const run = {
+    specAsked: !!t.specAsked,
     model: t.opts.model, fingerprint: t.fingerprint, verificationFingerprint: null,
     userReportedBug: t.userBugReport, prevAssistantReply,
     edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,

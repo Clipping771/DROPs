@@ -54,3 +54,17 @@ test('a real passing test still gives a verified card', { timeout: 60_000 }, asy
   const { card } = await play(t, { ...BROKEN, 'broken.js': "console.log('fine');\n" }, 'Write b.js.', [write, use('shell', { command: 'npm test' }), say('b.js is written; the test passes.')]);
   assert.equal(card.state, 'verified');
 });
+
+test('a listed request that nobody worked on is asked for once, then named on the card', { timeout: 60_000 }, async (t) => {
+  const fine = { ...BROKEN, 'broken.js': "console.log('fine');\n" }, request = 'Build a small site:\n- login with email\n- dark mode\n- export to PDF';
+  const first = use('write_file', { path: 'login.js', content: 'exports.login = (email) => email; exports.dark = true;\n' }), check = use('shell', { command: 'npm test' });
+  const { card, asked } = await play(t, fine, request, [first, check, say('The site is complete.')]);
+  const sent = asked.filter((x) => JSON.stringify(x.messages.at(-1)).includes('[DROPs request check]'));
+  assert.equal(sent.length, 1, 'asked once');
+  assert.match(JSON.stringify(sent[0].messages.at(-1)), /export to PDF/);
+  assert.equal(card.state, 'untested');
+  assert.match(card.open.join(), /export to PDF/);
+  const pdf = use('write_file', { path: 'export.js', content: 'exports.toPdf = () => 1;\n' });
+  const good = await play(t, fine, request, [first, check, say('The site is complete.'), pdf, use('shell', { command: 'npm test' }), say('The export is in export.js; the test passes.')]);
+  assert.equal(good.card.state, 'verified');
+});

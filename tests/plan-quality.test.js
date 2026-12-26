@@ -182,3 +182,13 @@ test('the Continue button of a plan keeps the user\'s real request', async () =>
     assert.equal(data.lastUserGoal.text, 'Build the whole chess game');
   });
 });
+
+test('listed requests that left no trace in the changed files are named, carefully', () => {
+  const { unseenAsks } = require('../src/main/plan-quality');
+  const asks = ['list notes', 'search notes', 'export notes to PDF'];
+  assert.deepEqual(unseenAsks(['login with email', 'dark mode', 'export to PDF'], 'login.js\nfunction login(email) {}\n.dark { }'), ['export to PDF']);
+  assert.deepEqual(unseenAsks(['login with email', 'export to PDF'], 'function login(){}\nfunction exportPdf(){}'), []);
+  assert.deepEqual(unseenAsks(asks, 'const x = 1;'), [], 'nothing recognised: nothing is claimed');
+  assert.deepEqual(unseenAsks(['login', 'ডার্ক মোড'], 'login'), [], 'a request without Latin words is not judged');
+  assert.deepEqual(unseenAsks([], 'x'), []);
+});
