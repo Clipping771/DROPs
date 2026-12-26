@@ -365,6 +365,9 @@ async function run(cmd, { cwd, sandbox = undefined, hostSandbox = undefined, sig
 const DANGEROUS = [
   // destructive file operations
   /\brm(?:\.exe|\.com)?\b[^\r\n;|&]*?(?:\s--recursive\b|\s-[a-z]*r[a-z]*\b)/i, /\bfind\b[^\r\n;|&]*\s-(?:delete|execdir)\b/i, /\b(Remove-Item|ri|rmdir|rd)(\.exe|\.com)?\b[^\n]*-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, /\b(del|erase)(\.exe|\.com)?\s+[^\n]*\/[sq]\b/i, /\b(rd|rmdir)(\.exe|\.com)?\s+\/s\b/i,
+  // the same for many files at once, without a recursive flag on the deleting command itself
+  /\bfind\b[^\r\n;|&]*\s-exec(?:dir)?\s+(?:\S*\/)?(?:rm|unlink|shred)\b/i, /\|\s*xargs\b[^\r\n;|&]*\s(?:\S*\/)?(?:rm|unlink|shred)\b/i, /^\s*xargs\b[^\r\n;|&]*\srm\b/i,
+  /\b(?:Get-ChildItem|gci|dir|ls)\b[^\r\n;|]*\s(?:-r(?:ec\w*)?|\/s)\b[^\r\n;]*\|\s*(?:Remove-Item|ri|rm|del|erase)\b/i,
   /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
   /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
@@ -379,7 +382,8 @@ const DANGEROUS = [
   /\bgit\s+push\b[^\n]*(--force|-f\b|--mirror|--delete|:\S)/i, /\bgit\s+reset\s+--hard\b/i, /\bgit\s+clean\s+-\w*f/i, /\bgit\s+branch\s+-D\b/i, /\bgit\s+(filter-branch|filter-repo)\b/i, /\bgit\s+checkout\s+(?:--\s+)?\.(?=$|[\s;&|])/i, /\bgit\s+restore\s+(?!--staged\s+\S+\s*$)(?:[^\n;&|]*\s)?\.(?=$|[\s;&|])/i, /\bgit\s+stash\s+(?:drop|clear)\b/i,
   /\b(npm|pnpm|yarn)\s+publish\b/i, /\bcargo\s+publish\b/i, /\btwine\s+upload\b/i, /\bdotnet\s+nuget\s+push\b/i,
   /\bdocker\s+(system|volume|image)\s+prune\b/i, /\bdocker\s+rm\s+-f\b/i, /\bkubectl\s+delete\b/i, /\bterraform\s+(destroy|apply)\b/i, /\bhelm\s+(uninstall|delete)\b/i,
-  /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+\w+\s*(;|$)/i,
+  /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+["'`\[]?[\w.]+["'`\]]?\s*(;|["'`]\s*(?:$|[\s;|&)])|$)/i,
+  /\bprisma\s+(?:migrate\s+reset\b|db\s+push\b[^\r\n;|&]*--force-reset\b)/i, /\b(?:artisan\s+(?:migrate:(?:fresh|reset|refresh)|db:wipe)|(?:rails|rake)\s+db:(?:drop|reset))\b/i, /\bmanage\.py\s+flush\b/i,
   /\b(powershell|pwsh)(\.exe)?\b[\s\S]*?(?:^|[\s/'"])-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b[\s=:]*['"]?[A-Za-z0-9+/=]{4,}/i,
   /\bbase64\b[^\n]*(-d|-D|--decode)\b[^\n]*\|\s*(sh|bash|zsh|dash|pwsh|powershell|python[\d.]*|node|perl|ruby)\b/i,
   /\[(?:System\.)?Convert\]::FromBase64String\s*\(/i,

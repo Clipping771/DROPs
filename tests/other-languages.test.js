@@ -42,3 +42,11 @@ test('keys and passwords without a usual name are hidden', () => {
   assert.equal(redact('curl -s -u admin:hunter22x http://localhost/x').text, 'curl -s -u admin:[REDACTED password] http://localhost/x');
   for (const text of ['curl -u "$USER:$PASS" http://localhost', 'docker run -u 1000:1000 image', 'the caiman_file is here', '12:30']) assert.equal(redact(text).count, 0, text);
 });
+
+test('deleting many files or a whole table at once is flagged; looking and deleting one row are not', () => {
+  const { assessCommand } = require('../src/main/shell'); // judges the text only, nothing runs
+  for (const cmd of ['find . -name "*.js" -exec rm {} \\;', 'Get-ChildItem -Recurse | Remove-Item -Force', 'ls | xargs rm', 'sqlite3 a.db "delete from users"', 'npx prisma migrate reset --force',
+    'php artisan migrate:fresh', 'rails db:drop', 'python manage.py flush --no-input']) assert.equal(assessCommand(cmd).dangerous, true, cmd);
+  for (const cmd of ['find . -name "*.js" -exec grep -l foo {} \\;', 'Get-ChildItem -Recurse | Select-Object Name', 'ls | xargs wc -l', 'sqlite3 a.db "delete from users where id = 3"', 'npx prisma migrate dev',
+    'php artisan migrate', 'rails db:migrate', 'python manage.py migrate']) assert.equal(assessCommand(cmd).dangerous, false, cmd);
+});
