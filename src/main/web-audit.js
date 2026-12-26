@@ -1,6 +1,60 @@
 const fs = require('fs');
 const path = require('path');
 
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+const some = (list) => [...new Set(list)].slice(0, 4).join(', ') + (new Set(list).size > 4 ? ', …' : '');
+
+/**
+ * What a visitor would run into on a plain page: a link to a page that is not there, a picture that is missing, a button
+ * whose function nobody wrote. The page loads without an error, so a look at it does not show them.
+ */
+function deadEnds(projectDir, file, html) {
+  const issues = [], name = path.relative(projectDir, file).replace(/\\/g, '/'), dir = path.dirname(file);
+  const page = html.replace(/<!--[\s\S]*?-->/g, '');
+  const inline = [...page.matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  const srcs = [...page.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1].split(/[?#]/)[0]);
+  const foreign = srcs.some((src) => /^(?:https?:)?\/\//i.test(src)); // a library may define anything
+  const local = srcs.filter((src) => !/^(?:[a-z]+:|\/\/)/i.test(src)).map((src) => read(path.resolve(dir, src.replace(/^\//, ''))) ?? read(path.resolve(projectDir, src.replace(/^\//, ''))));
+  const scripts = [...inline, ...local.map((x) => x || '')].join('\n');
+  const tags = page.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  // Templates of another program ("{{ url }}", "<%= x %>", "<?php") are filled in later.
+  const later = (ref) => /[{}$%<>]|^\s*$/.test(ref);
+  const there = (ref) => {
+    let clean = ref.split(/[?#]/)[0]; try { clean = decodeURIComponent(clean); } catch { /* as it is */ }
+    const bare = clean.replace(/^\//, '');
+    return [path.resolve(dir, bare), path.resolve(projectDir, bare), path.resolve(projectDir, 'public', bare)].some((abs) => fs.existsSync(abs) || fs.existsSync(`${abs}.html`));
+  };
+  const pages = [], anchors = [], pictures = [];
+  for (const m of tags.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["']/gi)) {
+    const ref = m[1].trim();
+    if (later(ref) || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(ref)) continue;
+    if (ref.startsWith('#')) {
+      const id = ref.slice(1), known = new RegExp(`(?<![\\w-])(?:id|name)\\s*=\\s*["']${id.replace(/[^\w-]/g, '\\$&')}["']`);
+      // "#/about" is a route of a script; an id the scripts mention may be made there.
+      if (id && id !== 'top' && !id.startsWith('/') && !known.test(page) && !scripts.includes(id)) anchors.push(ref);
+    } else if (/\.html?(?:[?#]|$)/i.test(ref) && !there(ref)) pages.push(ref);
+  }
+  for (const m of tags.matchAll(/<(?:img|source|video|audio)\b[^>]*?\ssrc\s*=\s*["']([^"']*)["']/gi)) {
+    const ref = m[1].trim();
+    if (!later(ref) && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(ref) && !there(ref)) pictures.push(ref);
+  }
+  if (pages.length) issues.push(`${name}: links to ${some(pages)}, which ${new Set(pages).size === 1 ? 'does' : 'do'} not exist`);
+  if (anchors.length) issues.push(`${name}: links to ${some(anchors)}, but nothing on the page has that id`);
+  if (pictures.length) issues.push(`${name}: shows ${some(pictures)}, which ${new Set(pictures).size === 1 ? 'does' : 'do'} not exist`);
+  if (!foreign && !local.includes(null)) {
+    const missing = [];
+    for (const m of tags.matchAll(/\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      const call = (m[1] ?? m[2]).trim().match(/^(?:return\s+)?([A-Za-z_$][\w$]*)\s*\(/)?.[1];
+      if (call && typeof globalThis[call] !== 'function' && !/^(?:alert|confirm|prompt|open|print|close|scrollTo|scrollBy|if|for|while|switch|function|submit|focus|history|requestAnimationFrame)$/.test(call) && !new RegExp(`(?<![\\w$])${call.replace(/\$/g, '\\$')}(?![\\w$])`).test(scripts)) missing.push(`${call}()`);
+    }
+    if (missing.length) issues.push(`${name}: a control calls ${some(missing)}, which no script of the page defines: it does nothing when used`);
+    const ids = [...inline.join('\n').matchAll(/getElementById\(\s*['"]([\w-]+)['"]\s*\)/g)].map((m) => m[1]).filter((id) => !new RegExp(`(?<![\\w-])id\\s*=\\s*\\\\?["'\`]?${id}(?![\\w-])|\\.id\\s*=\\s*["'\`]${id}["'\`]|['"]id['"]\\s*,\\s*["']${id}["']`).test(page + scripts));
+    if (ids.length) issues.push(`${name}: its script looks for #${some(ids).replace(/, (?!…)/g, ', #')}, which is not on the page`);
+  }
+  if (/\blorem ipsum\b/i.test(tags)) issues.push(`${name}: still holds "lorem ipsum" filler instead of real text`);
+  return issues;
+}
+
 /**
  * Audits edited static web files (.html/.js) for broken local asset links,
  * duplicate HTML element IDs, and JS DOM ID lookups missing from sibling HTML.
@@ -31,17 +85,20 @@ function auditWebFiles(projectDir, editedFiles) {
     const idCounts = new Map();
 
     // 1. Duplicate id="..." in HTML
-    for (const m of html.matchAll(/\bid\s*=\s*(['"])([^'"\s]+)\1/gi)) {
+    for (const m of html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[\s\S]*?<\/\1>/gi, '').matchAll(/(?<![\w-])id\s*=\s*(['"])([^'"\s]+)\1/gi)) {
       const id = m[2];
       idCounts.set(id, (idCounts.get(id) || 0) + 1);
     }
     if (!idsByDir.has(dir)) idsByDir.set(dir, new Set());
+    for (const m of html.matchAll(/(?<![\w-])id\s*=\s*(['"])([^'"\s]+)\1/gi)) idsByDir.get(dir).add(m[2]); // also those a script on the page writes
     for (const [id, count] of idCounts) {
       idsByDir.get(dir).add(id);
       if (count > 1 && files.includes(hf)) {
         issues.push(`${relHtml}: duplicate id="${id}" (${count} times)`);
       }
     }
+
+    if (files.includes(hf)) issues.push(...deadEnds(projectDir, hf, html));
 
     // 2. Missing local <script src> / <link rel="stylesheet" href>
     if (files.includes(hf)) {
