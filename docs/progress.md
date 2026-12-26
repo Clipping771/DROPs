@@ -44,10 +44,11 @@ Read this first in every new session.
 
 - Finding 27, found by a UI test: an approved plan without checks is carried out by the model itself.
 - Last full run on `dddbb42`: core 1017 passed, 0 failed, 5 skipped (111 files). UI 111 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
+- Finding 28, found by the benchmark: the speed of a server that writes silently was measured wrongly, so it was cut off after two minutes. Core after it (`3f45461`): 1018 passed, 0 failed, 5 skipped.
 - Final assessment: `docs/assessment.md`.
 
 ## In progress
-- Benchmark with Bonsai 2 27B: 117 runs, three conditions side by side. 7 done. The server has been offline since 26 December, 04:09 UTC; the queue waits for it and goes on by itself. The new version is frozen at `dddbb42`.
+- Benchmark with Bonsai 2 27B: 117 runs, three conditions side by side. Started again from zero on 26 December, 05:33 UTC, because the restarted server behaves differently (no thinking unless asked). Old against new comes first in each round. The new version is frozen at `3f45461`.
 
 ## Next
 - Put the results into `docs/assessment.md`. Push or open a pull request only after the owner's yes.
