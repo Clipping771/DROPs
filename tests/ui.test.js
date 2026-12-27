@@ -5291,6 +5291,8 @@ test('Settings: words that can be changed are marked in both themes, every page 
   for (const page of [pages.at(-1), pages[6], pages[4], pages[0]]) {
     if (page === pages[6]) await resizeWindow(1280, 720); // the window gets narrow while the page is open
     await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
+    // The row stays for someone who walks it with the keyboard. A key pressed on this PC during the test must not count as that.
+    await win.evaluate(() => /** @type {HTMLElement} */ (document.activeElement)?.blur());
     await resizeWindow(800, 600); // on the surface (General) the search is there, and the row of names is not
     const seen = await win.waitForFunction(() => { const b = document.querySelector('.settings-page [data-nav].on'), r = b.getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && getComputedStyle(b.closest('.set-nav')).opacity === (b.dataset.nav === 'general' ? '0' : '1'); }, null, { timeout: 4000 }).then(() => true, () => false);
     assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);
