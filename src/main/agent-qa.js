@@ -245,7 +245,8 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
     ? ` Self-check passed. Run check_requirement with use_qa: true to verify ${req.id}.`
     : ' Self-check passed. Independent QA evidence is pending.')
     : failedAttack ? ` The app accepted misuse it must refuse (${failedAttack.label}). Fix the app so it refuses it, then run the check again.` : '';
-  const body = results.length > 1 ? `\n${lines.join('\n')}` : `: ${first.detail}`;
+  const failedAt = results.findIndex((r) => !r.passed);
+  const body = (results.length > 1 ? `\n${lines.join('\n')}` : `: ${first.detail}`) + (useQa && failedAt >= 0 ? describeCheck(checks[failedAt]) : '');
   // The same requirement failing again: debug it, do not guess.
   let debug = '';
   if (!passed && run) {
@@ -254,6 +255,19 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
     if (run.reqFails.get(req.id) >= 2 && !run.debugMode) { run.debugMode = true; run.debugTestFiles = new Set(); debug = `\n${guards.DEBUG_PROTOCOL}`; session.emit('notice', { internal: true, message: `${req.id} failed twice: DROPs switched the agent to step-by-step root-cause debugging.` }); }
   }
   return finish(`${req.id} ${req.status === 'verified' ? 'VERIFIED' : 'NOT verified'} (${useQa ? 'QA ' : ''}${checks[0].kind}${(req.qaNeg || []).length && useQa ? ` + ${req.qaNeg.length} adversarial` : ''})${body}${note}${debug}`, passed);
+}
+
+const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+const readable = (html) => html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+const isJson = (text) => { try { JSON.parse(text); return true; } catch { return false; } };
+
+/** What a failed check did and what it wanted to see. "Expected text not found" alone sent the agent guessing for minutes. */
+function describeCheck(c) {
+  if (!['browser', 'http'].includes(c.kind)) return '';
+  const steps = c.kind === 'http' ? `${c.method || 'GET'} ${c.url}${c.body ? ` with ${typeof c.body === 'string' ? c.body : JSON.stringify(c.body)}` : ''}`
+    : (c.steps || []).map((st) => [st.action, st.url || st.target || st.key, st.value !== undefined ? `= ${st.value}` : ''].filter(Boolean).join(' ')).join('; ');
+  const wants = [c.expect && `must show "${c.expect}"`, c.expect_url && `must end on ${c.expect_url}`, c.expect_status && `must answer HTTP ${c.expect_status}`, c.forbid && `must not show "${c.forbid}"`].filter(Boolean).join(' and ');
+  return `\nWhat the check does: ${steps.slice(0, 900)}. Then it ${wants}.`;
 }
 
 /** Runs one check definition. Browser checks use a fresh browser (no leftover login). */
@@ -354,14 +368,16 @@ async function runOneCheck(session, c, reqId, ctx, run) {
           await session.emitFrame(key, `${reqId} check: ${st.action}`);
           // A refusal (401, an error message) is the expected result of an attack, not a broken app.
           if (last.issue && !c.negative) {
-            if (!REFUSAL.test(last.issue)) { issue = last.issue; break; }
+            // A form sent again with the same answer looks the same: it did work, the server was asked.
+            if (!REFUSAL.test(last.issue) && !(last.sent && / changed nothing on /.test(last.issue))) { issue = last.issue; break; }
             refused = last.issue;
           }
         }
       } finally { await browser.act(key, { action: 'close' }).catch(() => {}); }
       const text = last?.visibleText || '';
       const url = last?.url || '';
-      const okText = !expect || text.includes(expect);
+      const whole = oneLine(last?.pageText || text);
+      const okText = !expect || whole.includes(oneLine(expect));
       // The app said no to an input. Right when the page then shows what the spec asks for, else that is the problem.
       if (refused && !okText) issue = refused;
       let okUrl = true;
@@ -371,7 +387,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
           okUrl = actual === expectUrl || (expectUrl.endsWith('/') ? actual.startsWith(expectUrl) : actual.startsWith(expectUrl + '/'));
         } catch { okUrl = false; }
       }
-      const okForbid = !forbid || !text.includes(forbid);
+      const okForbid = !forbid || !whole.includes(oneLine(forbid));
       passed = Boolean(url) && !issue && okText && okUrl && okForbid;
       detail = issue ? `the browser showed a problem: ${issue}`
         : `${steps.length} step(s) ran;${expect ? ` expected text ${okText ? 'found' : 'NOT found'};` : ''}${expectUrl ? ` page ${okUrl ? 'is' : 'is NOT'} on ${expectUrl} (${url || 'no URL'});` : ''}${forbid ? ` forbidden text ${okForbid ? 'absent' : 'SHOWN'};` : ''}\n${text.slice(0, 1200)}`;
@@ -383,13 +399,14 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(url) || (!expect && !wantStatus)) return { refused: 'kind=http needs a local URL of the running app (http://localhost:<port>/…) and `expect` text (or `expect_status`).' };
       const raw = c.body ? (typeof c.body === 'string' ? c.body : JSON.stringify(c.body)) : undefined;
       const bodyWithCredentials = fillDemoCredentials(raw, url, true);
-      const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: c.body ? { 'content-type': 'application/json' } : {}, body: bodyWithCredentials, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
+      const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: raw ? { 'content-type': isJson(raw) ? 'application/json' : 'application/x-www-form-urlencoded' } : {}, body: bodyWithCredentials, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
       const rawBody = await res.text();
       const okText = !expect || rawBody.includes(expect);
-      const okStatus = wantStatus ? res.status === wantStatus : (res.ok || (c.negative && res.status >= 300));
+      // A refusal the spec asks for: right when it says the words of the spec.
+      const okStatus = wantStatus ? res.status === wantStatus : (res.ok || (c.negative && res.status >= 300) || (!!expect && okText && REFUSAL.test(`HTTP ${res.status} `)));
       const okForbid = !forbid || !rawBody.includes(forbid);
       passed = okText && okStatus && okForbid;
-      detail = `HTTP ${res.status}${wantStatus ? ` (expected ${wantStatus})` : ''}${expect ? `, expected text ${okText ? 'found' : 'NOT found'}` : ''}${forbid ? `, forbidden text ${okForbid ? 'absent' : 'SHOWN'}` : ''}\n${rawBody.slice(0, 1200)}`;
+      detail = `HTTP ${res.status}${wantStatus ? ` (expected ${wantStatus})` : ''}${expect ? `, expected text ${okText ? 'found' : 'NOT found'}` : ''}${forbid ? `, forbidden text ${okForbid ? 'absent' : 'SHOWN'}` : ''}\n${(/html/i.test(res.headers.get('content-type') || '') ? readable(rawBody) : rawBody).slice(0, 1200)}`;
     }
   } catch (e) {
     passed = false; detail = `the check could not run: ${String(e.message || e).split('\n')[0]}`;

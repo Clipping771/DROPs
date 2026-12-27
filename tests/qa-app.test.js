@@ -92,3 +92,43 @@ test('the port of a spec, and what counts as data of the app', () => {
     assert.equal(sourceFingerprint(dir, null, ['data.json']), (put('data.json', '[2]'), sourceFingerprint(dir, null, ['data.json'])));
   } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 });
+
+// A second run on the same day: 106 requests, 0 of 7, and every "failure" was a fault of the checker.
+test('QA says what a failed check wanted, and reads a page the way a user does', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-qa-read-'));
+  fs.writeFileSync(path.join(dir, 'server.js'), '// v1\n');
+  const types = [];
+  const srv = http.createServer((q, r) => {
+    let body = ''; q.on('data', (c) => { body += c; }).on('end', () => {
+      if (q.method === 'POST') types.push(q.headers['content-type']);
+      const full = q.method === 'POST' && new URLSearchParams(body).get('n') === '1';
+      r.writeHead(full ? 400 : 200, { 'content-type': 'text/html' });
+      r.end(`<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><style>button{text-transform:uppercase}</style><title>B</title>${full ? '<p>Fully booked</p>' : ''}<form method="post"><label>N <input name="n"></label><button>Cancel it</button></form>${'<p>A line of the list</p>'.repeat(300)}<table><tr><td>Bob</td><td>2 people</td></tr></table>`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, () => r()));
+  t.after(() => { srv.close(); srv.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const url = `http://localhost:${/** @type {any} */ (srv.address()).port}`, open = { action: 'open', url: `${url}/` };
+  const send = [{ action: 'fill', target: 'N', value: '1' }, { action: 'click', target: 'Cancel it' }];
+  const q = qa(dir, [], url), judge = (check) => { q.req('FR-1').qa = check; return q.check('FR-1'); };
+  assert.match(await judge({ kind: 'browser', steps: [open], expect: 'Cancel it' }), /FR-1 VERIFIED/, 'capitals made by CSS');
+  assert.match(await judge({ kind: 'browser', steps: [open], expect: 'Bob 2 people' }), /FR-1 VERIFIED/, 'the end of a long page, two cells of a table');
+  assert.match(await judge({ kind: 'browser', steps: [open, ...send, ...send], expect: 'Fully booked' }), /FR-1 VERIFIED/, 'the same answer twice is an answer');
+  assert.match(await judge({ kind: 'http', method: 'POST', url: `${url}/`, body: 'n=1', expect: 'Fully booked' }), /FR-1 VERIFIED/, 'a form, sent as a form');
+  assert.equal(types.at(-1), 'application/x-www-form-urlencoded');
+  const said = await judge({ kind: 'browser', steps: [open, ...send], expect: 'Sold out' });
+  assert.match(said, /NOT verified[\s\S]*fill N = 1; click Cancel it\. Then it must show "Sold out"/);
+  assert.match(await judge({ kind: 'http', url: `${url}/nothing`, expect: 'Sold out' }), /NOT verified \(QA http\): HTTP 200, expected text NOT found\n(?!.*<)/, 'words, not the style sheet');
+  assert.match(await judge({ kind: 'http', method: 'POST', url: `${url}/`, body: 'n=1', expect: 'Welcome' }), /NOT verified/, 'a refusal without the words of the spec stays a failure');
+});
+
+test('a button that does nothing is still a fault', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { dir, url } = await app(t), q = qa(dir, [], url);
+  const dead = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>D</title><p>Saved</p><button type="button">Save</button>'); });
+  await new Promise((r) => dead.listen(0, () => r()));
+  t.after(() => { dead.close(); dead.closeAllConnections(); });
+  q.req('FR-1').qa = { kind: 'browser', steps: [{ action: 'open', url: `http://localhost:${/** @type {any} */ (dead.address()).port}/` }, { action: 'click', target: 'Save' }], expect: 'Saved' };
+  assert.match(await q.check('FR-1'), /NOT verified[\s\S]*changed nothing/);
+});

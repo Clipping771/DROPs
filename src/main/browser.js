@@ -493,7 +493,7 @@ class BrowserSession {
     page.setDefaultTimeout(ACTION_TIMEOUT);
     page.on('console', (m) => { if (m.type() === 'error') this.pushEvent(`console error: ${m.text().slice(0, 300)}`); });
     page.on('pageerror', (e) => this.pushEvent(`page error: ${String(e.message || e).slice(0, 300)}`));
-    page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) this.inflight.add(q); });
+    page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) { this.inflight.add(q); this.sent = true; } });
     page.on('requestfinished', (q) => this.inflight.delete(q));
     page.on('response', (r) => {
       const t = r.request().resourceType();
@@ -918,6 +918,14 @@ async function snapshot(page, s, { full = false } = {}) {
     const shape = (el) => { const parts = []; for (let n = el.parentElement, i = 0; n && n !== document.body && i < 6; n = n.parentElement, i++) parts.push(n.tagName + '.' + [...n.classList].sort().join('.')); return parts.join('>'); };
     const dupes = [...byId.entries()].filter(([, els]) => els.length > 1 && new Set(els.map(shape)).size > 1).map(([k, els]) => `${k} ×${els.length}`).slice(0, 8);
     const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+    // The words as they are written, without the capitals that CSS makes of them, and further than the model is shown.
+    let written = '';
+    try {
+      const plain = new CSSStyleSheet(), before = document.adoptedStyleSheets;
+      plain.replaceSync('*{text-transform:none!important}');
+      document.adoptedStyleSheets = [...before, plain];
+      try { written = (document.body?.innerText || '').slice(0, 200000); } finally { document.adoptedStyleSheets = before; }
+    } catch { /* an old browser: the shown text has to do */ }
     const layoutIssues = [];
     if (document.documentElement.scrollWidth > window.innerWidth + 1) layoutIssues.push('the page scrolls sideways at this width');
     const boxes = [];
@@ -961,7 +969,7 @@ async function snapshot(page, s, { full = false } = {}) {
       }
     }
     const noViewport = location.hostname && !document.querySelector('meta[name="viewport"]') && /^(?:localhost|127\.)/.test(location.hostname);
-    return { brokenText, noViewport, title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
+    return { written, whole: text.slice(0, 200000), brokenText, noViewport, title: document.title, text: text.length > maxText ? text.slice(0, maxText) + `\n[… ${text.length - maxText} more characters; use action "read" with full=true]` : text, items, alerts, dupes, layoutIssues };
   }, full ? 20000 : 3000);
   const visFrames = (await visibleFramesList(page)).slice(0, 8);
   const reg = getFrameReg(page);
@@ -1046,7 +1054,7 @@ async function snapshot(page, s, { full = false } = {}) {
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
     `Visible text:\n${combinedVisibleText || '(empty page)'}`,
   ].filter(Boolean).join('\n');
-  return { text, url, visibleText: combinedVisibleText };
+  return { text, url, visibleText: combinedVisibleText, pageText: [info.whole, info.written, ...frameTexts].filter(Boolean).join('\n\n') };
 }
 
 /**
@@ -1461,6 +1469,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
   };
 
   let played = null;
+  s.sent = false;
   try {
     switch (action) {
       case 'open': {
@@ -1971,7 +1980,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       : still ? 'Note: nothing on the page changed after this step (same address, same text). That is right if this step should do nothing here.' : '',
     together,
   ].filter(Boolean).join('\n');
-  return { ...view, text: `${played ? `${played.text}\n\nThe page now:\n` : ''}${extra ? `${text}\n${extra}` : text}`, issue, still };
+  return { ...view, text: `${played ? `${played.text}\n\nThe page now:\n` : ''}${extra ? `${text}\n${extra}` : text}`, issue, still, sent: !!s.sent };
 }
 
 /** Says what was really used when a control's name only contains the asked words; '' when it is the one that was named. */
