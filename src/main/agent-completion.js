@@ -124,6 +124,12 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
 const CANNOT = /\b(cannot|can't|impossible|unable|not possible|blocked|out of scope|sombhob na|somvob na|parbo na|kora jabe na|kora jay na|possible na)\b|সম্ভব না|পারব না|করা যাবে না|করা যায় না/i;
 const PRE_EXISTING = /\b(pre-existing|already fail|original code|unrelated|age thekei|aage thekei|age theke|aage theke)\b|আগে থেকেই|সম্পর্ক নেই|সম্পর্কিত নয়/i;
 
+/** A short request, word for word: a small model checks what it wrote and does not see that a part was never done. */
+const asked = (session) => {
+  const goal = session.data.lastUserGoal, text = String(goal?.full || goal?.text || '').trim();
+  return text && text.length <= 600 ? ` The check must be about what was asked: "${text}". First see that each thing asked for there is really in your work; a part that is missing is done before the check.` : '';
+};
+
 async function verificationFindings(session, t, replyText, findings) {
   const { s, run, signal } = t;
   dropScratchFailures(session.data, run, session.data.projectDir);
@@ -150,7 +156,7 @@ async function verificationFindings(session, t, replyText, findings) {
     const repeated = run.nudges >= 1 && run.lastNudgeReply && replyText.trim().toLowerCase() === run.lastNudgeReply;
     if (!(run.nudges >= 1 && (impossible || repeated))) {
       run.verifyNudges = (run.verifyNudges || 0) + 1;
-      findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
+      findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count.${asked(session)} If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
       session.emit('notice', { internal: true, message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
     }
@@ -769,6 +775,16 @@ function givenUpLabel(session, t, message, replyText) {
 
 const MAX_NUDGES = 8;
 
+/** A test that was red before this request is no fault of the work, and the user hears about it from DROPs. */
+function oldFailureLabel(session, t, message) {
+  const old = t.run.oldFailures;
+  if (!old?.length || t.run.oldFailuresLabeled || !Array.isArray(message?.content)) return;
+  t.run.oldFailuresLabeled = true;
+  const label = `\n\n> **DROPs:** ${old.length === 1 ? '1 test still fails' : `${old.length} tests still fail`}, and it was so before this request too: ${old.slice(0, 5).join(', ')}.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, aside: true, message: `Failed before this request too: ${old.slice(0, 5).join(', ')}` });
+}
+
 /** Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled. */
 function uiIssueLabel(session, t, message) {
   const { run } = t;
@@ -800,6 +816,7 @@ function capLabels(session, t, message) {
     session.emit('notice', { label, message: 'No file was changed in this reply.' });
   }
   uiIssueLabel(session, t, message);
+  oldFailureLabel(session, t, message);
   planFollowUpLabel(session, t, message, true);
   if (run.capLabeled) return;
   run.capLabeled = true;
@@ -944,6 +961,7 @@ async function verifyCompletion(session, t, message) {
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);
+    oldFailureLabel(session, t, message);
     givenUpLabel(session, t, message, replyText);
     return null;
   }

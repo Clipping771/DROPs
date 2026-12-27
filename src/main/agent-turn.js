@@ -32,7 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
-const { noteLater, goalText, fullRequest, wantsPlanOnly, planAgreed } = require('./user-goal');
+const { noteLater, goalText, fullRequest, isBanglish, wantsNoChange, wantsPlanOnly, planAgreed } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
@@ -66,6 +66,7 @@ function noteUserRequest(session, t) {
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
       ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
       ...(wantsPlanOnly(text) ? { planOnly: true } : {}) };
+    t.noChange = wantsNoChange(text);
   } else if (session.data.lastUserGoal?.planOnly) {
     planAgreed(session.data.lastUserGoal);
     t.planAgreed = true;
@@ -115,8 +116,10 @@ async function buildUserBlocks(session, t, images) {
     session.data.lastInterruptedError = null;
   }
   if (t.userBugReport) {
-    userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
+    userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), ${t.noChange ? 'find the root cause and explain it' : 'fix the root cause, and verify the exact reported behavior'}.` });
   }
+  if ((!s.responseLanguage || s.responseLanguage === 'en') && isBanglish(text)) userBlocks.push({ type: 'text', text: '[DROPs] The user writes Bangla in Latin letters (Banglish), not Hindi. Answer in Banglish, with short plain words.' });
+  if (t.noChange) userBlocks.push({ type: 'text', text: '[DROPs] The user wants an answer only: change no file in this turn, not even to fix what you find. Say what is wrong, where, and what the change would be.' });
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
   const moreSkills = session.skillHint?.(text);
   if (moreSkills) userBlocks.push({ type: 'text', text: moreSkills });
@@ -316,7 +319,7 @@ function createRunState(session, t) {
   const run = {
     specAsked: !!t.specAsked,
     model: t.opts.model, fingerprint: t.fingerprint, verificationFingerprint: null,
-    userReportedBug: t.userBugReport, prevAssistantReply,
+    userReportedBug: t.userBugReport && !t.noChange, prevAssistantReply,
     edited: false, milestoneDirty: false, verifiedAfterEdit: true, lastVerify: null, nudges: 0, steps: 0,
     editedFiles: new Set(), diagErrors: new Map(), cross: { baseline: new Set(), before: [], gen: 0, checkedGen: -1, last: [] }, guard: new guards.LoopGuard(3), verify: ctxEngine.projectProfile(session.data.projectDir).verify,
   };
@@ -330,8 +333,9 @@ function createRunState(session, t) {
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   run.goesOn = discipline.goesOn(text);
   // Plan mode and review mode have rules of their own.
+  run.noChange = !!t.noChange;
   run.planOnly = !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && session.data.lastUserGoal?.planOnly === true;
-  if (run.planOnly) run.planRequired = false;
+  if (run.planOnly || run.noChange) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));

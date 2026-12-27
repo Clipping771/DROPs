@@ -283,7 +283,7 @@ class AgentSession {
   }
 
   emit(type, payload = {}) {
-    if (type === 'notice' && payload.label) (this.turnNotes ||= []).push(payload.label); // shown on the result card
+    if (type === 'notice' && payload.label && !payload.aside) (this.turnNotes ||= []).push(payload.label); // shown on the result card
     if (type === 'turn-start' || type === 'iteration-start' || type === 'done') {
       this.liveTools.clear();
       this.writing = false;

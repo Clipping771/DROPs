@@ -430,7 +430,15 @@ class BrowserSession {
     const st = this.pageState(page);
     if (st) st.explicitLoopbackNav = targetIsLoopback;
     try {
-      return await page.goto(url, opts);
+      // After a page that could not be opened, the browser is still on its way to its own error page: once more, then.
+      // (and it loads the page again by itself as soon as the server answers).
+      for (let left = 3; ; left--) {
+        try { return await page.goto(url, opts); } catch (e) {
+          const by = /interrupted by another navigation to "([^"]*)"/.exec(String(e?.message))?.[1];
+          if (!left || !by || !(by.startsWith('chrome-error:') || by === new URL(url).href)) throw e;
+          await page.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
+        }
+      }
     } finally {
       if (st) st.explicitLoopbackNav = false;
     }
@@ -1479,6 +1487,9 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         if (!(await hostAllowed(new URL(url).hostname))) throw new Error(`${new URL(url).hostname} is on a private network. The browser opens this computer (localhost) and the public internet only.`);
         emitCursor(true, 'Opening ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 38), 0.52, 0.44);
         const r = await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => { throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}. Is the app running (start_process) and listening on that port?`); });
+        // The page is there now: that the server was not running yet a moment ago is no problem of the page.
+        const opened = new URL(url).href.slice(0, 160);
+        s.events = s.events.filter((e) => !(e.startsWith(`request failed: GET ${opened} (`) && /ERR_(?:CONNECTION|EMPTY_RESPONSE|ADDRESS|NAME)/.test(e)));
         s.lastStatus = r?.status() ?? null;
         s._lastTitle = await page.title().catch(() => '');
         await settle();
