@@ -64,7 +64,7 @@ test('safeMarkdownSlice prevents raw half-typed syntax from flashing on screen',
   assert.equal(bangla.slice(ends[3], ends[4]), 'কো');
 });
 
-test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and accessibility', () => {
+test('TypewriterMessage shows nothing before the first token, handles reduced-motion, completeNow, and accessibility', () => {
   const attrs = new Map();
   const makeNode = (tag) => {
     const node = {
@@ -104,7 +104,7 @@ test('TypewriterMessage handles pre-token dots, reduced-motion, completeNow, and
       onComplete: (txt) => { completedText = txt; },
     });
 
-    assert.ok(tw.dotsEl, 'dots should be mounted before first token');
+    assert.equal(host.children[0], tw.bodyEl, 'nothing stands before the text while it is awaited');
     tw.pushText('Hello **world**!', true);
     assert.equal(rendered, 'Hello **world**!');
     assert.equal(completedText, 'Hello **world**!');

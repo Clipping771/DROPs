@@ -2035,27 +2035,7 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.keyboard.press('Enter');
     const typing = win.getByRole('status', { name: 'DROPs is preparing a reply' });
     await typing.waitFor({ state: 'visible' });
-    assert.equal(await typing.locator('.chat-typing-mark i').count(), 3);
-    const dots = typing.locator('.chat-typing-mark i');
-    assert.deepEqual(await dots.evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
-      ['chat-dot-hop', 'chat-dot-slide-first', 'chat-dot-slide-second']);
-    assert.deepEqual(await dots.first().evaluate((el) => {
-      const root = document.documentElement;
-      const original = root.dataset.theme;
-      try {
-        return ['dark', 'light'].map((theme) => {
-          root.dataset.theme = theme;
-          return getComputedStyle(el).backgroundColor;
-        });
-      } finally {
-        if (original === undefined) delete root.dataset.theme;
-        else root.dataset.theme = original;
-      }
-    }), ['rgb(255, 255, 255)', 'rgb(0, 0, 0)']);
-    await win.emulateMedia({ reducedMotion: 'reduce' });
-    assert.deepEqual(await dots.evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
-      ['none', 'none', 'none']);
-    await win.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.deepEqual(await typing.evaluate((el) => [el.childElementCount, el.offsetWidth, el.offsetHeight]), [0, 1, 1], 'nothing jumps in the chat while a reply is awaited');
 
     await win.evaluate(() => {
       const whole = 'Immediate foreground answer.', watch = new MutationObserver(() => {
