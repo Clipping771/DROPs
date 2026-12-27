@@ -100,7 +100,7 @@ How to read the marks:
 | 81 | A library or a command line tool with a spec was checked with a browser, and the agent built a server for it | Seen: 15 minutes, 0 of 7. Fixed: QA writes scripts that call the code | Tests: `qa-script.test.js`; after it 334 s and 366 s, 7 of 7 |
 | 82 | A check that cannot run was blamed on the work | Seen. Fixed: written once more, else taken back | Test: `qa-script.test.js` |
 | 83 | Proven steps were called "not tested" (parts of "a; b", sentences, "passes 13 tests") | Seen. Fixed | Test: `step-proof.test.js` |
-| 84 | Harmless comparisons in inline code were blocked as writes; `(?i)` made a search fail | Seen. Fixed | Tests: `security.test.js`, `features.test.js` |
+| 84 | Harmless comparisons in inline code were blocked as writes; `(?i)` made a search fail | Seen. Fixed | Test: `test-trick.test.js` |
 | 85 | `textarea`, `label="Dark mode"`, `name=email` were not found on a page, each after 10 seconds, and then the whole browser was blocked | Seen: the task ended unfinished after 337 s. Fixed: the names work, a missing one is answered with what is there, only the same action is held back | Test: `browser-names.test.js`; after it 133 s, finished |
 | 86 | A one-line script whose quotes the shell broke counted as a failed check of the project | Seen: a solved task was shown as failed. Fixed | Test: `step-proof.test.js` |
 | 87 | A check that starts without its data file was refused as dangerous | Seen: 6 good checks thrown away, 853 s. Fixed: each check runs in a throwaway copy of the project and can delete only there | Test: `qa-script.test.js` |
