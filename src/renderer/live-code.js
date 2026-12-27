@@ -71,43 +71,57 @@
   }
 
   const plain = (/** @type {string} */ s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  /** Coloured as one piece, then cut into lines: a colour that runs over a line end is opened again on the next line. */
-  function colour(/** @type {string} */ text, /** @type {string} */ lang) {
-    const known = typeof hljs !== 'undefined' && lang && hljs.getLanguage(lang);
-    if (!known) return text.split('\n').map(plain);
+  /** Colours lines as one piece. A colour that runs over a line end is opened again on the next line; `open` is what runs on after each line. */
+  function piece(/** @type {string[]} */ lines, /** @type {string} */ lang) {
     /** @type {string[]} */
-    const open = [];
-    return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value.split('\n').map((line) => {
-      const start = open.join('');
-      for (const tag of line.match(/<span[^>]*>|<\/span>/g) || []) if (tag === '</span>') open.pop(); else open.push(tag);
-      return start + line + '</span>'.repeat(open.length);
+    let running = [];
+    return hljs.highlight(lines.join('\n'), { language: lang, ignoreIllegals: true }).value.split('\n').map((line) => {
+      const start = running.join('');
+      running = running.slice();
+      for (const tag of line.match(/<span[^>]*>|<\/span>/g) || []) if (tag === '</span>') running.pop(); else running.push(tag);
+      return { html: start + line + '</span>'.repeat(running.length), open: running };
     });
   }
 
-  const WHOLE = 40000, TAIL = 24000, ROWS = 2000;
-  /** A long text is coloured only near its end, where it grows; what stands above keeps the colours it has. */
-  function tail(/** @type {Part} */ part) {
-    if (part.text.length <= WHOLE) return { from: 0, html: colour(part.text, part.lang) };
-    const cut = part.text.indexOf('\n', part.text.length - TAIL) + 1, above = part.text.slice(0, cut);
-    let lang = part.lang;
-    // The end of a page is often its script or its styles.
-    if (/^(?:html?|vue|svelte|xml)$/.test(lang)) { const inside = [...above.matchAll(/<(\/?)(script|style)\b/gi)].pop(); if (inside && !inside[1]) lang = inside[2].toLowerCase() === 'style' ? 'css' : 'javascript'; }
-    return { from: above.split('\n').length - 1, html: colour(part.text.slice(cut), lang) };
+  const SLACK = 8, MOST = 12000;
+  /**
+   * Colours a text that grows. Colouring costs about 3 ms for a thousand letters, so lines are done once: each call starts at the
+   * last line where no colour ran on, a few lines above the end. A page's script and styles go on in their own language.
+   */
+  function painter(/** @type {string} */ lang) {
+    const known = typeof hljs !== 'undefined' && !!lang && !!hljs.getLanguage(lang);
+    let at = 0, inside = '';
+    return (/** @type {string[]} */ lines, end = lines.length) => {
+      const from = at, part = lines.slice(from, end);
+      if (!known) { at = Math.max(0, end - 1); return { from, html: part.map(plain) }; }
+      const close = inside ? part.findIndex((l) => /<\/(?:script|style)\b/i.test(l)) : 0, own = close < 0 ? part.length : close;
+      /** @type {{ html: string, next: string | null }[]} */
+      const done = [];
+      if (own) for (const l of piece(part.slice(0, own), inside)) done.push({ html: l.html, next: l.open.length ? null : inside });
+      if (own < part.length) for (const l of piece(part.slice(own), lang)) done.push({ html: l.html, next: !l.open.length ? '' : l.open.length === 1 ? /language-(javascript|css)/.exec(l.open[0])?.[1] ?? null : null });
+      for (let i = done.length - SLACK; i > 0; i--) { const next = done[i - 1].next; if (next !== null) { at = from + i; inside = next; break; } }
+      // One comment or text over very many lines: go on without its colour rather than do it all again each time.
+      if (at === from && done.length > SLACK && part.reduce((n, l) => n + l.length, 0) > MOST) at = end - SLACK;
+      return { from, html: done.map((l) => l.html) };
+    };
   }
 
-  /** Draws what came in so far into a box. Only lines that changed are touched. */
+  const BLOCK = 40;
+  /** Draws what came in so far into a box. Only lines that changed are touched; lines stand in blocks, so the browser can skip those out of sight. */
   function view(/** @type {HTMLElement} */ box, /** @type {string} */ name) {
     /** @type {{ html: string, el: HTMLElement }[]} */
     let rows = [];
+    /** @type {{ lang: string, paint: ReturnType<typeof painter> }[]} */
+    const painters = [];
     box.classList.add('live-code');
     return (/** @type {string} */ raw) => {
       const now = parts(name, raw), follow = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       let at = 0;
-      const fresh = document.createDocumentFragment();
-      for (const part of now.parts) {
-        const { from, html } = tail(part), above = from ? part.text.split('\n', from) : [];
+      now.parts.forEach((part, k) => {
+        if (painters[k]?.lang !== part.lang) painters[k] = { lang: part.lang, paint: painter(part.lang) };
+        const { from, html } = painters[k].paint(part.text.split('\n'));
         for (let i = 0; i < from + html.length; i++, at++) {
-          const row = rows[at], text = i < from ? row?.html ?? plain(above[i]) : html[i - from];
+          const row = rows[at], text = i < from ? row.html : html[i - from];
           const cls = `lc${part.kind ? ` ${part.kind}` : ''}`, n = part.numbered ? String(i + 1) : '';
           if (row) {
             if (row.html !== text) { row.html = text; row.el.innerHTML = text || ' '; }
@@ -116,13 +130,12 @@
           } else {
             const el = document.createElement('span'); el.className = cls; el.innerHTML = text || ' ';
             if (n) el.dataset.n = n;
-            rows.push({ html: text, el }); fresh.append(el);
+            if (rows.length % BLOCK === 0) box.append(Object.assign(document.createElement('span'), { className: 'lc-block' }));
+            rows.push({ html: text, el }); /** @type {Element} */ (box.lastElementChild).append(el);
           }
         }
-      }
-      for (const row of rows.splice(at)) row.el.remove();
-      box.append(fresh);
-      if (rows.length > ROWS) for (const row of rows.slice(0, -ROWS)) if (row.el.isConnected) row.el.remove();
+      });
+      for (const row of rows.splice(at)) { const block = row.el.parentElement; row.el.remove(); if (!block?.childElementCount) block?.remove(); }
       if (follow) box.scrollTop = box.scrollHeight;
       return now.path;
     };
@@ -138,14 +151,22 @@
       /** @type {HTMLElement[][]} */
       const hunks = [[]];
       for (const el of box.children) if (el.matches('.hh')) hunks.push([]); else if (el.matches('.ln:not(.d)')) hunks[hunks.length - 1].push(/** @type {HTMLElement} */ (el.lastElementChild));
-      for (const cells of hunks) {
-        const text = cells.map((c) => c.textContent).join('\n');
-        if (cells.length && text.length < 200000) colour(text, lang).forEach((html, i) => { if (cells[i]) cells[i].innerHTML = html; });
-      }
+      // A little in every frame: a new file of a thousand lines must not hold up the window.
+      const work = hunks.filter((cells) => cells.length).map((cells) => ({ cells, lines: cells.map((c) => c.textContent || ''), paint: painter(lang), end: 0 }));
+      const step = () => {
+        const job = work[0];
+        if (!job || !box.isConnected) return;
+        for (let n = 0; job.end < job.lines.length && n < 2500; job.end++) n += job.lines[job.end].length + 1;
+        const { from, html } = job.paint(job.lines, job.end);
+        html.forEach((x, k) => { job.cells[from + k].innerHTML = x; });
+        if (job.end >= job.lines.length) work.shift();
+        requestAnimationFrame(step);
+      };
+      step();
     });
     eye.observe(box);
   }
 
-  const api = { fields, parts, view, colourDiff };
+  const api = { fields, parts, painter, view, colourDiff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else scope.LiveCode = api;
 })(typeof window !== 'undefined' ? window : globalThis);

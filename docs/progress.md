@@ -95,7 +95,7 @@ Read this first in every new session.
   - Evidence: UI 114 passed, 0 failed, 1 skipped. The tests for both fail on the old code. Types and lint clean. The core tests ran in CI only: the change is in the window alone.
 
 - Branch `fix/live-code`: what the model writes into a tool is shown as code while it comes in: lines, line numbers and colours, in place of its raw JSON. Finished diffs have colours too.
-  - Evidence: `live-code.test.js`, 4 tests, and one UI test.
+  - Evidence: `live-code.test.js`, 5 tests, and one UI test. A real 110 KB file, written about 10 KB a second: 95% of the frames within 22 ms, the longest 78 ms. The first version coloured everything again each time and got stuck half-way.
 
 ## In progress
 - Nothing.

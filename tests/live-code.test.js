@@ -1,7 +1,7 @@
 // What a model writes into a tool is shown as code while it comes in (src/renderer/live-code.js).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fields, parts } = require('../src/renderer/live-code');
+const { fields, parts, painter } = require('../src/renderer/live-code');
 
 test('a file that is still being written reads as its own text, wherever the JSON stops', () => {
   const content = 'const a = "x\\n";\n\tif (a < 1) {\n  say(`ok é \u4f60`); // C:\\temp\n}\n', raw = JSON.stringify({ path: 'src/a.js', content }).replace('é', '\\u00e9');
@@ -28,4 +28,25 @@ test('an edit shows what goes and what comes, a patch its lines, a command its t
 
 test('broken input never throws', () => {
   for (const raw of ['', '}', ']]', '"', '{"a', '{"a":"\\', '{"a":"\\u12', '{a:1}', '[1,2', 'null', '{"path":{"x":"y"}}']) assert.ok(Array.isArray(fields(raw)), raw);
+});
+
+test('a growing text gets the same colours line by line as in one piece, and each call stays small', () => {
+  globalThis.hljs = require('@highlightjs/cdn-assets/highlight.min.js');
+  const code = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer/flow.js'), 'utf8').replace(/\r/g, '').slice(0, 14000);
+  const page = `<!DOCTYPE html>\n<html>\n<style>\n${Array.from({ length: 20 }, (_, i) => `.a${i} { color: red; }`).join('\n')}\n</style>\n<script>\n/* two\n   lines */\n${Array.from({ length: 30 }, (_, i) => `const a${i} = "b"; // c`).join('\n')}\n</script>\n${'<p class="x">y</p>\n'.repeat(20)}</html>`;
+  const classes = (html) => html.replace(/<span class="language-\w+">/g, '').replace(/<\/span>/g, ''); // the frame around a script has no colour of its own
+  for (const [text, lang] of [[code, 'js'], [page, 'html']]) {
+    const paint = painter(lang), rows = []; let most = 0;
+    for (let end = 0; end < text.length + 100; end += 100) {
+      const { from, html } = paint(text.slice(0, end).split('\n'));
+      if (from > 60) most = Math.max(most, html.length);
+      rows.splice(from, Infinity, ...html);
+    }
+    const whole = painter(lang)(text.split('\n')).html;
+    const wrong = rows.map((x, i) => [i + 1, x, whole[i]]).filter(([, x, y]) => classes(x) !== classes(y));
+    assert.equal(rows.length, whole.length);
+    assert.deepEqual(wrong.slice(0, 3), []);
+    assert.ok(most < 60, `${lang}: ${most} lines in one call`);
+  }
+  delete globalThis.hljs;
 });

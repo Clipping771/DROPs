@@ -246,6 +246,7 @@ function toolCard(v, id, name, parent) {
     if (!out) { out = h('pre', 'tool-out live'); body.appendChild(out); drawInput = null; }
     drawInput ||= window.LiveCode.view(out, name);
     const path = drawInput(raw);
+    meta.textContent = raw.length > 300 ? `${(raw.length / 1024).toFixed(1)} KB` : ''; // with the lines, not with every letter: each change costs a new layout
     if (path && el.dataset.sum !== path) c.setSummary(path);
     inputWait = Math.min(1000, Math.max(80, (performance.now() - from) * 10));
     scrollOutput();
@@ -300,7 +301,6 @@ function toolCard(v, id, name, parent) {
     setCommand: (cmd) => { body.querySelector('.cmd')?.remove(); const p = h('pre', 'tool-out cmd', cmd); body.prepend(p); },
     liveInput: (chunk) => {
       raw += chunk;
-      meta.textContent = raw.length > 300 ? `${(raw.length / 1024).toFixed(1)} KB` : '';
       if (!inputTimer) inputTimer = window.setTimeout(paintInput, inputWait);
     },
     clearLive: () => { discardPendingOutput(); clearTimeout(inputTimer); inputTimer = 0; out?.remove(); out = outputNode = drawInput = null; raw = ''; meta.textContent = ''; },

@@ -953,15 +953,16 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 .tool-out.live { color: var(--muted); }
 /* What the model writes right now, as code. */
 .tool-out.live-code { color: var(--text); tab-size: 2; scrollbar-width: thin; }
+.live-code .lc-block { display: block; content-visibility: auto; contain-intrinsic-size: auto 1000px; }
 .live-code .lc { display: block; position: relative; padding-left: 14px; overflow-wrap: anywhere; }
 .live-code .lc[data-n] { padding-left: 50px; }
 .live-code .lc[data-n]::before { content: attr(data-n); position: absolute; left: 0; width: 34px; color: var(--dim); text-align: right; user-select: none; }
 .live-code .lc.a { background: var(--add-bg); box-shadow: inset 2px 0 0 var(--ok); }
 .live-code .lc.d { background: var(--del-bg); box-shadow: inset 2px 0 0 var(--err); opacity: .75; }
 .live-code .lc.note { color: var(--dim); }
-.live-code .lc:last-child::after { content: ''; display: inline-block; width: 2px; height: 1.15em; margin-left: 2px; background: var(--text); vertical-align: -.2em; animation: live-caret 1s steps(2, jump-none) infinite; }
+.live-code .lc-block:last-child .lc:last-child::after { content: ''; display: inline-block; width: 2px; height: 1.15em; margin-left: 2px; background: var(--text); vertical-align: -.2em; animation: live-caret 1s steps(2, jump-none) infinite; }
 @keyframes live-caret { to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .live-code .lc:last-child::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .live-code .lc-block:last-child .lc:last-child::after { animation: none; } }
 .tool.error { border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
 .tool.waiting { border-color: color-mix(in srgb, var(--warn) 65%, var(--line)); }
 .steps {
