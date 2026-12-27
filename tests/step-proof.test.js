@@ -40,6 +40,9 @@ test('each command of a line counts by its own exit code', () => {
   assert.equal(stepProof(step('node a.js'), run), 'failed');
   noteCommand(run, 'node b.js; node c.js', false);
   assert.equal(stepProof(step('node c.js'), run), 'never', 'which part failed is not known');
+  const inFolder = {};
+  noteCommand(inFolder, 'cd billing; npm test; git status', true, [{ text: 'npm test', code: 0 }]);
+  assert.equal(stepProof(step('npm test passes'), inFolder), 'never', 'the tests of one folder');
 });
 
 test('a sentence that starts with a tool is no command to run', () => {

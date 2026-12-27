@@ -20,9 +20,11 @@ function coversAll(command) {
  */
 function noteCommand(run, command, ok, codes = []) {
   const note = (text, passed) => (run.commandResults ||= new Map()).set(plain(text), { command: text, ok: passed, at: Date.now() });
-  for (const step of codes) note(step.text, step.code === 0);
   const parts = commandParts(command);
-  if (ok && parts.length > 1) note(parts[parts.length - 1].text, true);
+  // After "cd billing" the rest of the line is about that folder: only the line as a whole counts.
+  const moved = parts.some((p) => /^(?:cd|chdir|pushd|set-location|sl)\s+(?!["']?\.["']?\s*$)/i.test(p.text.trim()));
+  if (!moved) for (const step of codes) note(step.text, step.code === 0);
+  if (ok && parts.length > 1 && !moved) note(parts[parts.length - 1].text, true);
   note(command, ok);
 }
 
