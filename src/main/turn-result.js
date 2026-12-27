@@ -50,7 +50,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   // An error or a stop with nothing to show for it already has its own line in the chat.
   if (!files && !ran.length && (stopped || error || !notes.length)) return null;
   const fresh = !run?.edited || !!run.verifiedAfterEdit;
-  const list = ran.map((c) => ({ text: short(c.display, 80), name: checkName(c.display), ok: !c.failure, toolId: c.toolId,
+  const list = ran.map((c) => ({ text: short(c.display, 80), name: c.noTests && checkName(c.display) === 'Tests' ? 'Quick script' : checkName(c.display), ok: !c.failure, toolId: c.toolId,
     ...(c.failure ? { why: short(c.failure, 160) } : {}), ...(c.tests ? { tests: c.tests } : {}), ...(!c.failure && !fresh ? { old: true } : {}) }))
     .sort((a, b) => Number(a.ok) - Number(b.ok));
   const open = notes.flatMap(notePoints);

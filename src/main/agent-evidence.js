@@ -268,7 +268,7 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   const next = isShellSyntaxNoise
     ? checks
     : [...checks.filter((check) => check.key !== key && !settled.includes(check)), { key, scope, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(),
-      ...(tests ? { tests } : {}), ...(parts?.length ? { parts } : {}), ...(!passed && empty ? { empty: true } : {}) }];
+      ...(tests ? { tests } : {}), ...(parts?.length ? { parts } : {}), ...(!passed && empty ? { empty: true } : {}), ...(passed && !tests && require('./verify').reportsEmptyTestSuite(output) ? { noTests: true } : {}) }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
   // Only a failure seen in this task fails this task. An older one stays listed as an unresolved issue, but
