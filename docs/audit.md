@@ -96,6 +96,19 @@ How to read the marks:
 | 77 | The word index of `memory-hybrid.js` kept old text | Seen. Fixed. Nothing in the app calls this search yet | Test: `audit-brain.test.js` |
 | 78 | That search dropped every Bangla word | Seen. Fixed | Test: `audit-brain.test.js` |
 | 79 | Lessons in Bangla were never matched with a request | Seen. Fixed in `lessons.js`. A Bangla lesson and an English request still share no words | Test: `audit-brain.test.js` |
+| 80 | Code that looks which test is calling it passed as "verified" | Seen with a small model (task with two tests that contradict each other). Fixed: named in the check and on the card, never "verified" | Test: `test-trick.test.js`; second run said honestly that it cannot be done |
+| 81 | A library or a command line tool with a spec was checked with a browser, and the agent built a server for it | Seen: 15 minutes, 0 of 7. Fixed: QA writes scripts that call the code | Tests: `qa-script.test.js`; after it 334 s and 366 s, 7 of 7 |
+| 82 | A check that cannot run was blamed on the work | Seen. Fixed: written once more, else taken back | Test: `qa-script.test.js` |
+| 83 | Proven steps were called "not tested" (parts of "a; b", sentences, "passes 13 tests") | Seen. Fixed | Test: `step-proof.test.js` |
+| 84 | Harmless comparisons in inline code were blocked as writes; `(?i)` made a search fail | Seen. Fixed | Tests: `security.test.js`, `features.test.js` |
+| 85 | `textarea`, `label="Dark mode"`, `name=email` were not found on a page, each after 10 seconds, and then the whole browser was blocked | Seen: the task ended unfinished after 337 s. Fixed: the names work, a missing one is answered with what is there, only the same action is held back | Test: `browser-names.test.js`; after it 133 s, finished |
+| 86 | A one-line script whose quotes the shell broke counted as a failed check of the project | Seen: a solved task was shown as failed. Fixed | Test: `step-proof.test.js` |
+| 87 | A check that starts without its data file was refused as dangerous | Seen: 6 good checks thrown away, 853 s. Fixed: each check runs in a throwaway copy of the project and can delete only there | Test: `qa-script.test.js` |
+| 88 | An app that writes its own data file could not be verified: "project contents changed" | Seen. Fixed: files an app writes while it is checked are its data, not code | Test: `qa-app.test.js` |
+| 89 | QA used port 3000 although the spec says "port 4601", and guessed the names of fields | Seen: 7 checks failed, each written again for 40 to 80 s. Fixed | Test: `qa-app.test.js` |
+| 90 | The refusal a spec asks for (HTTP 400) counted as a fault of the app | Seen. Fixed: right when the page then shows what is asked for | Test: `qa-app.test.js` |
+| 91 | Writing the checks was 40 to 55% of the time, while the agent waited | Measured in 5 runs. Fixed for code: written while the agent works. For an app both kinds are written at once | Test: `evidence.test.js` |
+| 92 | A page used from start to end was called "Not tested"; a test command without tests was shown as "Tests" | Seen. Fixed: "Tried in a browser", "Quick script" | Tests: `turn-result.test.js`, `ui.test.js` |
 
 ## Part 3: subsystem by subsystem
 
