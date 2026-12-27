@@ -26,6 +26,7 @@ test('a spec of a module is checked with code, a spec of an app with a browser',
   }
   assert.equal(howToCheck(SPEC, folder({ 'index.html': '', 'a.js': '' })), 'app');
   assert.equal(howToCheck(SPEC, folder({})), 'app', 'an empty project: as before');
+  assert.equal(howToCheck('| FR-1 | Deals list |', lib), 'app', 'a spec that names no code says nothing about a library');
 });
 
 test('a check that calls nothing or judges nothing is not taken', () => {

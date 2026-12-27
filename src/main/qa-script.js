@@ -10,6 +10,9 @@ const IGNORE = ['**/node_modules/**', '**/.git/**', '**/.drops/**', '**/dist/**'
 const APP = /\blocalhost:\d|\bdata-testid\b|\b(?:web ?(?:site|app|page)s?|landing page|browser|pages?(?! (?:numbers?|size|count|of)\b)|buttons?|dashboard|sidebar|navbar|clicks?|clicking|end-?points?|front-?end|screens?|REST API)\b|\b(?:GET|POST|PUT|PATCH|DELETE) \/|(?:^|[\s"'`(])\/(?:login|api|admin|signup|register|dashboard)\b/i;
 const MAYBE = /\b(forms?|routes?|servers?|UI|HTML|CSS|HTTP|log(?:s|ged)? in|sign(?:s|ed)? (?:in|up))\b/gi;
 
+// What a spec of code itself names: a source file, a call, a class, a command. "FR-1: deals list" could be anything.
+const CODE = /\b[\w-]+\.(?:[cm]?js|py|ts|go|rs|java|cs|rb|php)\b|\b[a-z_]\w*\([^)\n]{0,80}\)|\b(?:exports?|function|class|module|library|command[- ]line|CLI|raises?|throws?|stdout|stderr|exit code)\b/;
+
 /** @returns {'app' | 'js' | 'python' | 'none'} what a check of this spec has to use; none: only a test of the agent itself */
 function howToCheck(specText, root) {
   const text = String(specText || '');
@@ -17,6 +20,7 @@ function howToCheck(specText, root) {
   let scripts = {}; try { scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts || {}; } catch { /* none */ }
   const files = projectFiles(root);
   if (scripts.dev || scripts.serve || /vite|next|serve|react|webpack|parcel|electron/i.test(scripts.start || '') || files.some((f) => /\.(?:html|vue|svelte|astro|[jt]sx)$/i.test(f))) return 'app';
+  if (!CODE.test(text)) return 'app';
   if (files.some((f) => /\.[cm]?js$/i.test(f))) return 'js';
   if (files.some((f) => /\.py$/i.test(f))) return 'python';
   return files.some((f) => /\.(?:ts|go|rs|java|cs|rb|php|c|cpp)$/i.test(f)) ? 'none' : 'app';
