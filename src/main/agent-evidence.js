@@ -271,6 +271,17 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
 }
 
+/**
+ * `node -e "..."` or `python -c "..."` whose own text does not parse, most often because the shell changed its quotes:
+ * no line of it ran, so it says nothing about the project. An error while it runs has a frame of the script itself.
+ */
+function brokenOneLiner(command, output) {
+  if (!/^\s*(?:node(?:\.exe)?\s+(?:--?[\w-]+(?:=\S+)?\s+)*(?:-e|-p|-pe|--eval|--print)|(?:python3?|py)\s+-c)\s/i.test(command) || require('./check-verdict').commandParts(command).length !== 1) return false;
+  const out = String(output || '').trimStart();
+  if (/^\[eval[^\]\s]*\]:\d+/.test(out)) return /^SyntaxError:/m.test(out) && !/^\s+at .*\[eval[^\]\s]*\]:\d+:\d+|^\s+at JSON\.parse/m.test(out);
+  return /^File "<string>", line \d+/.test(out) && /^SyntaxError:/m.test(out);
+}
+
 /** A failed check of the agent's own script that it has deleted since ("node verify.js" before the fix) can never pass again. */
 function scriptGone(root, check) {
   const script = check.parts?.length === 1 && /^(?:node|python3?|py|bash|sh|ruby|php|deno run|bun|tsx)\s+(?:-\S+\s+)*["']?([\w./\\-]+\.\w{1,4})["']?(?:\s|$)/.exec(check.parts[0])?.[1];
@@ -559,7 +570,7 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { pruneStaleChecks, settleDeletedScripts,
+module.exports = { pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,

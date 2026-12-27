@@ -49,3 +49,21 @@ test('a sentence that starts with a tool is no command to run', () => {
   assert.equal(stepProof(step('node --test "a and b.test.js"'), ran()), 'never');
   assert.equal(stepProof(step('git commit -m "x" passes'), ran()), 'never');
 });
+
+// Found with a small model on 27 December 2026: PowerShell broke the quotes of a one-line script; the solved task got "failed".
+test('a one-line script that does not parse says nothing about the project', (t) => {
+  const { brokenOneLiner } = require('../src/main/agent-evidence');
+  const fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'drops-line-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  fs.writeFileSync(path.join(dir, 'broken.js'), 'exports.a = (\n');
+  const said = (code) => { const r = spawnSync(process.execPath, ['-e', code], { cwd: dir, encoding: 'utf8' }); return r.stdout + r.stderr; };
+  assert.equal(brokenOneLiner('node -e "x"', said("console.log('a")), true);
+  assert.equal(brokenOneLiner('python -c "x"', '  File "<string>", line 1\n    print(\'a\n          ^\nSyntaxError: unterminated string literal (detected at line 1)'), true);
+  // Each of these is about the work: they stay failed checks.
+  for (const code of ["require('./broken')", "JSON.parse('{a')", "require('node:assert').equal(1, 2)", "require('./broken.js').b()", "new Function('(')"]) {
+    assert.equal(brokenOneLiner('node -e "x"', said(code)), false, code);
+  }
+  assert.equal(brokenOneLiner('npm test; node -e "x"', said("console.log('a")), false, 'another part of the line did run');
+  assert.equal(brokenOneLiner('node app.js', said("console.log('a")), false);
+});
