@@ -80,6 +80,9 @@ Read this first in every new session.
 - Measurement with the same model, stopped when the free daily limit was used up: 26 of 39 tasks done by all three versions. The version measured as "new" is `0603fb1`, so none of the findings 80 to 100 is in it.
   - Without one run broken by the server: simple loop 24 of 25, the main branch (`0b3a350`) 24 of 25, new 23 of 25. DROPs needs more time and about twice the input tokens. No gain shown; the tasks are too easy for this model to show one.
 
+- Branch `feat/graph-thinking`: the thinking animation is a graph (`flow-graph.js`, `flow-shape.js`) that takes the shape of the answer and becomes its words; it replaces the water in the chat.
+  - Evidence: core 1136 passed, 0 failed, 5 skipped. UI 112 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean. In the app about 1.5 s from the first text to plain text.
+
 ## In progress
 - Nothing.
 
