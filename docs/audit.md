@@ -135,6 +135,7 @@ How to read the marks:
 | 116 | `python -m http.server`, or a server that prints nothing, as a plain command cost the full 120 seconds each time: 366 of 970 seconds in one job | Seen with Bonsai 2 in two jobs. Stopped after 10 seconds of silence (30 for a script of the project that listens) with the right way to start it | Test: `server-watch.test.js` |
 | 117 | Told not to answer in Hindi, the model answered in Hindi twice more | Seen with Bonsai 2, 2 of 2. The second request now names each Hindi word it used with the Bangla one. Effect not measured yet | Test: `small-model-finds.test.js` |
 | 118 | DROPs opened an old tab again for the phone view; its server was stopped, and that was held against the page: "Not finished" | Seen with Bonsai 2: 2 answers sent back in one job. Fixed: what DROPs opens again itself is no problem of the page | Test: `small-model-finds.test.js` |
+| 119 | After a terminal is closed, its Windows host (`conhost.exe`) can stay open and keep the process from ending | UNVERIFIED in the app. Seen once in a whole test run (`p2-ux-perf.test.js`, 27 Dec: all 5 tests passed, the file did not end); 7 runs of that file on its own ended normally | Open |
 
 ## Part 3: subsystem by subsystem
 
