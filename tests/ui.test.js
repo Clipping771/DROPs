@@ -4763,6 +4763,44 @@ test('the chat shows one request on the plain page, its real steps on a line, an
   }
 });
 
+test('a file being written is shown as code with line numbers and colours, not as the raw data of the model', async () => {
+  const project = path.join(tmp, 'proj-live-code'); fs.mkdirSync(project, { recursive: true });
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir); await newSession();
+    const v = currentView(), ev = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Make a cape' }); v.data.turns.push({ msgIndex: 0, files: {} });
+    appendUser(v, 'Make a cape', null); showCurrent(); v.busy = true;
+    ev('turn-start', { turnIndex: 0 }); ev('status', { busy: true }); ev('iteration-start');
+    ev('block-start', { index: 0, blockType: 'tool_use', id: 'lc1', name: 'write_file' });
+    window.liveEv = ev;
+  }, project);
+  const content = `/* the cape\n   moves */\nconst cape = new Mesh("<img src=x onerror=alert(1)>");\n${Array.from({ length: 60 }, (_, i) => `cape.add(${i});`).join('\n')}`;
+  const raw = JSON.stringify({ path: 'cape.js', content }), box = win.locator('.tool.flow-solo:visible .live-code');
+  await win.evaluate((x) => { for (let i = 0; i < x.length; i += 40) liveEv('input-delta', { index: 0, partial: x.slice(i, i + 40) }); }, raw.slice(0, -2));
+  await box.locator('.lc[data-n="63"]').waitFor();
+  assert.equal(await box.innerText(), content);
+  const seen = await box.evaluate((el) => ({
+    comment: [...el.querySelectorAll('.lc')].slice(0, 2).map((x) => !!x.querySelector('.hljs-comment')), pictures: el.querySelectorAll('img').length,
+    colours: new Set(['.hljs-comment', '.hljs-keyword', '.hljs-string', '.hljs-number'].map((q) => getComputedStyle(el.querySelector(q)).color)).size,
+    atEnd: el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 2, name: el.closest('.tool').querySelector('.tool-sum').textContent,
+  }));
+  assert.deepEqual(seen, { comment: [true, true], pictures: 0, colours: 4, atEnd: true, name: 'cape.js' });
+  // Someone who scrolls up to read stays there while more comes in.
+  await box.evaluate((el) => { el.scrollTop = 0; });
+  await win.evaluate(() => liveEv('input-delta', { index: 0, partial: '\\nlast();' }));
+  await box.locator('.lc[data-n="64"]').waitFor({ state: 'attached' });
+  assert.equal(await box.evaluate((el) => el.scrollTop), 0);
+  // The finished change keeps its colours.
+  await win.evaluate(() => {
+    const diff = { path: 'cape.js', isNew: true, added: 1, removed: 0, hunks: [{ header: '@@ -0,0 +1 @@', lines: [{ t: '+', o: null, n: 1, s: 'const cape = 1;' }] }] };
+    liveEv('tool-start', { id: 'lc1', name: 'write_file', input: { path: 'cape.js' }, summary: 'cape.js', diff }); liveEv('tool-end', { id: 'lc1', ok: true, output: 'ok' });
+  });
+  await win.locator('.tool.flow-solo:visible .diff .hljs-keyword').getByText('const', { exact: true }).waitFor();
+  assert.equal(await win.locator('.tool.flow-solo:visible .live-code').count(), 0);
+  await win.evaluate(() => { liveEv('status', { busy: false }); liveEv('done', {}); delete window.liveEv; });
+});
+
 test('a long chat keeps every request within reach, also those from pages that are not loaded yet', async () => {
   const project = path.join(tmp, 'proj-flow-long'); fs.mkdirSync(project, { recursive: true });
   const count = await win.evaluate(async (dir) => {

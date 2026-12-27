@@ -203,7 +203,10 @@ function toolCard(v, id, name, parent) {
   el.dataset.name = name;
   el.classList.add('collapsed');
   toolHost(v, id, parent).appendChild(el);
-  let out = null, raw = '', steps = null, file = null, outputNode = null, outputScroll = 0, inputSize = 0;
+  let out = null, raw = '', steps = null, file = null, outputNode = null, outputScroll = 0;
+  /** @type {ReturnType<typeof window.LiveCode.view> | null} */
+  let drawInput = null;
+  let inputTimer = 0, inputWait = 0;
   let outputFrame = 0, pendingOutput = '';
   const scrollOutput = () => {
     if (outputScroll || el.classList.contains('collapsed') || v.el.hidden) return;
@@ -234,6 +237,18 @@ function toolCard(v, id, name, parent) {
     if (outputNode.length > 60000) outputNode.deleteData(0, outputNode.length - 50000);
     scrollOutput();
     autoScroll(v);
+  };
+  // What the model writes into the tool, as code. A long file takes longer to colour, so it is drawn less often: never more than a tenth of the time.
+  const paintInput = () => {
+    inputTimer = 0;
+    if (!el.isConnected) return;
+    const from = performance.now();
+    if (!out) { out = h('pre', 'tool-out live'); body.appendChild(out); drawInput = null; }
+    drawInput ||= window.LiveCode.view(out, name);
+    const path = drawInput(raw);
+    if (path && el.dataset.sum !== path) c.setSummary(path);
+    inputWait = Math.min(1000, Math.max(80, (performance.now() - from) * 10));
+    scrollOutput();
   };
   // Elapsed time while a tool runs (shown from 2 s), kept after it ends when it took a while.
   let t0 = 0, timer = null;
@@ -284,14 +299,11 @@ function toolCard(v, id, name, parent) {
     },
     setCommand: (cmd) => { body.querySelector('.cmd')?.remove(); const p = h('pre', 'tool-out cmd', cmd); body.prepend(p); },
     liveInput: (chunk) => {
-      inputSize += chunk.length;
-      raw = (raw + chunk).slice(-2400);
-      if (!out) { out = h('pre', 'tool-out live'); body.appendChild(out); }
-      out.textContent = inputSize > raw.length ? '…' + raw : raw;
-      meta.textContent = inputSize > 300 ? `${(inputSize / 1024).toFixed(1)} KB` : '';
-      scrollOutput();
+      raw += chunk;
+      meta.textContent = raw.length > 300 ? `${(raw.length / 1024).toFixed(1)} KB` : '';
+      if (!inputTimer) inputTimer = window.setTimeout(paintInput, inputWait);
     },
-    clearLive: () => { discardPendingOutput(); out?.remove(); out = outputNode = null; raw = ''; inputSize = 0; meta.textContent = ''; },
+    clearLive: () => { discardPendingOutput(); clearTimeout(inputTimer); inputTimer = 0; out?.remove(); out = outputNode = drawInput = null; raw = ''; meta.textContent = ''; },
     setOutput: (text) => { discardPendingOutput(); if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; outputNode = null; },
     appendOutput: (chunk) => {
       pendingOutput = (pendingOutput + chunk).slice(-60000);
@@ -383,6 +395,7 @@ function renderDiff(diff) {
   }
   if (diff.truncated) d.appendChild(h('div', 'more', '… diff truncated — open the review to see everything'));
   if (!diff.hunks.length) d.appendChild(h('div', 'more', 'No changes'));
+  window.LiveCode.colourDiff(d, diff.path || '');
   return d;
 }
 

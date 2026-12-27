@@ -94,6 +94,9 @@ Read this first in every new session.
 - Branch `feat/chat-no-cards`: the chat has no cards (the owner's wish), and scrolling down no longer jumps to the end of the newest request.
   - Evidence: UI 114 passed, 0 failed, 1 skipped. The tests for both fail on the old code. Types and lint clean. The core tests ran in CI only: the change is in the window alone.
 
+- Branch `fix/live-code`: what the model writes into a tool is shown as code while it comes in: lines, line numbers and colours, in place of its raw JSON. Finished diffs have colours too.
+  - Evidence: `live-code.test.js`, 4 tests, and one UI test.
+
 ## In progress
 - Nothing.
 
