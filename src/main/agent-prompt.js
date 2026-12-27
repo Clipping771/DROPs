@@ -13,7 +13,7 @@ const { progressSection, readProjectInstructions } = require('./agent-instructio
 const { responseStyle } = require('./chat-response');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 
-const LANGUAGE_NAMES = { bn: 'Bengali (বাংলা)', hi: 'Hindi', ur: 'Urdu', ar: 'Arabic', es: 'Spanish', fr: 'French', de: 'German', pt: 'Portuguese', zh: 'Chinese', ja: 'Japanese', id: 'Indonesian' };
+const LANGUAGE_NAMES = { en: 'English', bn: 'Bengali (বাংলা)', hi: 'Hindi', ur: 'Urdu', ar: 'Arabic', es: 'Spanish', fr: 'French', de: 'German', pt: 'Portuguese', zh: 'Chinese', ja: 'Japanese', id: 'Indonesian' };
 
 // A small model gets the same rules as a large one, said in fewer words. Only notes about tools it is not given
 // (`computer`, `web_search`, `fetch_url`, `install_bit`, `wrap_up`) are left out. Never drop a rule to save tokens:
@@ -91,7 +91,8 @@ function stableSystemPrompt(session, model, planContext = undefined) {
     + (!sandbox && session.procs.hostSandbox ? session.procs.hostSandbox.promptNote : '');
   const hasMcp = !s.hostedReview && !session.data.bitGuardrails && !requiresSandbox(session.data.mode) &&
     session.deps.mcp?.toolDefs?.(new Set()).length;
-  const lang = LANGUAGE_NAMES[s.responseLanguage] || (s.responseLanguage && s.responseLanguage !== 'en' ? s.responseLanguage : null);
+  // "auto" is the language the user writes in. It is no name of a language: the model was told to write "in auto".
+  const lang = !s.responseLanguage || s.responseLanguage === 'auto' ? null : LANGUAGE_NAMES[s.responseLanguage] || s.responseLanguage;
   const gem = providers.providerOf(model) !== 'anthropic';
   return [
     `You are DROPs, an autonomous software engineer inside the user's project. Plan, read/search code, edit files, run commands, and verify end-to-end honestly.`,

@@ -10,8 +10,12 @@ const providers = require('../src/main/providers');
 const cli = require('../src/cli');
 const { AgentSession } = require('../src/main/agent');
 const { LoopGuard } = require('../src/main/guards');
-const { wantsNoChange, isBanglish } = require('../src/main/user-goal');
+const { wantsNoChange } = require('../src/main/user-goal');
+const { isBanglish, meanings, wrongLanguage } = require('../src/main/banglish');
 const { failingTests, testCommands } = require('../src/main/old-failure');
+const { changedExpectation } = require('../src/main/corrected-check');
+const { silentSlips } = require('../src/main/silent-slips');
+const browser = require('../src/main/browser');
 
 const model = 'claude-haiku-5-5';
 const say = (text) => ({ content: [{ type: 'text', text }], model, stop_reason: 'end_turn', usage: {} });
@@ -21,16 +25,16 @@ const use = (id, name, input) => ({ content: [{ type: 'tool_use', id, name, inpu
 async function job(files, text, answers, look, settings = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-finds-'));
   for (const [name, content] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), content); }
-  const original = providers.callModel, sent = [], events = [];
+  const original = providers.callModel, sent = [], events = [], systems = [];
   let n = 0;
-  providers.callModel = async ({ messages }) => { sent.push(JSON.stringify(messages)); return structuredClone(answers[n++] || say('Finished.')); };
+  providers.callModel = async ({ messages, system }) => { sent.push(JSON.stringify(messages)); systems.push(JSON.stringify(system)); return structuredClone(answers[n++] || say('Finished.')); };
   const data = Object.assign(cli.initSessionData({ project: dir, mode: 'yolo' }));
   const agent = new AgentSession(data, { send: (_id, type, e) => events.push({ type, ...e }), save: () => {}, getSettings: () => ({ completionAudit: false, qaAgent: false, lessons: false, ...settings }),
     getApiKey: () => 'k', getGeminiKey: () => null, getModelStats: () => ({}) });
   try {
     await agent.send(text, { model, effort: 'low', mode: 'yolo' });
     const result = (id) => data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === id);
-    await look({ dir, data, sent, result, card: events.filter((e) => e.type === 'done').at(-1)?.result, all: JSON.stringify(data.messages) });
+    await look({ dir, data, sent, systems, result, card: events.filter((e) => e.type === 'done').at(-1)?.result, all: JSON.stringify(data.messages) });
   } finally {
     await agent.dispose();
     providers.callModel = original;
@@ -127,7 +131,6 @@ test('loop guard: another test file is another check, and the folder change is n
   assert.equal(guard.check('shell', { command: 'cd C:\\p && node --test test/text.test.js' }), null);
 });
 
-const browser = require('../src/main/browser');
 const key = 'finds-browser';
 after(() => browser.closeAll());
 test('a page opened before its server ran is no problem of the page', { skip: !browser.available() && 'no browser here' }, async () => {
@@ -142,4 +145,83 @@ test('a page opened before its server ran is no problem of the page', { skip: !b
     assert.equal(page.issue, null);
     assert.match(page.text, /Problems since the last step: none/);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('"auto" is the language the user writes in, and a chosen one is kept, English too', async () => {
+  const rule = async (responseLanguage) => { let said = ''; await job({}, 'hello there', [say('Hi.')], ({ systems }) => { said = systems[0].match(/# Language\\n(.{0,120})/)[1]; }, { responseLanguage }); return said; };
+  assert.match(await rule('auto'), /language AND the writing system of the user's latest message/);
+  assert.match(await rule('en'), /final report in English/);
+  assert.match(await rule('bn'), /final report in Bengali/);
+});
+
+test('a Banglish request comes with the meaning of its words, also in the default setting', async () => {
+  assert.equal(meanings('protita maser mot bikri ar shobcheye beshi dam ber koro'), 'protita = every, each; maser = of the month; mot = total; bikri = sales; shobcheye beshi = the most; dam = price; ber koro = find out');
+  assert.equal(meanings('Fix the login page, no more colour'), '');
+  await job({}, 'protita maser mot bikri ber koro', [say('Kaj shesh, ekhon kichu baki nai.')], ({ sent }) => {
+    assert.match(sent[0], /Answer in Banglish/);
+    assert.match(sent[0], /maser = of the month/);
+  }, { responseLanguage: 'auto' });
+  // Someone who chose English still writes Banglish: the words are explained, the answer stays English.
+  await job({}, 'protita maser mot bikri ber koro', [say('Done.')], ({ sent }) => {
+    assert.match(sent[0], /maser = of the month/);
+    assert.doesNotMatch(sent[0], /Answer in Banglish/);
+  }, { responseLanguage: 'en' });
+});
+
+test('an answer in English or Hindi to a Banglish question is asked for once more, and only once', async () => {
+  const english = 'The login fails because the name of the variable in the settings file is misspelled, so the code finds no value.';
+  const right = 'Login kaj kore na karon settings file e variable er naam bhul. Naam ta thik korlei hobe, ar kichu lagbe na.';
+  assert.ok(wrongLanguage('login keno kaj kore na', english));
+  assert.ok(wrongLanguage('login keno kaj kore na', 'Ho gaya, sab verified hai. Settings file mein variable ka naam galat hai, isliye login kaam nahi karta.'));
+  assert.ok(!wrongLanguage('login keno kaj kore na', right));
+  assert.ok(!wrongLanguage('login keno kaj kore na', 'Port 4300.'));
+  assert.ok(!wrongLanguage('Why does the login fail?', english));
+  const asks = (all) => (all.match(/Write the same answer again in Banglish/g) || []).length;
+  await job({ 'a.js': '1\n' }, 'login keno kaj kore na? karon ta bolo, kichu bodlabe na.', [say(english), say(right)], ({ all, data }) => {
+    assert.equal(asks(all), 1);
+    assert.equal(data.messages.at(-1).content.at(-1).text, right);
+  }, { responseLanguage: 'auto' });
+  await job({ 'a.js': '1\n' }, 'login keno kaj kore na? karon ta bolo, kichu bodlabe na.', [say(english), say(english), say(english)], ({ all, sent }) => { assert.equal(asks(all), 1); assert.equal(sent.length, 2); }, { responseLanguage: 'auto' });
+  await job({ 'a.js': '1\n' }, 'login keno kaj kore na? karon ta bolo, kichu bodlabe na.', [say(english)], ({ all }) => assert.equal(asks(all), 0), { responseLanguage: 'en' });
+});
+
+test('a check whose expected value was wrong does not send right work back, and the card names what was changed', async () => {
+  const check = (n) => `node -e "const a=require('node:assert');const s=require('./sum')([800,2100,-100]);a.equal(s, ${n})"`;
+  const work = [use('w1', 'write_file', { path: 'sum.js', content: 'module.exports = (l) => l.reduce((a, b) => a + b, 0);\n' }), use('t1', 'shell', { command: check(2900), description: 'Check' })];
+  await job({}, 'Write sum.js that adds up a list.', [...work, use('t2', 'shell', { command: check(2800), description: 'Check again' }), say('sum.js adds up a list.')], ({ card, all }) => {
+    assert.doesNotMatch(all, /unresolved failures/);
+    assert.equal(card.state, 'untested', 'an expectation that was changed is no full proof');
+    assert.match(card.open.join('\n'), /passed after its expected value was changed: 2900 -> 2800/);
+  });
+  // Leaving the check out is not correcting it.
+  await job({}, 'Write sum.js that adds up a list.', [...work, use('t2', 'shell', { command: `node -e "const a=require('node:assert');const s=require('./sum')([800,2100,-100]);a.ok(s)"`, description: 'Check again' }), say('Done.'), say('It is done.'), say('It is done.')], ({ card }) => assert.equal(card.state, 'failed'));
+  assert.equal(changedExpectation('python -c "x=1\nassert x==2"', 'python -c "x=2\nassert x==2"'), '', 'other code was changed too');
+});
+
+test('text that is hard to read comes with a colour that can be read', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const srv = http.createServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><meta name="viewport" content="width=device-width"><title>x</title><style>body{font:16px sans-serif;margin:40px}button{background:#0a0;color:#fff;border:0;padding:12px}p{color:#aaa}</style><button>Buy</button><p>Some words here</p>'));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  try {
+    const { design: { issues } } = await browser.act('finds-contrast', { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/` }).then(() => browser.act('finds-contrast', { action: 'design' }));
+    const text = issues.map((i) => i.text).join('\n');
+    const [, button] = text.match(/"Buy" 3\.1:1 \(#ffffff on #00aa00; with background (#[0-9a-f]{6}) it is (?:4\.[5-9]|5\.\d):1\)/) || [];
+    assert.ok(button, text);
+    assert.match(text, /"Some words here" 2\.3:1 \(#aaaaaa on #ffffff; with text #[0-9a-f]{6} it is/);
+  } finally { await browser.act('finds-contrast', { action: 'close' }); srv.close(); }
+});
+
+test('chunks that are lost without an error are named when the file is written', async () => {
+  const get = (end) => `const http = require('node:http');\nhttp.get('http://127.0.0.1:1/', (res) => { const chunks = []; res.on('data', (d) => chunks.push(d)); res.on('end', () => console.log(String(${end}))); });\n`;
+  await job({}, 'Write get.js that prints a page.', [use('w1', 'write_file', { path: 'get.js', content: get('Buffer.from(chunks)') }), use('w2', 'write_file', { path: 'get2.js', content: get('Buffer.concat(chunks)') }), say('Done.')], ({ result }) => {
+    assert.match(result('w1').content, /syntax OK, but `Buffer\.from\(chunks\)` makes one zero byte.*use `Buffer\.concat\(chunks\)`/);
+    assert.match(result('w2').content, /syntax OK\./);
+  });
+  assert.equal(silentSlips('const bytes = [1, 2]; bytes.push(3); Buffer.from(bytes)').length, 0, 'a list of numbers is right');
+  assert.equal(silentSlips('const parts = []; for await (const c of req) parts.push(c); const body = Buffer.from(parts);').length, 1);
+});
+
+test('the reminder to check also says what the words of a Banglish request mean', async () => {
+  await job({}, 'protita maser mot bikri ber koro, report.md te likho', [use('w1', 'write_file', { path: 'report.js', content: 'module.exports = 1;\n' }), say('Kaj shesh, report ekhon ache.'), say('Kaj shesh, report ekhon ache.')],
+    ({ all }) => assert.match(all, /Its words mean: protita = every, each; maser = of the month/));
 });

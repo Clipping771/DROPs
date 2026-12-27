@@ -32,7 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
-const { noteLater, goalText, fullRequest, isBanglish, wantsNoChange, wantsPlanOnly, planAgreed } = require('./user-goal');
+const { noteLater, goalText, fullRequest, wantsNoChange, wantsPlanOnly, planAgreed } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
@@ -118,7 +118,8 @@ async function buildUserBlocks(session, t, images) {
   if (t.userBugReport) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), ${t.noChange ? 'find the root cause and explain it' : 'fix the root cause, and verify the exact reported behavior'}.` });
   }
-  if ((!s.responseLanguage || s.responseLanguage === 'en') && isBanglish(text)) userBlocks.push({ type: 'text', text: '[DROPs] The user writes Bangla in Latin letters (Banglish), not Hindi. Answer in Banglish, with short plain words.' });
+  const banglish = require('./banglish').note(text, !s.responseLanguage || s.responseLanguage === 'auto');
+  if (banglish) userBlocks.push({ type: 'text', text: banglish });
   if (t.noChange) userBlocks.push({ type: 'text', text: '[DROPs] The user wants an answer only: change no file in this turn, not even to fix what you find. Say what is wrong, where, and what the change would be.' });
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
   const moreSkills = session.skillHint?.(text);

@@ -11,6 +11,7 @@ const { auditWebFiles } = require('./web-audit');
 const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished, dropScratchFailures } = require('./agent-evidence');
 const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
+const banglish = require('./banglish');
 const discipline = require('./harness-discipline');
 const logger = require('./logger');
 const { laterMessages, laterSection, goalText } = require('./user-goal');
@@ -127,7 +128,8 @@ const PRE_EXISTING = /\b(pre-existing|already fail|original code|unrelated|age t
 /** A short request, word for word: a small model checks what it wrote and does not see that a part was never done. */
 const asked = (session) => {
   const goal = session.data.lastUserGoal, text = String(goal?.full || goal?.text || '').trim();
-  return text && text.length <= 600 ? ` The check must be about what was asked: "${text}". First see that each thing asked for there is really in your work; a part that is missing is done before the check.` : '';
+  const words = banglish.isBanglish(text) && banglish.meanings(text);
+  return text && text.length <= 600 ? ` The check must be about what was asked: "${text}". First see that each thing asked for there is really in your work; a part that is missing is done before the check.${words ? ` (Its words mean: ${words}.)` : ''}` : '';
 };
 
 async function verificationFindings(session, t, replyText, findings) {
@@ -958,6 +960,14 @@ async function verifyCompletion(session, t, message) {
     if (gate.msg) msg = gate.msg;
   }
   msg ||= lastCheck(session, t);
+  if (!msg && !run.languageNudged && (!s.responseLanguage || s.responseLanguage === 'auto') && banglish.wrongLanguage(t.text, replyText)) {
+    // The work is fine, only the words are not the user's: said once, and not counted as work that was sent back.
+    run.languageNudged = true;
+    session.emit('answer-superseded', {});
+    session.emit('notice', { internal: true, message: 'The answer was not in the language of the user; asking for the same answer in Banglish.' });
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' }] });
+    return 'continue';
+  }
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);

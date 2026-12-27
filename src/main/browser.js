@@ -1118,11 +1118,19 @@ async function designAudit(page) {
       const size = parseFloat(st.fontSize), bold = Number(st.fontWeight) >= 700;
       const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
       const r = ratio(fg, bg);
-      if (r < need) low.push({ t: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30), r });
+      if (r >= need) continue;
+      // The nearest shade that can be read, measured here: a small model guesses one and makes the number up.
+      const hex = (c) => `#${[c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+      const reach = (from, other) => { for (const to of [0, 255]) for (let k = 0.04; k <= 1; k += 0.04) { const c = { r: from.r + (to - from.r) * k, g: from.g + (to - from.g) * k, b: from.b + (to - from.b) * k }; if (ratio({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b) }, other) >= need) return { k, c }; } return null; };
+      // A button keeps its white or black text and gets another shade; other text changes itself.
+      const plain = lum(fg) > 0.9 || lum(fg) < 0.01, own = getComputedStyle(el).backgroundColor, box = rgba(own)?.a > 0.9;
+      const better = plain && box ? reach(bg, fg) : reach(fg, bg);
+      const fix = better ? `; with ${plain && box ? 'background' : 'text'} ${hex(better.c)} it is ${ratio({ r: Math.round(better.c.r), g: Math.round(better.c.g), b: Math.round(better.c.b) }, plain && box ? fg : bg).toFixed(1)}:1` : '';
+      low.push({ t: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30), r, how: ` (${hex(fg)} on ${hex(bg)}${fix})` });
     }
     if (low.length) {
       low.sort((a, b) => a.r - b.r);
-      add(low.length >= Math.max(3, texts.length * 0.2), `${low.length} text element(s) are hard to read (contrast below 4.5:1), e.g. ${low.slice(0, 3).map((x) => `"${x.t}" ${x.r.toFixed(1)}:1`).join(', ')}`);
+      add(low.length >= Math.max(3, texts.length * 0.2), `${low.length} text element(s) are hard to read (contrast below 4.5:1), e.g. ${low.slice(0, 3).map((x) => `"${x.t}" ${x.r.toFixed(1)}:1${x.how}`).join(', ')}`);
     }
 
     // Typography: tiny text, too many families and sizes, lines too long to read.

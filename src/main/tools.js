@@ -780,7 +780,9 @@ async function diagnose(abs, content, root, known = []) {
       if (!r) return '';
       if (r.code !== 0) return `\nDiagnostics: SYNTAX ERROR —\n${stripAnsi(r.out).trim().slice(0, 1500)}\nFix this before moving on.`;
       const missing = require('./missing-import').missingImports(abs, content, known);
-      return missing.length ? `\nDiagnostics: syntax OK, but ${missing.map((m) => `\`${m.name}\` is called and never imported here; ${m.from} exports it`).join('. ')}. Add the import.` : '\nDiagnostics: syntax OK.';
+      const slips = require('./silent-slips').silentSlips(content);
+      return missing.length ? `\nDiagnostics: syntax OK, but ${missing.map((m) => `\`${m.name}\` is called and never imported here; ${m.from} exports it`).join('. ')}. Add the import.`
+        : slips.length ? `\nDiagnostics: syntax OK, but ${slips.join('. ')}.` : '\nDiagnostics: syntax OK.';
     }
     if (ext === '.py') {
       const r = await runCheck('python', ['-m', 'py_compile', abs]);

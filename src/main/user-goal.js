@@ -99,16 +99,6 @@ const NO_CHANGE = [
 const ASKS = /\?|\b(?:why|what|how|where|which|explain|tell|show|check|review|find|look|keno|kno|ki|karon|bolo|bol|dekho|dekhao|janao|bujhao)\b|কেন|কী|কি|কারণ|বলো|বল|দেখ|জানাও|বুঝ/iu;
 const ORDERS = /(?:^|[.!?\n]\s*)(?:(?:please|then|and|now)\s+)*(?:add|create|make|build|implement|write|update|change|fix|refactor|rename|remove|delete)\b|\b(?:banao|banaw|add koro|thik kore|fix kore)\b|বানাও|ঠিক করে/iu;
 
-// Words of Bangla typed in Latin letters that Hindi and English do not have, and words that only Hindi or Urdu has.
-const BANGLISH = /\b(?:keno|kemne|kivabe|kothay|koro|korba|korbe|korben|korchi|korche|kore|bolo|bolen|dao|dekho|dekhao|hobe|hocche|hoyeche|lagbe|thakbe|theke|ekta|duita|kichu|kisu|amar|tomar|apni|tumi|ami|eta|eita|ota|oita|kaj|thik|banao|bodlao|bodlabe|shob|shudhu|moto|jonno|ager|ekhon|tahole|kintu|bikri|maser|protita)\b/gi;
-const HINDI = /\b(?:hai|hain|kya|karo|karna|nahi|nahin|mein|mujhe|kyu|kyun|kaise|chahiye|raha|rahi|aap|yeh|woh)\b/i;
-
-/** Whether a message is Bangla in Latin letters. A small model takes it for Hindi and answers in Hindi. */
-function isBanglish(text) {
-  const said = String(text || '').replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, ' ');
-  return new Set((said.match(BANGLISH) || []).map((w) => w.toLowerCase())).size >= 2 && !HINDI.test(said);
-}
-
 /** Whether the user only wants an answer, and nothing in the project may change. */
 function wantsNoChange(text) {
   const said = String(text || '');
@@ -123,4 +113,4 @@ function planAgreed(goal) {
   goal.planOnly = false;
 }
 
-module.exports = { isBanglish, wantsNoChange, wantsPlanOnly, planAgreed, noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };
+module.exports = { wantsNoChange, wantsPlanOnly, planAgreed, noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };
