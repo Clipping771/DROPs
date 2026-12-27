@@ -11,7 +11,7 @@ const cli = require('../src/cli');
 const { AgentSession } = require('../src/main/agent');
 const { LoopGuard } = require('../src/main/guards');
 const { wantsNoChange } = require('../src/main/user-goal');
-const { isBanglish, meanings, wrongLanguage } = require('../src/main/banglish');
+const { isBanglish, meanings, instead, wrongLanguage } = require('../src/main/banglish');
 const { failingTests, testCommands } = require('../src/main/old-failure');
 const { changedExpectation } = require('../src/main/corrected-check');
 const { silentSlips } = require('../src/main/silent-slips');
@@ -224,4 +224,34 @@ test('chunks that are lost without an error are named when the file is written',
 test('the reminder to check also says what the words of a Banglish request mean', async () => {
   await job({}, 'protita maser mot bikri ber koro, report.md te likho', [use('w1', 'write_file', { path: 'report.js', content: 'module.exports = 1;\n' }), say('Kaj shesh, report ekhon ache.'), say('Kaj shesh, report ekhon ache.')],
     ({ all }) => assert.match(all, /Its words mean: protita = every, each; maser = of the month/));
+});
+
+test('a page problem DROPs saw itself is gone from the card once it is fixed, however the page was opened since', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) { t.skip('no browser on this machine'); return; }
+  const page = (head) => `<!doctype html><html lang="en"><head>${head}<title>Shop</title><link rel="stylesheet" href="style.css"></head><body><h1>Shop</h1><p>Fresh bread every day.</p></body></html>`;
+  const good = page('<meta name="viewport" content="width=device-width, initial-scale=1">');
+  const srv = http.createServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end(good));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const css = 'body { font-family: Arial, sans-serif; margin: 24px; color: #222; background: #fff; }\nh1 { color: #0a5; }\n';
+  const steps = (last) => [use('r1', 'read_file', { path: 'style.css' }), use('w1', 'write_file', { path: 'style.css', content: css }), say('The heading is green.'),
+    use('r2', 'read_file', { path: 'index.html' }), use('w2', 'write_file', { path: 'index.html', content: last }),
+    use('b1', 'browser', { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/`, device: 'phone' }), say('The heading is green and the page fits a phone.'), say('It is done.'), say('It is done.'), say('It is done.')];
+  const files = { 'index.html': page(''), 'style.css': 'h1 { color: #333; }\n' };
+  try {
+    await job(files, 'Make the heading green.', steps(good), ({ card, all }) => {
+      assert.match(all, /no <meta name=.{0,3}viewport/, 'DROPs saw the problem');
+      assert.notEqual(card.state, 'unfinished', JSON.stringify(card));
+    });
+    // Another change that does not fix it: it stays on the card.
+    await job(files, 'Make the heading green.', steps(page('<meta name="author" content="x">')), ({ card }) => {
+      assert.equal(card.state, 'unfinished');
+      assert.match(card.open.join(' '), /viewport/);
+    });
+  } finally { srv.close(); }
+});
+
+test('the second request for Banglish names the Hindi words that were used', () => {
+  const said = instead('Login fail ho raha hai kyonki `.env` file me naam galat hai, lekin code sahi hai.');
+  for (const pair of ['raha -> (verb) -che', 'kyonki -> karon', 'galat -> bhul', 'lekin -> kintu']) assert.ok(said.includes(pair), said);
+  assert.equal(instead('The login fails because the name is wrong.'), '');
 });

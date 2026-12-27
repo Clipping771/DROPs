@@ -28,7 +28,7 @@ const prose = (text) => String(text || '').replace(/```[\s\S]*?(?:```|$)|`[^`]*`
 
 /** Words that show Bangla in Latin letters, in a request or an answer, and that Hindi and English do not have. */
 const BANGLISH = /\b(?:keno|kemne|kivabe|kothay|koro|korba|korbe|korben|korchi|korche|korechi|korlam|korle|kora|kore|bolo|bolen|dao|dekho|dekhao|hobe|hoy|hocche|hoyeche|hoise|lagbe|lage|thakbe|theke|ache|ekta|duita|kichu|kisu|amar|tomar|apni|tumi|ami|eta|eita|ota|oita|kaj|thik|banao|baniyechi|bodlao|bodlabe|bodlechi|likhechi|shob|shudhu|moto|jonno|ager|ekhon|ekhane|tahole|kintu|karon|diye|bikri|maser|protita|shesh|bhul)\b/gi;
-const HINDI = /\b(?:hai|hain|kya|karo|karna|nahi|nahin|mein|mujhe|kyu|kyun|kaise|chahiye|raha|rahi|gaya|gayi|diya|aap|yeh|woh|aur|sab)\b/gi;
+const HINDI = /\b(?:hai|kyonki|kyunki|isliye|lekin|sirf|sabse|zyada|hain|kya|karo|karna|nahi|nahin|mein|mujhe|kyu|kyun|kaise|chahiye|raha|rahi|gaya|gayi|diya|aap|yeh|woh|aur|sab)\b/gi;
 const kinds = (text, words) => new Set((text.match(words) || []).map((w) => w.toLowerCase())).size;
 
 /** Whether a message is Bangla in Latin letters. */
@@ -53,7 +53,7 @@ function meanings(text, max = 24) {
 function note(text, answer = true) {
   if (!isBanglish(text)) return '';
   const words = meanings(text);
-  return `[DROPs] The user writes Bangla in Latin letters (Banglish), not Hindi.${answer ? ' Answer in Banglish, with short plain words.' : ''}${words ? ` What words of the request mean: ${words}.` : ''}`;
+  return `[DROPs] The user writes Bangla in Latin letters (Banglish), not Hindi.${answer ? ' Answer in Banglish, with short plain words (ache, na, karon, ar, -er, -te; not hai, nahi, kyonki, aur, ka, mein).' : ''}${words ? ` What words of the request mean: ${words}.` : ''}`;
 }
 
 /** Whether an answer to a Banglish request is plainly in English or Hindi. Code, names and very short answers say nothing. */
@@ -65,4 +65,16 @@ function wrongLanguage(request, answer) {
   return bangla < 2 || kinds(said, HINDI) > bangla;
 }
 
-module.exports = { isBanglish, meanings, note, wrongLanguage };
+/** Hindi words and what Bangla says instead. A small model mixes the two and does not notice which of its words are Hindi. */
+const INSTEAD = {
+  hai: 'ache (or nothing)', hain: 'ache (or nothing)', tha: 'chilo', thi: 'chilo', mein: '-te or -e', me: '-te or -e', ka: '-er', ki: '-er', ke: '-er', ko: '-ke', se: 'theke', par: '-te', lekin: 'kintu', aur: 'ar', nahi: 'na', nahin: 'na', mat: 'na',
+  kyonki: 'karon', kyunki: 'karon', isliye: 'tai', yeh: 'eta', ye: 'eta', woh: 'ota', sab: 'shob', sabse: 'shobcheye', zyada: 'beshi', kam: 'kom', kuch: 'kichu', kaise: 'kivabe', jab: 'jokhon', agar: 'jodi', toh: 'tahole', bhi: '-o', sirf: 'shudhu', abhi: 'ekhon',
+  karo: 'koro', karna: 'kora', karta: 'kore', kiya: 'korechi', hua: 'hoyeche', gaya: 'geche', gayi: 'geche', diya: 'diyechi', liya: 'niyechi', raha: '(verb) -che', rahi: '(verb) -che', rha: '(verb) -che', likha: 'lekha', sahi: 'thik', galat: 'bhul', khali: 'faka', naya: 'notun', mahine: 'mash', har: 'proti', kisi: 'kono',
+};
+/** The Hindi words an answer really has, each with the Bangla one: " Words to replace: hai -> ache; …"; '' without any. */
+function instead(answer) {
+  const used = [...new Set(prose(answer).toLowerCase().split(SPLIT))].filter((w) => Object.hasOwn(INSTEAD, w));
+  return kinds(prose(answer), HINDI) ? ` These words of your answer are Hindi; say in Bangla: ${used.map((w) => `${w} -> ${INSTEAD[w]}`).join('; ')}.` : '';
+}
+
+module.exports = { isBanglish, meanings, note, instead, wrongLanguage };

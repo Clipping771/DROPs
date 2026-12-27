@@ -2,6 +2,8 @@
 // "npm run dev" as a plain command never ends: the model waited two minutes for a timeout that did not say why.
 // A command that starts a server, says where it listens and then falls silent is stopped, and the model is told how to
 // start it so that it stays.
+const fs = require('node:fs');
+const path = require('node:path');
 const { segments } = require('./powershell-line');
 
 const STARTS = new RegExp([
@@ -15,26 +17,38 @@ const LISTENS = /(?:https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?:
 
 /** Whether the line ends in a program that usually stays open. */
 function startsServer(command) {
-  const last = (segments(String(command || '')) || []).at(-1)?.text.replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '') || '';
-  return STARTS.test(last);
+  return STARTS.test(lastPart(command));
 }
 
 // A script of the project may print an address and then work in silence for a while: it gets more time.
 const OWN_SCRIPT = /\b(?:node|tsx|bun|python[\d.]*|py)\s+(?:-\S+\s+)*[\w./\\-]+\.(?:[cm]?[jt]s|py)\b/i;
+// These do nothing but serve. Python keeps its lines back when nobody reads along, so no address is ever seen.
+const ONLY_SERVES = /^(?:(?:python[\d.]*|py)\s+-m\s+(?:http\.server|uvicorn|gunicorn)\b|php\s+-S\b|(?:npx\s+(?:-y\s+|--yes\s+)?)?(?:serve|http-server|live-server)\b)(?!.*\s(?:-h|--help|--version)\b)/i;
+const lastPart = (command) => (segments(String(command || '')) || []).at(-1)?.text.replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '') || '';
+
+/** How long a command may say nothing at all before it is taken for a silent server; 0 when it may be other work. */
+function silence(command, root) {
+  const last = lastPart(command);
+  if (ONLY_SERVES.test(last)) return 10_000;
+  const script = /^(?:node|tsx|bun|python[\d.]*|py)\s+([\w./\\-]+\.(?:[cm]?[jt]s|py))\s*$/i.exec(last)?.[1];
+  if (!script || !root || /test|spec|check|verif|bench/i.test(script)) return 0;
+  try { return /\.listen\(|\bserve_forever\(|\bapp\.run\(/.test(fs.readFileSync(path.resolve(root, script), 'utf8')) ? 30_000 : 0; } catch { return 0; }
+}
 const RIGHT_WAY = 'A server never ends by itself, so it does not belong in a plain command. Start it with start_process (it stays running and you get its output), then open or test it.';
 
 /**
  * Watches one run. `signal` ends it, `seen()` takes the output, `found` is where the server listens once it was stopped.
  * @param {string} command
- * @param {{ quietMs?: number }} [opts] how long the server must be silent: a script that ends by itself does so sooner
+ * @param {{ quietMs?: number, root?: string }} [opts] how long the server must be silent: a script that ends by itself does so sooner
  */
-function watchForServer(command, { quietMs = OWN_SCRIPT.test(String(command)) ? 20000 : 8000 } = {}) {
-  const stop = new AbortController();
-  let text = '', timer = null;
+function watchForServer(command, { quietMs = OWN_SCRIPT.test(String(command)) ? 20000 : 8000, root = '' } = {}) {
+  const stop = new AbortController(), silentMs = startsServer(command) ? silence(command, root) : 0;
+  let text = '', timer = silentMs ? setTimeout(() => { watch.found = 'it printed nothing'; stop.abort(); }, Math.min(silentMs, quietMs < 8000 ? quietMs : silentMs)) : null;
   const watch = {
     signal: stop.signal, found: '',
     seen(chunk) {
       if (stop.signal.aborted) return;
+      if (!text) clearTimeout(timer);
       text = (text + chunk).slice(-4000);
       const at = text.replace(/\u001b\[[0-9;]*m/g, '').match(LISTENS)?.[0];
       if (!at) return;

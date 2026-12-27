@@ -284,11 +284,13 @@ function uiAndPlanFindings(session, t, replyText, findings) {
 async function selfCheckFindings(session, t, findings, images) {
   const { s, run } = t;
   t.selfChecked = false;
-  if (s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
+  // A problem of DROPs' own look stays until DROPs looks again: files were changed since, so it does, whoever opened the page meanwhile.
+  const again = !!run.uiIssue && run.ownIssue?.text === run.uiIssue && run.ownIssue.gen !== run.cross?.gen;
+  if (s.uiCheck === false || (!again && (run.selfChecks || 0) >= 3)) return;
   const isStatic = !!session.isStaticSite?.();
   // The model used the page itself, at desktop width: DROPs still looks at the phone width, and speaks only of a problem.
   const quiet = !run.uiDirty;
-  if (quiet && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
+  if (quiet && !again && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
   // Running a project's dev server executes its scripts: only where the UI check is on, and outside full auto only
   // after the user says yes to starting it (lookAtDevApp asks, with "always" for that command).
   if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
@@ -296,13 +298,14 @@ async function selfCheckFindings(session, t, findings, images) {
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
   run.phoneDue = false;
+  if (again && !look.issue) { run.uiIssue = null; run.ownIssue = null; }
   if (quiet && !look.issue) return;
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;
   run.uiDirty = false;
   run.pageLook = look.images[0] || null;
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
-  if (look.issue) run.uiIssue = look.issue;
+  if (look.issue) { run.uiIssue = look.issue; run.ownIssue = { text: look.issue, gen: run.cross?.gen }; }
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
   findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
@@ -965,7 +968,7 @@ async function verifyCompletion(session, t, message) {
     run.languageNudged = true;
     session.emit('answer-superseded', {});
     session.emit('notice', { internal: true, message: 'The answer was not in the language of the user; asking for the same answer in Banglish.' });
-    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' }] });
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' + banglish.instead(replyText) }] });
     return 'continue';
   }
   if (!msg) {

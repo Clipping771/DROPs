@@ -131,6 +131,9 @@ How to read the marks:
 | 112 | A one-line check with a wrong expected number, corrected and passed, kept right work "failed": 2 answers sent back, 471 seconds | Seen with Bonsai 2. Fixed: the corrected line settles it, the card says which value was changed and does not say verified | Test: `small-model-finds.test.js` |
 | 113 | For text that is hard to read the model guessed a colour and made up its contrast (7.6:1) | Seen with Bonsai 2. DROPs now measures and names a colour that can be read | Test: `small-model-finds.test.js` |
 | 114 | A web app was right, but the model's own test read pages with `Buffer.from(chunks)`, which gives zero bytes and no error. A large part of the 30 minutes went into finding that | Seen with Bonsai 2. Named when the file is written; the rule finds it in the first version of that recorded file | Test: `small-model-finds.test.js` |
+| 115 | A page problem DROPs saw itself was fixed, and the card still said "Not finished": only a click in the browser cleared it | Seen with Bonsai 2. Fixed: DROPs looks again when files were changed since | Test: `small-model-finds.test.js` |
+| 116 | `python -m http.server`, or a server that prints nothing, as a plain command cost the full 120 seconds each time: 366 of 970 seconds in one job | Seen with Bonsai 2 in two jobs. Stopped after 10 seconds of silence (30 for a script of the project that listens) with the right way to start it | Test: `server-watch.test.js` |
+| 117 | Told not to answer in Hindi, the model answered in Hindi twice more | Seen with Bonsai 2, 2 of 2. The second request now names each Hindi word it used with the Bangla one. Effect not measured yet | Test: `small-model-finds.test.js` |
 
 ## Part 3: subsystem by subsystem
 
