@@ -1,4 +1,4 @@
-/* DROPs renderer — Flow: one request at a time on a card, its real steps on a line below, older requests stacked behind. */
+/* DROPs renderer — Flow: one request at a time, its real steps on a line below, the titles of older requests above. */
 'use strict';
 
 /**
@@ -158,7 +158,7 @@ window.Flow = (() => {
     if (calm() || !card.animate) return;
     card.animate(direction > 0
       ? [{ transform: 'translateY(46%)', opacity: 0 }, { transform: 'none', opacity: 1 }]
-      : [{ transform: 'translateY(-37px) scale(.955)', filter: 'brightness(.86)' }, { transform: 'none', filter: 'none' }],
+      : [{ transform: 'translateY(-28px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
     { duration: 520, easing: 'cubic-bezier(.22,.9,.26,1)' });
   }
 

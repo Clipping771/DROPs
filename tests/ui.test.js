@@ -4670,7 +4670,7 @@ test('while a plan runs, a light runs over the words of its current step and the
   assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, dots: 0, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
 
-test('the chat shows one request on a card, its real steps on a line, and the older requests behind it', async () => {
+test('the chat shows one request on the plain page, its real steps on a line, and the older requests above it', async () => {
   const project = path.join(tmp, 'proj-flow'); fs.mkdirSync(project, { recursive: true });
   try {
     await win.evaluate(async (dir) => {
@@ -4730,7 +4730,19 @@ test('the chat shows one request on a card, its real steps on a line, and the ol
     await win.mouse.move(...await at(1)); await win.mouse.down(); await win.mouse.move(...await at(4), { steps: 6 }); await win.mouse.up();
     assert.equal(await chosen.innerText(), 'Tested');
 
-    // The older request is behind the card; a click brings it forward, and the button leads back.
+    // No card: neither the request nor the older one above it has a surface, a frame or a shadow of its own.
+    const plain = async (theme) => win.evaluate((theme) => {
+      const was = document.documentElement.dataset.theme; document.documentElement.dataset.theme = theme;
+      const css = (q) => getComputedStyle(document.querySelector(q)), bare = (q) => { const s = css(q); return [s.backgroundColor, s.boxShadow, s.borderRadius]; };
+      let page = document.querySelector('.chat'); while (page.parentElement && getComputedStyle(page).backgroundColor === 'rgba(0, 0, 0, 0)') page = page.parentElement;
+      const behind = getComputedStyle(page).backgroundColor; // the title covers what scrolls under it, in the colour of the page
+      const found = { card: bare('#flowCard'), older: bare('.flow-peek'), title: getComputedStyle([...document.querySelectorAll('.flow-head')].find((x) => x.offsetParent)).backgroundColor === behind };
+      if (was) document.documentElement.dataset.theme = was; else delete document.documentElement.dataset.theme;
+      return found;
+    }, theme);
+    for (const theme of ['dark', 'light']) assert.deepEqual(await plain(theme), { card: ['rgba(0, 0, 0, 0)', 'none', '0px'], older: ['rgba(0, 0, 0, 0)', 'none', '0px'], title: true });
+
+    // The older request stands above; a click brings it forward, and the button leads back.
     const peek = win.locator('.flow-peek');
     assert.deepEqual(await peek.locator('b').allInnerTexts(), ['Which file holds the prices?']);
     assert.equal(await win.locator('#flowRail button').count(), 2);
