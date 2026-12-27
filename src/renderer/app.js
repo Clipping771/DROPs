@@ -712,14 +712,22 @@ function initChatScroll() {
         const distance = bottom - top;
         // Removing the working row or changing the viewport can clamp the browser's offset.
         if (v.scroll.following && resized) autoScroll(v);
-        else if (towardBottom && distance <= 40) {
-          setChatFollow(v, true);
-          autoScroll(v);
-        } else if (distance > 2) pause();
+        else if (towardBottom && distance <= 2) setChatFollow(v, true);
+        else if (distance > 2 && !v.scroll.following) nearEnd = towardBottom && distance <= 40;
+        else if (distance > 2) pause();
       }
     }
     updateFloatIsland();
   }, { passive: true });
+  // Left just above the end: the rest is glided once the reader's own scrolling is over. Setting the place earlier
+  // cut that scrolling off with a jump.
+  let nearEnd = false;
+  wrap.addEventListener('scrollend', () => {
+    const v = chatScrollView;
+    if (!nearEnd || !v || v.scroll.following) return;
+    nearEnd = false;
+    wrap.scrollTo({ top: wrap.scrollHeight, behavior: reducedChatMotion.matches ? 'instant' : 'smooth' });
+  });
   wrap.addEventListener('wheel', (event) => {
     if (event.deltaY < 0 && !event.ctrlKey) pause();
     else if (event.deltaY > 0 && !event.ctrlKey && chatScrollView && chatBottom(wrap) - wrap.scrollTop <= 2) {

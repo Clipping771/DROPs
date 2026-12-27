@@ -5682,6 +5682,17 @@ test('smooth: a chat of another project is there before its files and Git, the l
     }, ids);
     assert.deepEqual(seen, { marked: true, shown: true, last: true, project: a });
     await win.waitForFunction(() => /smooth-a\.txt/.test(document.querySelector('#tree').textContent));
+    // Reading down to just above the end: the last piece is glided, not jumped, and the chat is followed again.
+    const end = await win.evaluate(async () => {
+      const w = document.querySelector('#threadWrap'), v = currentView(), bottom = () => w.scrollHeight - w.clientHeight - w.scrollTop, soon = (ok) => new Promise((r) => { const t0 = performance.now(), f = () => (ok() || performance.now() - t0 > 4000 ? r() : requestAnimationFrame(f)); f(); });
+      autoScroll(v, true); await soon(() => bottom() < 2);
+      setChatFollow(v, false); w.scrollTop = w.scrollHeight - w.clientHeight - 200; await soon(() => v.scroll.top === w.scrollTop);
+      await new Promise((r) => setTimeout(r, 300)); w.scrollTop += 165;
+      const seen = []; await soon(() => { seen.push(Math.round(bottom())); return v.scroll.following; });
+      return { seen, follows: v.scroll.following };
+    });
+    assert.equal(end.follows, true);
+    assert.ok(end.seen.some((x) => x > 2 && x < 33), `it came down in steps: ${end.seen.slice(-12)}`);
     // Every size on the way: after each drawn frame the last line is where it was.
     await win.evaluate(() => { autoScroll(currentView(), true); });
     await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 100 && w.scrollHeight - w.clientHeight - w.scrollTop < 2; });
