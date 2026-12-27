@@ -61,7 +61,7 @@ function acceptanceCommand(acceptance) {
   const text = String(acceptance || '').trim();
   // "node --test a.test.js passes, including a second run": what follows is about the result, not an argument.
   const direct = text.replace(/^(?:run|execute)\s+/i, '').replace(/^`([^`]+)`$/, '$1')
-    .replace(/^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+(?:pass(?:es)?|succeeds?|works|completes|exits (?:with )?(?:code )?0)(?:\.?$|,\s[\s\S]*|\s+(?:with|without|and|after|on|for|including|when)\s[^|&;]*$)/i, '$1');
+    .replace(/^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+(?:pass(?:es|ed)?|succeeds?|works|completes|exits (?:with )?(?:code )?0)(?:\.?$|[,;]\s[\s\S]*|\s+\(?(?:\d+|all|every)\b[\s\S]*|\s+(?:with|without|and|after|on|for|including|when)\s[^|&;]*$)/i, '$1');
   if (!direct.includes('`') && looksLikeCommand(direct)) return direct;
   // "npm test and npm run build": the first one is a check that can be run.
   const first = /^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+and\s+(.+)$/i.exec(direct);

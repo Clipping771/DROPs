@@ -49,6 +49,12 @@ test('a sentence that starts with a tool is no command to run', () => {
   for (const text of ['git show on both branch tips and read greet.js', "node -e check of greet(' Ada ') === 'Hello Ada!' and npm run test",
     'git status clean and git log --graph shows merge commit with both parents', 'git status clean', 'node server.js prints the port']) assert.equal(stepProof(step(text), ran()), 'none', text);
   assert.equal(stepProof(step('npm run test and npm run build'), ran(['npm run test', true])), 'passed');
+  // What follows the result is no argument, however the model counts it.
+  for (const text of ['npm test passes 13 tests', 'npm test passes all tests', 'npm test passed 7/7; all seven checks VERIFIED', 'npm test passes (7/7) and all 7 requirements VERIFIED', "npm test passes 6/6, covering '_' separator"]) {
+    assert.equal(stepProof(step(text), ran(['npm test', true])), 'passed', text);
+    assert.equal(stepProof(step(text), ran(['npm test', false])), 'failed', text);
+  }
+  assert.equal(stepProof(step('python -m unittest discover -v passes 13 tests'), ran(['python -m unittest discover -v', true])), 'passed');
   assert.equal(stepProof(step('node --test "a and b.test.js"'), ran()), 'never');
   assert.equal(stepProof(step('git commit -m "x" passes'), ran()), 'never');
 });
