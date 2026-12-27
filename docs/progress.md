@@ -91,6 +91,9 @@ Read this first in every new session.
   - `codegraph.test.js`: the test that stops a type check failed twice in the whole set, while its folder was deleted. It now waits for the compiler to end and checks that it did.
   - VUL: "right work gets untested" for a page that was tried in the browser. The card says "Tried in a browser".
 
+- Branch `feat/chat-no-cards`: the chat has no cards (the owner's wish), and scrolling down no longer jumps to the end of the newest request.
+  - Evidence: UI 114 passed, 0 failed, 1 skipped. The tests for both fail on the old code. Types and lint clean. The core tests ran in CI only: the change is in the window alone.
+
 ## In progress
 - Nothing.
 

@@ -1,23 +1,22 @@
-/* Flow: one request on a card, its steps on a line, older requests behind it, and one message box that shows the work. */
-:root { --f-bg: #0c0c0e; --f-1: #18181b; --f-2: #222226; --f-3: #2e2e33; --f-line: rgba(255, 255, 255, .08); --f-hi: #f0f0f3; --f-t: #d6d6db; --f-low: #8d8d96; --f-w: 300; --f-ok: #4cc583; --f-bad: #ff7b72; --f-lit: rgba(255, 255, 255, .12); --f-shade: rgba(0, 0, 0, .45); --f-code: #0c0c0e; --f-ease: cubic-bezier(.22, .9, .26, 1); }
-[data-theme="light"] { --f-bg: #ececef; --f-1: #fff; --f-2: #f3f3f5; --f-3: #e3e3e8; --f-line: rgba(0, 0, 0, .08); --f-hi: #1d1d1f; --f-t: #3a3a40; --f-low: #6e6e76; --f-w: 400; --f-ok: #17803d; --f-bad: #c4342b; --f-lit: rgba(255, 255, 255, .9); --f-shade: rgba(0, 0, 0, .12); --f-code: #f3f3f5; }
+/* Flow: one request on the plain page, its steps on a line, older requests above it, and one message box that shows the work. */
+:root { --f-bg: #0c0c0e; --f-1: #18181b; --f-2: #222226; --f-3: #2e2e33; --f-line: rgba(255, 255, 255, .08); --f-hi: #f0f0f3; --f-t: #d6d6db; --f-low: #8d8d96; --f-w: 300; --f-ok: #4cc583; --f-bad: #ff7b72; --f-lit: rgba(255, 255, 255, .12); --f-shade: rgba(0, 0, 0, .45); --f-code: #0c0c0e; --f-well: #18181b; --f-ease: cubic-bezier(.22, .9, .26, 1); }
+[data-theme="light"] { --f-bg: #ececef; --f-1: #fff; --f-2: #f3f3f5; --f-3: #e3e3e8; --f-line: rgba(0, 0, 0, .08); --f-hi: #1d1d1f; --f-t: #3a3a40; --f-low: #6e6e76; --f-w: 400; --f-ok: #17803d; --f-bad: #c4342b; --f-lit: rgba(255, 255, 255, .9); --f-shade: rgba(0, 0, 0, .12); --f-code: #f3f3f5; --f-well: #fff; }
 .flow-deck, .flow-card { display: contents; }
 body:not(.flow) :is(.flow-peeks, .flow-film, .flow-rail, .flow-work), .flow-film[hidden], .flow-rail[hidden] { display: none !important; }
 
 /* ---------- the deck ---------- */
 body.flow .chat { padding: 0 !important; background: var(--f-bg) !important; }
-body.flow .flow-deck { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 16px 56px 0; padding-top: 0; container: deck / inline-size; }
-body.flow .flow-deck[data-behind="1"] { padding-top: 38px; }
-body.flow .flow-deck[data-behind="2"] { padding-top: 72px; }
-body.flow .flow-card { position: relative; z-index: 3; display: flex; flex: 1; flex-direction: column; min-height: 0; border-radius: 30px; background: var(--f-1); box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px var(--f-line), 0 -14px 40px var(--f-shade); transform-origin: 50% 0; overflow: hidden; color: var(--f-t); font: var(--f-w) 15.5px/1.65 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; font-synthesis: none; }
+/* No card: the request lies on the page itself, so what stood out against the card stands out against the page. */
+body.flow .flow-deck { --f-1: var(--f-bg); --f-code: var(--f-well); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 16px 56px 0; padding-top: 0; container: deck / inline-size; }
+[data-theme="light"] body.flow .flow-deck { --f-1: #f5f5f7; --f-2: #e8e8ec; } /* the light page is this grey */
+body.flow .flow-deck[data-behind="1"] { padding-top: 30px; }
+body.flow .flow-deck[data-behind="2"] { padding-top: 58px; }
+body.flow .flow-card { position: relative; z-index: 3; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; color: var(--f-t); font: var(--f-w) 15.5px/1.65 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; font-synthesis: none; }
 .flow-peeks { position: absolute; z-index: 1; inset: 0 0 auto; height: 0; }
-.flow-peek { position: absolute; top: 0; left: 0; right: 0; height: 110px; display: flex; align-items: flex-start; gap: 10px; padding: 9px 26px 0; border: 0; border-radius: 30px 30px 0 0; background: var(--f-1); box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px var(--f-line), 0 -14px 40px var(--f-shade); color: var(--f-low); font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: left; cursor: pointer; transform-origin: 50% 0; }
-.flow-peek[data-deep="1"] { z-index: 2; margin-inline: 2.25%; filter: brightness(.86); }
-.flow-peek[data-deep="2"] { z-index: 1; margin-inline: 4.4%; filter: brightness(.7); }
-.flow-deck[data-behind="2"] .flow-peek[data-deep="1"] { top: 34px; }
-[data-theme="light"] .flow-peek[data-deep="1"] { filter: brightness(.97); } [data-theme="light"] .flow-peek[data-deep="2"] { filter: brightness(.94); }
-.flow-peek:is(:hover, :focus-visible) { filter: none; }
-.flow-peek b { flex: 1; min-width: 0; font-weight: 400; color: var(--f-t); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-peek { position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 34px; border: 0; background: none; color: var(--f-low); font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: left; cursor: pointer; }
+.flow-deck[data-behind="2"] .flow-peek[data-deep="1"] { top: 28px; }
+.flow-peek:is(:hover, :focus-visible) b { color: var(--f-hi); }
+.flow-peek b { min-width: 0; font-weight: inherit; transition: color .15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flow-peek .ok, .flow-peek .ok svg { color: var(--f-ok); } .flow-peek svg { width: 15px; height: 15px; stroke-width: 2.4; vertical-align: -3px; }
 .flow-rail { position: absolute; z-index: 5; right: -44px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; }
 .flow-rail button { position: relative; width: 32px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
