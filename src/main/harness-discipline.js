@@ -70,6 +70,10 @@ function planLateNote(run, uses) {
 
 /** Refuses the first edit of a multi-part request until there is a plan. Returns the refusal text or null. */
 function planGate(session, run, toolName, input) {
+  // "Make a plan, do not write code yet". A plan written down as a document is what was asked for.
+  if (run?.planOnly && session.data.lastUserGoal?.planOnly && isEditCall(toolName, input) && !/\.(?:md|markdown|txt)$/i.test(String(input?.path || ''))) {
+    return '[DROPs plan only] The user asked for a plan and wants no code yet, so nothing is changed in this turn. Give the plan in your answer (or with `save_plan`) and ask whether to start.';
+  }
   if (!run?.planRequired || !isEditCall(toolName, input) || run.edited) return null;
   const steps = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-'));
   const plannedNow = (session.data.todosUpdatedAt || 0) >= (run.startedAt || 0) && steps.length >= 2;

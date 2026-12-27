@@ -260,7 +260,7 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     session.emit('notice', { internal: true, message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
     session.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
   }
-  if ((run.todoNudges || 0) < 2 && Array.isArray(session.data.todos) && session.data.todos.length > 0 && session.data.todos.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
+  if (!(run.planOnly && session.data.lastUserGoal?.planOnly) && (run.todoNudges || 0) < 2 && Array.isArray(session.data.todos) && session.data.todos.length > 0 && session.data.todos.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
     run.todoNudges = (run.todoNudges || 0) + 1;
     const pending = session.data.todos.filter((x) => x.status === 'pending' || x.status === 'in_progress').map((x) => x.content).slice(0, 4).join('; ');
     findings.push(`[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`);

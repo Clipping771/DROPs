@@ -72,7 +72,7 @@ Read this first in every new session.
 
 - Same branch: findings 64 to 79 from an audit the owner brought, each seen first and then fixed, see `audit.md`. Evidence: `tests/audit-brain.test.js`.
 
-- Same branch, night of 27 December, with a free small model (`hy4-flash:free`): findings 80 to 99, found in everyday situations written for this search, see `audit.md`.
+- Same branch, night of 27 December, with a free small model (`hy4-flash:free`): findings 80 to 100, found in everyday situations written for this search, see `audit.md`.
   - These situations are not the measurement: they are run again after a fix, so they only show that the fault is gone.
 
 ## In progress

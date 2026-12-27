@@ -139,6 +139,33 @@ test('steps in a row on the same source file go to one helper, and the check of 
   }
 });
 
+// Seen with a small model on 27 December 2026: "make a plan, do not write code yet" was planned and then built at once.
+test('a request for a plan only: nothing is written until the user agrees', async () => {
+  const file = (name) => ({ content: [{ type: 'tool_use', id: `w-${name}`, name: 'write_file', input: { path: name, content: 'x\n' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} });
+  const steps = [{ id: 'a', content: 'Build a', dependsOn: [], files: ['queue.js'], acceptance: OK }, { id: 'b', content: 'Build b', dependsOn: ['a'], files: ['b.js'], acceptance: OK }];
+  for (const [request, yes] of [['Make a plan for queue.js: a job queue. Do not write code yet.', 'ok koro'], ['queue.js er ekta plan banao, ekhono code likho na', 'thik ache']]) {
+    let workers = 0;
+    await session({ lead: (turn) => [save('p1', { goal: 'Queue', files: ['queue.js', 'b.js'], verification: OK, steps }), file('queue.js'), file('PLAN.md'), say('Here is the plan. Shall I start?')][turn - 1] || say('Finished.'),
+      worker: () => { workers++; return say('Done.'); } }, async ({ data, ask }) => {
+      await ask(request);
+      assert.equal(workers, 0, request);
+      assert.match(toolResult(data, 'w-queue.js').content, /DROPs plan only/);
+      assert.ok(!toolResult(data, 'w-PLAN.md').is_error, 'the plan itself may be written down');
+      assert.ok(!fs.existsSync(path.join(data.projectDir, 'queue.js')));
+      assert.doesNotMatch(textOf(data.messages), /unfinished items/, 'open steps are right here');
+      await ask(yes);
+      assert.equal(workers, 2, `${yes}: now it is carried out`);
+      assert.deepEqual(data.lastUserGoal.limits || [], []);
+    });
+  }
+});
+
+test('which requests want a plan only', () => {
+  const { wantsPlanOnly } = require('../src/main/user-goal');
+  for (const yes of ['Just give me a plan', 'Plan only please: login page', "Write a design for the cache, don't start coding yet", 'login er jonno sudhu plan dao', 'plan koro, ekhon code koro na', 'একটা প্ল্যান বানাও, এখন কোড লিখো না', 'শুধু পরিকল্পনা দাও', 'Give me a proposal. No code yet.']) assert.ok(wantsPlanOnly(yes), yes);
+  for (const no of ['Make a plan and build it', 'Build the page. Do not write tests for now.', 'Carry out the plan, do not change the database', 'plan ta kaj kore na, thik koro', 'Design a landing page without creating new files', 'Fix the planner, do not write to the log file', 'ekta page banao, ekhono login lagbe na', 'Add a plan field to the user form']) assert.ok(!wantsPlanOnly(no), no);
+});
+
 test('which steps go to one helper', () => {
   const { sameFileSteps } = require('../src/main/planner');
   const step = (id, files, dependsOn = [], more = {}) => ({ id, content: id, status: 'pending', dependsOn, files, ...more });

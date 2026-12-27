@@ -32,7 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
-const { noteLater, goalText, fullRequest } = require('./user-goal');
+const { noteLater, goalText, fullRequest, wantsPlanOnly, planAgreed } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
@@ -64,7 +64,11 @@ function noteUserRequest(session, t) {
     const points = session.data.projectDir ? readSpec(session.data.projectDir, text)?.points || [] : [];
     const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
-      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}) };
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
+      ...(wantsPlanOnly(text) ? { planOnly: true } : {}) };
+  } else if (session.data.lastUserGoal?.planOnly) {
+    planAgreed(session.data.lastUserGoal);
+    t.planAgreed = true;
   }
   if (userBugReport && Array.isArray(session.data.unresolvedIssues) && session.data.unresolvedIssues.length) {
     session.data.unresolvedIssues = [];
@@ -325,6 +329,9 @@ function createRunState(session, t) {
   run.lookWork = !!t.lookWork;
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   run.goesOn = discipline.goesOn(text);
+  // Plan mode and review mode have rules of their own.
+  run.planOnly = !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && session.data.lastUserGoal?.planOnly === true;
+  if (run.planOnly) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
@@ -435,7 +442,7 @@ async function stepPreamble(session, t) {
   run.steps++;
   const approvedPlan = run.steps === 1 && session.data.specApproved && session.data.specApprovedHash
     && session.data.specApprovedHash === planHash(session.data.plan);
-  if (run.steps === 1 && isPlanContinuation(text, approvedPlan) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
+  if (run.steps === 1 && isPlanContinuation(text, approvedPlan || t.planAgreed) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
     && (session.data.plan?.structuredDag || (approvedPlan && !isOutline(session.data.plan))) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
     await drivePlan(session, t);
   }
@@ -931,7 +938,7 @@ async function toolBatchStep(session, t, uses) {
     emitClosingText(session, 'Plan saved. Review it and select Proceed when you’re ready to implement it.');
     return BREAK;
   }
-  const savedExecutablePlan = !planReady && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
+  const savedExecutablePlan = !planReady && !(run.planOnly && session.data.lastUserGoal?.planOnly) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
     && session.data.plan?.structuredDag
     && session.data.plan?.tasks?.some((x) => x.status === 'pending')
     && savedPlanOk(uses, results);
