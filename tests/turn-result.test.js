@@ -89,3 +89,13 @@ test('work that this turn planned, was asked for or never ran is not called veri
   assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }] }), 'untested', 'a clean lint is no proof of behaviour');
   assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }, pass] }), 'verified');
 });
+
+test('a page that was used after the last change is "tried", not "not tested", and never "verified"', () => {
+  const used = { ranBehaviorCheck: true, lookedInBrowser: true, played: true };
+  const card = (o, more = {}) => turnResult({ turn, run: run({ verifiedAfterEdit: false, ...used, ...o }), checks: [], ...more });
+  assert.deepEqual([card({}).state, card({}).tried], ['untested', true]);
+  assert.equal(card({ played: false }).tried, undefined, 'opened is not used');
+  assert.equal(card({ lookedInBrowser: false }).tried, undefined, 'changed after it was used');
+  assert.equal(card({}, { notes: ['\n\n> **DROPs:** not done or not checked:\n> - the plan has 2 unfinished steps\n'] }).tried, undefined);
+  assert.equal(card({ uiIssue: 'HTTP 500 on /' }).tried, undefined);
+});

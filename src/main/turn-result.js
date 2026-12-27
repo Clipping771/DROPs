@@ -40,7 +40,7 @@ function notePoints(label) {
 
 /**
  * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number, todos?: any[] }} facts
- * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
+ * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, tried?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
  *   null when there is nothing to report, such as after a plain answer.
  */
 function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
@@ -83,6 +83,8 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
       items: [...requirements].sort((a, b) => Number(a.status === 'verified') - Number(b.status === 'verified')).slice(0, 30)
         .map((r) => ({ text: short(r.text || r.id, 160), status: ['verified', 'failed'].includes(r.status) ? r.status : 'open' })) } } : {}),
     ...(files && looked ? { looked: true } : {}),
+    // The page was used from start to end after the last change, and only an automatic test is missing.
+    ...(files && state === 'untested' && looked && run.played && !list.length && !open.some((x) => !/^no test, build or type-check passed/i.test(x)) ? { tried: true } : {}),
     ...(findings ? { findings } : {}),
     ...(left ? { left } : {}),
     ...(error && state === 'unfinished' ? { error: true } : {}),

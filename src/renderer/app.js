@@ -1023,6 +1023,7 @@ function turnEvidenceChips(v, { changes = 0 } = {}) {
 const RESULT_TEXT = {
   verified: ['Verified', 'যাচাই হয়েছে', '', ''],
   untested: ['Not tested', 'পরীক্ষা হয়নি', 'Try it yourself before you rely on it.', 'ভরসা করার আগে নিজে একবার চালিয়ে দেখুন।'],
+  tried: ['Tried in a browser', 'ব্রাউজারে চালিয়ে দেখা হয়েছে', 'There is no automatic test for it.', 'এর জন্য কোনো স্বয়ংক্রিয় টেস্ট নেই।'],
   failed: ['Failed', 'ব্যর্থ হয়েছে', 'A check still fails, so do not use this yet.', 'একটি যাচাই এখনও ব্যর্থ, তাই এখনই ব্যবহার করবেন না।'],
   unfinished: ['Not finished', 'শেষ হয়নি', 'Part of the work is missing.', 'কাজের কিছু অংশ বাকি আছে।'],
   stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।'],
@@ -1044,7 +1045,7 @@ function resultAction(v, r, say) {
 function resultCard(v, r, box = null, live = false) {
   const bn = S.settings?.uiLanguage === 'bn';
   const say = (en, bangla) => (bn ? bangla : en);
-  const text = RESULT_TEXT[r.state] || RESULT_TEXT.untested;
+  const text = (r.tried && RESULT_TEXT.tried) || RESULT_TEXT[r.state] || RESULT_TEXT.untested;
   const card = h('section', `result-card is-${r.state}`);
   card.setAttribute('aria-label', say('Result', 'ফলাফল'));
   const head = h('div', 'rc-head');
@@ -1113,7 +1114,7 @@ function resultCard(v, r, box = null, live = false) {
       fold(kind, label, rows);
     } else line(kind, [h('span', '', label)]);
   }
-  if (r.looked) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
+  if (r.looked && !r.tried) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
   // "Not tested" already says that no check ran: the same thing is not said again under it.
   const said = (x) => r.state === 'untested' && /^no test, build or type-check passed after the last change/i.test(x);
   for (const open of (r.open || []).filter((x) => !said(x))) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
