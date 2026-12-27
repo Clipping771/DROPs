@@ -633,15 +633,19 @@ async function requestStep(session, t) {
   try {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
-    const stable = session.stableSystemPrompt(t.opts.model);
+    const root = session.data.projectDir;
+    const stable = await require('./agent-instructions').withNested(root, () => session.stableSystemPrompt(t.opts.model));
     const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
     const agentPrompt = require('./agent-prompt');
     const ctxWin = providers.contextWindow(t.opts.model, s);
     // Compute workspace context & repo map ONCE per turn (re-fit only if fallback changes context window);
     // activePlan and progress update dynamically if the plan/todos change mid-turn.
     if (!run.turnStaticCache || run.turnStaticCache.ctxWin !== ctxWin) {
+      // The map of a big project takes a second to make: a worker does it, and only if that fails it is made here.
+      const map = run.turnStaticCache?.rawRepoMap ?? (agentPrompt.isPureGreeting(text) ? '' : await require('./storage-queue')
+        .code('repoMap', [root, agentPrompt.mapBudget(t.opts.model, s), text], () => undefined).catch(() => undefined));
       const built = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
-        cachedRepoMap: run.turnStaticCache?.rawRepoMap,
+        cachedRepoMap: map,
         handoffChars: handoff.length,
       });
       run.turnStaticCache = { ctxWin, ...built };

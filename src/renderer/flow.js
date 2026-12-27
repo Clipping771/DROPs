@@ -297,8 +297,22 @@ window.Flow = (() => {
     while (tabs.length < items.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); here.before(b); tabs.push(b); }
     film.style.setProperty('--n', String(items.length)); film.style.setProperty('--at', String(at));
     mark(film, 'live', live);
-    // On a narrow line only the names that fit are written; every stop keeps its dot and its tooltip.
-    const gap = (film.clientWidth || 600) / items.length, taken = [], written = new Set();
+    items.forEach((x, i) => {
+      const b = tabs[i];
+      if (b.firstChild?.data !== x.label) b.textContent = x.label;
+      if (b.title !== x.label) b.title = x.label;
+      mark(b, 'bad', !!x.bad); mark(b, 'run', busy && i === head);
+      b.setAttribute('aria-selected', String(i === at)); b.tabIndex = i === at ? 0 : -1;
+      b._stop = x.i;
+    });
+    named = { items, at, head, tabs };
+    fitNames();
+  }
+  let named = null, filmWidth = 0;
+  /** On a narrow line only the names that fit are written; every stop keeps its dot and its tooltip. */
+  function fitNames() {
+    if (!named || film.hidden) return;
+    const { items, at, head, tabs } = named, gap = (filmWidth || 600) / items.length, taken = [], written = new Set();
     const order = items.map((x, i) => ({ i, rank: i === at ? 0 : i === head ? 1 : x.bad ? 2 : i === 0 ? 3 : 4 })).sort((a, b) => a.rank - b.rank || a.i - b.i);
     for (const { i } of order) {
       const half = items[i].label.length * 3.4 + 8, mid = (i + .5) * gap;
@@ -306,14 +320,7 @@ window.Flow = (() => {
       taken.push([mid - half, mid + half]); written.add(i);
     }
     const tight = written.size < items.length;
-    items.forEach((x, i) => {
-      const b = tabs[i], quiet = !written.has(i);
-      if (b.firstChild?.data !== x.label) b.textContent = x.label;
-      if (b.title !== x.label) b.title = x.label;
-      mark(b, 'bad', !!x.bad); mark(b, 'run', busy && i === head); mark(b, 'quiet', quiet); mark(b, 'edge', tight);
-      b.setAttribute('aria-selected', String(i === at)); b.tabIndex = i === at ? 0 : -1;
-      b._stop = x.i;
-    });
+    items.forEach((_, i) => { mark(tabs[i], 'quiet', !written.has(i)); mark(tabs[i], 'edge', tight); });
   }
   function drawDeck(v, turns, i) {
     const behind = turns.slice(Math.max(0, i - 2), i);
@@ -456,7 +463,8 @@ window.Flow = (() => {
       if (i < 0 || i >= turns.length) return;
       turned = e.timeStamp; openTurn(v, i);
     }, { passive: true });
-    new ResizeObserver(refresh).observe(film);
+    // Measured here, after the layout: asking for the width while drawing made the page lay itself out twice.
+    new ResizeObserver((seen) => { const w = seen.at(-1).contentRect.width; if (w && w !== filmWidth) { filmWidth = w; fitNames(); } }).observe(film);
     // Rows added to or taken from a chat; the steps inside a request tell Flow themselves.
     const matters = (/** @type {any} */ el) => el.id === 'threads' || el.parentElement?.id === 'threads' || el.matches('.msg-user, .history-page, .agent-turn-body');
     new MutationObserver((changes) => { if (changes.some((c) => matters(c.target))) refresh(); })

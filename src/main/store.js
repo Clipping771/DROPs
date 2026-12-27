@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { isMainThread, workerData } = require('node:worker_threads');
 const storage = require('./storage-queue');
 const { DEFAULT_SESSION_TITLE, resolveSessionTitle } = require('./session-title');
@@ -146,11 +146,12 @@ function writeJson(file, data, { pretty = false, backup = false, privateFile = f
 }
 
 function writeAtomicFile(file, text, { backup = false, privateFile = false, privateParent = false, flushToDisk = privateFile } = {}) {
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  const fd = fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
+  const spare = privateFile && !privateParent ? takeSpare(path.dirname(file)) : null;
+  const tmp = spare?.file || `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const fd = spare?.fd ?? fs.openSync(tmp, 'wx', privateFile ? 0o600 : 0o666);
   try {
     try {
-      if (privateFile && !privateParent && !restrictFilePermissions(tmp, { force: true })) {
+      if (privateFile && !privateParent && !spare && !restrictFilePermissions(tmp, { force: true })) {
         throw new Error('Could not restrict permissions on the storage file.');
       }
       fs.writeFileSync(fd, text, 'utf8');
@@ -313,6 +314,78 @@ let asyncKeyStore = null; // true / false once init has asked the OS key store
 // the user can read (0600). This is weaker than an OS key store, but far better than plaintext, and it is
 // marked "loc:" so the UI can still warn that the OS key store was not used.
 const restrictedPaths = new Set();
+const restrictedKey = (targetPath, st, isDir) => `${isDir ? 'd' : 'f'}:${path.resolve(targetPath).toLowerCase()}:${st.birthtimeMs}:${st.ino}`;
+/** What icacls is told: only this user, SYSTEM and Administrators. Null when the user's name is not known. */
+function ownerOnly(targetPath, isDir = false) {
+  let user = '';
+  try { user = os.userInfo().username; } catch { /* fallback below */ }
+  if (!user) user = process.env.USERNAME || '';
+  if (!user) return null;
+  const perm = isDir ? '(OI)(CI)F' : 'F';
+  return [
+    targetPath,
+    '/inheritance:r',
+    '/grant:r',
+    `${user}:${perm}`,
+    `*S-1-5-18:${perm}`,
+    `*S-1-5-32-544:${perm}`,
+    // What is made inside takes the folder's access over: an older grant to everyone or all users must not stay on it.
+    ...(isDir ? ['/remove:g', '*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11'] : []),
+  ];
+}
+// Restricting a file takes Windows 50 to 100 ms, and DROPs' window stands still while its main process waits for it.
+// So a few empty files are restricted beforehand, without waiting; a private write fills one of them and puts it in
+// place. The access rights are the same, and without a spare file the write restricts its own, as before.
+const SPARES = 4, SPARE = /^\.spare\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+/** @type {{ dir: string, ready: Array<{ file: string, ino: number }>, making: number } | null} */
+let spares = null;
+function keepSpares() {
+  if (process.platform !== 'win32' || spares) return;
+  spares = { dir: path.dirname(settingsFile()), ready: [], making: 0 };
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  // Left behind by a DROPs that was ended by force: empty files of ours.
+  try { for (const name of fs.readdirSync(spares.dir)) { const m = SPARE.exec(name); if (m && !alive(Number(m[1]))) fs.rmSync(path.join(spares.dir, name), { force: true }); } } catch { /* no folder yet */ }
+  process.once('exit', () => { for (const s of spares?.ready || []) { try { fs.unlinkSync(s.file); } catch { /* gone */ } } });
+  fillSpares();
+  // The folders of the chats and tasks are made private now, not in the middle of the first answer.
+  for (const folder of [sessionsDir(), blobsDir(), path.join(dir(), 'tasks')]) {
+    const args = ownerOnly(folder, true);
+    try { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); } catch { continue; }
+    if (args) execFile('icacls.exe', args, { windowsHide: true, timeout: 8000, env: require('./shell').scrubEnv() }, (error) => {
+      if (!error) { try { restrictedPaths.add(restrictedKey(folder, fs.statSync(folder), true)); } catch { /* the next write does it */ } }
+    });
+  }
+}
+function fillSpares() {
+  const box = spares;
+  if (!box) return;
+  while (box.ready.length + box.making < SPARES) {
+    const file = path.join(box.dir, `.spare.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`), args = ownerOnly(file);
+    if (!args) return;
+    let ino;
+    try { fs.closeSync(fs.openSync(file, 'wx', 0o600)); ino = fs.statSync(file).ino; } catch { return; }
+    box.making++;
+    execFile('icacls.exe', args, { windowsHide: true, timeout: 8000, env: require('./shell').scrubEnv() }, (error) => {
+      box.making--;
+      if (error || box !== spares) fs.rm(file, { force: true }, () => {}); else box.ready.push({ file, ino });
+    });
+  }
+}
+/** An empty file only the user can read, opened for writing, or null. */
+function takeSpare(dir) {
+  if (!spares || dir !== spares.dir) return null;
+  setTimeout(fillSpares, 300).unref?.();
+  for (let s = spares.ready.shift(); s; s = spares.ready.shift()) {
+    let fd = null;
+    try {
+      fd = fs.openSync(s.file, 'r+');
+      const st = fs.fstatSync(fd);
+      if (st.ino === s.ino && st.size === 0) return { file: s.file, fd };
+    } catch { /* taken away meanwhile: the next one */ }
+    if (fd !== null) fs.closeSync(fd);
+  }
+  return null;
+}
 /**
  * Applies restrictive owner-only permissions (POSIX 0600/0700; Windows NTFS ACL inheritance removal
  * granting access only to the current user, SYSTEM, and Administrators).
@@ -328,24 +401,12 @@ function restrictFilePermissions(targetPath, { isDir = false, force = false } = 
     if (process.platform !== 'win32') return false;
   }
   if (process.platform !== 'win32') return true;
-  const cacheKey = `${isDir ? 'd' : 'f'}:${path.resolve(targetPath).toLowerCase()}:${st.birthtimeMs}:${st.ino}`;
+  const cacheKey = restrictedKey(targetPath, st, isDir);
   if (!force && restrictedPaths.has(cacheKey)) return true;
   try {
-    let user = '';
-    try { user = os.userInfo().username; } catch { /* fallback below */ }
-    if (!user) user = process.env.USERNAME || '';
-    if (!user) return false;
-    const perm = isDir ? '(OI)(CI)F' : 'F';
-    execFileSync('icacls.exe', [
-      targetPath,
-      '/inheritance:r',
-      '/grant:r',
-      `${user}:${perm}`,
-      `*S-1-5-18:${perm}`,
-      `*S-1-5-32-544:${perm}`,
-      // What is made inside takes the folder's access over: an older grant to everyone or all users must not stay on it.
-      ...(isDir ? ['/remove:g', '*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11'] : []),
-    ], { windowsHide: true, stdio: 'ignore', timeout: 8000, env: require('./shell').scrubEnv() });
+    const args = ownerOnly(targetPath, isDir);
+    if (!args) return false;
+    execFileSync('icacls.exe', args, { windowsHide: true, stdio: 'ignore', timeout: 8000, env: require('./shell').scrubEnv() });
     restrictedPaths.add(cacheKey);
     if (restrictedPaths.size > 256) restrictedPaths.delete(restrictedPaths.keys().next().value);
     return true;
@@ -871,6 +932,7 @@ function pruneMissingProjects() {
 function addRecentProject(p) {
   withFileLockSync(settingsFile(), () => {
     const s = getSettingsRaw();
+    if (s.recentProjects[0] === p && s.lastProject === p) return; // nothing new to write
     s.recentProjects = [p, ...s.recentProjects.filter((x) => x !== p && isExistingDir(x))].slice(0, 8);
     s.lastProject = p;
     writeSettingsFile(s);
@@ -1364,4 +1426,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { lastAnswerLine, init, getDataDir: dir, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { lastAnswerLine, init, keepSpares, getDataDir: dir, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

@@ -623,7 +623,7 @@ const chatBottom = (wrap) => Math.max(0, wrap.scrollHeight - wrap.clientHeight);
     const height = Math.ceil(overlays.offsetHeight);
     if (height === last) return;
     last = height;
-    document.documentElement.style.setProperty('--composer-overlay-h', `${height}px`);
+    $('#threads').style.setProperty('--composer-overlay-h', `${height}px`); // only there: on the whole page it restyles every element
     const v = typeof currentView === 'function' ? currentView() : null;
     if (v?.scroll?.following) autoScroll(v);
   }).observe(overlays);
@@ -739,7 +739,16 @@ function initChatScroll() {
       autoScroll(chatScrollView, true);
     }
   });
-  const observer = new ResizeObserver(() => { if (chatScrollView) autoScroll(chatScrollView); });
+  let size = '';
+  const observer = new ResizeObserver(() => {
+    const v = chatScrollView, now = `${wrap.clientWidth}:${innerWidth}:${innerHeight}`, sized = now !== size;
+    size = now;
+    if (!v) return;
+    // Another window size wraps every line anew. The end of the chat stays where it is then: gliding after it shakes.
+    if (!sized || !v.scroll.following || !wrap.clientHeight) { autoScroll(v); return; }
+    if (chatScrollFrame) { cancelAnimationFrame(chatScrollFrame); chatScrollFrame = 0; }
+    setChatScrollTop(v, wrap, wrap.scrollHeight);
+  });
   observer.observe(wrap);
   observer.observe($('#threads'));
 }
@@ -1807,21 +1816,31 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- sessions ----------
+let openSeq = 0;
+/** Shows a chat. The chat comes first; what stands around it (files, Git, commands of its project) follows by itself. */
 async function openSession(id) {
+  const mine = ++openSeq;
   let v = S.views.get(id);
-  if (!v) {
-    const data = await api.loadSession(id);
-    if (!data) return;
-    if (data.projectDir !== S.project) await setProject(data.projectDir, true);
-    v = makeView(data);
-  } else if (v.data.projectDir !== S.project) await setProject(v.data.projectDir, true);
+  // The click is seen at once, also when a long chat takes a moment.
+  for (const row of $$('.row.session')) row.classList.toggle('on', row.dataset.id === id);
+  const data = v ? v.data : await api.loadSession(id);
+  if (mine !== openSeq) return; // another chat was chosen meanwhile
+  if (!data) { Panels.renderSessions(false); return; }
+  await entering;
+  if (mine !== openSeq) return;
+  const moved = data.projectDir !== S.project;
+  if (moved && !(await enterProject(data.projectDir))) { if (mine === openSeq) Panels.renderSessions(false); return; }
+  if (mine !== openSeq) return;
+  v = S.views.get(id) || makeView(data);
   S.current = id;
   S.unread?.delete(id);
   if (S.lens === 'mission') setLens('default');
   showCurrent();
-  Panels.renderSessions(false);
+  if (moved) void loadAround();
 }
 async function newSession() {
+  openSeq++;
+  await entering;
   if (!S.project) { const p = await api.openProject(); if (!p) return; await setProject(p); }
   const o = currentOpts();
   const data = await api.newSession(S.project, { model: usableModel(o.model || S.settings.defaultModel), effort: o.effort, mode: o.mode });
@@ -1879,11 +1898,25 @@ function showCurrent() {
   if ($('#mapBody') && !$('#mapBody').hidden) Panels.renderMap?.();
   window.Flow.draw();
   syncChatScroll(v);
+  if (v && v.id !== shownChat) comeIn($('#threadWrap'));
+  shownChat = v?.id;
+}
+let shownChat;
+/** Another chat or page comes in softly instead of jumping there. Only fade and place change: nothing is laid out for it. */
+function comeIn(el) {
+  if (!reducedChatMotion.matches) el.animate?.([{ opacity: .25, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 170, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 
-async function setProject(p, keepSession) {
+let entering = Promise.resolve();
+/** One project after the other: a second click must not end in the project of the first. */
+function enterProject(p) {
+  const turn = entering.then(() => switchProject(p));
+  entering = turn.then(() => {}, () => {});
+  return turn;
+}
+async function switchProject(p) {
   const ok = await api.useProject(p);
-  if (!ok) { toast('Folder not found: ' + p); return; }
+  if (!ok) { toast('Folder not found: ' + p); return false; }
   const changedProject = S.project && S.project !== p;
   S.project = p;
   if (changedProject) {
@@ -1895,16 +1928,22 @@ async function setProject(p, keepSession) {
   S.settings = await api.getSettings();
   $('#projectName').textContent = baseName(p);
   $('#projectBtn').title = p;
+  return true;
+}
+async function setProject(p, keepSession) {
+  openSeq++;
+  if (!(await enterProject(p))) return;
   if (!keepSession) { const cur = currentView(); if (!cur || cur.data.projectDir !== p) S.current = null; }
   showCurrent();
-  await Promise.allSettled([
-    loadCustomCommands(),
-    Panels.loadTree(),
-    Panels.refreshGit(),
-    Panels.renderSessions(true),
-    renderTrustBar(),
-  ]);
+  await loadAround();
 }
+const loadAround = () => Promise.allSettled([
+  loadCustomCommands(),
+  Panels.loadTree(),
+  Panels.refreshGit(),
+  Panels.renderSessions(true),
+  renderTrustBar(),
+]);
 
 // A project's instruction files (AGENTS.md, DROPs.md, …) and skills reach the agent only after the
 // user trusts that exact content. This bar says what is waiting and asks main for the native review.
