@@ -4763,6 +4763,65 @@ test('the chat shows one request on the plain page, its real steps on a line, an
   }
 });
 
+test('a picture under an answer stays small, and open steps are not listed a second time', async () => {
+  const seen = await win.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 1280; c.height = 900;
+    const src = c.toDataURL('image/png'), room = document.createElement('div');
+    room.className = 'md'; room.style.cssText = 'position:fixed;left:0;top:0;width:1680px'; document.body.appendChild(room);
+    const size = async (n) => {
+      const box = screenshotGallery(Array.from({ length: n }, (_, i) => ({ caption: `Page ${i}`, src }))); room.replaceChildren(box);
+      await Promise.all([...box.querySelectorAll('img')].map((x) => x.decode())); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      return Math.max(...[...box.children].map((x) => Math.max(x.offsetWidth, x.offsetHeight)));
+    };
+    const sizes = [await size(1), await size(3)]; room.remove();
+    const open = ['plan step still open: Write cape.js', 'plan step still open: Serve it', 'errors remain in cape.js'], v = currentView();
+    const lines = (r) => [...resultCard(v, { files: 2, checks: [], open, ...r }).querySelectorAll('.rc-line')].map((x) => x.textContent);
+    return { sizes, left: lines({ state: 'unfinished', error: true, left: { done: 0, total: 2, next: 'Write cape.js' } }), none: lines({ state: 'untested' }).length };
+  });
+  assert.ok(seen.sizes.every((x) => x > 100 && x <= 430), `${seen.sizes}`);
+  assert.deepEqual(seen.left, ['Errors remain in cape.js']);
+  assert.equal(seen.none, 3, 'without that sentence every open step is named');
+});
+
+test('a file being written is shown as code with line numbers and colours, not as the raw data of the model', async () => {
+  const project = path.join(tmp, 'proj-live-code'); fs.mkdirSync(project, { recursive: true });
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir); await newSession();
+    const v = currentView(), ev = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Make a cape' }); v.data.turns.push({ msgIndex: 0, files: {} });
+    appendUser(v, 'Make a cape', null); showCurrent(); v.busy = true;
+    ev('turn-start', { turnIndex: 0 }); ev('status', { busy: true }); ev('iteration-start');
+    ev('block-start', { index: 0, blockType: 'tool_use', id: 'lc1', name: 'write_file' });
+    window.liveEv = ev;
+  }, project);
+  const content = `/* the cape\n   moves */\nconst cape = new Mesh("<img src=x onerror=alert(1)>");\n${Array.from({ length: 60 }, (_, i) => `cape.add(${i});`).join('\n')}`;
+  const raw = JSON.stringify({ path: 'cape.js', content }), box = win.locator('.tool.flow-solo:visible .live-code');
+  await win.evaluate((x) => { for (let i = 0; i < x.length; i += 40) liveEv('input-delta', { index: 0, partial: x.slice(i, i + 40) }); }, raw.slice(0, -2));
+  await box.locator('.lc[data-n="63"]').waitFor();
+  // Line by line: innerText leaves out the blocks the browser has not drawn yet.
+  assert.equal((await box.locator('.lc').allTextContents()).join('\n'), content);
+  const seen = await box.evaluate((el) => ({
+    comment: [...el.querySelectorAll('.lc')].slice(0, 2).map((x) => !!x.querySelector('.hljs-comment')), pictures: el.querySelectorAll('img').length,
+    colours: new Set(['.hljs-comment', '.hljs-keyword', '.hljs-string', '.hljs-number'].map((q) => getComputedStyle(el.querySelector(q)).color)).size,
+    atEnd: el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 2, name: el.closest('.tool').querySelector('.tool-sum').textContent,
+  }));
+  assert.deepEqual(seen, { comment: [true, true], pictures: 0, colours: 4, atEnd: true, name: 'cape.js' });
+  // Someone who scrolls up to read stays there while more comes in.
+  await box.evaluate((el) => { el.scrollTop = 0; });
+  await win.evaluate(() => liveEv('input-delta', { index: 0, partial: '\\nlast();' }));
+  await box.locator('.lc[data-n="64"]').waitFor({ state: 'attached' });
+  assert.equal(await box.evaluate((el) => el.scrollTop), 0);
+  // The finished change keeps its colours.
+  await win.evaluate(() => {
+    const diff = { path: 'cape.js', isNew: true, added: 1, removed: 0, hunks: [{ header: '@@ -0,0 +1 @@', lines: [{ t: '+', o: null, n: 1, s: 'const cape = 1;' }] }] };
+    liveEv('tool-start', { id: 'lc1', name: 'write_file', input: { path: 'cape.js' }, summary: 'cape.js', diff }); liveEv('tool-end', { id: 'lc1', ok: true, output: 'ok' });
+  });
+  await win.locator('.tool.flow-solo:visible .diff .hljs-keyword').getByText('const', { exact: true }).waitFor();
+  assert.equal(await win.locator('.tool.flow-solo:visible .live-code').count(), 0);
+  await win.evaluate(() => { liveEv('status', { busy: false }); liveEv('done', {}); delete window.liveEv; });
+});
+
 test('a long chat keeps every request within reach, also those from pages that are not loaded yet', async () => {
   const project = path.join(tmp, 'proj-flow-long'); fs.mkdirSync(project, { recursive: true });
   const count = await win.evaluate(async (dir) => {
@@ -5232,6 +5291,8 @@ test('Settings: words that can be changed are marked in both themes, every page 
   for (const page of [pages.at(-1), pages[6], pages[4], pages[0]]) {
     if (page === pages[6]) await resizeWindow(1280, 720); // the window gets narrow while the page is open
     await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
+    // The row stays for someone who walks it with the keyboard. A key pressed on this PC during the test must not count as that.
+    await win.evaluate(() => /** @type {HTMLElement} */ (document.activeElement)?.blur());
     await resizeWindow(800, 600); // on the surface (General) the search is there, and the row of names is not
     const seen = await win.waitForFunction(() => { const b = document.querySelector('.settings-page [data-nav].on'), r = b.getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && getComputedStyle(b.closest('.set-nav')).opacity === (b.dataset.nav === 'general' ? '0' : '1'); }, null, { timeout: 4000 }).then(() => true, () => false);
     assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);

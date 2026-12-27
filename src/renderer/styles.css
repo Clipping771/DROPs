@@ -951,6 +951,18 @@ button.tool-verb { background: transparent; border: 0; padding: 0; text-align: s
 .tool-out.cmd { color: var(--text); border-bottom: 1px solid var(--line); }
 .tool-out.cmd::before { content: '$ '; color: var(--accent); font-weight: 700; }
 .tool-out.live { color: var(--muted); }
+/* What the model writes right now, as code. */
+.tool-out.live-code { color: var(--text); tab-size: 2; scrollbar-width: thin; }
+.live-code .lc-block { display: block; content-visibility: auto; contain-intrinsic-size: auto 1000px; }
+.live-code .lc { display: block; position: relative; padding-left: 14px; overflow-wrap: anywhere; }
+.live-code .lc[data-n] { padding-left: 50px; }
+.live-code .lc[data-n]::before { content: attr(data-n); position: absolute; left: 0; width: 34px; color: var(--dim); text-align: right; user-select: none; }
+.live-code .lc.a { background: var(--add-bg); box-shadow: inset 2px 0 0 var(--ok); }
+.live-code .lc.d { background: var(--del-bg); box-shadow: inset 2px 0 0 var(--err); opacity: .75; }
+.live-code .lc.note { color: var(--dim); }
+.live-code .lc-block:last-child .lc:last-child::after { content: ''; display: inline-block; width: 2px; height: 1.15em; margin-left: 2px; background: var(--text); vertical-align: -.2em; animation: live-caret 1s steps(2, jump-none) infinite; }
+@keyframes live-caret { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .live-code .lc-block:last-child .lc:last-child::after { animation: none; } }
 .tool.error { border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
 .tool.waiting { border-color: color-mix(in srgb, var(--warn) 65%, var(--line)); }
 .steps {
@@ -5755,6 +5767,12 @@ body:not(.is-home) #input::placeholder { color: var(--text-3); }
   width: 100%;
   margin: 10px 0;
 }
+/* A picture in the chat is there to be recognised; a click opens it at full size. */
+.chat-screenshot-gallery:not(.is-comparison) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); max-width: 860px; }
+.chat-screenshot-gallery:not(.is-comparison):has(> :only-child) { display: flex; }
+.chat-screenshot-gallery:not(.is-comparison) > :only-child { max-width: min(100%, 420px); }
+.chat-screenshot-gallery:not(.is-comparison) > :only-child .chat-screenshot-open { min-width: 160px; min-height: 100px; aspect-ratio: auto; }
+.chat-screenshot-gallery:not(.is-comparison) > :only-child .chat-screenshot-open img { width: auto; height: auto; max-width: 100%; max-height: 280px; }
 .chat-screenshot-gallery.is-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .chat-screenshot-card {
   min-width: 0;
