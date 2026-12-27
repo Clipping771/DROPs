@@ -38,6 +38,14 @@ function progressSection(root, currentId) {
 
 const instrTrustKey = (root) => (process.platform === 'win32' ? path.resolve(root || '').toLowerCase() : path.resolve(root || ''));
 
+const nestedOptions = (root) => ({ cwd: root, ignore: [...(tools.IGNORE || ['node_modules/**', '.git/**']), 'AGENTS.md'], onlyFiles: true, followSymbolicLinks: false, suppressErrors: true });
+const found = new Map(); // root -> the nested AGENTS.md files, only while `read` of withNested runs
+/** Looks through the folders without holding up the window, then runs `read` (not async) with what was found. Every step of the agent asks for this. */
+async function withNested(root, read) {
+  try { found.set(root, await require('fast-glob')('**/AGENTS.md', nestedOptions(root))); } catch { /* looked up again below */ }
+  try { return read(); } finally { found.delete(root); }
+}
+
 /** Collects repo-supplied instruction files (relative paths + contents) for hashing & prompt assembly. */
 function collectRepoInstructionEntries(root) {
   const entries = [];
@@ -49,14 +57,7 @@ function collectRepoInstructionEntries(root) {
     } catch { /* not present or symlink outside root */ }
   }
   try {
-    const fg = require('fast-glob');
-    const nested = fg.sync('**/AGENTS.md', {
-      cwd: root,
-      ignore: [...(tools.IGNORE || ['node_modules/**', '.git/**']), 'AGENTS.md'],
-      onlyFiles: true,
-      followSymbolicLinks: false,
-      suppressErrors: true,
-    }).sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)).slice(0, 8);
+    const nested = [...(found.get(root) || require('fast-glob').sync('**/AGENTS.md', nestedOptions(root)))].sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)).slice(0, 8);
     for (const rel of nested) {
       const p = tools.resolveInRoot(root, rel);
       const t = fs.readFileSync(p, 'utf8').trim();
@@ -132,4 +133,4 @@ function readProjectInstructions(root, opts = {}) {
   return out.join('\n\n');
 }
 
-module.exports = { progressFile, readProgress, writeProgress, progressSection, readProjectInstructions, projectInstructionsHash, instrTrustKey, instructionTrustState };
+module.exports = { withNested, progressFile, readProgress, writeProgress, progressSection, readProjectInstructions, projectInstructionsHash, instrTrustKey, instructionTrustState };

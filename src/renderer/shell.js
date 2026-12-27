@@ -233,6 +233,7 @@ window.Shell = (() => {
     place();
     draw();
     $('#page').scrollTop = 0;
+    comeIn($('#page'));
   }
   function leavePage() {
     if (!page) return;

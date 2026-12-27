@@ -246,12 +246,12 @@ async function shipCheck(session, call) {
 
 function impact(session, call) {
   const target = String(call.u.input.target || '').trim();
-  return reportTool(session, call, target, () => require('./codegraph').impactReport(session.data.projectDir, target), 'Could not map the project');
+  return reportTool(session, call, target, () => require('./storage-queue').code('impactReport', [session.data.projectDir, target], () => require('./codegraph').impactReport(session.data.projectDir, target)), 'Could not map the project');
 }
 
 function codeSearch(session, call) {
   const q = String(call.u.input.query || '').trim();
-  return reportTool(session, call, q, () => require('./codegraph').searchCode(session.data.projectDir, q, call.u.input.limit || 12), 'Could not search the codebase');
+  return reportTool(session, call, q, () => require('./storage-queue').code('searchCode', [session.data.projectDir, q, call.u.input.limit || 12], () => require('./codegraph').searchCode(session.data.projectDir, q, call.u.input.limit || 12)), 'Could not search the codebase');
 }
 
 function findReferences(session, call) {

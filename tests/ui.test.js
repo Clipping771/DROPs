@@ -5652,3 +5652,55 @@ test('the wheel of models turns to the provider that is chosen on the line', asy
   await win.keyboard.press('Escape');
   await win.locator('.box-sheet').waitFor({ state: 'detached' });
 });
+
+test('smooth: a chat of another project is there before its files and Git, the last click wins, and a new window size keeps its end in place', async () => {
+  const [a, b] = ['smooth-a', 'smooth-b'].map((n) => { const d = path.join(tmp, n); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${n}.txt`), n); return d; });
+  await win.evaluate((r) => window.drops.setSettings({ recentProjects: r }), [a, b]);
+  const ids = await win.evaluate(async ([a, b]) => {
+    const out = [];
+    for (const dir of [a, b]) {
+      await setProject(dir); await newSession();
+      const v = currentView();
+      for (let i = 0; i < 30; i++) v.data.messages.push({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: i % 2 ? 'A long answer that wraps in a small window. '.repeat(i === 29 ? 300 : 20) : `Request ${i}` }] });
+      v.data.turns = v.data.messages.flatMap((m, i) => (m.role === 'user' ? [{ msgIndex: i, text: `Request ${i}`, files: {} }] : []));
+      renderHistory(v); out.push(v.id);
+    }
+    return out;
+  }, [a, b]);
+  try {
+    // Files and Git of the project answer only when the test lets them.
+    const seen = await win.evaluate(async ([first, second]) => {
+      let go; const held = new Promise((r) => { go = r; }), { loadTree, refreshGit } = Panels;
+      Panels.loadTree = async () => { await held; return loadTree(); }; Panels.refreshGit = async () => { await held; return refreshGit(); };
+      try {
+        const opening = openSession(first), marked = document.querySelector('.row.session.on')?.dataset.id;
+        const shown = await Promise.race([opening.then(() => S.current === first && !currentView().el.hidden), new Promise((r) => setTimeout(() => r('waited'), 4000))]);
+        go(); await opening;
+        await Promise.all([openSession(second), openSession(first)]);
+        return { marked: marked === first, shown, last: S.current === first, project: S.project };
+      } finally { go(); Object.assign(Panels, { loadTree, refreshGit }); }
+    }, ids);
+    assert.deepEqual(seen, { marked: true, shown: true, last: true, project: a });
+    await win.waitForFunction(() => /smooth-a\.txt/.test(document.querySelector('#tree').textContent));
+    // Reading down to just above the end: the last piece is glided, not jumped, and the chat is followed again.
+    const end = await win.evaluate(async () => {
+      const w = document.querySelector('#threadWrap'), v = currentView(), bottom = () => w.scrollHeight - w.clientHeight - w.scrollTop, soon = (ok) => new Promise((r) => { const t0 = performance.now(), f = () => (ok() || performance.now() - t0 > 4000 ? r() : requestAnimationFrame(f)); f(); });
+      autoScroll(v, true); await soon(() => bottom() < 2);
+      setChatFollow(v, false); w.scrollTop = w.scrollHeight - w.clientHeight - 200; await soon(() => v.scroll.top === w.scrollTop);
+      await new Promise((r) => setTimeout(r, 300)); w.scrollTop += 165;
+      const seen = []; await soon(() => { seen.push(Math.round(bottom())); return v.scroll.following && bottom() < 2; });
+      return { seen, follows: v.scroll.following };
+    });
+    assert.equal(end.follows, true);
+    assert.ok(end.seen.some((x) => x > 2 && x < 33), `it came down in steps: ${end.seen.slice(-12)}`);
+    // Every size on the way: after each drawn frame the last line is where it was. (A size that came after the frame is not drawn yet.)
+    await win.evaluate(() => { autoScroll(currentView(), true); });
+    await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 100 && w.scrollHeight - w.clientHeight - w.scrollTop < 2; });
+    await win.evaluate(() => { const w = document.querySelector('#threadWrap'); window.gaps = []; let on = true; window.stopGaps = () => { on = false; return window.gaps; }; const f = () => { const c = new MessageChannel(), size = `${innerWidth}x${innerHeight}`; c.port1.onmessage = () => { if (on && size === `${innerWidth}x${innerHeight}`) window.gaps.push(Math.round(w.scrollHeight - w.clientHeight - w.scrollTop)); }; c.port2.postMessage(0); if (on) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+    for (const width of [1240, 1000, 1180, 920]) await resizeWindow(width, 760);
+    await win.waitForTimeout(300);
+    const gaps = await win.evaluate(() => window.stopGaps());
+    assert.ok(gaps.length > 10, 'frames were drawn');
+    assert.ok(Math.max(...gaps) <= 3, `the end of the chat moved away while the window changed: ${Math.max(...gaps)} px`);
+  } finally { await fitDesktop(); }
+});

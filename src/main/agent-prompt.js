@@ -162,13 +162,19 @@ function isPureGreeting(query) {
   return /^(?:hi|hello|hey|yo|hola|assalamu ?alaikum|salam|namaste|kemon ach[eo]|kemon aco|kemon aso|ki obostha|ki khobor|valo ach[eo]|bhalo ach[eo]|shuvo (?:sokal|bikal|ratri)|dhonnobad|good (?:morning|afternoon|evening)|thanks|thank you|হ্যালো|হাই|কেমন আছো|কেমন আছেন|কি অবস্থা|কি খবর|আসসালামু আলাইকুম|সালাম|ভালো আছো|ধন্যবাদ|শুভ সকাল)[!.?\s]*$/i.test(String(query || '').trim());
 }
 
+/** How much of the project's map fits this model. */
+function mapBudget(model, s) {
+  const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
+  return isCompactOrWeakModel(model, ctxWin) ? Math.round(Math.min(12000, Math.max(3000, ctxWin / 4))) : 12000;
+}
+
 /** Per-turn dynamic context sections with small-model 25% token budgeting and injection escaping. */
 function dynamicPromptSections(session, model, query = '', planContext = undefined, { cachedRepoMap = undefined, handoffChars = 0 } = {}) {
   const s = session.settings();
   const root = session.data.projectDir;
   const ctxWin = model ? providers.contextWindow(model, s) : 200_000;
   const isWeak = isCompactOrWeakModel(model, ctxWin);
-  const mapLimit = isWeak ? Math.round(Math.min(12000, Math.max(3000, ctxWin / 4))) : 12000;
+  const mapLimit = mapBudget(model, s);
 
   let changeVerification = ['bugfix', 'refactor'].includes(providers.inferTaskCategory(query))
     ? '# Change verification\nReproduce or capture baseline before editing, then rerun the same check and broader affected checks after editing.'
@@ -259,4 +265,4 @@ function dynamicPromptContext(session, model, query = '', planContext = undefine
   return dynamicPromptSections(session, model, query, planContext).fullText;
 }
 
-module.exports = { isPureGreeting, stableSystemPrompt, dynamicPromptContext, dynamicPromptSections, isCompactOrWeakModel, prefetchMentionedFiles, estimateTokens };
+module.exports = { mapBudget, isPureGreeting, stableSystemPrompt, dynamicPromptContext, dynamicPromptSections, isCompactOrWeakModel, prefetchMentionedFiles, estimateTokens };

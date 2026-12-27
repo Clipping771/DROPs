@@ -308,12 +308,17 @@ const Panels = (() => {
     if (ts && ts.value.trim()) { await filterTree(); return; }
     treeSearchActive = false;
     const t = $('#tree');
-    const openDirs = new Set([...$$('#tree .tree-row.open')].map((r) => r.dataset.rel).filter(Boolean));
-    t.innerHTML = '';
+    const openDirs = new Set([...$$('#tree .tree-row.open')].map((r) => r.dataset.rel).filter(Boolean)), project = S.project;
+    if (t.dataset.project !== (project || '')) t.innerHTML = '';
+    t.dataset.project = project || '';
     $('#explorerTitle').textContent = S.project ? baseName(S.project) : 'Explorer';
-    if (!S.project) { const e = h('div', 'empty', 'No folder open.'); const b = h('button', 'btn sm', 'Open folder'); b.onclick = pickProject; e.append(h('br'), b); t.appendChild(e); return; }
-    await fillDir(t, '', 0);
-    await restoreOpenDirs(t, openDirs);
+    if (!S.project) { t.innerHTML = ''; const e = h('div', 'empty', 'No folder open.'); const b = h('button', 'btn sm', 'Open folder'); b.onclick = pickProject; e.append(h('br'), b); t.appendChild(e); return; }
+    // Read first, shown at once: the list of files must not go blank each time the agent changes one.
+    const next = h('div');
+    await fillDir(next, '', 0);
+    await restoreOpenDirs(next, openDirs);
+    if (S.project !== project || treeSearchActive) return;
+    t.replaceChildren(...next.childNodes);
     refreshTreeMarks();
   }
   async function filterTree() {

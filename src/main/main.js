@@ -1187,11 +1187,12 @@ handle('instructions:trust', async (root) => {
   return { ok: true, hash };
 });
 // What a project brings that waits for the user's trust: repo instruction files and project skills.
-handle('trust:status', (root) => {
+handle('trust:status', async (root) => {
   let project;
   try { project = projectRoot(root || currentProject); } catch { return { instructions: { files: [], trusted: true }, skills: [] }; }
   const s = store.getSettings();
-  const instructions = require('./agent-instructions').instructionTrustState(project, s.trustedInstructionHashes || {});
+  const { withNested, instructionTrustState } = require('./agent-instructions');
+  const instructions = await withNested(project, () => instructionTrustState(project, s.trustedInstructionHashes || {}));
   const skills = require('./commands').listSkills(project, null, s.trustedSkillHashes || {})
     .filter((k) => k.integrity === 'untrusted' || k.integrity === 'modified')
     .map((k) => ({ name: k.name, description: k.description, file: path.resolve(k.file), sha256: k.sha256, integrity: k.integrity }));
@@ -2052,6 +2053,7 @@ app.whenReady().then(async () => {
   ]);
   await portableAcl;
   createWindow();
+  store.keepSpares();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); else showWindow(); });
   if (startHidden && keepInBackground()) ensureTray();
 });

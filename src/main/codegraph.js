@@ -38,6 +38,7 @@ function saveDiskIndex(file, data) {
 }
 
 function invalidateGraph(root) {
+  require('./storage-queue').codeChanged(root);
   if (!root) { graphCache.clear(); return; }
   graphCache.delete(norm(path.resolve(root)).toLowerCase());
 }
@@ -394,6 +395,15 @@ function typeCheck(root, targetFiles = null) {
 async function typeCheckAsync(root, targetFiles = null, signal = undefined) {
   await new Promise((r) => setImmediate(r));
   signal?.throwIfAborted();
+  // The compiler works for seconds without a pause: in the app a worker does it, so the window keeps moving.
+  const queue = require('./storage-queue'), few = Array.isArray(targetFiles) && targetFiles.length > 0 && targetFiles.length <= 12;
+  if (queue.enabled() && (!signal || few)) {
+    const work = queue.code('typeCheck', [root, targetFiles], () => '');
+    if (!signal) return work;
+    let stop;
+    const stopped = new Promise((_, no) => { stop = () => no(signal.reason); signal.addEventListener('abort', stop, { once: true }); });
+    try { return await Promise.race([work, stopped]); } finally { work.catch(() => {}); signal.removeEventListener('abort', stop); }
+  }
   const g = buildGraph(root, { cache: true });
   const tsFiles = [...g.files].filter((f) => /\.(tsx?|jsx?|mjs|cjs)$/.test(f)).slice(0, 400);
   if (!tsFiles.length) return 'No TypeScript/JavaScript files found to check.';
