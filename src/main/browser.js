@@ -723,6 +723,7 @@ async function fromList(scope, t, purpose) {
   return name ? locateInScope(scope, name, purpose, false) : null;
 }
 
+const TAGS = new Set('a article aside body button canvas details dialog div fieldset footer form h1 h2 h3 h4 header img input label li main nav ol option p section select span summary svg table tbody td textarea th thead tr ul video'.split(' '));
 async function locateInScope(scope, t, purpose, allowFallback = true) {
   if (/^testid=/i.test(t)) {
     const loc = scope.locator(`[data-testid="${t.slice(7).trim()}"]`);
@@ -731,6 +732,14 @@ async function locateInScope(scope, t, purpose, allowFallback = true) {
   }
   const listed = await fromList(scope, t, purpose);
   if (listed) return listed;
+  // label="Dark mode", name=email: the words of the list, or of HTML, without the element in front.
+  const said = /^(label|aria-label|placeholder|name|title|alt)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^"'\]]+))$/i.exec(t);
+  if (said) {
+    const kind = said[1].toLowerCase(), name = (said[2] || said[3] || said[4]).trim();
+    const own = kind === 'placeholder' ? scope.getByPlaceholder(name) : kind === 'label' || kind === 'aria-label' ? scope.getByLabel(name) : scope.locator(`[${kind}=${JSON.stringify(name)}]`);
+    if (await own.count().catch(() => 0)) return own.first();
+    return locateInScope(scope, name, purpose, allowFallback);
+  }
   // Selector syntax only when the text has selector characters; plain words ("Log in") are visible text.
   const plainWords = /^[\p{L}\p{N}\s'’&,!?()-]+$/u.test(t);
   if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) {
@@ -744,6 +753,11 @@ async function locateInScope(scope, t, purpose, allowFallback = true) {
     : [...['button', 'link', 'checkbox', 'tab'].map((role) => scope.getByRole(role, { name: t, exact: true })), scope.getByText(t, { exact: true }).filter({ visible: true }),
       ...['button', 'link', 'checkbox', 'tab'].map((role) => scope.getByRole(role, { name: t })), scope.getByText(t)];
   for (const c of candidates) if (await c.count().catch(() => 0)) return c.first();
+  // "textarea", "main form button": nothing on the page is called that, so it is meant as CSS.
+  if (t.split(/\s+/).every((word) => TAGS.has(word))) {
+    const loc = scope.locator(`${t}:visible`);
+    if (await loc.count().catch(() => 0)) return loc.first();
+  }
   return allowFallback ? candidates[candidates.length - 1].first() : null;
 }
 
@@ -817,7 +831,7 @@ async function availableFramesSummary(page) {
 }
 
 /** Turns what the model wrote into a locator: data-testid, CSS, Playwright selectors, or plain visible text (including inside iframes). */
-async function locate(page, target, purpose) {
+async function locate(page, target, purpose, wait = false) {
   let t = String(target || '').trim();
   if (!t) throw new Error('Say which element: its visible text, label, data-testid ("testid=save") or a CSS selector.');
   const framePrefix = t.match(/^(?:\[frame\s+(\d+)(?:\s+\([^)]+\))?\]|frame\s+(\d+)\s*:)\s*(.+)$/i);
@@ -853,7 +867,20 @@ async function locate(page, target, purpose) {
     const hit = await probeAll();
     if (hit) return hit;
   }
-  return locateInScope(page, t, purpose, true); // waits, then reports a clear "not found"
+  if (wait) return locateInScope(page, t, purpose, true);
+  // Waiting ten more seconds finds nothing either, and "waiting for getByPlaceholder" does not say what to do.
+  const there = await withTimeout(page.evaluate(present), 1500, []) || [];
+  throw new Error(`There is no "${t.slice(0, 80)}" on this page. ${there.length ? `What can be used here: ${there.join(', ')}. Copy one of these as the target.` : 'The page has no button, link or field.'}`);
+}
+
+/** Names of what a page offers to click and fill, for the message above. Runs in the page. Values are never read. */
+function present() {
+  const seen = /** @type {any[]} */ ([...document.querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, [role="button"]')]).filter((el) => { const r = el.getBoundingClientRect(), st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden'; });
+  return seen.slice(0, 25).map((el) => {
+    const tag = el.tagName.toLowerCase(), field = /^(?:input|select|textarea)$/.test(tag);
+    const name = String(el.getAttribute('aria-label') || (field ? el.labels?.[0]?.textContent || el.getAttribute('placeholder') || el.getAttribute('name') || '' : el.innerText) || '').trim().replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, 40);
+    return el.id ? `#${el.id}${name ? ` ("${name}")` : ''}` : name ? `${tag} "${name}"` : tag;
+  });
 }
 
 /** What the page looks like now, in text a model can act on. */
@@ -1542,7 +1569,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       }
       case 'wait': {
         emitCursor(true, input.target ? 'Waiting for ' + input.target : 'Waiting on page', 0.5, 0.45);
-        if (input.target) await (await locate(page, input.target, 'click')).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, 30000) });
+        if (input.target) await (await locate(page, input.target, 'click', true)).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, 30000) });
         else await require('node:timers/promises').setTimeout(Math.min((input.seconds || 2) * 1000, 15000), undefined, { signal });
         break;
       }
