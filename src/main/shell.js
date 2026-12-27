@@ -630,6 +630,44 @@ function redact(text) {
   return { text, count };
 }
 
+// Settings of a .env file that are no secret, however they look: the model may need to read them.
+const PLAIN_SETTING = /(?:MODEL|REGION|HOST|HOSTNAME|PORT|VERSION|ENV|MODE|PATH|DIR|LOCALE|TZ|TIMEZONE)$/i;
+
+/** The values in the project's own .env files that look like a secret, whatever their name says. */
+function envSecrets(dir) {
+  const found = new Set();
+  let names = [];
+  try { names = require('node:fs').readdirSync(dir).filter((n) => /^\.env(?:\.|$)/i.test(n) && !/\.(?:example|sample|template|dist)$/i.test(n)); } catch { return []; }
+  for (const name of names) {
+    let text = '';
+    try { const file = require('node:path').join(dir, name); if (require('node:fs').statSync(file).size < 65536) text = require('node:fs').readFileSync(file, 'utf8'); } catch { continue; }
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (!m || PLAIN_SETTING.test(m[1])) continue;
+      const value = m[2].replace(/^(["'])(.*)\1$/, '$2');
+      if (value.length >= 8 && !/\s/.test(value) && /\d/.test(value) && /[a-z]/i.test(value) && !/^https?:\/\/[^@]*$/i.test(value) && !/^[\w.-]+:\d+$/.test(value) && !/^[\d.]+[a-z]*$/i.test(value)) found.add(value);
+    }
+  }
+  return [...found].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Redaction for the output of one tool call. A file tool never opens .env, but a command can print it, and a value whose
+ * name says nothing ("JWT_SECRT=…") was shown to the model: what stands in the project's .env files is masked everywhere.
+ */
+function projectShield(dir) {
+  const secrets = dir ? envSecrets(dir) : [];
+  return (text) => {
+    const r = redact(text);
+    if (typeof r.text !== 'string') return r;
+    for (const secret of secrets) {
+      const parts = r.text.split(secret);
+      if (parts.length > 1) { r.count += parts.length - 1; r.text = parts.join('[REDACTED .env value]'); }
+    }
+    return r;
+  };
+}
+
 /**
  * Buffers trailing incomplete lines (or unclosed PEM private key blocks) up to `maxHold` characters
  * for at most `flushMs` milliseconds so secrets split across pipe/stdout chunk boundaries are
@@ -697,4 +735,4 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = { projectShield, PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

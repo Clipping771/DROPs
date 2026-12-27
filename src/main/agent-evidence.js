@@ -7,6 +7,7 @@ const fg = require('fast-glob');
 const tools = require('./tools');
 const { readSpec } = require('./spec-file');
 const { settledBy } = require('./check-verdict');
+const { changedExpectation } = require('./corrected-check');
 const { followUpRequestKey } = require('./follow-up-title');
 
 const ALL = "(?:all|every|everything|each|the (?:whole )?(?:app|application|project|site|page|feature|features|task|work|system|implementation))";
@@ -263,8 +264,12 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   const recoveredToolId = passed && previous?.failure ? previous.toolId : previous?.recoveredToolId;
   // The same check passed on another line ("npm run test; git status" failed, "npm run test" passed): it is settled.
   // A test command without any test proved nothing, and any later check that passes does.
+  const bent = new Map(passed ? checks.filter((check) => check.key !== key && check.failure && /Assert/.test(check.failure))
+    .map((check) => /** @type {[any, string]} */ ([check, changedExpectation(check.display, display)])).filter(([, how]) => how) : []);
+  for (const [check, how] of bent) (run.changedChecks ||= new Map()).set(check.key, how);
+  if (passed) run.changedChecks?.delete(key);
   const settled = passed ? checks.filter((check) => check.key !== key && check.failure && (check.scope || '.') === scope
-    && (check.empty || settledBy(check.parts, parts) || scriptGone(data.projectDir, check))) : [];
+    && (bent.has(check) || check.empty || settledBy(check.parts, parts) || scriptGone(data.projectDir, check))) : [];
   const next = isShellSyntaxNoise
     ? checks
     : [...checks.filter((check) => check.key !== key && !settled.includes(check)), { key, scope, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(),

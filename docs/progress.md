@@ -83,6 +83,14 @@ Read this first in every new session.
 - Branch `feat/graph-thinking`: the thinking animation is a graph (`flow-graph.js`, `flow-shape.js`) that takes the shape of the answer and becomes its words; it replaces the water in the chat.
   - Evidence: core 1136 passed, 0 failed, 5 skipped. UI 112 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean. In the app about 1.5 s from the first text to plain text.
 
+- Branch `fix/bonsai-findings`: findings 101 to 118, from everyday jobs with Bonsai 2 27B.
+  - Evidence: `small-model-finds.test.js`, 19 tests, and one in `server-watch.test.js`. All 11 for findings 110 to 118 fail on the old code.
+  - `weak-model-job.test.js`: its scripted model answered a Banglish request in English and is now asked again, so its last answer is Banglish.
+  - With the real model, one run each after findings 110 to 114 (115 to 117 not in it): the report by month 4 of 4 right in 311 s (before 2 of 4 twice, 522 and 526 s); the changed mind right, but slower, 970 s (before 682 and 394 s), which led to 115 and 116; the answer to a Banglish question still Hindi, which led to 117. One run proves no trend.
+  - A second run: the changed mind right again, 712 s; the report was cut off when the model server went offline. Findings 115 to 118 are not checked with the real model.
+  - `codegraph.test.js`: the test that stops a type check failed twice in the whole set, while its folder was deleted. It now waits for the compiler to end and checks that it did.
+  - VUL: "right work gets untested" for a page that was tried in the browser. The card says "Tried in a browser".
+
 ## In progress
 - Nothing.
 

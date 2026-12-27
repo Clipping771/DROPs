@@ -11,6 +11,7 @@ const { auditWebFiles } = require('./web-audit');
 const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished, dropScratchFailures } = require('./agent-evidence');
 const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
+const banglish = require('./banglish');
 const discipline = require('./harness-discipline');
 const logger = require('./logger');
 const { laterMessages, laterSection, goalText } = require('./user-goal');
@@ -124,6 +125,13 @@ async function auditCompletion(session, task, finalAnswer, model, signal) {
 const CANNOT = /\b(cannot|can't|impossible|unable|not possible|blocked|out of scope|sombhob na|somvob na|parbo na|kora jabe na|kora jay na|possible na)\b|সম্ভব না|পারব না|করা যাবে না|করা যায় না/i;
 const PRE_EXISTING = /\b(pre-existing|already fail|original code|unrelated|age thekei|aage thekei|age theke|aage theke)\b|আগে থেকেই|সম্পর্ক নেই|সম্পর্কিত নয়/i;
 
+/** A short request, word for word: a small model checks what it wrote and does not see that a part was never done. */
+const asked = (session) => {
+  const goal = session.data.lastUserGoal, text = String(goal?.full || goal?.text || '').trim();
+  const words = banglish.isBanglish(text) && banglish.meanings(text);
+  return text && text.length <= 600 ? ` The check must be about what was asked: "${text}". First see that each thing asked for there is really in your work; a part that is missing is done before the check.${words ? ` (Its words mean: ${words}.)` : ''}` : '';
+};
+
 async function verificationFindings(session, t, replyText, findings) {
   const { s, run, signal } = t;
   dropScratchFailures(session.data, run, session.data.projectDir);
@@ -150,7 +158,7 @@ async function verificationFindings(session, t, replyText, findings) {
     const repeated = run.nudges >= 1 && run.lastNudgeReply && replyText.trim().toLowerCase() === run.lastNudgeReply;
     if (!(run.nudges >= 1 && (impossible || repeated))) {
       run.verifyNudges = (run.verifyNudges || 0) + 1;
-      findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count. If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
+      findings.push(`[DROPs verification guard] You changed ${[...run.editedFiles].slice(0, 6).join(', ')} but have not run a real verification since the last change. Run ${how} now (even without a test suite, execute an inline \`node -e "..."\` or \`python -c "..."\` assertion script testing normal behavior, caller-owned mutable inputs/defensive copies, async return values + error propagation, and boundary cases) and fix any failures. Unrelated commands (listing files, echo, git status) do not count.${asked(session)} If verification is truly impossible due to environment limits, state exactly why in one line and finish.`);
       session.emit('notice', { internal: true, message: 'Verification guard: no real test or build has run since the last change; sending the agent back to verify.' });
       session.autoLesson('After the last edit, always run a real check (tests, build or type-checker) and read its result before finishing.', 'verification-guard');
     }
@@ -276,11 +284,13 @@ function uiAndPlanFindings(session, t, replyText, findings) {
 async function selfCheckFindings(session, t, findings, images) {
   const { s, run } = t;
   t.selfChecked = false;
-  if (s.uiCheck === false || (run.selfChecks || 0) >= 3) return;
+  // A problem of DROPs' own look stays until DROPs looks again: files were changed since, so it does, whoever opened the page meanwhile.
+  const again = !!run.uiIssue && run.ownIssue?.text === run.uiIssue && run.ownIssue.gen !== run.cross?.gen;
+  if (s.uiCheck === false || (!again && (run.selfChecks || 0) >= 3)) return;
   const isStatic = !!session.isStaticSite?.();
   // The model used the page itself, at desktop width: DROPs still looks at the phone width, and speaks only of a problem.
   const quiet = !run.uiDirty;
-  if (quiet && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
+  if (quiet && !again && (!run.phoneDue || !isStatic || run.uiIssue || run.isSubagent)) return;
   // Running a project's dev server executes its scripts: only where the UI check is on, and outside full auto only
   // after the user says yes to starting it (lookAtDevApp asks, with "always" for that command).
   if (!isStatic && !(discipline.canLookItself(session) && session.uiCheckOn?.(s))) return;
@@ -288,13 +298,14 @@ async function selfCheckFindings(session, t, findings, images) {
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
   run.phoneDue = false;
+  if (again && !look.issue) { run.uiIssue = null; run.ownIssue = null; }
   if (quiet && !look.issue) return;
   t.selfChecked = true;
   run.selfChecks = (run.selfChecks || 0) + 1;
   run.uiDirty = false;
   run.pageLook = look.images[0] || null;
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
-  if (look.issue) run.uiIssue = look.issue;
+  if (look.issue) { run.uiIssue = look.issue; run.ownIssue = { text: look.issue, gen: run.cross?.gen }; }
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
   findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
@@ -769,6 +780,16 @@ function givenUpLabel(session, t, message, replyText) {
 
 const MAX_NUDGES = 8;
 
+/** A test that was red before this request is no fault of the work, and the user hears about it from DROPs. */
+function oldFailureLabel(session, t, message) {
+  const old = t.run.oldFailures;
+  if (!old?.length || t.run.oldFailuresLabeled || !Array.isArray(message?.content)) return;
+  t.run.oldFailuresLabeled = true;
+  const label = `\n\n> **DROPs:** ${old.length === 1 ? '1 test still fails' : `${old.length} tests still fail`}, and it was so before this request too: ${old.slice(0, 5).join(', ')}.`;
+  message.content.push({ type: 'text', text: label });
+  session.emit('notice', { label, aside: true, message: `Failed before this request too: ${old.slice(0, 5).join(', ')}` });
+}
+
 /** Finishing with a problem the browser showed and the agent never fixed: the user is told, not misled. */
 function uiIssueLabel(session, t, message) {
   const { run } = t;
@@ -800,6 +821,7 @@ function capLabels(session, t, message) {
     session.emit('notice', { label, message: 'No file was changed in this reply.' });
   }
   uiIssueLabel(session, t, message);
+  oldFailureLabel(session, t, message);
   planFollowUpLabel(session, t, message, true);
   if (run.capLabeled) return;
   run.capLabeled = true;
@@ -941,9 +963,18 @@ async function verifyCompletion(session, t, message) {
     if (gate.msg) msg = gate.msg;
   }
   msg ||= lastCheck(session, t);
+  if (!msg && !run.languageNudged && (!s.responseLanguage || s.responseLanguage === 'auto') && banglish.wrongLanguage(t.text, replyText)) {
+    // The work is fine, only the words are not the user's: said once, and not counted as work that was sent back.
+    run.languageNudged = true;
+    session.emit('answer-superseded', {});
+    session.emit('notice', { internal: true, message: 'The answer was not in the language of the user; asking for the same answer in Banglish.' });
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' + banglish.instead(replyText) }] });
+    return 'continue';
+  }
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);
+    oldFailureLabel(session, t, message);
     givenUpLabel(session, t, message, replyText);
     return null;
   }

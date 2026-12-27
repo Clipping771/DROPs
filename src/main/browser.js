@@ -406,6 +406,7 @@ class BrowserSession {
           try {
             await this.gotoExplicit(np, tab.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
           } catch {
+            this.forgetUnreachable(tab.url); // DROPs asked for this page again, not the app: its server may be stopped by now
             this.deviceNotes.push(`Could not reopen ${tab.url} after switching to ${wantMobile ? 'phone' : 'desktop'} view.`);
           }
         } else if (!shouldSkip && tab.url && tab.url !== 'about:blank') {
@@ -423,6 +424,11 @@ class BrowserSession {
     return this.page;
   }
 
+  /** Drops the record that this address could not be reached: that says something about a server, not about the page. */
+  forgetUnreachable(url) {
+    const start = `request failed: GET ${new URL(url).href.slice(0, 160)} (`;
+    this.events = this.events.filter((e) => !(e.startsWith(start) && /ERR_(?:CONNECTION|EMPTY_RESPONSE|ADDRESS|NAME)/.test(e)));
+  }
   async gotoExplicit(page, url, opts = { waitUntil: 'domcontentloaded', timeout: 30000 }) {
     let targetIsLoopback = false;
     if (this.browser) redirects.rememberOpened(this.browser, url);
@@ -430,7 +436,15 @@ class BrowserSession {
     const st = this.pageState(page);
     if (st) st.explicitLoopbackNav = targetIsLoopback;
     try {
-      return await page.goto(url, opts);
+      // After a page that could not be opened, the browser is still on its way to its own error page: once more, then.
+      // (and it loads the page again by itself as soon as the server answers).
+      for (let left = 3; ; left--) {
+        try { return await page.goto(url, opts); } catch (e) {
+          const by = /interrupted by another navigation to "([^"]*)"/.exec(String(e?.message))?.[1];
+          if (!left || !by || !(by.startsWith('chrome-error:') || by === new URL(url).href)) throw e;
+          await page.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
+        }
+      }
     } finally {
       if (st) st.explicitLoopbackNav = false;
     }
@@ -1110,11 +1124,19 @@ async function designAudit(page) {
       const size = parseFloat(st.fontSize), bold = Number(st.fontWeight) >= 700;
       const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
       const r = ratio(fg, bg);
-      if (r < need) low.push({ t: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30), r });
+      if (r >= need) continue;
+      // The nearest shade that can be read, measured here: a small model guesses one and makes the number up.
+      const hex = (c) => `#${[c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+      const reach = (from, other) => { for (const to of [0, 255]) for (let k = 0.04; k <= 1; k += 0.04) { const c = { r: from.r + (to - from.r) * k, g: from.g + (to - from.g) * k, b: from.b + (to - from.b) * k }; if (ratio({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b) }, other) >= need) return { k, c }; } return null; };
+      // A button keeps its white or black text and gets another shade; other text changes itself.
+      const plain = lum(fg) > 0.9 || lum(fg) < 0.01, own = getComputedStyle(el).backgroundColor, box = rgba(own)?.a > 0.9;
+      const better = plain && box ? reach(bg, fg) : reach(fg, bg);
+      const fix = better ? `; with ${plain && box ? 'background' : 'text'} ${hex(better.c)} it is ${ratio({ r: Math.round(better.c.r), g: Math.round(better.c.g), b: Math.round(better.c.b) }, plain && box ? fg : bg).toFixed(1)}:1` : '';
+      low.push({ t: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30), r, how: ` (${hex(fg)} on ${hex(bg)}${fix})` });
     }
     if (low.length) {
       low.sort((a, b) => a.r - b.r);
-      add(low.length >= Math.max(3, texts.length * 0.2), `${low.length} text element(s) are hard to read (contrast below 4.5:1), e.g. ${low.slice(0, 3).map((x) => `"${x.t}" ${x.r.toFixed(1)}:1`).join(', ')}`);
+      add(low.length >= Math.max(3, texts.length * 0.2), `${low.length} text element(s) are hard to read (contrast below 4.5:1), e.g. ${low.slice(0, 3).map((x) => `"${x.t}" ${x.r.toFixed(1)}:1${x.how}`).join(', ')}`);
     }
 
     // Typography: tiny text, too many families and sizes, lines too long to read.
@@ -1479,6 +1501,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         if (!(await hostAllowed(new URL(url).hostname))) throw new Error(`${new URL(url).hostname} is on a private network. The browser opens this computer (localhost) and the public internet only.`);
         emitCursor(true, 'Opening ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 38), 0.52, 0.44);
         const r = await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => { throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}. Is the app running (start_process) and listening on that port?`); });
+        // The page is there now: that the server was not running yet a moment ago is no problem of the page.
+        s.forgetUnreachable(url);
         s.lastStatus = r?.status() ?? null;
         s._lastTitle = await page.title().catch(() => '');
         await settle();

@@ -90,6 +90,21 @@ function wantsPlanOnly(text) {
   return said.length < 6000 && (JUST_A_PLAN.test(said) || (PLAN.test(said) && NOT_YET.some((r) => r.test(said))));
 }
 
+// "Why does it fail? Do not change anything.", "karon ta bolo, kichu bodlabe na", "কিছু বদলাবে না". Not "do not change anything else".
+const NO_CHANGE = [
+  /\b(?:do not|don['’]t|without)\s+(?:chang(?:e|ing)|edit(?:ing)?|modify(?:ing)?|touch(?:ing)?)\s+(?:anything|any (?:code|files?)|the code|my code)\b(?!\s+(?:else|other|outside|in|about|except|more|unless|that|which|yet|until))/i,
+  /(?<!\b(?:onno|onnno|ar|aar|baki|r)\s)\b(?:kichu|kisu|kichui|kisui|kono\s*kichu|code)\s+(?:bodla(?:be|ba|bo|bi|ben|io|iyo|yo|o)|(?:change|edit|fix|thik)\s+(?:koro|korba|korbe|korben|korbi|korio|koiro|koris))\s+(?:na|nah)\b/i,
+  /(?<!(?:অন্য|আর|বাকি)\s)(?:কিছু|কিছুই|কোড)\s+(?:বদলা|পাল্টা|(?:পরিবর্তন|চেঞ্জ|এডিট|ঠিক)\s+কর)[\p{L}\p{M}]*\s+না(?![\p{L}\p{M}])/iu,
+];
+const ASKS = /\?|\b(?:why|what|how|where|which|explain|tell|show|check|review|find|look|keno|kno|ki|karon|bolo|bol|dekho|dekhao|janao|bujhao)\b|কেন|কী|কি|কারণ|বলো|বল|দেখ|জানাও|বুঝ/iu;
+const ORDERS = /(?:^|[.!?\n]\s*)(?:(?:please|then|and|now)\s+)*(?:add|create|make|build|implement|write|update|change|fix|refactor|rename|remove|delete)\b|\b(?:banao|banaw|add koro|thik kore|fix kore)\b|বানাও|ঠিক করে/iu;
+
+/** Whether the user only wants an answer, and nothing in the project may change. */
+function wantsNoChange(text) {
+  const said = String(text || '');
+  return said.length < 6000 && NO_CHANGE.some((r) => r.test(said)) && ASKS.test(said) && !ORDERS.test(said.replace(/\b(?:do not|don['’]t)\s+\w+/gi, ''));
+}
+
 /** The user has agreed to the plan: "do not write code yet" is over, and no helper may still read it. */
 function planAgreed(goal) {
   if (!goal?.planOnly) return;
@@ -98,4 +113,4 @@ function planAgreed(goal) {
   goal.planOnly = false;
 }
 
-module.exports = { wantsPlanOnly, planAgreed, noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };
+module.exports = { wantsNoChange, wantsPlanOnly, planAgreed, noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };

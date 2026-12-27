@@ -86,6 +86,7 @@ function planVerification(root, { stages = null, files = [] } = {}) {
 }
 
 function reportsEmptyTestSuite(output) {
+  if (/^\s*(?:#|ℹ) fail\s+[1-9]/m.test(output)) return false; // a test that failed is a test
   return /^\s*(?:(?:#|ℹ) (?:tests|pass)|Tests:)\s+0(?:\s|$)/m.test(output)
     || /^\s*(?:no tests (?:found|ran|collected)\b|collected 0 items\b)/im.test(output);
 }

@@ -166,7 +166,8 @@ function hidesCode(part, runs, pipesHide) {
  * @param {{ command: string, output: string, isError: boolean, empty?: boolean, steps?: { text: string, code: number }[], pipesHide?: boolean, isCheck: (part: string) => boolean }} run
  *   empty: the test command of the line found no tests at all: it says nothing, the other checks of the line do
  *   pipesHide: the line ran in a Unix shell, where "npm test | tail" ends with the exit code of tail
- * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean, shown?: string, unknown?: string }}
+ * @returns {{ passed: boolean, counts: { pass: number, fail: number } | null, checks: string[], hiddenFail: boolean, shown?: string, unknown?: string, known?: boolean }}
+ *   known: every failing test of the line failed before this request too (old-failure.js)
  *   unknown: the line ended well, but nobody saw how this check in it ended: neither passed nor failed
  *   shown: a program refused an input and nothing else was proven: neither passed nor failed
  *   checks: the parts of the line that are proven to have passed (or, for a failure, that must pass again)
@@ -212,4 +213,4 @@ function settledBy(failed, passed) {
   return failed.every((f) => passed.includes(f) || (whole && TEST_RUNNER.test(f)));
 }
 
-module.exports = { withStepCodes, stepCodes, testCounts, commandParts, verdict, settledBy };
+module.exports = { TEST_RUNNER, withStepCodes, stepCodes, testCounts, commandParts, verdict, settledBy };

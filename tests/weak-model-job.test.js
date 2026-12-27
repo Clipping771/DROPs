@@ -30,7 +30,7 @@ test('a model full of slips still finishes the job, and the card says verified',
     call('write_file', { path: 'test/sum.test.js', content: "const test = require('node:test');\nconst assert = require('node:assert');\nconst { sum } = require('../src/sum');\ntest('sum', () => { assert.equal(sum([1, 2, 3]), 6); });\n" }),
     call('shell', { cmd: 'NODE_ENV=test node --test 2>/dev/null || echo failed' }),
     call('todo_write', { todos: [{ content: 'Fix the loop', status: 'done' }, { content: 'Test it', status: 'done' }] }),
-    say('Fixed: sum now starts at the first number. The new test passes.'),
+    say('Thik korechi: sum ekhon prothom number theke shuru kore. Notun test ta pass koreche, ar kichu baki nai.'), // the user writes Banglish
   ];
   let at = 0;
   const server = http.createServer((req, res) => {

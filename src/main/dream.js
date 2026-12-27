@@ -52,21 +52,37 @@ async function runShell(cwd, command, timeoutMs = 45_000) {
     ? 'Verification timed out or could not finish' : '' };
 }
 
-async function withProjectCopy(projectDir, run) {
+/**
+ * Runs something in a copy of the project that is removed afterwards.
+ * maxFiles: null is returned for a larger project. modules: the installed packages can be read from the copy.
+ * @param {string} projectDir
+ * @param {(dir: string) => any} run
+ * @param {{ maxFiles?: number, modules?: boolean }} [options]
+ */
+async function withProjectCopy(projectDir, run, { maxFiles = Infinity, modules = false } = {}) {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drops-dream-'));
   const skip = new Set(['node_modules', '.git', '.bit', 'dist', 'build', '.next', 'coverage']);
   const { isSensitiveFile } = require('./tools');
+  const link = path.join(tmpDir, 'node_modules');
+  let count = 0;
   try {
     await fs.promises.cp(projectDir, tmpDir, {
       recursive: true,
       filter: async (file) => {
         const rel = path.relative(projectDir, file);
+        if (count > maxFiles) return false;
+        count++;
         return !rel || (!skip.has(path.basename(file)) && !isSensitiveFile(rel)
           && !(await fs.promises.lstat(file)).isSymbolicLink());
       },
     });
+    if (count > maxFiles) return null;
+    const installed = path.join(projectDir, 'node_modules');
+    if (modules && fs.existsSync(installed)) await fs.promises.symlink(installed, link, 'junction');
     return await run(tmpDir);
   } finally {
+    // The link goes first, so that nothing behind it can be removed with the copy.
+    if (modules) await fs.promises.unlink(link).catch(() => fs.promises.rmdir(link).catch(() => {}));
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
 }
@@ -192,6 +208,7 @@ async function runConfiguredCycle(projectDir, { dueOnly = false } = {}) {
 }
 
 module.exports = {
+  withProjectCopy,
   runDreamCycle,
   latestBrief,
   huntFlakes,

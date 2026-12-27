@@ -780,7 +780,9 @@ async function diagnose(abs, content, root, known = []) {
       if (!r) return '';
       if (r.code !== 0) return `\nDiagnostics: SYNTAX ERROR —\n${stripAnsi(r.out).trim().slice(0, 1500)}\nFix this before moving on.`;
       const missing = require('./missing-import').missingImports(abs, content, known);
-      return missing.length ? `\nDiagnostics: syntax OK, but ${missing.map((m) => `\`${m.name}\` is called and never imported here; ${m.from} exports it`).join('. ')}. Add the import.` : '\nDiagnostics: syntax OK.';
+      const slips = require('./silent-slips').silentSlips(content);
+      return missing.length ? `\nDiagnostics: syntax OK, but ${missing.map((m) => `\`${m.name}\` is called and never imported here; ${m.from} exports it`).join('. ')}. Add the import.`
+        : slips.length ? `\nDiagnostics: syntax OK, but ${slips.join('. ')}.` : '\nDiagnostics: syntax OK.';
     }
     if (ext === '.py') {
       const r = await runCheck('python', ['-m', 'py_compile', abs]);
@@ -1862,7 +1864,7 @@ async function prepare(ctx, name, input) {
           const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
           const done = ctx.procs?.span?.();
           const settle = ctx.procs?.sandbox ? () => {} : await require('./undo-copies').keepBefore(ctx, input.command);
-          const servers = require('./server-watch'), watch = servers.watchForServer(input.command, ctx.serverQuietMs ? { quietMs: ctx.serverQuietMs } : {});
+          const servers = require('./server-watch'), watch = servers.watchForServer(input.command, { root: ctx.root, ...(ctx.serverQuietMs ? { quietMs: ctx.serverQuietMs } : {}) });
           const signal = watch ? AbortSignal.any([watch.signal, ...(ctx.signal ? [ctx.signal] : [])]) : ctx.signal;
           const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal, timeoutMs, onChunk: watch ? (s) => { watch.seen(s); onChunk?.(s); } : onChunk, env: { CI: '1' } });
           watch?.end();

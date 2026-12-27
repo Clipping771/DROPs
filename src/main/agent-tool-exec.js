@@ -458,12 +458,13 @@ async function execute(session, call, prep) {
         actionCheckpointId = recordActionCheckpoint(session, u, { ...prep, files: [destRel] }) || actionCheckpointId;
       }
     : undefined;
+  const shield = shell.projectShield(session.data.projectDir);
   const res = await prep.run(
-    (chunk) => session.emit('tool-output', { id: u.id, chunk: shell.redact(chunk).text }),
+    (chunk) => session.emit('tool-output', { id: u.id, chunk: shield(chunk).text }),
     onNeedApproval || onBeforeSave ? { onNeedApproval, onBeforeSave } : undefined,
   );
   const toolElapsedMs = Date.now() - toolStartedAt;
-  const red = shell.redact(typeof res === 'string' ? res : res.text);
+  const red = shield(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
   const broken = prep.kind === 'shell' && brokenOneLiner(u.input.command, text);
   if (broken) {
@@ -473,12 +474,19 @@ async function execute(session, call, prep) {
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
   const exitError = typeof res === 'object' && !!res.isError;
   // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
-  const outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite, steps: typeof res === 'object' ? res.steps : undefined,
+  let outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite, steps: typeof res === 'object' ? res.steps : undefined,
     pipesHide: !!session.procs.sandbox || shell.detectHostShell().kind !== 'powershell',
     isCheck: (part) => guards.isVerificationCommand(part, run.verify, [...run.editedFiles]) }) : null;
   // No tests in the project: nothing failed when another check has passed since the last change.
   const stillProven = emptySuite && !exitError && !outcome?.hiddenFail && (outcome?.passed || (run.verifiedAfterEdit && run.lastVerify === 'pass'));
-  const isError = exitError || !!outcome?.hiddenFail || (emptySuite && !stillProven);
+  let isError = exitError || !!outcome?.hiddenFail || (emptySuite && !stillProven);
+  const old = outcome && isError && !emptySuite && !outcome.shown ? await require('./old-failure').failedBefore(session, run, { command: u.input.command, output: text, signal: ctx.signal }) : null;
+  if (old) {
+    run.oldFailures = old;
+    isError = false;
+    outcome = { ...outcome, passed: (outcome.counts?.pass || 0) > 0, hiddenFail: false, known: true };
+    text += `\n[DROPs] ${old.length === 1 ? 'The failing test is' : 'All failing tests are'} older than this request: ${old.slice(0, 5).join(', ')}. DROPs ran the same command on the project as it was before, and it failed there in the same way. Leave it alone, do not prove it again, and mention it in one line of your answer.`;
+  }
   if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
   if (outcome?.shown) text += `\n[DROPs] "${outcome.shown.slice(0, 120)}" ended with an error message of the program itself. If you wanted to see that error, it is fine and needs no other run. If that input should work, it is a fault: fix it.`;
   if (outcome?.unknown && !emptySuite) text += `\n[DROPs] This line ended with 0, but not because of "${outcome.unknown.slice(0, 120)}": its own exit code was not seen, so it does not count as passed. Run it once more alone, as the last command of the line.`;
@@ -504,7 +512,7 @@ async function execute(session, call, prep) {
   if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
-  if (isVerification && !outcome?.shown && !outcome?.unknown && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
+  if (isVerification && !outcome?.shown && !outcome?.unknown && !(stillProven && !outcome.passed) && !(outcome?.known && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
   if (prep.kind === 'shell' && isError && !broken) text += session.debugFailure(run, u.input.command, text);

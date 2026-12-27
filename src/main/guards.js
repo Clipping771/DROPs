@@ -68,9 +68,12 @@ function failureKey(name, input = {}) {
       return `${name === 'read_file' ? 'read' : 'edit'}:${norm(input.path || '')}`;
     case 'shell': case 'powershell': case 'start_process': {
       // Command family: first two meaningful words, ignoring quotes, flags, numbers and paths.
-      const words = norm(input.command || '').replace(/["'`]/g, ' ').split(/[\s;|&]+/)
+      // Changing into the folder first is no part of what is done, and another test file is another check.
+      const line = norm(input.command || '').replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/, '');
+      const tests = [...new Set(line.match(/[\w./*-]*(?:test|spec)[\w./*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/g) || [])].slice(0, 3);
+      const words = line.replace(/["'`]/g, ' ').split(/[\s;|&]+/)
         .filter((w) => w && !w.startsWith('-') && !/^\d+$/.test(w) && !w.includes('/') && !w.includes('.'));
-      return `shell:${words.slice(0, 2).join(' ')}`;
+      return `shell:${[...words.slice(0, 2), ...tests].join(' ')}`;
     }
     case 'fetch_url': try { const u = new URL(input.url); return `fetch:${u.host}${u.pathname}`; } catch { return `fetch:${input.url}`; }
     case 'grep': return `grep:${norm(input.pattern || '')}`;

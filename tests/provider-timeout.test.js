@@ -386,3 +386,49 @@ test('a server that is silent while it writes a file is measured by the whole wa
   assert.equal(Math.round(writingSpeed({ ttftMs: 2000, generationMs: 10_000 }, 160)), 16);
   assert.equal(writingSpeed({ ttftMs: 500, generationMs: 20 }, 3), undefined);
 });
+
+// Seen with Bonsai 2 behind a tunnel on 27 December 2026: a file of 3,700 tokens took 290 s, nothing was sent meanwhile,
+// and the same file was cut off after 120 s and started again, four times.
+test('a silent server of the user is asked whether it is there, and waited for when it answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
+  const plan = { firstTokenTimeoutMs: 120, responseHeaderTimeoutMs: 120, patientMs: 60_000, streamStallMs: 70 };
+  let asked = 0;
+  const busy = createStreamWatchdog({ ...plan, stillThere: async () => { asked++; return true; } });
+  t.mock.timers.tick(121); await settle();
+  assert.equal(busy.stalled, false, 'it answers, so it is writing');
+  t.mock.timers.tick(30_000); await settle();
+  assert.equal(busy.stalled, false);
+  t.mock.timers.tick(31_000); await settle();
+  assert.equal(busy.stalled, true, 'but not for ever');
+  assert.equal(asked, 1);
+  for (const gone of [async () => false, async () => { throw new Error('closed'); }]) {
+    const dead = createStreamWatchdog({ ...plan, stillThere: gone });
+    t.mock.timers.tick(121); await settle();
+    assert.equal(dead.stalled, true, 'a dead server is given up on at once');
+    dead.cleanup();
+  }
+  const own = { provider: 'cp_lab', model: 'cp_lab:bonsai-2:27b-q2_0', baseURL: 'https://x.ngrok-free.dev/v1', system: '', messages: [] };
+  assert.equal(timeoutPolicy({ ...own, history: { generationTokensPerSecond: 13 } }).patientMs, 600_000);
+  assert.equal(timeoutPolicy(own).patientMs, 300_000, 'also before its speed is known');
+  assert.equal(timeoutPolicy({ provider: 'groq', model: 'groq:fast', system: '', messages: [] }).patientMs, undefined);
+  assert.equal(timeoutPolicy({ ...own, settings: { firstTokenTimeoutMs: 90_000 } }).patientMs, undefined, 'a limit of the user is kept');
+});
+
+test('a slow server that answers the small question gets its answer through', async () => {
+  const http = require('node:http');
+  let questions = 0, chats = 0;
+  const server = http.createServer((q, r) => {
+    if (q.url.endsWith('/models')) { questions++; r.end('{"data":[]}'); return; }
+    chats++;
+    setTimeout(() => { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.end('data: {"id":"x","choices":[{"index":0,"delta":{"content":"Ready."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'); }, 600);
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(null)));
+  try {
+    const baseURL = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/v1`;
+    const reply = await oai.streamOnce({ model: 'cp_own:bonsai-2:27b', settings: { customProviders: [{ id: 'cp_own', label: 'Own', baseURL }] }, getKey: () => 'none', state: {}, messages: [{ role: 'user', content: 'hi' }], tools: [], emit() {},
+      timeouts: { firstTokenTimeoutMs: 150, patientMs: 5000, streamStallMs: 1000, requestTimeoutMs: 8000 } });
+    assert.equal(reply.content.at(-1).text, 'Ready.');
+    assert.deepEqual([questions, chats], [1, 1], 'asked once, and the work was not started again');
+  } finally { server.closeAllConnections(); server.close(); }
+});
