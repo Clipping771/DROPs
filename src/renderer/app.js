@@ -1135,7 +1135,8 @@ function resultCard(v, r, box = null, live = false) {
   }
   if (r.looked && !r.tried) line('ok', [h('span', '', say('DROPs opened the result in a browser', 'DROPs ফলাফলটি ব্রাউজারে খুলে দেখেছে'))]);
   // "Not tested" already says that no check ran: the same thing is not said again under it.
-  const said = (x) => r.state === 'untested' && /^no test, build or type-check passed after the last change/i.test(x);
+  // Nor are the open steps of the plan: the sentence above names them, and the checklist shows each one.
+  const said = (x) => (r.state === 'untested' && /^no test, build or type-check passed after the last change/i.test(x)) || (!!r.left && /^plan step still open: /i.test(x));
   for (const open of (r.open || []).filter((x) => !said(x))) line('warn', [h('span', '', open.charAt(0).toUpperCase() + open.slice(1))]);
   if (r.findings) {
     const b = h('button', 'rc-check', say(`${r.findings} possible security or code problem${r.findings === 1 ? '' : 's'}`, `${r.findings}টি সম্ভাব্য নিরাপত্তা বা কোডের সমস্যা`));

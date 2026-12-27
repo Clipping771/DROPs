@@ -4763,6 +4763,26 @@ test('the chat shows one request on the plain page, its real steps on a line, an
   }
 });
 
+test('a picture under an answer stays small, and open steps are not listed a second time', async () => {
+  const seen = await win.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 1280; c.height = 900;
+    const src = c.toDataURL('image/png'), room = document.createElement('div');
+    room.className = 'md'; room.style.cssText = 'position:fixed;left:0;top:0;width:1680px'; document.body.appendChild(room);
+    const size = async (n) => {
+      const box = screenshotGallery(Array.from({ length: n }, (_, i) => ({ caption: `Page ${i}`, src }))); room.replaceChildren(box);
+      await Promise.all([...box.querySelectorAll('img')].map((x) => x.decode())); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      return Math.max(...[...box.children].map((x) => Math.max(x.offsetWidth, x.offsetHeight)));
+    };
+    const sizes = [await size(1), await size(3)]; room.remove();
+    const open = ['plan step still open: Write cape.js', 'plan step still open: Serve it', 'errors remain in cape.js'], v = currentView();
+    const lines = (r) => [...resultCard(v, { files: 2, checks: [], open, ...r }).querySelectorAll('.rc-line')].map((x) => x.textContent);
+    return { sizes, left: lines({ state: 'unfinished', error: true, left: { done: 0, total: 2, next: 'Write cape.js' } }), none: lines({ state: 'untested' }).length };
+  });
+  assert.ok(seen.sizes.every((x) => x > 100 && x <= 430), `${seen.sizes}`);
+  assert.deepEqual(seen.left, ['Errors remain in cape.js']);
+  assert.equal(seen.none, 3, 'without that sentence every open step is named');
+});
+
 test('a file being written is shown as code with line numbers and colours, not as the raw data of the model', async () => {
   const project = path.join(tmp, 'proj-live-code'); fs.mkdirSync(project, { recursive: true });
   await win.evaluate(async (dir) => {
@@ -4779,7 +4799,8 @@ test('a file being written is shown as code with line numbers and colours, not a
   const raw = JSON.stringify({ path: 'cape.js', content }), box = win.locator('.tool.flow-solo:visible .live-code');
   await win.evaluate((x) => { for (let i = 0; i < x.length; i += 40) liveEv('input-delta', { index: 0, partial: x.slice(i, i + 40) }); }, raw.slice(0, -2));
   await box.locator('.lc[data-n="63"]').waitFor();
-  assert.equal(await box.innerText(), content);
+  // Line by line: innerText leaves out the blocks the browser has not drawn yet.
+  assert.equal((await box.locator('.lc').allTextContents()).join('\n'), content);
   const seen = await box.evaluate((el) => ({
     comment: [...el.querySelectorAll('.lc')].slice(0, 2).map((x) => !!x.querySelector('.hljs-comment')), pictures: el.querySelectorAll('img').length,
     colours: new Set(['.hljs-comment', '.hljs-keyword', '.hljs-string', '.hljs-number'].map((q) => getComputedStyle(el.querySelector(q)).color)).size,
