@@ -139,18 +139,22 @@ test('an agent type check can be stopped while its compiler is still running', {
   const compiler = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
   const started = path.join(root, 'compiler-started');
   fs.mkdirSync(path.dirname(compiler), { recursive: true });
-  fs.writeFileSync(compiler, "require('node:fs').writeFileSync('compiler-started', ''); setTimeout(() => {}, 5000);\n");
+  fs.writeFileSync(compiler, "require('node:fs').writeFileSync('compiler-started', String(process.pid)); setTimeout(() => {}, 60000);\n");
+  const runs = () => { try { process.kill(Number(fs.readFileSync(started, 'utf8')), 0); return true; } catch { return false; } };
   const stop = new AbortController();
   const check = cg.typeCheckAsync(root, ['lib/auth.ts'], stop.signal);
   const rejected = assert.rejects(check, { name: 'AbortError' });
   try {
-    for (let i = 0; !fs.existsSync(started) && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(fs.existsSync(started));
+    for (let i = 0; !(fs.existsSync(started) && fs.readFileSync(started, 'utf8')) && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(runs());
     stop.abort();
     await rejected;
+    // Really ended, not only given up: Windows takes a moment, and holds its folder until then.
+    for (let i = 0; runs() && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(runs(), false, 'the compiler itself was stopped');
   } finally {
     stop.abort();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

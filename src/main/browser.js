@@ -406,6 +406,7 @@ class BrowserSession {
           try {
             await this.gotoExplicit(np, tab.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
           } catch {
+            this.forgetUnreachable(tab.url); // DROPs asked for this page again, not the app: its server may be stopped by now
             this.deviceNotes.push(`Could not reopen ${tab.url} after switching to ${wantMobile ? 'phone' : 'desktop'} view.`);
           }
         } else if (!shouldSkip && tab.url && tab.url !== 'about:blank') {
@@ -423,6 +424,11 @@ class BrowserSession {
     return this.page;
   }
 
+  /** Drops the record that this address could not be reached: that says something about a server, not about the page. */
+  forgetUnreachable(url) {
+    const start = `request failed: GET ${new URL(url).href.slice(0, 160)} (`;
+    this.events = this.events.filter((e) => !(e.startsWith(start) && /ERR_(?:CONNECTION|EMPTY_RESPONSE|ADDRESS|NAME)/.test(e)));
+  }
   async gotoExplicit(page, url, opts = { waitUntil: 'domcontentloaded', timeout: 30000 }) {
     let targetIsLoopback = false;
     if (this.browser) redirects.rememberOpened(this.browser, url);
@@ -1496,8 +1502,7 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         emitCursor(true, 'Opening ' + String(input.url).replace(/^https?:\/\//i, '').slice(0, 38), 0.52, 0.44);
         const r = await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => { throw new Error(`Could not open ${input.url}: ${String(e.message).split('\n')[0]}. Is the app running (start_process) and listening on that port?`); });
         // The page is there now: that the server was not running yet a moment ago is no problem of the page.
-        const opened = new URL(url).href.slice(0, 160);
-        s.events = s.events.filter((e) => !(e.startsWith(`request failed: GET ${opened} (`) && /ERR_(?:CONNECTION|EMPTY_RESPONSE|ADDRESS|NAME)/.test(e)));
+        s.forgetUnreachable(url);
         s.lastStatus = r?.status() ?? null;
         s._lastTitle = await page.title().catch(() => '');
         await settle();

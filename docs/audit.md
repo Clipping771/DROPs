@@ -134,6 +134,7 @@ How to read the marks:
 | 115 | A page problem DROPs saw itself was fixed, and the card still said "Not finished": only a click in the browser cleared it | Seen with Bonsai 2. Fixed: DROPs looks again when files were changed since | Test: `small-model-finds.test.js` |
 | 116 | `python -m http.server`, or a server that prints nothing, as a plain command cost the full 120 seconds each time: 366 of 970 seconds in one job | Seen with Bonsai 2 in two jobs. Stopped after 10 seconds of silence (30 for a script of the project that listens) with the right way to start it | Test: `server-watch.test.js` |
 | 117 | Told not to answer in Hindi, the model answered in Hindi twice more | Seen with Bonsai 2, 2 of 2. The second request now names each Hindi word it used with the Bangla one. Effect not measured yet | Test: `small-model-finds.test.js` |
+| 118 | DROPs opened an old tab again for the phone view; its server was stopped, and that was held against the page: "Not finished" | Seen with Bonsai 2: 2 answers sent back in one job. Fixed: what DROPs opens again itself is no problem of the page | Test: `small-model-finds.test.js` |
 
 ## Part 3: subsystem by subsystem
 

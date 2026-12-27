@@ -255,3 +255,18 @@ test('the second request for Banglish names the Hindi words that were used', () 
   for (const pair of ['raha -> (verb) -che', 'kyonki -> karon', 'galat -> bhul', 'lekin -> kintu']) assert.ok(said.includes(pair), said);
   assert.equal(instead('The login fails because the name is wrong.'), '');
 });
+
+test('an old tab that DROPs opens again for the phone view is no problem of the page when its server is gone', { skip: !browser.available() && 'no browser here' }, async () => {
+  const serve = async () => { const s = http.createServer((_q, r) => r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Shop</title><button>Buy</button>')); await new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(null))); return s; };
+  const url = (s) => `http://127.0.0.1:${/** @type {any} */ (s.address()).port}/`, stop = (s) => { s.closeAllConnections(); return new Promise((ok) => s.close(ok)); };
+  const old = await serve(), now = await serve(), id = 'finds-old-tab';
+  try {
+    await browser.act(id, { action: 'open', url: url(old) });
+    await browser.act(id, { action: 'new_tab', url: url(now) });
+    await stop(old);
+    const page = await browser.act(id, { action: 'open', url: url(now), device: 'phone' });
+    assert.equal(page.issue, null);
+    assert.match(page.text, /Problems since the last step: none/);
+    assert.match(page.text, /Could not reopen/, 'it is still said');
+  } finally { await browser.act(id, { action: 'close' }); await stop(now); }
+});
