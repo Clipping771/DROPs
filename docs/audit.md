@@ -64,6 +64,59 @@ How to read the marks:
 | 45 | Dead links, missing pictures and buttons without a function are not named; `data-id` counts as a double id | Proved | The page check looked at scripts, styles and ids only. `web-audit.js`. |
 | 46 | A window that has not drawn yet fails the screenshot | Proved, seen three times in full runs | One try only. `browser.js`. |
 | 47 | A server started as a plain command blocks the work for two minutes, without a reason given | Read in the code, then proved by a test | Only the time limit ended it. `server-watch.js`. |
+| 48 | A request is sorted by single words: "add an error page" was a repair, "Login is not working" was not | Proved: 22 of 48 sentences wrong. Fixed in `providers.js`: the asking verb, what is not wanted and told symptoms decide | Test: `audit-first-five.test.js` |
+| 49 | The next step under a result comes from a fixed list and had nothing to do with the work | Proved: 7 of 7 requests. Fixed in `predict.js`: it must follow from the kind of work, and nothing is offered otherwise | Test: `audit-first-five.test.js` |
+| 50 | 22 commands that destroy data for good were not known, such as `docker compose down -v` | Proved. Fixed in `shell.js`. Deploy commands stay allowed | Test: `audit-first-five.test.js` |
+| 51 | A window whose process ended stayed dead on the screen | Proved in the running app. Fixed in `crash.js`: loaded again, and after three times in a minute the user is asked | Test: `audit-first-five.test.js` |
+| 52 | "A task may cost 0 dollars" stood for "no limit" | Seen. Fixed in `settings-ui.js` | Test: `audit-first-five.test.js` |
+| 53 | "Build a test dashboard page" got no design idea | Proved. Fixed in `design-idea.js` | Test: `audit-rest.test.js` |
+| 54 | "hi" sent 32 tool descriptions, 25,000 letters | Proved. Fixed in `agent-turn.js`: a pure greeting as the first message sends none | Test: `audit-rest.test.js` (what counts as a greeting) |
+| 55 | `git commit -m "remove old rm -rf script"` was blocked | Proved, 4 of 20. Fixed in `shell.js`: plain quoted text of a commit, search or echo is text. Anything piped, written to a file or expanded is judged as before | Test: `audit-rest.test.js`, 6 harmless and 14 dangerous |
+| 56 | An MCP server that prints a banner did not connect, and no reason was shown | Proved. Fixed in `mcp-stdio.js` and `mcp.js`: the line is passed over; the last words of the server are shown | Test: `audit-rest.test.js`, real servers |
+| 57 | An MCP call ended after 3 minutes, without progress | Fixed in `mcp.js`: 10 minutes without a word, up to an hour with progress, `timeoutSeconds` per server; progress is shown | Test: `audit-rest.test.js` (progress; the times are not run) |
+| 58 | Two looks, two fonts, and blue in lists and buttons | Seen. Fixed in `shell.css`: the black, the letters and the header of Home and Settings on every page. Terminal and table heads follow | Pictures; `audit-rest.test.js` |
+| 59 | The Bangla window was mostly English | Proved: 30 of 274 in Settings. Fixed: `words-bn.js`, sentences with Bangla word order. Messages that pop up, menus of the chat and the names of shortcuts are still English | Test: `ui.test.js`, `audit-rest.test.js` |
+| 60 | "Claude Opus 5.6" was shown with nothing connected | Seen. Fixed in `app.js`: "Choose a model". The message names Ollama and own servers | Test: `ui.test.js` |
+| 61 | Working functions had no door in the window | Partly fixed: timeline, security check, share by link, taking a link back, pin, switch off, save and read lessons. Debugger, SSH, the Chrome bridge and internal functions still have none | Test: `audit-rest.test.js` |
+| 62 | `hono` 4.13.18 has a known weakness | Fixed in the lock file: 4.13.28, `npm audit` finds 0 | `npm audit` |
+| 63 | 7 files that nothing uses, and scattered CSS | Open. Deleting files is the owner's decision; the CSS has fewer colours in the frame but the old layers stay | |
+| 64 | The end of a skill over 40,000 characters was cut off | Seen. Fixed in `commands.js`: up to 400,000, read in parts | Test: `audit-brain.test.js` |
+| 65 | Trust in a project skill looked at SKILL.md only; a changed script stayed trusted | Seen. Fixed: the hash covers the whole folder. A skill with more files asks for trust once more | Test: `audit-brain.test.js` |
+| 66 | An untrusted project skill hid the user's own skill of that name | Seen. Fixed: only a trusted one goes first | Test: `audit-brain.test.js` |
+| 67 | Skills after the 200th were not found | Seen. Fixed: 2,000 | Test: `audit-brain.test.js` |
+| 68 | Skills after the 60th were never named to the model | Seen. Fixed: those that share words with the request are named beside it. By words, not by meaning | Test: `audit-brain.test.js` |
+| 69 | A passing billing test proved the authentication step | Seen. Fixed in `step-proof.js`: only the same command, or a run of everything, counts | Test: `audit-brain.test.js` |
+| 70 | "All verified" passed without a note from 80% on | Seen. Fixed: such a claim needs every requirement | Test: `audit-brain.test.js` |
+| 71 | A build or type check alone gave "verified" | Seen. Fixed in `turn-result.js`: a test, a proved requirement or a look at the page is needed | Test: `audit-brain.test.js` |
+| 72 | Forbidden text after 512 KiB of an answer was missed | Seen. Fixed: the whole answer is read | Test: `audit-brain.test.js` |
+| 73 | A document with one numbered requirement gave none | Seen. Fixed in `spec-file.js` | Test: `audit-brain.test.js` |
+| 74 | Only the first of several requirement documents was read | Seen in the code. Fixed: read as one list, up to 8 documents; a number used twice gets a new one | Test: `audit-brain.test.js` |
+| 75 | A limit in the middle of a very long request was lost for helpers | Seen. Fixed: listed points and limits of the middle stay | Test: `audit-brain.test.js` |
+| 76 | A message typed during the work was cut at 1,000 characters | Seen. Fixed: 4,000, and limits after that stay | Test: `audit-brain.test.js` |
+| 77 | The word index of `memory-hybrid.js` kept old text | Seen. Fixed. Nothing in the app calls this search yet | Test: `audit-brain.test.js` |
+| 78 | That search dropped every Bangla word | Seen. Fixed | Test: `audit-brain.test.js` |
+| 79 | Lessons in Bangla were never matched with a request | Seen. Fixed in `lessons.js`. A Bangla lesson and an English request still share no words | Test: `audit-brain.test.js` |
+| 80 | Code that looks which test is calling it passed as "verified" | Seen with a small model (task with two tests that contradict each other). Fixed: named in the check and on the card, never "verified" | Test: `test-trick.test.js`; second run said honestly that it cannot be done |
+| 81 | A library or a command line tool with a spec was checked with a browser, and the agent built a server for it | Seen: 15 minutes, 0 of 7. Fixed: QA writes scripts that call the code | Tests: `qa-script.test.js`; after it 334 s and 366 s, 7 of 7 |
+| 82 | A check that cannot run was blamed on the work | Seen. Fixed: written once more, else taken back | Test: `qa-script.test.js` |
+| 83 | Proven steps were called "not tested" (parts of "a; b", sentences, "passes 13 tests") | Seen. Fixed | Test: `step-proof.test.js` |
+| 84 | Harmless comparisons in inline code were blocked as writes; `(?i)` made a search fail | Seen. Fixed | Test: `test-trick.test.js` |
+| 85 | `textarea`, `label="Dark mode"`, `name=email` were not found on a page, each after 10 seconds, and then the whole browser was blocked | Seen: the task ended unfinished after 337 s. Fixed: the names work, a missing one is answered with what is there, only the same action is held back | Test: `browser-names.test.js`; after it 133 s, finished |
+| 86 | A one-line script whose quotes the shell broke counted as a failed check of the project | Seen: a solved task was shown as failed. Fixed | Test: `step-proof.test.js` |
+| 87 | A check that starts without its data file was refused as dangerous | Seen: 6 good checks thrown away, 853 s. Fixed: each check runs in a throwaway copy of the project and can delete only there | Test: `qa-script.test.js` |
+| 88 | An app that writes its own data file could not be verified: "project contents changed" | Seen. Fixed: files an app writes while it is checked are its data, not code | Test: `qa-app.test.js` |
+| 89 | QA used port 3000 although the spec says "port 4601", and guessed the names of fields | Seen: 7 checks failed, each written again for 40 to 80 s. Fixed | Test: `qa-app.test.js` |
+| 90 | The refusal a spec asks for (HTTP 400) counted as a fault of the app | Seen. Fixed: right when the page then shows what is asked for | Test: `qa-app.test.js` |
+| 91 | Writing the checks was 40 to 55% of the time, while the agent waited | Measured in 5 runs. Fixed for code: written while the agent works. For an app both kinds are written at once | Test: `evidence.test.js` |
+| 92 | A page used from start to end was called "Not tested"; a test command without tests was shown as "Tests" | Seen. Fixed: "Tried in a browser", "Quick script" | Tests: `turn-result.test.js`, `ui.test.js` |
+| 93 | Every step of a plan got a helper of its own, also when all steps are in one file: each read that file anew | Seen: a queue in one file, 98 requests and stopped after 15 minutes. Fixed: one helper for up to 12 steps in a row on the same source file and its tests, the check of each step still runs | Test: `plan-quality.test.js` |
+| 94 | A failed QA check said "expected text NOT found" and not which text, nor what it had done | Seen: 106 requests, 0 of 7, the agent guessed for 8 minutes. Fixed: its steps and what it wants are told | Test: `qa-app.test.js` |
+| 95 | The page was read wrongly: "Cancel" not found when CSS shows CANCEL, words of two table cells, anything after 3000 characters | Seen in the code, reproduced. Fixed | Test: `qa-app.test.js` |
+| 96 | A form body was sent as JSON, a right refusal by HTTP counted as failed, and the reply shown was the style sheet | Seen. Fixed | Test: `qa-app.test.js` |
+| 97 | A form sent twice with the same answer was "clicking changed nothing" | Seen. Fixed: the server was asked, so it worked. A dead button is still a fault | Test: `qa-app.test.js` |
+| 98 | A step such as "add stores the expense in tally.json" was called not done, because the program and not the agent writes that file | Seen: 6 of 6 verified and the card said unfinished. Fixed | Test: `harness-discipline.test.js` |
+| 99 | Small slips refused a whole call: a plan without any status, `fill:Name=Ana`, `read` alone in a browser path | Seen 4 times in 40 runs. Fixed | Tests: `tool-slips.test.js`, `browser-play.test.js` |
+| 100 | "Make a plan, do not write code yet" was planned and then built at once, in English and in Banglish | Seen with the model, reproduced with a stand-in. Fixed: no code file is changed until the user agrees, "ok koro" then starts the plan | Test: `plan-quality.test.js` |
 
 ## Part 3: subsystem by subsystem
 

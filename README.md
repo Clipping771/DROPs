@@ -47,7 +47,7 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
 ## Tools and integrations
 - **Code Intelligence & Editing:** True **LSP client** (`lsp_query` for TypeScript, Python, Go, Rust), semantic `rename_symbol`, `impact`, `type_check`, and atomic multi-file **`apply_patch`** alongside `edit_file` / `multi_edit`.
 - **Interactive Browser & IDE:** Shared **Playwright Interactive Browser** (user + AI control the same tab with live frame sync, URL bar, Back/Forward/Refresh), **Monaco editor** with inline `Ctrl+K` AI edit, and embedded terminal.
-- **Orchestration:** Scoped `task` sub-agents, `swarm` shared message board, `run_workflow` staged pipelines, and `AsyncTaskQueue` background runner.
+- **Orchestration:** Scoped `task` sub-agents, `swarm` shared message board, `run_workflow` staged pipelines and tasks that keep running in the background.
 - **MCP servers** (stdio and HTTP/SSE), using the same JSON format as Claude Desktop and VS Code. Optional project `.mcp.json`. Per-server trust.
   A trusted stdio server runs as local code. Set `"sandbox": true` to require isolation. Linux uses Bubblewrap with read-only access to system runtimes and the optional `cwd` workspace. Windows and macOS use the local Docker engine. Set `sandboxImage` to select a locally installed Docker image on any platform. Docker defaults to `node:22-bookworm`, uses `/workspace` for the optional read-only project mount, and runs the command from inside the image. Both isolated modes disable networking and refuse the launch if isolation is unavailable.
   See [MCP sign-in, prompts and elicitation](#mcp-sign-in-prompts-and-elicitation) below.

@@ -223,6 +223,8 @@ function argumentProblem(problem, schema, input) {
   const known = Object.keys(schema?.properties || {});
   const required = Array.isArray(schema?.required) ? schema.required : [];
   const extra = Object.keys(input).filter((name) => !known.includes(name));
+  // The checker's own words for a schema it cannot read; the fault is the server's, not the caller's.
+  if (/JSONType|schema is invalid|unknown format|strict mode/i.test(String(problem))) return 'This server describes the arguments of this tool in a way that is not valid, so the call cannot be checked and was not sent. Use another tool, or tell the user that the server needs an update.';
   return `MCP arguments do not match the tool schema: ${String(problem || 'invalid').slice(0, 300)}.`
     + (known.length ? ` It takes: ${known.slice(0, 20).map((name) => (required.includes(name) ? `${name} (required)` : name)).join(', ')}.` : '')
     + (extra.length ? ` Not known: ${extra.slice(0, 5).join(', ').slice(0, 200)}.` : '');
@@ -233,6 +235,19 @@ function argumentProblem(problem, schema, input) {
  * its exceptions, for one). Taken as a success, the model builds on work that never happened.
  */
 const saysItFailed = (text) => /^\s*(?:(?:error|exception)(?: [\w '-]{1,60})?:|failed to [\w '-]{1,60}:|Traceback \(most recent call last\))/i.test(text);
+
+/** Why a server that DROPs starts did not come up, in words the user can act on. */
+function startProblem(e, cfg, said) {
+  const why = e?.message || String(e);
+  if (!cfg.command) return why;
+  const { redact } = require('./shell');
+  const last = cleanText(redact(String(said || '')).text.replace(/\u001b\[[\d;]*m/g, '').trim().split(/\r?\n/).filter(Boolean).slice(-4).join(' / '), 400);
+  const missing = e?.code === 'ENOENT' || /not recognized as|command not found|ENOENT/i.test(`${why} ${last}`);
+  if (missing) return `"${cleanText(cfg.command, 80)}" was not found on this computer. Install it, or correct the command in Settings.${last ? ` It said: ${last}` : ''}`;
+  if (/connection closed|EPIPE|ECONNRESET|disconnected/i.test(why)) return last ? `The server ended right after its start. It said: ${last}` : 'The server ended right after its start, without a word. Try its command in a terminal to see why.';
+  if (/timed? ?out/i.test(why)) return `The server started, but does not answer as an MCP server.${last ? ` It said: ${last}` : ' Check that the command is the right one.'}`;
+  return last ? `${why} It said: ${last}` : why;
+}
 
 class McpManager {
   /**
@@ -385,6 +400,7 @@ class McpManager {
     let transport = null;
     let docker = null;
     let oauth;
+    let said = '';
     try {
       if (cfg.sandbox !== undefined && (typeof cfg.sandbox !== 'boolean' || (cfg.sandbox && (!cfg.command || cfg.url)))) {
         throw new Error('MCP sandbox must be a boolean and is available for stdio servers.');
@@ -413,6 +429,8 @@ class McpManager {
         const launch = docker?.launch || (cfg.sandbox === true ? require('./mcp-sandbox').sandboxedStdio(cfg)
           : { command: cfg.command, args: cfg.args || [], env: require('./shell').scrubEnv(cfg.env || {}), cwd: cfg.cwd });
         transport = new StdioTransport({ ...launch, stderr: 'pipe' });
+        // What the program wrote before it ended is usually the reason.
+        transport.stderr?.on('data', (chunk) => { said = (said + chunk).slice(-2000); });
         if (docker) {
           const close = transport.close.bind(transport);
           let removal;
@@ -470,7 +488,7 @@ class McpManager {
       const detail = e instanceof UnauthorizedError
         ? 'This server needs you to sign in (OAuth). Press Reconnect to sign in.'
         : nothingThere ? `The server answers, but there is no MCP at ${cfg.url}${endpoint ? ' or at /mcp' : ''}. Check the end of the address in the program's own settings.`
-          : e.message || String(e);
+          : startProblem(e, cfg, said);
       if (this.servers.get(name) === entry) {
         Object.assign(entry, { status: 'error', error: cfg.command && cfg.sandbox === true ? `Isolated MCP launch failed. ${detail}` : detail });
       }
@@ -712,7 +730,7 @@ class McpManager {
    * @param {string} fullName
    * @param {any} args
    * @param {AbortSignal} [signal]
-   * @param {{ elicit?: (request: { server: string, message: string, requestedSchema: any }) => Promise<{ action: string, content?: any }> }} [options]
+   * @param {{ elicit?: (request: { server: string, message: string, requestedSchema: any }) => Promise<{ action: string, content?: any }>, onProgress?: (text: string) => void }} [options]
    *   elicit: answers the server's elicitation requests while this call runs (omit to decline them).
    */
   async call(fullName, args, signal, options = {}) {
@@ -735,12 +753,24 @@ class McpManager {
     }
     const checked = validate(input);
     if (!checked.valid) throw new Error(argumentProblem(checked.errorMessage, hit.tool.inputSchema, input));
-    let r;
+    let r, toldAt = 0;
     const elicitors = (hit.server.elicitors ||= []);
     const elicit = typeof options.elicit === 'function' ? options.elicit : null;
     if (elicit) elicitors.push(elicit);
     try {
-      r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, { signal, timeout: 180000 });
+      r = await hit.server.client.callTool({ name: hit.tool.name, arguments: args || {} }, undefined, {
+        signal,
+        // A render or a build may take long. A server that reports progress may go on; a silent one is given ten minutes.
+        timeout: Math.min(Math.max(Number(hit.server.config?.timeoutSeconds) || 600, 10), 3600) * 1000,
+        resetTimeoutOnProgress: true, maxTotalTimeout: 3_600_000,
+        onprogress: (p) => {
+          const now = Date.now();
+          if (now - toldAt < 1000) return;
+          toldAt = now;
+          const share = p.total > 0 ? `${Math.min(100, Math.round(p.progress / p.total * 100))}%` : `step ${p.progress}`;
+          options.onProgress?.([share, cleanText(p.message || '', 160)].filter(Boolean).join(' '));
+        },
+      });
     } catch (err) {
       require('./connector-policy').recordConnectorAudit({
         tier: 1,

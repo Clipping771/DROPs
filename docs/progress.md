@@ -56,8 +56,32 @@ Read this first in every new session.
   - Evidence: `design-idea`, `claude-models`, `bangla-messages`, `other-languages`, `tool-slips`, `project-kinds`, `odd-files`, `unix-lines`, `undo-copies`, `dead-ends`, `server-watch` and `weak-model-job` tests. `weak-model-job` is a whole job with every slip at once: the version before stops after the first step, this one finishes and is verified. Full run on `09dfb97`: 1181 passed, 1 failed (a typing slip in a new test, corrected after it; no source changed since), 6 skipped. Faults 58 of 58.
   - Limit: none of it is measured with a real small model yet.
 
+- 27 December, branch `fix/audit-first-five` (after pull request 172): findings 48 to 52, see `audit.md`. Evidence: `tests/audit-first-five.test.js`, and a window crashed on purpose came back within 5 seconds.
+
+- Same branch, later that day: findings 53 to 62, and what stays open (61 in part, 63), see `audit.md`. Evidence: `tests/audit-rest.test.js` and the Bangla test in `tests/ui.test.js`. Core 1085 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped; after it one line of `settings-view.js` changed, and the 12 Settings tests ran again. Faults 58 of 58. Types and lint clean.
+  - `tests/hooks.test.js` says "look at the project" in place of "hi": its stand-in model took a request without tools for a side job. What it checks is the same.
+
+- 27 December, branch `feat/learned-skills` (on top of `fix/audit-first-five`): DROPs keeps skills of its own, `src/main/own-skills.js`.
+  - Made without a model, from what ran: commands that succeeded, mistakes that were repaired, pages of documentation read. Only after a verified job with something new that needed its documentation or a repair.
+  - Proved: the job's test suite, type check or build runs once more. Any other script is never run again by itself, so such a job gives no skill.
+  - Kept in DROPs' own skills folder, at most 20. Never over a skill of the user or from the web. Three failed jobs in a row switch it off.
+  - Not kept: commands with secrets, dangerous commands, text that reads like an order to the agent.
+  - Seen and removed under Plugins, Skills; switched off in Settings, Tools.
+  - Evidence: `tests/own-skills.test.js` (two whole-agent jobs with a scripted model) and a window test in `tests/ui.test.js`.
+  - Limit: whether a small model does better with such a skill is not measured.
+
+- Same branch: findings 64 to 79 from an audit the owner brought, each seen first and then fixed, see `audit.md`. Evidence: `tests/audit-brain.test.js`.
+
+- Same branch, night of 27 December, with a free small model (`hy4-flash:free`): findings 80 to 100, found in everyday situations written for this search, see `audit.md`.
+  - These situations are not the measurement: they are run again after a fix, so they only show that the fault is gone.
+  - Evidence: full run on `9eb60c3`: core 1134 passed, 0 failed, 5 skipped. UI 112 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
+  - Times before and after, one run each, so only a sign: command line task 853 s to 373 s, dark mode 337 s (unfinished) to 133 s.
+  - Not shown with the model: the web app task (stopped after 15 minutes in all 5 runs, 0 of 7 verified; findings 94 to 97 came from it and only their tests prove them) and a plan inside one file (finding 93, still over 15 minutes in one run after the fix). Finding 100 is proved with a stand-in model only.
+- Measurement with the same model, stopped when the free daily limit was used up: 26 of 39 tasks done by all three versions. The version measured as "new" is `0603fb1`, so none of the findings 80 to 100 is in it.
+  - Without one run broken by the server: simple loop 24 of 25, the main branch (`0b3a350`) 24 of 25, new 23 of 25. DROPs needs more time and about twice the input tokens. No gain shown; the tasks are too easy for this model to show one.
+
 ## In progress
 - Nothing.
 
 ## Next
-- The owner decides about a pull request for `feat/design-idea`. Hard tasks need a faster server.
+- The owner decides about a pull request for `fix/audit-first-five` and `feat/learned-skills`. Then the same job with and without a learned skill, on a real small model. Hard tasks need a faster server.

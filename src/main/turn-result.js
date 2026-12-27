@@ -40,7 +40,7 @@ function notePoints(label) {
 
 /**
  * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number, todos?: any[] }} facts
- * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
+ * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, tried?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
  *   null when there is nothing to report, such as after a plain answer.
  */
 function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
@@ -50,7 +50,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   // An error or a stop with nothing to show for it already has its own line in the chat.
   if (!files && !ran.length && (stopped || error || !notes.length)) return null;
   const fresh = !run?.edited || !!run.verifiedAfterEdit;
-  const list = ran.map((c) => ({ text: short(c.display, 80), name: checkName(c.display), ok: !c.failure, toolId: c.toolId,
+  const list = ran.map((c) => ({ text: short(c.display, 80), name: c.noTests && checkName(c.display) === 'Tests' ? 'Quick script' : checkName(c.display), ok: !c.failure, toolId: c.toolId,
     ...(c.failure ? { why: short(c.failure, 160) } : {}), ...(c.tests ? { tests: c.tests } : {}), ...(!c.failure && !fresh ? { old: true } : {}) }))
     .sort((a, b) => Number(a.ok) - Number(b.ok));
   const open = notes.flatMap(notePoints);
@@ -59,12 +59,14 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   for (const step of run?.unprovenSteps || []) open.push(`step ticked, but its check ${step.failed ? 'failed' : 'never ran'} (${step.command}): ${step.content}`);
   for (const ask of run?.unseenAsks || []) open.push(`asked for, but not found in the changed files: ${ask}`);
   for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
+  for (const [file, how] of run?.testTricks || []) open.push(`${file} ${how}: tests passed that way prove nothing`);
   const current = requirements.filter((r) => r.evidence?.at >= turn.at);
   const verified = requirements.filter((r) => r.status === 'verified').length;
   const failed = list.some((c) => !c.ok) || current.some((r) => r.status === 'failed') || !!run?.diagErrors?.size;
-  // A clean lint says nothing about whether the program does what was asked.
-  const lintOnly = list.length > 0 && list.every((c) => c.name === 'Lint') && !current.some((r) => r.status === 'verified');
-  const proven = fresh && !lintOnly && (list.some((c) => c.ok) || current.some((r) => r.status === 'verified'));
+  // A clean lint, type check or build says nothing about whether the program does what was asked. Having looked at the page does.
+  const looked = !!(run?.ranBehaviorCheck && run.lookedInBrowser);
+  const shallow = list.length > 0 && !looked && list.every((c) => ['Lint', 'Type check', 'Build'].includes(c.name)) && !current.some((r) => r.status === 'verified');
+  const proven = fresh && !shallow && (list.some((c) => c.ok) || current.some((r) => r.status === 'verified'));
   const state = stopped ? 'stopped' : failed ? 'failed'
     : error || run?.uiIssue || run?.noChangeLabeled || run?.planLabeled ? 'unfinished'
       : proven && !open.length && ((!current.length && !run?.specAsked) || verified === requirements.length) ? 'verified' : 'untested';
@@ -80,7 +82,9 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
       // What is still open comes first; the list is for reading, so a very long one is cut.
       items: [...requirements].sort((a, b) => Number(a.status === 'verified') - Number(b.status === 'verified')).slice(0, 30)
         .map((r) => ({ text: short(r.text || r.id, 160), status: ['verified', 'failed'].includes(r.status) ? r.status : 'open' })) } } : {}),
-    ...(files && run?.ranBehaviorCheck && run.lookedInBrowser ? { looked: true } : {}),
+    ...(files && looked ? { looked: true } : {}),
+    // The page was used from start to end after the last change, and only an automatic test is missing.
+    ...(files && state === 'untested' && looked && run.played && !list.length && !open.some((x) => !/^no test, build or type-check passed/i.test(x)) ? { tried: true } : {}),
     ...(findings ? { findings } : {}),
     ...(left ? { left } : {}),
     ...(error && state === 'unfinished' ? { error: true } : {}),

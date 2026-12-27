@@ -111,6 +111,7 @@ before(async () => {
   const autoOpened = await win.locator('.settings-page').isVisible().catch(() => false);
   assert.equal(autoOpened, false, 'first run should not auto-open full settings page');
   await win.waitForSelector('#connectModelBtn', { state: 'visible', timeout: 5000 });
+  assert.equal(await win.locator('#homeModelBtn').textContent(), 'Choose a model', 'no model is named as ready while nothing is connected');
   await win.click('#connectModelBtn');
   await win.waitForSelector('.settings-page', { state: 'visible', timeout: 10000 });
   firstRunSettings = true;
@@ -643,6 +644,7 @@ test('the result card shows each state live and after reopening, with one place 
       ['stop it', '', { state: 'stopped', files: 1, checks: [], open: [] }],
       ['light it', 'Fixing that.', { state: 'unfinished', files: 4, checks: [{ text: 'npx tsc --noEmit', ok: true, old: true }], open: [], looked: true, error: true, left: { done: 1, total: 5, next: 'Fix the lighting' } }],
       ['what is 2+2?', 'Four.', null],
+      ['page it', 'Made the page.', { state: 'untested', files: 1, checks: [], open: ['no test, build or type-check passed after the last change'], looked: true, tried: true }],
       ['pipe it', 'Looking into it.', { state: 'unfinished', files: 9, error: true, left: { done: 3, total: 6, next: 'Fix sim scripts' }, open: [], moreChecks: 2,
         checks: ['sim-ai.mjs', 'exp-pipe.mjs', 'Tests', 'Quick script', 'Lint', 'Build'].map((name) => ({ text: `$e0=$error.Count; node ${name} 2>&1`, name, ok: true, old: true, ...(name === 'Tests' ? { tests: 12 } : {}) })) }],
     ];
@@ -690,8 +692,9 @@ test('the result card shows each state live and after reopening, with one place 
   assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
   assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
   assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
-  assert.equal(shown.saved.length, 7, 'a plain answer gets no card');
-  assert.match(shown.saved[6], /^Not finished \| 9 files changed \| An error ended the work early\. Still to do: Fix sim scripts, and 2 more steps \| 8 checks passed, but not run again after the last change$/, 'one line, no commands');
+  assert.equal(shown.saved.length, 8, 'a plain answer gets no card');
+  assert.match(shown.saved[6], /^Tried in a browser \| 1 file changed \| There is no automatic test for it\./);
+  assert.match(shown.saved[7], /^Not finished \| 9 files changed \| An error ended the work early\. Still to do: Fix sim scripts, and 2 more steps \| 8 checks passed, but not run again after the last change$/, 'one line, no commands');
   assert.match(shown.opened, /^sim-ai\.mjs \| passed \| exp-pipe\.mjs \| passed \| Tests \| 12 passed \| .*and 2 more in Activity$/);
   assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
   assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
@@ -1551,6 +1554,29 @@ test('a short message at the bottom can be read in both themes', async () => {
     assert.ok(c > 380, `${theme}: text and background differ by only ${c} of 765`);
   }
   await win.evaluate((th) => { document.documentElement.dataset.theme = th; }, before);
+});
+
+test('a skill DROPs made itself can be read, switched on again and removed', async () => {
+  const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'use-manim');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: use-manim\ndescription: How to use manim on this computer\n---\n# manim\n1. `pip install manim`');
+  fs.writeFileSync(path.join(dir, '.source.json'), JSON.stringify({ source: 'DROPs', own: true, uses: 3, passed: 1, off: true }));
+  try {
+    await win.evaluate(() => Panels.openSettings('tools'));
+    assert.equal(await win.locator('#setOwnSkills').getAttribute('aria-checked'), 'true');
+    await win.locator('#openPluginsBtn').click();
+    await win.getByRole('navigation', { name: 'Plugins' }).getByRole('button', { name: 'Skills' }).click();
+    const row = win.locator('.plugins-page [data-kind="skill"][data-id="use-manim"]');
+    await row.getByText('Off: jobs with it kept failing').waitFor();
+    await win.getByRole('button', { name: 'Read: use-manim' }).click();
+    await win.locator('.plugins-page .skill-text').getByText('pip install manim').waitFor();
+    await win.getByRole('button', { name: 'Switch on: use-manim' }).click();
+    await row.getByText('Made by DROPs · used 3, passed 1').waitFor();
+    if (process.env.SHOT_SKILLS) await win.screenshot({ path: process.env.SHOT_SKILLS });
+    await win.getByRole('button', { name: 'Remove: use-manim' }).click();
+    await row.waitFor({ state: 'detached' });
+    assert.equal(fs.existsSync(dir), false);
+  } finally { await win.keyboard.press('Escape'); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('skills show up as / commands, a scheduled task can be made, paused and deleted, and a session can be pinned', async () => {
@@ -4874,17 +4900,29 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
       for (let i = 0; i < 100 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
     };
     await save('bn');
+    const bangla = /[\u0980-\u09ff]/, pages = [];
+    for (const [page, part] of [['activity', 'results'], ['activity', 'timeline'], ['activity', 'shared'], ['activity', 'lessons'], ['projects', ''], ['plugins', '']]) {
+      window.Shell.openPage(page, part);
+      await new Promise((r) => setTimeout(r, 250));
+      for (const el of document.querySelectorAll('#page :is(.pg-nav h1, .pg-nav button > span:not(.tb-count), .pg h1, .pg-in > h2, .pg-about, .st-empty b)')) if (!bangla.test(el.textContent)) pages.push(`${page} ${part}: ${el.textContent}`);
+    }
+    window.Shell.leavePage?.();
     // Reopen Settings and restore English
     Panels.openSettings();
+    const english = [...document.querySelectorAll('.settings-page :is(.set-label, .set-more, h3, .set-desc)')].map((el) => el.textContent.trim()).filter((t) => /[a-z]{4}/i.test(t) && !bangla.test(t) && !/^DROPs [\d.]+ on /.test(t));
+    const sentence = document.querySelector('.settings-page #setMaxCost').closest('.set-label').textContent;
     const sel2 = document.querySelector('#setUiLang');
     sel2.value = 'en';
     sel2.dispatchEvent(new Event('change', { bubbles: true }));
     await save('en');
     const enMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
-    return { bnLang, bnMenu, bnMode, bnNav, bnSave, bnGroup, bnTitle, enMenu, bnMenuLater, bnWords, enWords: words() };
+    return { english, pages, sentence, bnLang, bnMenu, bnMode, bnNav, bnSave, bnGroup, bnTitle, enMenu, bnMenuLater, bnWords, enWords: words() };
   });
   assert.equal(res.error, undefined);
   assert.equal(res.bnLang, 'bn');
+  assert.deepEqual(res.english, [], 'no sentence of Settings stays English');
+  assert.deepEqual(res.pages, [], 'the pages speak Bangla too');
+  assert.match(res.sentence, /^একটি কাজে খরচ হতে পারে/);
   assert.equal(res.bnMenu, 'সেটিংস');
   assert.equal(res.bnMenuLater, 'সেটিংস', 'it stays when the home screen is drawn again');
   assert.equal(res.bnMode, 'প্ল্যান');

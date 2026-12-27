@@ -32,7 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
-const { noteLater, goalText, fullRequest } = require('./user-goal');
+const { noteLater, goalText, fullRequest, wantsPlanOnly, planAgreed } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
@@ -64,7 +64,11 @@ function noteUserRequest(session, t) {
     const points = session.data.projectDir ? readSpec(session.data.projectDir, text)?.points || [] : [];
     const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
-      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}) };
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
+      ...(wantsPlanOnly(text) ? { planOnly: true } : {}) };
+  } else if (session.data.lastUserGoal?.planOnly) {
+    planAgreed(session.data.lastUserGoal);
+    t.planAgreed = true;
   }
   if (userBugReport && Array.isArray(session.data.unresolvedIssues) && session.data.unresolvedIssues.length) {
     session.data.unresolvedIssues = [];
@@ -114,6 +118,8 @@ async function buildUserBlocks(session, t, images) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
+  const moreSkills = session.skillHint?.(text);
+  if (moreSkills) userBlocks.push({ type: 'text', text: moreSkills });
   t.lookWork = !s.hostedReview && !session.data.bitGuardrails && !isReviewMode(t.opts.mode) && !images.length && require('./design-idea').isLookWork(text);
   if (t.lookWork) session.data.lookWork = true;
   if (t.lookWork) userBlocks.push({ type: 'text', text: require('./design-idea').brief(session.data, text, { taste: s.lessons !== false }) });
@@ -140,7 +146,7 @@ async function buildUserBlocks(session, t, images) {
       t.specAsked = true; // the card of this turn answers for every one of them
       session.data.qaSpecFile = /** @type {any} */ (reqs).docName;
       session.data.requirements = mergeRequirements(session.data.requirements, reqs);
-      if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa)) {
+      if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa && !r.qaDropped)) {
         t.qaSpec = /** @type {any} */ (reqs).doc;
       }
       session.emit('requirements', { requirements: session.data.requirements });
@@ -174,6 +180,7 @@ async function runPromptHooks(session, t, userBlocks) {
 /** Pushes the user message and opens the turn record (turn-start, activeRun). */
 function startTurn(session, t, userBlocks) {
   const { text } = t;
+  session.ownSkillProof?.abort(); // proving a new skill never runs beside the user's next request
   session.pushUser(userBlocks);
   const turn = { msgIndex: session.data.messages.length - 1, text, files: {}, at: Date.now(), startCost: session.data.usage.cost || 0 };
   session.data.turns.push(turn);
@@ -201,7 +208,7 @@ async function createTurnContext(session, t) {
   const ctx = session.makeCtx(turn, signal);
   if (!s.hostedReview && s.evidenceCheck !== false
     && (s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo'))
-    && session.data.requirements?.some((r) => !r.qa)) {
+    && session.data.requirements?.some((r) => !r.qa && !r.qaDropped)) {
     let qaReady;
     ctx.ensureQaChecks = () => qaReady ||= (async () => {
       signal.throwIfAborted();
@@ -225,6 +232,17 @@ async function createTurnContext(session, t) {
     })().catch((error) => {
       if (!signal.aborted) session.emit('notice', { internal: true, message: `QA agent could not write checks: ${String(error.message || error).slice(0, 120)}` });
     });
+  }
+  if (ctx.ensureQaChecks) {
+    // QA reads only the spec, so its checks of code are written while the agent works. Asked for at the end, they were
+    // 40 to 55% of the whole time. A web app waits: there the running page gives the names of its fields.
+    let asked = false;
+    ctx.earlyQa = () => {
+      if (asked || !t.qaSpec || signal.aborted) return;
+      asked = true;
+      const { howToCheck, namesFile } = require('./qa-script');
+      if (namesFile(t.qaSpec) && ['js', 'python'].includes(howToCheck(t.qaSpec, session.data.projectDir))) void ctx.ensureQaChecks();
+    };
   }
   if (s.shellCheckpoints !== false && !isPlanMode(t.opts.mode)) {
     let startSnapshot;
@@ -311,6 +329,9 @@ function createRunState(session, t) {
   run.lookWork = !!t.lookWork;
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   run.goesOn = discipline.goesOn(text);
+  // Plan mode and review mode have rules of their own.
+  run.planOnly = !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && session.data.lastUserGoal?.planOnly === true;
+  if (run.planOnly) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
@@ -421,7 +442,7 @@ async function stepPreamble(session, t) {
   run.steps++;
   const approvedPlan = run.steps === 1 && session.data.specApproved && session.data.specApprovedHash
     && session.data.specApprovedHash === planHash(session.data.plan);
-  if (run.steps === 1 && isPlanContinuation(text, approvedPlan) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
+  if (run.steps === 1 && isPlanContinuation(text, approvedPlan || t.planAgreed) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
     && (session.data.plan?.structuredDag || (approvedPlan && !isOutline(session.data.plan))) && session.data.plan?.tasks?.some((task) => task.status === 'pending')) {
     await drivePlan(session, t);
   }
@@ -656,7 +677,8 @@ async function requestStep(session, t) {
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
     run.systemChars = systemWithState.length;
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
+      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
+      tools: (session.data.turns || []).length <= 1 && run.steps <= 1 && agentPrompt.isPureGreeting(text) ? [] : session.toolDefs(t.opts.model, run.loadedMcp),
       executionLedger: {
         sections: ledgerSections,
         workspaceContext: run.turnStaticCache.staticWorkspace,
@@ -916,7 +938,7 @@ async function toolBatchStep(session, t, uses) {
     emitClosingText(session, 'Plan saved. Review it and select Proceed when you’re ready to implement it.');
     return BREAK;
   }
-  const savedExecutablePlan = !planReady && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
+  const savedExecutablePlan = !planReady && !(run.planOnly && session.data.lastUserGoal?.planOnly) && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode) && !session.isSpecLocked()
     && session.data.plan?.structuredDag
     && session.data.plan?.tasks?.some((x) => x.status === 'pending')
     && savedPlanOk(uses, results);

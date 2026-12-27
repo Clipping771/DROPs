@@ -359,3 +359,24 @@ test('a claim that everything is done is recognised in English, Banglish and Ban
   for (const modest of ['I added the login page.', 'The login page is there; the export is not done yet.', 'Everything builds, but the search is not tested.', 'সব কাজ শেষ হয়নি।', 'Sob kaj shesh hoy nai.', 'Which database should I use?'])
     assert.equal(said(modest), null, modest);
 });
+
+// Measured with a small model on 27 December 2026: writing the checks of a module took 40 to 55% of the whole time,
+// while the agent waited for them.
+test('the checks of a module are written while the agent works; for a web app they wait for its page', async () => {
+  const lib = '# Store\n- FR-1: store.js exports add(name)\n- FR-2: add throws Error("empty") for ""\n- FR-3: count() gives how many\n';
+  for (const [spec, ask, after] of /** @type {[string, boolean, number][]} */ ([[lib, false, 1], [lib.replace('store.js exports', 'the module exports'), true, 3], ['# Shop\n- FR-1: page.js draws the login page\n- FR-2: a button adds\n- FR-3: it is listed\n', true, 3]])) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-early-qa-'));
+    fs.writeFileSync(path.join(dir, 'SPEC.md'), spec);
+    const qa = /** @type {any} */ ({ checks: [{ id: 'FR-1', kind: 'script', code: 'const s = await load("store.js"); s.add("a"); assert.equal(s.count(), 1);' }] });
+    const { agent } = agentFor(dir, [
+      { tool: 'write_file', input: { path: 'store.js', content: 'const l = []; exports.add = (n) => { if (!n) throw new Error("empty"); l.push(n); }; exports.count = () => l.length;\n' } },
+      { tool: 'read_file', input: { path: 'store.js' } },
+      ...(ask ? [{ tool: 'check_requirement', input: { id: 'FR-1', use_qa: true } }] : []),
+      { text: 'Done.' },
+    ], qa);
+    try {
+      await agent.send('Build SPEC.md', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+      assert.equal(qa.startedAfter, after, spec);
+    } finally { await agent.dispose(); providers.callModel = realCallModel; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  }
+});

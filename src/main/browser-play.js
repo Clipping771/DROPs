@@ -25,6 +25,7 @@ function parseStep(step) {
     case 'hold': if ((m = rest.match(/^(.+?)\s+(\d*\.?\d+)\s*s?$/))) return { text, kind: 'hold', key: m[1], ms: seconds(m[2], 10) }; break;
     case 'fill': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'fill', target: m[1], value: m[2] };
       if ((m = rest.match(/^([#.[]\S+)\s+(["']?)([\s\S]*)\2$/))) return { text, kind: 'fill', target: m[1], value: m[3] }; // "fill #code TEN"
+      if ((m = rest.match(/^([^=[\]"'#]+)=([^=]*)$/))) return { text, kind: 'fill', target: m[1].trim(), value: m[2] }; // "fill:Name=Ana"
       break;
     case 'select': case 'choose': if ((m = rest.match(/^(.+?)\s+=\s?([\s\S]*)$/))) return { text, kind: 'select', target: m[1], value: m[2] }; break;
     case 'check': case 'tick': if (rest) return { text, kind: 'check', target: rest }; break;
@@ -33,7 +34,8 @@ function parseStep(step) {
     case 'reload': if (!rest) return { text, kind: 'reload' }; break;
     case 'run': case 'eval': if (rest) return { text, kind: 'run', code: rest }; break;
     // Asked for as a step, it is read like the others: after every step. "read #count" means the text of that element.
-    case 'read': case 'return': if (rest) return { text, kind: 'read', code: /^#[\w-]+$/.test(rest) ? `document.querySelector('${rest}').textContent` : rest }; break;
+    case 'read': case 'return': if (!rest && verb.toLowerCase() === 'read') return { text, kind: 'read', code: 'document.body.innerText' };
+      if (rest) return { text, kind: 'read', code: /^#[\w-]+$/.test(rest) ? `document.querySelector('${rest}').textContent` : rest }; break;
   }
   if (SCRIPT.test(text)) return { text, kind: 'run', code: text };
   if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+|\[\d+\])+$/.test(text)) return { text, kind: 'read', code: text };

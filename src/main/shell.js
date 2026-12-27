@@ -386,7 +386,7 @@ const DANGEROUS = [
   /\b(?:Get-ChildItem|gci|dir|ls)\b[^\r\n;|]*\s(?:-r(?:ec\w*)?|\/s)\b[^\r\n;]*\|\s*(?:Remove-Item|ri|rm|del|erase)\b/i,
   /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
-  /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
+  /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b(?!\.(?:md|txt|js|ts|jsx|tsx|json|html|css|log)\b)/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
   /\bbcdedit\b/i, /\bvssadmin\b[^\n]*delete/i, /\bwmic\b[^\n]*delete/i, /\bnetsh\b[^\n]*(set|add|delete)/i, /\b(sc|sc\.exe)\s+(delete|config)\b/i, /\bschtasks\b[^\n]*\/create/i,
   /\b(chmod|chown)\s+-R\s+[^\n]*\s\/(\s|$)/i, /\bsudo\b/i, /\b(Add-MpPreference|Set-MpPreference)\b/i, /\bDisable-WindowsOptionalFeature\b/i,
   // remote code execution / exfiltration
@@ -424,9 +424,14 @@ const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\
 
 // `node -e "keys.filter(k=>/port/i.test(k))"`: "=>/port/" is an arrow and a pattern, not output sent to the file /port/.
 // Only inside the quoted code of an inline script, where the shell itself cannot redirect; paths in that code stay.
-const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+)("[^"]*"|'[^']*')/gi;
-const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) =>
-  run + code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches('));
+// The same for a comparison: `if (Math.abs(a-b)>1e-9) throw new Error(c+'/'+f)` writes nothing. Code that can start another
+// shell, or a "$(...)" that PowerShell itself runs, keeps its ">".
+const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+|\b(?:python[\d.]*|py)(?:\.exe)?\s+-c\s+)("[^"]*"|'[^']*')/gi;
+const STARTS_SHELL = /child_process|\bexec|\bspawn|\bsystem\b|subprocess|popen|\$\(|`|import\s*\(|\brequire\s*\(\s*[^'"\s]|fromCharCode|\beval\b|\bconstructor\b|\\[xu]/i;
+const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
+  const plain = code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches(');
+  return run + (STARTS_SHELL.test(plain) ? plain : plain.replace(/>/g, ' '));
+});
 
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(command, root, sandbox = false) {
@@ -482,6 +487,24 @@ const BY_NAME = [
   new RegExp(String.raw`${AT}kill\b[^;|\n]*(?:\$\(|${'`'})\s*(?:pgrep|pidof)\b`),
   new RegExp(String.raw`${AT}(?:pgrep|pidof)\b[^;\n]*\|\s*xargs\b[^;|\n]*\bkill\b`),
 ];
+// Loss of data or of the user's own set-up that no undo brings back. Read at the place of a command, so that a commit
+// message or a search that only names one of these is no alarm.
+const RUN = String.raw`${AT}(?:\w+=\S*\s+)*(?:npx\s+)?`, REST = String.raw`\b[^\r\n;|&]*`;
+const NO_WAY_BACK = [
+  // a file emptied in place; a log or temp file may be emptied
+  String.raw`(?:truncate\b(?=[^\r\n;|&]*\s(?:-s|--size)[\s=]*0\b)|(?:Clear-Content|clc)\b)(?![^\r\n;|&]*\.(?:log|tmp)\b)`, 
+  String.raw`git\s(?:[^\r\n;|&]*\s)?push\s(?:[^\r\n;|&]*\s)?\+[\w/]`, String.raw`git\s+reflog\s+(?:expire|delete)\b`, String.raw`git\s+config\s+(?:[^\r\n;|&]*\s)?--(?:global|system)\s+(?!--(?:get|list)|-l\b)(?:--\w[\w-]*\s+)*[\w.-]+\s+(?!\d?>)\S`, String.raw`git\s+config\s+(?:[^\r\n;|&]*\s)?--(?:global|system)\s+--(?:unset|remove-section)`,
+  String.raw`docker\s+volume\s+(?:rm|remove)\b`, String.raw`docker(?:-compose|\s+compose)${REST}\sdown\b[^\r\n;|&]*\s(?:-v|--volumes)\b`,
+  String.raw`(?:npm|pnpm|yarn)\s+unpublish\b`, String.raw`(?:npm|pnpm|yarn)\s+config\s+set\s+registry\b`, String.raw`gh\s+repo\s+delete\b`,
+  String.raw`crontab\s+-r\b`, String.raw`setx${REST}\bPATH\b`, String.raw`icacls\s+["']?[A-Za-z]:\\?["']?\s[^\r\n;|&]*/(?:grant|deny|reset|remove)`,
+  String.raw`rsync${REST}\s--del(?:ete[\w-]*)?\b`, String.raw`robocopy${REST}\s/(?:MIR|PURGE)\b`,
+  String.raw`heroku\s+(?:pg:reset|apps:destroy)\b`, String.raw`supabase\s+db\s+reset\b`, String.raw`gcloud\s+projects\s+delete\b`,
+].map((source) => new RegExp(RUN + source, 'i')).concat([
+  /(?:^|;|&&|\|\|)\s*(?::\s*)?>(?!>)\s*(?![^\r\n;|&]*\.(?:log|tmp)\b)(?!\/dev\/null|\$null)[\w."'/\\]/i, // "> notes.md" and ": > notes.md"
+  // a database client may stand behind "docker exec db"
+  /\bredis-cli\b[^\r\n;|&]*\bflush(?:all|db)\b/i, /\bmongo(?:sh)?\b[^\r\n|&]*\bdropDatabase\s*\(/i,
+  /\b(?:psql|mysql|mariadb|sqlcmd)\b[^\r\n|&]*\btruncate\s+["'`\w]/i,
+]);
 /** Why a command that ends programs by name is refused, or '' when it does not. */
 function killsByName(cmd) {
   const raw = String(cmd || '');
@@ -489,12 +512,21 @@ function killsByName(cmd) {
   return 'Not run: this ends every program with that name on this computer, also the ones the user has open. End a process you started with stop_process (start servers with start_process). For another one, find its id first, make sure it is the right one (its command line or port), and end only that id: Stop-Process -Id <id>, or kill <id> on macOS and Linux.';
 }
 
+// A commit message and the words a search looks for are text, not commands. Only plain quoted text at the place of an
+// argument counts: nothing a shell could expand or end early, no other quotes before it, and nothing piped onwards.
+const PLAIN_TEXT = /^((?:[^"'`\\^“”„‘’‚‛\r\n|<>]*(?:&&|;)\s*)?\s*(?:git\s+commit\s+(?:-a\s+|--\w[\w-]*\s+)*-(?:a?m)|git\s+grep(?:\s+-[\w-]+)*|(?:grep|rg)(?:\s+-[\w-]+)*|echo|Write-(?:Host|Output))\s+)("[^"$`\\%!“”„‘’‚‛\r\n]*"|'[^'&|;“”„‘’‚‛\r\n]*')(?=\s|$|;|&&)(?![\s\S]*[|<>])/i;
+/** The command without words that are only written down or searched for. */
+function withoutPlainText(cmd) {
+  const m = PLAIN_TEXT.exec(cmd);
+  return m ? `${m[1]}"text"${cmd.slice(m[0].length)}` : cmd;
+}
+
 function assessCommand(cmd, root, { sandbox = false } = {}) {
-  const raw = String(cmd || '');
+  const raw = withoutPlainText(String(cmd || ''));
   const norm = normalizeForSecurity(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
-    for (const r of DANGEROUS) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
-    if (WRITE_VERB.test(candidate) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
+    for (const r of [...DANGEROUS, ...NO_WAY_BACK]) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
+    if (WRITE_VERB.test(withoutJsPatterns(candidate)) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
       return { dangerous: true, reason: 'The command may write a sensitive project file.' };
     }
     if (CREDENTIAL_READ.test(candidate) && CREDENTIAL_PATH.test(candidate)) {

@@ -159,13 +159,33 @@ const BANGLA = {
   Done: 'শেষ', Stopped: 'থামানো', Stopping: 'থামছে', Error: 'সমস্যা', Idle: 'প্রস্তুত', Working: 'কাজ চলছে', Writing: 'লিখছে', Planning: 'প্ল্যান করছে',
   Connecting: 'সংযোগ হচ্ছে', Retrying: 'আবার চেষ্টা করছে', 'Waiting for model': 'মডেলের অপেক্ষায়', 'Needs approval': 'অনুমতি দরকার',
 };
+Object.assign(BANGLA, window.WORDS_BN);
 const uiText = (text) => (document.documentElement.lang === 'bn' && Object.hasOwn(BANGLA, text) ? BANGLA[text] : text);
 /** Sets those words again: after a change of the language, and when the home screen is drawn. */
 function translateChrome() {
-  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.sdt-lbl, #sideTitle, .tb-nav button > span:first-child, .tb-menu-lbl:not(#bitTopLabel), .tb-more-menu > h2, #homeDock .dock-name, .hero-greet-1, .hero-greet-2'))) {
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.sdt-lbl, #sideTitle, .tb-nav button > span:first-child, .tb-menu-lbl:not(#bitTopLabel), .tb-more-menu > h2, #homeDock .dock-name, .hero-greet-1, .hero-greet-2, #connectModelBtn'))) {
     el.dataset.en ||= el.textContent.trim();
     const text = uiText(el.dataset.en);
     if (el.textContent !== text) el.textContent = text;
+  }
+  translatePage();
+}
+/** The fixed words of Projects, Activity and Plugins. What the user or a chat wrote is not touched. */
+const PAGE_WORDS = '.pg-nav h1, .pg-nav button > span:not(.tb-count), .pg h1, .pg-in > h2, .pg-about, .st-empty b, .st-empty span, .shell-page .btn > span, .shell-page .btn, .post-acts span, .pj-open b, .pj-open small, .tb-back span';
+const englishWords = new WeakMap();
+function translatePage() {
+  const page = document.querySelector('#page');
+  if (!page) return;
+  for (const el of page.querySelectorAll(PAGE_WORDS)) for (const child of el.childNodes) {
+    const node = /** @type {Text} */ (child);
+    if (node.nodeType !== 3 || !node.data.trim()) continue;
+    if (!englishWords.has(node)) englishWords.set(node, node.data);
+    const en = englishWords.get(node), text = uiText(en.trim());
+    if (node.data !== text) node.data = text === en.trim() ? en : text;
+  }
+  for (const el of /** @type {NodeListOf<HTMLInputElement>} */ (page.querySelectorAll('input[placeholder]'))) {
+    el.dataset.en ||= el.placeholder;
+    el.placeholder = uiText(el.dataset.en);
   }
 }
 
@@ -232,3 +252,6 @@ window.UI_STRINGS = UI_STRINGS;
 window.applyI18n = applyI18n;
 window.uiText = uiText;
 window.translateChrome = translateChrome;
+window.translatePage = translatePage;
+// Every page is drawn in parts, some of them later: new parts get their words when they arrive, before they are painted.
+if (document.querySelector('#page')) new MutationObserver(translatePage).observe(document.querySelector('#page'), { childList: true, subtree: true });

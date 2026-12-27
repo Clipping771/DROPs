@@ -121,6 +121,63 @@ test('a model that cannot repair its plan still gets to work; unproved steps are
   });
 });
 
+// Seen with a small model on 27 December 2026: a queue in one file, over 15 minutes and 98 requests, one helper per step.
+test('steps in a row on the same source file go to one helper, and the check of each still runs', async () => {
+  const step = (id, files, after = []) => ({ id, content: `Build ${id}`, dependsOn: after, files, acceptance: OK });
+  for (const [files, helpers] of /** @type {[string[][], number][]} */ ([[[['queue.js'], ['./queue.js', 'test/queue.test.js']], 1], [[['queue.js'], ['store.js']], 2]])) {
+    let workers = 0, ref; const prompts = [];
+    await session({ lead: (turn) => (turn === 1 ? save('p1', { goal: 'Queue', files: files.flat(), verification: OK, steps: [step('add', files[0]), { ...step('retry', files[1], ['add']), acceptance: exists('made.txt', 'x') }] }) : say('Finished.')),
+      worker: (messages) => { workers++; prompts.push(textOf(messages)); if (workers >= helpers) fs.writeFileSync(path.join(ref.projectDir, 'made.txt'), 'x'); return say('Done.'); } }, async ({ data, ask }) => {
+      ref = data;
+      await ask('Build a queue');
+      const saved = toolResult(data, 'p1');
+      assert.ok(!saved.is_error, saved.content);
+      assert.equal(workers, helpers);
+      if (helpers === 1) assert.match(prompts[0], /1\. add: Build add[\s\S]*2\. retry: Build retry/);
+      assert.ok(data.plan.tasks.every((task) => task.status === 'completed' && !task.unchecked), JSON.stringify(data.plan.tasks));
+    });
+  }
+});
+
+// Seen with a small model on 27 December 2026: "make a plan, do not write code yet" was planned and then built at once.
+test('a request for a plan only: nothing is written until the user agrees', async () => {
+  const file = (name) => ({ content: [{ type: 'tool_use', id: `w-${name}`, name: 'write_file', input: { path: name, content: 'x\n' } }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} });
+  const steps = [{ id: 'a', content: 'Build a', dependsOn: [], files: ['queue.js'], acceptance: OK }, { id: 'b', content: 'Build b', dependsOn: ['a'], files: ['b.js'], acceptance: OK }];
+  for (const [request, yes] of [['Make a plan for queue.js: a job queue. Do not write code yet.', 'ok koro'], ['queue.js er ekta plan banao, ekhono code likho na', 'thik ache']]) {
+    let workers = 0;
+    await session({ lead: (turn) => [save('p1', { goal: 'Queue', files: ['queue.js', 'b.js'], verification: OK, steps }), file('queue.js'), file('PLAN.md'), say('Here is the plan. Shall I start?')][turn - 1] || say('Finished.'),
+      worker: () => { workers++; return say('Done.'); } }, async ({ data, ask }) => {
+      await ask(request);
+      assert.equal(workers, 0, request);
+      assert.match(toolResult(data, 'w-queue.js').content, /DROPs plan only/);
+      assert.ok(!toolResult(data, 'w-PLAN.md').is_error, 'the plan itself may be written down');
+      assert.ok(!fs.existsSync(path.join(data.projectDir, 'queue.js')));
+      assert.doesNotMatch(textOf(data.messages), /unfinished items/, 'open steps are right here');
+      await ask(yes);
+      assert.equal(workers, 2, `${yes}: now it is carried out`);
+      assert.deepEqual(data.lastUserGoal.limits || [], []);
+    });
+  }
+});
+
+test('which requests want a plan only', () => {
+  const { wantsPlanOnly } = require('../src/main/user-goal');
+  for (const yes of ['Just give me a plan', 'Plan only please: login page', "Write a design for the cache, don't start coding yet", 'login er jonno sudhu plan dao', 'plan koro, ekhon code koro na', 'একটা প্ল্যান বানাও, এখন কোড লিখো না', 'শুধু পরিকল্পনা দাও', 'Give me a proposal. No code yet.']) assert.ok(wantsPlanOnly(yes), yes);
+  for (const no of ['Make a plan and build it', 'Build the page. Do not write tests for now.', 'Carry out the plan, do not change the database', 'plan ta kaj kore na, thik koro', 'Design a landing page without creating new files', 'Fix the planner, do not write to the log file', 'ekta page banao, ekhono login lagbe na', 'Add a plan field to the user form']) assert.ok(!wantsPlanOnly(no), no);
+});
+
+test('which steps go to one helper', () => {
+  const { sameFileSteps } = require('../src/main/planner');
+  const step = (id, files, dependsOn = [], more = {}) => ({ id, content: id, status: 'pending', dependsOn, files, ...more });
+  const ids = (tasks) => sameFileSteps(tasks[0], tasks).map((task) => task.id).join(' ');
+  assert.equal(ids([step('api', ['queue.js']), step('retry', ['queue.js'], ['api']), step('t1', ['test/queue.test.js'], ['retry']), step('t2', ['test/queue.test.js'], ['t1']), step('all', undefined, ['t2'])]), 'api retry t1 t2', 'the tests of a file belong to it');
+  assert.equal(ids([step('api', ['a.js']), step('page', ['b.js'], ['api']), step('more', ['a.js'], ['page'])]), 'api', 'another file, and what waits for it');
+  assert.equal(ids([step('api', ['a.js', 'b.js']), step('next', ['a.js'], ['api'])]), 'api', 'a step on several files stays alone');
+  assert.equal(ids([step('api', undefined), step('next', ['a.js'], ['api'])]), 'api', 'files not known');
+  assert.equal(ids([step('api', ['a.js']), step('old', ['a.js'], [], { status: 'blocked' }), step('after', ['a.js'], ['old'])]), 'api');
+  assert.equal(ids(Array.from({ length: 20 }, (_, i) => step(`s${i}`, ['a.js'], i ? [`s${i - 1}`] : []))).split(' ').length, 12);
+});
+
 test('a sub-agent cannot replace the plan it works for', async () => {
   const plan = { goal: 'The whole game', files: ['a.js'], verification: OK, steps: [{ id: 'board', content: 'Build board', dependsOn: [], files: ['a.js'], acceptance: OK }] };
   let offered; let reply = ''; let call = 0;
@@ -251,7 +308,7 @@ test('what was ruled out far down in a long request stays in sight, and a packed
 });
 
 const exists = (file, text) => `node -e "process.exit(require('fs').readFileSync('${file}','utf8').includes('${text}')?0:1)"`;
-const planned = (messages) => /# Planned Task: (\w+)/.exec(textOf(messages.slice(-1)))?.[1];
+const planned = (messages) => /# Planned Tasks?: (?:\w+, )*(\w+)/.exec(textOf(messages.slice(-1)))?.[1];
 
 test('a later step that breaks an earlier one: the earlier step is opened again, repaired, and only then the plan is done', async () => {
   const plan = { goal: 'Two parts', files: ['a.txt', 'b.txt'], verification: OK, steps: [

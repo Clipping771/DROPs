@@ -89,3 +89,23 @@ test('work that this turn planned, was asked for or never ran is not called veri
   assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }] }), 'untested', 'a clean lint is no proof of behaviour');
   assert.equal(state({ checks: [{ ...pass, display: 'npm run lint' }, pass] }), 'verified');
 });
+
+test('a page that was used after the last change is "tried", not "not tested", and never "verified"', () => {
+  const used = { ranBehaviorCheck: true, lookedInBrowser: true, played: true };
+  const card = (o, more = {}) => turnResult({ turn, run: run({ verifiedAfterEdit: false, ...used, ...o }), checks: [], ...more });
+  assert.deepEqual([card({}).state, card({}).tried], ['untested', true]);
+  assert.equal(card({ played: false }).tried, undefined, 'opened is not used');
+  assert.equal(card({ lookedInBrowser: false }).tried, undefined, 'changed after it was used');
+  assert.equal(card({}, { notes: ['\n\n> **DROPs:** not done or not checked:\n> - the plan has 2 unfinished steps\n'] }).tried, undefined);
+  assert.equal(card({ uiIssue: 'HTTP 500 on /' }).tried, undefined);
+});
+
+test('a line whose test command found no tests is not shown as "Tests"', () => {
+  const { recordVerification } = require('../src/main/agent-evidence');
+  const data = /** @type {any} */ ({}), state = {}, command = `node -e "if (require('./greet')('a') !== 'A') process.exit(1)"; npm run test`;
+  recordVerification(data, state, { command, passed: true, output: 'TAP version 13\n1..0\n# tests 0\n# pass 0\n[exit code 0]' });
+  const card = () => turnResult({ turn: { at: 1, files: {} }, run: run(), checks: data.verificationChecks }).checks[0].name;
+  assert.equal(card(), 'Quick script');
+  recordVerification(data, state, { command, passed: true, output: '# tests 2\n# pass 2\n# fail 0' });
+  assert.equal(card(), 'Tests');
+});

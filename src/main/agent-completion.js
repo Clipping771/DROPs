@@ -227,10 +227,11 @@ function evidenceFindings(session, t, findings) {
   run.evidenceTotalNudges = (run.evidenceTotalNudges || 0) + 1;
   run.evidenceVerifiedAtNudge = verifiedCount(session.data.requirements);
   const reqs = session.data.requirements, open = reqs.filter((r) => !r.soft && !hasPassingEvidence(r));
+  const app = (session.data.qaHow || require('./qa-script').howToCheck(t.qaSpec, session.data.projectDir)) === 'app';
   const none = (run.checkCalls || 0) === 0
-    ? `You have not run a single check yet, so nothing is proven. Your next step: start the app with start_process, then call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
+    ? `You have not run a single check yet, so nothing is proven. Your next step: ${app ? 'start the app with start_process, then ' : ''}call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
     : '';
-  findings.push(`[DROPs evidence check] ${none}${open.length} of ${reqs.length} requirements have no passing evidence: ${open.slice(0, 12).map((r) => `${r.id}${r.status === 'failed' ? ' (its check failed)' : r.status === 'stale' ? ' (its evidence is stale: recheck the current code)' : ''}`).join(', ')}${open.length > 12 ? ', …' : ''}. Your statement that they work is not evidence.${open.some((r) => r.qa) ? ' Start the app and run check_requirement with use_qa: true for the requirements with QA checks; fix the app until they pass.' : ' Build whatever is missing, then run check_requirement with a test command, browser expectation, or HTTP check.'} Fix and re-check any that fail.`);
+  findings.push(`[DROPs evidence check] ${none}${open.length} of ${reqs.length} requirements have no passing evidence: ${open.slice(0, 12).map((r) => `${r.id}${r.status === 'failed' ? ' (its check failed)' : r.status === 'stale' ? ' (its evidence is stale: recheck the current code)' : ''}`).join(', ')}${open.length > 12 ? ', …' : ''}. Your statement that they work is not evidence.${open.some((r) => r.qa) ? ` ${app ? 'Start the app and run' : 'Run'} check_requirement with use_qa: true for the requirements with QA checks; fix the ${app ? 'app' : 'code'} until they pass.` : ' Build whatever is missing, then run check_requirement with a test command, browser expectation, or HTTP check.'} Fix and re-check any that fail.`);
   session.emit('notice', { internal: true, message: `Evidence check: ${open.length} of ${reqs.length} requirements are not verified yet; sending the agent back.` });
 }
 
@@ -259,7 +260,7 @@ function uiAndPlanFindings(session, t, replyText, findings) {
     session.emit('notice', { internal: true, message: 'UI check: pages changed but were never opened in a browser/app; sending the agent to check them.' });
     session.autoLesson('After changing a web app\'s pages, run the app and click through the main journeys with the browser tool before finishing; a passing build does not prove the pages work.', 'ui-check');
   }
-  if ((run.todoNudges || 0) < 2 && Array.isArray(session.data.todos) && session.data.todos.length > 0 && session.data.todos.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
+  if (!(run.planOnly && session.data.lastUserGoal?.planOnly) && (run.todoNudges || 0) < 2 && Array.isArray(session.data.todos) && session.data.todos.length > 0 && session.data.todos.some((x) => x.status === 'pending' || x.status === 'in_progress')) {
     run.todoNudges = (run.todoNudges || 0) + 1;
     const pending = session.data.todos.filter((x) => x.status === 'pending' || x.status === 'in_progress').map((x) => x.content).slice(0, 4).join('; ');
     findings.push(`[DROPs verification guard] Your task plan still has unfinished items (${pending}). Complete the remaining work or update the plan with todo_write before finishing.`);
@@ -476,7 +477,7 @@ async function mcpLookFindings(session, t, findings, images) {
  */
 function planFollowUpFindings(session, t, findings) {
   const { run } = t;
-  const { unbacked, dropped } = discipline.planProblems(run);
+  const { unbacked, dropped } = discipline.planProblems(run, session.data.projectDir);
   const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
   if ((unbacked.length || dropped.length) && (run.planNudges || 0) < 2) {
     run.planNudges = (run.planNudges || 0) + 1;
@@ -513,7 +514,7 @@ function askedFindings(session, t, findings) {
 function planFollowUpLabel(session, t, message, atCap = false) {
   const { run } = t;
   if (run.planLabeled || !Array.isArray(message?.content)) return;
-  const { unbacked, dropped } = discipline.planProblems(run);
+  const { unbacked, dropped } = discipline.planProblems(run, session.data.projectDir);
   const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
   const open = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-') && (x.status === 'pending' || x.status === 'in_progress')).map((x) => x.content);
   const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 || atCap ? open : [])];

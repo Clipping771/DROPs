@@ -30,12 +30,14 @@ function needsPlan(text) {
   if (category === 'question') return false;
   const listed = (t.match(/^\s*(?:\d+[.)]|[-*•])\s+/gm) || []).length >= 2;
   if (listed || t.length > 280) return true;
+  // A plain "make the …" changes one thing.
+  const builds = category === 'feature' && !(/\bmake\b/i.test(t) && !/\b(?:add|implement|build|create|write|develop|design|generate|banao|bana|toiri)\b/i.test(t));
   const big = BIG.test(t) || BIG_BN.some((w) => t.includes(w));
   const improve = IMPROVE.test(t) || IMPROVE_BN.some((w) => t.includes(w));
-  if (big && (category === 'feature' || improve || MISSING.test(t))) return true;
+  if (big && (builds || improve || MISSING.test(t))) return true;
   if (MAKE.test(t) && (MANY_PARTS.test(t) || BIG_BN.some((w) => t.includes(w)))) return true;
   const parts = (t.match(/\b(and|also|then|plus|ar|abar|tarpor)\b|,/gi) || []).length;
-  return category === 'feature' && parts >= 3;
+  return builds && parts >= 3;
 }
 
 const PLAN_GATED = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'delete_file', 'move_file', 'rename_symbol', 'notebook_edit']);
@@ -68,6 +70,10 @@ function planLateNote(run, uses) {
 
 /** Refuses the first edit of a multi-part request until there is a plan. Returns the refusal text or null. */
 function planGate(session, run, toolName, input) {
+  // "Make a plan, do not write code yet". A plan written down as a document is what was asked for.
+  if (run?.planOnly && session.data.lastUserGoal?.planOnly && isEditCall(toolName, input) && !/\.(?:md|markdown|txt)$/i.test(String(input?.path || ''))) {
+    return '[DROPs plan only] The user asked for a plan and wants no code yet, so nothing is changed in this turn. Give the plan in your answer (or with `save_plan`) and ask whether to start.';
+  }
   if (!run?.planRequired || !isEditCall(toolName, input) || run.edited) return null;
   const steps = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-'));
   const plannedNow = (session.data.todosUpdatedAt || 0) >= (run.startedAt || 0) && steps.length >= 2;
@@ -153,11 +159,19 @@ function notePlan(run, before, after) {
   }
 }
 
+/** "add stores the expense in tally.json": a data file the changed code itself reads and writes, not one to edit. */
+function writtenByProgram(file, run, root) {
+  if (!root || !/\.(?:json|ya?ml|md|html?)$/.test(file) || /^(?:package|tsconfig|composer|index)\b/.test(file)) return false;
+  return [...(run.editedFiles || [])].filter((f) => /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|php|sh|ps1)$/i.test(f) && !TEST_FILE.test(f)).some((f) => {
+    try { return fs.readFileSync(path.resolve(root, f), 'utf8').toLowerCase().includes(file); } catch { return false; }
+  });
+}
+
 /**
  * What is wrong with the plan at the finish: steps ticked with no work done since the plan was written, steps
  * that name a file to change that was never changed, and steps removed without being done or marked blocked.
  */
-function planProblems(run) {
+function planProblems(run, root = '') {
   const out = { unbacked: [], dropped: [] };
   if (!run?.plan) return out;
   const noWork = !run.plan.log && (run.work || 0) === run.plan.startWork;
@@ -168,7 +182,7 @@ function planProblems(run) {
     if (noWork) { out.unbacked.push(step.content); continue; }
     if (!CHANGE_VERB.test(step.content)) continue;
     const named = [...String(step.content).matchAll(FILE_IN_STEP)].map((m) => path.basename(m[1]).toLowerCase());
-    const missing = named.filter((f) => !changed.has(f));
+    const missing = named.filter((f) => !changed.has(f) && !writtenByProgram(f, run, root));
     if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
   }
   return out;

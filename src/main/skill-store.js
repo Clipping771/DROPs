@@ -149,14 +149,15 @@ function installSkill(skill, userDir) {
   return dir;
 }
 
-/** Skills added from the web, for Settings. */
+/** Skills added from the web and those DROPs made itself, for the page Plugins. */
 function installedSkills(userDir) {
   return require('./commands').readSkillDir(userDir, 'user').flatMap((k) => {
     const from = k.dir === userDir ? null : recordOf(k.dir);
-    return from ? [{ name: k.name, description: k.description, source: from.source, installedAt: from.installedAt }] : [];
+    return from ? [{ name: k.name, description: k.description, source: from.source, installedAt: from.installedAt,
+      ...(from.own ? { own: true, off: !!from.off, uses: from.uses || 0, passed: from.passed || 0, text: k.body } : {}) }] : [];
   });
 }
-/** Removes a skill that came from the web; never one the user made. */
+/** Removes a skill that came from the web or from DROPs itself; never one the user made. */
 function removeSkill(name, userDir) {
   const hit = require('./commands').readSkillDir(userDir, 'user').find((k) => k.name === name && k.dir !== userDir && recordOf(k.dir));
   if (!hit) return false;

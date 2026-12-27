@@ -1,0 +1,134 @@
+'use strict';
+// Found with a small model on 27 December 2026: a small web app that did everything its spec asked got 0 of 7
+// requirements verified in 15 minutes. QA looked on the wrong port, guessed the field names, took the app's own data
+// file for a change of the code and its refusal of a wrong date for a fault.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http');
+const browser = require('../src/main/browser');
+const { writeQaChecks, runCheckRequirement, reverifyStale } = require('../src/main/agent-qa');
+const { specFacts, sourceState, sourceFingerprint, appDataWritten } = require('../src/main/agent-evidence');
+
+/** The app: lists bookings, keeps them in data.json of the project, refuses a past date with 400. */
+async function app(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-qa-app-')), db = path.join(dir, 'data.json');
+  fs.writeFileSync(path.join(dir, 'server.js'), '// v1\n'); fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+  const list = () => { try { return JSON.parse(fs.readFileSync(db, 'utf8')); } catch { return []; } };
+  const srv = http.createServer((q, r) => {
+    let body = ''; q.on('data', (c) => { body += c; }).on('end', () => {
+      const f = new URLSearchParams(body), past = q.method === 'POST' && f.get('date') < '2030';
+      if (q.method === 'POST' && !past) fs.writeFileSync(db, JSON.stringify([...list(), f.get('who')]));
+      r.writeHead(past ? 400 : 200, { 'content-type': 'text/html' });
+      r.end(`<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>B</title>${past ? '<p>Date is in the past</p>' : ''}<ul>${list().map((n) => `<li>${n}</li>`).join('')}</ul><form method="post"><label>People <input name="who"></label><label>Day <input name="date" value="2031-01-01"></label><button>Enter booking</button></form>`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, () => r()));
+  t.after(() => { srv.close(); srv.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  return { dir, url: `http://localhost:${/** @type {any} */ (srv.address()).port}` };
+}
+function qa(dir, replies, url) {
+  const asked = [];
+  const session = {
+    _devServerUrl: url, alwaysAllow: new Set(), data: { projectDir: dir, mode: 'yolo', requirements: ['FR-1', 'FR-2', 'FR-3'].map((id) => ({ id, text: id, status: 'unverified' })) },
+    procs: {}, deps: {}, save() {}, emit() {}, async emitFrame() {},
+    requestModel: async (_r, o) => { asked.push(o.messages[0].content[0].text); return { content: [{ type: 'text', text: JSON.stringify(replies.shift() || []) }] }; },
+  };
+  const run = { model: 'x', editedFiles: new Set(['server.js']), verify: null }, ctx = { signal: new AbortController().signal };
+  return { session, asked, run, ctx, check: async (id) => (await runCheckRequirement(session, { id: 'u', input: { id, use_qa: true } }, {}, ctx, run)).content, req: (id) => session.data.requirements.find((r) => r.id === id) };
+}
+const booking = (base, day) => [{ action: 'open', url: `${base}/` }, { action: 'fill', target: 'People', value: 'Rahim' }, ...(day ? [{ action: 'fill', target: 'Day', value: day }] : []), { action: 'click', target: 'Enter booking' }];
+
+test('an app that keeps its data in the project can be verified, and its refusal is no fault', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { dir, url } = await app(t);
+  const q = qa(dir, [[
+    { id: 'FR-1', kind: 'http', url: `${url}/`, expect: 'Enter booking' },
+    { id: 'FR-2', kind: 'browser', steps: booking(url), expect: 'Rahim' },
+    { id: 'FR-3', kind: 'browser', steps: booking(url, '2020-01-01'), expect: 'Date is in the past' },
+  ]], url);
+  await writeQaChecks(q.session, '# Bookings\n- FR-1: the page lists bookings\n- FR-2: a form adds one\n- FR-3: a past date is refused\n', 'x');
+  assert.match(q.asked[0], new RegExp(`Base URL: ${url}\\n`), 'the port on which the app really runs');
+  assert.match(q.asked[0], /input\[text\] label="People"[\s\S]*button "Enter booking"/, 'the names the page uses');
+  assert.doesNotMatch(q.asked[0], /2031-01-01/, 'names, not contents');
+  for (const id of ['FR-1', 'FR-2', 'FR-3']) assert.match(await q.check(id), new RegExp(`${id} VERIFIED`));
+  assert.deepEqual(q.session.data.appData, ['data.json']);
+  assert.equal(await reverifyStale(q.session, q.ctx, q.run), 0, 'the proof of FR-1 still stands after FR-2 wrote data');
+  assert.equal(q.req('FR-1').status, 'verified');
+  fs.writeFileSync(path.join(dir, 'server.js'), '// v2\n');
+  assert.ok(await reverifyStale(q.session, q.ctx, q.run) > 0, 'a change of the code still asks for a new proof');
+});
+
+test('a refusal that does not show what the spec asks for is still a problem', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { dir, url } = await app(t);
+  const q = qa(dir, [[{ id: 'FR-3', kind: 'browser', steps: booking(url, '2020-01-01'), expect: 'Booked, thank you' }]], url);
+  await writeQaChecks(q.session, 'The page: a form', 'x');
+  assert.match(await q.check('FR-3'), /NOT verified[\s\S]*HTTP 400/);
+});
+
+test('checks written for a port nobody named go to where the app runs', { timeout: 60_000 }, async (t) => {
+  const { dir, url } = await app(t);
+  const q = qa(dir, [[{ id: 'FR-1', kind: 'http', url: 'http://localhost:3000/', expect: 'Enter booking' }]], '');
+  await writeQaChecks(q.session, 'The page lists bookings', 'x');
+  q.session._devServerUrl = url; q.session.data.qaBase = 'http://localhost:1'; q.req('FR-1').qa.url = 'http://localhost:1/';
+  assert.match(await q.check('FR-1'), /FR-1 VERIFIED/);
+  q.session.data.qaPortNamed = true; q.session.data.qaBase = 'http://localhost:1'; q.req('FR-1').qa.url = 'http://localhost:1/';
+  assert.match(await q.check('FR-1'), /app is not running at http:\/\/localhost:1/, 'a port the spec names is kept');
+});
+
+test('the port of a spec, and what counts as data of the app', () => {
+  assert.equal(specFacts('server.js, port 4601.').base, 'http://localhost:4601');
+  assert.equal(specFacts('It listens on port: 8080').base, 'http://localhost:8080');
+  assert.equal(specFacts('Export a report of 2024').portNamed, false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-state-'));
+  try {
+    const put = (f, x) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), x); };
+    put('a.js', '1'); put('data.json', '[]');
+    let at = sourceState(dir);
+    const step = (f, x) => { const old = at; put(f, x); at = sourceState(dir); return appDataWritten(old, at); };
+    assert.deepEqual(step('data.json', '[1]'), ['data.json']);
+    assert.deepEqual(step('uploads/x.png', 'p'), ['uploads/x.png']);
+    for (const f of ['a.js', 'package.json', 'tsconfig.build.json', 'style.css', '.env', 'src/new.py']) assert.equal(step(f, `x${f}`), null, f);
+    assert.equal(sourceFingerprint(dir, null, ['data.json']), (put('data.json', '[2]'), sourceFingerprint(dir, null, ['data.json'])));
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
+// A second run on the same day: 106 requests, 0 of 7, and every "failure" was a fault of the checker.
+test('QA says what a failed check wanted, and reads a page the way a user does', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-qa-read-'));
+  fs.writeFileSync(path.join(dir, 'server.js'), '// v1\n');
+  const types = [];
+  const srv = http.createServer((q, r) => {
+    let body = ''; q.on('data', (c) => { body += c; }).on('end', () => {
+      if (q.method === 'POST') types.push(q.headers['content-type']);
+      const full = q.method === 'POST' && new URLSearchParams(body).get('n') === '1';
+      r.writeHead(full ? 400 : 200, { 'content-type': 'text/html' });
+      r.end(`<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><style>button{text-transform:uppercase}</style><title>B</title>${full ? '<p>Fully booked</p>' : ''}<form method="post"><label>N <input name="n"></label><button>Cancel it</button></form>${'<p>A line of the list</p>'.repeat(300)}<table><tr><td>Bob</td><td>2 people</td></tr></table>`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, () => r()));
+  t.after(() => { srv.close(); srv.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const url = `http://localhost:${/** @type {any} */ (srv.address()).port}`, open = { action: 'open', url: `${url}/` };
+  const send = [{ action: 'fill', target: 'N', value: '1' }, { action: 'click', target: 'Cancel it' }];
+  const q = qa(dir, [], url), judge = (check) => { q.req('FR-1').qa = check; return q.check('FR-1'); };
+  assert.match(await judge({ kind: 'browser', steps: [open], expect: 'Cancel it' }), /FR-1 VERIFIED/, 'capitals made by CSS');
+  assert.match(await judge({ kind: 'browser', steps: [open], expect: 'Bob 2 people' }), /FR-1 VERIFIED/, 'the end of a long page, two cells of a table');
+  assert.match(await judge({ kind: 'browser', steps: [open, ...send, ...send], expect: 'Fully booked' }), /FR-1 VERIFIED/, 'the same answer twice is an answer');
+  assert.match(await judge({ kind: 'http', method: 'POST', url: `${url}/`, body: 'n=1', expect: 'Fully booked' }), /FR-1 VERIFIED/, 'a form, sent as a form');
+  assert.equal(types.at(-1), 'application/x-www-form-urlencoded');
+  const said = await judge({ kind: 'browser', steps: [open, ...send], expect: 'Sold out' });
+  assert.match(said, /NOT verified[\s\S]*fill N = 1; click Cancel it\. Then it must show "Sold out"/);
+  assert.match(await judge({ kind: 'http', url: `${url}/nothing`, expect: 'Sold out' }), /NOT verified \(QA http\): HTTP 200, expected text NOT found\n(?!.*<)/, 'words, not the style sheet');
+  assert.match(await judge({ kind: 'http', method: 'POST', url: `${url}/`, body: 'n=1', expect: 'Welcome' }), /NOT verified/, 'a refusal without the words of the spec stays a failure');
+});
+
+test('a button that does nothing is still a fault', { timeout: 60_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { dir, url } = await app(t), q = qa(dir, [], url);
+  const dead = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>D</title><p>Saved</p><button type="button">Save</button>'); });
+  await new Promise((r) => dead.listen(0, () => r()));
+  t.after(() => { dead.close(); dead.closeAllConnections(); });
+  q.req('FR-1').qa = { kind: 'browser', steps: [{ action: 'open', url: `http://localhost:${/** @type {any} */ (dead.address()).port}/` }, { action: 'click', target: 'Save' }], expect: 'Saved' };
+  assert.match(await q.check('FR-1'), /NOT verified[\s\S]*changed nothing/);
+});

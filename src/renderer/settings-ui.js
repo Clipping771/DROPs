@@ -20,7 +20,7 @@ window.SettingsUI = (() => {
   function pages() {
     const { pick, flip, field, say } = window.SettingsView;
     const langs = LANGS.filter(([code]) => code !== 'auto');
-    const act = (id, text, cls = '') => `<button type="button" id="${esc(id)}" class="${cls}">${text}</button>`;
+    const act = (id, text, cls = '') => `<button type="button" id="${esc(id)}" class="${cls}">${window.uiText(text)}</button>`;
     const area = (id, name, rows, placeholder) => `<textarea id="${esc(id)}" rows="${rows}" spellcheck="false" aria-label="${esc(name)}" placeholder="${esc(placeholder)}"></textarea>`;
     const status = (id) => `<span class="set-say" id="${id}" role="status"></span>`;
     return {
@@ -51,7 +51,7 @@ window.SettingsUI = (() => {
       providers: ['Where the models come from. Keys are encrypted with this computer’s own key store.', `
         <div id="provActiveList"></div>
         <h3>Add a provider</h3>
-        <div id="addBuiltIn">${say(`Connect ${pick('addProvPreset', 'Provider')} with the key ${field('addBuiltInKey', 'API key', 'type="password" placeholder="paste it here"')}.`, 'The key is tested, then saved encrypted.', { acts: `${act('confirmAddBuiltIn', 'Add and test')}<a id="addBuiltInLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Get a key</a>`, below: status('addBuiltInStatus') })}</div>
+        <div id="addBuiltIn">${say(`Connect ${pick('addProvPreset', 'Provider')} with the key ${field('addBuiltInKey', 'API key', 'type="password" placeholder="paste it here"')}.`, 'The key is tested, then saved encrypted.', { acts: `${act('confirmAddBuiltIn', 'Add and test')}<a id="addBuiltInLink" href="#" target="_blank" rel="noopener noreferrer" hidden>${window.uiText('Get a key')}</a>`, below: status('addBuiltInStatus') })}</div>
         <div id="addCustomFields">${say(`<span id="addCustomLead">Or connect</span> ${field('addCustomName', 'Name', 'placeholder="a name"')} at ${field('addCustomUrl', 'Base URL', 'placeholder="https://api.example.com/v1"')}, with the key ${field('addCustomKey', 'API key of this server', 'type="password" placeholder="optional"')}, the models ${field('addCustomModels', 'Models', 'placeholder="found automatically"')}<span id="addCustomSize"> and a context of ${field('addCustomContext', 'Context size', 'inputmode="numeric" placeholder="automatic"')} tokens</span>.`, 'Any OpenAI-compatible service. Separate models with a comma, or leave them empty to find them by themselves.', { acts: `${act('confirmAddCustom', 'Add and test')}${act('cancelAddCustom', 'Cancel')}`, below: status('addProvStatus'), find: 'custom provider openai compatible gateway' })}</div>
         <h3>On this computer</h3>
         ${say(`Models from LM Studio are ${flip('setLmStudio', 'Use LM Studio', 'used', 'not used')}, found at ${field('setLmUrl', 'LM Studio server URL')}.`, 'In LM Studio: Developer tab, then Start server.', { acts: act('testLm', 'Test'), below: status('lmStatus') })}`],
@@ -60,7 +60,7 @@ window.SettingsUI = (() => {
         ${say(`Planning, editing and checking use ${flip('setFusionRouting', 'Fusion routing', 'the best provider for each', 'one provider')}.`, 'Fusion blends several providers.')}
         ${say(`Research helpers run on ${flip('setCheapSub', 'Cheap sub-agents', 'the cheapest model', 'the same model as the chat')}.`, 'From the same provider.')}
         <h3>Limits for one task</h3>
-        ${say(`A task may cost ${field('setMaxCost', 'Maximum cost (USD)', 'type="number" min="0" step="0.5"')} dollars and use ${field('setMaxTok', 'Maximum tokens', 'type="number" min="0" step="50000"')} tokens.`, '0 means no limit. DROPs stops cleanly, and you can type “continue”.', { find: 'budget limit' })}
+        ${say(`A task may cost ${field('setMaxCost', 'Maximum cost (USD)', 'type="number" min="0" step="0.5" placeholder="any amount of"')} dollars and use ${field('setMaxTok', 'Maximum tokens', 'type="number" min="0" step="50000" placeholder="any number of"')} tokens.`, 'Empty means no limit. At a limit DROPs stops cleanly, and you can type “continue”.', { find: 'budget limit' })}
         <h3>Models on this computer</h3>
         ${say(`Ollama is ${flip('setOllama', 'Use Ollama', 'used', 'not used')}, found at ${field('setOllamaUrl', 'Ollama URL')}.`, 'Private and free. Needs a model with tool support, such as qwen3 or llama3.1.', { acts: act('testOllama', 'Test'), below: status('ollamaStatus'), find: 'local offline' })}
         ${say(`It reads ${field('setOllamaCtx', 'Ollama context window (tokens)', 'type="number" min="4096" step="4096" placeholder="automatic"')} tokens at once.`, 'Automatic fits this computer’s memory. Bigger needs more memory.', { find: 'ollama context window' })}
@@ -84,7 +84,8 @@ window.SettingsUI = (() => {
       tools: ['What DROPs may use besides your files.', `
         ${say('Notion, Linear and others come from Plugins.', 'Connect services, install plugins and see your skills. Also in the menu.', { acts: act('openPluginsBtn', 'Open Plugins') })}
         ${say(`DROPs ${flip('setComputer', 'Computer use', 'may use apps', 'may not use apps')} on this computer.`, 'Mouse and keyboard, when you ask. It asks before each app, never touches system programs or password fields, asks before delete, send or pay, and stops when you move the mouse. In Full auto it does not ask.')}
-        ${say(`When it lacks know-how, DROPs ${flip('setSkillSearch', 'Find skills online', 'looks for a skill on skills.sh', 'does not look online')}.`, 'It asks before adding one. In Full auto it adds them by itself only from a few known publishers.')}`],
+        ${say(`When it lacks know-how, DROPs ${flip('setSkillSearch', 'Find skills online', 'looks for a skill on skills.sh', 'does not look online')}.`, 'It asks before adding one. In Full auto it adds them by itself only from a few known publishers.')}
+        ${say(`After a job with something new, DROPs ${flip('setOwnSkills', 'Learn skills from finished work', 'keeps what worked as a skill', 'keeps no skill')}.`, 'Only commands that really ran, and only when the check passes twice. See and remove them in Plugins, Skills.', { find: 'learn own skills' })}`],
       safety: ['Destructive commands, writing outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets are masked before a model sees them.', `<h3>Commands</h3>
         ${say('These run without asking:', 'One per line, <code>*</code> matches anything. Dangerous commands still ask, and a chained command is never approved by a rule.', { below: area('setAllowCmds', 'Always allow these commands', 4, 'npm test*\nnpm run lint*\ngit diff*'), find: 'allow' })}
         ${say('These never run:', 'One per line. Blocked in every mode, also inside a chained command.', { below: area('setDenyCmds', 'Never run these commands', 4, 'git push*\nnpm publish*'), find: 'deny block' })}
@@ -95,7 +96,7 @@ window.SettingsUI = (() => {
         ${say(`In Docker, commands ${flip('setSandboxNet', 'Allow network in the sandbox', 'reach the internet', 'have no internet')}.`, 'Without the internet, installing packages fails.', { find: 'network sandbox' })}`],
       privacy: ['What leaves this computer, and what is kept on it.', `
         ${say(`The model ${flip('setShareOtherProjects', 'Share other project names with the model', 'sees the names', 'does not see the names')} of your other projects.`, 'Names and paths, from recent projects and folders nearby.')}
-        ${say('Your chats are kept on this computer only.', 'Clearing removes saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.', { acts: '<button type="button" class="bad" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>', below: '<span class="set-say" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', find: 'delete' })}`],
+        ${say('Your chats are kept on this computer only.', 'Clearing removes saved chats, checkpoints, task history, recent projects, unfinished work and learned lessons.', { acts: '<button type="button" class="bad" id="clearLocalHistory" aria-label="Clear history…" aria-describedby="clearHistoryStatus">Clear history…</button>'.replace('>Clear history…', `>${window.uiText('Clear history…')}`), below: '<span class="set-say" id="clearHistoryStatus" role="status" aria-atomic="true"></span>', find: 'delete' })}`],
       advanced: ['The deepest part. The defaults are right for most people.', `<h3>Your own commands</h3>
         ${say(`After every changed file, run ${field('setAfterEdit', 'After-edit command', 'placeholder="nothing"')}.`, 'A formatter, for example: <code>npx prettier --write {file}</code>. The output goes back to DROPs.')}
         ${say('At fixed points of the work, run these hooks:', 'SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop. Each gets the event as JSON on stdin. Exit code 2 blocks, and what it prints to stderr is the reason; stdout is added as context.', { below: `${area('setHooks', 'Hooks (JSON)', 5, '{"hooks": {"PostToolUse": [{"matcher": "write_file|edit_file", "command": "npm run lint --silent"}]}}')}${status('hooksErr')}` })}
@@ -124,11 +125,13 @@ window.SettingsUI = (() => {
     status.textContent = feedback.message;
     const clearing = feedback.phase === 'clearing';
     button.disabled = clearing;
-    button.textContent = clearing ? 'Clearing…' : 'Clear history…';
+    button.textContent = clearing ? 'Clearing…' : window.uiText('Clear history…');
     button.setAttribute('aria-label', button.textContent);
   }
 
   function openSettings(tab = 'general') {
+    // The sentences are written in the saved language of the window.
+    window.applyI18n?.(S.settings.uiLanguage || 'en');
     if ($('.settings-page')) { $(`[data-nav="${tab}"]`)?.click(); return; }
     const s = S.settings;
     let initialThemeAttr = S.theme || 'dark';
@@ -149,7 +152,7 @@ window.SettingsUI = (() => {
       <div class="set-top"><b>DROPs</b><i>/</i><span class="set-title">Settings</span><div class="set-end"><div class="set-changes"><span id="setDirty" role="status"></span><button type="button" id="undoSettings">Undo</button><button type="button" id="saveSettings">Save</button></div><button type="button" class="set-ic" id="setSun" aria-label="Light or dark" title="Light or dark">${icon('sun')}</button><button type="button" class="set-ic" id="closeSettingsTop" data-close aria-label="Close settings" title="Close settings (Esc)">${icon('x')}</button></div></div>
       <div class="set-scroll"><div class="set-in">
         <div class="set-surface"><div class="set-orb"></div><input id="setSearch" type="text" placeholder="What do you want to change?" aria-label="Search settings" autocomplete="off" spellcheck="false"></div>
-        <div class="set-body">${sections.map(([k, name]) => `<section class="set-sec" data-sp="${k}"><h2>${name}</h2><p class="set-desc">${words[k][0]}</p>${k === 'providers' ? keyWarning + keyFile : ''}${words[k][1]}</section>`).join('')}<div class="set-empty" id="setEmpty" role="status" hidden></div></div>
+        <div class="set-body">${sections.map(([k, name]) => `<section class="set-sec" data-sp="${k}"><h2>${name}</h2><p class="set-desc">${window.uiText(words[k][0])}</p>${k === 'providers' ? keyWarning + keyFile : ''}${words[k][1].replace(/<h3>([^<]*)<\/h3>/g, (_, name) => `<h3>${window.uiText(name)}</h3>`)}</section>`).join('')}<div class="set-empty" id="setEmpty" role="status" hidden></div></div>
       </div></div>
       <nav class="set-nav" aria-label="Settings"><div><span class="set-rope"><i></i></span><span class="set-dive"><svg viewBox="0 0 24 30" aria-hidden="true"><path d="M12 2C9 6.6 3 12.6 3 18.4a9 9 0 0 0 18 0C21 12.6 15 6.6 12 2Z"/></svg></span>${groups.map(([id, name, list]) => `<small data-grp="${id}">${name}</small>${list.map(([k, l]) => `<button type="button" class="nav" data-nav="${k}">${l}</button>`).join('')}`).join('')}</div></nav>`;
     $('.set-orb', o).append(window.DROPsUI.DropletOrb({ size: 'mini' }));
@@ -284,7 +287,7 @@ window.SettingsUI = (() => {
     }
     val('#setMode', ['plan', 'sandbox', 'auto-review', 'yolo'].includes(s.mode) ? s.mode : ''); val('#setCompact', s.compactAt); val('#setSteps', s.maxSteps); val('#setInstr', s.customInstructions);
     val('#setUiLang', s.uiLanguage || 'en');
-    $('#setUiLang', m).onchange = () => { window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || 0); val('#setMaxTok', s.maxTokensPerTask || 0);
+    $('#setUiLang', m).onchange = () => { window.applyI18n?.($('#setUiLang', m).value); }; val('#setLang', s.responseLanguage || 'auto'); val('#setAutoProv', s.autoProvider || 'auto'); val('#setMaxCost', s.maxCostPerTask || ''); val('#setMaxTok', s.maxTokensPerTask || '');
     const timeoutField = $('#setProviderTimeouts', m);
     timeoutField.placeholder = '{"models":{"custom:my-model":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
@@ -367,7 +370,7 @@ window.SettingsUI = (() => {
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
       verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), pagePictures: tog('#setPagePictures', s.pagePictures !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), awake: tog('#setKeepAwake', s.keepAwake !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
-      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false), osNet: tog('#setOsSandboxNet', s.osSandboxNetwork === true),
+      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), ownSkills: tog('#setOwnSkills', s.ownSkills !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false), osNet: tog('#setOsSandboxNet', s.osSandboxNetwork === true),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
     const toggleAutonomous = T.autonomous.onclick;
@@ -481,10 +484,10 @@ window.SettingsUI = (() => {
      */
     const providerRow = (p) => {
       const row = h('div'), { field, say } = window.SettingsView, id = `setProv_${p.id}`;
-      row.innerHTML = say(p.env ? '<b></b> is connected.' : `<b></b> is connected, with the key ${field(id, `Key of ${p.name}`, `type="password" placeholder="${p.hasKey ? KEY_SAVED : 'optional'}"`)}.`, '<span class="prov-more"></span>', { below: '<span class="set-say prov-status" role="status"></span>', acts: `<button type="button" class="prov-test">Test</button><a target="_blank" hidden>Get a key</a>${p.edit ? '<button type="button" class="prov-edit">Change</button>' : ''}<button type="button" class="bad prov-rm">Remove</button>` });
+      row.innerHTML = say(p.env ? '<b></b> is connected.' : `<b></b> is connected, with the key ${field(id, `Key of ${p.name}`, `type="password" placeholder="${p.hasKey ? window.uiText(KEY_SAVED) : 'optional'}"`)}.`, '<span class="prov-more"></span>', { below: '<span class="set-say prov-status" role="status"></span>', acts: `<button type="button" class="prov-test">${window.uiText('Test')}</button><a target="_blank" hidden>${window.uiText('Get a key')}</a>${p.edit ? `<button type="button" class="prov-edit">${window.uiText('Change')}</button>` : ''}<button type="button" class="bad prov-rm">${window.uiText('Remove')}</button>` });
       row.className = 'prov-row';
       $('b', row).textContent = p.name;
-      $('.prov-more', row).textContent = p.env ? `The key comes from ${p.env} on this computer.` : p.more || 'The key is saved encrypted.';
+      $('.prov-more', row).textContent = p.env ? `The key comes from ${p.env} on this computer.` : p.more || window.uiText('The key is saved encrypted.');
       const input = $('input', row), status = $('.prov-status', row), a = /** @type {HTMLAnchorElement} */ ($('a', row)), gone = $('.prov-rm', row);
       if (p.keyUrl && /^https?:\/\//i.test(p.keyUrl)) { a.href = p.keyUrl; a.rel = 'noopener noreferrer'; a.hidden = false; }
       $('.prov-test', row).onclick = () => p.test(input, status);
@@ -756,7 +759,7 @@ window.SettingsUI = (() => {
         healOtelUrl: $('#setHealOtel', m).value.trim(),
         milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
-        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'),
+        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'), ownSkills: T.ownSkills.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
@@ -783,7 +786,7 @@ window.SettingsUI = (() => {
       }
       // Settings stay open: from here on, this is what is saved.
       Object.assign(s, S.settings);
-      for (const [id, v] of Object.entries({ setCompact: patch.compactAt, setSteps: patch.maxSteps, setMaxCost: patch.maxCostPerTask, setMaxTok: patch.maxTokensPerTask, setOllamaUrl: patch.ollamaUrl, setOllamaCtx: patch.ollamaCtx || '', setLmUrl: patch.lmstudioUrl, setSandboxImg: patch.sandboxImage })) val(`#${id}`, v);
+      for (const [id, v] of Object.entries({ setCompact: patch.compactAt, setSteps: patch.maxSteps, setMaxCost: patch.maxCostPerTask || '', setMaxTok: patch.maxTokensPerTask || '', setOllamaUrl: patch.ollamaUrl, setOllamaCtx: patch.ollamaCtx || '', setLmUrl: patch.lmstudioUrl, setSandboxImg: patch.sandboxImage })) val(`#${id}`, v);
       for (const input of [...Object.values(provInputs), ...Object.values(sdkInputs)]) if (input) input.value = '';
       first = read(); modelChosen = false; markDirty();
       await setTheme(patch.theme);

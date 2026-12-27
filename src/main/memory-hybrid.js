@@ -16,7 +16,7 @@ function tokenize(text) {
   const expanded = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
   return expanded
     .toLowerCase()
-    .replace(/[^a-z0-9_.-]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}_.-]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 2);
 }
@@ -141,23 +141,23 @@ const workspaceIndexes = new Map();
  * @returns {BM25Index}
  */
 function getOrBuildIndex(rootDir, fileList) {
-  if (workspaceIndexes.has(rootDir)) {
-    return workspaceIndexes.get(rootDir);
-  }
-
-  const idx = new BM25Index();
-  const files = fileList || scanCandidateFiles(rootDir);
+  const kept = workspaceIndexes.get(rootDir) || { idx: new BM25Index(), seen: new Map() };
+  const { idx, seen } = kept;
+  const files = new Set(fileList || scanCandidateFiles(rootDir));
+  for (const rel of [...seen.keys()]) if (!files.has(rel)) { idx.removeDocument(rel); seen.delete(rel); }
   for (const rel of files) {
+    let state = '';
     try {
-      const full = path.join(rootDir, rel);
-      if (fs.existsSync(full) && fs.statSync(full).size < 500000) {
-        const content = fs.readFileSync(full, 'utf8');
-        idx.addDocument(rel, content);
-      }
-    } catch { /* skip unreadable */ }
+      const full = path.join(rootDir, rel), stat = fs.statSync(full);
+      state = `${stat.mtimeMs}:${stat.size}`;
+      if (seen.get(rel) === state) continue;
+      idx.removeDocument(rel);
+      if (stat.size < 500000) idx.addDocument(rel, fs.readFileSync(full, 'utf8'));
+    } catch { idx.removeDocument(rel); }
+    seen.set(rel, state);
   }
 
-  workspaceIndexes.set(rootDir, idx);
+  workspaceIndexes.set(rootDir, kept);
   return idx;
 }
 

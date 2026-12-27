@@ -51,6 +51,8 @@ test('names and words of other programs are understood where the meaning is cert
   assert.equal(fixed('write_file', { path: 'a.json', content: { a: 1 } }).content, '{\n  "a": 1\n}\n');
   // Two candidates, or a word nobody knows: the model is told, nothing is guessed.
   assert.match(tools.validate('read_file', { file_path: 'a.js', filename: 'b.js' }), /missing required field "path"/);
+  assert.deepEqual(fixed('todo_write', { todos: [{ content: 'a' }, { content: 'b' }] }).todos.map((t) => t.status), ['pending', 'pending'], 'a new plan without any status');
+  assert.match(tools.validate('todo_write', { todos: [{ content: 'a', status: 'completed' }, { content: 'b' }] }), /missing required field "status"/, 'what the second one is, nobody knows');
   assert.match(tools.validate('todo_write', { todos: [{ content: 'a', status: 'maybe' }] }), /todos\[0\]: field "status" must be one of/);
   assert.match(tools.validate('write_file', { path: 'a.js', content: { a: 1 } }), /wrong type/);
 });

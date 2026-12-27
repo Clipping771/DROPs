@@ -3,16 +3,17 @@
 // only the first message sends finished work back to undo the user's own correction.
 
 const MAX_MESSAGES = 20;
-const MAX_CHARS = 1000;
+const MAX_CHARS = 4000;
 const REPLACES = 'A later message replaces whatever it contradicts in the task or in an earlier message; everything else still stands. '
   + 'What the user changed or withdrew is not missing.';
 
 /** Remembers a message typed during the run, once the model has received it. Cleared by the next request. */
 function noteLater(data, text) {
   const said = require('./shell').redact(String(text || '').trim()).text;
+  if (data.lastUserGoal?.planOnly && require('./turn-guards').continuationKind(said)) planAgreed(data.lastUserGoal);
   if (said.length <= 4) return; // "ok", "yes": an answer, not a change to the task
   const goal = data.lastUserGoal ||= { text: '', at: Date.now() };
-  goal.later = [...(goal.later || []), said.slice(0, MAX_CHARS)].slice(-MAX_MESSAGES);
+  goal.later = [...(goal.later || []), pinRequest(said, MAX_CHARS)].slice(-MAX_MESSAGES);
 }
 
 const laterMessages = (data) => data?.lastUserGoal?.later || [];
@@ -39,10 +40,10 @@ function goalText(data, max = 1500) {
   return `${first.slice(0, Math.max(0, max - added.length - joiner.length - 1))}${joiner}${added})`;
 }
 
-/** The request as it is kept for helpers: the whole of it, or both ends of a very long one. */
+/** The request as it is kept for helpers: the whole of it, or both ends of a very long one with the points and limits between them. */
 function fullRequest(text) {
   const said = require('./shell').redact(String(text || '').trim()).text;
-  return said.length > 6000 ? `${said.slice(0, 4500)}\n[…]\n${said.slice(-1500)}` : said;
+  return pinRequest(said, 6000);
 }
 
 /**
@@ -70,4 +71,31 @@ function requestForHelper(data) {
   return `# The user's request, word for word\nYour task is one part of it. Every name, format, message and limit written here is exact.\n${[request, later].filter(Boolean).join('\n\n')}`;
 }
 
-module.exports = { noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };
+// "Make a plan. Do not write code yet.", "plan banao, ekhono code likho na", "শুধু প্ল্যান দাও": the plan is the work of this turn.
+const PLAN = /\b(?:plan|planning|proposal|design|porikolpona)\b|প্ল্যান|প্লান|পরিকল্পনা/iu;
+const NOT_YET = [
+  /\b(?:do not|don['’]t|without|no need to)\s+(?:\w+\s+){0,2}?(?:writ(?:e|ing)|start(?:ing)?|cod(?:e|ing)|implement(?:ing)?|build(?:ing)?|creat(?:e|ing)|chang(?:e|ing)|edit(?:ing)?|mak(?:e|ing))\b[^.!?\n]{0,40}\b(?:yet|for now|right now|until i|till i|before i|now)\b/i,
+  /\b(?:do not|don['’]t|without)\s+(?:write|writing|start|starting)\s+(?:any\s+|the\s+)?(?:code|coding|implementation)\b/i,
+  /\bno code(?: yet| for now)?\s*(?:[.!,;]|$)/i,
+  /\b(?:ekhon|ekhono|ekhoni|ekhuni|akhon|akhono|akhoni)\b[^.!?\n]{0,30}\b(?:code|kaj|file|likh\w*|bana\w*|shuru|suru|start|implement)\b[^.!?\n]{0,20}\b(?:na|nah)\b/i,
+  /\bcode\s+(?:likh\w*|kor\w*|start\s+kor\w*|shuru\s+kor\w*)\s+(?:na|nah)\b/i,
+  /(?:এখন|এখনই|এখনো|এখনও)\s[^।.!?\n]{0,30}(?:কোড|কাজ|লিখ|লেখ|বানা|শুরু)[^।.!?\n]{0,20}\s(?:না|নয়)(?![\p{L}\p{M}])/iu,
+  /কোড\s+(?:লিখ|লেখ|কর)[\p{L}\p{M}]*\s+না(?![\p{L}\p{M}])/iu,
+];
+const JUST_A_PLAN = /\bplan only\b|\b(?:only|just)\s+(?:(?:make|write|give|show|create|want|need)\s+(?:me\s+)?)?(?:a\s+|the\s+)?plan\b(?!\w)|\b(?:shudhu|sudhu|shudu|sudu|kebol|khali)\s+(?:ekta\s+)?plan\b|(?:শুধু|কেবল)\s+(?:একটা\s+|একটি\s+)?(?:প্ল্যান|প্লান|পরিকল্পনা)/iu;
+
+/** Whether the user wants a plan now and the work only after their word. */
+function wantsPlanOnly(text) {
+  const said = String(text || '');
+  return said.length < 6000 && (JUST_A_PLAN.test(said) || (PLAN.test(said) && NOT_YET.some((r) => r.test(said))));
+}
+
+/** The user has agreed to the plan: "do not write code yet" is over, and no helper may still read it. */
+function planAgreed(goal) {
+  if (!goal?.planOnly) return;
+  for (const key of ['text', 'full']) if (goal[key]) goal[key] += '\n(The user has agreed to the plan since then: carry it out now. That no code was wanted yet is over.)';
+  if (goal.limits) goal.limits = goal.limits.filter((limit) => !NOT_YET.some((r) => r.test(limit)) && !JUST_A_PLAN.test(limit));
+  goal.planOnly = false;
+}
+
+module.exports = { wantsPlanOnly, planAgreed, noteLater, laterMessages, laterSection, goalText, fullRequest, pinRequest, requestForHelper };

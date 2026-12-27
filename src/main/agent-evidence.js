@@ -21,47 +21,70 @@ const CLAIMS_ALL = [
   /(?:সব|সবকিছু|পুরো)[^।.!?\n]{0,40}(?:শেষ|হয়েছে|সম্পন্ন|ঠিক|চলছে|প্রস্তুত)/,
 ];
 
+/** Says that every requirement was proved. That is wrong as soon as one was not. */
+const CLAIMS_EACH = [
+  /\b(?:all|every|each)\b[^.!?\n]{0,30}\b(?:requirements?|features?|points?|criteria)\b[^.!?\n]{0,40}\b(?:verified|tested|proven|proved|pass(?:es|ed|ing)?)\b/i,
+  /\b(?:everything|fully|100 ?%)\b[^.!?\n]{0,25}\b(?:verified|tested|proven)\b/i,
+  /\b(?:sob|shob|shobgulo|sobgulo)\b[^.!?\n]{0,40}\b(?:verified|tested|pass)\b/i,
+  /(?:সব|প্রতিটি)[^।.!?\n]{0,40}(?:যাচাই|পরীক্ষিত|পাস)/,
+];
+
 /**
- * When the last answer claims the work is done or verified but DROPs proved less than half of the
- * requirements, the note to append to it (or null).
+ * When the last answer claims the work is done or verified but DROPs proved less than 80% of the requirements, or
+ * claims that each one is proved while any is not, the note to append to it (or null).
  */
 function unprovenClaimNote(messages, ok, total, open = []) {
-  if (!total || ok >= total * 0.8) return null;
+  if (!total || ok >= total) return null;
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return null;
   const text = (Array.isArray(last.content) ? last.content : [{ text: String(last.content || '') }]).map((b) => b.text || '').join(' ');
-  if (!CLAIMS_ALL.some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
+  if (!(ok >= total * 0.8 ? CLAIMS_EACH : CLAIMS_ALL).some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
   if (/\b(not verified|could not verify|unverified|0 of \d+|not (?:yet )?(?:tested|checked|finished|complete|done))\b|শেষ হয়নি|(?:shesh|sesh) hoy ?(?:ni|nai)/i.test(text)) return null;
   return `[DROPs] Not proven: only ${ok} of ${total} requirements passed a check that DROPs ran itself${open.length ? ` (not verified: ${open.slice(0, 12).join(', ')}${open.length > 12 ? ', …' : ''})` : ''}. Treat the claims above as unverified until those checks pass.`;
 }
 
 /** Content fingerprint for the monitored source files. Return null if the scan cannot finish within its bounds. */
-function sourceFingerprint(root, ignoredFile = null) {
+/** Every source file of the project with what is in it, or null when that cannot be read in full. */
+function sourceState(root) {
   try {
     const entries = fg.sync('**/*', {
       cwd: root, onlyFiles: true, stats: true, dot: true, suppressErrors: false, followSymbolicLinks: false,
       ignore: ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.bit/**', '**/.h2o/**', '**/*.log', '**/.turbo/**'],
     });
     if (entries.length > 20_000) return null;
-    const h = crypto.createHash('sha256');
+    const files = new Map();
     let bytes = 0;
     for (const entry of entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       const file = path.join(root, entry.path);
-      if (ignoredFile && path.relative(ignoredFile, file) === '') continue;
       const stat = fs.lstatSync(file);
-      if (stat.isSymbolicLink()) {
-        h.update(JSON.stringify([entry.path, 'link', fs.readlinkSync(file)]));
-        continue;
-      }
+      if (stat.isSymbolicLink()) { files.set(entry.path, `link ${fs.readlinkSync(file)}`); continue; }
       if (!stat.isFile()) continue;
       bytes += stat.size;
       if (bytes > 128 * 1024 * 1024) return null;
       const content = fs.readFileSync(file);
       if (content.length !== stat.size) return null;
-      h.update(JSON.stringify([entry.path, content.length])).update(content);
+      files.set(entry.path, `${content.length} ${crypto.createHash('sha256').update(content).digest('hex')}`);
     }
-    return h.digest('hex');
+    return files;
   } catch { return null; }
+}
+
+/** One hash for the state of the project; without the files the app itself writes, when they are known. */
+function sourceFingerprint(root, ignoredFile = null, appData = [], files = sourceState(root)) {
+  if (!files) return null;
+  const own = new Set(appData), h = crypto.createHash('sha256');
+  for (const [name, state] of files) {
+    if (own.has(name) || (ignoredFile && path.relative(ignoredFile, path.join(root, name)) === '')) continue;
+    h.update(JSON.stringify([name, state]));
+  }
+  return h.digest('hex');
+}
+
+const NOT_APP_DATA = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rb|go|rs|java|kt|cs|php|swift|c|cc|cpp|h|hpp|sh|ps1|bat|html?|css|scss|less|md|ya?ml|toml|ini|lock|sql|prisma)$|(?:^|\/)(?:package(?:-lock)?|[jt]sconfig[\w.-]*|composer|deno|manifest|vercel|\w+\.config|\.[\w.-]+)(?:\.jsonc?)?$/i;
+/** What changed between two states when it is only files an app keeps its data in (data.json, app.db, an upload); null: code changed. */
+function appDataWritten(before, after) {
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name));
+  return changed.every((name) => !NOT_APP_DATA.test(name)) ? changed : null;
 }
 
 const hasPassingEvidence = (req) => req.status === 'verified'
@@ -92,8 +115,8 @@ function specFacts(doc) {
   }).filter((a) => a.password);
   const routes = [...new Set((text.match(/(?<![\w:/.])\/[a-z0-9][\w\-/[\]:]*/gi) || []).filter((r) => !/\.(md|ts|tsx|js|json|css)$/i.test(r)))].slice(0, 40);
   const testIds = [...new Set([...text.matchAll(/data-testid=["'`]?([\w-]+)|testid=([\w-]+)|`([a-z]+(?:-[a-z0-9]+)+)`/g)].map((m) => m[1] || m[2] || m[3]).filter(Boolean))].slice(0, 80);
-  const port = /localhost:(\d{2,5})/.exec(text)?.[1] || '3000';
-  return { accounts, routes, testIds, base: `http://localhost:${port}` };
+  const port = /localhost:(\d{2,5})/.exec(text)?.[1] || /\bport\b[^\d\n]{0,16}?(\d{4,5})\b/i.exec(text)?.[1];
+  return { accounts, routes, testIds, base: `http://localhost:${port || '3000'}`, portNamed: !!port };
 }
 
 const demoPasswordRef = (email) => `DROPS_DEMO_PASSWORD_${crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12)}`;
@@ -168,7 +191,7 @@ function specPlanNote(root, task) {
   if (!spec) return null;
   const n = spec.name, doc = redactSpecPasswords(spec.doc), short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
   const cut = (lines) => { const body = lines.join('\n'); return body.length > 4000 ? body.slice(0, 4000) + '\n- … (see the document for the rest)' : body; };
-  if (spec.points.length) {
+  if (spec.points.length && !spec.requirements.length) {
     return `[DROPs plan] ${n} lists ${spec.points.length} points. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every point, then work through it one item at a time and check each:\n${cut(spec.points.map((x) => `- ${short(redactSpecPasswords(x, specFacts(spec.doc)))}`))}`;
   }
   const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));
@@ -245,7 +268,7 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   const next = isShellSyntaxNoise
     ? checks
     : [...checks.filter((check) => check.key !== key && !settled.includes(check)), { key, scope, display, failure, recovered, toolId, recoveredToolId, checkedAt: Date.now(),
-      ...(tests ? { tests } : {}), ...(parts?.length ? { parts } : {}), ...(!passed && empty ? { empty: true } : {}) }];
+      ...(tests ? { tests } : {}), ...(parts?.length ? { parts } : {}), ...(!passed && empty ? { empty: true } : {}), ...(passed && !tests && require('./verify').reportsEmptyTestSuite(output) ? { noTests: true } : {}) }];
   // Keep outstanding failures even when a long run executes many successful checks.
   data.verificationChecks = next.filter((check) => check.failure).concat(next.filter((check) => !check.failure).slice(-20));
   // Only a failure seen in this task fails this task. An older one stays listed as an unresolved issue, but
@@ -261,6 +284,17 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
   run.verifiedAfterEdit = true;
   run.lastVerify = hasFailingCheck ? 'fail' : 'pass';
   return passed && previous?.failure ? `[DROPs] Recheck passed after failing with: ${previous.failure}` : '';
+}
+
+/**
+ * `node -e "..."` or `python -c "..."` whose own text does not parse, most often because the shell changed its quotes:
+ * no line of it ran, so it says nothing about the project. An error while it runs has a frame of the script itself.
+ */
+function brokenOneLiner(command, output) {
+  if (!/^\s*(?:node(?:\.exe)?\s+(?:--?[\w-]+(?:=\S+)?\s+)*(?:-e|-p|-pe|--eval|--print)|(?:python3?|py)\s+-c)\s/i.test(command) || require('./check-verdict').commandParts(command).length !== 1) return false;
+  const out = String(output || '').trimStart();
+  if (/^\[eval[^\]\s]*\]:\d+/.test(out)) return /^SyntaxError:/m.test(out) && !/^\s+at .*\[eval[^\]\s]*\]:\d+:\d+|^\s+at JSON\.parse/m.test(out);
+  return /^File "<string>", line \d+/.test(out) && /^SyntaxError:/m.test(out);
 }
 
 /** A failed check of the agent's own script that it has deleted since ("node verify.js" before the fix) can never pass again. */
@@ -551,7 +585,8 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { pruneStaleChecks, settleDeletedScripts,
+module.exports = {
+  TEST_FILE, sourceState, appDataWritten, pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,

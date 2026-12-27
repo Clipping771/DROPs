@@ -866,6 +866,14 @@ function onEvent(ev) {
       const msg = String(ev.message || '');
       // DROPs sending the agent back to work is its own business; a short wait shows on the working line.
       if (ev.internal) break;
+      if (ev.skill) {
+        const line = h('div', 'memory-note');
+        line.innerHTML = `${icon('bookmark', 'xs')}<span></span><button type="button" class="link">See skills</button>`;
+        $('span', line).textContent = msg;
+        $('button', line).onclick = () => window.PluginsUI.openPlugins('skills');
+        place(v, line);
+        break;
+      }
       if (ev.memory) {
         const line = h('div', 'memory-note');
         line.innerHTML = `${icon('bookmark', 'xs')}<span></span><button type="button" class="link">See memory</button>`;

@@ -75,6 +75,8 @@ function failureKey(name, input = {}) {
     case 'fetch_url': try { const u = new URL(input.url); return `fetch:${u.host}${u.pathname}`; } catch { return `fetch:${input.url}`; }
     case 'grep': return `grep:${norm(input.pattern || '')}`;
     case 'glob': return `glob:${norm(input.pattern || '')}`;
+    // A page and its elements: a field that is not found says nothing about opening the page again or reading it.
+    case 'browser': case 'app': return `${name}:${input.action || ''}:${norm(String(input.target || input.url || '')).slice(0, 120)}`;
     default: return `${name}`;
   }
 }
@@ -181,7 +183,7 @@ class LoopGuard {
       this.metrics.loopBlocks++;
       // A tool of a server does many different things: hold it back once, then let a changed call through. Blocked for good,
       // a call that was right at last never got its chance.
-      if (key.startsWith('mcp__')) this.fails.set(key, this.limit - 1);
+      if (/^(?:mcp__|browser:|app:)/.test(key)) this.fails.set(key, this.limit - 1);
       const what = key.startsWith('edit:') ? `editing ${input.path} failed ${f} times in a row. Re-read the file with read_file to see its exact current content before editing again`
         : key.startsWith('shell:') ? `\`${key.slice(6)}\` commands failed ${f} times in a row without any code change in between. Read the error output carefully, fix the cause in the code, then run it again — or explain the blocker to the user`
           : `this kind of call failed ${f} times in a row. Change approach`;

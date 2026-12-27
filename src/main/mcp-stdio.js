@@ -31,7 +31,13 @@ class WindowsMcpStdioTransport {
     child.stdout.on('data', (chunk) => {
       try {
         this.buffer.append(chunk);
-        for (let message; (message = this.buffer.readMessage()) !== null;) this.onmessage?.(message);
+        for (;;) {
+          let message;
+          // A banner or a log line on the wrong channel is no reason to end the connection: the line is passed over.
+          try { message = this.buffer.readMessage(); } catch (error) { this.onerror?.(error); continue; }
+          if (message === null) break;
+          this.onmessage?.(message);
+        }
       } catch (error) {
         this.onerror?.(error);
         void this.close();

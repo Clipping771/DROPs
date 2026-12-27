@@ -35,6 +35,9 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
   for (const js of ["localStorage.setItem('cart', '[]'); location.reload();", 'game.player.x=240; game.player.y=120', "addCard('todo', 'Paint')", 'game.coins[0].taken = true']) assert.equal(parseStep(js).code, js);
   assert.equal(parseStep('wait:0.2').ms, 200);
   assert.deepEqual(['fill #code BAD', "fill:#code ' ten '", 'fill #name = Ana'].map((s) => parseStep(s).value), ['BAD', ' ten ', 'Ana']);
+  // Written by a small model on 27 December 2026; the whole path was refused for it.
+  assert.deepEqual(['fill:বিবরণ=বেতন', 'fill Full name=Ana Lee'].map((s) => [parseStep(s).target, parseStep(s).value]), [['বিবরণ', 'বেতন'], ['Full name', 'Ana Lee']]);
+  assert.equal(parseStep('read').code, 'document.body.innerText');
   assert.throws(() => parseStep('fill Name Ana'), /is not a step/, 'where a label ends is not known');
   assert.deepEqual(['read:window.game', 'game.platform.x', 'return typeof addCard', 'read #count'].map((s) => [parseStep(s).kind, parseStep(s).code]),
     [['read', 'window.game'], ['read', 'game.platform.x'], ['read', 'typeof addCard'], ['read', "document.querySelector('#count').textContent"]]);

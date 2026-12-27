@@ -129,7 +129,26 @@ function init({ dataDir, appVersion, app = null, crashReporter = null, hookProce
   return previous;
 }
 
+const TOO_OFTEN = 3, WITHIN = 60_000;
+/**
+ * A window whose process ended stays on the screen, dead. This loads it again; the work in the main process goes on
+ * meanwhile. A window that keeps ending is not loaded for ever: then `giveUp` asks the user.
+ * @param {{ isDestroyed(): boolean, webContents: { on: Function, reload(): void } }} win
+ * @param {{ giveUp: (again: () => void) => void, leaving?: () => boolean, now?: () => number }} options
+ */
+function reviveWindow(win, { giveUp, leaving = () => false, now = Date.now }) {
+  let ends = [];
+  const again = () => { if (!win.isDestroyed() && !leaving()) win.webContents.reload(); };
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details?.reason === 'clean-exit' || leaving() || win.isDestroyed()) return;
+    ends = [...ends.filter((at) => now() - at < WITHIN), now()];
+    // Not inside the event itself: Electron is still taking the old process down.
+    if (ends.length < TOO_OFTEN) setTimeout(again, 200);
+    else { ends = []; giveUp(again); }
+  });
+}
+
 /** A normal quit: the next start must not report a crash. */
 function cleanExit() { try { if (dir) fs.rmSync(flagFile(), { force: true }); } catch { /* gone */ } }
 
-module.exports = { init, record, list, cleanExit, clean, dir: () => dir };
+module.exports = { init, reviveWindow, record, list, cleanExit, clean, dir: () => dir };

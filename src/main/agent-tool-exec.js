@@ -8,14 +8,16 @@ const brand = require('./brand');
 const tools = require('./tools');
 const guards = require('./guards');
 const discipline = require('./harness-discipline');
-const { verdict } = require('./check-verdict');
+const { verdict, stepCodes } = require('./check-verdict');
+const { bytesOf } = require('./checkpoint');
+const { testTrick, advice: trickAdvice } = require('./test-trick');
 
 const REMOVES = /\b(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink(?:Sync)?|rmSync|rimraf)\b/i;
 const shell = require('./shell');
 const lessons = require('./lessons');
 const contracts = require('./contracts');
 const preview = require('./preview');
-const { recordVerification, settleDeletedScripts } = require('./agent-evidence');
+const { recordVerification, settleDeletedScripts, brokenOneLiner } = require('./agent-evidence');
 const { isPlanMode, isReviewMode, requiresSandbox, isCodeAutoMode, sandboxCheck } = require('./agent-modes');
 
 /** The problem a page showed, if it is this work's to fix: an error on someone else's site that was only looked at is not. */
@@ -256,7 +258,7 @@ function recordToolMetrics(run, name, elapsedMs, isError, input) {
 }
 
 /** After a successful edit: the after-edit hook, project contracts and Never-Again regressions. */
-async function afterEditChecks(session, { u, ctx }, prep) {
+async function afterEditChecks(session, { u, ctx, run }, prep) {
   let text = '';
   try { text += await session.runEditHook(prep.summary, ctx.signal); } catch (e) { text += `\n[after-edit hook] failed: ${e.message}`; }
   try {
@@ -270,6 +272,12 @@ async function afterEditChecks(session, { u, ctx }, prep) {
     if (regressions.length) {
       text += '\n[Never-Again] ' + regressions.join('\n');
       session._turnHadContractOrToolError = true;
+    }
+    for (const file of cPaths) {
+      const abs = tools.resolveInRoot(session.data.projectDir, file), tricks = (run.testTricks ||= new Map()), before = session.data.turns?.at(-1)?.files?.[abs];
+      const how = testTrick(file, fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '', before == null ? '' : String(bytesOf(before)));
+      if (!how) tricks.delete(fileKey(file));
+      else { tricks.set(fileKey(file), how); text += trickAdvice(file, how); }
     }
   } catch { /* best-effort */ }
   return text;
@@ -422,7 +430,7 @@ async function execute(session, call, prep) {
   const toolStartedAt = Date.now();
   let actionCheckpointId = prep.kind === 'edit' && u.name !== 'remember' ? recordActionCheckpoint(session, u, prep) : '';
   const generation = run.cross?.gen;
-  const isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
+  let isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
   const onNeedApproval = prep.isDownload
     ? (info) => askInteractiveTransferApproval(session, call, prep, {
@@ -457,6 +465,11 @@ async function execute(session, call, prep) {
   const toolElapsedMs = Date.now() - toolStartedAt;
   const red = shell.redact(typeof res === 'string' ? res : res.text);
   let text = red.count ? `${red.text}\n[DROPs secret shield: ${red.count} secret${red.count > 1 ? 's' : ''} masked]` : red.text;
+  const broken = prep.kind === 'shell' && brokenOneLiner(u.input.command, text);
+  if (broken) {
+    isVerification = false;
+    text += '\n[DROPs] This one-line script itself has a syntax error (the shell changes quotes inside it), so nothing ran and nothing about the project was shown. Write it to a small file and run that instead.';
+  }
   const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
   const exitError = typeof res === 'object' && !!res.isError;
   // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
@@ -471,7 +484,8 @@ async function execute(session, call, prep) {
   if (outcome?.unknown && !emptySuite) text += `\n[DROPs] This line ended with 0, but not because of "${outcome.unknown.slice(0, 120)}": its own exit code was not seen, so it does not count as passed. Run it once more alone, as the last command of the line.`;
   if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.'
     : outcome?.checks.length > 1 ? ' So this line proved nothing: run your own check once more alone, so that its exit code is seen. That is enough; do not run the empty test command again.' : ''}`;
-  if (prep.kind === 'shell' && u.input?.command) require('./step-proof').noteCommand(run, u.input.command, outcome ? !!outcome.passed && !outcome.unknown : !isError);
+  if (prep.kind === 'shell' && u.input?.command) require('./step-proof').noteCommand(run, u.input.command, outcome ? !!outcome.passed && !outcome.unknown : !isError,
+    stepCodes(typeof res === 'object' && res.steps || [], text));
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);
@@ -487,12 +501,13 @@ async function execute(session, call, prep) {
     }
   }
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
+  if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
   if (isVerification && !outcome?.shown && !outcome?.unknown && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
-  if (prep.kind === 'shell' && isError) text += session.debugFailure(run, u.input.command, text);
+  if (prep.kind === 'shell' && isError && !broken) text += session.debugFailure(run, u.input.command, text);
   if (run.failCounts?.size && prep.kind === 'edit' && !isError) for (const file of editedPaths) (run.fixedFiles ||= new Set()).add(file);
   if (run.debugMode && prep.kind === 'edit') {
     for (const file of editedPaths) {
