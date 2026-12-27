@@ -585,7 +585,8 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { sourceState, appDataWritten, pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
+module.exports = {
+  TEST_FILE, sourceState, appDataWritten, pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,

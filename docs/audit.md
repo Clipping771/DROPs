@@ -109,6 +109,7 @@ How to read the marks:
 | 90 | The refusal a spec asks for (HTTP 400) counted as a fault of the app | Seen. Fixed: right when the page then shows what is asked for | Test: `qa-app.test.js` |
 | 91 | Writing the checks was 40 to 55% of the time, while the agent waited | Measured in 5 runs. Fixed for code: written while the agent works. For an app both kinds are written at once | Test: `evidence.test.js` |
 | 92 | A page used from start to end was called "Not tested"; a test command without tests was shown as "Tests" | Seen. Fixed: "Tried in a browser", "Quick script" | Tests: `turn-result.test.js`, `ui.test.js` |
+| 93 | Every step of a plan got a helper of its own, also when all steps are in one file: each read that file anew | Seen: a queue in one file, 98 requests and stopped after 15 minutes. Fixed: one helper for steps in a row on the same source file, the check of each step still runs | Test: `plan-quality.test.js` |
 
 ## Part 3: subsystem by subsystem
 

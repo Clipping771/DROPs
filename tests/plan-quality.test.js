@@ -121,6 +121,24 @@ test('a model that cannot repair its plan still gets to work; unproved steps are
   });
 });
 
+// Seen with a small model on 27 December 2026: a queue in one file, over 15 minutes and 98 requests, one helper per step.
+test('steps in a row on the same source file go to one helper, and the check of each still runs', async () => {
+  const step = (id, files, after = []) => ({ id, content: `Build ${id}`, dependsOn: after, files, acceptance: OK });
+  for (const [files, helpers] of /** @type {[string[][], number][]} */ ([[[['queue.js'], ['./queue.js', 'test/queue.test.js']], 1], [[['queue.js'], ['store.js']], 2]])) {
+    let workers = 0, ref; const prompts = [];
+    await session({ lead: (turn) => (turn === 1 ? save('p1', { goal: 'Queue', files: files.flat(), verification: OK, steps: [step('add', files[0]), { ...step('retry', files[1], ['add']), acceptance: exists('made.txt', 'x') }] }) : say('Finished.')),
+      worker: (messages) => { workers++; prompts.push(textOf(messages)); if (workers >= helpers) fs.writeFileSync(path.join(ref.projectDir, 'made.txt'), 'x'); return say('Done.'); } }, async ({ data, ask }) => {
+      ref = data;
+      await ask('Build a queue');
+      const saved = toolResult(data, 'p1');
+      assert.ok(!saved.is_error, saved.content);
+      assert.equal(workers, helpers);
+      if (helpers === 1) assert.match(prompts[0], /1\. add: Build add[\s\S]*2\. retry: Build retry/);
+      assert.ok(data.plan.tasks.every((task) => task.status === 'completed' && !task.unchecked), JSON.stringify(data.plan.tasks));
+    });
+  }
+});
+
 test('a sub-agent cannot replace the plan it works for', async () => {
   const plan = { goal: 'The whole game', files: ['a.js'], verification: OK, steps: [{ id: 'board', content: 'Build board', dependsOn: [], files: ['a.js'], acceptance: OK }] };
   let offered; let reply = ''; let call = 0;
@@ -251,7 +269,7 @@ test('what was ruled out far down in a long request stays in sight, and a packed
 });
 
 const exists = (file, text) => `node -e "process.exit(require('fs').readFileSync('${file}','utf8').includes('${text}')?0:1)"`;
-const planned = (messages) => /# Planned Task: (\w+)/.exec(textOf(messages.slice(-1)))?.[1];
+const planned = (messages) => /# Planned Tasks?: (?:\w+, )*(\w+)/.exec(textOf(messages.slice(-1)))?.[1];
 
 test('a later step that breaks an earlier one: the earlier step is opened again, repaired, and only then the plan is done', async () => {
   const plan = { goal: 'Two parts', files: ['a.txt', 'b.txt'], verification: OK, steps: [

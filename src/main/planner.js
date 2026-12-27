@@ -4,7 +4,7 @@
 // enforces per-task acceptance, retries once on failure, and triggers up to 2 re-plans.
 
 const path = require('node:path');
-const { plannedTodos, keepUserFollowUps } = require('./agent-evidence');
+const { plannedTodos, keepUserFollowUps, TEST_FILE } = require('./agent-evidence');
 const { redact } = require('./shell');
 const { isRequirementId } = require('./spec-file');
 const { continuationKind } = require('./turn-guards');
@@ -128,6 +128,32 @@ function selectExecutableBatch(readyTasks, { maxParallel = MAX_PARALLEL_TASKS, p
   return batch;
 }
 
+const MAX_TOGETHER = 6;
+const sourceFile = (task) => {
+  const files = [...(targetFilesOf(task) || [])].filter((file) => !TEST_FILE.test(file));
+  return files.length === 1 ? files[0] : null;
+};
+
+/**
+ * The steps in a row that work on the same source file as `first`, itself included. They can never run side by side, and a
+ * helper for each one reads that file anew: a module of one file took over 15 minutes and 98 requests that way. One
+ * helper does them together; the check of each step still runs on its own.
+ */
+function sameFileSteps(first, tasks) {
+  const file = !first.recheck && sourceFile(first);
+  const group = [first];
+  if (!file) return group;
+  const done = new Set(tasks.filter((task) => task.status === 'completed').map((task) => task.id)).add(first.id);
+  for (const task of tasks) {
+    if (group.length >= MAX_TOGETHER) break;
+    if (done.has(task.id) || task.status !== 'pending' || task.recheck || task.id === 'verify-plan' || isRequirementId(task.id)) continue;
+    if (sourceFile(task) !== file || !(task.dependsOn || []).every((id) => done.has(id))) continue;
+    group.push(task);
+    done.add(task.id);
+  }
+  return group;
+}
+
 /** Syncs plan tasks, todos, implementation_plan.md, and UI events. */
 function syncPlanTasks(session, tasks) {
   if (!session?.data) return;
@@ -196,12 +222,33 @@ async function implementPlanTask(session, task, { ctx, opts, run, planContext, a
   return workerRes?.is_error ? String(workerRes.content || 'Worker failed') : null;
 }
 
-async function executeBatch(session, batch, { ctx, opts, run, planContext, accepted, proof }) {
+/** One helper for several steps of the same file. Their checks run afterwards, one by one. */
+async function implementTogether(session, steps, { ctx, opts, run, planContext, results, proof, attempt }) {
+  ctx.signal?.throwIfAborted();
+  proof.edits++;
+  const prompt = [
+    `# Planned Tasks: ${steps.map((task) => task.id).join(', ')}`,
+    `Goal: ${session.data.plan?.goal || 'Complete the planned tasks'}`,
+    `These ${steps.length} steps work on the same file. Do all of them, in this order, and keep the earlier ones working:`,
+    ...steps.map((task, index) => [`${index + 1}. ${task.id}: ${task.content}`, `   Files: ${task.files.join(', ')}`,
+      ...(task.acceptance ? [`   Acceptance check that will run after you finish: ${task.acceptance}`] : []),
+      ...(results.get(task)?.error ? [`   Previous attempt failed — fix this error: ${results.get(task).error}`] : [])].join('\n')),
+  ].join('\n\n');
+  const input = { mode: 'edit', description: `${steps.length} steps: ${String(steps[0].content || '').slice(0, 50)}`, prompt };
+  const call = { id: `plan-${steps[0].id}-${attempt}-${Date.now()}`, name: 'task', input };
+  const result = await session.runWorker(call, { name: 'task', input, status: 'running', output: '' }, opts, ctx, run, planContext);
+  return result?.is_error ? String(result.content || 'Worker failed') : null;
+}
+
+async function executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof }) {
   const results = new Map();
   for (let attempt = 0; attempt < 3; attempt++) {
     const pending = batch.filter((task) => !results.get(task)?.passed && attempt < (task.recheck ? 3 : 2));
     if (!pending.length) break;
+    const shared = together && pending.length > 1
+      ? { error: await implementTogether(session, pending, { ctx, opts, run, planContext: { ...planContext, history: acceptedPlanHistory(pending[0], accepted) }, results, proof, attempt }) } : null;
     const settled = await Promise.allSettled(pending.map(async (task) => {
+      if (shared) return { task, error: shared.error };
       const allowedFiles = batch.length > 1 ? [...targetFilesOf(task)] : null;
       const taskContext = { ...planContext, history: acceptedPlanHistory(task, accepted) };
       const lastError = results.get(task)?.error || '';
@@ -286,13 +333,16 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
 
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const readyTasks = readyIds.map((id) => byId.get(id)).filter(Boolean);
-    const batch = selectExecutableBatch(readyTasks, { maxParallel: MAX_PARALLEL_TASKS, parallelEnabled });
+    let batch = selectExecutableBatch(readyTasks, { maxParallel: MAX_PARALLEL_TASKS, parallelEnabled });
+    const group = batch.length === 1 ? sameFileSteps(batch[0], tasks) : batch;
+    const together = batch.length === 1 && group.length > 1;
+    batch = group;
     for (const t of batch) t.status = 'in_progress';
     syncPlanTasks(session, tasks);
 
     let outcomes;
     try {
-      outcomes = await executeBatch(session, batch, { ctx, opts, run, planContext, accepted, proof });
+      outcomes = await executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof });
     } catch (error) {
       for (const task of batch) task.status = 'pending';
       syncPlanTasks(session, tasks);
@@ -347,4 +397,5 @@ module.exports = {
   syncPlanTasks,
   isPlanContinuation,
   drivePlanExecution,
+  sameFileSteps,
 };
