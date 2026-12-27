@@ -424,9 +424,14 @@ const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\
 
 // `node -e "keys.filter(k=>/port/i.test(k))"`: "=>/port/" is an arrow and a pattern, not output sent to the file /port/.
 // Only inside the quoted code of an inline script, where the shell itself cannot redirect; paths in that code stay.
-const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+)("[^"]*"|'[^']*')/gi;
-const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) =>
-  run + code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches('));
+// The same for a comparison: `if (Math.abs(a-b)>1e-9) throw new Error(c+'/'+f)` writes nothing. Code that can start another
+// shell, or a "$(...)" that PowerShell itself runs, keeps its ">".
+const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+|\b(?:python[\d.]*|py)(?:\.exe)?\s+-c\s+)("[^"]*"|'[^']*')/gi;
+const STARTS_SHELL = /child_process|\bexec|\bspawn|\bsystem\b|subprocess|popen|\$\(|`|import\s*\(|\brequire\s*\(\s*[^'"\s]|fromCharCode|\beval\b|\bconstructor\b|\\[xu]/i;
+const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
+  const plain = code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches(');
+  return run + (STARTS_SHELL.test(plain) ? plain : plain.replace(/>/g, ' '));
+});
 
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(command, root, sandbox = false) {

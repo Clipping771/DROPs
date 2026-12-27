@@ -142,7 +142,7 @@ async function buildUserBlocks(session, t, images) {
       t.specAsked = true; // the card of this turn answers for every one of them
       session.data.qaSpecFile = /** @type {any} */ (reqs).docName;
       session.data.requirements = mergeRequirements(session.data.requirements, reqs);
-      if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa)) {
+      if ((s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo')) && session.data.requirements.some((r) => !r.qa && !r.qaDropped)) {
         t.qaSpec = /** @type {any} */ (reqs).doc;
       }
       session.emit('requirements', { requirements: session.data.requirements });
@@ -204,7 +204,7 @@ async function createTurnContext(session, t) {
   const ctx = session.makeCtx(turn, signal);
   if (!s.hostedReview && s.evidenceCheck !== false
     && (s.qaAgent === true || (s.qaAgent !== false && t.opts.mode === 'yolo'))
-    && session.data.requirements?.some((r) => !r.qa)) {
+    && session.data.requirements?.some((r) => !r.qa && !r.qaDropped)) {
     let qaReady;
     ctx.ensureQaChecks = () => qaReady ||= (async () => {
       signal.throwIfAborted();

@@ -227,10 +227,11 @@ function evidenceFindings(session, t, findings) {
   run.evidenceTotalNudges = (run.evidenceTotalNudges || 0) + 1;
   run.evidenceVerifiedAtNudge = verifiedCount(session.data.requirements);
   const reqs = session.data.requirements, open = reqs.filter((r) => !r.soft && !hasPassingEvidence(r));
+  const app = (session.data.qaHow || require('./qa-script').howToCheck(t.qaSpec, session.data.projectDir)) === 'app';
   const none = (run.checkCalls || 0) === 0
-    ? `You have not run a single check yet, so nothing is proven. Your next step: start the app with start_process, then call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
+    ? `You have not run a single check yet, so nothing is proven. Your next step: ${app ? 'start the app with start_process, then ' : ''}call check_requirement with {"id": "${open[0].id}"${open[0].qa || ctx.ensureQaChecks ? ', "use_qa": true' : ''}}, then the next one. `
     : '';
-  findings.push(`[DROPs evidence check] ${none}${open.length} of ${reqs.length} requirements have no passing evidence: ${open.slice(0, 12).map((r) => `${r.id}${r.status === 'failed' ? ' (its check failed)' : r.status === 'stale' ? ' (its evidence is stale: recheck the current code)' : ''}`).join(', ')}${open.length > 12 ? ', …' : ''}. Your statement that they work is not evidence.${open.some((r) => r.qa) ? ' Start the app and run check_requirement with use_qa: true for the requirements with QA checks; fix the app until they pass.' : ' Build whatever is missing, then run check_requirement with a test command, browser expectation, or HTTP check.'} Fix and re-check any that fail.`);
+  findings.push(`[DROPs evidence check] ${none}${open.length} of ${reqs.length} requirements have no passing evidence: ${open.slice(0, 12).map((r) => `${r.id}${r.status === 'failed' ? ' (its check failed)' : r.status === 'stale' ? ' (its evidence is stale: recheck the current code)' : ''}`).join(', ')}${open.length > 12 ? ', …' : ''}. Your statement that they work is not evidence.${open.some((r) => r.qa) ? ` ${app ? 'Start the app and run' : 'Run'} check_requirement with use_qa: true for the requirements with QA checks; fix the ${app ? 'app' : 'code'} until they pass.` : ' Build whatever is missing, then run check_requirement with a test command, browser expectation, or HTTP check.'} Fix and re-check any that fail.`);
   session.emit('notice', { internal: true, message: `Evidence check: ${open.length} of ${reqs.length} requirements are not verified yet; sending the agent back.` });
 }
 
