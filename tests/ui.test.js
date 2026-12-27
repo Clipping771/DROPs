@@ -5704,3 +5704,40 @@ test('smooth: a chat of another project is there before its files and Git, the l
     assert.ok(Math.max(...gaps) <= 3, `the end of the chat moved away while the window changed: ${Math.max(...gaps)} px`);
   } finally { await fitDesktop(); }
 });
+
+test('smooth: scrolling down an older request ends there, and the wheel opens the newest one at its start', async () => {
+  const dir = path.join(tmp, 'smooth-wheel'); fs.mkdirSync(dir, { recursive: true });
+  await win.evaluate((r) => window.drops.setSettings({ recentProjects: r }), [dir]);
+  await win.evaluate(async (d) => {
+    await setProject(d); await newSession();
+    const v = currentView(), long = (n) => Array.from({ length: 60 }, (_, i) => `Line ${i} of answer ${n}.`).join('\n\n');
+    v.data.messages = [long(1), 'A short answer.', long(3)].flatMap((text, i) => [{ role: 'user', content: [{ type: 'text', text: `Request ${i + 1}` }] }, { role: 'assistant', content: [{ type: 'text', text }] }]);
+    v.data.turns = [0, 2, 4].map((msgIndex, i) => ({ msgIndex, text: `Request ${i + 1}`, files: {} }));
+    renderHistory(v); showCurrent();
+  }, dir);
+  const place = () => win.evaluate(() => { const w = document.querySelector('#threadWrap'); return { older: Flow.away(currentView()), top: Math.round(w.scrollTop), left: Math.round(w.scrollHeight - w.clientHeight - w.scrollTop) }; });
+  const wheel = async () => { await win.mouse.wheel(0, 100); await win.waitForTimeout(60); };
+  await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 300 && !w.getAnimations().length; });
+  const box = await win.locator('#threadWrap').boundingBox();
+  await win.mouse.move(box.x + 200, box.y + 200);
+
+  await win.evaluate(() => Flow.openTurn(currentView(), 0));
+  assert.equal((await place()).top, 0);
+  for (let i = 0; i < 60 && (await place()).left > 2; i++) await wheel();
+  for (let i = 0; i < 6; i++) await wheel(); // a hand does not stop exactly at the end
+  await win.waitForTimeout(300);
+  let at = await place();
+  assert.equal(at.older, true, 'the reader stays in the older request');
+  assert.ok(at.left <= 2, 'at its end');
+
+  await win.evaluate(() => Flow.openTurn(currentView(), 1));
+  await win.waitForTimeout(450); // the wheel turns one card at a time
+  await wheel();
+  await win.waitForTimeout(400);
+  at = await place();
+  assert.deepEqual([at.older, at.top], [false, 0], 'the newest request is open at its start');
+  // In the newest request the end is still the end, and it is followed again.
+  for (let i = 0; i < 60 && (await place()).left > 2; i++) await wheel();
+  await wheel();
+  assert.equal(await win.evaluate(() => currentView().scroll.following), true);
+});

@@ -731,7 +731,8 @@ function initChatScroll() {
   });
   wrap.addEventListener('wheel', (event) => {
     if (event.deltaY < 0 && !event.ctrlKey) pause();
-    else if (event.deltaY > 0 && !event.ctrlKey && chatScrollView && chatBottom(wrap) - wrap.scrollTop <= 2) {
+    // Only the newest request is followed: at the end of an older one, or of an earlier step, the reader stays there.
+    else if (event.deltaY > 0 && !event.ctrlKey && chatScrollView && window.Flow.atLatest(chatScrollView) && chatBottom(wrap) - wrap.scrollTop <= 2) {
       autoScroll(chatScrollView, true);
     }
   }, { passive: true });

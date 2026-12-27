@@ -122,7 +122,7 @@ window.Flow = (() => {
   const away = (v) => on && !!v?.flow && (!!v.flow.head || (v.flow.stop !== null && v.busy));
   function latest(v) { if (v.flow && !atLatest(v)) { v.flow.head = null; v.flow.stop = null; if (v === currentView()) draw(); } }
 
-  function openTurn(v, i, stop = null) {
+  function openTurn(v, i, stop = null, reading = false) {
     let turns = turnsOf(v);
     const turn = turns[i];
     if (!turn) return;
@@ -136,8 +136,9 @@ window.Flow = (() => {
     at.head = i === turns.length - 1 ? null : turns[i].head;
     at.stop = stop;
     if (before !== i) slide(i > before ? 1 : -1);
-    // Another request starts at its top; the newest one keeps following the work.
-    if (at.head || stop !== null) { setChatFollow(v, false); draw(); wrap.scrollTop = 0; v.scroll.top = 0; updateFloatIsland(); }
+    // Another request starts at its top; the newest one keeps following the work. Reached by the wheel with nothing
+    // at work, the newest starts at its top too: its end would be a jump over the whole answer.
+    if (at.head || stop !== null || (reading && !v.busy)) { setChatFollow(v, false); draw(); wrap.scrollTop = 0; v.scroll.top = 0; updateFloatIsland(); }
     else { draw(); autoScroll(v, true); updateFloatIsland(); }
   }
   /** Brings any element of a chat on screen: its request, and its step when it is part of one. */
@@ -461,7 +462,7 @@ window.Flow = (() => {
       if (e.timeStamp - turned < 420) return;
       const turns = turnsOf(v), i = where(v, turns) + Math.sign(e.deltaY);
       if (i < 0 || i >= turns.length) return;
-      turned = e.timeStamp; openTurn(v, i);
+      turned = e.timeStamp; openTurn(v, i, null, true);
     }, { passive: true });
     // Measured here, after the layout: asking for the width while drawing made the page lay itself out twice.
     new ResizeObserver((seen) => { const w = seen.at(-1).contentRect.width; if (w && w !== filmWidth) { filmWidth = w; fitNames(); } }).observe(film);
@@ -470,5 +471,5 @@ window.Flow = (() => {
     new MutationObserver((changes) => { if (changes.some((c) => matters(c.target))) refresh(); })
       .observe($('#threads'), { childList: true, subtree: true });
   }
-  return { init, holds, draw, refresh, show, latest, away, openTurn, drawWork: () => drawWork(currentView()), get on() { return on; }, countTests };
+  return { init, holds, draw, refresh, show, latest, atLatest, away, openTurn, drawWork: () => drawWork(currentView()), get on() { return on; }, countTests };
 })();
