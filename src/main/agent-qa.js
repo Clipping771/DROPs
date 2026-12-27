@@ -3,11 +3,13 @@
 const guards = require('./guards');
 const shell = require('./shell');
 const script = require('./qa-script');
-const { specFacts, factsText, redactSpecPasswords, demoPasswordRef, isDemoAccount, appDown, specRequirements, sourceFingerprint } = require('./agent-evidence');
+const { specFacts, factsText, redactSpecPasswords, demoPasswordRef, isDemoAccount, appDown, specRequirements, sourceFingerprint, sourceState, appDataWritten } = require('./agent-evidence');
 
 const isPlanMode = (mode) => mode === 'plan' || mode === 'architect';
 const isReviewMode = (mode) => mode === 'review';
 const DEMO_REFERENCE = /\bDROPS_DEMO_PASSWORD_[a-f0-9]{12}\b/g;
+
+const REFUSAL = /^HTTP (?:400|401|403|409|422|429) /;
 
 async function writeQaChecks(session, specText, model) {
   if (!specText) return;
@@ -19,7 +21,10 @@ async function writeQaChecks(session, specText, model) {
   if (how !== 'app') return writeScriptChecks(session, specText, model, how, reqs);
   const system = 'You are an independent QA engineer. You have NOT seen the code and you do not trust the developer. From the specification alone, write one acceptance check per functional requirement, the way a careful user would test it. Use ONLY the routes, data-testid attributes, field labels and demo accounts the specification names, copied exactly (the list after the specification has them); never invent an email, password, route or test id. If a check needs an account and the specification names none, sign up a new account with a unique email in that check first. The app runs at the base URL given after the specification. Prefer kind "browser": steps for a real browser ({"action":"open","url":...}, {"action":"fill","target":"testid=..." or a label,"value":...}, {"action":"click","target":...}, {"action":"select",...}, {"action":"press","key":"Enter"}), ending on a page that must show the "expect" text, which only a working feature shows. When a requirement saves something (create, edit, delete, a setting), add {"action":"reload"} before the end, so the check proves the data was really stored, not only shown. Use kind "http" ({"url","method","body","expect"}) only for pure API requirements. Log in first in each check that needs an account. Reply with JSON only: [{"id":"FR-1","kind":"browser","steps":[...],"expect":"..."}, ...].';
   const facts = specFacts(specText);
-  const prompt = `Specification:\n${redactSpecPasswords(specText, facts).slice(0, 24000)}\n\n${factsText(facts)}\nCopy DROPS_DEMO_PASSWORD placeholders verbatim when supplying credentials to the local app.\n\nRequirements to cover: ${reqs.map((r) => r.id).join(', ')}`;
+  if (!facts.portNamed) facts.base = await runningApp(session) || facts.base;
+  session.data.qaPortNamed = facts.portNamed;
+  const names = await shownControls(session, facts.base);
+  const prompt = `Specification:\n${redactSpecPasswords(specText, facts).slice(0, 24000)}\n\n${factsText(facts)}${names}\nCopy DROPS_DEMO_PASSWORD placeholders verbatim when supplying credentials to the local app.\n\nRequirements to cover: ${reqs.map((r) => r.id).join(', ')}`;
   const res = await session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const start = text.indexOf('['), end = text.lastIndexOf(']');
@@ -39,6 +44,28 @@ async function writeQaChecks(session, specText, model) {
   session.emit('notice', { internal: true, message: `QA agent wrote spec-based checks for ${n} of ${reqs.length} requirements.` });
   await writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { internal: true, message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
   session.save();
+}
+
+/** Where the app of this session answers now, or ''. */
+async function runningApp(session) {
+  let origin; try { origin = new URL(session._devServerUrl).origin; } catch { return ''; }
+  return await appDown(origin, session.procs?.sandbox) ? '' : origin.replace('127.0.0.1', 'localhost');
+}
+
+/**
+ * The names of the fields and buttons on the running start page. A spec seldom names them, and every guess ("number of
+ * people" for a field called "People") cost a failed check and a request to write it again. Names prove nothing.
+ */
+async function shownControls(session, base) {
+  const browser = require('./browser');
+  if (!browser.available() || !/^http:\/\/localhost:\d+$/.test(base) || session.data.scheduleId || await appDown(base, session.procs?.sandbox)) return '';
+  const key = `${session.data.projectDir}::qa-names::${Date.now()}`, sb = session.procs?.sandbox;
+  try {
+    const page = await /** @type {any} */ (browser).act(key, { action: 'open', url: `${base}/` }, { mapUrl: (x) => (sb ? sb.mapUrl(x) : x), signal: session.abort?.signal });
+    const list = (/^Interactive elements \(\d+\):\n((?:- .*\n?)*)/m.exec(page.text || '') || [])[1] || '';
+    const rows = [...new Set(list.split('\n').map((l) => l.replace(/ value=".*?"(?= options=|$)/, '').trim()).filter((l) => l && l !== '(none)'))].slice(0, 40);
+    return rows.length ? `\nThe start page now has these fields and buttons. Where the specification does not name one, use the name from here as the target. They prove nothing: expect only what the specification says.\n${rows.join('\n')}` : '';
+  } catch { return ''; } finally { await browser.act(key, { action: 'close' }).catch(() => {}); }
 }
 
 /** One check for each requirement of a library or a command line tool: a script that calls the real code. */
@@ -138,7 +165,15 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   // A stopped app is not a failed requirement: say so and keep the status.
   const firstUrl = checks.map((c) => (c.kind === 'http' ? c.url : (Array.isArray(c.steps) ? c.steps.find((st) => st && st.url) : null)?.url)).find(Boolean);
   if (firstUrl) {
-    const down = await appDown(firstUrl, session.procs.sandbox);
+    let down = await appDown(firstUrl, session.procs.sandbox);
+    // The spec names no port and the app runs on another one: the checks go there, nobody starts it a second time.
+    const at = down && useQa && !session.data.qaPortNamed && session.data.qaBase ? await runningApp(session) : '';
+    if (at && firstUrl.startsWith(`${session.data.qaBase}/`)) {
+      const from = session.data.qaBase, move = (c) => JSON.parse(JSON.stringify(c).split(`${from}/`).join(`${at}/`));
+      for (const r of reqs) { if (r.qa && r.qa.kind !== 'script') r.qa = move(r.qa); if (r.qaNeg) r.qaNeg = r.qaNeg.map(move); }
+      checks.splice(0, checks.length, ...checks.map(move));
+      session.data.qaBase = at; down = null;
+    }
     if (down) {
       run.appDownChecks = (run.appDownChecks || 0) + 1;
       return finish(`Not checked: the app is not running at ${down}. Start it with start_process (and wait until it says it is ready), then run this check again. ${req.id} keeps its status.`, false);
@@ -146,7 +181,7 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
   }
 
   if (run) run.checkCalls = (run.checkCalls || 0) + 1;
-  const beforeFingerprint = sourceFingerprint(session.data.projectDir);
+  const root = session.data.projectDir, before = sourceState(root);
   const results = [];
   for (const c of checks) {
     const r = await runOneCheck(session, c, req.id, useQa ? { ...ctx, allowSpecCredentials: true } : ctx, run);
@@ -170,8 +205,16 @@ async function runCheckRequirement(session, u, meta, ctx, run) {
       return finish(`The independent check for ${req.id} could not run here (${why}) and was taken back. That is a fault of the check, not of your work: change nothing because of it. Prove ${req.id} with a check of your own: check_requirement with kind "command" and a test that calls the code.`, false);
     }
   }
-  const fingerprint = sourceFingerprint(session.data.projectDir);
-  if (!beforeFingerprint || beforeFingerprint !== fingerprint) {
+  const after = sourceState(root), wrote = before && after ? appDataWritten(before, after) : null;
+  // An app that keeps its data in the project writes it while it is being checked. That is no change of the code.
+  if (wrote?.length) {
+    const known = session.data.appData || [], now = [...new Set([...known, ...wrote])].slice(-300);
+    const was = sourceFingerprint(root, null, known, before), is = sourceFingerprint(root, null, now, before);
+    for (const r of reqs) if (r.evidence?.fingerprint === was) r.evidence.fingerprint = is;
+    session.data.appData = now;
+  }
+  const fingerprint = wrote ? sourceFingerprint(root, null, session.data.appData, after) : null;
+  if (!fingerprint) {
     req.status = 'stale';
     req.lastCheck = asked;
     req.evidence = { ...(req.evidence || {}), passed: false, summary: 'Project contents changed or could not be fingerprinted during verification.' };
@@ -239,8 +282,8 @@ async function runOneCheck(session, c, reqId, ctx, run) {
     if (c.kind === 'script') {
       const made = script.prepare(session.data.projectDir, reqId, c.code, c.how);
       try {
-        const risk = shell.assessCommand(`node -e '${c.code.replace(/'/g, '"')}'`, session.data.projectDir, { sandbox: Boolean(session.procs.sandbox) });
-        if (risk.dangerous) return { passed: false, notRun: true, detail: 'the check could not run: it is flagged as dangerous', check: 'QA script' };
+        const risk = shell.assessCommand(`node -e '${script.safeDeletes(c.code, c.how === 'python').replace(/'/g, '"')}'`, session.data.projectDir, { sandbox: Boolean(session.procs.sandbox) });
+        if (risk.dangerous) return { passed: false, notRun: true, detail: `the check could not run: DROPs refuses its code (${risk.reason}). Write it without starting other programs than cli(...) and without deleting other than remove("file")`, check: 'QA script' };
         const r = await runOneCheck(session, { kind: 'command', command: made.command, shown: c.code, expect: script.PASS }, reqId, ctx, run);
         if (r.refused) return r;
         const said = (/^(?:QA-FAIL|QA-NOT-RUN) .*$/m.exec(r.detail) || [])[0] || '';
@@ -299,7 +342,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const browser = require('./browser');
       const sb = session.procs.sandbox;
       const key = `${session.data.projectDir}::check::${reqId}::${Date.now()}`;
-      let last = null, issue = null;
+      let last = null, issue = null, refused = null;
       try {
         for (const st of steps) {
           const step = st.action === 'fill' ? { ...st, value: fillDemoCredentials(st.value, last?.url) } : st;
@@ -307,12 +350,17 @@ async function runOneCheck(session, c, reqId, ctx, run) {
           page = last;
           await session.emitFrame(key, `${reqId} check: ${st.action}`);
           // A refusal (401, an error message) is the expected result of an attack, not a broken app.
-          if (last.issue && !c.negative) { issue = last.issue; break; }
+          if (last.issue && !c.negative) {
+            if (!REFUSAL.test(last.issue)) { issue = last.issue; break; }
+            refused = last.issue;
+          }
         }
       } finally { await browser.act(key, { action: 'close' }).catch(() => {}); }
       const text = last?.visibleText || '';
       const url = last?.url || '';
       const okText = !expect || text.includes(expect);
+      // The app said no to an input. Right when the page then shows what the spec asks for, else that is the problem.
+      if (refused && !okText) issue = refused;
       let okUrl = true;
       if (expectUrl) {
         try {
@@ -353,7 +401,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
  */
 async function reverifyStale(session, ctx, run) {
   const reqs = session.data.requirements || [];
-  const fp = sourceFingerprint(session.data.projectDir);
+  const fp = sourceFingerprint(session.data.projectDir, null, session.data.appData);
   const stale = reqs.filter((r) => (r.status === 'verified' || (r.status === 'unverified' && r.evidence?.passed))
     && (!fp || r.evidence?.fingerprint !== fp));
   if (!stale.length) return 0;

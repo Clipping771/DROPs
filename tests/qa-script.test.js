@@ -95,3 +95,34 @@ test('a Python module is checked the same way', async (t) => {
   assert.match(await q.check('FR-1'), /FR-1 VERIFIED/);
   assert.match(await q.check('FR-2'), /FR-2 NOT verified[\s\S]*AssertionError wrong/);
 });
+
+// Found with a small model on 27 December 2026: every check of a command line tool wanted to start without its data
+// file, was refused as dangerous, and six good checks were thrown away.
+test('a check starts without a data file, and never touches the files of the user', async (t) => {
+  const spec = '- FR-1: `node tally.js add N` stores N in tally.json\n- FR-2: `node tally.js total` prints the sum\n- FR-3: x\n';
+  const dir = folder({ 'SPEC.md': spec, 'package.json': '{}', 'keep/note.txt': 'mine', 'tally.json': '[100]', 'node_modules/one/index.js': 'module.exports = 1;',
+    'tally.js': "const fs = require('fs'), one = require('one'); let l = []; try { l = JSON.parse(fs.readFileSync('tally.json', 'utf8')); } catch {}\nconst [c, n] = process.argv.slice(2);\nif (c === 'add') { l.push(+n * one); fs.writeFileSync('tally.json', JSON.stringify(l)); } else console.log(l.reduce((a, b) => a + b, 0));\n" });
+  const q = qaSession(dir, [[
+    { id: 'FR-1', kind: 'script', code: "const db = path.join(process.cwd(), 'tally.json'); if (fs.existsSync(db)) fs.rmSync(db, { force: true }); cli('tally.js', 'add', '5'); assert.deepEqual(JSON.parse(fs.readFileSync(db, 'utf8')), [5]);" },
+    { id: 'FR-2', kind: 'script', code: "remove('tally.json'); cli('tally.js', 'add', '2'); cli('tally.js', 'add', '3'); assert.equal(cli('tally.js', 'total').stdout.trim(), '5');" },
+  ]]);
+  q.session.data.requirements.push({ id: 'FR-3', text: 'x', status: 'unverified' });
+  await writeQaChecks(q.session, spec, 'x');
+  assert.match(await q.check('FR-1'), /FR-1 VERIFIED/);
+  assert.match(await q.check('FR-2'), /FR-2 VERIFIED/);
+  assert.equal(fs.readFileSync(path.join(dir, 'tally.json'), 'utf8'), '[100]', 'the data of the user is as it was');
+  assert.equal(fs.existsSync(path.join(dir, '.drops')), false, 'the copy is gone');
+
+  const { prepare, NOT_RUN } = require('../src/main/qa-script'), { spawnSync } = require('node:child_process');
+  const tries = [['js', "cli('x'); fs.rmSync('../../../keep', { recursive: true }); assert.ok(1)"], ['js', `cli('x'); fs.unlinkSync(${JSON.stringify(path.join(dir, 'tally.json'))}); assert.ok(1)`], ['js', "cli('x'); fs.rmSync('.', { recursive: true }); assert.ok(1)"]];
+  if (spawnSync('python', ['--version']).status === 0) tries.push(['python', "os.remove('../../../keep/note.txt')"], ['python', 'shutil.rmtree(os.getcwd())']); else t.diagnostic('no Python here');
+  for (const [how, code] of tries) {
+    const made = prepare(dir, 'FR-1', code, how), [bin, file] = made.command.split(' ');
+    const r = spawnSync(bin, [file], { cwd: dir, encoding: 'utf8' });
+    made.remove();
+    assert.match(r.stdout, new RegExp(NOT_RUN), code);
+    assert.equal(fs.readFileSync(path.join(dir, 'keep/note.txt'), 'utf8'), 'mine', code);
+    assert.equal(fs.readFileSync(path.join(dir, 'tally.json'), 'utf8'), '[100]', code);
+  }
+  assert.equal(fs.existsSync(path.join(dir, '.drops')), false);
+});

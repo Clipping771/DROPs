@@ -44,32 +44,47 @@ function unprovenClaimNote(messages, ok, total, open = []) {
 }
 
 /** Content fingerprint for the monitored source files. Return null if the scan cannot finish within its bounds. */
-function sourceFingerprint(root, ignoredFile = null) {
+/** Every source file of the project with what is in it, or null when that cannot be read in full. */
+function sourceState(root) {
   try {
     const entries = fg.sync('**/*', {
       cwd: root, onlyFiles: true, stats: true, dot: true, suppressErrors: false, followSymbolicLinks: false,
       ignore: ['**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/test-results/**', '**/.drops/**', '**/.bit/**', '**/.h2o/**', '**/*.log', '**/.turbo/**'],
     });
     if (entries.length > 20_000) return null;
-    const h = crypto.createHash('sha256');
+    const files = new Map();
     let bytes = 0;
     for (const entry of entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
       const file = path.join(root, entry.path);
-      if (ignoredFile && path.relative(ignoredFile, file) === '') continue;
       const stat = fs.lstatSync(file);
-      if (stat.isSymbolicLink()) {
-        h.update(JSON.stringify([entry.path, 'link', fs.readlinkSync(file)]));
-        continue;
-      }
+      if (stat.isSymbolicLink()) { files.set(entry.path, `link ${fs.readlinkSync(file)}`); continue; }
       if (!stat.isFile()) continue;
       bytes += stat.size;
       if (bytes > 128 * 1024 * 1024) return null;
       const content = fs.readFileSync(file);
       if (content.length !== stat.size) return null;
-      h.update(JSON.stringify([entry.path, content.length])).update(content);
+      files.set(entry.path, `${content.length} ${crypto.createHash('sha256').update(content).digest('hex')}`);
     }
-    return h.digest('hex');
+    return files;
   } catch { return null; }
+}
+
+/** One hash for the state of the project; without the files the app itself writes, when they are known. */
+function sourceFingerprint(root, ignoredFile = null, appData = [], files = sourceState(root)) {
+  if (!files) return null;
+  const own = new Set(appData), h = crypto.createHash('sha256');
+  for (const [name, state] of files) {
+    if (own.has(name) || (ignoredFile && path.relative(ignoredFile, path.join(root, name)) === '')) continue;
+    h.update(JSON.stringify([name, state]));
+  }
+  return h.digest('hex');
+}
+
+const NOT_APP_DATA = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rb|go|rs|java|kt|cs|php|swift|c|cc|cpp|h|hpp|sh|ps1|bat|html?|css|scss|less|md|ya?ml|toml|ini|lock|sql|prisma)$|(?:^|\/)(?:package(?:-lock)?|[jt]sconfig[\w.-]*|composer|deno|manifest|vercel|\w+\.config|\.[\w.-]+)(?:\.jsonc?)?$/i;
+/** What changed between two states when it is only files an app keeps its data in (data.json, app.db, an upload); null: code changed. */
+function appDataWritten(before, after) {
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name));
+  return changed.every((name) => !NOT_APP_DATA.test(name)) ? changed : null;
 }
 
 const hasPassingEvidence = (req) => req.status === 'verified'
@@ -100,8 +115,8 @@ function specFacts(doc) {
   }).filter((a) => a.password);
   const routes = [...new Set((text.match(/(?<![\w:/.])\/[a-z0-9][\w\-/[\]:]*/gi) || []).filter((r) => !/\.(md|ts|tsx|js|json|css)$/i.test(r)))].slice(0, 40);
   const testIds = [...new Set([...text.matchAll(/data-testid=["'`]?([\w-]+)|testid=([\w-]+)|`([a-z]+(?:-[a-z0-9]+)+)`/g)].map((m) => m[1] || m[2] || m[3]).filter(Boolean))].slice(0, 80);
-  const port = /localhost:(\d{2,5})/.exec(text)?.[1] || '3000';
-  return { accounts, routes, testIds, base: `http://localhost:${port}` };
+  const port = /localhost:(\d{2,5})/.exec(text)?.[1] || /\bport\b[^\d\n]{0,16}?(\d{4,5})\b/i.exec(text)?.[1];
+  return { accounts, routes, testIds, base: `http://localhost:${port || '3000'}`, portNamed: !!port };
 }
 
 const demoPasswordRef = (email) => `DROPS_DEMO_PASSWORD_${crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12)}`;
@@ -570,7 +585,7 @@ function buildExecutionLedger(data = {}) {
   return Object.values(executionLedgerSections(data));
 }
 
-module.exports = { pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
+module.exports = { sourceState, appDataWritten, pruneStaleChecks, settleDeletedScripts, brokenOneLiner,
   dropScratchFailures,
   unprovenClaimNote,
   sourceFingerprint,
