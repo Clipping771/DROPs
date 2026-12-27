@@ -245,6 +245,13 @@
       if (!this.rafId) this._schedule();
     }
 
+    /** Writes the first `count` letters at once, as far as they are known; the rest goes on being typed. */
+    revealTo(count) {
+      if (this.destroyed || this.completed) return;
+      const k = Math.min(this.total, count);
+      if (k > this.shown) this._show(k);
+    }
+
     completeNow() {
       if (this.destroyed) return;
       this._cancelLoop();
@@ -319,6 +326,23 @@
       return { ch, prev, code: isInsideCodeFence(this.buffer, start) };
     }
 
+    /** Draws the reply up to its k-th letter. */
+    _show(k) {
+      this.shown = k;
+      const revealLen = k ? this._targetEnds[k - 1] : 0;
+      const safe = this.streamEnded && k >= this.total
+        ? this.buffer
+        : safeMarkdownSlice(this.buffer, revealLen, false);
+      if (safe.length === this._lastIncrementalLen || !this.bodyEl) return;
+      this._lastIncrementalLen = safe.length;
+      this.cursorEl?.remove();
+      this._streamState.text = this.buffer;
+      this._streamState.shown = safe.length;
+      this.renderIncremental(this.bodyEl, safe, this._streamState);
+      this._attachCursor();
+      this.onProgress();
+    }
+
     _schedule() {
       const cfg = this.cfg;
       const sched = typeof requestAnimationFrame === 'function'
@@ -363,22 +387,7 @@
           if (this.streamEnded) this.nextCharDelay = Math.min(this.nextCharDelay, this.tailDelay);
           moved = true;
         }
-        if (moved) {
-          this.shown = k;
-          const revealLen = k ? this._targetEnds[k - 1] : 0;
-          const safe = this.streamEnded && k >= this.total
-            ? this.buffer
-            : safeMarkdownSlice(this.buffer, revealLen, false);
-          if (safe.length !== this._lastIncrementalLen && this.bodyEl) {
-            this._lastIncrementalLen = safe.length;
-            this.cursorEl?.remove();
-            this._streamState.text = this.buffer;
-            this._streamState.shown = safe.length;
-            this.renderIncremental(this.bodyEl, safe, this._streamState);
-            this._attachCursor();
-            this.onProgress();
-          }
-        }
+        if (moved) this._show(k);
 
         if (this.shown >= this.total && this.streamEnded && !this.dirty) {
           this._finalize();

@@ -5540,48 +5540,67 @@ async function openEmptyProject() {
   await win.evaluate(async (dir) => { await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession(); }, project);
 }
 
-test('before the first step water moves on the card without words, and its points become the first line of the answer', async () => {
+test('before the first step a graph grows on the card without words, takes the shape of the answer and becomes its words', async () => {
   await fitDesktop();
   await openEmptyProject();
-  const start = () => win.evaluate(() => {
+  const ask = (text) => win.evaluate((text) => {
     const v = currentView();
     document.body.classList.remove('is-home');
-    v.data.messages.push({ role: 'user', content: 'build the shop page' });
-    v.data.turns.push({ msgIndex: 0 });
-    v.busy = true;
-    appendUser(v, 'build the shop page');
+    v.data.messages.push({ role: 'user', content: text });
+    v.data.turns.push({ msgIndex: v.data.messages.length - 1 });
+    v.busy = true; v.group = null;
+    appendUser(v, text);
     setWorking(v, true, 'Thinking');
     showCurrent();
     Flow.draw();
-  });
-  /** Where the water is lit, seen from the middle of the card, and a sum that changes when it moves. */
+  }, text);
+  const done = () => win.evaluate(() => { const v = currentView(); setWorking(v, false); v.busy = false; Flow.draw(); });
+  /** Where the graph is lit, seen from the middle of the card, and a sum that changes when it moves. */
   const lit = () => win.evaluate(() => {
-    const el = /** @type {HTMLCanvasElement} */ (document.querySelector('.flow-water')), p = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+    const el = /** @type {HTMLCanvasElement} */ (document.querySelector('.flow-graph')), p = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
     let n = 0, x = 0, y = 0, sum = 0;
     for (let i = 3; i < p.length; i += 4) if (p[i] > 40) { const at = (i - 3) / 4; n++; x += at % el.width; y += Math.floor(at / el.width); sum = (sum * 31 + at) % 1e9; }
     return { n, x: x / n / el.width - .5, y: y / n / el.height, sum };
   });
-  await start();
-  await win.waitForTimeout(1100);
+  /** The answer as it stands, and whether anything still covers it. */
+  const settled = () => win.evaluate(() => {
+    const el = /** @type {HTMLElement} */ ([...document.querySelectorAll('.thread:not([hidden]) .chat-answer')].at(-1));
+    return { text: el.querySelector('.tw-body, .md')?.textContent.trim() || el.textContent.trim(), hidden: el.style.opacity, seen: getComputedStyle(el).visibility, graphs: document.querySelectorAll('.flow-graph').length };
+  });
+  const say = (text) => win.evaluate((text) => { const v = currentView(); onEvent({ sessionId: v.id, type: 'block-start', index: 0, blockType: 'text' }); onEvent({ sessionId: v.id, type: 'text-delta', index: 0, text }); onEvent({ sessionId: v.id, type: 'block-stop', index: 0 }); }, text);
+
+  await ask('build the shop page');
+  await win.waitForTimeout(2900);
   const one = await lit();
   await win.waitForTimeout(250);
   const two = await lit();
-  assert.ok(one.n > 800, `the water can be seen: ${one.n}`);
-  assert.ok(Math.abs(one.x) < .05 && one.y > .3 && one.y < .75, `it stands in the middle: ${JSON.stringify(one)}`);
+  assert.ok(one.n > 800, `the graph can be seen: ${one.n}`);
+  assert.ok(Math.abs(one.x) < .08 && one.y > .3 && one.y < .75, `it stands in the middle: ${JSON.stringify(one)}`);
   assert.notEqual(one.sum, two.sum, 'it moves');
   assert.deepEqual(await win.evaluate(() => {
     const line = currentView().working, seen = (el) => { const s = getComputedStyle(el); return s.visibility !== 'hidden' && (el.offsetWidth > 1 || el.offsetHeight > 1); };
-    return { dots: [...line.querySelectorAll('.chat-typing-mark i')].filter(seen).length, words: [...line.querySelectorAll('.wl-label, .wl-meta')].filter(seen).length, row: /** @type {HTMLElement} */ (document.querySelector('#flowWork')).offsetHeight, waters: document.querySelectorAll('.flow-water').length };
-  }), { dots: 0, words: 0, row: 0, waters: 1 });
-  // The answer comes: the points go to its first line, and then the line is plain text with nothing over it.
-  await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'block-start', index: 0, blockType: 'text' }); onEvent({ sessionId: v.id, type: 'text-delta', index: 0, text: 'The shop page is ready.' }); onEvent({ sessionId: v.id, type: 'block-stop', index: 0 }); });
-  await win.waitForFunction(() => window.FlowWater.phase === 'pour');
-  await win.waitForFunction(() => window.FlowWater.phase === '');
-  assert.deepEqual(await win.evaluate(() => {
-    const el = /** @type {HTMLElement} */ (document.querySelector('.thread:not([hidden]) .chat-answer'));
-    return { text: el.textContent.trim(), mask: el.style.mask, seen: getComputedStyle(el).visibility, waters: document.querySelectorAll('.flow-water').length };
-  }), { text: 'The shop page is ready.', mask: '', seen: 'visible', waters: 0 });
-  await win.evaluate(() => { const v = currentView(); setWorking(v, false); v.busy = false; Flow.draw(); });
+    return { dots: [...line.querySelectorAll('.chat-typing-mark i')].filter(seen).length, words: [...line.querySelectorAll('.wl-label, .wl-meta')].filter(seen).length, row: /** @type {HTMLElement} */ (document.querySelector('#flowWork')).offsetHeight, graphs: document.querySelectorAll('.flow-graph').length };
+  }), { dots: 0, words: 0, row: 0, graphs: 1 });
+
+  // The answer comes: its own kind decides the shape, and then it is plain text with nothing over it.
+  await win.evaluate(() => { const S = window.FlowShape, real = S.shape; window.__shapes = []; S.shape = (words, wide) => { const made = real(words, wide); window.__shapes.push([made.kind, words.map((w) => w.text).join(' ')]); return made; }; });
+  await say('1. Open the folder\n2. Run `npm start`\n3. Open the page');
+  await win.waitForFunction(() => window.FlowGraph.phase === 'pour');
+  await win.waitForFunction(() => window.FlowGraph.phase === '');
+  assert.deepEqual(await win.evaluate(() => window.__shapes), [['steps', 'Open the folder Run npm start Open the page']]);
+  await win.waitForFunction(() => !document.querySelector('.thread:not([hidden]) .is-streaming'));
+  const plain = await settled();
+  assert.deepEqual({ ...plain, text: plain.text.replace(/\s+/g, ' ') }, { text: 'Open the folder Run npm start Open the page', hidden: '', seen: 'visible', graphs: 0 });
+  await done();
+
+  // Work that starts while the graph is still turning into words gives the words back at once.
+  await ask('and the menu');
+  await say('I look at the menu first.');
+  await win.waitForFunction(() => window.FlowGraph.phase === 'pour');
+  assert.equal((await settled()).hidden, '0');
+  await win.evaluate(() => window.FlowGraph.stop());
+  assert.deepEqual(await settled().then(({ hidden, graphs }) => ({ hidden, graphs })), { hidden: '', graphs: 0 });
+  await done();
 });
 
 test('a click on the question of Home or Settings shows the caret, and leaving brings the question back', async () => {

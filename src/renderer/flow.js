@@ -20,7 +20,7 @@ window.Flow = (() => {
   const bn = () => S.settings?.uiLanguage === 'bn';
   const word = (key) => WORDS[key][bn() ? 1 : 0];
   const calm = () => reducedChatMotion.matches;
-  let deck, card, wrap, peek, film, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null, wet = null;
+  let deck, card, wrap, peek, film, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null, asked = null;
 
   // ---------- which elements belong to which request ----------
   const isStart = (el) => el.classList.contains('msg-user') && (!!el.querySelector(':scope > .tools')
@@ -361,7 +361,7 @@ window.Flow = (() => {
   const holds = (el) => !!el && list.contains(el);
   /** The message box grows while DROPs works: what it does now, how far the list is, and the list itself on a click. */
   function drawWork(v) {
-    // Until there is a first step the water on the card says it all: one animation, no words.
+    // Until there is a first step the graph on the card says it all: one animation, no words.
     const quiet = !!v && v.el.classList.contains('flow-think') && !v.el.classList.contains('flow-stage') && !v.data.todos?.length && !v.stopping;
     const busy = on && !!v?.busy && !quiet;
     mark(work.parentElement, 'flow-working', busy);
@@ -380,15 +380,15 @@ window.Flow = (() => {
     if (has && !holds(v.taskCard)) { list.firstElementChild.append(v.taskCard); owner = v; }
   }
 
-  /** The water moves while there is nothing to show yet, and turns into the answer when that comes first. */
-  function drawWater(v, turn) {
-    const water = window.FlowWater;
-    if (!turn) { water.stop(true); return; }
+  /** The graph grows while there is nothing to show yet, and turns into the answer when that comes first. */
+  function drawGraph(v, turn) {
+    const graph = window.FlowGraph;
+    if (!turn) { graph.stop(true); return; }
     const quiet = v.el.classList.contains('flow-think') && !v.el.classList.contains('flow-stage');
-    if (quiet) { if (wet !== turn.head) water.stop(true); wet = turn.head; water.think(card, v.working || null); return; }
-    if (water.phase !== 'think') return;
+    if (quiet) { if (asked !== turn.head) graph.stop(true); asked = turn.head; graph.think(card, v.working || null, titleOf(turn)); return; }
+    if (graph.phase !== 'think') return;
     const text = turn.els.flatMap((el) => [...el.querySelectorAll('.chat-answer')]).findLast((el) => el.textContent.trim());
-    if (text && wet === turn.head && !v.el.classList.contains('flow-stage')) water.pour(/** @type {HTMLElement} */ (text)); else water.stop();
+    if (text && asked === turn.head && !v.el.classList.contains('flow-stage')) graph.pour(/** @type {HTMLElement} */ (text), (n) => responsePaints.get(text)?.revealTo(n)); else graph.stop();
   }
 
   function draw() {
@@ -401,12 +401,12 @@ window.Flow = (() => {
       if (!on) { peek.replaceChildren(); delete peek.dataset.key; rail.hidden = true; film.hidden = true; }
     }
     const turns = on ? turnsOf(v) : [], i = on ? where(v, turns) : -1;
-    if (i < 0) { drawWater(v, null); drawWork(v); return; }
+    if (i < 0) { drawGraph(v, null); drawWork(v); return; }
     const head = turns[i].head;
     if (drawnView === v && drawnTurn && head && drawnTurn !== head && !spot(v).head && i === turns.length - 1 && v.busy) slide(1);
     drawnView = v; drawnTurn = head;
     drawStage(v, turns, i);
-    drawWater(v, turns[i]);
+    drawGraph(v, turns[i]);
     drawDeck(v, turns, i);
     drawWork(v);
   }
