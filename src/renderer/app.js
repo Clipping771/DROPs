@@ -656,14 +656,14 @@ function syncChatScroll(v) {
   autoScroll(v);
 }
 
-function autoScroll(v, force = false) {
+function autoScroll(v, force = false, glide = force) {
   if (v !== chatScrollView || S.current !== v.id) return;
   const wrap = $('#threadWrap');
   if (force) { window.Flow.latest(v); setChatFollow(v, true); }
   if (!v.scroll.following) return;
   const bottom = chatBottom(wrap);
   const immediateRemaining = bottom - wrap.scrollTop;
-  if (!force && !chatScrollFrame && wrap.clientHeight && (reducedChatMotion.matches || immediateRemaining <= 56)) {
+  if (!glide && !chatScrollFrame && wrap.clientHeight && (reducedChatMotion.matches || immediateRemaining <= 56)) {
     setChatScrollTop(v, wrap, wrap.scrollHeight, bottom);
     return;
   }
@@ -726,7 +726,8 @@ function initChatScroll() {
     const v = chatScrollView;
     if (!nearEnd || !v || v.scroll.following) return;
     nearEnd = false;
-    wrap.scrollTo({ top: wrap.scrollHeight, behavior: reducedChatMotion.matches ? 'instant' : 'smooth' });
+    setChatFollow(v, true);
+    autoScroll(v, false, true);
   });
   wrap.addEventListener('wheel', (event) => {
     if (event.deltaY < 0 && !event.ctrlKey) pause();

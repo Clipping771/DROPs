@@ -5688,15 +5688,15 @@ test('smooth: a chat of another project is there before its files and Git, the l
       autoScroll(v, true); await soon(() => bottom() < 2);
       setChatFollow(v, false); w.scrollTop = w.scrollHeight - w.clientHeight - 200; await soon(() => v.scroll.top === w.scrollTop);
       await new Promise((r) => setTimeout(r, 300)); w.scrollTop += 165;
-      const seen = []; await soon(() => { seen.push(Math.round(bottom())); return v.scroll.following; });
+      const seen = []; await soon(() => { seen.push(Math.round(bottom())); return v.scroll.following && bottom() < 2; });
       return { seen, follows: v.scroll.following };
     });
     assert.equal(end.follows, true);
     assert.ok(end.seen.some((x) => x > 2 && x < 33), `it came down in steps: ${end.seen.slice(-12)}`);
-    // Every size on the way: after each drawn frame the last line is where it was.
+    // Every size on the way: after each drawn frame the last line is where it was. (A size that came after the frame is not drawn yet.)
     await win.evaluate(() => { autoScroll(currentView(), true); });
     await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 100 && w.scrollHeight - w.clientHeight - w.scrollTop < 2; });
-    await win.evaluate(() => { const w = document.querySelector('#threadWrap'); window.gaps = []; let on = true; window.stopGaps = () => { on = false; return window.gaps; }; const f = () => { const c = new MessageChannel(); c.port1.onmessage = () => { if (on) window.gaps.push(Math.round(w.scrollHeight - w.clientHeight - w.scrollTop)); }; c.port2.postMessage(0); if (on) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+    await win.evaluate(() => { const w = document.querySelector('#threadWrap'); window.gaps = []; let on = true; window.stopGaps = () => { on = false; return window.gaps; }; const f = () => { const c = new MessageChannel(), size = `${innerWidth}x${innerHeight}`; c.port1.onmessage = () => { if (on && size === `${innerWidth}x${innerHeight}`) window.gaps.push(Math.round(w.scrollHeight - w.clientHeight - w.scrollTop)); }; c.port2.postMessage(0); if (on) requestAnimationFrame(f); }; requestAnimationFrame(f); });
     for (const width of [1240, 1000, 1180, 920]) await resizeWindow(width, 760);
     await win.waitForTimeout(300);
     const gaps = await win.evaluate(() => window.stopGaps());
