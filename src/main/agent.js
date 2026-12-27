@@ -1118,6 +1118,7 @@ class AgentSession {
       turn,
       startShellCheckpoint: /** @type {(() => Promise<void>)|undefined} */ (undefined),
       ensureQaChecks: /** @type {(() => Promise<void>)|undefined} */ (undefined),
+      earlyQa: /** @type {(() => void)|undefined} */ (undefined),
       canReadToolOutput: true,
       signal,
       toolTimeoutSeconds: this.settings().toolTimeoutSeconds,

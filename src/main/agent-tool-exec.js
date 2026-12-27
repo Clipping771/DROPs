@@ -501,6 +501,7 @@ async function execute(session, call, prep) {
     }
   }
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
+  if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
   if (isVerification && !outcome?.shown && !outcome?.unknown && !(stillProven && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);

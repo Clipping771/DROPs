@@ -26,6 +26,9 @@ function howToCheck(specText, root) {
   return files.some((f) => /\.(?:ts|go|rs|java|cs|rb|php|c|cpp)$/i.test(f)) ? 'none' : 'app';
 }
 
+/** The spec says in which file the code is, so a check can be written before all files are there. */
+const namesFile = (specText) => /\b[\w-]+\.(?:[cm]?js|py)\b/.test(String(specText || '').replace(/\b(?:Node|Next|Vue|React|Express|Three)\.js\b/gi, ''));
+
 function projectFiles(root) {
   try { return fg.sync('**/*', { cwd: root, onlyFiles: true, dot: false, ignore: IGNORE, followSymbolicLinks: false, deep: 5 }).slice(0, 400); } catch { return []; }
 }
@@ -147,4 +150,4 @@ function prepare(root, id, code, how) {
   };
 }
 
-module.exports = { safeDeletes, howToCheck, projectFiles, scriptPrompt, usable, prepare, NOT_RUN, PASS };
+module.exports = { namesFile, safeDeletes, howToCheck, projectFiles, scriptPrompt, usable, prepare, NOT_RUN, PASS };

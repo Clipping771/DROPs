@@ -25,7 +25,10 @@ async function writeQaChecks(session, specText, model) {
   session.data.qaPortNamed = facts.portNamed;
   const names = await shownControls(session, facts.base);
   const prompt = `Specification:\n${redactSpecPasswords(specText, facts).slice(0, 24000)}\n\n${factsText(facts)}${names}\nCopy DROPS_DEMO_PASSWORD placeholders verbatim when supplying credentials to the local app.\n\nRequirements to cover: ${reqs.map((r) => r.id).join(', ')}`;
-  const res = await session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
+  const asking = session.requestModel('Independent QA', { model, system, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], tools: [], effort: 'low', signal: session.abort?.signal || new AbortController().signal, emit: () => {}, deps: session.deps, state: {} });
+  // The attacks need only the spec as well: both are written at the same time.
+  const attacks = writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { internal: true, message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+  const res = await asking;
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const start = text.indexOf('['), end = text.lastIndexOf(']');
   if (start < 0 || end < start) throw new Error('no JSON list in the reply');
@@ -42,7 +45,7 @@ async function writeQaChecks(session, specText, model) {
     n++;
   }
   session.emit('notice', { internal: true, message: `QA agent wrote spec-based checks for ${n} of ${reqs.length} requirements.` });
-  await writeAdversarialChecks(session, specText, model, facts).catch((e) => session.emit('notice', { internal: true, message: `Adversarial QA could not write checks: ${String(e.message || e).slice(0, 120)}` }));
+  await attacks;
   session.save();
 }
 

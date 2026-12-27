@@ -229,6 +229,17 @@ async function createTurnContext(session, t) {
       if (!signal.aborted) session.emit('notice', { internal: true, message: `QA agent could not write checks: ${String(error.message || error).slice(0, 120)}` });
     });
   }
+  if (ctx.ensureQaChecks) {
+    // QA reads only the spec, so its checks of code are written while the agent works. Asked for at the end, they were
+    // 40 to 55% of the whole time. A web app waits: there the running page gives the names of its fields.
+    let asked = false;
+    ctx.earlyQa = () => {
+      if (asked || !t.qaSpec || signal.aborted) return;
+      asked = true;
+      const { howToCheck, namesFile } = require('./qa-script');
+      if (namesFile(t.qaSpec) && ['js', 'python'].includes(howToCheck(t.qaSpec, session.data.projectDir))) void ctx.ensureQaChecks();
+    };
+  }
   if (s.shellCheckpoints !== false && !isPlanMode(t.opts.mode)) {
     let startSnapshot;
     ctx.startShellCheckpoint = () => startSnapshot ||= (async () => {
