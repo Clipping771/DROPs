@@ -1283,7 +1283,13 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     ]);
     assert.equal(await win.locator('.thread:not([hidden]) .working .water-drop').count(), 0, 'the drop falls in one place only: the message box');
     assert.equal(await win.locator('#flowFilm :is(.water-drop, .flow-drop)').count(), 0, 'the line of steps has a plain point');
-    assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark i').count(), 3);
+    assert.equal(await win.locator('.thread:not([hidden]) .working .chat-typing-mark').count(), 0, 'no dots under the steps');
+    // Also while a helper works, when the steps and the card's own waiting look stand together: nothing seen, no room taken, still read out.
+    assert.deepEqual(await win.evaluate(() => [false, true].map((helping) => {
+      const line = currentView().working, thread = line.parentElement; thread.classList.add('flow-stage'); thread.classList.toggle('flow-think', helping);
+      const s = getComputedStyle(line); return [s.position, s.clipPath, line.textContent.length > 0];
+    })), [['absolute', 'inset(50%)', true], ['absolute', 'inset(50%)', true]]);
+    await win.evaluate(() => window.Flow.draw());
     // The sidebar drawer shows the session working when opened, and a live line says what, how long, how many tokens.
     await win.keyboard.press('Control+b');
     const sessionActivity = win.locator('#sessionList .row.session.on.busy .dot');
@@ -4681,7 +4687,7 @@ test('while a plan runs, a light runs over the words of its current step and the
   await win.emulateMedia({ reducedMotion: 'no-preference' });
   assert.deepEqual(calm, ['none', false, 'none'], 'without motion the words are plain and readable');
   await win.evaluate(() => { const v = currentView(); onEvent({ sessionId: v.id, type: 'done', title: 'Plan', usage: v.data.usage, aborted: true }); onEvent({ sessionId: v.id, type: 'status', busy: false }); });
-  assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, dots: 3, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
+  assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, dots: 0, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
 
 test('the chat shows one request on a card, its real steps on a line, and the older requests behind it', async () => {
